@@ -343,6 +343,68 @@ void main() {
       expect(restoredSeal.height, closeTo(108.0, 0.1));
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('crossing 24px vertical scroll updates SealTabHomeLink without rebuilding _AppShellState',
+        (tester) async {
+      tester.view.physicalSize = const Size(1366, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(_buildTestApp(initialLocation: '/scroll'));
+      await tester.pumpAndSettle();
+
+      var shellRebuilds = 0;
+      final prevHook = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
+        if (e.widget is AppShell) shellRebuilds++;
+        prevHook?.call(e, builtOnce);
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = prevHook);
+
+      await tester.drag(find.byType(ListView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink)).width, closeTo(60.0, 0.1));
+
+      await tester.drag(find.byType(ListView), const Offset(0, 300));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink)).width, closeTo(88.0, 0.1));
+
+      expect(shellRebuilds, 0, reason: '_AppShellState must not rebuild when crossing 24px vertical scroll');
+    });
+
+    testWidgets('unrelated MediaQuery viewInsets change does not rebuild AppShell via reducedMotionOf', (tester) async {
+      tester.view.physicalSize = const Size(1366, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final insets = ValueNotifier<EdgeInsets>(EdgeInsets.zero);
+      addTearDown(insets.dispose);
+      final app = _buildTestApp(initialLocation: '/scroll');
+
+      await tester.pumpWidget(
+        ValueListenableBuilder<EdgeInsets>(
+          valueListenable: insets,
+          builder: (_, value, child) => MediaQuery(
+            data: MediaQueryData(size: const Size(1366, 800), viewInsets: value),
+            child: child!,
+          ),
+          child: app,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      var shellRebuilds = 0;
+      final prevHook = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
+        if (e.widget is AppShell) shellRebuilds++;
+        prevHook?.call(e, builtOnce);
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = prevHook);
+
+      insets.value = const EdgeInsets.only(bottom: 240);
+      await tester.pump();
+      expect(shellRebuilds, 0, reason: 'Unrelated viewInsets change must not rebuild AppShell');
+    });
   });
 }
 

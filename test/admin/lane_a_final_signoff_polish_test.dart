@@ -34,12 +34,14 @@ void _testLiveBadgeDefaultDeduplication() {
   final liveBoth = FeatureSettings.fromMap({'liveEnabled': true, 'liveUrl': 'https://youtube.com/live/x', 'liveBadgeHideOnHome': false}).today;
   expect(
     {
+      'homeBanner': liveDefault.liveBannerOn(now, '/'),
+      'subBanner': liveDefault.liveBannerOn(now, '/mass-schedule'),
       'homeDefault': liveDefault.liveBadgeOn(now, '/'),
       'subDefault': liveDefault.liveBadgeOn(now, '/mass-schedule'),
       'homeOptIn': liveBoth.liveBadgeOn(now, '/'),
       'subOptIn': liveBoth.liveBadgeOn(now, '/mass-schedule'),
     },
-    {'homeDefault': false, 'subDefault': false, 'homeOptIn': true, 'subOptIn': true},
+    {'homeBanner': true, 'subBanner': false, 'homeDefault': false, 'subDefault': true, 'homeOptIn': true, 'subOptIn': true},
   );
 }
 

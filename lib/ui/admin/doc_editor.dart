@@ -48,6 +48,7 @@ import 'admin_action_guard.dart';
 import 'admin_schema.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
+import 'alert_editor_helpers.dart';
 import 'block_editors.dart';
 import 'confirm_named.dart';
 import 'freshness_stamp.dart';
@@ -3357,6 +3358,24 @@ class DocEditorState extends State<DocEditor> {
         return _galleryEditor(f);
       default:
         final input = _textField(f, _text[f.key]!, focusNode: _focusNode(f.key));
+        if (widget.def?.name == 'alerts' && f.key == 'priority') {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AlertPriorityPresets(
+                controller: _text[f.key]!,
+                onSelect: (v) {
+                  _text[f.key]!.text = '$v';
+                  setState(() {
+                    _dirty = _computeDirty;
+                    _saveError = null;
+                  });
+                },
+              ),
+              input,
+            ],
+          );
+        }
         if (widget.def?.name == 'alerts' && f.key == 'endsAt') {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4960,6 +4979,28 @@ class DocEditorState extends State<DocEditor> {
                       if (_isSeasonWorkspace && _hasInitialValues) _buildSeasonBehaviorPanel(context),
                       if (widget.def?.name == 'facilities' && _hasInitialValues)
                         _facilityEmptyDetailHintBanner(context),
+                      if (widget.def?.name == 'alerts' && _hasInitialValues) ...[
+                        AlertPublishStatusNotice(
+                          active: _values['active'] == true,
+                          visible: _values['visible'] == true,
+                        ),
+                        ListenableBuilder(
+                          listenable: Listenable.merge([
+                            for (final k in const ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'link'])
+                              if (_text[k] != null) _text[k]!,
+                          ]),
+                          builder: (context, _) => AlertMobilePreviewCard(
+                            draft: AlertPreviewDraft(
+                              titleAr: _text['titleAr']?.text ?? '',
+                              titleEn: _text['titleEn']?.text ?? '',
+                              bodyAr: _text['bodyAr']?.text ?? '',
+                              bodyEn: _text['bodyEn']?.text ?? '',
+                              link: _text['link']?.text ?? '',
+                              published: _values['active'] == true && _values['visible'] == true,
+                            ),
+                          ),
+                        ),
+                      ],
                       if (advancedFields.isNotEmpty) _advancedCard(advancedFields),
                       for (final g in FieldGroup.values)
                         if (g != FieldGroup.basic && widget.fields.any((f) => f.group == g && _isShown(f, _values)))

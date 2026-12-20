@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../domain/admin_whatsapp.dart';
 import '../../domain/custom_content.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart' show isSoftDeleted;
@@ -12,6 +13,7 @@ import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'features_doc_shell.dart';
+import 'freshness_stamp.dart';
 import 'save_diff.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
@@ -487,6 +489,10 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
                             ),
                           ),
                           ?_disabledLinkNotice(context),
+                          _BannerMobilePreview(
+                            features: collect(),
+                            onCopyWhatsApp: _copyWhatsApp,
+                          ),
                         ],
                       ),
                     ),
@@ -498,6 +504,12 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
         ),
       ),
     );
+  }
+
+  Future<void> _copyWhatsApp() async {
+    final text = formatBannerWhatsAppMessage(collect(), arabic: context.isAr);
+    if (text.isEmpty) return;
+    await copyAdminWhatsApp(context, text: text);
   }
 
   Widget? _bannerConflictNotice(BuildContext context) {
@@ -539,4 +551,116 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
           ?action,
         ]),
       );
+}
+
+class _BannerMobilePreview extends StatelessWidget {
+  final FeatureSettings features;
+  final VoidCallback onCopyWhatsApp;
+
+  const _BannerMobilePreview({
+    required this.features,
+    required this.onCopyWhatsApp,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final text = context.pick(features.bannerAr.trim(), features.bannerEn.trim());
+    final hasLink = features.bannerLink.trim().isNotEmpty;
+    final empty = text.isEmpty;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              Text(
+                context.tr('mobilePreviewTitle'),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.muted),
+              ),
+              if (!features.bannerEnabled)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: pal.alertGround,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    context.tr('previewHiddenTag'),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pal.alert),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: Container(
+                key: const ValueKey('banner-mobile-preview'),
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: pal.ornament.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(kBannerRadius),
+                  border: Border.all(color: pal.ornament.withValues(alpha: 0.6)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Icon(Icons.campaign_outlined, color: pal.primary),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            empty ? context.tr('bannerPreviewEmpty') : text,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                              height: 1.5,
+                              color: empty ? pal.muted : pal.ink,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (hasLink)
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text(
+                            context.tr('learnMore'),
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.primary),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (!empty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: CopyWhatsAppButton(
+                key: const Key('banner-copy-whatsapp'),
+                onPressed: onCopyWhatsApp,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

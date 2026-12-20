@@ -11,14 +11,29 @@ import 'map_embed.dart';
 final Map<String, String> _viewTypes = {};
 final Map<String, web.HTMLIFrameElement> _iframes = {};
 
-/// Web: keyless Google Maps iframe embed. The location card ([fallback]) is
-/// painted underneath, so it shows while the iframe loads and whenever the
-/// iframe stays blank (e.g. blocked by a content blocker).
-///
-/// Wrapped in [MapInteractionGuard] to prevent trapping page scroll: initially
-/// pointer-events are disabled and an interact shield covers the map. Tapping
-/// enables pointer-events and reveals a lock button to relock.
+/// Web: keyless Google Maps iframe embed, deferred until the visitor explicitly
+/// unlocks [MapInteractionGuard]. While locked, only the pure-Flutter [fallback]
+/// facade is mounted so CanvasKit does not allocate an overlay canvas or load
+/// third-party Google Maps scripts during page scroll.
 Widget buildMapView(BuildContext context, String embedUrl, Widget fallback) {
+  return MapInteractionGuard(
+    resetToken: embedUrl,
+    onActiveChanged: (active) => _syncIframeInteraction(embedUrl, active),
+    activeChildBuilder: (activeContext) => _buildActiveMapView(activeContext, embedUrl, fallback),
+    child: fallback,
+  );
+}
+
+void _syncIframeInteraction(String embedUrl, bool active) {
+  final viewType = _viewTypes[embedUrl];
+  final iframe = viewType == null ? null : _iframes[viewType];
+  if (iframe == null) return;
+  iframe.style.pointerEvents = active ? 'auto' : 'none';
+  iframe.style.touchAction = active ? 'auto' : 'pan-y';
+  iframe.tabIndex = active ? 0 : -1;
+}
+
+Widget _buildActiveMapView(BuildContext context, String embedUrl, Widget fallback) {
   final mapTitle = context.pick('خريطة موقع الكنيسة', 'Church location map');
   var isNew = false;
   final viewType = _viewTypes.putIfAbsent(embedUrl, () {
@@ -42,28 +57,17 @@ Widget buildMapView(BuildContext context, String embedUrl, Widget fallback) {
         ..bottom = '0'
         ..width = '100%'
         ..height = '100%'
-        ..pointerEvents = 'none'
-        ..touchAction = 'pan-y';
-      iframe.tabIndex = -1;
+        ..pointerEvents = 'auto'
+        ..touchAction = 'auto';
+      iframe.tabIndex = 0;
       _iframes[viewType] = iframe;
       return iframe;
     });
   } else {
     _iframes[viewType]?.title = mapTitle;
   }
-  return MapInteractionGuard(
-    resetToken: embedUrl,
-    onActiveChanged: (active) {
-      final iframe = _iframes[viewType];
-      if (iframe != null) {
-        iframe.style.pointerEvents = active ? 'auto' : 'none';
-        iframe.style.touchAction = active ? 'auto' : 'pan-y';
-        iframe.tabIndex = active ? 0 : -1;
-      }
-    },
-    child: Stack(fit: StackFit.expand, children: [
-      fallback,
-      HtmlElementView(viewType: viewType),
-    ]),
-  );
+  return Stack(fit: StackFit.expand, children: [
+    fallback,
+    HtmlElementView(viewType: viewType),
+  ]);
 }

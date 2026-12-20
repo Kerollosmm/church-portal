@@ -577,7 +577,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
 
     return Scaffold(
       backgroundColor: context.pal.background,
-      body: ListView(padding: const EdgeInsets.all(16), children: [
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         AdminScreenHeader(
           title: context.tr('overviewTitle'),
           help: context.tr('help_overview'),
@@ -699,6 +701,27 @@ class _OverviewScreenState extends State<OverviewScreen> {
           children: [
             _taskButton(
               context,
+              key: const ValueKey('task-live'),
+              icon: Icons.live_tv_outlined,
+              label: context.tr('task_live'),
+              onTap: () => onOpen('today'),
+            ),
+            _taskButton(
+              context,
+              key: const ValueKey('task-alerts'),
+              icon: Icons.notification_important_outlined,
+              label: context.tr('task_alerts'),
+              onTap: () => onOpen('alerts'),
+            ),
+            _taskButton(
+              context,
+              key: const ValueKey('task-banner'),
+              icon: Icons.announcement_outlined,
+              label: context.tr('task_banner'),
+              onTap: () => onOpen('banner'),
+            ),
+            _taskButton(
+              context,
               key: const ValueKey('task-schedules'),
               icon: Icons.access_time_outlined,
               label: context.tr('task_schedules'),
@@ -746,42 +769,57 @@ class _OverviewScreenState extends State<OverviewScreen> {
         Card(
           key: const ValueKey('sections-summary'),
           margin: EdgeInsets.zero,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: Icon(Icons.toggle_on_outlined, color: context.pal.primary),
-                title: Text(context.tr('sectionsSummary'), style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(
-                  featuresFailed
-                      ? '—'
-                      : (_featuresLoaded
-                          ? '${context.tr('sectionsOn')}: ${Sections.all.length - f.disabledCount}/${Sections.all.length}'
-                          : '…'),
-                ),
-                trailing: TextButton.icon(
-                  icon: const Icon(Icons.open_in_new, size: 18),
-                  label: Text(context.tr('openSite')),
-                  onPressed: () => openUrl(Uri.base.resolve('/').toString()),
-                ),
-                onTap: () => onOpen('features'),
-              ),
-              if (featuresFailed) ...[
-                const Divider(height: 1),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    child: TextButton.icon(
-                      key: const ValueKey('sections-retry'),
-                      onPressed: _retry,
-                      icon: const Icon(Icons.refresh, size: 18),
-                      label: Text(context.tr('retry')),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 360 || MediaQuery.textScalerOf(context).scale(14) > 20;
+              final openSiteBtn = TextButton.icon(
+                icon: const Icon(Icons.open_in_new, size: 18),
+                label: Text(context.tr('openSite')),
+                onPressed: () => openUrl(Uri.base.resolve('/').toString()),
+              );
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    leading: Icon(Icons.toggle_on_outlined, color: context.pal.primary),
+                    title: Text(context.tr('sectionsSummary'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text(
+                      featuresFailed
+                          ? '—'
+                          : (_featuresLoaded
+                              ? '${context.tr('sectionsOn')}: ${Sections.all.length - f.disabledCount}/${Sections.all.length}'
+                              : '…'),
                     ),
+                    trailing: narrow ? null : openSiteBtn,
+                    onTap: () => onOpen('features'),
                   ),
-                ),
-              ],
-            ],
+                  if (narrow || featuresFailed) ...[
+                    const Divider(height: 1),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          alignment: WrapAlignment.end,
+                          children: [
+                            if (narrow) openSiteBtn,
+                            if (featuresFailed)
+                              TextButton.icon(
+                                key: const ValueKey('sections-retry'),
+                                onPressed: _retry,
+                                icon: const Icon(Icons.refresh, size: 18),
+                                label: Text(context.tr('retry')),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            },
           ),
         ),
         const SizedBox(height: 20),
@@ -801,7 +839,8 @@ class _OverviewScreenState extends State<OverviewScreen> {
                 ),
             ]),
           ),
-      ]),
+        ]),
+      ),
     );
   }
 

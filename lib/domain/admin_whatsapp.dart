@@ -449,3 +449,29 @@ String formatScheduledPushWhatsAppMessage(
   );
   return _joinLines([title, body, url]);
 }
+
+/// Formats the top announcement banner from [features] into a clean WhatsApp
+/// message with an attributed `?src=wa` link (or the external banner link).
+String formatBannerWhatsAppMessage(
+  FeatureSettings features, {
+  bool arabic = true,
+  String origin = kCanonicalOrigin,
+}) {
+  final text = _pickText(
+    {'bannerAr': features.bannerAr, 'bannerEn': features.bannerEn},
+    'bannerAr',
+    'bannerEn',
+    arabic: arabic,
+  );
+  if (text.isEmpty) return '';
+  final rawLink = features.bannerLink.trim();
+  final String? url;
+  if (rawLink.startsWith('http://') || rawLink.startsWith('https://')) {
+    url = rawLink;
+  } else {
+    final path = rawLink.startsWith('/') ? rawLink : '/';
+    final item = AdminShareItem(collection: path, arabic: arabic, origin: origin);
+    url = _attributedPath(features, path, item) ?? _attributedPath(features, '/', item);
+  }
+  return _joinLines([text, url]);
+}

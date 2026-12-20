@@ -71,12 +71,18 @@ class ArtAssets {
 bool reducedMotionRequested(MediaQueryData mq, {bool isWeb = kIsWeb}) =>
     mq.disableAnimations || (!isWeb && mq.accessibleNavigation);
 
+/// Context-scoped equivalent of [reducedMotionRequested] that subscribes only
+/// to [MediaQuery.disableAnimationsOf] (and [MediaQuery.accessibleNavigationOf]
+/// off-web), avoiding full [MediaQuery.of] rebuilds on unrelated viewport changes.
+bool reducedMotionOf(BuildContext context, {bool isWeb = kIsWeb}) =>
+    MediaQuery.disableAnimationsOf(context) || (!isWeb && MediaQuery.accessibleNavigationOf(context));
+
 /// Whether ambient (looping) motion may run here: not under `flutter test`,
 /// not when the OS asks for reduced motion or a screen reader, and only when
 /// the admin switch ([adminOn], `settings/features.heroMotion`) allows it.
 bool ambientMotionOn(BuildContext context, {bool adminOn = true}) {
   if (!adminOn || MotionEnv.isTest || MotionEnv.saveData) return false;
-  return !reducedMotionRequested(MediaQuery.of(context));
+  return !reducedMotionOf(context);
 }
 
 /// Whether HeroStage may run its ambient loops (Ken Burns, haze drift, ray shimmer).
@@ -448,9 +454,23 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
   /// Extra distance below the viewport that already counts as visible.
   double get viewportLead => 120;
 
+  /// Whether this state still needs scroll-position visibility checks.
+  /// One-shot consumers override this to return `false` once satisfied.
+  bool get shouldTrackViewportVisibility => true;
+
+  /// Detaches the active [ScrollPosition] listener immediately.
+  void detachViewportVisibility() {
+    _position?.removeListener(_check);
+    _position = null;
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!shouldTrackViewportVisibility) {
+      detachViewportVisibility();
+      return;
+    }
     final p = Scrollable.maybeOf(context)?.position;
     if (p != _position) {
       _position?.removeListener(_check);
@@ -461,7 +481,7 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
   }
 
   void _check() {
-    if (!mounted) return;
+    if (!mounted || !shouldTrackViewportVisibility) return;
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize || !box.attached) return;
     if (box.size.height <= 0) return;
@@ -476,7 +496,7 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
 
   @override
   void dispose() {
-    _position?.removeListener(_check);
+    detachViewportVisibility();
     super.dispose();
   }
 }
@@ -497,11 +517,25 @@ class Reveal extends StatefulWidget {
 }
 
 class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, ViewportVisibility<Reveal> {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 700))
+    ..addStatusListener(_onAnimationStatus);
+  CurvedAnimation? _curve;
   bool _static = true;
   bool _revealed = false;
+  bool _settled = false;
+
+  CurvedAnimation get _revealCurve => _curve ??= CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
 
   Object? get _storageId => widget.storageKey ?? widget.key ?? widget.child.key;
+
+  @override
+  bool get shouldTrackViewportVisibility => !_static && !_revealed;
+
+  void _onAnimationStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && !_settled && mounted) {
+      setState(() => _settled = true);
+    }
+  }
 
   void _restoreRevealedState() {
     if (_revealed) return;
@@ -510,12 +544,14 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
     final stored = PageStorage.maybeOf(context)?.readState(context, identifier: ('reveal', id));
     if (stored == true) {
       _revealed = true;
+      _settled = true;
       _c.value = 1;
     }
   }
 
   void _markRevealed() {
     _revealed = true;
+    detachViewportVisibility();
     final id = _storageId;
     if (id != null) {
       PageStorage.maybeOf(context)?.writeState(context, true, identifier: ('reveal', id));
@@ -532,10 +568,10 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
   void didChangeDependencies() {
     final width = MediaQuery.sizeOf(context).width;
     final platform = Theme.of(context).platform;
-    _static = reducedMotionRequested(MediaQuery.of(context)) ||
-        !heroAmbientLoopAllowed(platform: platform, width: width);
+    _static = reducedMotionOf(context) || !heroAmbientLoopAllowed(platform: platform, width: width);
     if (_static) {
       _revealed = true;
+      _settled = true;
       _c.value = 1;
     } else {
       _restoreRevealedState();
@@ -558,30 +594,32 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
 
   @override
   void dispose() {
+    _c.removeStatusListener(_onAnimationStatus);
+    _curve?.dispose();
     _c.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_static) return Opacity(opacity: 1, child: widget.child);
+    if (_static || _settled) return widget.child;
     if (_c.value == 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _check());
     }
-    final curve = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
+    final curve = _revealCurve;
     return NotificationListener<SizeChangedLayoutNotification>(
       onNotification: (_) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _check());
         return true;
       },
       child: SizeChangedLayoutNotifier(
-        child: AnimatedBuilder(
-          animation: curve,
-          child: widget.child,
-          builder: (context, child) => Opacity(
-            opacity: curve.value,
-            alwaysIncludeSemantics: true,
-            child: Transform.translate(offset: Offset(0, 28 * (1 - curve.value)), child: child),
+        child: FadeTransition(
+          opacity: curve,
+          alwaysIncludeSemantics: true,
+          child: AnimatedBuilder(
+            animation: curve,
+            child: widget.child,
+            builder: (context, child) => Transform.translate(offset: Offset(0, 28 * (1 - curve.value)), child: child),
           ),
         ),
       ),
@@ -607,8 +645,15 @@ class _LazyArtState extends State<LazyArt> with ViewportVisibility<LazyArt> {
   double get viewportLead => 600;
 
   @override
+  bool get shouldTrackViewportVisibility => !_load;
+
+  @override
   void onViewportVisibility(bool visible) {
-    if (visible && !_load) setState(() => _load = true);
+    if (visible && !_load) {
+      _load = true;
+      detachViewportVisibility();
+      setState(() {});
+    }
   }
 
   @override

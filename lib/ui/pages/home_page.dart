@@ -154,13 +154,26 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
   double get viewportLead => 400;
 
   @override
+  bool get shouldTrackViewportVisibility => !_active;
+
+  void _detachScrollListeners() {
+    detachViewportVisibility();
+    _scrollPosition?.removeListener(_onScroll);
+    _scrollPosition = null;
+  }
+
+  @override
   void didChangeDependencies() {
-    super.didChangeDependencies();
     if (!_restored) {
       _restored = true;
       if (PageStorage.maybeOf(context)?.readState(context, identifier: ('deferredHome', widget.storageKey)) == true) {
         _active = true;
       }
+    }
+    super.didChangeDependencies();
+    if (_active) {
+      _detachScrollListeners();
+      return;
     }
     final position = Scrollable.maybeOf(context)?.position;
     if (position != null && position.hasPixels && position.pixels != 0) {
@@ -174,11 +187,12 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
 
   @override
   void dispose() {
-    _scrollPosition?.removeListener(_onScroll);
+    _detachScrollListeners();
     super.dispose();
   }
 
   void _onScroll() {
+    if (_active) return;
     if ((_scrollPosition?.pixels ?? 0) != 0) {
       _userScrolled = true;
       if (visibleInViewport && !_active) _activate();
@@ -195,8 +209,10 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
 
   void _activate() {
     if (_active || !mounted) return;
+    _active = true;
+    _detachScrollListeners();
     PageStorage.maybeOf(context)?.writeState(context, true, identifier: ('deferredHome', widget.storageKey));
-    setState(() => _active = true);
+    setState(() {});
   }
 
   @override
@@ -1060,13 +1076,58 @@ class HeroVerse extends ConsumerWidget {
         ),
       ),
     );
-    final fadeDuration = MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 240);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: fadeDuration,
-      curve: Curves.easeOut,
-      child: verseContent,
-      builder: (_, value, child) => Opacity(opacity: value, child: child),
-    );
+    if (MediaQuery.disableAnimationsOf(context)) return verseContent;
+    return _HeroVerseFade(child: verseContent);
+  }
+}
+
+class _HeroVerseFade extends StatefulWidget {
+  final Widget child;
+  const _HeroVerseFade({required this.child});
+
+  @override
+  State<_HeroVerseFade> createState() => _HeroVerseFadeState();
+}
+
+class _HeroVerseFadeState extends State<_HeroVerseFade> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+  )..addStatusListener(_onStatus);
+  late final CurvedAnimation _opacity = CurvedAnimation(parent: _controller, curve: Curves.easeOut);
+  bool _done = false;
+  bool _started = false;
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && !_done && mounted) {
+      setState(() => _done = true);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_done) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _done = true;
+      _controller.value = 1;
+    } else if (!_started) {
+      _started = true;
+      _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeStatusListener(_onStatus);
+    _opacity.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_done) return widget.child;
+    return FadeTransition(opacity: _opacity, child: widget.child);
   }
 }
