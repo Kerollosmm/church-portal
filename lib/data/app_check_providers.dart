@@ -4,6 +4,7 @@ import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter/foundation.dart';
 
 import '../config/app_config.dart';
+import 'app_check_loader.dart';
 
 /// The App Check providers and lazy activation for `/ask` (ADR-029 / ADR-037).
 /// Pure selection logic ([selectAppCheckPlan]) is unit-tested in
@@ -94,6 +95,9 @@ Future<bool> _activateAppCheck() async {
     return false;
   }
   try {
+    if (kIsWeb) {
+      await ensureFirebaseAppCheckLoaded();
+    }
     await FirebaseAppCheck.instance
         .activate(providerWeb: plan.web, providerAndroid: plan.android, providerApple: plan.apple)
         .timeout(const Duration(seconds: 8));

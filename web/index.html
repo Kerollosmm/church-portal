@@ -317,8 +317,8 @@
     </div>
     <div id="splash-text" class="sr-only" role="status" aria-live="polite">جارٍ التحميل…</div>
   </div>
-  <script src="boot_splash.js"></script>
-  <script src="flutter_bootstrap.js" async fetchpriority="high"></script>
+  <script src="boot_splash.js" defer></script>
+  <script src="flutter_bootstrap.js" defer fetchpriority="high"></script>
   <!-- ADR-130: Privacy-light cookieless visitor measurement (Cloudflare Web Analytics).
        Loaded off the critical path (on window load) ONLY on the canonical production host
        (maximos-domadios-church.web.app) when CF_WEB_ANALYTICS_TOKEN is injected at build time

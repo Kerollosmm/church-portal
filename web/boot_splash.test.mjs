@@ -73,6 +73,7 @@ function runBootSplash({ search = '', savedLang = null, htmlLang = 'ar' } = {}) 
     lang: splashEl.getAttribute('lang'),
     heading: titleEl.textContent,
     loadingText: textEl.textContent,
+    ignoredScripts: sandbox.window.flutterfire_ignore_scripts,
   };
 }
 
@@ -106,5 +107,10 @@ describe('web/boot_splash.js locale handling (P17-4)', () => {
     assert.equal(res.dir, 'rtl');
     assert.equal(res.lang, 'ar');
     assert.equal(res.loadingText, 'جارٍ التحميل…');
+  });
+
+  test('ignores messaging, auth, and app-check FlutterFire bootstrap scripts', () => {
+    const res = runBootSplash();
+    assert.deepEqual(Array.from(res.ignoredScripts), ['messaging', 'auth', 'app-check']);
   });
 });

@@ -117,7 +117,7 @@ void main() {
       expect(html, contains('progress-track'));
       expect(html, contains('progress-bar'));
       expect(html, contains('class="sr-only"'));
-      expect(html, contains('<script src="boot_splash.js"></script>'));
+      expect(html, contains('<script src="boot_splash.js" defer></script>'));
       expect(bootSplashJs, contains("s.classList.add('gone')"));
       expect(html, contains('overflow-y: auto;'));
       expect(html, contains('background: #FBF3E4;'));
