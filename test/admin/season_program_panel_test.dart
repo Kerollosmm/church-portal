@@ -78,8 +78,15 @@ Future<void> _testHolyWeekFlow(WidgetTester tester) async {
   await _tapKey(tester, const Key('sp-holy-week-btn'));
   expect(find.byKey(const Key('sp-zero-guardrail')), findsNothing);
   expect(
-    [find.text('أحد الشعانين').evaluate().length, find.text('الجمعة العظيمة').evaluate().length, find.text('سبت النور').evaluate().length],
-    [1, 1, 1],
+    [
+      find.text('أحد الشعانين').evaluate().length,
+      find.text('الجناز العام').evaluate().length,
+      find.text('صلاة اللقان — خميس العهد').evaluate().length,
+      find.text('الجمعة العظيمة').evaluate().length,
+      find.text('سبت النور — أبو غلمسيس').evaluate().length,
+      find.text('قداس عيد القيامة').evaluate().length,
+    ],
+    [1, 1, 1, 1, 1, 1],
   );
 
   await _tapKey(tester, const Key('sp-holy-week-btn'));
@@ -96,9 +103,9 @@ Future<void> _testHolyWeekFlow(WidgetTester tester) async {
   Navigator.of(tester.element(find.byType(ScheduleDatePreviewSheet))).pop();
   await tester.pumpAndSettle();
 
+  // Holy Week is exempt from the >3-day warning when prayers exist: saves directly.
   await _tapKey(tester, const Key('editor-save'));
-  expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsOneWidget);
-  await _tapKey(tester, const Key('seasonReplaceGuardrailConfirm'));
+  expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsNothing);
   expect(repo.batchCalls, hasLength(1));
   final batch = repo.batchCalls.single;
   expect(
@@ -110,11 +117,64 @@ Future<void> _testHolyWeekFlow(WidgetTester tester) async {
     },
     {
       'deletes': [('liturgies', 'old1')],
-      'updateCount': 10,
+      'updateCount': 13,
       'seasonKey': 'holy_week',
       'order': 10,
     },
   );
+}
+
+Future<void> _testKiahkFlow(WidgetTester tester) async {
+  final repo = TestAdminBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('kiahk26', {
+          'key': 'kiahk',
+          'nameAr': 'شهر كيهك ٢٠٢٦',
+          'startsAt': DateTime.utc(2026, 12, 10, 4),
+          'endsAt': DateTime.utc(2027, 1, 6, 20),
+          'active': true,
+        }),
+      ],
+    },
+  );
+
+  await _openExistingSeason(tester, repo, seasonTitle: 'شهر كيهك ٢٠٢٦');
+  expect(find.byKey(const Key('sp-kiahk-btn')), findsOneWidget);
+  expect(find.byKey(const Key('sp-holy-week-btn')), findsNothing);
+  expect(find.byKey(const Key('sp-more-templates-btn')), findsOneWidget);
+
+  await _tapKey(tester, const Key('sp-kiahk-btn'));
+  expect(find.text('سهرات تسبحة كيهك'), findsNWidgets(4));
+  expect(find.text('قداس فجر الأحد'), findsNWidgets(4));
+
+  // Secondary templates remain accessible from the compact menu.
+  await _tapKey(tester, const Key('sp-more-templates-btn'));
+  expect(find.byKey(const Key('sp-tpl-menu-holy_week')), findsOneWidget);
+  expect(find.byKey(const Key('sp-tpl-menu-jonah_fast')), findsOneWidget);
+}
+
+Future<void> _testJonahFastFlow(WidgetTester tester) async {
+  final repo = TestAdminBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('jf27', {
+          'key': 'jonah_fast',
+          'nameAr': 'صوم يونان ٢٠٢٧',
+          'startsAt': DateTime.utc(2027, 2, 22, 4),
+          'endsAt': DateTime.utc(2027, 2, 25, 20),
+          'active': true,
+        }),
+      ],
+    },
+  );
+
+  await _openExistingSeason(tester, repo, seasonTitle: 'صوم يونان ٢٠٢٧');
+  expect(find.byKey(const Key('sp-jonah-fast-btn')), findsOneWidget);
+
+  await _tapKey(tester, const Key('sp-jonah-fast-btn'));
+  expect(find.textContaining('قداسات متأخرة'), findsNWidgets(3));
+  expect(find.text('قداس فصح يونان — الخميس'), findsOneWidget);
 }
 
 Future<void> _testRevivalFlow(WidgetTester tester) async {
@@ -193,8 +253,10 @@ void main() {
 
   group('Inline Seasonal Program Manager widget flows', () {
     testWidgets('1-Click Holy Week generator, append-vs-replace guard, inline CRUD/reorder, preview, and batched save', _testHolyWeekFlow);
+    testWidgets('1-Click Kiahk Vigils generator creates Saturday-night and Sunday dawn pairs with secondary menu', _testKiahkFlow);
+    testWidgets('1-Click Jonah\'s Fast generator creates Mon-Wed afternoon liturgies and Thu Passover', _testJonahFastFlow);
     testWidgets('Bulk Revival generator creates 10 daily rows with inline speaker & topic fields', _testRevivalFlow);
-    for (final width in [390.0, 1366.0]) {
+    for (final width in [320.0, 390.0, 1366.0]) {
       testWidgets('Arabic RTL layout renders populated schedule cleanly at ${width.toInt()}px with zero overflow', (t) => _testRtlLayout(t, width));
     }
   });

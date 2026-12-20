@@ -337,7 +337,16 @@ TestAdminBackend _seasonPresetRepo() {
     },
     initialCollections: {
       'seasons': [AdminDoc('s-holy', Map<String, dynamic>.of(seasonDoc))],
-      'liturgies': const [],
+      'liturgies': [
+        AdminDoc('hw1', {
+          'type': 'mass',
+          'nameAr': 'أحد الشعانين',
+          'seasonKey': 'holy_week',
+          'date': DateTime.utc(2026, 4, 12, 5),
+          'start': '07:00',
+          'visible': true,
+        }),
+      ],
     },
   );
 }

@@ -17,12 +17,13 @@ import 'admin_test_helpers.dart';
 final _start = DateTime.utc(2027, 4, 25, 4);
 final _end = DateTime.utc(2027, 5, 1, 22);
 
-AdminDoc _season(String id, String nameEn, {bool deleted = false}) => AdminDoc(id, {
+AdminDoc _season(String id, String nameEn, {bool deleted = false, bool replacesRegular = false}) => AdminDoc(id, {
   'key': 'holy_week',
   'nameAr': 'أسبوع الآلام',
   'nameEn': nameEn,
   'startsAt': _start,
   'endsAt': _end,
+  'replacesRegular': replacesRegular,
   if (deleted) 'deletedAt': DateTime.utc(2027, 1, 1),
 });
 
@@ -113,6 +114,60 @@ void main() {
       expect(validateDocument(def, doc(true)), isNull);
       expect(validateDocument(def, doc(false)), 'seasonReplaceDateOutsideWindow');
       expect(validateDocument(def, doc(null)), 'seasonReplaceDateOutsideWindow');
+    });
+  });
+
+  group('0-prayer hard-block and Holy Week >3-day exemption in SeasonPresetScreen', () {
+    testWidgets('blocks apply with 0 visible seasonal prayers and unblocks when replaceRegular is unticked', (tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(adminTestApp(
+        SeasonPresetScreen(repo: _repo(), now: () => _start.subtract(const Duration(days: 3))),
+      ));
+      await tester.pumpAndSettle();
+
+      await _pickHolyWeek(tester);
+      expect(find.byKey(const Key('seasonZeroPrayersBlocked')), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('presetApply'))).onPressed, isNull);
+
+      await tester.tap(find.byKey(const Key('presetOpt-replaceRegular')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('seasonZeroPrayersBlocked')), findsNothing);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('presetApply'))).onPressed, isNotNull);
+    });
+
+    testWidgets('Holy Week with >=1 visible prayer applies cleanly without >3-day warning', (tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repo = TestAdminBackend(initialCollections: {
+        'seasons': [_season('hw', 'Holy Week')],
+        'liturgies': [
+          AdminDoc('hw1', {
+            'type': 'mass',
+            'nameAr': 'أحد الشعانين',
+            'seasonKey': 'holy_week',
+            'date': _start,
+            'start': '07:00',
+            'visible': true,
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        SeasonPresetScreen(repo: repo, now: () => _start.subtract(const Duration(days: 3))),
+      ));
+      await tester.pumpAndSettle();
+
+      await _pickHolyWeek(tester);
+      expect(find.byKey(const Key('seasonZeroPrayersBlocked')), findsNothing);
+      await tester.tap(find.byKey(const Key('presetApply')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('presetApplyDialog')), findsOneWidget);
+      expect(find.byKey(const Key('presetReplaceLongWarn')), findsNothing);
     });
   });
 }

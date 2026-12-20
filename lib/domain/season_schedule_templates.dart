@@ -1,6 +1,7 @@
 // Pure-Dart seasonal schedule templates and bulk generators (no Flutter imports).
 import 'cairo_time.dart';
 import 'models.dart';
+import 'season_keys.dart';
 
 const int maxBulkRevivalDays = 31;
 enum ScheduleApplyMode { append, replace }
@@ -78,23 +79,65 @@ DateTime _cairoDay(DateTime t) { final c = CairoTime.calendarDate(t); return Cai
 
 const _holyWeekSpec = [
   (0, 'mass', 'أحد الشعانين', '07:00', '11:00'),
-  (1, 'praise', 'البصخة الصباحية — الاثنين', '09:00', '12:00'), (1, 'vespers', 'البصخة المسائية — الاثنين', '18:00', '21:00'),
-  (2, 'praise', 'البصخة الصباحية — الثلاثاء', '09:00', '12:00'), (2, 'vespers', 'البصخة المسائية — الثلاثاء', '18:00', '21:00'),
-  (3, 'praise', 'البصخة الصباحية — الأربعاء', '09:00', '12:00'), (3, 'vespers', 'البصخة المسائية — الأربعاء', '18:00', '21:00'),
-  (4, 'mass', 'خميس العهد', '08:00', '14:00'), (5, 'praise', 'الجمعة العظيمة', '06:00', '18:00'), (6, 'mass', 'سبت النور', '00:00', '06:00'),
+  (0, 'other', 'الجناز العام', '11:00', '12:00'),
+  (1, 'praise', 'البصخة الصباحية — الاثنين', '09:00', '12:00'),
+  (1, 'vespers', 'البصخة المسائية — الاثنين', '18:00', '21:00'),
+  (2, 'praise', 'البصخة الصباحية — الثلاثاء', '09:00', '12:00'),
+  (2, 'vespers', 'البصخة المسائية — الثلاثاء', '18:00', '21:00'),
+  (3, 'praise', 'البصخة الصباحية — الأربعاء', '09:00', '12:00'),
+  (3, 'vespers', 'البصخة المسائية — الأربعاء', '18:00', '21:00'),
+  (4, 'praise', 'صلاة اللقان — خميس العهد', '08:00', '10:00'),
+  (4, 'mass', 'خميس العهد', '10:00', '14:00'),
+  (5, 'praise', 'الجمعة العظيمة', '06:00', '18:00'),
+  (6, 'mass', 'سبت النور — أبو غلمسيس', '00:00', '06:00'),
+  (6, 'mass', 'قداس عيد القيامة', '19:00', '23:30'),
 ];
 
-class HolyWeekConfig {
+const _jonahFastSpec = [
+  (0, 'mass', 'قداس صوم يونان (قداسات متأخرة) — الاثنين', '13:00', '15:30'),
+  (1, 'mass', 'قداس صوم يونان (قداسات متأخرة) — الثلاثاء', '13:00', '15:30'),
+  (2, 'mass', 'قداس صوم يونان (قداسات متأخرة) — الأربعاء', '13:00', '15:30'),
+  (3, 'mass', 'قداس فصح يونان — الخميس', '08:00', '11:00'),
+];
+
+enum SeasonScheduleTemplateKind { holyWeek, kiahk, jonahFast }
+
+class SeasonTemplateConfig {
   final DateTime? startsAt, endsAt, fallbackAnchor;
   final String placeAr;
   final int uidSeed;
-  const HolyWeekConfig({this.startsAt, this.endsAt, this.fallbackAnchor, this.placeAr = '', this.uidSeed = 0});
+  const SeasonTemplateConfig({
+    this.startsAt,
+    this.endsAt,
+    this.fallbackAnchor,
+    this.placeAr = '',
+    this.uidSeed = 0,
+  });
 }
 
-DateTime _holyWeekAnchor(HolyWeekConfig cfg, DateTime? endDay) {
+class HolyWeekConfig extends SeasonTemplateConfig {
+  const HolyWeekConfig({super.startsAt, super.endsAt, super.fallbackAnchor, super.placeAr, super.uidSeed});
+}
+
+class SeasonScheduleTemplateSpec {
+  final SeasonScheduleTemplateKind kind;
+  final String seasonKey;
+  final String labelKey;
+  final String buttonKey;
+  final List<SeasonPrayerDraft> Function(SeasonTemplateConfig cfg) build;
+  const SeasonScheduleTemplateSpec({
+    required this.kind,
+    required this.seasonKey,
+    required this.labelKey,
+    required this.buttonKey,
+    required this.build,
+  });
+}
+
+DateTime _anchoredStart(SeasonTemplateConfig cfg, DateTime? endDay, int defaultSpanDays, DateTime defaultFallback) {
   if (cfg.startsAt != null) return _cairoDay(cfg.startsAt!);
-  if (endDay != null) return CairoTime.at(endDay.year, endDay.month, endDay.day - 6);
-  return _cairoDay(cfg.fallbackAnchor ?? DateTime.utc(2026, 4, 5));
+  if (endDay != null) return CairoTime.at(endDay.year, endDay.month, endDay.day - defaultSpanDays);
+  return _cairoDay(cfg.fallbackAnchor ?? defaultFallback);
 }
 
 DateTime _clampDay(DateTime day, DateTime? endDay) {
@@ -164,13 +207,131 @@ SeasonPrayerDraft _rebaseSingleDraft(SeasonPrayerDraft it, DateTime firstDay, Da
   return (items: [for (final it in drafts) _rebaseSingleDraft(it, firstDay, anchor, endDay)], rebased: true);
 }
 
-List<SeasonPrayerDraft> buildHolyWeekTemplate([HolyWeekConfig cfg = const HolyWeekConfig()]) {
+List<SeasonPrayerDraft> _buildOffsetTemplate(
+  List<(int, String, String, String, String)> spec,
+  SeasonTemplateConfig cfg, {
+  required String uidPrefix,
+  required int defaultSpanDays,
+  required DateTime defaultFallback,
+}) {
   final endDay = cfg.endsAt == null ? null : _cairoDay(cfg.endsAt!);
-  final anchor = _holyWeekAnchor(cfg, endDay);
+  final anchor = _anchoredStart(cfg, endDay, defaultSpanDays, defaultFallback);
   return [
-    for (var i = 0; i < _holyWeekSpec.length; i++)
-      SeasonPrayerDraft(uid: 'hw_${cfg.uidSeed}_$i', type: _holyWeekSpec[i].$2, nameAr: _holyWeekSpec[i].$3, date: _clampDay(CairoTime.at(anchor.year, anchor.month, anchor.day + _holyWeekSpec[i].$1), endDay), start: _holyWeekSpec[i].$4, end: _holyWeekSpec[i].$5, placeAr: cfg.placeAr.trim(), order: (i + 1) * 10),
+    for (var i = 0; i < spec.length; i++)
+      SeasonPrayerDraft(
+        uid: '${uidPrefix}_${cfg.uidSeed}_$i',
+        type: spec[i].$2,
+        nameAr: spec[i].$3,
+        date: _clampDay(CairoTime.at(anchor.year, anchor.month, anchor.day + spec[i].$1), endDay),
+        start: spec[i].$4,
+        end: spec[i].$5,
+        placeAr: cfg.placeAr.trim(),
+        order: (i + 1) * 10,
+      ),
   ];
+}
+
+List<SeasonPrayerDraft> buildHolyWeekTemplate([SeasonTemplateConfig cfg = const HolyWeekConfig()]) =>
+    _buildOffsetTemplate(
+      _holyWeekSpec,
+      cfg,
+      uidPrefix: 'hw',
+      defaultSpanDays: 6,
+      defaultFallback: DateTime.utc(2026, 4, 5),
+    );
+
+List<SeasonPrayerDraft> buildJonahFastTemplate([SeasonTemplateConfig cfg = const SeasonTemplateConfig()]) =>
+    _buildOffsetTemplate(
+      _jonahFastSpec,
+      cfg,
+      uidPrefix: 'jf',
+      defaultSpanDays: 3,
+      defaultFallback: DateTime.utc(2026, 2, 2),
+    );
+
+(DateTime, DateTime) _kiahkRange(SeasonTemplateConfig cfg) {
+  final startDay = cfg.startsAt != null
+      ? _cairoDay(cfg.startsAt!)
+      : (cfg.endsAt != null
+          ? CairoTime.at(_cairoDay(cfg.endsAt!).year, _cairoDay(cfg.endsAt!).month, _cairoDay(cfg.endsAt!).day - 27)
+          : _cairoDay(cfg.fallbackAnchor ?? DateTime.utc(2026, 12, 10)));
+  final endDay = cfg.endsAt != null
+      ? _cairoDay(cfg.endsAt!)
+      : CairoTime.at(startDay.year, startDay.month, startDay.day + 27);
+  return (startDay, endDay);
+}
+
+List<SeasonPrayerDraft> buildKiahkVigilsTemplate([SeasonTemplateConfig cfg = const SeasonTemplateConfig()]) {
+  final (startDay, endDay) = _kiahkRange(cfg);
+  if (endDay.isBefore(startDay)) return const [];
+  final place = cfg.placeAr.trim();
+  final items = <SeasonPrayerDraft>[];
+  for (var offset = 0;; offset++) {
+    final day = CairoTime.at(startDay.year, startDay.month, startDay.day + offset);
+    if (day.isAfter(endDay)) break;
+    if (CairoTime.calendarDate(day).weekday != DateTime.saturday) continue;
+    items.add(SeasonPrayerDraft(
+      uid: 'kiahk_${cfg.uidSeed}_${items.length}',
+      type: 'praise',
+      nameAr: 'سهرات تسبحة كيهك',
+      date: day,
+      start: '21:00',
+      end: '04:30',
+      placeAr: place,
+      order: (items.length + 1) * 10,
+    ));
+    final sunday = CairoTime.at(day.year, day.month, day.day + 1);
+    if (!sunday.isAfter(endDay)) {
+      items.add(SeasonPrayerDraft(
+        uid: 'kiahk_${cfg.uidSeed}_${items.length}',
+        type: 'mass',
+        nameAr: 'قداس فجر الأحد',
+        date: sunday,
+        start: '04:30',
+        end: '07:00',
+        placeAr: place,
+        order: (items.length + 1) * 10,
+      ));
+    }
+  }
+  return items;
+}
+
+final List<SeasonScheduleTemplateSpec> seasonScheduleTemplates = List.unmodifiable([
+  const SeasonScheduleTemplateSpec(
+    kind: SeasonScheduleTemplateKind.holyWeek,
+    seasonKey: SeasonKeys.holyWeek,
+    labelKey: 'spHolyWeekBtn',
+    buttonKey: 'sp-holy-week-btn',
+    build: buildHolyWeekTemplate,
+  ),
+  const SeasonScheduleTemplateSpec(
+    kind: SeasonScheduleTemplateKind.kiahk,
+    seasonKey: SeasonKeys.kiahk,
+    labelKey: 'spKiahkBtn',
+    buttonKey: 'sp-kiahk-btn',
+    build: buildKiahkVigilsTemplate,
+  ),
+  const SeasonScheduleTemplateSpec(
+    kind: SeasonScheduleTemplateKind.jonahFast,
+    seasonKey: SeasonKeys.jonahFast,
+    labelKey: 'spJonahFastBtn',
+    buttonKey: 'sp-jonah-fast-btn',
+    build: buildJonahFastTemplate,
+  ),
+]);
+
+SeasonScheduleTemplateSpec? primaryTemplateForSeasonKey(String seasonKey) {
+  final k = seasonKey.trim();
+  for (final spec in seasonScheduleTemplates) {
+    if (spec.seasonKey == k) return spec;
+  }
+  return null;
+}
+
+List<SeasonScheduleTemplateSpec> secondaryTemplatesForSeasonKey(String seasonKey) {
+  final k = seasonKey.trim();
+  return [for (final spec in seasonScheduleTemplates) if (spec.seasonKey != k) spec];
 }
 
 class RevivalBulkConfig {
