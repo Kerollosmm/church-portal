@@ -424,7 +424,7 @@ void main() {
       expect(OccasionConfig.fromMap(c.toMap()), c);
     });
 
-    test('the switch happens at Cairo midnight, not UTC midnight (winter and summer time)', () async {
+    test('the switch happens at Cairo Vespers (18:00 Africa/Cairo), winter and summer time', () async {
       ProviderContainer at(DateTime utc) {
         final c = ProviderContainer(overrides: [
           repositoryProvider.overrideWithValue(SeedRepository(_seed(const {
@@ -441,12 +441,12 @@ void main() {
         return (await _active(at(utc))).key;
       }
 
-      // 25 Apr 2027 (EET, UTC+2): Holy Week starts at 22:00 UTC on the 24th.
-      expect(await keyAt(DateTime.utc(2027, 4, 24, 21, 59)), ThemePresets.goldenHour);
-      expect(await keyAt(DateTime.utc(2027, 4, 24, 22, 0)), ThemePresets.holyWeek);
-      // 2 May 2027 (EEST, UTC+3 since 30 Apr): the Resurrection starts at 21:00 UTC on 1 May.
-      expect(await keyAt(DateTime.utc(2027, 5, 1, 20, 59)), ThemePresets.holyWeek);
-      expect(await keyAt(DateTime.utc(2027, 5, 1, 21, 0)), ThemePresets.resurrection);
+      // 25 Apr 2027 (EET, UTC+2): Palm Sunday Vespers is 18:00 Cairo = 16:00 UTC on 24 Apr.
+      expect(await keyAt(DateTime.utc(2027, 4, 24, 15, 59)), ThemePresets.goldenHour);
+      expect(await keyAt(DateTime.utc(2027, 4, 24, 16, 0)), ThemePresets.holyWeek);
+      // 2 May 2027 (EEST, UTC+3 since 30 Apr): Easter Eve Vespers is 18:00 Cairo = 15:00 UTC on 1 May.
+      expect(await keyAt(DateTime.utc(2027, 5, 1, 14, 59)), ThemePresets.holyWeek);
+      expect(await keyAt(DateTime.utc(2027, 5, 1, 15, 0)), ThemePresets.resurrection);
     });
   });
 

@@ -501,7 +501,7 @@ class FeatureSettings {
         'bannerAr': bannerAr,
         'bannerEn': bannerEn,
         'bannerLink': bannerLink,
-        'theme': theme,
+        'theme': ThemePresets.isFirestoreKey(theme) ? theme : ThemePresets.goldenHour,
         'pageHeaders': {
           for (final k in CustomizablePages.all)
             if (pageHeaders[k] != null && !pageHeaders[k]!.isEmpty) k: pageHeaders[k]!.toMap(),

@@ -806,7 +806,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final noon = CairoTime.at(_currentDate.year, _currentDate.month, _currentDate.day, 12 * 60);
     final seasonSet = (seasons == null || seasonsLoading)
         ? const <Verse>[]
-        : features.seasonVerses.activeSet(seasons.value ?? const [], noon);
+        : features.seasonVerses.activeSetForLiturgicalDate(seasons.value ?? const [], _currentDate);
     final verse = seasonsLoading
         ? null
         : resolveSeasonalVerse(features.dailyVerse, verses, noon, day: _currentDate, seasonSet: seasonSet);

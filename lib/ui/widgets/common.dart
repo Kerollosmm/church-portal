@@ -201,7 +201,7 @@ class PageHeader extends ConsumerWidget {
     final wide = w >= 900;
     final phone = w < 600;
     final pad = phone ? 16.0 : (wide ? 40.0 : 24.0);
-    final motion = ref.watch(featuresProvider.select((f) => f.heroMotion));
+    final motion = ref.watch(effectiveHeroMotionProvider);
     final tint = ref.watch(featuresProvider.select((f) => f.heroSeasonTint));
     final sub = subtitle?.trim() ?? '';
     return Stack(

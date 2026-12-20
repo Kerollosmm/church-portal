@@ -560,6 +560,9 @@ class ActiveTheme {
   final ThemePalette palette;
   const ActiveTheme(this.key, this.source, this.palette);
 
+  /// Whether this theme permits hero video and ambient motion (false for Holy Week).
+  bool get allowsHeroMotion => !ThemePresets.requiresStaticHero(key);
+
   @override
   bool operator ==(Object other) =>
       other is ActiveTheme && other.key == key && other.source == source && other.palette == palette;
@@ -569,7 +572,7 @@ class ActiveTheme {
 }
 
 /// Resolves `settings/features` (selected theme, admin ranges, the active
-/// church season, Coptic Easter on the Cairo calendar day, colour edits)
+/// church season, Coptic Easter on the Vespers liturgical day, colour edits)
 /// into the theme in force (ADR-025, ADR-043). Equal values do not notify,
 /// so the app rebuilds its theme only when the theme actually changes.
 ///
@@ -581,11 +584,19 @@ class ActiveTheme {
 /// `occasions.followSeason` is on.
 final activeThemeProvider = Provider<ActiveTheme>((ref) {
   final f = ref.watch(featuresProvider);
-  final now = ref.watch(nowProvider).value ?? DateTime.now();
-  final c = CairoTime.fromInstant(now);
+  final day = ref.watch(liturgicalDayProvider.select((d) => d.date));
   final keys = f.occasions.followSeason ? ref.watch(activeSeasonKeysProvider).split(',') : const <String>[];
-  final r = f.themeOn(DateTime.utc(c.year, c.month, c.day), activeSeasonKeys: keys);
+  final r = f.themeOn(day, activeSeasonKeys: keys);
   return ActiveTheme(r.theme, r.source, f.occasions.paletteFor(r.theme));
+});
+
+/// Effective hero motion flag: respects `settings/features.heroMotion` while
+/// enforcing a calm static hero whenever the active theme requires one
+/// (e.g. Holy Week via any activation path) without mutating persisted settings.
+final effectiveHeroMotionProvider = Provider<bool>((ref) {
+  final heroMotion = ref.watch(featuresProvider.select((f) => f.heroMotion));
+  final allows = ref.watch(activeThemeProvider.select((t) => t.allowsHeroMotion));
+  return heroMotion && allows;
 });
 
 /// Keys of the church seasons active now (ADR-043), sorted and joined by
