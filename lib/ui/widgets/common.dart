@@ -420,7 +420,7 @@ class _SkeletonBoxState extends State<SkeletonBox> with SingleTickerProviderStat
       if (_c.isAnimating) _c.stop();
       if (!suppressed && waitForSignal) {
         _waiter.waitOnce(
-          ContentReady.whenSignalled,
+          () => ContentReady.whenSignalled,
           isMounted: () => mounted,
           onReady: () => _sync(rebuild: true),
         );
@@ -483,7 +483,7 @@ class _BootSafeSpinnerState extends State<BootSafeSpinner> {
     super.didChangeDependencies();
     if (ContentReady.isWeb && !ContentReady.signalled) {
       _waiter.waitOnce(
-        ContentReady.whenSignalled,
+        () => ContentReady.whenSignalled,
         isMounted: () => mounted,
         onReady: () => setState(() {}),
       );
@@ -1267,23 +1267,30 @@ class _FooterState extends ConsumerState<Footer> {
         // ignored by the intrinsic height SliverFillRemaining measures).
         Positioned.fill(
           child: ExcludeSemantics(
-            child: ShaderMask(
-              blendMode: BlendMode.dstIn,
-              shaderCallback: (r) => const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0x00000000), Color(0xFF000000)], // palette-exempt: alpha mask, not a colour
-                stops: [0.05, 0.5],
-              ).createShader(r),
-              child: sceneArt(
-                context,
-                Image.asset(
-                  wide ? ArtAssets.heroWide : ArtAssets.heroWideSmall,
-                  fit: BoxFit.cover,
-                  alignment: const Alignment(0, 0.75),
-                  cacheWidth: heroCacheWidth(context, wide ? ArtAssets.heroWide : ArtAssets.heroWideSmall),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                sceneArt(
+                  context,
+                  Image.asset(
+                    wide ? ArtAssets.heroWide : ArtAssets.heroWideSmall,
+                    fit: BoxFit.cover,
+                    alignment: const Alignment(0, 0.75),
+                    cacheWidth: heroCacheWidth(context, wide ? ArtAssets.heroWide : ArtAssets.heroWideSmall),
+                  ),
                 ),
-              ),
+                DecoratedBox(
+                  key: const Key('footerTopFade'),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [context.pal.background, context.pal.background.withValues(alpha: 0)],
+                      stops: const [0.05, 0.5],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

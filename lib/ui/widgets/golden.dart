@@ -16,7 +16,7 @@ import 'hero_feather.dart';
 import 'hero_motion_flag.dart';
 import 'hero_video.dart' deferred as hero_clip;
 
-export 'hero_feather.dart' show BottomFeather;
+export 'hero_feather.dart' show BottomFeather, foldBottomFeatherIntoGradient;
 
 /// "Golden hour" building blocks (docs/design/direction.md, ADR-022): the
 /// warm backdrop, translucent panels, the hanging seal tab, poster headings,
@@ -736,9 +736,17 @@ class HeroStage extends StatefulWidget {
 }
 
 class _HeroStageState extends State<HeroStage>
-    with SingleTickerProviderStateMixin, ViewportVisibility<HeroStage>, WidgetsBindingObserver {
+    with TickerProviderStateMixin, ViewportVisibility<HeroStage>, WidgetsBindingObserver {
   // One slow master clock (60 s); every layer derives its phase from it.
   late final AnimationController _clock = AnimationController(vsync: this, duration: HeroAmbientSpec.clock);
+  late final AnimationController _stillFade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 500),
+  );
+  late final Animation<double> _stillFadeAnim = CurvedAnimation(
+    parent: _stillFade,
+    curve: Curves.easeOut,
+  );
   bool _canAnimate = false;
   bool _ambient = false;
   bool _videoOn = false;
@@ -809,7 +817,7 @@ class _HeroStageState extends State<HeroStage>
     }
     if (_layersScheduled) return;
     _layersScheduled = true;
-    ContentReady.whenIdle.then((_) {
+    ContentReady.whenIdlePriority(IdlePriority.ambient).then((_) {
       if (!mounted) return;
       final delay = HeroStage.debugPostQuietDelayOverride ?? HeroStage.postQuietDelay;
       _quietTimer?.cancel();
@@ -894,7 +902,7 @@ class _HeroStageState extends State<HeroStage>
     }
     if (!_bootReady && _needsClock) {
       _idleWaiter.waitOnce(
-        ContentReady.whenIdle,
+        () => ContentReady.whenIdlePriority(IdlePriority.ambient),
         isMounted: () => mounted,
         onReady: () {
           _sync();
@@ -910,6 +918,8 @@ class _HeroStageState extends State<HeroStage>
     _quietTimer = null;
     userMotionPaused.removeListener(_onUserPauseChanged);
     WidgetsBinding.instance.removeObserver(this);
+    (_stillFadeAnim as CurvedAnimation).dispose();
+    _stillFade.dispose();
     _clock.dispose();
     super.dispose();
   }
@@ -925,20 +935,30 @@ class _HeroStageState extends State<HeroStage>
       fit: BoxFit.cover,
       alignment: widget.alignment,
       gaplessPlayback: true,
+      opacity: _stillFadeAnim,
       cacheWidth: heroCacheWidth(context, stillName),
-      // First paint: fade in from the backdrop instead of popping in.
-      frameBuilder: (context, child, frame, sync) => sync
-          ? child
-          : AnimatedOpacity(
-              opacity: frame == null ? 0 : 1,
-              duration: const Duration(milliseconds: 500),
-              curve: Curves.easeOut,
-              child: child,
-            ),
+      // First paint: fade in via Image's opacity animation (zero saveLayer).
+      frameBuilder: (context, child, frame, sync) {
+        if (sync) {
+          if (_stillFade.value != 1) _stillFade.value = 1;
+        } else if (frame != null &&
+            _stillFade.status != AnimationStatus.forward &&
+            _stillFade.status != AnimationStatus.completed) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                _stillFade.status != AnimationStatus.forward &&
+                _stillFade.status != AnimationStatus.completed) {
+              _stillFade.forward();
+            }
+          });
+        }
+        return child;
+      },
     );
+    final featheredStill = sceneArt(context, _feather(still));
     // Ken Burns only on the painting: the video carries its own motion and
     // must stay registered with its poster. Also stay still on web until
-    // ContentReady.whenIdle completes.
+    // ContentReady.whenIdlePriority(IdlePriority.ambient) completes.
     final kenBurns = _ambient && !_videoOn && _bootReady;
     final art = context.pal;
     final tintColors = widget.tint ? art.heroTint : null;
@@ -947,20 +967,17 @@ class _HeroStageState extends State<HeroStage>
     final stage = ExcludeSemantics(
       child: ClipRect(
         child: Stack(fit: StackFit.expand, children: [
-          RepaintBoundary(
-            child: sceneArt(
-                context,
-                _feather(kenBurns
-                    ? AnimatedBuilder(
-                        animation: _clock,
-                        child: still,
-                        builder: (context, child) => Transform.scale(
-                          scale: 1 + 0.06 * (0.5 - 0.5 * math.cos(_clock.value * 2 * math.pi)),
-                          child: child,
-                        ),
-                      )
-                    : still)),
-          ),
+          kenBurns
+              ? AnimatedBuilder(
+                  animation: _clock,
+                  child: featheredStill,
+                  builder: (context, child) => Transform.scale(
+                    alignment: Alignment.bottomCenter,
+                    scale: 1 + 0.06 * (0.5 - 0.5 * math.cos(_clock.value * 2 * math.pi)),
+                    child: child,
+                  ),
+                )
+              : featheredStill,
           // The bundled clip only: the YouTube hero video library was removed
           // (owner request, 4 Nov 2026 — ADR-036).
           if (_videoOn && _clipReady && _postQuietReady && widget.video != null)
@@ -997,20 +1014,26 @@ class _HeroStageState extends State<HeroStage>
                     ),
                   ))),
             ),
-          // Season wash (ADR-050): a still gradient above every layer.
+          // Season wash (ADR-050): a still gradient above every layer with
+          // BottomFeather folded straight into the gradient stops (zero ShaderMask).
           if (tintColors != null)
             IgnorePointer(
-              child: _feather(DecoratedBox(
-                key: const Key('heroSeasonTint'),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: tintColors,
-                    stops: art.heroTintStops,
+              child: () {
+                final folded = widget.fadeBottom
+                    ? foldBottomFeatherIntoGradient(tintColors, art.heroTintStops)
+                    : (colors: tintColors, stops: art.heroTintStops);
+                return DecoratedBox(
+                  key: const Key('heroSeasonTint'),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: folded.colors,
+                      stops: folded.stops,
+                    ),
                   ),
-                ),
-              )),
+                );
+              }(),
             ),
         ]),
       ),

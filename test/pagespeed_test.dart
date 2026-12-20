@@ -104,7 +104,12 @@ void main() {
 
     test('bundled fonts do not trigger duplicate preload or @font-face vs CanvasKit transfers', () {
       expect(html, contains('<script src="boot_font.js"></script>'));
-      for (final required in const ['assets/assets/fonts/Lalezar-Regular.ttf', "new FontFace('Lalezar'"]) {
+      for (final required in const [
+        'assets/assets/fonts/Lalezar-Regular.ttf',
+        'assets/assets/fonts/IBMPlexSansArabic-Regular.ttf',
+        "family: 'Lalezar'",
+        'new FontFace(family,',
+      ]) {
         expect(bootFontJs, contains(required));
       }
       for (final forbidden in const ['@font-face', 'rel="preload" href="assets/assets/fonts/', 'IBMPlexSansArabic-Regular.ttf']) {
@@ -123,7 +128,7 @@ void main() {
       expect(html, contains('progress-track'));
       expect(html, contains('progress-bar'));
       expect(html, contains('class="sr-only"'));
-      expect(html, contains('<script src="boot_splash.js"></script>'));
+      expect(html, contains('<script src="boot_splash.js" defer></script>'));
       expect(bootSplashJs, contains("s.classList.add('gone')"));
       expect(html, contains('overflow-y: auto;'));
       expect(html, contains('background: #FBF3E4;'));
@@ -142,8 +147,8 @@ void main() {
     });
 
     test('the loading screen waits for the first real content, with a cap (ADR-038)', () {
-      // Hidden by the app's "app-content-ready" event, not by the first frame alone.
-      expect(bootSplashJs, contains("window.addEventListener('app-content-ready', splashDone)"));
+      // Hidden only after both "app-content-ready" AND "flutter-first-frame".
+      expect(bootSplashJs, contains('if (appStarted) splashDone();'));
       final contentReadyIdx = bootSplashJs.indexOf("window.addEventListener('app-content-ready'");
       final contentReadySnippet = bootSplashJs.substring(contentReadyIdx, contentReadyIdx + 240);
       expect(contentReadySnippet, contains("performance.mark('app-content-ready')"));
@@ -246,7 +251,8 @@ void main() {
       }
       final all = (app['headers'] as List).cast<Map<String, dynamic>>().firstWhere((h) => h['source'] == '**');
       final keys = {for (final h in (all['headers'] as List).cast<Map<String, dynamic>>()) h['key']: h['value']};
-      expect(keys['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups');
+      expect(keys['Cross-Origin-Opener-Policy'], 'same-origin');
+      expect(keys['Cross-Origin-Embedder-Policy'], 'credentialless');
     });
   });
 }

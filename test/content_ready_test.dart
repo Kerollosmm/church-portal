@@ -210,5 +210,68 @@ void main() {
       expect(find.byKey(const Key('heroVerse')), findsOneWidget);
       expect(find.byKey(const Key('heroVerseLoading')), findsNothing);
     });
+
+    test('tiered idle queue drains interactive -> ambient -> background FIFO with per-task yields', () async {
+      ContentReady.resetForTest();
+      ContentReady.debugIsWebOverride = true;
+      addTearDown(ContentReady.resetForTest);
+
+      final order = <String>[];
+      final pendingYields = <void Function()>[];
+      ContentReady.debugAfterIdleOverride = (fn) => fn();
+      ContentReady.debugYieldIdleOverride = (fn) => pendingYields.add(fn);
+
+      unawaited(ContentReady.whenIdlePriority(IdlePriority.background).then((_) => order.add('bg-1')));
+      unawaited(ContentReady.whenIdlePriority(IdlePriority.ambient).then((_) => order.add('amb-1')));
+      unawaited(ContentReady.whenIdlePriority(IdlePriority.interactive).then((_) => order.add('int-1')));
+      unawaited(ContentReady.whenIdlePriority(IdlePriority.interactive).then((_) => order.add('int-2')));
+      unawaited(ContentReady.whenIdle.then((_) => order.add('bg-2-alias')));
+
+      ContentReady.signal();
+      await Future<void>.delayed(Duration.zero);
+      expect(ContentReady.idle, isTrue);
+      expect(order, ['int-1']);
+      expect(pendingYields, hasLength(1));
+
+      for (final expected in [
+        ['int-1', 'int-2'],
+        ['int-1', 'int-2', 'amb-1'],
+        ['int-1', 'int-2', 'amb-1', 'bg-1'],
+        ['int-1', 'int-2', 'amb-1', 'bg-1', 'bg-2-alias'],
+      ]) {
+        pendingYields.removeAt(0)();
+        await Future<void>.delayed(Duration.zero);
+        expect(order, expected);
+      }
+      expect(pendingYields, isEmpty);
+    });
+
+    test('ContentReadyWaiter.waitOnce invokes factory once while armed and enqueues one idle turn', () async {
+      ContentReady.resetForTest();
+      ContentReady.debugIsWebOverride = true;
+      addTearDown(ContentReady.resetForTest);
+
+      final pendingYields = <void Function()>[];
+      ContentReady.debugAfterIdleOverride = (fn) => fn();
+      ContentReady.debugYieldIdleOverride = (fn) => pendingYields.add(fn);
+
+      final waiter = ContentReadyWaiter();
+      var factoryCalls = 0;
+      var readyCalls = 0;
+      Future<void> create() {
+        factoryCalls++;
+        return ContentReady.whenIdlePriority(IdlePriority.ambient);
+      }
+
+      waiter.waitOnce(create, isMounted: () => true, onReady: () => readyCalls++);
+      waiter.waitOnce(create, isMounted: () => true, onReady: () => readyCalls++);
+      waiter.waitOnce(create, isMounted: () => true, onReady: () => readyCalls++);
+      expect(factoryCalls, 1);
+
+      ContentReady.signal();
+      await Future<void>.delayed(Duration.zero);
+      expect(readyCalls, 1);
+      expect(pendingYields, isEmpty);
+    });
   });
 }

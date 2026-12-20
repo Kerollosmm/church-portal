@@ -937,6 +937,83 @@ Query<Map<String, dynamic>> publicContentQuery(
   return effectiveLimit > 0 ? filtered.limit(effectiveLimit) : filtered;
 }
 
+/// Single-subscription replay-1 wrapper used by [FirestoreRepository.prewarmBootstrap]
+/// so `settings/church` and `settings/features` open immediately without issuing
+/// a second Firestore listener when providers later attach.
+@visibleForTesting
+class PrewarmedStream<T> {
+  StreamSubscription<T>? _sub;
+  StreamController<T>? _downstream;
+  T? _latestValue;
+  bool _hasValue = false;
+  Object? _latestError;
+  StackTrace? _latestStack;
+  bool _hasError = false;
+  bool _done = false;
+  bool _consumed = false;
+
+  PrewarmedStream(Stream<T> source) {
+    _sub = source.listen(
+      (value) {
+        _latestValue = value;
+        _hasValue = true;
+        _latestError = null;
+        _latestStack = null;
+        _hasError = false;
+        final d = _downstream;
+        if (d != null && !d.isClosed) d.add(value);
+      },
+      onError: (Object error, StackTrace stack) {
+        _latestError = error;
+        _latestStack = stack;
+        _hasError = true;
+        final d = _downstream;
+        if (d != null && !d.isClosed) d.addError(error, stack);
+      },
+      onDone: () {
+        _done = true;
+        final d = _downstream;
+        if (d != null && !d.isClosed) d.close();
+      },
+    );
+  }
+
+  /// Whether [take] has already handed this stream to a downstream consumer.
+  bool get isConsumed => _consumed;
+
+  /// Consumes the prewarmed stream, immediately replaying the buffered latest
+  /// value and/or error (value first, then error) before forwarding subsequent
+  /// events from the same subscription.
+  Stream<T> take() {
+    assert(!_consumed, 'PrewarmedStream.take() may only be called once');
+    _consumed = true;
+    late final StreamController<T> out;
+    out = StreamController<T>(
+      onListen: () {
+        _downstream = out;
+        if (_hasValue) {
+          out.add(_latestValue as T);
+        }
+        if (_hasError) {
+          out.addError(_latestError!, _latestStack);
+        }
+        if (_done) {
+          out.close();
+        }
+      },
+      onPause: () => _sub?.pause(),
+      onResume: () => _sub?.resume(),
+      onCancel: () async {
+        _downstream = null;
+        final s = _sub;
+        _sub = null;
+        await s?.cancel();
+      },
+    );
+    return out.stream;
+  }
+}
+
 /// Live Firestore implementation (offline persistence is enabled at startup).
 ///
 /// Fallback rules: if `settings/church` does not exist (database not seeded
@@ -987,6 +1064,16 @@ class FirestoreRepository implements ContentRepository {
   final ValueNotifier<bool> _servingSeed = ValueNotifier<bool>(false);
   final Set<String> _fallbackStreams = {};
   int _settingsListenerCount = 0;
+  PrewarmedStream<ChurchSettings>? _prewarmedSettings;
+  PrewarmedStream<FeatureSettings>? _prewarmedFeatures;
+
+  /// Starts the `settings/church` and `settings/features` snapshot listeners
+  /// immediately on cold boot so the browser dispatches those requests before
+  /// the first Flutter frame finishes building (zero duplicate listeners).
+  void prewarmBootstrap() {
+    _prewarmedSettings ??= PrewarmedStream<ChurchSettings>(_settingsLive());
+    _prewarmedFeatures ??= PrewarmedStream<FeatureSettings>(_featuresLive());
+  }
 
   @override
   ValueListenable<bool> get servingSeed => _servingSeed;
@@ -1073,10 +1160,12 @@ class FirestoreRepository implements ContentRepository {
     T Function(String, Map<String, dynamic>) f, {
     int Function(T a, T b)? sort,
   }) {
-    final list = snap.docs
-        .where((d) => !isSoftDeleted(d.data()))
-        .map((d) => f(d.id, normalizeDoc(d.data())))
-        .toList();
+    final list = <T>[];
+    for (final d in snap.docs) {
+      final raw = d.data();
+      if (isSoftDeleted(raw)) continue;
+      list.add(f(d.id, normalizeDoc(raw)));
+    }
     if (sort != null) list.sort(sort);
     return list;
   }
@@ -1128,15 +1217,15 @@ class FirestoreRepository implements ContentRepository {
     var hasForwardedNonEmpty = false;
     final raw = _publicQuery(name).snapshots().where((snap) {
       // Skip pure cache->server metadata sync transitions that add no doc changes.
-      final skip = hasForwardedNonEmpty && snap.docChanges.isEmpty && !snap.metadata.isFromCache;
-      if (!skip && snap.docs.any((d) => !isSoftDeleted(d.data()))) {
-        hasForwardedNonEmpty = true;
-      }
-      return !skip;
-    }).map((snap) => (
-          value: _docs(snap, f, sort: sort),
-          isFromCache: snap.metadata.isFromCache,
-        ));
+      return !(hasForwardedNonEmpty && snap.docChanges.isEmpty && !snap.metadata.isFromCache);
+    }).map((snap) {
+      final list = _docs(snap, f, sort: sort);
+      if (list.isNotEmpty) hasForwardedNonEmpty = true;
+      return (
+        value: list,
+        isFromCache: snap.metadata.isFromCache,
+      );
+    });
     return guardTimeSensitive<T>(
       raw: raw,
       gate: _gate,
@@ -1270,6 +1359,24 @@ class FirestoreRepository implements ContentRepository {
     return controller.stream;
   }
 
+  Stream<ChurchSettings> _takeSettingsLive() {
+    final pre = _prewarmedSettings;
+    if (pre != null && !pre.isConsumed) {
+      _prewarmedSettings = null;
+      return pre.take();
+    }
+    return _settingsLive();
+  }
+
+  Stream<FeatureSettings> _takeFeaturesLive() {
+    final pre = _prewarmedFeatures;
+    if (pre != null && !pre.isConsumed) {
+      _prewarmedFeatures = null;
+      return pre.take();
+    }
+    return _featuresLive();
+  }
+
   Future<ChurchSettings?> _readSettingsCache() async {
     if (!_hasLocalPersistence) return null;
     final d = await db.doc('settings/church').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
@@ -1292,7 +1399,7 @@ class FirestoreRepository implements ContentRepository {
   Stream<ChurchSettings> settings() => _guard(
         'settings',
         () => watchWithFallback<ChurchSettings>(
-          live: _settingsLive(),
+          live: _takeSettingsLive(),
           timeout: streamWatchdogTimeout,
           readCache: _readSettingsCache,
           loadFallback: _seedSettings,
@@ -1307,7 +1414,7 @@ class FirestoreRepository implements ContentRepository {
   Stream<FeatureSettings> features() => _guard(
         'features',
         () => watchWithFallback<FeatureSettings>(
-          live: _featuresLive(),
+          live: _takeFeaturesLive(),
           timeout: streamWatchdogTimeout,
           readCache: _readFeaturesCache,
           refreshServer: () async {

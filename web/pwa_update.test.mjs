@@ -364,13 +364,21 @@ describe('web/pwa_update.js external update detector and toast', () => {
     assert.equal(sim.reloadCalls, 0, 'must never auto-reload without user tap');
   });
 
-  test('starts on flutter-first-frame fallback and throttles visibility resume to 60 seconds', async () => {
+  test('delays start after flutter-first-frame via 12s fallback and throttles visibility resume to 60 seconds', async () => {
     let commit = 'commit-a';
     const sim = createSandbox({
       fetch: async () => ({ ok: true, async json() { return { commit }; } }),
     });
 
     sim.fireWindowEvent('flutter-first-frame');
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 0, 'flutter-first-frame must wait for app-content-ready or 12s fallback');
+    assert.equal(sim.getRegistrationCalls, 0, 'SW registration check must wait for app-content-ready or 12s fallback');
+    const fallbackTimers = sim.scheduledTimeouts.filter((t) => t.ms === 12_000 && !t.cleared);
+    assert.equal(fallbackTimers.length, 1, 'expected one 12s post-first-frame fallback timer');
+
+    // Fallback fires when app-content-ready never arrives
+    sim.runPendingTimeouts();
     await flushMicrotasks();
     assert.equal(sim.fetchCalls.length, 1);
 
@@ -393,6 +401,21 @@ describe('web/pwa_update.js external update detector and toast', () => {
     await flushMicrotasks();
     assert.equal(sim.fetchCalls.length, 2);
     assert.ok(sim.getToast());
+  });
+
+  test('app-content-ready clears pending 12s flutter-first-frame fallback timer', async () => {
+    const sim = createSandbox({
+      fetch: async () => ({ ok: true, async json() { return { commit: 'commit-early' }; } }),
+    });
+
+    sim.fireWindowEvent('flutter-first-frame');
+    const fallbackTimer = sim.scheduledTimeouts.find((t) => t.ms === 12_000);
+    assert.ok(fallbackTimer && !fallbackTimer.cleared);
+
+    sim.fireWindowEvent('app-content-ready');
+    await flushMicrotasks();
+    assert.equal(fallbackTimer.cleared, true, 'app-content-ready must cancel the fallback timer');
+    assert.equal(sim.fetchCalls.length, 1);
   });
 
   test('polls every 15 minutes only while document is visible', async () => {

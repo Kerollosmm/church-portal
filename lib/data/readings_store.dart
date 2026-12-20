@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
@@ -53,6 +53,7 @@ class ReadingsStore {
   final String _katamerosApiBase;
   final FirestoreReadingReader _firestoreReader;
   final bool Function()? isOffline;
+  final Future<void> Function()? yieldBetweenDays;
   @visibleForTesting
   final Future<void> Function(SharedPreferences prefs, String key, String value)? cacheWriter;
   @visibleForTesting
@@ -66,6 +67,7 @@ class ReadingsStore {
     String? katamerosApiBase,
     FirestoreReadingReader? firestoreReader,
     this.isOffline,
+    this.yieldBetweenDays,
     this.cacheWriter,
     this.onCacheDecode,
   })  : _client = client ?? http.Client(),
@@ -352,6 +354,7 @@ class ReadingsStore {
     List<String> dates,
     int maxConcurrency, {
     bool abortOnNetworkError = false,
+    Future<void> Function()? yieldBetweenItems,
   }) async {
     if (dates.isEmpty) return true;
     final concurrency = maxConcurrency.clamp(1, maxPrefetchConcurrency);
@@ -364,11 +367,15 @@ class ReadingsStore {
           aborted = true;
           return;
         }
-        final dateIso = dates[nextIndex++];
+        final current = nextIndex++;
+        final dateIso = dates[current];
         final res = await fetchReadings(dateIso);
         if (abortOnNetworkError && res is ReadingsNetworkError) {
           aborted = true;
           return;
+        }
+        if (yieldBetweenItems != null && nextIndex < dates.length) {
+          await yieldBetweenItems();
         }
       }
     }
@@ -444,10 +451,13 @@ class ReadingsStore {
     );
     if (missingDates.isNotEmpty) {
       if (_currentlyOffline) return false;
+      final yieldFn = yieldBetweenDays ??
+          (kIsWeb ? () => Future<void>.delayed(const Duration(milliseconds: 50)) : null);
       final ok = await _prefetchDatesInPool(
         missingDates,
-        defaultPrefetchConcurrency,
+        yieldFn != null ? 1 : defaultPrefetchConcurrency,
         abortOnNetworkError: true,
+        yieldBetweenItems: yieldFn,
       );
       if (!ok || _currentlyOffline) return false;
     }

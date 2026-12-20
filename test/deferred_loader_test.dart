@@ -411,10 +411,16 @@ void main() {
     }
 
     final sources = [for (final h in headers) h['source'] as String];
+    expect(sources.indexOf('**/*.@(js|mjs|wasm)'), lessThan(sources.indexOf('canvaskit/**')));
     expect(sources.indexOf('**/*.@(js|mjs|wasm)'), lessThan(sources.indexOf('/main.dart.@(js|mjs|wasm)')));
     expect(sources.indexOf('**/*.@(js|mjs|wasm)'), lessThan(sources.indexOf('/main.dart.js_*.part.js')));
-    expect(sources.indexOf('**/*.@(js|mjs|wasm)'), lessThan(sources.indexOf('/main.*.dart.js')));
-    expect(cache('/main.*.dart.js'), 'public, max-age=31536000, immutable');
+    expect(sources.indexOf('**/*.@(js|mjs|wasm)'), lessThan(sources.indexOf('/main.*.dart.@(js|mjs|wasm)')));
+    expect(
+      sources.indexOf('**/*.@(png|jpg|jpeg|webp|gif|svg|ico|otf|ttf|woff|woff2)'),
+      lessThan(sources.indexOf('/assets/fonts/MaterialIcons-Regular.*.otf')),
+    );
+    expect(cache('/main.*.dart.@(js|mjs|wasm)'), 'public, max-age=31536000, immutable');
+    expect(cache('/assets/fonts/MaterialIcons-Regular.*.otf'), 'public, max-age=31536000, immutable');
     expect(cache('/main.dart.@(js|mjs|wasm)'), 'no-cache');
     expect(cache('/main.dart.js_*.part.js'), 'no-cache');
     expect(cache('/'), 'no-cache, max-age=0, must-revalidate');
@@ -429,11 +435,11 @@ void main() {
     expect(cache('**/*.html'), 'no-cache, max-age=0, must-revalidate');
     expect(
       cache(
-        '/@(flutter_bootstrap.js|flutter_service_worker.js|index.html|version.json|firebase-messaging-sw.js|push_client.js|boot_font.js|boot_prefs.js|boot_splash.js|cf_analytics.js|pwa_update.js)',
+        '/@(flutter_bootstrap.js|flutter_service_worker.js|index.html|version.json|firebase-messaging-sw.js|push_client.js|boot_font.js|boot_preload.js|boot_prefs.js|boot_splash.js|cf_analytics.js|pwa_update.js)',
       ),
       'no-cache, max-age=0, must-revalidate',
     );
-    expect(cache('canvaskit/**'), 'public, max-age=604800');
+    expect(cache('canvaskit/**'), 'no-cache');
     expect(cache('**/*.@(png|jpg|jpeg|webp|gif|svg|ico|otf|ttf|woff|woff2)'), 'public, max-age=604800');
     expect(sources.indexOf('**'), lessThan(sources.indexOf('**/*.mp4')));
     expect(sources.indexOf('**'), lessThan(sources.indexOf('/assets/assets/verses/daily_verses.json')));

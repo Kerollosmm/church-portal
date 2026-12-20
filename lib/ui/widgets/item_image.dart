@@ -91,9 +91,19 @@ class MediaImageView extends StatefulWidget {
   State<MediaImageView> createState() => _MediaImageViewState();
 }
 
-class _MediaImageViewState extends State<MediaImageView> {
+class _MediaImageViewState extends State<MediaImageView> with SingleTickerProviderStateMixin {
   static const Duration _defaultRemoteTimeout = Duration(seconds: 12);
 
+  late final AnimationController _fadeCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300),
+  );
+  late final CurvedAnimation _fadeAnim = CurvedAnimation(
+    parent: _fadeCtrl,
+    curve: Curves.easeOut,
+  );
+  bool _frameShown = false;
+  bool _inSyncSnap = false;
   Future<Uint8List?>? _bytes;
   String? _failedRemoteUrl;
   int _retryNonce = 0;
@@ -104,12 +114,22 @@ class _MediaImageViewState extends State<MediaImageView> {
   @override
   void initState() {
     super.initState();
+    _fadeCtrl.addStatusListener(_onFadeStatus);
     _resolve();
+  }
+
+  void _onFadeStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && mounted && !_inSyncSnap) {
+      setState(() {});
+    }
   }
 
   @override
   void dispose() {
     _loadTimer?.cancel();
+    _fadeCtrl.removeStatusListener(_onFadeStatus);
+    _fadeAnim.dispose();
+    _fadeCtrl.dispose();
     super.dispose();
   }
 
@@ -140,6 +160,10 @@ class _MediaImageViewState extends State<MediaImageView> {
         old.urlLoader != widget.urlLoader ||
         retryFailedRemote) {
       _resolve();
+    } else if (old.cacheWidth != widget.cacheWidth ||
+        old.cacheHeight != widget.cacheHeight ||
+        old.coverCacheSize != widget.coverCacheSize) {
+      _resetFade();
     }
   }
 
@@ -152,9 +176,15 @@ class _MediaImageViewState extends State<MediaImageView> {
     });
   }
 
+  void _resetFade() {
+    _frameShown = false;
+    _fadeCtrl.value = 0;
+  }
+
   void _resolve() {
     _failedRemoteUrl = null;
     _timedOut = false;
+    _resetFade();
     _startLoadTimerIfNeeded();
     if (widget.image.isRemote) {
       _bytes = kIsWeb ? null : (widget.urlLoader ?? UrlImageCache.instance.get)(_resolvedRemoteUrl);
@@ -242,15 +272,29 @@ class _MediaImageViewState extends State<MediaImageView> {
       _cancelLoadTimer();
       _notifyError(false);
     }
-    if (wasSync) return _withImageSemantics(label, child);
+    if (wasSync) {
+      if (_fadeCtrl.value != 1) {
+        _inSyncSnap = true;
+        _fadeCtrl.value = 1;
+        _inSyncSnap = false;
+      }
+      _frameShown = true;
+      return _withImageSemantics(label, child);
+    }
+    if (frame != null && !_frameShown) {
+      _frameShown = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _fadeCtrl.value < 1) {
+          _fadeCtrl.forward();
+        }
+      });
+    }
+    final showPlaceholder = frame == null || !_fadeCtrl.isCompleted;
+    final content = frame == null ? ExcludeSemantics(child: child) : _withImageSemantics(label, child);
+    if (!showPlaceholder) return content;
     return Stack(fit: StackFit.passthrough, children: [
-      if (frame == null) Positioned.fill(child: ExcludeSemantics(child: widget.placeholder)),
-      AnimatedOpacity(
-        opacity: frame == null ? 0 : 1,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-        child: frame == null ? ExcludeSemantics(child: child) : _withImageSemantics(label, child),
-      ),
+      Positioned.fill(child: ExcludeSemantics(child: widget.placeholder)),
+      content,
     ]);
   }
 
@@ -295,6 +339,7 @@ class _MediaImageViewState extends State<MediaImageView> {
           key: widget.keyed ? const Key('itemImage') : null,
           fit: widget.fit,
           alignment: widget.alignment,
+          opacity: _fadeAnim,
           excludeFromSemantics: true,
           frameBuilder: _frame,
           errorBuilder: _error,
@@ -325,6 +370,7 @@ class _MediaImageViewState extends State<MediaImageView> {
           fit: widget.fit,
           alignment: widget.alignment,
           gaplessPlayback: true,
+          opacity: _fadeAnim,
           excludeFromSemantics: true,
           frameBuilder: _frame,
           errorBuilder: _error,

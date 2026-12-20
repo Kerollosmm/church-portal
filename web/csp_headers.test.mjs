@@ -86,6 +86,8 @@ describe('Firebase Hosting Content-Security-Policy configuration', () => {
 
     const connectSrc = directives.get('connect-src') ?? [];
     for (const origin of [
+      'https://maximos-domadios-church.pages.dev',
+      'https://maximos-domadios-church.web.app',
       'https://www.gstatic.com',
       'https://fonts.gstatic.com',
       'https://firestore.googleapis.com',
@@ -130,5 +132,20 @@ describe('Firebase Hosting Content-Security-Policy configuration', () => {
     // No inline DOM event handlers (onclick=, onerror=, onload=, etc.)
     const inlineEventHandler = html.match(/\son[a-z]+\s*=\s*["']/i);
     assert.equal(inlineEventHandler, null, `Found forbidden inline event handler: ${inlineEventHandler?.[0]}`);
+  });
+
+  test('web/index.html defers boot_splash.js before deferred flutter_bootstrap.js', () => {
+    const html = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
+    const splashMatch = html.match(/<script\b[^>]*\bsrc=["']boot_splash\.js["'][^>]*><\/script>/i);
+    const bootstrapMatch = html.match(/<script\b[^>]*\bsrc=["']flutter_bootstrap\.js["'][^>]*><\/script>/i);
+    assert.ok(splashMatch, 'missing boot_splash.js script tag');
+    assert.ok(bootstrapMatch, 'missing flutter_bootstrap.js script tag');
+    assert.match(splashMatch[0], /\bdefer\b/i, 'boot_splash.js must use defer');
+    assert.match(bootstrapMatch[0], /\bdefer\b/i, 'flutter_bootstrap.js must use defer');
+    assert.doesNotMatch(bootstrapMatch[0], /\basync\b/i, 'flutter_bootstrap.js must not use async');
+    assert.ok(
+      html.indexOf(splashMatch[0]) < html.indexOf(bootstrapMatch[0]),
+      'boot_splash.js must precede flutter_bootstrap.js',
+    );
   });
 });

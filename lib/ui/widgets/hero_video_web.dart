@@ -64,7 +64,7 @@ class _HeroVideoState extends State<HeroVideo> {
       }).toJS,
     );
 
-    ContentReady.whenIdle.then((_) {
+    ContentReady.whenIdlePriority(IdlePriority.ambient).then((_) {
       if (!identical(_video, v)) return; // disposed meanwhile
       v.src = ui_web.assetManager.getAssetUrl(widget.asset);
       _hasSource = true;

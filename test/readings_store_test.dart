@@ -647,5 +647,39 @@ void main() {
         expect(trackingClient.closeCalls, 1);
       }, () => trackingClient);
     });
+
+    test('prefetchForegroundWindow yields between sequential day fetches (not after final day)', () async {
+      var yieldCalls = 0;
+      final events = <String>[];
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        yieldBetweenDays: () async {
+          yieldCalls++;
+          events.add('yield-$yieldCalls');
+        },
+        client: MockClient((req) async {
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          events.add('fetch-$iso');
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({...hostingJson, 'date': iso})),
+            200,
+          );
+        }),
+      );
+
+      final ok = await store.prefetchForegroundWindow(
+        todayCairo: DateTime.utc(2026, 7, 15, 10, 0),
+        days: 3,
+      );
+      expect(ok, isTrue);
+      expect(yieldCalls, 2);
+      expect(events, [
+        'fetch-2026-07-15',
+        'yield-1',
+        'fetch-2026-07-16',
+        'yield-2',
+        'fetch-2026-07-17',
+      ]);
+    });
   });
 }

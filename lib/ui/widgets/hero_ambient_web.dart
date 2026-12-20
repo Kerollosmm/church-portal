@@ -87,7 +87,7 @@ class _HeroAmbientLayerState extends State<HeroAmbientLayer> {
     final style = web.document.createElement('style') as web.HTMLStyleElement..textContent = _css();
     host.append(style);
     _syncPlay();
-    ContentReady.whenIdle.then((_) {
+    ContentReady.whenIdlePriority(IdlePriority.ambient).then((_) {
       if (!identical(_host, host)) return; // disposed meanwhile
       _buildLayers(host);
     });

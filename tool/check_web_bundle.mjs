@@ -192,6 +192,28 @@ export const DEFAULT_REQUIRED_FONTS = [
 
 export const DEFAULT_REQUIRED_FONT_FAMILIES = ['Roboto'];
 
+export function resolveCliBuildDir(repoRoot, requested) {
+  const buildDir = path.resolve(repoRoot, requested || path.join('build', 'web'));
+  const allowedRoot = path.resolve(repoRoot, 'build');
+  const relative = path.relative(allowedRoot, buildDir);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('CLI build directory must stay inside build/');
+  }
+  return buildDir;
+}
+
+function safeChildPath(baseDir, fileName) {
+  if (typeof fileName !== 'string' || !fileName || path.basename(fileName) !== fileName) {
+    throw new Error(`Invalid bundle filename: ${fileName}`);
+  }
+  const root = path.resolve(baseDir);
+  const resolved = path.resolve(root, fileName);
+  if (!resolved.startsWith(`${root}${path.sep}`)) {
+    throw new Error(`Bundle path escapes build directory: ${fileName}`);
+  }
+  return resolved;
+}
+
 function formatBytes(bytes) {
   if (bytes >= 1024 * 1024) {
     return `${bytes.toLocaleString()} B (${(bytes / 1024 / 1024).toFixed(2)} MB)`;
@@ -398,7 +420,7 @@ function verifyMainBundle(buildDir, entries, maxGzipBytes) {
     };
   }
 
-  const mainJsPath = path.join(buildDir, mainFileName);
+  const mainJsPath = safeChildPath(buildDir, mainFileName);
   const mainBuf = fs.readFileSync(mainJsPath);
   const rawBytes = mainBuf.length;
   const gzipBytes = zlib.gzipSync(mainBuf, { level: 9 }).length;
@@ -421,6 +443,51 @@ function verifyMainBundle(buildDir, entries, maxGzipBytes) {
   return { mainFileName, mainBundle, errors, lines };
 }
 
+function measureOptionalAsset(buildDir, entries, pattern, label) {
+  const matches = entries.filter((f) => pattern.test(f)).sort();
+  if (matches.length === 0) return { asset: null, error: null, line: null };
+  if (matches.length > 1) {
+    return {
+      asset: null,
+      error: `Multiple ${label} bundle files found in ${buildDir}: ${matches.join(', ')}`,
+      line: null,
+    };
+  }
+  const fileName = matches[0];
+  const filePath = safeChildPath(buildDir, fileName);
+  const buf = fs.readFileSync(filePath);
+  const rawBytes = buf.length;
+  const gzipBytes = zlib.gzipSync(buf, { level: 9 }).length;
+  return {
+    asset: { name: fileName, path: filePath, rawBytes, gzipBytes },
+    error: null,
+    line: `  - ${fileName.padEnd(32)} raw: ${formatBytes(rawBytes).padEnd(20)} gzip: ${formatBytes(gzipBytes)}`,
+  };
+}
+
+function verifyOptionalWasmBundle(buildDir, entries) {
+  const wasm = measureOptionalAsset(buildDir, entries, /^main(?:\.[0-9a-f]{12})?\.dart\.wasm$/, 'Wasm');
+  const mjs = measureOptionalAsset(buildDir, entries, /^main(?:\.[0-9a-f]{12})?\.dart\.mjs$/, 'MJS runtime');
+  const errors = [wasm.error, mjs.error].filter(Boolean);
+  if (!wasm.asset && !mjs.asset && errors.length === 0) {
+    return { wasmBundle: null, errors, lines: [] };
+  }
+  const lines = [
+    'Wasm Bundle (optional):',
+    ...(wasm.line ? [wasm.line] : []),
+    ...(mjs.line ? [mjs.line] : []),
+    '',
+  ];
+  return {
+    wasmBundle: {
+      wasm: wasm.asset,
+      mjs: mjs.asset,
+    },
+    errors,
+    lines,
+  };
+}
+
 function partNumber(name) {
   return parseInt(name.match(/main\.dart\.js_(\d+)\.part\.js/)?.[1] || '0', 10);
 }
@@ -431,12 +498,12 @@ function verifyPartFiles(buildDir, entries, minPartCount) {
     .sort((a, b) => partNumber(a) - partNumber(b));
 
   const partFiles = partFileNames.map((pf) => {
-    const pBuf = fs.readFileSync(path.join(buildDir, pf));
+    const pBuf = fs.readFileSync(safeChildPath(buildDir, pf));
     return {
       name: pf,
       rawBytes: pBuf.length,
       gzipBytes: zlib.gzipSync(pBuf, { level: 9 }).length,
-      hasMap: fs.existsSync(path.join(buildDir, `${pf}.map`)),
+      hasMap: fs.existsSync(safeChildPath(buildDir, `${pf}.map`)),
     };
   });
 
@@ -602,6 +669,7 @@ export function checkWebBundle(buildDir, options = {}) {
 
   const entries = fs.readdirSync(buildDir);
   const mainCheck = verifyMainBundle(buildDir, entries, maxGzipBytes);
+  const wasmCheck = verifyOptionalWasmBundle(buildDir, entries);
   const partCheck = verifyPartFiles(buildDir, entries, minPartCount);
   const isolationCheck = verifyDeferredIsolation({
     buildDir,
@@ -615,6 +683,7 @@ export function checkWebBundle(buildDir, options = {}) {
 
   const errors = [
     ...mainCheck.errors,
+    ...wasmCheck.errors,
     ...partCheck.errors,
     ...isolationCheck.errors,
     ...fontCheck.errors,
@@ -626,6 +695,7 @@ export function checkWebBundle(buildDir, options = {}) {
     '                    WEB BUNDLE & DEFERRED ISOLATION REPORT',
     '================================================================================',
     ...mainCheck.lines,
+    ...wasmCheck.lines,
     ...partCheck.lines,
     ...isolationCheck.lines,
     ...fontCheck.lines,
@@ -639,6 +709,7 @@ export function checkWebBundle(buildDir, options = {}) {
   return {
     success,
     mainBundle: mainCheck.mainBundle,
+    wasmBundle: wasmCheck.wasmBundle,
     partFiles: partCheck.partFiles,
     partCountPassed: partCheck.partCountPassed,
     minPartCount,
@@ -655,7 +726,8 @@ const currentFile = fileURLToPath(import.meta.url);
 const invokedFile = process.argv[1] ? path.resolve(process.argv[1]) : '';
 
 if (invokedFile === currentFile) {
-  const targetDir = process.argv[2] || path.join('build', 'web');
+  const repoRoot = path.resolve(path.dirname(currentFile), '..');
+  const targetDir = resolveCliBuildDir(repoRoot, process.argv[2]);
   const result = checkWebBundle(targetDir);
   console.log(result.report);
   if (!result.success) {

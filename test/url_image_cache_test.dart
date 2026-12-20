@@ -491,5 +491,62 @@ void main() {
         sem.dispose();
       }
     });
+
+    testWidgets('MediaImageView resets fade and shows placeholder when cacheWidth or coverCacheSize changes without refetching bytes',
+        (tester) async {
+      final png = base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+      const imgUrl = 'https://example.org/resize-fade-reset.png';
+      var loaderCalls = 0;
+      Future<Uint8List?> loadBytes(String _) {
+        loaderCalls++;
+        return Future<Uint8List?>.value(png);
+      }
+
+      Widget buildView({int? cacheWidth, int? coverCacheSize}) => MaterialApp(
+            home: MediaImageView(
+              image: const MediaImage(source: MediaSource.url, url: imgUrl),
+              urlLoader: loadBytes,
+              cacheWidth: cacheWidth,
+              coverCacheSize: coverCacheSize,
+              placeholder: const SizedBox(key: Key('ph')),
+            ),
+          );
+
+      Future<void> waitUntilLoaded() async {
+        for (var i = 0; i < 40 && find.byKey(const Key('ph')).evaluate().isNotEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pumpWidget(buildView(cacheWidth: 32));
+      await tester.pump();
+      await waitUntilLoaded();
+      expect(loaderCalls, 1);
+      expect(find.byKey(const Key('ph')), findsNothing);
+      expect(tester.widget<Image>(find.byKey(const Key('itemImage'))).opacity?.value, 1.0);
+
+      // Updating cacheWidth resets fade and shows placeholder while the new frame decodes.
+      await tester.pumpWidget(buildView(cacheWidth: 64));
+      await tester.pump();
+      expect(loaderCalls, 1);
+      expect(find.byKey(const Key('ph')), findsOneWidget);
+      expect(tester.widget<Image>(find.byKey(const Key('itemImage'))).opacity?.value, 0.0);
+
+      await waitUntilLoaded();
+      expect(find.byKey(const Key('ph')), findsNothing);
+
+      // Updating coverCacheSize also resets fade and shows placeholder without refetching bytes.
+      await tester.pumpWidget(buildView(coverCacheSize: 48));
+      await tester.pump();
+      expect(loaderCalls, 1);
+      expect(find.byKey(const Key('ph')), findsOneWidget);
+      expect(tester.widget<Image>(find.byKey(const Key('itemImage'))).opacity?.value, 0.0);
+
+      await waitUntilLoaded();
+      expect(find.byKey(const Key('ph')), findsNothing);
+    });
   });
 }

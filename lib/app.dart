@@ -55,7 +55,37 @@ class ChurchPortalApp extends ConsumerWidget {
   }
 }
 
+bool _contentSignalPending = false;
+int _contentSignalGeneration = -1;
+
 void _signalContentPainted() {
   if (ContentReady.signalled) return;
-  WidgetsBinding.instance.addPostFrameCallback((_) => ContentReady.signal());
+  final gen = ContentReady.generation;
+  if (_contentSignalPending && _contentSignalGeneration == gen) return;
+  _contentSignalPending = true;
+  _contentSignalGeneration = gen;
+
+  final binding = WidgetsBinding.instance;
+  void scheduleSignal() {
+    if (gen != ContentReady.generation) return;
+    binding.addPostFrameCallback((_) {
+      if (gen != ContentReady.generation) return;
+      _contentSignalPending = false;
+      if (!ContentReady.signalled) ContentReady.signal();
+    });
+  }
+
+  if (!kIsWeb || binding.firstFrameRasterized) {
+    scheduleSignal();
+  } else {
+    binding.waitUntilFirstFrameRasterized.then((_) {
+      if (gen != ContentReady.generation) return;
+      if (ContentReady.signalled) {
+        _contentSignalPending = false;
+        return;
+      }
+      scheduleSignal();
+      binding.ensureVisualUpdate();
+    });
+  }
 }
