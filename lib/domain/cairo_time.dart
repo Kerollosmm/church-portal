@@ -15,11 +15,50 @@ class CairoTime {
   static bool _initialized = false;
   static late tz.Location _cairo;
 
+  static const int _statutoryDstEndYear = 2099;
+
   static void ensureInitialized() {
     if (_initialized) return;
     tz.initializeDatabase(cairoTzData);
-    _cairo = tz.getLocation('Africa/Cairo');
+    final extended = _extendStatutoryDst(tz.getLocation('Africa/Cairo'));
+    tz.timeZoneDatabase.locations[extended.name] = extended;
+    _cairo = extended;
     _initialized = true;
+  }
+
+  /// Appends Egypt's statutory Law No. 24 of 2023 DST transitions from the year
+  /// after the embedded tzdb table ends through [_statutoryDstEndYear]:
+  /// - Spring forward to EEST (+03:00): last Friday of April 00:00 EET (Thu 22:00Z).
+  /// - Fall back to EET (+02:00): last Thursday of October 24:00 EEST (Thu 21:00Z).
+  static tz.Location _extendStatutoryDst(tz.Location base) {
+    final eestIndex = base.zones.indexWhere((z) => z.isDst && z.offset.inMinutes == 180);
+    final eetIndex = base.zones.indexWhere((z) => !z.isDst && z.offset.inMinutes == 120);
+    if (base.transitionAt.isEmpty || eestIndex < 0 || eetIndex < 0) return base;
+
+    final startYear = DateTime.fromMillisecondsSinceEpoch(base.transitionAt.last, isUtc: true).year + 1;
+    if (startYear > _statutoryDstEndYear) return base;
+
+    final transitionAt = List<int>.from(base.transitionAt);
+    final transitionZone = List<int>.from(base.transitionZone);
+    for (var year = startYear; year <= _statutoryDstEndYear; year++) {
+      transitionAt.add(_springDstUtc(year).millisecondsSinceEpoch);
+      transitionZone.add(eestIndex);
+      transitionAt.add(_fallDstUtc(year).millisecondsSinceEpoch);
+      transitionZone.add(eetIndex);
+    }
+    return tz.Location(base.name, transitionAt, transitionZone, base.zones);
+  }
+
+  static DateTime _springDstUtc(int year) {
+    final apr30 = DateTime.utc(year, 4, 30);
+    final lastFriday = 30 - (apr30.weekday - DateTime.friday + 7) % 7;
+    return DateTime.utc(year, 4, lastFriday).subtract(const Duration(hours: 2));
+  }
+
+  static DateTime _fallDstUtc(int year) {
+    final oct31 = DateTime.utc(year, 10, 31);
+    final lastThursday = 31 - (oct31.weekday - DateTime.thursday + 7) % 7;
+    return DateTime.utc(year, 10, lastThursday, 21);
   }
 
   static tz.Location get location {

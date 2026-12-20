@@ -425,10 +425,9 @@ void main() {
       await tester.drag(scrollable, const Offset(0, 1800));
       await tester.pump();
       final topReveal = find.ancestor(of: find.text('Top Section'), matching: find.byType(Reveal));
-      final opacity = tester.widget<Opacity>(
-        find.descendant(of: topReveal, matching: find.byType(Opacity)).first,
-      );
-      expect(opacity.opacity, 1.0);
+      expect(find.descendant(of: topReveal, matching: find.byType(Opacity)), findsNothing);
+      expect(find.descendant(of: topReveal, matching: find.byType(FadeTransition)), findsNothing);
+      expect(find.text('Top Section'), findsOneWidget);
     });
 
     testWidgets('AlertBanner keeps expanded state after lazy PageBody scroll unmount and remount', (tester) async {

@@ -1528,4 +1528,9 @@ describe('ADR-174: require explicit active === true in runDailySeasons', () => {
     assert.equal(res.alerts.length, 1);
     assert.equal(res.alerts[0].seasonId, 'active-true');
   });
+
+  test('getCairoNow formats Cairo midnight as 00:xx (never 24:xx)', () => {
+    const res = getCairoNow(new Date('2026-12-19T22:15:00Z'));
+    assert.deepEqual(res, { dateIso: '2026-12-20', hhmm: '00:15' });
+  });
 });

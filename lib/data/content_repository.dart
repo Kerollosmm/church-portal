@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/bootstrap_cache.dart';
 import '../domain/custom_content.dart';
 import '../domain/features.dart';
 import '../domain/models.dart';
 import 'error_reporting.dart';
+import 'firebase_bootstrap.dart' show firestoreSettings;
 import 'seed_data.dart';
 import 'stream_watchdog.dart';
 
@@ -1026,14 +1028,21 @@ class FirestoreRepository implements ContentRepository {
   Future<SeedData>? _seedPending;
   final bool Function()? isOffline;
   final Duration contactSubmitTimeout;
+  final bool _hasLocalPersistence;
+  final WebBootstrapCache? _bootstrapCache;
   FirestoreRepository(
     this.db,
     SeedData? seed, {
     this.isOffline,
     Future<SeedData> Function()? loadSeed,
     this.contactSubmitTimeout = defaultContactSubmitTimeout,
+    WebBootstrapCache? bootstrapCache,
   })  : _seed = seed,
-        _loadSeed = loadSeed ?? SeedData.load;
+        _loadSeed = loadSeed ?? SeedData.load,
+        _hasLocalPersistence =
+            bootstrapCache == null && (firestoreSettings(isWeb: kIsWeb).persistenceEnabled ?? true),
+        _bootstrapCache = bootstrapCache ??
+            ((firestoreSettings(isWeb: kIsWeb).persistenceEnabled ?? true) ? null : const WebBootstrapCache());
 
   /// The already-loaded bundled seed, or `null` while no fallback has needed
   /// `assets/seed/seed.json`.
@@ -1097,10 +1106,13 @@ class FirestoreRepository implements ContentRepository {
         .get(const GetOptions(source: Source.server))
         .timeout(const Duration(seconds: 8))
         .then((d) => d.exists),
-    readCache: () async {
-      final d = await db.doc('settings/church').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
-      return d.exists ? true : null;
-    },
+    readCache: _hasLocalPersistence
+        ? () async {
+            final d =
+                await db.doc('settings/church').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
+            return d.exists ? true : null;
+          }
+        : null,
   );
 
   Stream<T> _guard<T>(
@@ -1230,19 +1242,60 @@ class FirestoreRepository implements ContentRepository {
     );
   }
 
+  ({T value, Map<String, dynamic> raw})? _readBootstrapDoc<T>(
+    BootstrapDoc doc,
+    T Function(Map<String, dynamic> data) parse,
+  ) {
+    final cache = _bootstrapCache;
+    if (cache == null) return null;
+    final raw = cache.read(doc);
+    if (raw == null) return null;
+    try {
+      return (value: parse(raw), raw: raw);
+    } catch (_) {
+      cache.remove(doc);
+      return null;
+    }
+  }
+
+  ({bool unchanged, Map<String, dynamic>? json}) _cacheLiveBootstrapDoc(
+    BootstrapDoc doc,
+    Map<String, dynamic> normalized,
+    Map<String, dynamic>? previous,
+  ) {
+    final cache = _bootstrapCache;
+    if (cache == null) return (unchanged: false, json: null);
+    final next = cache.write(doc, normalized);
+    return (unchanged: previous != null && bootstrapJsonEquals(previous, next), json: next);
+  }
+
   Stream<ChurchSettings> _settingsLive() {
     late final StreamController<ChurchSettings> controller;
     StreamSubscription<ChurchSettings>? sub;
+    Map<String, dynamic>? lastJson;
     controller = StreamController<ChurchSettings>(
       onListen: () {
         _onSettingsListener(1);
-        sub = db.doc('settings/church').snapshots().asyncMap<ChurchSettings>((d) {
+        final cached = _readBootstrapDoc(BootstrapDoc.church, ChurchSettings.fromMap);
+        if (cached != null) {
+          lastJson = cached.raw;
+          controller.add(cached.value);
+        }
+        sub = db.doc('settings/church').snapshots().asyncExpand<ChurchSettings>((d) async* {
           if (d.exists) {
             _gate.markSeeded();
-            return ChurchSettings.fromMap(normalizeDoc(d.data()));
+            final normalized = normalizeDoc(d.data());
+            final rec = _cacheLiveBootstrapDoc(BootstrapDoc.church, normalized, lastJson);
+            lastJson = rec.json;
+            if (!rec.unchanged) yield ChurchSettings.fromMap(normalized);
+            return;
           }
-          if (!d.metadata.isFromCache) _gate.markMarkerAbsent();
-          return _seed?.settings ?? _seedSettings();
+          if (!d.metadata.isFromCache) {
+            _gate.markMarkerAbsent();
+            _bootstrapCache?.remove(BootstrapDoc.church);
+          }
+          lastJson = null;
+          yield _seed?.settings ?? await _seedSettings();
         }).listen(
           controller.add,
           onError: (Object e, StackTrace st) {
@@ -1271,11 +1324,40 @@ class FirestoreRepository implements ContentRepository {
     return controller.stream;
   }
 
-  Stream<FeatureSettings> _featuresLive() =>
-      db.doc('settings/features').snapshots().asyncMap<FeatureSettings>((d) {
-        if (d.exists) return FeatureSettings.fromMap(normalizeDoc(d.data()));
-        return _seed?.features ?? _seedFeatures();
-      });
+  Stream<FeatureSettings> _featuresLive() {
+    late final StreamController<FeatureSettings> controller;
+    StreamSubscription<FeatureSettings>? sub;
+    Map<String, dynamic>? lastJson;
+    controller = StreamController<FeatureSettings>(
+      onListen: () {
+        final cached = _readBootstrapDoc(BootstrapDoc.features, FeatureSettings.fromMap);
+        if (cached != null) {
+          lastJson = cached.raw;
+          controller.add(cached.value);
+        }
+        sub = db.doc('settings/features').snapshots().asyncExpand<FeatureSettings>((d) async* {
+          if (d.exists) {
+            final normalized = normalizeDoc(d.data());
+            final rec = _cacheLiveBootstrapDoc(BootstrapDoc.features, normalized, lastJson);
+            lastJson = rec.json;
+            if (!rec.unchanged) yield FeatureSettings.fromMap(normalized);
+            return;
+          }
+          if (!d.metadata.isFromCache) _bootstrapCache?.remove(BootstrapDoc.features);
+          lastJson = null;
+          yield _seed?.features ?? await _seedFeatures();
+        }).listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: controller.close,
+        );
+      },
+      onPause: () => sub?.pause(),
+      onResume: () => sub?.resume(),
+      onCancel: () => sub?.cancel(),
+    );
+    return controller.stream;
+  }
 
   Stream<ChurchSettings> _takeSettingsLive() {
     final pre = _prewarmedSettings;
@@ -1295,6 +1377,21 @@ class FirestoreRepository implements ContentRepository {
     return _featuresLive();
   }
 
+  Future<ChurchSettings?> _readSettingsCache() async {
+    if (!_hasLocalPersistence) return null;
+    final d = await db.doc('settings/church').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
+    if (!d.exists) return null;
+    _gate.markSeeded();
+    return ChurchSettings.fromMap(normalizeDoc(d.data()));
+  }
+
+  Future<FeatureSettings?> _readFeaturesCache() async {
+    if (!_hasLocalPersistence) return null;
+    final d = await db.doc('settings/features').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
+    if (!d.exists) return null;
+    return FeatureSettings.fromMap(normalizeDoc(d.data()));
+  }
+
   Future<ChurchSettings> _seedSettings() => _ensureSeed().then((s) => s.settings);
   Future<FeatureSettings> _seedFeatures() => _ensureSeed().then((s) => s.features);
 
@@ -1304,13 +1401,7 @@ class FirestoreRepository implements ContentRepository {
         () => watchWithFallback<ChurchSettings>(
           live: _takeSettingsLive(),
           timeout: streamWatchdogTimeout,
-          readCache: () async {
-            final d =
-                await db.doc('settings/church').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
-            if (!d.exists) return null;
-            _gate.markSeeded();
-            return ChurchSettings.fromMap(normalizeDoc(d.data()));
-          },
+          readCache: _readSettingsCache,
           loadFallback: _seedSettings,
           onFallback: (onFallback) => _markFallback('settings_watchdog', onFallback),
         ),
@@ -1325,14 +1416,7 @@ class FirestoreRepository implements ContentRepository {
         () => watchWithFallback<FeatureSettings>(
           live: _takeFeaturesLive(),
           timeout: streamWatchdogTimeout,
-          readCache: () async {
-            final d = await db
-                .doc('settings/features')
-                .get(const GetOptions(source: Source.cache))
-                .timeout(customCacheRead);
-            if (!d.exists) return null;
-            return FeatureSettings.fromMap(normalizeDoc(d.data()));
-          },
+          readCache: _readFeaturesCache,
           refreshServer: () async {
             final d = await db
                 .doc('settings/features')

@@ -56,6 +56,32 @@ class NextMassResult {
   }
 
   bool get isEmpty => happeningNow == null && next == null;
+
+  static bool _listEq<T>(List<T> a, List<T> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is NextMassResult &&
+          other.happeningNow == happeningNow &&
+          other.next == next &&
+          _listEq(other.runningNow, runningNow) &&
+          _listEq(other.activeSeasons, activeSeasons));
+
+  @override
+  int get hashCode => Object.hash(
+        happeningNow,
+        next,
+        Object.hashAll(runningNow),
+        Object.hashAll(activeSeasons),
+      );
 }
 
 /// Effective liturgies for a Cairo day, sorted by start time then order.

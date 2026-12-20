@@ -465,6 +465,22 @@ export function stripNonPublicPagesFiles(buildDir) {
   return removed;
 }
 
+const SUBDIR_NOT_FOUND_DIRS = ['app', 'data'];
+const SUBDIR_NOT_FOUND_HTML =
+  '<!doctype html><html lang="en"><meta charset="utf-8"><title>404 Not Found</title><body><h1>404 Not Found</h1></body></html>\n';
+
+function writeSubdirNotFoundPages(buildDir) {
+  const written = [];
+  for (const dir of SUBDIR_NOT_FOUND_DIRS) {
+    const absDir = path.join(buildDir, dir);
+    fs.mkdirSync(absDir, { recursive: true });
+    const absFile = path.join(absDir, '404.html');
+    fs.writeFileSync(absFile, SUBDIR_NOT_FOUND_HTML);
+    written.push(path.relative(buildDir, absFile));
+  }
+  return written;
+}
+
 export function prepareCloudflarePagesAssets({
   buildDir,
   firebaseJsonPath,
@@ -472,18 +488,20 @@ export function prepareCloudflarePagesAssets({
   if (!fs.existsSync(buildDir)) {
     throw new Error(`Build directory does not exist: ${buildDir}`);
   }
-  const firebaseJson = JSON.parse(fs.readFileSync(firebaseJsonPath, 'utf8'));
-  const headers = generateCloudflareHeaders(firebaseJson);
-  fs.writeFileSync(path.join(buildDir, '_headers'), headers);
-  const removed = stripNonPublicPagesFiles(buildDir);
   const notFoundPage = path.join(buildDir, '404.html');
   if (fs.existsSync(notFoundPage)) {
     throw new Error('build/web/404.html disables Cloudflare Pages SPA fallback; remove it');
   }
+  const firebaseJson = JSON.parse(fs.readFileSync(firebaseJsonPath, 'utf8'));
+  const headers = generateCloudflareHeaders(firebaseJson);
+  fs.writeFileSync(path.join(buildDir, '_headers'), headers);
+  const removed = stripNonPublicPagesFiles(buildDir);
+  const notFoundPages = writeSubdirNotFoundPages(buildDir);
   const assetLinks = path.join(buildDir, '.well-known', 'assetlinks.json');
   return {
     headersPath: path.join(buildDir, '_headers'),
     removed,
+    notFoundPages,
     hasAssetLinks: fs.existsSync(assetLinks),
   };
 }

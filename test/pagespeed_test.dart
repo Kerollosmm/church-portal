@@ -58,33 +58,39 @@ void main() {
       expect(heroAmbientInDom, isFalse);
     });
 
-    test('web haze strip uses canvas instead of CSS background-image div so it never steals LCP', () {
+    test('web ambient layer keeps single haze canvas + CSS warmth without plus-lighter ray canvases', () {
       final src = File('lib/ui/widgets/hero_ambient_web.dart').readAsStringSync().replaceAll('\r\n', '\n');
       for (final required in const [
         "createElement('canvas') as web.HTMLCanvasElement..className = 'hk-haze'",
         'ctx.drawImage(img, dx, dy, drawW, drawH)',
         '..scale(-1, 1)',
+        'hk-warmth',
         'hk-paused',
       ]) {
         expect(src, contains(required));
       }
-      for (final forbidden in const ['hk-tile', 'backgroundImage']) {
+      for (final forbidden in const ['hk-tile', 'backgroundImage', 'hk-ray', 'plus-lighter', '_drawPhase']) {
         expect(src, isNot(contains(forbidden)));
       }
     });
 
-    test('web hero video draws onto canvas from an off-DOM video so it never steals LCP', () {
+    test('web hero video mounts direct native <video> without rAF drawImage blit loop', () {
       final src = File('lib/ui/widgets/hero_video_web.dart').readAsStringSync().replaceAll('\r\n', '\n');
       for (final required in const [
-        "HtmlElementView.fromTagName(tagName: 'canvas'",
-        "createElement('video') as web.HTMLVideoElement",
-        'if (old.alignment != widget.alignment) _drawFrame();',
+        "HtmlElementView.fromTagName(tagName: 'video'",
+        'object-fit:cover',
+        'object-position:',
+        'BottomFeather.cssMask',
+        'widget.cssFilter',
+        'disablePictureInPicture',
+        "setAttribute('aria-hidden', 'true')",
       ]) {
         expect(src, contains(required));
       }
       for (final forbidden in const [
-        "HtmlElementView.fromTagName(tagName: 'video'",
-        'old.alignment != widget.alignment && _playing',
+        "HtmlElementView.fromTagName(tagName: 'canvas'",
+        'requestAnimationFrame',
+        'drawImage',
       ]) {
         expect(src, isNot(contains(forbidden)));
       }

@@ -10,11 +10,13 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../data/content_repository.dart';
 import '../../data/error_reporting.dart';
+import '../../domain/booking_policy.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/error_privacy.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/rules.dart';
+import '../../domain/schedule.dart' show activeSeasonsAt, seasonsScheduleStateKey;
 import '../../domain/time_format.dart';
 import '../../state/contact_providers.dart';
 import '../../state/providers.dart';
@@ -23,6 +25,7 @@ import '../widgets/common.dart';
 import '../widgets/deferred_date_localizations.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/map_embed.dart';
+import 'contact_wedding_pause_banner.dart';
 import 'home_page.dart' show PhoneRow;
 
 /// Shared across visits to the page within a session.
@@ -527,8 +530,20 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     });
   }
 
+  List<Season> _readActiveSeasons() {
+    final now = ref.read(nowProvider).value ?? DateTime.now();
+    final seasons = ref.read(seasonsProvider).value ?? const <Season>[];
+    return activeSeasonsAt(seasons, now);
+  }
+
+  bool _readEffectiveWeddingOff() => isWeddingBookingEffectivelyOff(
+        weddingBookingOff: ref.read(featuresProvider).weddingBookingOff,
+        seasons: ref.read(seasonsProvider).value ?? const <Season>[],
+        now: ref.read(nowProvider).value ?? DateTime.now(),
+      );
+
   ContactCategory? _currentCategory() => _category(
-        _contactSettings(ref.read(contactSettingsProvider).value, ref.read(featuresProvider).weddingBookingOff),
+        _contactSettings(ref.read(contactSettingsProvider).value, _readEffectiveWeddingOff()),
       );
 
   /// Auto-selects the sole remaining booking subtype (e.g. condolence during
@@ -647,6 +662,14 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   String? _err(ContactField f) {
     final e = _errors[f];
     if (e == null) return null;
+    if (e == ContactError.weddingDateForbidden) {
+      final parsed = DateTime.tryParse(_date.text.trim());
+      final fast = parsed == null ? null : weddingBlockedFastOn(parsed, activeSeasons: _readActiveSeasons());
+      if (fast != null) {
+        return context.tr('errWeddingDateForbidden', {'reason': context.pick(fast.ar, fast.en)});
+      }
+      return context.tr('errWeddingDateForbiddenGeneric');
+    }
     return context.tr(switch (e) {
       ContactError.nameEmpty => 'errNameEmpty',
       ContactError.nameTooShort => 'errNameTooShort',
@@ -661,16 +684,17 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       ContactError.phoneRequired => 'errPhoneRequired',
       ContactError.subtypeRequired => 'errSubtype',
       ContactError.dateInvalid => 'errDate',
+      ContactError.weddingDateForbidden => 'errWeddingDateForbiddenGeneric',
       ContactError.timeInvalid => 'errTime',
       ContactError.timeInPast => 'errTimePast',
       ContactError.deceasedNameLength => 'errDeceasedName',
     });
   }
 
-  /// The contact types, without the wedding booking choice while the season
-  /// preset hides it (ADR-042).
+  /// The contact types, protecting condolence visibility and hiding the
+  /// wedding booking choice while a fast or season preset hides it (ADR-042).
   static ContactSettings _contactSettings(ContactSettings? stored, bool weddingOff) {
-    final cfg = stored ?? ContactSettings.defaults;
+    final cfg = (stored ?? ContactSettings.defaults).withCondolenceSafety();
     return weddingOff ? cfg.withoutWedding() : cfg;
   }
 
@@ -678,7 +702,14 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     if (_sending || ref.read(contactQueueProvider).hasPendingWrites) return; // a submission is already in flight or queued
     FocusScope.of(context).unfocus();
     final rawCfg = ref.read(contactSettingsProvider).value ?? ContactSettings.defaults;
-    final cfg = _contactSettings(rawCfg, ref.read(featuresProvider).weddingBookingOff);
+    final clockNow = ref.read(nowProvider).value ?? DateTime.now();
+    final seasons = ref.read(seasonsProvider).value ?? const <Season>[];
+    final weddingOff = isWeddingBookingEffectivelyOff(
+      weddingBookingOff: ref.read(featuresProvider).weddingBookingOff,
+      seasons: seasons,
+      now: clockNow,
+    );
+    final cfg = _contactSettings(rawCfg, weddingOff);
     final cat = _category(cfg);
     final effectiveBookingType = _effectiveBookingType(cat);
     final v = validateContactForm(ContactFormInput(
@@ -693,7 +724,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       preferredDate: _date.text,
       preferredTime: _time.text,
       deceasedName: _deceasedName.text,
-      now: ref.read(nowProvider).value ?? DateTime.now(),
+      now: clockNow,
+      activeSeasons: activeSeasonsAt(seasons, clockNow),
     ));
     setState(() {
       _errors = v.errors;
@@ -898,13 +930,28 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final today = _cairoTodayDate();
     final lastDate = DateTime(today.year + 2, 12, 31);
     final parsed = DateTime.tryParse(_date.text);
-    final initial = parsed == null || parsed.isBefore(today) || parsed.isAfter(lastDate) ? today : parsed;
+    final isWedding = _effectiveBookingType(_currentCategory()) == ContactSettings.weddingSubtype;
+    final activeSeasons = isWedding ? _readActiveSeasons() : const <Season>[];
+    final DateTime? initial;
+    if (isWedding) {
+      final parsedAllowed = parsed != null &&
+          !parsed.isBefore(today) &&
+          !parsed.isAfter(lastDate) &&
+          weddingBlockedFastOn(parsed, activeSeasons: activeSeasons) == null;
+      initial = parsedAllowed ? parsed : nextAllowedWeddingDate(today, lastDate, activeSeasons: activeSeasons);
+      if (initial == null) return;
+    } else {
+      initial = parsed == null || parsed.isBefore(today) || parsed.isAfter(lastDate) ? today : parsed;
+    }
     final picked = await showDatePicker(
       context: context,
       firstDate: today,
       currentDate: today,
       lastDate: lastDate,
       initialDate: initial,
+      selectableDayPredicate: isWedding
+          ? (day) => weddingBlockedFastOn(day, activeSeasons: activeSeasons) == null
+          : null,
     );
     if (picked == null || !mounted) return;
     setState(() {
@@ -950,6 +997,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
           labelText: '${context.tr('preferredDate')} *',
           hintText: context.tr('preferredDateHint'),
           errorText: _err(ContactField.date),
+          errorMaxLines: 3,
           suffixIcon: IconButton(
             tooltip: context.tr('pickDate'),
             icon: Icon(Icons.calendar_today_rounded, color: context.pal.goldText),
@@ -1054,7 +1102,16 @@ class _ContactFormState extends ConsumerState<ContactForm> {
 
     final contactErr = _err(ContactField.contact);
     final rawCfg = ref.watch(contactSettingsProvider).value ?? ContactSettings.defaults;
-    final cfg = _contactSettings(rawCfg, ref.watch(featuresProvider.select((f) => f.weddingBookingOff)));
+    final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
+    final features = ref.watch(featuresProvider);
+    ref.watch(nowProvider.select((n) => seasonsScheduleStateKey(seasons, n.value ?? DateTime.now())));
+    final now = ref.read(nowProvider).value ?? DateTime.now();
+    final effectiveWeddingOff = isWeddingBookingEffectivelyOff(
+      weddingBookingOff: features.weddingBookingOff,
+      seasons: seasons,
+      now: now,
+    );
+    final cfg = _contactSettings(rawCfg, effectiveWeddingOff);
     final queue = ref.watch(contactQueueProvider);
     final hasPendingWrites = queue.hasPendingWrites;
     final String? visibleStatus;
@@ -1204,10 +1261,27 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                               _bookingType = s.key;
                               final next = Map.of(_errors)..remove(ContactField.subtype);
                               if (s.key != condolenceBookingType) next.remove(ContactField.deceasedName);
+                              if (s.key == ContactSettings.weddingSubtype) {
+                                final rawDate = _date.text.trim();
+                                if (isValidIsoDate(rawDate) &&
+                                    weddingBlockedFastOn(
+                                          DateTime.parse(rawDate),
+                                          activeSeasons: _readActiveSeasons(),
+                                        ) !=
+                                        null) {
+                                  next[ContactField.date] = ContactError.weddingDateForbidden;
+                                }
+                              } else if (next[ContactField.date] == ContactError.weddingDateForbidden) {
+                                next.remove(ContactField.date);
+                              }
                               _errors = next;
                             }),
                           ),
                       ]),
+                      if (effectiveWeddingOff) ...[
+                        const SizedBox(height: 8),
+                        ContactWeddingPauseBanner(features: features, seasons: seasons, now: now),
+                      ],
                       if (_err(ContactField.subtype) != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
@@ -1226,6 +1300,34 @@ class _ContactFormState extends ConsumerState<ContactForm> {
             if (booking) ...[
               _buildDateTimeFields(context),
               const SizedBox(height: 8),
+              if (effectiveSub == ContactSettings.weddingSubtype) ...[
+                Container(
+                  key: const Key('weddingDatePolicyNote'),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: context.pal.surfaceAlt,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: context.pal.hairline),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Icon(Icons.info_outline_rounded, size: 18, color: context.pal.goldText),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          context.tr('weddingDatePolicyNote'),
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.ink, height: 1.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               if (effectiveSub == condolenceBookingType) ...[
                 _buildDeceasedNameField(context),
                 const SizedBox(height: 8),

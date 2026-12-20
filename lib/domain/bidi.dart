@@ -1,7 +1,12 @@
 // Pure-Dart Unicode BiDi isolation helpers shared across domain, public UI,
 // and admin UI without pulling deferred modules into main.dart.js (ADR-208).
 
+final RegExp _bidiControlMarksRe = RegExp(r'[\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]');
 final RegExp _trailingScriptureRange = RegExp(r'([0-9٠-٩۰-۹][0-9٠-٩۰-۹\s:,\-–—./]*)$');
+
+/// Strips invisible Unicode BiDi control marks (e.g. LRM/RLM/ALM/isolates
+/// commonly pasted from WhatsApp or RTL text fields).
+String stripBidiMarks(String input) => input.replaceAll(_bidiControlMarksRe, '');
 
 /// Wraps inline LTR technical tokens (such as phone numbers, URLs, timestamps,
 /// emails, bank accounts, or paths) in Unicode Left-to-Right Isolate

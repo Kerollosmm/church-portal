@@ -33,6 +33,7 @@ import 'doc_editor.dart';
 import 'freshness_stamp.dart';
 import 'pending_delete.dart';
 import 'schedule_date_preview.dart';
+import 'whatsapp_share_sheet.dart';
 import 'screen_header.dart';
 import 'unsaved_guard.dart';
 
@@ -638,7 +639,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     _syncStreamVisibility(pagesDef.name, pagesSnapshot);
                     _undo.checkLazyPurge(widget.repo, pagesDef, rawPages);
                     final trashedEntries = _sortTrashedDocs(rawEntries.where(_undo.isTrashed));
-                    final catTrashedCount = trashed.length + trashedEntries.length;
+                    final trashedPages = _sortTrashedDocs(rawPages.where(_undo.isTrashed));
+                    final catTrashedCount = trashed.length + trashedEntries.length + trashedPages.length;
                     if (inTrash) {
                       _cancelScheduleTimer();
                       final filteredTrashedCats = filterAdminDocs(
@@ -655,9 +657,17 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                         filter: ListFilter.deleted,
                         filterSoftDeleted: false,
                       );
+                      final filteredTrashedPages = filterAdminDocs(
+                        pagesDef,
+                        trashedPages,
+                        query: _search.text,
+                        filter: ListFilter.deleted,
+                        filterSoftDeleted: false,
+                      );
                       final trashedPairs = <({CollectionDef targetDef, AdminDoc doc})>[
                         for (final c in filteredTrashedCats) (targetDef: def, doc: c),
                         for (final e in filteredTrashedEntries) (targetDef: entriesDef, doc: e),
+                        for (final p in filteredTrashedPages) (targetDef: pagesDef, doc: p),
                       ]..sort((a, b) => _compareTrashedDocs(a.doc, b.doc));
                       final bottomPad = _listBottomPadding(context);
                       return AdminCenteredScrollView(
@@ -727,14 +737,15 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                         if (CustomPage.fromMap(p.id, p.data).effectivePlacement == PagePlacements.section)
                           p,
                     ];
-                    final visibleSectionPages = sortAdminDocs(pagesDef, rawSectionPages);
-                    final filteredSectionPages = filterAdminDocs(
+                    final visiblePages = sortAdminDocs(pagesDef, unsoftPages);
+                    final filteredPages = filterAdminDocs(
                       pagesDef,
-                      visibleSectionPages,
+                      visiblePages,
                       query: _search.text,
                       filter: _filter,
                       filterSoftDeleted: false,
                     );
+                    final visibleSectionPages = sortAdminDocs(pagesDef, rawSectionPages);
 
                     final hasFilter = _search.text.trim().isNotEmpty || _filter != ListFilter.all;
                     final matchingCatIds = {for (final c in docs) c.id};
@@ -766,10 +777,15 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                       }
                     }
                     final sectionPagesByCat = <String, List<AdminDoc>>{};
-                    for (final p in filteredSectionPages) {
+                    final unassignedPages = <AdminDoc>[];
+                    for (final p in filteredPages) {
+                      final placement = CustomPage.fromMap(p.id, p.data).effectivePlacement;
                       final cid = '${p.data['categoryId'] ?? ''}';
-                      if (allCatIds.contains(cid) || BuiltInSections.isBuiltIn(cid)) {
+                      if (placement == PagePlacements.section &&
+                          (allCatIds.contains(cid) || BuiltInSections.isBuiltIn(cid))) {
                         (sectionPagesByCat[cid] ??= []).add(p);
+                      } else if (placement == PagePlacements.section || placement == PagePlacements.link) {
+                        unassignedPages.add(p);
                       }
                     }
 
@@ -842,7 +858,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                                     canReorder,
                                     showUnconfirmed: entriesDef.hasSample,
                                     hasItems: shownCats.isNotEmpty,
-                                    trashedCount: trashed.length + rawEntries.where(_undo.isTrashed).length,
+                                    trashedCount: catTrashedCount,
                                   ),
                                 ),
                                 SliverToBoxAdapter(
@@ -860,6 +876,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                                     hasAnyBuiltInPages: hasAnyBuiltInPages,
                                     hasFilter: hasFilter,
                                     unassigned: unassigned,
+                                    unassignedPages: unassignedPages,
                                     canReorder: canReorder,
                                     emptyCatIds: emptyCatIds,
                                   ),
@@ -1127,10 +1144,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     required bool hasAnyBuiltInPages,
     required bool hasFilter,
     required List<AdminDoc> unassigned,
+    List<AdminDoc> unassignedPages = const [],
     required bool canReorder,
     Set<String> emptyCatIds = const {},
   }) {
-    if (allVisibleCats.isEmpty && unassigned.isEmpty && !hasAnyBuiltInPages) {
+    final hasUnassigned = unassigned.isNotEmpty || unassignedPages.isNotEmpty;
+    if (allVisibleCats.isEmpty && !hasUnassigned && !hasAnyBuiltInPages) {
       return Center(
         key: const Key('emptyCategories'),
         child: Padding(
@@ -1151,11 +1170,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         ),
       );
     }
-    if (shownCats.isEmpty && unassigned.isEmpty && shownBuiltIns.isEmpty) {
+    if (shownCats.isEmpty && !hasUnassigned && shownBuiltIns.isEmpty) {
       return Center(child: Text(context.tr('noMatches')));
     }
     final bottomPad = _listBottomPadding(context);
-    if (canReorder && unassigned.isEmpty && shownBuiltIns.isEmpty) {
+    if (canReorder && !hasUnassigned && shownBuiltIns.isEmpty) {
       return ReorderableListView.builder(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
@@ -1248,7 +1267,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             hasAnyPages: allSectionPagesByCat[b.id]?.isNotEmpty ?? false,
             hasFilter: hasFilter,
           ),
-        if (unassigned.isNotEmpty) _unassignedCard(context, entriesDef, unassigned),
+        if (hasUnassigned)
+          _unassignedCard(
+            context,
+            entriesDef,
+            unassigned,
+            pagesDef: pagesDef,
+            unassignedPages: unassignedPages,
+          ),
       ],
     );
   }
@@ -1731,7 +1757,6 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final expired = _isExpired(pagesDef, p.data);
     final scheduled = !expired && _isScheduled(pagesDef, p.data);
     final sub = _subtitle(context, p, pagesDef);
-    final narrow = MediaQuery.sizeOf(context).width < 600;
     final moves = _sectionMoveButtons(
       context,
       pagesDef,
@@ -1740,52 +1765,66 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       siblings: siblings,
       keyPrefix: 'moveSectionPage',
     );
-    return _splitActionRow(
-      tileKey: Key('sectionPageRow-${p.id}'),
-      dense: true,
-      contentPadding: const EdgeInsetsDirectional.only(start: 20, end: 4),
-      leading: Icon(Icons.description_outlined, size: 18, color: context.pal.muted),
-      title: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 6,
-        runSpacing: 4,
-        children: [
-          Text(_title(p, pagesDef),
-              style: TextStyle(fontWeight: FontWeight.w600, color: hidden ? context.pal.muted : context.pal.ink)),
-          _Tag(context.tr('pageTag'), context.pal.primary),
-          _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
-              hidden ? context.pal.muted : context.pal.success),
-          if (scheduled) _Tag(context.tr('scheduledTag'), context.pal.goldText),
-          if (expired) _Tag(context.tr('expiredTag'), context.pal.muted),
-        ],
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _splitActionRow(
+        tileKey: Key('sectionPageRow-${p.id}'),
+        dense: true,
+        contentPadding: const EdgeInsetsDirectional.only(start: 20, end: 4),
+        leading: Icon(Icons.description_outlined, size: 18, color: context.pal.muted),
+        title: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            Text(_title(p, pagesDef),
+                style: TextStyle(fontWeight: FontWeight.w600, color: hidden ? context.pal.muted : context.pal.ink)),
+            _Tag(context.tr('pageTag'), context.pal.primary),
+            _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
+                hidden ? context.pal.muted : context.pal.success),
+            if (scheduled) _Tag(context.tr('scheduledTag'), context.pal.goldText),
+            if (expired) _Tag(context.tr('expiredTag'), context.pal.muted),
+          ],
+        ),
+        subtitle: sub.isEmpty ? null : Text(sub),
+        onTap: () => _openEditor(context, p, targetDef: pagesDef),
+        trailing: _visibilityButton(context, p, key: ValueKey('visibilitySectionPage-${p.id}'), targetDef: pagesDef),
       ),
-      subtitle: (sub.isEmpty && (!narrow || moves.isEmpty))
-          ? null
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (sub.isNotEmpty) Text(sub),
-                if (narrow && moves.isNotEmpty) Wrap(children: moves),
-              ],
-            ),
-      onTap: () => _openEditor(context, p, targetDef: pagesDef),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!narrow) ...moves,
-          IconButton(
-            key: ValueKey('duplicateSectionPage-${p.id}'),
-            tooltip: context.tr('duplicate'),
-            icon: const Icon(Icons.copy_outlined),
-            onPressed: () => _duplicateDoc(context, p, targetDef: pagesDef),
+      Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(44, 0, 8, 4),
+        child: SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              ...moves,
+              TextButton.icon(
+                key: ValueKey('duplicateSectionPage-${p.id}'),
+                onPressed: () => _duplicateDoc(context, p, targetDef: pagesDef),
+                icon: const Icon(Icons.copy_outlined, size: 18),
+                label: Text(context.tr('duplicate')),
+              ),
+              _namedDeleteButton(
+                context,
+                key: ValueKey('deleteSectionPage-${p.id}'),
+                onPressed: () => _confirmDelete(p, targetDef: pagesDef),
+              ),
+            ],
           ),
-          _visibilityButton(context, p, key: ValueKey('visibilitySectionPage-${p.id}'), targetDef: pagesDef),
-        ],
+        ),
       ),
-    );
+    ]);
   }
 
-  Widget _unassignedCard(BuildContext context, CollectionDef entriesDef, List<AdminDoc> entries) {
+  Widget _unassignedCard(
+    BuildContext context,
+    CollectionDef entriesDef,
+    List<AdminDoc> entries, {
+    required CollectionDef pagesDef,
+    List<AdminDoc> unassignedPages = const [],
+  }) {
     return Card(
       key: const Key('unassignedItemsCard'),
       margin: const EdgeInsets.only(bottom: 10),
@@ -1798,6 +1837,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         ),
         const Divider(height: 1),
         for (final e in entries) _entryRow(context, entriesDef, e),
+        for (final p in unassignedPages) _sectionPageRow(context, pagesDef, p),
       ]),
     );
   }
@@ -2024,16 +2064,16 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     CopyWhatsAppButton(
                       key: ValueKey('copy-wa-${d.id}'),
                       onPressed: () {
-                        final text = formatAdminWhatsAppMessage(
-                          AdminShareItem(
+                        showAdminWhatsAppShareSheet(
+                          context,
+                          features: _features,
+                          item: AdminShareItem(
                             collection: def.name,
                             docId: d.id,
                             data: d.data,
                             arabic: context.isAr,
                           ),
-                          features: _features,
                         );
-                        copyAdminWhatsApp(context, text: text);
                       },
                     ),
                   if (duplicatableCollections.contains(def.name))

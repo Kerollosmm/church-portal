@@ -341,14 +341,14 @@ void _registerWorkspaceWidgetTests() {
       expect(find.byKey(const ValueKey('ws-swatch-primary')), findsOneWidget);
       expect(find.byKey(const ValueKey('ws-swatch-accent')), findsOneWidget);
 
-      // Select Kiahk -> non-destructive schedule/meetings/hero + fasting weddingOff + fasting theme swatch.
+      // Select Kiahk -> non-destructive schedule/meetings/hero + fasting weddingOff + kiahk theme swatch.
       await _selectSeasonKey(tester, 'Kiahk');
       expect(_switchVal(tester, const ValueKey('field-replacesRegular')), isFalse);
       expect(_switchVal(tester, const ValueKey('ws-opt-hideMeetings')), isFalse);
       expect(_switchVal(tester, const ValueKey('ws-opt-weddingOff')), isTrue);
       expect(_switchVal(tester, const ValueKey('ws-opt-heroMotionOff')), isFalse);
       expect(_switchVal(tester, const ValueKey('ws-opt-theme')), isTrue);
-      expect(find.byKey(const ValueKey('ws-theme-swatch-fasting')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ws-theme-swatch-kiahk')), findsOneWidget);
 
       // Select Resurrection (pascha) -> replacesRegular on, resurrection theme swatch.
       await _selectSeasonKey(tester, 'Resurrection');

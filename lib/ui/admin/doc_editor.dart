@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
+import '../../core/media_url.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
@@ -19,6 +20,7 @@ import '../../domain/assistant_settings.dart'
         countNonEmptyLines,
         formatAssistantInstructions,
         parseAssistantInstructions;
+import '../../domain/bidi.dart' show stripBidiMarks;
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
     show BlockTypes, CustomPage, ListStyles, PageBlock, PageDonationData, PagePlacements, listBlockMaxItems;
@@ -46,6 +48,7 @@ import 'admin_action_guard.dart';
 import 'admin_schema.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
+import 'alert_editor_helpers.dart';
 import 'block_editors.dart';
 import 'confirm_named.dart';
 import 'freshness_stamp.dart';
@@ -58,6 +61,7 @@ import 'season_program_panel.dart';
 import 'state_switch.dart';
 import 'unsaved_bar.dart';
 import 'unsaved_guard.dart';
+import 'whatsapp_share_sheet.dart';
 
 /// Picks an image file and returns its bytes (null = cancelled).
 typedef ImageBytesPicker = Future<Uint8List?> Function();
@@ -341,7 +345,9 @@ class DocEditorState extends State<DocEditor> {
   String? _wsLiveUrlError;
   List<SeasonPrayerDraft> _wsProgramInitial = const [];
   List<SeasonPrayerDraft> _wsProgramDrafts = const [];
+  bool _wsProgramManualEdit = false;
   String? _wsProgramError;
+  final GlobalKey _wsProgramPanelKey = GlobalKey();
 
   bool get _isSeasonWorkspace => widget.def?.name == 'seasons' && widget.repo != null;
   DateTime _wsNow() => (widget.now ?? DateTime.now)();
@@ -736,9 +742,24 @@ class DocEditorState extends State<DocEditor> {
       return;
     }
     final loaded = [for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] == trimmed) SeasonPrayerDraft.fromDoc(d.id, d.data)]..sort((a, b) => a.order.compareTo(b.order));
+    if (isNew && loaded.isNotEmpty) {
+      final draft = _draftSeason(collect());
+      final res = rebaseSeasonDraftsToWindow(loaded, SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt, fallbackAnchor: _wsNow()));
+      _wsProgramInitial = res.rebased ? const [] : loaded;
+      _wsProgramDrafts = List.of(res.items);
+      _wsProgramError = null;
+      return;
+    }
     _wsProgramInitial = loaded;
     _wsProgramDrafts = List.of(loaded);
     _wsProgramError = null;
+  }
+
+  void _syncAutoSeasonProgramDates() {
+    if (!isNew || !_isSeasonWorkspace || _wsProgramManualEdit) return;
+    final key = '${_values['key'] ?? ''}'.trim();
+    if (key.isEmpty) return;
+    _loadSeasonProgramDrafts(key);
   }
 
   List<AdminDoc> _stagedSeasonServices(String key) {
@@ -753,7 +774,7 @@ class DocEditorState extends State<DocEditor> {
   }
 
   void _applySeasonWorkspaceDefaults(String key) {
-    if (isNew && !hasSeasonProgramChanges(_wsProgramInitial, _wsProgramDrafts)) {
+    if (isNew && !_wsProgramManualEdit) {
       _loadSeasonProgramDrafts(key);
     }
     final defaults = PresetRequest.workspaceDefaultsFor(key, seasonTheme: _liveFeatures.occasions.themeForSeason(key));
@@ -820,7 +841,23 @@ class DocEditorState extends State<DocEditor> {
     return SeasonProgramPanel(
       seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
       items: _wsProgramDrafts, busy: _saving || _reverting || _actionGuard.isBusy, errorText: _wsProgramError,
-      onChanged: (next) => setState(() { _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
+      onChanged: (next) => setState(() { _wsProgramManualEdit = true; _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
+      onShareWhatsApp: () => showAdminWhatsAppShareSheet(
+        context,
+        features: _liveFeatures,
+        seasonHeader: SeasonWhatsAppHeader(
+          nameAr: draft.nameAr,
+          nameEn: draft.nameEn,
+          startsAt: draft.startsAt,
+          endsAt: draft.endsAt,
+          speakerAr: draft.program.speakerAr,
+          speakerEn: draft.program.speakerEn,
+          topicAr: draft.program.topicAr,
+          topicEn: draft.program.topicEn,
+        ),
+        seasonItems: _wsProgramDrafts,
+        now: _wsNow(),
+      ),
     );
   }
 
@@ -941,7 +978,12 @@ class DocEditorState extends State<DocEditor> {
   static const _rowSep = '\u001f';
 
   /// [FieldDef.encodedRows]: sub-field values in order, joined by U+001F.
-  static String _encodeRow(FieldDef f, Map<String, dynamic> row) => encodeRowFields(f, row, _rowSep);
+  static String _encodeRow(FieldDef f, Map<String, dynamic> row) {
+    if (f.key == 'blocks' && row['type'] == BlockTypes.image && row['imageUrl'] is String) {
+      row = {...row, 'imageUrl': normalizeMediaUrlForStorage(row['imageUrl'] as String)};
+    }
+    return encodeRowFields(f, row, _rowSep);
+  }
 
   static Map<String, dynamic> _decodeRow(FieldDef f, String s) {
     final parts = s.split(_rowSep);
@@ -1000,6 +1042,7 @@ class DocEditorState extends State<DocEditor> {
       _facilityDraftTick.value++;
     }
     if (widget.def?.name == 'seasons') {
+      _syncAutoSeasonProgramDates();
       _seasonDraftTick.value++;
     }
     final nextDirty = _computeDirty;
@@ -1138,7 +1181,6 @@ class DocEditorState extends State<DocEditor> {
           out[f.key] = [for (final g in _gallery[f.key]!) g.collect()];
         case FieldType.text:
         case FieldType.multiline:
-        case FieldType.looseDate:
         case FieldType.url:
           out[f.key] = _text[f.key]!.text.trim();
         case FieldType.time:
@@ -1183,9 +1225,13 @@ class DocEditorState extends State<DocEditor> {
     if (_pending.containsKey(key)) return {'source': MediaSource.inline, 'pending': true, if (alt.isNotEmpty) 'alt': alt};
     final raw = _values[key];
     final img = MediaImage.fromMap(raw);
-    if (img != null) return img.copyWith(alt: alt).toMap();
+    if (img != null) {
+      final normalizedUrl = img.isRemote ? normalizeMediaUrlForStorage(img.url) : img.url;
+      return img.copyWith(url: normalizedUrl, alt: alt).toMap();
+    }
     if (raw is Map && raw['url'] is String && (raw['url'] as String).trim().isNotEmpty) {
-      return {...Map<String, dynamic>.from(raw), if (alt.isNotEmpty) 'alt': alt};
+      final normalizedUrl = normalizeMediaUrlForStorage(raw['url'] as String);
+      return {...Map<String, dynamic>.from(raw), 'url': normalizedUrl, if (alt.isNotEmpty) 'alt': alt};
     }
     return null;
   }
@@ -1689,42 +1735,122 @@ class DocEditorState extends State<DocEditor> {
         message: context.tr('seasonOverlapWarning', {'names': _joinOverlapDocNames(context, overlapping)}),
       );
 
-  Future<bool> _confirmSeasonReplaceGuardrails(BuildContext context, SeasonReplaceGuardrailResult guard) async {
+  Widget _seasonGuardrailBox(BuildContext context, Key key, String text, {IconData icon = Icons.warning_amber_rounded}) {
     final alert = context.pal.alert;
-    Widget warnBox(Key key, String text) => Container(
-          key: key,
-          margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: alert.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: alert),
+    return Container(
+      key: key,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: alert.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: alert),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: alert, size: 20),
+        const SizedBox(width: 8),
+        Expanded(child: Text(text, style: TextStyle(color: alert, fontWeight: FontWeight.w700, height: 1.5))),
+      ]),
+    );
+  }
+
+  void _scrollToSeasonProgramPanel() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _wsProgramPanelKey.currentContext;
+      if (mounted && ctx != null) {
+        Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+      }
+    });
+  }
+
+  void _applyPrimaryTemplateFromBlock(BuildContext context, Season draft, SeasonScheduleTemplateSpec spec) {
+    final generated = spec.build(SeasonTemplateConfig(
+      startsAt: draft.startsAt,
+      endsAt: draft.endsAt,
+      fallbackAnchor: _wsNow(),
+      uidSeed: _wsNow().microsecondsSinceEpoch ^ _wsProgramDrafts.length,
+    ));
+    if (generated.isEmpty) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr('spNoKiahkWeekends'))));
+      _scrollToSeasonProgramPanel();
+      return;
+    }
+    setState(() {
+      _wsProgramManualEdit = true;
+      _wsProgramDrafts = reindexSeasonDrafts(generated);
+      _wsProgramError = null;
+      _saveError = null;
+      _dirty = _computeDirty;
+    });
+    _scrollToSeasonProgramPanel();
+  }
+
+  Future<void> _showZeroPrayersBlockedDialog(BuildContext context, Season draft) async {
+    final msg = context.tr('seasonZeroPrayersBlockedBody');
+    setState(() {
+      if (_isSeasonWorkspace) {
+        _wsProgramError = msg;
+      } else {
+        _saveError = msg;
+      }
+    });
+    final primary = _isSeasonWorkspace ? primaryTemplateForSeasonKey(draft.key) : null;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('seasonZeroPrayersBlockedDialog'),
+        title: Text(context.tr('seasonZeroPrayersBlockedTitle')),
+        content: SingleChildScrollView(
+          child: _seasonGuardrailBox(
+            context,
+            const Key('seasonZeroPrayersBlocked'),
+            msg,
+            icon: Icons.error_outline_rounded,
           ),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Icon(Icons.warning_amber_rounded, color: alert, size: 20),
-            const SizedBox(width: 8),
-            Expanded(child: Text(text, style: TextStyle(color: alert, fontWeight: FontWeight.w700, height: 1.5))),
-          ]),
-        );
+        ),
+        actions: [
+          TextButton(
+            key: const Key('seasonZeroPrayersBlockedClose'),
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(context.tr('cancel')),
+          ),
+          if (_isSeasonWorkspace)
+            OutlinedButton(
+              key: const Key('seasonZeroPrayersJumpProgram'),
+              onPressed: () => Navigator.pop(ctx, 'jump'),
+              child: Text(context.tr('seasonZeroPrayersJumpProgram')),
+            ),
+          if (primary != null)
+            FilledButton.icon(
+              key: const Key('seasonZeroPrayersApplyTemplate'),
+              icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+              onPressed: () => Navigator.pop(ctx, 'template'),
+              label: Text(context.tr(primary.labelKey)),
+            ),
+        ],
+      ),
+    );
+    if (!context.mounted) return;
+    if (action == 'template' && primary != null) {
+      _applyPrimaryTemplateFromBlock(context, draft, primary);
+    } else if (action == 'jump') {
+      _scrollToSeasonProgramPanel();
+    }
+  }
+
+  Future<bool> _confirmSeasonReplaceGuardrails(BuildContext context, SeasonReplaceGuardrailResult guard) async {
     final days = guard.longReplaceDays;
+    if (days == null) return true;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         key: const Key('seasonReplaceGuardrailDialog'),
         title: Text(context.tr('seasonReplaceGuardrailTitle')),
         content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (guard.zeroPrayersWarning)
-                warnBox(const Key('seasonZeroPrayersWarn'), context.tr('seasonZeroPrayersWarn')),
-              if (days != null)
-                warnBox(
-                  const Key('presetReplaceLongWarn'),
-                  context.tr('presetReplaceLongWarn', {'d': context.dayCount(days), 'n': '$days'}),
-                ),
-            ],
+          child: _seasonGuardrailBox(
+            context,
+            const Key('presetReplaceLongWarn'),
+            context.tr('presetReplaceLongWarn', {'d': context.dayCount(days), 'n': '$days'}),
           ),
         ),
         actions: [
@@ -1735,7 +1861,7 @@ class DocEditorState extends State<DocEditor> {
           ),
           FilledButton(
             key: const Key('seasonReplaceGuardrailConfirm'),
-            style: FilledButton.styleFrom(backgroundColor: alert),
+            style: FilledButton.styleFrom(backgroundColor: context.pal.alert),
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(context.tr('seasonReplaceGuardrailConfirmBtn')),
           ),
@@ -2042,12 +2168,15 @@ class DocEditorState extends State<DocEditor> {
       final draft = _draftSeason(data);
       final key = draft.key.trim();
       final prayerCount = _isSeasonWorkspace
-          ? _wsProgramDrafts.length
+          ? _wsProgramDrafts.where((d) => d.visible).length
           : (key.isEmpty
               ? 0
               : [
                   for (final s in widget.linkedServices)
-                    if (!isSoftDeleted(s.data) && '${s.data['seasonKey'] ?? ''}'.trim() == key) s,
+                    if (!isSoftDeleted(s.data) &&
+                        s.data['visible'] != false &&
+                        '${s.data['seasonKey'] ?? ''}'.trim() == key)
+                      s,
                 ].length);
       final guard = evaluateSeasonReplaceGuardrails(
         season: draft,
@@ -2055,7 +2184,11 @@ class DocEditorState extends State<DocEditor> {
         linkedPrayerCount: prayerCount,
         now: _wsNow(),
       );
-      if (guard.hasAnyWarning) {
+      if (guard.zeroPrayersBlocked) {
+        await _showZeroPrayersBlockedDialog(context, draft);
+        return false;
+      }
+      if (guard.hasConfirmableWarning) {
         final confirmed = await _confirmSeasonReplaceGuardrails(context, guard);
         if (!confirmed || !mounted) return false;
       }
@@ -2646,7 +2779,7 @@ class DocEditorState extends State<DocEditor> {
       return;
     }
     final cur = parseFieldDateTime(c.text);
-    final hasExplicitTime = dateTimeRe.firstMatch(normalizeDigits(c.text.trim())) != null;
+    final hasExplicitTime = isValidDateTime(c.text);
     final initial = cur == null ? DateTime(now.year, now.month, now.day) : DateTime(cur.$1, cur.$2, cur.$3);
     final first = DateTime(2000), last = DateTime(2100, 12, 31);
     final d = await showDatePicker(
@@ -2703,8 +2836,8 @@ class DocEditorState extends State<DocEditor> {
       return t == null ? null : time(t.$1, t.$2);
     }
     if (f.type != FieldType.dateTime) return null;
-    final d = parseFieldDateTime(raw);
-    if (d == null || dateTimeRe.firstMatch(normalizeDigits(raw.trim())) == null) return null;
+    final d = parseFlexibleDateTime(raw);
+    if (d == null) return null;
     return '${formatDate(DateTime(d.$1, d.$2, d.$3), arabic: ar)}${ar ? '، ' : ', '}${time(d.$4, d.$5)}';
   }
 
@@ -3182,6 +3315,7 @@ class DocEditorState extends State<DocEditor> {
           focusNode: _focusNode(f.key),
           isExpanded: true, // long labels ellipsize at 320 px / 200% text
           initialValue: _values[f.key] as String?,
+          autovalidateMode: AutovalidateMode.onUserInteraction,
           hint: f.nullableChoice && f.required
               ? Text(context.tr(isSeasonKey ? 'selectSeasonType' : 'required'))
               : null,
@@ -3224,6 +3358,24 @@ class DocEditorState extends State<DocEditor> {
         return _galleryEditor(f);
       default:
         final input = _textField(f, _text[f.key]!, focusNode: _focusNode(f.key));
+        if (widget.def?.name == 'alerts' && f.key == 'priority') {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AlertPriorityPresets(
+                controller: _text[f.key]!,
+                onSelect: (v) {
+                  _text[f.key]!.text = '$v';
+                  setState(() {
+                    _dirty = _computeDirty;
+                    _saveError = null;
+                  });
+                },
+              ),
+              input,
+            ],
+          );
+        }
         if (widget.def?.name == 'alerts' && f.key == 'endsAt') {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3373,7 +3525,7 @@ class DocEditorState extends State<DocEditor> {
     final url = await showDialog<String>(context: context, builder: (_) => const _ImageUrlDialog(initial: ''));
     if (url == null || !mounted || epoch != _resetEpoch) return;
     setState(() {
-      _gallery[f.key]!.add(_GalleryEntry(MediaImage.url(url), null, _ctrl('')));
+      _gallery[f.key]!.add(_GalleryEntry(MediaImage.url(normalizeMediaUrlForStorage(url)), null, _ctrl('')));
       _dirty = _computeDirty;
     });
   }
@@ -3437,7 +3589,7 @@ class DocEditorState extends State<DocEditor> {
     if (url == null || !mounted || epoch != _resetEpoch) return;
     setState(() {
       _pending.remove(f.key);
-      _values[f.key] = MediaImage.url(url).toMap();
+      _values[f.key] = MediaImage.url(normalizeMediaUrlForStorage(url)).toMap();
       _dirty = _computeDirty;
     });
   }
@@ -4662,16 +4814,16 @@ class DocEditorState extends State<DocEditor> {
   void _copyWhatsApp() {
     final def = widget.def;
     if (def == null) return;
-    final text = formatAdminWhatsAppMessage(
-      AdminShareItem(
+    showAdminWhatsAppShareSheet(
+      context,
+      features: _liveFeatures,
+      item: AdminShareItem(
         collection: def.name,
         docId: _effectiveDocId,
         data: collect(),
         arabic: context.isAr,
       ),
-      features: _liveFeatures,
     );
-    copyAdminWhatsApp(context, text: text);
   }
 
   void _openPagePreview() {
@@ -4817,13 +4969,38 @@ class DocEditorState extends State<DocEditor> {
                             !(_isSeasonWorkspace && f.key == 'replacesRegular'))
                           Padding(padding: const EdgeInsets.only(bottom: 12), child: _field(f)),
                       if (_isSeasonWorkspace && _hasInitialValues)
-                        ListenableBuilder(
-                          listenable: _seasonDraftTick,
-                          builder: (context, _) => _buildSeasonProgramPanel(context),
+                        KeyedSubtree(
+                          key: _wsProgramPanelKey,
+                          child: ListenableBuilder(
+                            listenable: _seasonDraftTick,
+                            builder: (context, _) => _buildSeasonProgramPanel(context),
+                          ),
                         ),
                       if (_isSeasonWorkspace && _hasInitialValues) _buildSeasonBehaviorPanel(context),
                       if (widget.def?.name == 'facilities' && _hasInitialValues)
                         _facilityEmptyDetailHintBanner(context),
+                      if (widget.def?.name == 'alerts' && _hasInitialValues) ...[
+                        AlertPublishStatusNotice(
+                          active: _values['active'] == true,
+                          visible: _values['visible'] == true,
+                        ),
+                        ListenableBuilder(
+                          listenable: Listenable.merge([
+                            for (final k in const ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'link'])
+                              if (_text[k] != null) _text[k]!,
+                          ]),
+                          builder: (context, _) => AlertMobilePreviewCard(
+                            draft: AlertPreviewDraft(
+                              titleAr: _text['titleAr']?.text ?? '',
+                              titleEn: _text['titleEn']?.text ?? '',
+                              bodyAr: _text['bodyAr']?.text ?? '',
+                              bodyEn: _text['bodyEn']?.text ?? '',
+                              link: _text['link']?.text ?? '',
+                              published: _values['active'] == true && _values['visible'] == true,
+                            ),
+                          ),
+                        ),
+                      ],
                       if (advancedFields.isNotEmpty) _advancedCard(advancedFields),
                       for (final g in FieldGroup.values)
                         if (g != FieldGroup.basic && widget.fields.any((f) => f.group == g && _isShown(f, _values)))
@@ -4950,7 +5127,9 @@ class _ImageUrlDialogState extends State<_ImageUrlDialog> {
   }
 
   void _ok() {
-    if (_formKey.currentState!.validate()) Navigator.pop(context, _ctrl.text.trim());
+    if (_formKey.currentState!.validate()) {
+      Navigator.pop(context, normalizeMediaUrlForStorage(_ctrl.text));
+    }
   }
 
   @override
@@ -4964,8 +5143,9 @@ class _ImageUrlDialogState extends State<_ImageUrlDialog> {
             autofocus: true,
             textDirection: TextDirection.ltr,
             keyboardType: TextInputType.url,
-            decoration: InputDecoration(labelText: context.tr('imageUrlLabel'), hintText: 'https://…'),
-            validator: (v) => isValidImageUrl(v ?? '') ? null : context.tr('invalidUrl'),
+            decoration: InputDecoration(labelText: context.tr('imageUrlLabel'), hintText: '/media/… · https://…'),
+            validator: (v) =>
+                isValidImageUrl(normalizeMediaUrlForStorage(v ?? '')) ? null : context.tr('invalidUrl'),
             onFieldSubmitted: (_) => _ok(),
           ),
         ),
@@ -4989,7 +5169,9 @@ class _GalleryEntry {
   Map<String, dynamic> collect() {
     final a = alt.text.trim();
     if (pending != null) return {'source': MediaSource.inline, 'pending': true, if (a.isNotEmpty) 'alt': a};
-    return image!.copyWith(alt: a).toMap();
+    final img = image!;
+    final normalizedUrl = img.isRemote ? normalizeMediaUrlForStorage(img.url) : img.url;
+    return img.copyWith(url: normalizedUrl, alt: a).toMap();
   }
 }
 
@@ -5169,17 +5351,18 @@ class _Row {
               FieldType.phone => normalizePhoneInput(text[f.key]!.text.trim()),
               FieldType.time => parseFieldValue(f, text[f.key]!.text),
               FieldType.date => () {
-                  final raw = normalizeDigits(text[f.key]!.text.trim());
+                  final raw = normalizeDigits(stripBidiMarks(text[f.key]!.text)).trim();
                   final d = parseFieldDateTime(raw);
                   return d == null ? raw : formatPickedDate(d.$1, d.$2, d.$3);
                 }(),
               FieldType.dateTime => () {
-                  final raw = normalizeDigits(text[f.key]!.text.trim());
-                  final d = parseFieldDateTime(raw);
-                  return d == null || dateTimeRe.firstMatch(raw) == null
+                  final raw = normalizeDigits(stripBidiMarks(text[f.key]!.text)).trim();
+                  final d = parseFlexibleDateTime(raw);
+                  return d == null
                       ? raw
                       : formatPickedDateTime(DateTime.utc(d.$1, d.$2, d.$3, d.$4, d.$5));
                 }(),
+              FieldType.looseDate => normalizeDigits(stripBidiMarks(text[f.key]!.text)).trim(),
               _ => text[f.key]!.text.trim(),
             };
     }

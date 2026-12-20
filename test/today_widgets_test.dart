@@ -93,6 +93,7 @@ void main() {
         'liveEnabled': true,
         'liveUrl': 'https://www.youtube.com/live/abc',
         'liveEndsAt': cairo(2026, 11, 4, 21).toUtc(),
+        'liveBadgeHideOnHome': false,
       });
       await pump(tester, const CopticDateStrip(location: '/mass-schedule'), features: on, now: cairo(2026, 11, 4, 19));
       expect(find.byKey(const Key('topBarLiveBadge')), findsOneWidget);
@@ -117,6 +118,7 @@ void main() {
         'liveUrl': 'https://www.youtube.com/live/abc',
         'liveLabelAr': 'بث مباشر خاص بنهضة عيد الشهيد العظيم مارجرجس الروماني مع نخبة من الآباء الكهنة والخدام',
         'liveEndsAt': cairo(2026, 11, 4, 21).toUtc(),
+        'liveBadgeHideOnHome': false,
       });
       await pump(
         tester,
@@ -135,6 +137,7 @@ void main() {
         'liveEnabled': true,
         'liveUrl': 'https://www.youtube.com/live/abc',
         'liveEndsAt': cairo(2026, 11, 4, 21).toUtc(),
+        'liveBadgeHideOnHome': false,
       });
       await tester.pumpWidget(ProviderScope(
         overrides: [
@@ -166,6 +169,7 @@ void main() {
       'liveEnabled': true,
       'liveUrl': 'https://www.youtube.com/live/abc',
       'liveEndsAt': DateTime.utc(2026, 11, 4, 19),
+      'liveBadgeHideOnHome': false,
     });
 
     testWidgets('bar, date text and badge take the theme roles on Golden hour and Holy Week', (tester) async {
@@ -473,20 +477,38 @@ void main() {
       return launched;
     }
 
-    test('liveBadgeOn: hidden on Home by default, shown elsewhere, both with the switch off', () {
+    test('liveBadgeOn & liveBannerOn: route-scoped single CTA by default, both on Home when switch is off', () {
       final now = cairo(2026, 11, 4, 19);
       final t = FeatureSettings.fromMap(liveMap()).today;
       expect(t.liveBadgeHideOnHome, isTrue);
-      expect(t.liveBadgeOn(now, '/'), isFalse);
-      expect(t.liveBadgeOn(now, '/mass-schedule'), isTrue);
-      expect(t.liveBadgeOn(now, '/church-education/x'), isTrue);
+      expect(
+        {
+          'homeBanner': t.liveBannerOn(now, '/'),
+          'homeBadge': t.liveBadgeOn(now, '/'),
+          'massBanner': t.liveBannerOn(now, '/mass-schedule'),
+          'massBadge': t.liveBadgeOn(now, '/mass-schedule'),
+          'eduBanner': t.liveBannerOn(now, '/church-education/x'),
+          'eduBadge': t.liveBadgeOn(now, '/church-education/x'),
+        },
+        {
+          'homeBanner': true,
+          'homeBadge': false,
+          'massBanner': false,
+          'massBadge': true,
+          'eduBanner': false,
+          'eduBadge': true,
+        },
+      );
       final both = FeatureSettings.fromMap(liveMap({'liveBadgeHideOnHome': false})).today;
-      expect(both.liveBadgeOn(now, '/'), isTrue);
-      // Not live: no badge anywhere.
-      expect(t.liveBadgeOn(cairo(2026, 11, 4, 21, 1), '/about'), isFalse);
-      // The admin key is read only, never written back by the sections editor.
-      expect(FeatureSettings.fromMap(liveMap({'liveBadgeHideOnHome': false})).toMap().containsKey('liveBadgeHideOnHome'),
-          isFalse);
+      expect(
+        {
+          'homeBadge': both.liveBadgeOn(now, '/'),
+          'massBadge': both.liveBadgeOn(now, '/mass-schedule'),
+          'afterEnd': both.liveBadgeOn(cairo(2026, 11, 4, 21, 1), '/about'),
+          'notWrittenBack': FeatureSettings.fromMap(liveMap({'liveBadgeHideOnHome': false})).toMap().containsKey('liveBadgeHideOnHome'),
+        },
+        {'homeBadge': true, 'massBadge': true, 'afterEnd': false, 'notWrittenBack': false},
+      );
     });
 
     testWidgets('Home: only the red banner (badge hidden while the banner shows)', (tester) async {
@@ -507,20 +529,22 @@ void main() {
       expect(tester.getTopLeft(find.byKey(const Key('sealTabHome'))).dy, 0.0);
     });
 
-    testWidgets('other pages: the badge shows in the top bar', (tester) async {
+    testWidgets('other pages: only the compact top-bar live badge shows (red banner suppressed)', (tester) async {
       for (final loc in ['/mass-schedule', '/about']) {
         await pumpShell(tester, loc, FeatureSettings.fromMap(liveMap()));
         expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('liveStreamBanner')), findsNothing, reason: loc);
         expect(find.byKey(const Key('topBarLiveBadge')), findsOneWidget, reason: loc);
       }
-      // Home-only strip: on other pages the bar still appears for the badge alone.
-      await pumpShell(tester, '/mass-schedule', FeatureSettings.fromMap(liveMap({'copticStrip': 'home'})));
+      // Home-only strip: on other pages the bar still appears for the live badge alone.
+      await pumpShell(
+          tester, '/mass-schedule', FeatureSettings.fromMap(liveMap({'copticStrip': 'home'})));
       expect(find.byKey(const Key('topBarLiveBadge')), findsOneWidget);
       expect(find.byKey(const Key('copticDateLabel')), findsNothing);
     });
 
     testWidgets('the badge opens the stream: tap, keyboard (Tab + Enter) and screen readers', (tester) async {
-      await pumpShell(tester, '/mass-schedule', FeatureSettings.fromMap(liveMap()));
+      await pumpShell(tester, '/mass-schedule', FeatureSettings.fromMap(liveMap({'liveBadgeHideOnHome': false})));
       final launched = mockLauncher(tester);
       await tester.tap(find.byKey(const Key('topBarLiveBadge')));
       await tester.pump();

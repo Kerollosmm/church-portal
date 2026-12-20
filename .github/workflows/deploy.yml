@@ -93,11 +93,29 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p build/web/data/readings build/web/app/android
+          today_dest=build/web/data/today.json
+          today_tmp="$today_dest.tmp"
+          fetch_today_fallback() {
+            for url in \
+              https://maximos-domadios-church.pages.dev/data/today.json \
+              https://maximos-domadios-church.web.app/data/today.json
+            do
+              rm -f "$today_tmp"
+              code=$(curl -sL -o "$today_tmp" -w '%{http_code}' --max-time 20 "$url") || code=000
+              if [ "$code" = "200" ] && python3 -c 'import json,sys; d = json.load(open(sys.argv[1])); assert isinstance(d, dict) and isinstance(d.get("days"), dict) and len(d["days"]) > 0' "$today_tmp" 2>/dev/null; then
+                mv "$today_tmp" "$today_dest"
+                echo "Preserved /data/today.json from $url"
+                return 0
+              fi
+              rm -f "$today_tmp"
+              echo "::warning::could not fetch valid /data/today.json from $url (HTTP $code)"
+            done
+            return 1
+          }
           PREVIOUS_URL=https://maximos-domadios-church.pages.dev/data/today.json \
-            node tool/fetch_synaxarium.js build/web/data/today.json \
-            || curl -sf --max-time 20 https://maximos-domadios-church.pages.dev/data/today.json -o build/web/data/today.json \
-            || curl -sf --max-time 20 https://maximos-domadios-church.web.app/data/today.json -o build/web/data/today.json \
-            || { rm -f build/web/data/today.json; echo "::warning::no /data/today.json in this build (the app falls back to its computed feast list)"; }
+            node tool/fetch_synaxarium.js "$today_dest" \
+            || fetch_today_fallback \
+            || { rm -f "$today_dest" "$today_tmp"; echo "::warning::no /data/today.json in this build (the app falls back to its computed feast list)"; }
           node tool/fetch_readings.js build/web/data/readings --days=9 --previous-url https://maximos-domadios-church.pages.dev/data/readings/ \
             || node tool/fetch_readings.js build/web/data/readings --days=9 --previous-url https://maximos-domadios-church.web.app/data/readings/ \
             || echo "::warning::no readings in this build"
@@ -130,26 +148,31 @@ jobs:
       - name: Keep the live Android release files (PR B §3.3 / §12)
         # A code deploy replaces the whole Hosting version: carry the in-app update manifest (and the
         # APKs when they are hosted on Firebase) over, or the app would stop seeing the release.
-        # Try Cloudflare Pages first, then Firebase Hosting. If neither serves a valid manifest
-        # (e.g. HTTP 509 quota exceeded, 404/522 before the first Pages deploy, or unreachable),
-        # warn and continue without fabricating version data.
+        # Try Cloudflare Pages, then Firebase Hosting, then the public GitHub Release for version.json
+        # only. Reject HTML SPA fallbacks by validating schema/build/apks. If none serves a valid
+        # manifest, warn and continue without fabricating version data.
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         run: |
           mkdir -p build/web/app/android
           dest=build/web/app/android/version.json
           tmp="$dest.tmp"
           selected_base=""
+          apk_base=""
           last_code="000"
           for base in \
             https://maximos-domadios-church.pages.dev/app/android \
-            https://maximos-domadios-church.web.app/app/android
+            https://maximos-domadios-church.web.app/app/android \
+            https://github.com/Kerollosmm/church-portal/releases/latest/download
           do
             rm -f "$tmp"
-            code=$(curl -s -o "$tmp" -w '%{http_code}' --max-time 30 "$base/version.json") || code=000
+            code=$(curl -sL -o "$tmp" -w '%{http_code}' --max-time 30 "$base/version.json") || code=000
             last_code="$code"
-            if [ "$code" = "200" ] && python3 -c 'import json,sys; d = json.load(open(sys.argv[1])); assert isinstance(d, dict)' "$tmp" 2>/dev/null; then
+            if [ "$code" = "200" ] && python3 -c 'import json,sys; d = json.load(open(sys.argv[1])); assert isinstance(d, dict) and d.get("schema") == 1 and isinstance(d.get("build"), int) and isinstance(d.get("apks"), dict)' "$tmp" 2>/dev/null; then
               mv "$tmp" "$dest"
               selected_base="$base"
+              case "$base" in
+                https://maximos-domadios-church.*) apk_base="$base" ;;
+              esac
               echo "Preserved /app/android/version.json from $base"
               break
             fi
@@ -160,10 +183,10 @@ jobs:
             rm -f "$dest"
             echo "::warning::continuing without /app/android/version.json (last HTTP $last_code); no version data was fabricated"
           fi
-          if [ "${{ vars.APK_HOST }}" = "firebase" ] && [ -n "$selected_base" ] && [ -f "$dest" ]; then
+          if [ "${{ vars.APK_HOST }}" = "firebase" ] && [ -n "$apk_base" ] && [ -f "$dest" ]; then
             for f in church-portal-arm64.apk church-portal-arm32.apk; do
-              curl -sf --max-time 300 "$selected_base/$f" -o "build/web/app/android/$f" \
-                || { rm -f "build/web/app/android/$f"; echo "::warning::could not preserve $f from $selected_base"; }
+              curl -sf --max-time 300 "$apk_base/$f" -o "build/web/app/android/$f" \
+                || { rm -f "build/web/app/android/$f"; echo "::warning::could not preserve $f from $apk_base"; }
             done
           fi
       - name: Remove key

@@ -273,7 +273,7 @@ App target settings:
 - Headers: `**` → `Cache-Control: no-cache` (HTML and unhashed manifests must revalidate),
   `X-Content-Type-Options: nosniff`, `Cross-Origin-Opener-Policy: same-origin`,
   `Cross-Origin-Embedder-Policy: credentialless` (enables `window.crossOriginIsolated` for multi-threaded Skwasm without
-  breaking cross-origin embeds such as Google Maps or reCAPTCHA iframes — ADR-235),
+  breaking cross-origin embeds such as Google Maps or reCAPTCHA iframes — ADR-237),
   `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: SAMEORIGIN`,
   `Strict-Transport-Security: max-age=31536000; includeSubDomains`, `Permissions-Policy: camera=(), microphone=(),
   geolocation=()` (PR 1, SEC-05);
@@ -281,9 +281,9 @@ App target settings:
   → `public, max-age=31536000, immutable`.
   `**/*.@(js|mjs|wasm)` → 30 days + `stale-while-revalidate`, overridden AFTER it by `canvaskit/**` → `no-cache`
   (same-origin `--no-web-resources-cdn` CanvasKit/Skwasm runtime files stay unhashed so they must revalidate cleanly
-  across Flutter SDK upgrades — ADR-235; mirrored in `tool/gen_cf_headers.mjs` across `/canvaskit/*`,
+  across Flutter SDK upgrades — ADR-237; mirrored in `tool/gen_cf_headers.mjs` across `/canvaskit/*`,
   `/canvaskit/*.js`, `/canvaskit/*.mjs`, `/canvaskit/*.wasm`, total 83/100 Cloudflare `_headers` rules).
-  **ADR-069 / ADR-088 / ADR-122 / ADR-235 (PR 6G, P1):** `main.dart.js`, optional `main.dart.wasm`, and optional
+  **ADR-069 / ADR-088 / ADR-122 / ADR-237 (PR 6G, P1):** `main.dart.js`, optional `main.dart.wasm`, and optional
   `main.dart.mjs` (plus `.map`s) are content-hashed by `tool/fingerprint_web_bundle.py` into `main.<sha256[:12]>.dart.*`
   (updating `mainJsPath`, `mainWasmPath`, and `jsSupportRuntimePath` in `flutter_bootstrap.js`, and writing
   `<meta name="app-boot-assets" content='{"js":"...","wasm":"...","mjs":"..."}'>` consumed by `web/boot_preload.js`),
@@ -298,7 +298,7 @@ App target settings:
   tab once per session on a stale-chunk mismatch (`'not loaded'`), and Retry reloads the web page on any deferred-part failure so `bfcache`-restored pages recover cleanly if a newer release removed an old `.part.js` chunk. `web/index.html` also preconnects `www.gstatic.com` and
   `firestore.googleapis.com` and preloads pinned ES modules `firebasejs/13.1.0/firebase-app.js` and
   `firebase-firestore-pipelines.js` (`modulepreload`, enforced in CI against `firebase_core_web`).
-  **`firebase-app-check.js` is deferred to `/ask` (ADR-235):** `web/boot_splash.js` sets
+  **`firebase-app-check.js` is deferred to `/ask` (ADR-237):** `web/boot_splash.js` sets
   `window.flutterfire_ignore_scripts = ['messaging', 'auth', 'app_check']` (matching `productNameOverride: 'app_check'` in `firebase_app_check_web`); `lib/data/app_check_providers.dart` awaits
   `ensureFirebaseAppCheckLoaded()` (`lib/data/app_check_loader{,_stub,_web}.dart`) before `FirebaseAppCheck.instance.activate(...)`
   so public routes never fetch `firebase-app-check.js` or reCAPTCHA.

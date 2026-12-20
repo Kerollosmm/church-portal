@@ -32,10 +32,10 @@ import 'remind_me.dart';
 /// [OccasionColors.onBar]) and the live roles, so Holy Week turns it charcoal
 /// with a crimson badge like the rest of the site.
 /// Shown on every page or on Home only (settings/features.copticStrip); the
-/// badge follows the live switch (settings/features.live*), except on Home
-/// where the red [LiveStreamBanner] already carries «شاهد البث»: there it
-/// hides while the banner shows (settings/features.liveBadgeHideOnHome,
-/// default on). The badge opens the stream like the banner's button.
+/// badge follows the live switch (settings/features.live*), hidden by default
+/// while the red [LiveStreamBanner] (which already carries «شاهد البث») shows
+/// (settings/features.liveBadgeHideOnHome, default on). The badge opens the
+/// stream like the banner's button when explicitly enabled.
 class TopUtilityBar extends ConsumerWidget {
   final String location;
   const TopUtilityBar({super.key, required this.location});
@@ -192,16 +192,18 @@ class _LiveBadge extends StatelessWidget {
   }
 }
 
-/// «بث مباشر الآن من الكنيسة» (ADR-040): shown at the top of every page
+/// «بث مباشر الآن من الكنيسة» (ADR-040): shown at the top of Home (`'/'`)
 /// while the admin's live switch is on (and before its optional switch-off
-/// time); one tap opens the stream.
+/// time); one tap opens the stream. Non-Home routes show only the compact
+/// [TopUtilityBar] live badge.
 class LiveStreamBanner extends ConsumerWidget {
-  const LiveStreamBanner({super.key});
+  final String location;
+  const LiveStreamBanner({super.key, this.location = '/'});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = ref.watch(todaySettingsProvider);
-    final liveActive = ref.watch(nowProvider.select((n) => t.liveOn(n.value ?? DateTime.now())));
+    final liveActive = ref.watch(nowProvider.select((n) => t.liveBannerOn(n.value ?? DateTime.now(), location)));
     if (!liveActive) return const SizedBox.shrink();
     final custom = t.liveLabelFor(arabic: context.isAr);
     final label = custom.isEmpty ? context.tr('liveNow') : custom;

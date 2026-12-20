@@ -14,7 +14,11 @@ class MotionEnv {
   /// Burns, video) stay still so `pumpAndSettle` settles.
   static bool get isTest => debugIsTestOverride ?? impl.isFlutterTest();
 
+  /// Override Save-Data detection in tests (`null` delegates to platform probe).
+  @visibleForTesting
+  static bool? debugSaveDataOverride;
+
   /// The visitor asked to save data (`navigator.connection.saveData` on web,
   /// Chrome "Lite mode" / Android Data Saver). The hero video never loads then.
-  static bool get saveData => impl.saveDataRequested();
+  static bool get saveData => debugSaveDataOverride ?? impl.saveDataRequested();
 }

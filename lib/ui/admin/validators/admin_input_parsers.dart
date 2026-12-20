@@ -1,14 +1,19 @@
 // Pure scalar input parsers, validators, and pickers formatting for admin forms.
+import '../../../domain/bidi.dart' show stripBidiMarks;
 import '../../../domain/cairo_time.dart';
+import '../../../domain/date_input.dart' show parseArabicFlexibleDate;
 import '../../../domain/rules.dart' show normalizeDigits;
 
 final timeRe = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
 final dateTimeRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$');
 final dateRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
 final _looseDateRe = RegExp(r'^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$');
+final _flexibleDateTimeSplitRe = RegExp(r'^([^\sT]+)(?:\s+|T)([^\s]+)$');
 final _fieldTimeRe = RegExp(r'^(\d{1,2}):(\d{2})$');
 final _phoneSepRe = RegExp(r'[\s\-().]');
 final _phoneRe = RegExp(r'^\+?[0-9]{5,15}$');
+
+String _cleanTemporalInput(String raw) => normalizeDigits(stripBidiMarks(raw)).trim();
 
 /// Real calendar date (rejects e.g. 2027-02-30, which would otherwise roll over).
 bool isCalendarDate(int y, int m, int d) {
@@ -18,19 +23,24 @@ bool isCalendarDate(int y, int m, int d) {
   return (dt.year, dt.month, dt.day) == (y, m, d);
 }
 
-bool isValidDate(String v) {
-  final m = dateRe.firstMatch(v);
-  if (m == null) return false;
-  return isCalendarDate(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
+/// Parses a flexible date-time string (`d/M/yyyy`, `d-M-yyyy`, `yyyy/M/d`,
+/// `yyyy-M-d` followed by space or `T` and an explicit `HH:mm` time, with
+/// Arabic-Indic digits and Unicode bidi marks normalized). Returns `null` for
+/// date-only strings or invalid dates/times (e.g. `24:00`).
+(int, int, int, int, int)? parseFlexibleDateTime(String raw) {
+  final cleaned = _cleanTemporalInput(raw);
+  final m = _flexibleDateTimeSplitRe.firstMatch(cleaned);
+  if (m == null) return null;
+  final d = parseArabicFlexibleDate(m[1]!);
+  if (d == null) return null;
+  final t = parseFieldTime(m[2]!);
+  if (t == null) return null;
+  return (d.year, d.month, d.day, t.$1, t.$2);
 }
 
-bool isValidDateTime(String v) {
-  final m = dateTimeRe.firstMatch(v);
-  if (m == null) return false;
-  final h = int.parse(m[4]!), min = int.parse(m[5]!);
-  if (h > 23 || min > 59) return false;
-  return isCalendarDate(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
-}
+bool isValidDate(String v) => parseArabicFlexibleDate(v) != null;
+
+bool isValidDateTime(String v) => parseFlexibleDateTime(v) != null;
 
 /// Picker output (ADR-049): the admin picks on a 12-hour AM/PM picker, but
 /// the time is stored as strictly zero-padded 24-hour "HH:mm" (00:00 …
@@ -49,10 +59,10 @@ String formatPickedDateTime(DateTime dt) =>
     '${formatPickedDate(dt.year, dt.month, dt.day)} ${formatPickedTime(dt.hour, dt.minute)}';
 
 /// The time already in a field, for prefilling the picker: "HH:mm", also a
-/// legacy unpadded "9:00" (Arabic-Indic digits too); null when blank or not
-/// a time.
+/// legacy unpadded "9:00" (Arabic-Indic digits and bidi marks too); null when
+/// blank or not a time.
 (int, int)? parseFieldTime(String raw) {
-  final m = _fieldTimeRe.firstMatch(normalizeDigits(raw.trim()));
+  final m = _fieldTimeRe.firstMatch(_cleanTemporalInput(raw));
   if (m == null) return null;
   final h = int.parse(m[1]!), min = int.parse(m[2]!);
   return h <= 23 && min <= 59 ? (h, min) : null;
@@ -61,21 +71,17 @@ String formatPickedDateTime(DateTime dt) =>
 /// The date (and time) already in a date / date-time field, for prefilling
 /// the pickers; null when blank or invalid.
 (int, int, int, int, int)? parseFieldDateTime(String raw) {
-  final v = normalizeDigits(raw.trim());
-  final dt = dateTimeRe.firstMatch(v);
-  if (dt != null && isValidDateTime(v)) {
-    return (int.parse(dt[1]!), int.parse(dt[2]!), int.parse(dt[3]!), int.parse(dt[4]!), int.parse(dt[5]!));
-  }
-  final d = dateRe.firstMatch(v);
-  if (d != null && isValidDate(v)) {
-    return (int.parse(d[1]!), int.parse(d[2]!), int.parse(d[3]!), 0, 0);
-  }
+  final dt = parseFlexibleDateTime(raw);
+  if (dt != null) return dt;
+  final d = parseArabicFlexibleDate(raw);
+  if (d != null) return (d.year, d.month, d.day, 0, 0);
   return null;
 }
 
-/// YYYY, YYYY-MM or YYYY-MM-DD.
+/// YYYY, YYYY-MM or YYYY-MM-DD (accepts Arabic-Indic digits and strips bidi marks).
 bool isValidLooseDate(String v) {
-  final m = _looseDateRe.firstMatch(v);
+  final norm = _cleanTemporalInput(v);
+  final m = _looseDateRe.firstMatch(norm);
   if (m == null) return false;
   final y = int.parse(m[1]!);
   if (m[2] == null) return y >= 1000;
@@ -88,9 +94,9 @@ bool isValidLooseDate(String v) {
 int daysInMonth(int year, int month) => DateTime.utc(year, month + 1, 0).day;
 
 /// Parses a `looseDate` string (`YYYY`, `YYYY-MM`, or `YYYY-MM-DD`, including
-/// Arabic-Indic digits) into parts; returns null when blank or invalid.
+/// Arabic-Indic digits and bidi marks) into parts; returns null when blank or invalid.
 ({int year, int? month, int? day})? parseLooseDate(String raw) {
-  final v = normalizeDigits(raw.trim());
+  final v = _cleanTemporalInput(raw);
   if (!isValidLooseDate(v)) return null;
   final m = _looseDateRe.firstMatch(v)!;
   return (

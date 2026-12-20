@@ -10,6 +10,7 @@ import {
   _resetPushQueueHttpStateForTesting,
   handlePushQueueRequest,
   isAllowedOrigin,
+  readBodyTextWithLimit,
   validatePushQueuePayload,
 } from './push_queue_http.js';
 
@@ -401,5 +402,55 @@ describe('push_queue_http IID validation and throttling', () => {
     assert.equal(sentryCalls.length, 1);
     assert.equal(sentryCalls[0].tags.section, 'push_queue_http');
     assert.equal(sentryCalls[0].release, 'pq@1');
+  });
+
+  test('readBodyTextWithLimit rejects oversized Content-Length, cancels overflowing streams, and decodes split UTF-8', async () => {
+    let readerCalled = false;
+    const fakeHeaderReq = {
+      headers: new Headers({ 'content-length': String(PUSH_QUEUE_LIMITS.maxBodyBytes + 1) }),
+      body: {
+        getReader() {
+          readerCalled = true;
+          throw new Error('must not read body when Content-Length exceeds limit');
+        },
+      },
+    };
+    assert.deepEqual(await readBodyTextWithLimit(fakeHeaderReq, PUSH_QUEUE_LIMITS.maxBodyBytes), { tooLarge: true });
+    assert.equal(readerCalled, false);
+
+    let cancelled = false;
+    const overflowing = new ReadableStream({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(100));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const streamReq = new Request('https://worker.example/push-queue', {
+      method: 'POST',
+      headers: { origin: HOSTING_ORIGIN, 'content-type': 'application/json' },
+      body: overflowing,
+      duplex: 'half',
+    });
+    const res = await handlePushQueueRequest(streamReq, {});
+    assert.equal(res.status, 413);
+    assert.equal((await res.json()).error, 'payload_too_large');
+    assert.equal(cancelled, true);
+
+    const bytes = new TextEncoder().encode('كنيسة');
+    const splitStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, 3));
+        controller.enqueue(bytes.slice(3));
+        controller.close();
+      },
+    });
+    const utf8Req = new Request('https://worker.example/push-queue', {
+      method: 'POST',
+      body: splitStream,
+      duplex: 'half',
+    });
+    assert.deepEqual(await readBodyTextWithLimit(utf8Req, 64), { text: 'كنيسة' });
   });
 });

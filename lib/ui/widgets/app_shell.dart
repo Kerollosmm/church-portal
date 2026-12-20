@@ -333,7 +333,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
   ).animate(_sealHideCurve);
   bool? _lastFocusMode;
   bool _drawerOpen = false;
-  bool _scrolled = false;
+  final ValueNotifier<bool> _scrolled = ValueNotifier<bool>(false);
   DateTime? _lastBackPressTime;
   StreamSubscription<String>? _deepLinksSub;
   ProviderSubscription<List<Reminder>>? _remindersSub;
@@ -585,6 +585,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
     _contactQueueSub?.close();
     _contactQueueSub = null;
     _webPushRepo?.dispose();
+    _scrolled.dispose();
     super.dispose();
   }
 
@@ -604,12 +605,13 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
       }
     }
     if (oldWidget.location != widget.location) {
-      if (_scrolled) _scrolled = false;
+      final resetScroll = _scrolled.value;
       final clearFocus = !widget.location.startsWith('/readings');
       final fromPush = newFull.contains('from_push=1');
-      if (clearFocus || fromPush) {
+      if (resetScroll || clearFocus || fromPush) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
+          if (resetScroll && _scrolled.value) _scrolled.value = false;
           if (clearFocus) ref.read(readerFocusModeProvider.notifier).setFocus(false);
           if (fromPush) {
             ref.invalidate(nowProvider);
@@ -625,8 +627,8 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
   bool _handleScrollNotification(ScrollNotification notification) {
     if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) return false;
     final next = notification.metrics.pixels > 24.0;
-    if (next != _scrolled && mounted) {
-      setState(() => _scrolled = next);
+    if (next != _scrolled.value && mounted) {
+      _scrolled.value = next;
     }
     return false;
   }
@@ -698,7 +700,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
     // Top utility bar (ADR-044: Coptic date + live badge). The shell rebuilds
     // only when the bar appears / disappears, not on every 30 s clock tick.
     final todaySettings = ref.watch(todaySettingsProvider);
-    // The badge hides on Home while the live banner shows there (ADR-044).
+    // The badge hides by default while the live banner shows (ADR-044).
     final liveBadge =
         ref.watch(nowProvider.select((n) => todaySettings.liveBadgeOn(n.value ?? DateTime.now(), location)));
     final showTopBar = ready && !isLandscapeShort && (TopUtilityBar.shownOn(todaySettings.copticStrip, location) || liveBadge);
@@ -964,11 +966,11 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
               curve: Curves.easeInOut,
               child: focusMode
                   ? const SizedBox.shrink()
-                  : const Column(
+                  : Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        OfflineBanner(),
-                        LiveStreamBanner(),
+                        const OfflineBanner(),
+                        LiveStreamBanner(location: location),
                       ],
                     ),
             ),
@@ -1013,17 +1015,18 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                   child: RepaintBoundary(
                     child: IgnorePointer(
                       ignoring: focusMode,
-                      child: TweenAnimationBuilder<double>(
-                        tween: Tween<double>(end: (wide && _scrolled) ? 1.0 : 0.0),
-                        duration: reducedMotionRequested(MediaQuery.of(context))
-                            ? Duration.zero
-                            : const Duration(milliseconds: 200),
-                        curve: Curves.easeOutCubic,
-                        builder: (context, t, _) {
-                          final sealW = wide ? tabW + (60.0 - tabW) * t : tabW;
-                          final sealH = wide ? tabH + (72.0 - tabH) * t : tabH;
-                          return SealTabHomeLink(width: sealW, height: sealH, onTap: _goHome);
-                        },
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: _scrolled,
+                        builder: (context, scrolled, _) => TweenAnimationBuilder<double>(
+                          tween: Tween<double>(end: (wide && scrolled) ? 1.0 : 0.0),
+                          duration: reducedMotionOf(context) ? Duration.zero : const Duration(milliseconds: 200),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, t, _) {
+                            final sealW = wide ? tabW + (60.0 - tabW) * t : tabW;
+                            final sealH = wide ? tabH + (72.0 - tabH) * t : tabH;
+                            return SealTabHomeLink(width: sealW, height: sealH, onTap: _goHome);
+                          },
+                        ),
                       ),
                     ),
                   ),

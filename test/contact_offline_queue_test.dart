@@ -1512,6 +1512,7 @@ void main() {
       Stream<ContactSettings>? contactSettingsStream,
       ScrollController? scrollController,
       bool disableAnimations = false,
+      DateTime? now,
     }) async {
       await tester.binding.setSurfaceSize(surfaceSize);
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -1527,7 +1528,7 @@ void main() {
             if (contactSettingsStream != null)
               contactSettingsProvider.overrideWith((_) => contactSettingsStream),
             dailyVersesProvider.overrideWith((_) async => const []),
-            nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 12, 10, 12 * 60).toUtc())),
+            nowProvider.overrideWith((_) => Stream.value(now ?? CairoTime.at(2026, 12, 10, 12 * 60).toUtc())),
             connectivityEnvProvider.overrideWithValue(env),
             connectivityProvider.overrideWith((_) => Stream.value(env.online)),
           ],
@@ -1733,13 +1734,13 @@ void main() {
         (
           const Locale('ar'),
           'حجز قاعة',
-          'تم إرسال طلب حجز (فرح) بتاريخ ٢٠ ديسمبر ٢٠٢٦. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.',
+          'تم إرسال طلب حجز (فرح) بتاريخ ١٥ نوفمبر ٢٠٢٦. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.',
           false,
         ),
         (
           const Locale('en'),
           'Hall booking',
-          'Booking request (Wedding) for 20 Dec 2026 sent. The church office will contact you to confirm.',
+          'Booking request (Wedding) for 15 Nov 2026 sent. The church office will contact you to confirm.',
           true,
         ),
       ]) {
@@ -1759,6 +1760,7 @@ void main() {
           env: env,
           locale: locale,
           surfaceSize: const Size(600, 960),
+          now: CairoTime.at(2026, 11, 1, 12 * 60).toUtc(),
         );
 
         // Choose hall booking category.
@@ -1771,10 +1773,10 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('subtype-wedding')));
         await tester.pumpAndSettle();
 
-        // Pick preferred date 2026-12-20 via date picker.
+        // Pick preferred date 2026-11-15 (non-fasting Sunday) via date picker.
         await tester.tap(find.byKey(const Key('preferredDate')));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('20'));
+        await tester.tap(find.text('15'));
         await tester.pumpAndSettle();
         final okLabel = locale.languageCode == 'ar' ? 'حسنًا' : 'OK';
         await tester.tap(find.text(okLabel));

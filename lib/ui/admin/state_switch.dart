@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme.dart';
 
 /// A switch with an explicit, bilingual written state badge («ظاهر / مخفي»,
-/// «مفعّل / مقفول», etc.) so administrators never rely on switch thumb position
+/// «مفعّل / غير مفعّل», etc.) so administrators never rely on switch thumb position
 /// or color alone to discern state (ADR-050, Phase 3 Packet P1-09).
 ///
 /// Responsive: at narrow widths (e.g. 320 px) and 200% text scale, the badge

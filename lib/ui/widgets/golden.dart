@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -46,9 +47,12 @@ class ArtAssets {
         heroWide => 1920,
         heroWideSmall => 1024,
         heroTall => 900,
+        nile => 1440,
         heroPoster => 1280,
         heroPosterTall => 432,
         clouds => 960,
+        saintMoses => 720,
+        saintMaximusDomadius => 720,
         _ => null,
       };
 
@@ -70,12 +74,18 @@ class ArtAssets {
 bool reducedMotionRequested(MediaQueryData mq, {bool isWeb = kIsWeb}) =>
     mq.disableAnimations || (!isWeb && mq.accessibleNavigation);
 
+/// Context-scoped equivalent of [reducedMotionRequested] that subscribes only
+/// to [MediaQuery.disableAnimationsOf] (and [MediaQuery.accessibleNavigationOf]
+/// off-web), avoiding full [MediaQuery.of] rebuilds on unrelated viewport changes.
+bool reducedMotionOf(BuildContext context, {bool isWeb = kIsWeb}) =>
+    MediaQuery.disableAnimationsOf(context) || (!isWeb && MediaQuery.accessibleNavigationOf(context));
+
 /// Whether ambient (looping) motion may run here: not under `flutter test`,
 /// not when the OS asks for reduced motion or a screen reader, and only when
 /// the admin switch ([adminOn], `settings/features.heroMotion`) allows it.
 bool ambientMotionOn(BuildContext context, {bool adminOn = true}) {
-  if (!adminOn || MotionEnv.isTest) return false;
-  return !reducedMotionRequested(MediaQuery.of(context));
+  if (!adminOn || MotionEnv.isTest || MotionEnv.saveData) return false;
+  return !reducedMotionOf(context);
 }
 
 /// Whether HeroStage may run its ambient loops (Ken Burns, haze drift, ray shimmer).
@@ -118,10 +128,15 @@ String heroStillAsset({
 
 /// Decode width for [asset] at this screen, or null when the screen is already
 /// at least the bitmap's width (a larger request would upscale).
-int? heroCacheWidth(BuildContext context, String asset) {
+int? heroCacheWidth(BuildContext context, String asset) =>
+    slotCacheWidth(context, asset, MediaQuery.sizeOf(context).width);
+
+/// Decode width for [asset] inside a slot of [logicalWidth] dp, or null when
+/// the physical slot width is already at least the bitmap's intrinsic width.
+int? slotCacheWidth(BuildContext context, String asset, double logicalWidth) {
   final cap = ArtAssets.pixelWidth(asset);
   if (cap == null) return null;
-  final px = (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round();
+  final px = (logicalWidth * MediaQuery.devicePixelRatioOf(context)).round();
   if (px <= 0 || px >= cap) return null;
   return px;
 }
@@ -257,7 +272,13 @@ class SealTab extends StatelessWidget {
           child: ColoredBox(
             // The seal artwork is drawn on white (palette-exempt: artwork ground).
             color: Colors.white, // palette-exempt: the seal's own white ground
-            child: Image.asset(ChurchSeal.asset, fit: BoxFit.cover, filterQuality: FilterQuality.medium, semanticLabel: ''),
+            child: Image.asset(
+              ChurchSeal.asset,
+              fit: BoxFit.cover,
+              cacheWidth: ChurchSeal.cacheWidthFor(context, seal),
+              filterQuality: FilterQuality.medium,
+              semanticLabel: '',
+            ),
           ),
         ),
       ),
@@ -447,9 +468,23 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
   /// Extra distance below the viewport that already counts as visible.
   double get viewportLead => 120;
 
+  /// Whether this state still needs scroll-position visibility checks.
+  /// One-shot consumers override this to return `false` once satisfied.
+  bool get shouldTrackViewportVisibility => true;
+
+  /// Detaches the active [ScrollPosition] listener immediately.
+  void detachViewportVisibility() {
+    _position?.removeListener(_check);
+    _position = null;
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!shouldTrackViewportVisibility) {
+      detachViewportVisibility();
+      return;
+    }
     final p = Scrollable.maybeOf(context)?.position;
     if (p != _position) {
       _position?.removeListener(_check);
@@ -460,7 +495,7 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
   }
 
   void _check() {
-    if (!mounted) return;
+    if (!mounted || !shouldTrackViewportVisibility) return;
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize || !box.attached) return;
     if (box.size.height <= 0) return;
@@ -475,7 +510,7 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
 
   @override
   void dispose() {
-    _position?.removeListener(_check);
+    detachViewportVisibility();
     super.dispose();
   }
 }
@@ -496,11 +531,25 @@ class Reveal extends StatefulWidget {
 }
 
 class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, ViewportVisibility<Reveal> {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 700))
+    ..addStatusListener(_onAnimationStatus);
+  CurvedAnimation? _curve;
   bool _static = true;
   bool _revealed = false;
+  bool _settled = false;
+
+  CurvedAnimation get _revealCurve => _curve ??= CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
 
   Object? get _storageId => widget.storageKey ?? widget.key ?? widget.child.key;
+
+  @override
+  bool get shouldTrackViewportVisibility => !_static && !_revealed;
+
+  void _onAnimationStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && !_settled && mounted) {
+      setState(() => _settled = true);
+    }
+  }
 
   void _restoreRevealedState() {
     if (_revealed) return;
@@ -509,12 +558,14 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
     final stored = PageStorage.maybeOf(context)?.readState(context, identifier: ('reveal', id));
     if (stored == true) {
       _revealed = true;
+      _settled = true;
       _c.value = 1;
     }
   }
 
   void _markRevealed() {
     _revealed = true;
+    detachViewportVisibility();
     final id = _storageId;
     if (id != null) {
       PageStorage.maybeOf(context)?.writeState(context, true, identifier: ('reveal', id));
@@ -531,10 +582,10 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
   void didChangeDependencies() {
     final width = MediaQuery.sizeOf(context).width;
     final platform = Theme.of(context).platform;
-    _static = reducedMotionRequested(MediaQuery.of(context)) ||
-        !heroAmbientLoopAllowed(platform: platform, width: width);
+    _static = reducedMotionOf(context) || !heroAmbientLoopAllowed(platform: platform, width: width);
     if (_static) {
       _revealed = true;
+      _settled = true;
       _c.value = 1;
     } else {
       _restoreRevealedState();
@@ -557,30 +608,32 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
 
   @override
   void dispose() {
+    _c.removeStatusListener(_onAnimationStatus);
+    _curve?.dispose();
     _c.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_static) return Opacity(opacity: 1, child: widget.child);
+    if (_static || _settled) return widget.child;
     if (_c.value == 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _check());
     }
-    final curve = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
+    final curve = _revealCurve;
     return NotificationListener<SizeChangedLayoutNotification>(
       onNotification: (_) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _check());
         return true;
       },
       child: SizeChangedLayoutNotifier(
-        child: AnimatedBuilder(
-          animation: curve,
-          child: widget.child,
-          builder: (context, child) => Opacity(
-            opacity: curve.value,
-            alwaysIncludeSemantics: true,
-            child: Transform.translate(offset: Offset(0, 28 * (1 - curve.value)), child: child),
+        child: FadeTransition(
+          opacity: curve,
+          alwaysIncludeSemantics: true,
+          child: AnimatedBuilder(
+            animation: curve,
+            child: widget.child,
+            builder: (context, child) => Transform.translate(offset: Offset(0, 28 * (1 - curve.value)), child: child),
           ),
         ),
       ),
@@ -606,8 +659,15 @@ class _LazyArtState extends State<LazyArt> with ViewportVisibility<LazyArt> {
   double get viewportLead => 600;
 
   @override
+  bool get shouldTrackViewportVisibility => !_load;
+
+  @override
   void onViewportVisibility(bool visible) {
-    if (visible && !_load) setState(() => _load = true);
+    if (visible && !_load) {
+      _load = true;
+      detachViewportVisibility();
+      setState(() {});
+    }
   }
 
   @override
@@ -655,6 +715,22 @@ class HeroStage extends StatefulWidget {
     this.tint = true,
   });
 
+  /// Extra quiet window after [ContentReady.whenIdle] on web before loading
+  /// deferred desktop hero layers (`hero_clip`, `hero_dom`).
+  static const Duration postQuietDelay = Duration(milliseconds: 1200);
+
+  @visibleForTesting
+  static Duration? debugPostQuietDelayOverride;
+
+  @visibleForTesting
+  static bool? debugHeroAmbientInDomOverride;
+
+  @visibleForTesting
+  static VoidCallback? debugOnHeroClipLoad;
+
+  @visibleForTesting
+  static VoidCallback? debugOnHeroDomLoad;
+
   @override
   State<HeroStage> createState() => _HeroStageState();
 }
@@ -681,6 +757,8 @@ class _HeroStageState extends State<HeroStage>
   bool _clipLoading = false;
   bool _domLoading = false;
   bool _layersScheduled = false;
+  bool _quietElapsed = false;
+  Timer? _quietTimer;
   final _idleWaiter = ContentReadyWaiter();
 
   @override
@@ -694,6 +772,7 @@ class _HeroStageState extends State<HeroStage>
     if (!mounted) return;
     _ambient = _canAnimate && !userMotionPaused.value;
     _sync();
+    _scheduleDesktopLayers();
     setState(() {});
   }
 
@@ -723,29 +802,40 @@ class _HeroStageState extends State<HeroStage>
     _scheduleDesktopLayers();
   }
 
-  /// Desktop web loads the video and CSS ambient chunks after `app-content-ready`
-  /// and browser idle so they never compete with the first content paint.
-  /// Phones never call this, so those libraries are not downloaded.
-  void _scheduleDesktopLayers() {
-    if (_layersScheduled) return;
-    if ((!_videoOn || _clipReady) && (!_domAmbient || _domReady)) return;
-    _layersScheduled = true;
-    void trigger() {
-      _layersScheduled = false;
-      if (!mounted) return;
-      _loadDesktopLayers();
-    }
+  bool get _postQuietReady => !ContentReady.isWeb || _quietElapsed;
 
-    if (kIsWeb) {
-      ContentReady.whenIdlePriority(IdlePriority.ambient).then((_) => trigger());
-    } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) => trigger());
+  /// Desktop web loads the video and CSS ambient chunks after `app-content-ready`,
+  /// browser idle, and the post-quiet window, and only while visible in the
+  /// viewport. Phones never call this, so those libraries are not downloaded.
+  void _scheduleDesktopLayers() {
+    final needClip = _videoOn && !_clipReady && !_clipLoading && !userMotionPaused.value;
+    final needDom = _domAmbient && !_domReady && !_domLoading;
+    if (!needClip && !needDom) return;
+    if (_postQuietReady) {
+      if (visibleInViewport) _loadDesktopLayers();
+      return;
     }
+    if (_layersScheduled) return;
+    _layersScheduled = true;
+    ContentReady.whenIdlePriority(IdlePriority.ambient).then((_) {
+      if (!mounted) return;
+      final delay = HeroStage.debugPostQuietDelayOverride ?? HeroStage.postQuietDelay;
+      _quietTimer?.cancel();
+      _quietTimer = Timer(delay, () {
+        _quietTimer = null;
+        _layersScheduled = false;
+        if (!mounted) return;
+        _quietElapsed = true;
+        if (visibleInViewport) _loadDesktopLayers();
+      });
+    });
   }
 
   void _loadDesktopLayers() {
-    if (_videoOn && !_clipReady && !_clipLoading) {
+    if (!_postQuietReady || !visibleInViewport) return;
+    if (_videoOn && !_clipReady && !_clipLoading && !userMotionPaused.value) {
       _clipLoading = true;
+      HeroStage.debugOnHeroClipLoad?.call();
       hero_clip.loadLibrary().then((_) {
         if (!mounted) return;
         setState(() => _clipReady = true);
@@ -756,6 +846,7 @@ class _HeroStageState extends State<HeroStage>
     }
     if (_domAmbient && !_domReady && !_domLoading) {
       _domLoading = true;
+      HeroStage.debugOnHeroDomLoad?.call();
       hero_dom.loadLibrary().then((_) {
         if (!mounted) return;
         setState(() => _domReady = true);
@@ -784,12 +875,15 @@ class _HeroStageState extends State<HeroStage>
   @override
   void onViewportVisibility(bool visible) {
     _sync();
+    if (visible) _scheduleDesktopLayers();
     if ((_videoOn || _domAmbient) && mounted) setState(() {}); // pause / resume the video / DOM layer
   }
 
-  /// Web: the haze and the ray shimmer are a CSS-animated DOM layer
+  bool get _ambientInDom => HeroStage.debugHeroAmbientInDomOverride ?? heroAmbientInDom;
+
+  /// Web: the haze and the soft top-down warmth are a CSS-animated DOM layer
   /// ([HeroAmbientLayer], ADR-037) instead of a Flutter repaint every frame.
-  bool get _domAmbient => _ambient && heroAmbientInDom;
+  bool get _domAmbient => _ambient && _ambientInDom;
 
   bool get _bootReady => !ContentReady.isWeb || ContentReady.idle;
 
@@ -797,7 +891,7 @@ class _HeroStageState extends State<HeroStage>
   /// off the web, and the Ken Burns of the painting (no video) on the web.
   /// It stops when the app is not in the foreground and waits for
   /// [ContentReady.whenIdle] on web so nothing ticks invisibly behind `#splash`.
-  bool get _needsClock => _foreground && _ambient && (!heroAmbientInDom || !_videoOn);
+  bool get _needsClock => _foreground && _ambient && (!_ambientInDom || !_videoOn);
 
   void _sync() {
     final run = _needsClock && visibleInViewport && _bootReady;
@@ -820,6 +914,8 @@ class _HeroStageState extends State<HeroStage>
 
   @override
   void dispose() {
+    _quietTimer?.cancel();
+    _quietTimer = null;
     userMotionPaused.removeListener(_onUserPauseChanged);
     WidgetsBinding.instance.removeObserver(this);
     (_stillFadeAnim as CurvedAnimation).dispose();
@@ -886,7 +982,7 @@ class _HeroStageState extends State<HeroStage>
               : featheredStill,
           // The bundled clip only: the YouTube hero video library was removed
           // (owner request, 4 Nov 2026 — ADR-036).
-          if (_videoOn && _clipReady && widget.video != null)
+          if (_videoOn && _clipReady && _postQuietReady && widget.video != null)
             hero_clip.HeroVideo(
               key: ValueKey(widget.video),
               asset: widget.video!,
@@ -894,7 +990,7 @@ class _HeroStageState extends State<HeroStage>
               play: playing,
               cssFilter: art.artCssFilter,
             ),
-          if (_domAmbient && _domReady)
+          if (_domAmbient && _domReady && _postQuietReady)
             hero_dom.HeroAmbientLayer(
               key: ValueKey('ambient-${widget.rays > 0}'),
               haze: true,

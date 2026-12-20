@@ -22,6 +22,10 @@ void main() {
       _testInvalidCoverUploadReplacesSaves,
     );
     testWidgets('placement options show a one-line hint under each choice', _testPlacementHints);
+    testWidgets(
+      'accepts Arabic numerals, d/M/yyyy, and WhatsApp bidi marks on date, dateTime, and looseDate fields',
+      _testArabicFlexibleDateFieldsSaveCanonicalValues,
+    );
   });
 
   group('DocEditor edits', () {
@@ -295,4 +299,42 @@ Future<void> _testExistingDocWritesOnlyEditedField(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('editor-save')));
   await tester.pumpAndSettle();
   expect(saved, {'titleAr': 'جديد'}); // visible:false is not written back
+}
+
+Future<void> _testArabicFlexibleDateFieldsSaveCanonicalValues(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 3000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  Map<String, dynamic>? saved;
+  const fields = [
+    FieldDef('eventDate', 'التاريخ', 'Date', FieldType.date, required: true),
+    FieldDef('startsAt', 'وقت البداية', 'Starts at', FieldType.dateTime, required: true),
+    FieldDef('ordinationDate', 'تاريخ الرسامة', 'Ordination date', FieldType.looseDate, required: true),
+  ];
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: 'Dates',
+      fields: fields,
+      popOnSave: false,
+      onSave: (d) async => saved = d,
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.enterText(find.byKey(const ValueKey('field-eventDate')), '\u200F١٥/٠٤/٢٠٢٦');
+  await tester.enterText(find.byKey(const ValueKey('field-startsAt')), '\u200E١٥/٠٤/٢٠٢٦ ١٩:٣٠');
+  await tester.enterText(find.byKey(const ValueKey('field-ordinationDate')), '\u200F١٩٩٨-٠٣-٢١\u200E');
+  await tester.pumpAndSettle();
+
+  // Flexible dateTime input renders the friendly 12-hour reading helper.
+  expect(find.textContaining('7:30 PM'), findsOneWidget);
+
+  await tester.tap(find.byKey(const Key('editor-save')));
+  await tester.pumpAndSettle();
+
+  expect(saved, isNotNull);
+  expect(saved!['eventDate'], CairoTime.at(2026, 4, 15, 0).toUtc());
+  expect(saved!['startsAt'], CairoTime.at(2026, 4, 15, 19 * 60 + 30).toUtc());
+  expect(saved!['ordinationDate'], '1998-03-21');
 }

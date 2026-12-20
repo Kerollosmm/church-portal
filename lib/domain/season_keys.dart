@@ -47,7 +47,7 @@ class SeasonKeys {
   /// The fasting seasons (ADR-051): weddings are not held, so the season
   /// preset unticks wedding bookings by default; their verses fall back to
   /// the `fast` set when they have none of their own.
-  static const fastFamily = [fast, greatLent, apostles, kiahk, jonahFast];
+  static const fastFamily = [fast, greatLent, apostles, kiahk, jonahFast, marian];
 
   static bool isFast(String key) => fastFamily.contains(key);
 }

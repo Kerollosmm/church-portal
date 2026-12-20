@@ -54,15 +54,17 @@ NextMassPresentation resolveNextMassPresentation(
   ScheduleSource source, {
   required DateTime now,
   ScheduleIndex? index,
+  NextMassResult? precomputedResult,
 }) {
   final idx = index ?? ScheduleIndex(liturgies: source.liturgies, seasons: source.seasons);
-  final result = computeNextMass(
-    liturgies: source.liturgies,
-    seasons: source.seasons,
-    now: now,
-    includeUnannounced: source.includeUnannounced,
-    index: idx,
-  );
+  final result = precomputedResult ??
+      computeNextMass(
+        liturgies: source.liturgies,
+        seasons: source.seasons,
+        now: now,
+        includeUnannounced: source.includeUnannounced,
+        index: idx,
+      );
   final next = result.next;
   if (next == null) {
     return NextMassPresentation(result: result, nowParallel: result.alsoRunning(source.opts));

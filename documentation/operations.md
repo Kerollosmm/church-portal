@@ -13,10 +13,11 @@
    (الموقع + موقع التحويل القديم). مهمة البناء تولّد أيضًا `sitemap.xml` من Firestore **قراءة فقط** (PR #30،
    `tool/build_sitemap.sh`)، وعند فشلها تُنشر الخريطة الثابتة دون أن يفشل النشر. بعد حذف ملفات `*.map` تولّد المهمة
    `tool/gen_cf_headers.mjs` ملف `build/web/_headers` ويحذف الملفات غير العامة (`*.map` و`*.test.mjs` و`README.md` و`.last_build_id`) مع الإبقاء على `.well-known/assetlinks.json`، ويفحص ميزانية ملفات Cloudflare
-   (`tool/check_cf_asset_budget.mjs`: حتى 20,000 ملف و25 MiB للملف). يجب ألا يوجد `build/web/404.html` حتى تبقى مسارات التطبيق مثل `/admin` ترجع إلى `index.html`. إذا وُجد السرّان `CLOUDFLARE_API_TOKEN` و
+   (`tool/check_cf_asset_budget.mjs`: حتى 20,000 ملف و25 MiB للملف). يجب ألا يوجد `build/web/404.html` حتى تبقى مسارات التطبيق مثل `/admin` ترجع إلى `index.html`؛ في المقابل يكتب السكربت `app/404.html` و`data/404.html` حتى ترجع الملفات الناقصة تحت `/app/*` و`/data/*` بحالة `404` بدلًا من إرجاع `index.html` (`ADR-235`). كما يتحقق `deploy.yml` من أن نسخة `today.json` الاحتياطية JSON صالح يحتوي على `days`، ويعتمد `version.json` على الترتيب: Cloudflare Pages ثم Firebase Hosting ثم أحدث إصدار عام على GitHub Releases (مع التحقق من `schema`/`build`/`apks` وبقاء تنزيل حزم `APK_HOST=firebase` مقصورًا على الاستضافة). إذا وُجد السرّان `CLOUDFLARE_API_TOKEN` و
    `CLOUDFLARE_ACCOUNT_ID` تُنشر نفس الحزمة أيضًا على Cloudflare Pages بالمشروع `maximos-domadios-church`
    (الرابط <https://maximos-domadios-church.pages.dev/>) بالتوازي مع Firebase Hosting
    (`ADR-234`). إن لم تُضبط الأسرار بعد، تتخطى مهام Cloudflare النشر بإشعار دون إفشال المسار.
+   - **روابط وسائط مستقلة عن النطاق (`ADR-236`):** تُحفظ روابط صور الموقع `/media/...` كمسارات نسبية داخل Firestore (وتُوحَّد تلقائيًا عند الحفظ من `/admin`)، ثم تُحوَّل وقت العرض إلى `Uri.base.origin` على الويب وإلى `AppConfig.siteOrigin` (`https://maximos-domadios-church.pages.dev`) على أندرويد/iOS. بعد نشر تحديث `firestore.rules`، يمكن للمالك تشغيل سكربت الترحيل `node tool/normalize_media_urls.mjs --dry-run` ثم `--apply` لتحويل الروابط القديمة (`maximos-domadios-church.web.app/media/` و`firebaseapp.com/media/` و`asafra-church-portal.web.app/media/`) إلى `/media/...`.
 6. تأكد أن تشغيل **Deploy to Firebase and Cloudflare** على `main` أخضر في تبويب Actions.
 
 ممنوع: الدفع مباشرة إلى `main`، و `git push --force`، وتعديل بيانات الإنتاج يدويًا من الكود.

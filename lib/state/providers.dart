@@ -37,6 +37,7 @@ import '../domain/reminders.dart';
 import '../domain/rules.dart' show alertsScheduleStateKey, visibleAlerts;
 import '../domain/schedule.dart' show NextMassResult, activeSeasonsAt, computeNextMass, seasonsScheduleStateKey;
 import '../domain/schedule_index.dart';
+import '../domain/season_preset.dart' show SeasonPresetPhase;
 import '../domain/today.dart';
 
 /// Connectivity environment provider (overridable in tests).
@@ -562,6 +563,9 @@ class ActiveTheme {
   final ThemePalette palette;
   const ActiveTheme(this.key, this.source, this.palette);
 
+  /// Whether this theme permits hero video and ambient motion (false for Holy Week).
+  bool get allowsHeroMotion => !ThemePresets.requiresStaticHero(key);
+
   @override
   bool operator ==(Object other) =>
       other is ActiveTheme && other.key == key && other.source == source && other.palette == palette;
@@ -571,7 +575,7 @@ class ActiveTheme {
 }
 
 /// Resolves `settings/features` (selected theme, admin ranges, the active
-/// church season, Coptic Easter on the Cairo calendar day, colour edits)
+/// church season, Coptic Easter on the Vespers liturgical day, colour edits)
 /// into the theme in force (ADR-025, ADR-043). Equal values do not notify,
 /// so the app rebuilds its theme only when the theme actually changes.
 ///
@@ -583,24 +587,36 @@ class ActiveTheme {
 /// `occasions.followSeason` is on.
 final activeThemeProvider = Provider<ActiveTheme>((ref) {
   final f = ref.watch(featuresProvider);
-  final now = ref.watch(nowProvider).value ?? DateTime.now();
-  final c = CairoTime.fromInstant(now);
+  final day = ref.watch(liturgicalDayProvider.select((d) => d.date));
   final keys = f.occasions.followSeason ? ref.watch(activeSeasonKeysProvider).split(',') : const <String>[];
-  final r = f.themeOn(DateTime.utc(c.year, c.month, c.day), activeSeasonKeys: keys);
+  final r = f.themeOn(day, activeSeasonKeys: keys);
   return ActiveTheme(r.theme, r.source, f.occasions.paletteFor(r.theme));
+});
+
+/// Effective hero motion flag: respects `settings/features.heroMotion` while
+/// enforcing a calm static hero whenever the active theme requires one
+/// (e.g. Holy Week via any activation path) without mutating persisted settings.
+final effectiveHeroMotionProvider = Provider<bool>((ref) {
+  final heroMotion = ref.watch(featuresProvider.select((f) => f.heroMotion));
+  final allows = ref.watch(activeThemeProvider.select((t) => t.allowsHeroMotion));
+  return heroMotion && allows;
 });
 
 /// Keys of the church seasons active now (ADR-043), sorted and joined by
 /// ',' (a String compares by value, so the clock tick does not notify):
 /// from the loaded seasons list, else from the season preset in force.
 final activeSeasonKeysProvider = Provider<String>((ref) {
-  final now = ref.watch(nowProvider).value ?? DateTime.now();
   final seasons = ref.watch(seasonsProvider);
   if (seasons.hasValue) {
+    final now = ref.watch(seasonsScheduleNowProvider);
     return ({for (final s in activeSeasonsAt(seasons.value!, now)) s.key}.toList()..sort()).join(',');
   }
-  final p = ref.watch(featuresStreamProvider).value?.seasonPreset;
-  return p != null && p.seasonKey.isNotEmpty && p.seasonRunningAt(now) ? p.seasonKey : '';
+  final p = ref.watch(featuresStreamProvider.select((fs) => fs.value?.seasonPreset));
+  if (p == null || p.seasonKey.isEmpty) return '';
+  final running = ref.watch(
+    nowProvider.select((n) => p.phaseAt(n.value ?? DateTime.now()) == SeasonPresetPhase.running),
+  );
+  return running ? p.seasonKey : '';
 });
 
 // ------------------------- today layer (ADR-039 / ADR-040) -------------------------
@@ -610,12 +626,14 @@ final activeSeasonKeysProvider = Provider<String>((ref) {
 /// "Today" settings (top-level keys of settings/features).
 final todaySettingsProvider = Provider<TodaySettings>((ref) => ref.watch(featuresProvider.select((f) => f.today)));
 
-/// The liturgical day now (rolls at 18:00 by default; equal values do not
-/// notify, so it changes at most twice a day).
+/// The liturgical day now (rolls at 18:00 by default; boundary-aware selector
+/// recomputes only when the liturgical day actually changes).
 final liturgicalDayProvider = Provider<LiturgicalDay>((ref) {
-  final now = ref.watch(nowProvider).value ?? DateTime.now();
-  final s = ref.watch(settingsProvider).value;
-  return ref.watch(todaySettingsProvider).liturgicalDay(now, lat: s?.lat, lng: s?.lng);
+  final today = ref.watch(todaySettingsProvider);
+  final coords = ref.watch(settingsProvider.select((s) => (lat: s.value?.lat, lng: s.value?.lng)));
+  return ref.watch(
+    nowProvider.select((n) => today.liturgicalDay(n.value ?? DateTime.now(), lat: coords.lat, lng: coords.lng)),
+  );
 });
 
 /// True on platforms without Android WorkManager background readings prefetch
@@ -684,22 +702,46 @@ final topEventProvider = Provider<TopEvent?>((ref) {
   // Only on the stored today switches, never the seed's defaults (ADR-046).
   if (!ref.watch(featuresLiveProvider)) return null;
   final f = ref.watch(featuresProvider);
-  final now = ref.watch(nowProvider).value ?? DateTime.now();
-  final s = ref.watch(settingsProvider).value;
+  if (!f.today.topEvent) return null;
+  final day = ref.watch(liturgicalDayProvider);
+  final coords = ref.watch(settingsProvider.select((s) => (lat: s.value?.lat, lng: s.value?.lng)));
   // The programme-service step reads the liturgies / seasons listeners only
   // while Home already holds them for the next-service card (+0 listeners,
   // ADR-045); otherwise it is skipped.
-  final services = f.today.topEvent && f.today.topEventServices && f.visibleHomeBlocks.contains(HomeBlocks.nextMass);
+  final services = f.today.topEventServices && f.visibleHomeBlocks.contains(HomeBlocks.nextMass);
+  final liturgies = services ? (ref.watch(liturgiesProvider).value ?? const <Liturgy>[]) : const <Liturgy>[];
+  final seasons = services ? (ref.watch(seasonsProvider).value ?? const <Season>[]) : const <Season>[];
+  final index = services ? ref.watch(scheduleIndexProvider) : null;
+  final seasonNow = services ? ref.watch(seasonsScheduleNowProvider) : null;
+  final transitions = topEventTransitionInstants(
+    day: day,
+    events: f.dayEvents,
+    referenceNow: seasonNow,
+    liturgies: liturgies,
+    seasons: seasons,
+    index: index,
+  );
+  if (transitions.isNotEmpty) {
+    ref.watch(nowProvider.select((n) {
+      final t = n.value ?? DateTime.now();
+      var passed = 0;
+      for (final b in transitions) {
+        if (!t.isBefore(b)) passed++;
+      }
+      return passed;
+    }));
+  }
+  final now = ref.read(nowProvider).value ?? DateTime.now();
   return resolveTopEvent(
     now: now,
     settings: f.today,
     events: f.dayEvents,
-    liturgies: services ? (ref.watch(liturgiesProvider).value ?? const []) : const [],
-    seasons: services ? (ref.watch(seasonsProvider).value ?? const []) : const [],
-    index: services ? ref.watch(scheduleIndexProvider) : null,
+    liturgies: liturgies,
+    seasons: seasons,
+    index: index,
     synaxarium: ref.watch(synaxariumProvider).value ?? SynaxariumData.empty,
-    lat: s?.lat,
-    lng: s?.lng,
+    lat: coords.lat,
+    lng: coords.lng,
   );
 });
 

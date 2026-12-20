@@ -94,6 +94,13 @@ service cloud.firestore {
         || (d[k] is string && d[k].size() <= max
             && d[k].matches('^$|^[Hh][Tt][Tt][Pp][Ss]?://[^/ ]+[.][^/ ]+([/?#][^ ]*)?$'));
     }
+    // As optHttpUrl, or a safe site-relative /media/... image path (disallows
+    // .., //, spaces, control chars, and non-/media prefixes).
+    function optMediaUrlOrPath(d, k, max) {
+      return !(k in d) || d[k] == null
+        || (d[k] is string && d[k].size() <= max
+            && d[k].matches('^$|^/media/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*([?#][^\\s\\x1f]*)?$|^[Hh][Tt][Tt][Pp][Ss]?://[^/ ]+[.][^/ ]+([/?#][^ ]*)?$'));
+    }
     // As optHttpUrl, or an in-app path such as /app/older.apk (used by install URLs).
     function optUrlOrPath(d, k, max) {
       return !(k in d) || d[k] == null
@@ -153,11 +160,12 @@ service cloud.firestore {
     }
 
     // Optional `image` map (only collections whose allow-list has 'image').
-    // url/storage: an https URL (<= 500 chars); inline: a media/{mediaId}
-    // document id; alt <= 300 chars; w / h absent, null or 1..10000. The
-    // fields are checked on one joined string (U+001F separator; a non-string
-    // makes `+` fail, so the write is denied) to stay within the 1,000
-    // expressions Firestore evaluates per request (gallery: up to 8 images).
+    // url/storage: an https URL or safe site-relative /media/... path (<= 500
+    // chars); inline: a media/{mediaId} document id; alt <= 300 chars; w / h
+    // absent, null or 1..10000. The fields are checked on one joined string
+    // (U+001F separator; a non-string makes `+` fail, so the write is denied)
+    // to stay within the 1,000 expressions Firestore evaluates per request
+    // (gallery: up to 8 images).
     // w / h are read with string() ('null' when absent); a string such as
     // '800' is rejected first.
     function validImage(i) {
@@ -167,7 +175,7 @@ service cloud.firestore {
         + '\u001f' + string(w) + '\u001f' + string(h);
       return i.keys().hasOnly(['source', 'url', 'mediaId', 'alt', 'w', 'h'])
         && !(w is string) && !(h is string)
-        && s.matches('(inline\\x1f[^\\x1f]*\\x1f[A-Za-z0-9_-]{1,128}|(url|storage)\\x1fhttps://[^/\\s\\x1f]+[.][^/\\s\\x1f]+([/?#][^\\s\\x1f]*)?\\x1f[^\\x1f]{0,128})\\x1f[^\\x1f]{0,300}\\x1f(null|[1-9][0-9]{0,3}|10000)\\x1f(null|[1-9][0-9]{0,3}|10000)')
+        && s.matches('(inline\\x1f[^\\x1f]*\\x1f[A-Za-z0-9_-]{1,128}|(url|storage)\\x1f(https://[^/\\s\\x1f]+[.][^/\\s\\x1f]+([/?#][^\\s\\x1f]*)?|/media/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*([?#][^\\s\\x1f]*)?)\\x1f[^\\x1f]{0,128})\\x1f[^\\x1f]{0,300}\\x1f(null|[1-9][0-9]{0,3}|10000)\\x1f(null|[1-9][0-9]{0,3}|10000)')
         && s.matches('[^\\x1f]*\\x1f[^\\x1f]{0,500}\\x1f[\\s\\S]*');
     }
     function meta() {
@@ -237,14 +245,15 @@ service cloud.firestore {
       return (n <= 0 || (galleryImage(g[0]) && (n <= 1 || (galleryImage(g[1]) && (n <= 2 || (galleryImage(g[2]) && (n <= 3 || (galleryImage(g[3]) && true))))))))
         && (n <= 4 || (galleryImage(g[4]) && (n <= 5 || (galleryImage(g[5]) && (n <= 6 || (galleryImage(g[6]) && (n <= 7 || (galleryImage(g[7]) && true))))))));
     }
-    // A gallery image: as validImage (keys, source, https URL <= 500 chars or
-    // media id, alt <= 300 chars) except w / h, which are not range-checked
-    // here (display hints the client reads tolerantly): 8 full image checks
-    // would not fit in the 1,000-expression budget of one request.
+    // A gallery image: as validImage (keys, source, https URL or safe
+    // site-relative /media/... path <= 500 chars or media id, alt <= 300 chars)
+    // except w / h, which are not range-checked here (display hints the client
+    // reads tolerantly): 8 full image checks would not fit in the
+    // 1,000-expression budget of one request.
     function galleryImage(i) {
       let s = i.source + '\u001f' + i.get('url', '') + '\u001f' + i.get('mediaId', '') + '\u001f' + i.get('alt', '');
       return i.keys().hasOnly(['source', 'url', 'mediaId', 'alt', 'w', 'h'])
-        && s.matches('(inline\\x1f[^\\x1f]*\\x1f[A-Za-z0-9_-]{1,128}|(url|storage)\\x1fhttps://[^/\\s\\x1f]+[.][^/\\s\\x1f]+([/?#][^\\s\\x1f]*)?\\x1f[^\\x1f]{0,128})\\x1f[^\\x1f]{0,300}')
+        && s.matches('(inline\\x1f[^\\x1f]*\\x1f[A-Za-z0-9_-]{1,128}|(url|storage)\\x1f(https://[^/\\s\\x1f]+[.][^/\\s\\x1f]+([/?#][^\\s\\x1f]*)?|/media/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*([?#][^\\s\\x1f]*)?)\\x1f[^\\x1f]{0,128})\\x1f[^\\x1f]{0,300}')
         && s.matches('[^\\x1f]*\\x1f[^\\x1f]{0,500}\\x1f[\\s\\S]*');
     }
     // Up to 15 admin-defined "title: value" rows.
@@ -399,7 +408,7 @@ service cloud.firestore {
     // one regex per block keeps 20 blocks within the 1,000-expression budget).
     // type: heading / paragraph / image / button / link / donation (owner-only) / list / details;
     // existing 6 types: texts <= 4000 (donation may pack notes\x1ewarning);
-    // url '' / an in-app path / an http(s) URL (image needs https);
+    // url '' / an in-app path / an http(s) URL (image needs https or safe /media/... path);
     // donation account <= 240 (may pack account\x1ebank\x1eiban), InstaPay <= 80,
     // wallet <= 30. Display only: nothing is processed.
     function validPageBlock(b) {
@@ -408,7 +417,7 @@ service cloud.firestore {
           ? (b < 'l'
               ? b.matches('details\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}\\x1e[^\\s\\x1f\\x1e]([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,499}\\x1f(|[^\\x1f\\x1e]{0,200}\\x1e([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,500})\\x1f\\x1f\\x1f\\x1f')
               : b.matches('list\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}(\\x1e[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}){0,19}\\x1f(|[^\\x1f\\x1e]{0,200}(\\x1e[^\\x1f\\x1e]{0,200}){0,19})\\x1f\\x1f(|bullet|numbered)\\x1f\\x1f'))
-          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1fhttps://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?|(heading|paragraph|button|link)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?# \\x1f]+|about/(priests|saints|milestones)/[^/?# \\x1f]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?))\\x1f[^\\x1f]{0,240}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}')
+          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(https://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?|/media/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*([?#][^\\s\\x1f]*)?)|(heading|paragraph|button|link)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?# \\x1f]+|about/(priests|saints|milestones)/[^/?# \\x1f]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?))\\x1f[^\\x1f]{0,240}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}')
       );
     }
     function validOwnerPageBlock(b) {
@@ -417,7 +426,7 @@ service cloud.firestore {
           ? (b < 'l'
               ? b.matches('details\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}\\x1e[^\\s\\x1f\\x1e]([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,499}\\x1f(|[^\\x1f\\x1e]{0,200}\\x1e([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,500})\\x1f\\x1f\\x1f\\x1f')
               : b.matches('list\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}(\\x1e[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}){0,19}\\x1f(|[^\\x1f\\x1e]{0,200}(\\x1e[^\\x1f\\x1e]{0,200}){0,19})\\x1f\\x1f(|bullet|numbered)\\x1f\\x1f'))
-          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1fhttps://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?|(heading|paragraph|button|link|donation)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?# \\x1f]+|about/(priests|saints|milestones)/[^/?# \\x1f]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?))\\x1f[^\\x1f]{0,240}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}')
+          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(https://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?|/media/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*([?#][^\\s\\x1f]*)?)|(heading|paragraph|button|link|donation)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?# \\x1f]+|about/(priests|saints|milestones)/[^/?# \\x1f]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?))\\x1f[^\\x1f]{0,240}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}')
       );
     }
 
@@ -875,7 +884,7 @@ service cloud.firestore {
         && d.get('instagram', '') is string && optHttpUrl(d, 'instagram', 500)
         && str(d, 'verseAr', 300) && str(d, 'verseEn', 300)
         && str(d, 'verseRef', 60) && str(d, 'verseRefAr', 60)
-        && d.get('heroImageUrl', '') is string && optHttpUrl(d, 'heroImageUrl', 500)
+        && d.get('heroImageUrl', '') is string && optMediaUrlOrPath(d, 'heroImageUrl', 500)
         && str(d, 'historyAr', 8000) && str(d, 'historyEn', 8000)
         && str(d, 'bishopAr', 300) && str(d, 'bishopEn', 300)
         && d.get('assistantEnabled', false) is bool && d.get('sample', false) is bool

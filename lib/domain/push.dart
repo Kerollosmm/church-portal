@@ -1,10 +1,12 @@
 // Domain logic for notification types, channels, topics, preferences, and safety (ADR-057).
 // Pure Dart: no Flutter / web imports, so it is fully unit-tested.
 
+import 'bidi.dart' show stripBidiMarks;
 import 'cairo_time.dart';
 import 'features.dart' show FeatureSettings;
 import 'models.dart' show parseHm;
 import 'reminders.dart' show Reminder, isoDate;
+import 'rules.dart' show normalizeDigits;
 
 /// Notification category offered to users.
 enum NotifyType {
@@ -738,10 +740,10 @@ class NotifyConfig {
       final type = NotifyType.tryParse(parts[0]);
       if (type == null) continue;
       final def = NotifyTypeSpec.builtInDefaults[type]!;
-      final time = parts.length > 1 && parts[1].trim().isNotEmpty ? parts[1].trim() : def.time;
-      final daysBefore = parts.length > 2 && parts[2].trim().isNotEmpty
-          ? (int.tryParse(parts[2].trim()) ?? def.daysBefore)
-          : def.daysBefore;
+      final rawTime = parts.length > 1 ? normalizeDigits(stripBidiMarks(parts[1])).trim() : '';
+      final time = rawTime.isNotEmpty ? rawTime : def.time;
+      final rawDays = parts.length > 2 ? normalizeDigits(stripBidiMarks(parts[2])).trim() : '';
+      final daysBefore = rawDays.isNotEmpty ? (int.tryParse(rawDays) ?? def.daysBefore) : def.daysBefore;
       final titleAr = parts.length > 3 && parts[3].trim().isNotEmpty ? parts[3].trim() : def.titleAr;
       final titleEn = parts.length > 4 && parts[4].trim().isNotEmpty ? parts[4].trim() : def.titleEn;
       final bodyAr = parts.length > 5 && parts[5].trim().isNotEmpty ? parts[5].trim() : def.bodyAr;
@@ -791,7 +793,7 @@ String renderReminderTemplate(String template, Map<String, String> vars) {
 /// Whether a Cairo `"HH:mm"` send time falls inside Worker quiet hours
 /// (`22:00`–`23:59` or `00:00`–`05:59`), matching `_isQuietHours` in `tool/push_daily.js`.
 bool isWorkerQuietHours(String hm) {
-  final mins = parseHm(hm.trim());
+  final mins = parseHm(normalizeDigits(stripBidiMarks(hm)).trim());
   if (mins == null) return false;
   return mins >= 22 * 60 || mins < 6 * 60;
 }

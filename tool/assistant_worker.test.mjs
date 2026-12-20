@@ -372,6 +372,38 @@ test('returns 413 too_large when multi-byte UTF-8 body exceeds maxBodyBytes even
   assert.equal(stats.geminiCalls, 0);
 });
 
+test('cancels overflowing /assistant ReadableStream without buffering past maxBodyBytes', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp);
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+
+  let cancelled = false;
+  let pulledBytes = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      const chunk = new Uint8Array(64 * 1024);
+      pulledBytes += chunk.byteLength;
+      controller.enqueue(chunk);
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const req = new Request('https://worker.example/assistant', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: stream,
+    duplex: 'half',
+  });
+  const res = await handleAssistantRequest(req, { GEMINI_API_KEY: 'secret', PUSH_KV: kv() }, { now: NOW, fetchImpl });
+  assert.equal(res.status, 413);
+  assert.equal(JSON.parse(await res.text()).error, 'too_large');
+  assert.equal(cancelled, true);
+  assert.ok(pulledBytes <= ASSISTANT_LIMITS.maxBodyBytes + 128 * 1024);
+  assert.equal(stats.geminiCalls, 0);
+});
+
 test('formatGroundingSummary formats church info with production nameAr/nameEn liturgies and filters hidden, inactive, and soft-deleted items', () => {
   const summary = formatGroundingSummary(
     {

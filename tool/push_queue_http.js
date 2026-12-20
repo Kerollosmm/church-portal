@@ -412,14 +412,70 @@ function checkMethodAndOrigin(request, origin, originAllowed) {
   return null;
 }
 
-async function readAndValidateBody(request, origin) {
-  let rawBody;
+function parseContentLength(request) {
+  const raw = request?.headers?.get?.('content-length');
+  if (raw === null || raw === undefined || raw === '') return null;
+  const trimmed = String(raw).trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+async function readStreamTextWithLimit(body, maxBytes) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let totalBytes = 0;
+  let text = '';
   try {
-    rawBody = await request.text();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+      totalBytes += chunk.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { tooLarge: true };
+      }
+      text += decoder.decode(chunk, { stream: true });
+    }
+    text += decoder.decode();
+    return { text };
+  } finally {
+    reader.releaseLock?.();
+  }
+}
+
+/**
+ * Reads a request body as UTF-8 text while enforcing `maxBytes` without buffering
+ * unbounded payloads into Worker memory.
+ */
+export async function readBodyTextWithLimit(request, maxBytes) {
+  const declaredLength = parseContentLength(request);
+  if (declaredLength !== null && declaredLength > maxBytes) {
+    return { tooLarge: true };
+  }
+  if (request?.body && typeof request.body.getReader === 'function') {
+    return readStreamTextWithLimit(request.body, maxBytes);
+  }
+  const text = await request.text();
+  if (UTF8_ENCODER.encode(text).byteLength > maxBytes) {
+    return { tooLarge: true };
+  }
+  return { text };
+}
+
+async function readAndValidateBody(request, origin) {
+  let bodyRead;
+  try {
+    bodyRead = await readBodyTextWithLimit(request, PUSH_QUEUE_LIMITS.maxBodyBytes);
   } catch (_) {
     return { response: jsonResponse(400, { error: 'invalid_json' }, origin) };
   }
-  const validated = validatePushQueuePayload(rawBody);
+  if (bodyRead.tooLarge) {
+    return { response: jsonResponse(413, { error: 'payload_too_large' }, origin) };
+  }
+  const validated = validatePushQueuePayload(bodyRead.text);
   if (validated.error) {
     const status = validated.error === 'payload_too_large' ? 413 : 400;
     return { response: jsonResponse(status, { error: validated.error }, origin) };

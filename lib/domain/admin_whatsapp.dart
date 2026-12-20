@@ -1,12 +1,18 @@
 import 'cairo_time.dart';
 import 'features.dart';
 import 'models.dart';
+import 'season_schedule_templates.dart';
 import 'share.dart';
 import 'time_format.dart';
+
+/// Conservative cross-platform URL length limit for `https://wa.me/?text=...`
+/// links before mobile browsers / WhatsApp clients risk truncating the message.
+const int kWhatsAppSafeUriLength = 1800;
 
 const Map<String, String> _collectionPublicPaths = {
   'alerts': '/',
   'liturgies': '/mass-schedule',
+  'seasons': '/mass-schedule',
   'meetings': '/church-education',
   'activities': '/church-activities',
   'facilities': '/public-services',
@@ -18,6 +24,7 @@ const Map<String, String> _collectionPublicPaths = {
 const Map<String, String> _collectionSections = {
   'alerts': Sections.alerts,
   'liturgies': Sections.schedule,
+  'seasons': Sections.schedule,
   'meetings': Sections.meetings,
   'activities': Sections.activities,
   'facilities': Sections.services,
@@ -150,6 +157,37 @@ String _pickBody(Map<String, dynamic> data, {required bool arabic}) {
   return '';
 }
 
+String _speakerTopicText(String speaker, String topic, {required bool arabic}) {
+  final s = speaker.trim();
+  final t = topic.trim();
+  final speakerLabel = arabic ? 'المتكلم' : 'Speaker';
+  final topicLabel = arabic ? 'الموضوع' : 'Topic';
+  return [
+    if (s.isNotEmpty) '$speakerLabel: $s',
+    if (t.isNotEmpty) '$topicLabel: $t',
+  ].join(' — ');
+}
+
+String _speakerTopicFromMap(Map<String, dynamic> data, {required bool arabic}) => _speakerTopicText(
+      _pickText(data, 'speakerAr', 'speakerEn', arabic: arabic),
+      _pickText(data, 'topicAr', 'topicEn', arabic: arabic),
+      arabic: arabic,
+    );
+
+String _seasonDateRange(DateTime? startsAt, DateTime? endsAt, {required bool arabic}) {
+  final sDay = startsAt == null ? null : CairoTime.calendarDate(startsAt);
+  final eDay = endsAt == null ? null : CairoTime.calendarDate(endsAt);
+  if (sDay == null && eDay == null) return '';
+  if (sDay != null && eDay != null) {
+    final sLabel = formatDate(sDay, arabic: arabic);
+    final sameDay = sDay.year == eDay.year && sDay.month == eDay.month && sDay.day == eDay.day;
+    if (sameDay) return sLabel;
+    return '$sLabel – ${formatDate(eDay, arabic: arabic)}';
+  }
+  if (sDay != null) return formatDate(sDay, arabic: arabic);
+  return formatDate(eDay!, arabic: arabic);
+}
+
 String _scheduleMeta(Map<String, dynamic> data, {required bool arabic}) {
   final weekdayRaw = data['weekday'];
   final weekday = weekdayRaw is int ? weekdayRaw : int.tryParse('$weekdayRaw');
@@ -161,31 +199,230 @@ String _scheduleMeta(Map<String, dynamic> data, {required bool arabic}) {
   final timeLabel = arabic ? formatRangeArabic(start, end) : formatRangeLatin(start, end);
   final placeKey = data.containsKey('placeAr') ? 'place' : 'hall';
   final place = _pickText(data, '${placeKey}Ar', '${placeKey}En', arabic: arabic);
-  return [
+  final mainLine = [
     if (dateLabel.isNotEmpty) dateLabel else if (dayLabel.isNotEmpty) dayLabel,
     if (timeLabel.isNotEmpty) timeLabel,
     if (place.isNotEmpty) place,
   ].join(' — ');
+  final programLine = _speakerTopicFromMap(data, arabic: arabic);
+  return _joinLines([mainLine, programLine]);
+}
+
+String _seasonMeta(Map<String, dynamic> data, {required bool arabic}) {
+  final range = _seasonDateRange(parseDate(data['startsAt']), parseDate(data['endsAt']), arabic: arabic);
+  final summary = _pickBody(data, arabic: arabic);
+  final programLine = _speakerTopicFromMap(data, arabic: arabic);
+  return _joinLines([range, summary, programLine]);
 }
 
 String _joinLines(List<String?> parts) =>
     parts.whereType<String>().where((s) => s.isNotEmpty).join('\n');
 
-/// Formats an admin document (`alerts`, `liturgies`, `meetings`, etc.) into a
-/// clean WhatsApp message with an attributed `?src=wa` link when its section is
-/// enabled.
+/// Formats an admin document (`alerts`, `liturgies`, `seasons`, `meetings`, etc.)
+/// into a clean WhatsApp message with an attributed `?src=wa` link when its
+/// section is enabled.
 String formatAdminWhatsAppMessage(
   AdminShareItem item, {
   required FeatureSettings features,
 }) {
   final data = item.data;
   final title = _pickTitle(data, arabic: item.arabic);
-  final isSchedule = item.collection == 'liturgies' || item.collection == 'meetings';
-  final body = isSchedule
-      ? _scheduleMeta(data, arabic: item.arabic)
-      : _pickBody(data, arabic: item.arabic);
+  final String body;
+  if (item.collection == 'seasons') {
+    body = _seasonMeta(data, arabic: item.arabic);
+  } else if (item.collection == 'liturgies' || item.collection == 'meetings') {
+    body = _scheduleMeta(data, arabic: item.arabic);
+  } else {
+    body = _pickBody(data, arabic: item.arabic);
+  }
   final url = adminSectionShareUrl(features, item);
   return _joinLines([title, body, url]);
+}
+
+/// Header metadata for exporting a multi-day seasonal program to WhatsApp.
+class SeasonWhatsAppHeader {
+  final String nameAr;
+  final String nameEn;
+  final DateTime? startsAt;
+  final DateTime? endsAt;
+  final String summaryAr;
+  final String summaryEn;
+  final String speakerAr;
+  final String speakerEn;
+  final String topicAr;
+  final String topicEn;
+
+  const SeasonWhatsAppHeader({
+    this.nameAr = '',
+    this.nameEn = '',
+    this.startsAt,
+    this.endsAt,
+    this.summaryAr = '',
+    this.summaryEn = '',
+    this.speakerAr = '',
+    this.speakerEn = '',
+    this.topicAr = '',
+    this.topicEn = '',
+  });
+}
+
+int _cairoDaySerial(DateTime d) {
+  final c = CairoTime.calendarDate(d);
+  return DateTime.utc(c.year, c.month, c.day).millisecondsSinceEpoch;
+}
+
+bool _inDayWindow(SeasonPrayerDraft d, DateTime todayCairo, int upcomingDays) {
+  final startSerial = DateTime.utc(todayCairo.year, todayCairo.month, todayCairo.day).millisecondsSinceEpoch;
+  final endDay = DateTime.utc(todayCairo.year, todayCairo.month, todayCairo.day + upcomingDays - 1);
+  if (d.date != null) {
+    final s = _cairoDaySerial(d.date!);
+    return s >= startSerial && s <= endDay.millisecondsSinceEpoch;
+  }
+  if (d.weekday != null) {
+    if (upcomingDays >= 7) return true;
+    for (var i = 0; i < upcomingDays; i++) {
+      final w = DateTime.utc(todayCairo.year, todayCairo.month, todayCairo.day + i).weekday;
+      if (w == d.weekday) return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+int _compareSeasonDrafts((int, SeasonPrayerDraft) a, (int, SeasonPrayerDraft) b) {
+  final da = a.$2, db = b.$2;
+  final hasDateA = da.date != null, hasDateB = db.date != null;
+  if (hasDateA != hasDateB) return hasDateA ? -1 : 1;
+  if (hasDateA && hasDateB) {
+    final cmp = _cairoDaySerial(da.date!).compareTo(_cairoDaySerial(db.date!));
+    if (cmp != 0) return cmp;
+  } else {
+    final wa = da.weekday ?? 8, wb = db.weekday ?? 8;
+    final cmp = wa.compareTo(wb);
+    if (cmp != 0) return cmp;
+  }
+  final ta = parseHm(normalizeSeasonHm(da.start)) ?? 9999;
+  final tb = parseHm(normalizeSeasonHm(db.start)) ?? 9999;
+  final timeCmp = ta.compareTo(tb);
+  if (timeCmp != 0) return timeCmp;
+  final orderCmp = da.order.compareTo(db.order);
+  return orderCmp != 0 ? orderCmp : a.$1.compareTo(b.$1);
+}
+
+/// Filters hidden entries (`visible == false`), optionally restricts to
+/// [upcomingDays] starting on [now]'s Cairo calendar date (`1` = today,
+/// `3` = today + next 2 days, `7` = next 7 days), and orders entries
+/// chronologically by date/weekday and start time.
+List<SeasonPrayerDraft> selectSeasonProgramDrafts(
+  List<SeasonPrayerDraft> items, {
+  int? upcomingDays,
+  DateTime? now,
+}) {
+  final todayCairo = CairoTime.calendarDate(now ?? CairoTime.now());
+  final indexed = <(int, SeasonPrayerDraft)>[];
+  for (var i = 0; i < items.length; i++) {
+    final item = items[i];
+    if (!item.visible) continue;
+    if (upcomingDays != null && upcomingDays > 0 && !_inDayWindow(item, todayCairo, upcomingDays)) {
+      continue;
+    }
+    indexed.add((i, item));
+  }
+  indexed.sort(_compareSeasonDrafts);
+  return [for (final e in indexed) e.$2];
+}
+
+String _formatSeasonDraftEntry(SeasonPrayerDraft d, {required bool arabic}) {
+  final dateLabel = d.date != null
+      ? formatDate(CairoTime.calendarDate(d.date!), arabic: arabic)
+      : weekdayName(d.weekday, arabic: arabic);
+  final name = d.nameAr.trim();
+  final head = [
+    if (dateLabel.isNotEmpty) dateLabel,
+    if (name.isNotEmpty) name,
+  ].join(' — ');
+  final start = normalizeSeasonHm(d.start);
+  final end = d.end.trim().isEmpty ? '' : normalizeSeasonHm(d.end);
+  final timeLabel = arabic ? formatRangeArabic(start, end) : formatRangeLatin(start, end);
+  final place = d.placeAr.trim();
+  final timePlace = [
+    if (timeLabel.isNotEmpty) timeLabel,
+    if (place.isNotEmpty) place,
+  ].join(' — ');
+  final programLine = _speakerTopicText(d.speakerAr, d.topicAr, arabic: arabic);
+  return _joinLines([
+    if (head.isNotEmpty) '• $head',
+    if (timePlace.isNotEmpty) '  $timePlace',
+    if (programLine.isNotEmpty) '  $programLine',
+  ]);
+}
+
+/// Formats a multi-day seasonal program for WhatsApp sharing, filtering hidden
+/// entries, ordering chronologically, optionally scoping to [upcomingDays], and
+/// appending the attributed `/mass-schedule?src=wa` link when `Sections.schedule`
+/// is enabled.
+String formatSeasonProgramWhatsAppMessage({
+  required SeasonWhatsAppHeader header,
+  required List<SeasonPrayerDraft> items,
+  required FeatureSettings features,
+  bool arabic = true,
+  int? upcomingDays,
+  DateTime? now,
+  String origin = kCanonicalOrigin,
+}) {
+  final headerMap = {
+    'nameAr': header.nameAr,
+    'nameEn': header.nameEn,
+    'summaryAr': header.summaryAr,
+    'summaryEn': header.summaryEn,
+    'speakerAr': header.speakerAr,
+    'speakerEn': header.speakerEn,
+    'topicAr': header.topicAr,
+    'topicEn': header.topicEn,
+  };
+  final title = _pickText(headerMap, 'nameAr', 'nameEn', arabic: arabic);
+  final range = _seasonDateRange(header.startsAt, header.endsAt, arabic: arabic);
+  final summary = _pickText(headerMap, 'summaryAr', 'summaryEn', arabic: arabic);
+  final headerProgram = _speakerTopicFromMap(headerMap, arabic: arabic);
+  final selected = selectSeasonProgramDrafts(items, upcomingDays: upcomingDays, now: now);
+  final entries = [
+    for (final d in selected) _formatSeasonDraftEntry(d, arabic: arabic),
+  ].where((e) => e.isNotEmpty).join('\n');
+  final url = adminSectionShareUrl(
+    features,
+    AdminShareItem(collection: 'seasons', arabic: arabic, origin: origin),
+  );
+  return _joinLines([title, range, summary, headerProgram, entries, url]);
+}
+
+/// Result of checking a WhatsApp message against `wa.me` encoded URI length limits.
+class WhatsAppLaunchCheck {
+  final Uri uri;
+  final int encodedLength;
+  final int maxLength;
+
+  const WhatsAppLaunchCheck({
+    required this.uri,
+    required this.encodedLength,
+    required this.maxLength,
+  });
+
+  bool get exceedsLimit => encodedLength > maxLength;
+}
+
+/// Builds the `https://wa.me/?text=...` URI for [text] via [whatsappShareUri]
+/// and checks whether its encoded length exceeds [maxLength].
+WhatsAppLaunchCheck checkWhatsAppShareUri(
+  String text, {
+  int maxLength = kWhatsAppSafeUriLength,
+}) {
+  final uri = whatsappShareUri(title: '', path: '/', text: text);
+  final encoded = uri.toString();
+  return WhatsAppLaunchCheck(
+    uri: uri,
+    encodedLength: encoded.length,
+    maxLength: maxLength,
+  );
 }
 
 /// Formats a [ScheduledNotification] announcement for WhatsApp sharing with
@@ -211,4 +448,30 @@ String formatScheduledPushWhatsAppMessage(
     AdminShareItem(collection: targetPath, arabic: arabic, origin: origin),
   );
   return _joinLines([title, body, url]);
+}
+
+/// Formats the top announcement banner from [features] into a clean WhatsApp
+/// message with an attributed `?src=wa` link (or the external banner link).
+String formatBannerWhatsAppMessage(
+  FeatureSettings features, {
+  bool arabic = true,
+  String origin = kCanonicalOrigin,
+}) {
+  final text = _pickText(
+    {'bannerAr': features.bannerAr, 'bannerEn': features.bannerEn},
+    'bannerAr',
+    'bannerEn',
+    arabic: arabic,
+  );
+  if (text.isEmpty) return '';
+  final rawLink = features.bannerLink.trim();
+  final String? url;
+  if (rawLink.startsWith('http://') || rawLink.startsWith('https://')) {
+    url = rawLink;
+  } else {
+    final path = rawLink.startsWith('/') ? rawLink : '/';
+    final item = AdminShareItem(collection: path, arabic: arabic, origin: origin);
+    url = _attributedPath(features, path, item) ?? _attributedPath(features, '/', item);
+  }
+  return _joinLines([text, url]);
 }

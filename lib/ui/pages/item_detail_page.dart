@@ -478,7 +478,14 @@ class _DetailView extends ConsumerWidget {
           label: e.title,
           placeholder: painting == null
               ? const HaloCrossFill()
-              : ExcludeSemantics(child: Image.asset(painting, fit: BoxFit.cover, alignment: kPortraitAlignment)),
+              : ExcludeSemantics(
+                  child: Image.asset(
+                    painting,
+                    fit: BoxFit.cover,
+                    alignment: kPortraitAlignment,
+                    cacheWidth: slotCacheWidth(context, painting, size),
+                  ),
+                ),
         ),
       ),
     );
@@ -501,19 +508,26 @@ class _DetailView extends ConsumerWidget {
         ? isolatePhoneNumbersInText(context.pick(d.contactNoteAr, d.contactNoteEn).trim(), isRtl: context.isAr)
         : '';
     final links = itemSocialsShown(d, f) ? _linkButtons(context, e) : const <Widget>[];
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
     final startMin = parseHm(e.start);
-    final nextStart = nextValidWeeklyStart(
-      e.calendarDays,
-      startMin,
-      now,
-      window: ValidityWindow(validFrom: e.validFrom, validUntil: e.validUntil),
-    );
-    final hasValidity = e.calendarDays.isNotEmpty && (e.validFrom != null || e.validUntil != null);
-    final showPaused = kind == DetailKind.meeting &&
-        hasValidity &&
-        nextStart == null &&
-        (startMin != null || !isWithinValidityDates(e.validFrom, e.validUntil, CairoTime.fromInstant(now)));
+    final DateTime? nextStart;
+    final bool showPaused;
+    if (e.calendarDays.isEmpty) {
+      nextStart = null;
+      showPaused = false;
+    } else {
+      final now = ref.watch(nowProvider).value ?? DateTime.now();
+      nextStart = nextValidWeeklyStart(
+        e.calendarDays,
+        startMin,
+        now,
+        window: ValidityWindow(validFrom: e.validFrom, validUntil: e.validUntil),
+      );
+      final hasValidity = e.validFrom != null || e.validUntil != null;
+      showPaused = kind == DetailKind.meeting &&
+          hasValidity &&
+          nextStart == null &&
+          (startMin != null || !isWithinValidityDates(e.validFrom, e.validUntil, CairoTime.fromInstant(now)));
+    }
     final pills = [
       ...e.pills,
       if (showPaused)

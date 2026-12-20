@@ -124,13 +124,18 @@ String prompt(List<Liturgy> lits, List<Season> seasons, DateTime now) {
 }
 
 class _Backend extends AdminBackend {
-  _Backend(List<AdminDoc> seasons) : seasons = [...seasons];
+  _Backend(List<AdminDoc> seasons, {List<AdminDoc> liturgies = const []})
+      : seasons = [...seasons],
+        liturgies = [...liturgies];
   final List<AdminDoc> seasons;
+  final List<AdminDoc> liturgies;
   final batches = <Map<String, Map<String, dynamic>>>[];
   @override
   String get actor => 'owner@example.org';
   @override
-  Stream<List<AdminDoc>> watch(String collection) => Stream.value(collection == 'seasons' ? seasons : const []);
+  Stream<List<AdminDoc>> watch(String collection) => Stream.value(
+        collection == 'seasons' ? seasons : (collection == 'liturgies' ? liturgies : const []),
+      );
   @override
   Stream<AdminDoc?> watchDoc(String path) => Stream.value(
       path == 'settings/features' ? AdminDoc('features', const {}) : seasons.where((d) => 'seasons/${d.id}' == path).firstOrNull);
@@ -340,6 +345,20 @@ void main() {
           id: 'e', key: 'pascha', nameAr: '', nameEn: '', startsAt: cairo(2027, 5, 1),
           endsAt: cairo(2027, 5, 4).add(const Duration(seconds: 30)), replacesRegular: false);
       expect(presetReplaceDays(edge, {PresetOption.replaceRegular}, cairo(2027, 4, 1)), 4);
+      // Holy Week (4-7 days): exempt from the >3-day warning.
+      final holyWeek = Season(
+          id: 'hw', key: 'holy_week', nameAr: 'أسبوع الآلام', nameEn: 'Holy Week',
+          startsAt: cairo(2027, 4, 25), endsAt: cairo(2027, 5, 1, 23, 59), replacesRegular: true);
+      expect(presetReplaceDays(holyWeek, {PresetOption.replaceRegular}, cairo(2027, 4, 20)), isNull);
+    });
+
+    final paschaLiturgy = AdminDoc('p-lit', {
+      'type': 'mass',
+      'nameAr': 'قداس الخماسين',
+      'seasonKey': 'pascha',
+      'weekday': 7,
+      'start': '07:00',
+      'visible': true,
     });
 
     for (final (loc, text) in [
@@ -356,7 +375,7 @@ void main() {
             'endsAt': DateTime.utc(2027, 6, 20, 21, 59),
             'replacesRegular': false,
           }),
-        ]);
+        ], liturgies: [paschaLiturgy]);
         tester.view.physicalSize = const Size(390, 1600);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
@@ -394,7 +413,19 @@ void main() {
 
   group('4b: stored replace + apply-time re-check (CodeRabbit on PR #48)', () {
     Future<_Backend> open(WidgetTester tester, Map<String, dynamic> doc) async {
-      final b = _Backend([AdminDoc('pascha-2027', doc)]);
+      final b = _Backend(
+        [AdminDoc('pascha-2027', doc)],
+        liturgies: [
+          AdminDoc('p-lit', {
+            'type': 'mass',
+            'nameAr': 'قداس الخماسين',
+            'seasonKey': 'pascha',
+            'weekday': 7,
+            'start': '07:00',
+            'visible': true,
+          }),
+        ],
+      );
       tester.view.physicalSize = const Size(390, 1600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);

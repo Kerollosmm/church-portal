@@ -658,6 +658,7 @@ class ThemePresets {
   static const nativity = 'nativity';
   static const epiphany = 'epiphany';
   static const fasting = 'fasting';
+  static const kiahk = 'kiahk';
   static const marian = 'marian';
 
   /// The default before ADR-025 (oxblood, then maroon): stored documents and
@@ -770,6 +771,20 @@ class ThemePresets {
       goldText: 0xFF66501F,
       script: 0xFF7A2621, // oxblood
     ),
+    // Kiahk overnight vigils (سهرات تسبحة كيهك): deep midnight blue (hue ~216°,
+    // strictly outside violet/purple) with warm candlelight gold accents.
+    kiahk: const ThemePalette(
+      primary: 0xFF13294B, // deep midnight vigil blue
+      onPrimary: 0xFFFFFFFF,
+      onPrimaryAccent: 0xFFF4CE74, // warm candlelight gold on midnight blue
+      background: 0xFFEEF3FA, // moonlit blue-ivory mist
+      surface: 0xFFFAFCFF, // crisp moonlit panel
+      surfaceAlt: 0xFFDCE6F4, // soft vigil blue tint
+      ink: 0xFF101D33, // deep midnight ink
+      muted: 0xFF394C6B, // slate midnight secondary ink
+      goldText: 0xFF6B4D0C, // warm candlelight gold (>= 4.5:1 on all grounds)
+      script: 0xFF734808, // warm candlelight bronze-gold calligraphic accent
+    ),
     // Feasts of the Theotokos: Marian blue on sky white.
     marian: const ThemePalette(
       primary: 0xFF1F4E8C,
@@ -792,15 +807,26 @@ class ThemePresets {
     legacyPurple: _accent(0xFF4F2420),
   };
 
-  /// Preset keys in admin order (every key a stored document may hold).
+  /// Preset keys in admin order (every built-in palette key).
   static List<String> get keys => palettes.keys.toList();
 
-  /// Keys offered in the admin's theme picker: [keys] without the legacy
-  /// `purple` (still selectable when a document already holds it).
-  static List<String> get pickable => [for (final k in keys) if (k != legacyPurple) k];
+  /// Preset keys permitted by `firestore.rules` (`themeKeys()`): excludes
+  /// client-only palettes such as [kiahk] until rules are expanded.
+  static List<String> get firestoreKeys => [for (final k in keys) if (k != kiahk) k];
+
+  /// Whether [key] may be persisted into Firestore-validated theme fields.
+  static bool isFirestoreKey(String key) => palettes.containsKey(key) && key != kiahk;
+
+  /// Keys offered in the admin's theme picker: [firestoreKeys] without the
+  /// legacy `purple` (still selectable when a document already holds it).
+  static List<String> get pickable => [for (final k in firestoreKeys) if (k != legacyPurple) k];
 
   /// Occasion presets (they change the whole scene).
-  static const occasions = [goldenHour, holyWeek, resurrection, nativity, epiphany, fasting, marian];
+  static const occasions = [goldenHour, holyWeek, resurrection, nativity, epiphany, fasting, kiahk, marian];
+
+  /// Whether [key] enforces a calm static hero (no video, no ambient motion,
+  /// no motion toggle) regardless of `settings/features.heroMotion`.
+  static bool requiresStaticHero(String key) => key == holyWeek;
 
   /// Primary ARGB of each preset (swatches; kept for older call sites).
   static Map<String, int> get all => {for (final e in palettes.entries) e.key: e.value.primary};
@@ -812,6 +838,7 @@ class ThemePresets {
     nativity: ['عيد الميلاد', 'Nativity'],
     epiphany: ['عيد الغطاس', 'Epiphany'],
     fasting: ['الأصوام', 'Fasts'],
+    kiahk: ['شهر كيهك (ليلي ذهبي)', 'Kiahk (midnight & gold)'],
     marian: ['أعياد السيدة العذراء', 'Marian feasts'],
     'navy': ['كحلي', 'Navy'],
     'green': ['أخضر', 'Green'],
@@ -923,7 +950,7 @@ class SeasonThemes {
     // red (the Resurrection palette). An admin can remap any of them.
     'great_lent': ThemePresets.fasting,
     'apostles': ThemePresets.fasting,
-    'kiahk': ThemePresets.fasting,
+    'kiahk': ThemePresets.kiahk,
     'jonah_fast': ThemePresets.fasting,
     'nayrouz': ThemePresets.resurrection,
     'revival_maximus': none,
@@ -1010,7 +1037,7 @@ class OccasionConfig {
     if (rawCustom is Map) {
       // One string per preset: the [ThemePalette.keys] colours in order,
       // `|`-separated, empty = the preset's own (one regex in the rules).
-      for (final k in ThemePresets.keys) {
+      for (final k in ThemePresets.firestoreKeys) {
         final m = rawCustom[k];
         if (m is! String) continue;
         final parts = m.split('|');
@@ -1043,23 +1070,31 @@ class OccasionConfig {
     );
   }
 
-  Map<String, dynamic> toMap() => {
-        'auto': auto,
-        'easter': easter,
-        'resurrectionDays': resurrectionDays,
-        'schedule': {for (var i = 0; i < schedule.length && i < maxRanges; i++) 'r${i + 1}': schedule[i].encode()},
-        'followSeason': followSeason,
-        'seasonThemes': {
-          for (final e in seasonThemes.entries)
-            if (e.value != SeasonThemes.defaults[e.key]) e.key: e.value,
-        },
-      };
+  Map<String, dynamic> toMap() {
+    final persistableSchedule = [for (final r in schedule) if (ThemePresets.isFirestoreKey(r.theme)) r];
+    return {
+      'auto': auto,
+      'easter': easter,
+      'resurrectionDays': resurrectionDays,
+      'schedule': {
+        for (var i = 0; i < persistableSchedule.length && i < maxRanges; i++) 'r${i + 1}': persistableSchedule[i].encode(),
+      },
+      'followSeason': followSeason,
+      'seasonThemes': {
+        for (final e in seasonThemes.entries)
+          if (e.value != SeasonThemes.defaults[e.key] &&
+              (e.value == SeasonThemes.none || ThemePresets.isFirestoreKey(e.value)))
+            e.key: e.value,
+      },
+    };
+  }
 
   /// `settings/features.themeColors` (its own field: its own write and
   /// rules budget).
   Map<String, dynamic> colorsToMap() => {
         for (final e in custom.entries)
-          if (e.value.isNotEmpty) e.key: [for (final k in ThemePalette.keys) e.value[k] ?? ''].join('|'),
+          if (e.value.isNotEmpty && ThemePresets.isFirestoreKey(e.key))
+            e.key: [for (final k in ThemePalette.keys) e.value[k] ?? ''].join('|'),
       };
 
   OccasionConfig copyWith({

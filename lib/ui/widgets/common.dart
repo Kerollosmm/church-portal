@@ -201,7 +201,7 @@ class PageHeader extends ConsumerWidget {
     final wide = w >= 900;
     final phone = w < 600;
     final pad = phone ? 16.0 : (wide ? 40.0 : 24.0);
-    final motion = ref.watch(featuresProvider.select((f) => f.heroMotion));
+    final motion = ref.watch(featuresProvider.select((f) => f.heroMotion)) && context.pal.allowsHeroMotion;
     final tint = ref.watch(featuresProvider.select((f) => f.heroSeasonTint));
     final sub = subtitle?.trim() ?? '';
     return Stack(
@@ -1282,6 +1282,7 @@ class _FooterState extends ConsumerState<Footer> {
                     wide ? ArtAssets.heroWide : ArtAssets.heroWideSmall,
                     fit: BoxFit.cover,
                     alignment: const Alignment(0, 0.75),
+                    cacheWidth: heroCacheWidth(context, wide ? ArtAssets.heroWide : ArtAssets.heroWideSmall),
                   ),
                 ),
               ),

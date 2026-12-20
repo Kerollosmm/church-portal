@@ -15,6 +15,15 @@ class ChurchSeal extends StatelessWidget {
   const ChurchSeal({super.key, this.size = 40});
 
   static const asset = 'assets/branding/seal.png';
+  static const int pixelWidth = 384;
+
+  /// DPR-scaled decode width for [logicalWidth], or null when physical width
+  /// is already at least [pixelWidth] so Flutter never upscales the bitmap.
+  static int? cacheWidthFor(BuildContext context, double logicalWidth) {
+    final px = (logicalWidth * MediaQuery.devicePixelRatioOf(context)).round();
+    if (px <= 0 || px >= pixelWidth) return null;
+    return px;
+  }
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -26,6 +35,7 @@ class ChurchSeal extends StatelessWidget {
             asset,
             width: size,
             height: size,
+            cacheWidth: cacheWidthFor(context, size),
             filterQuality: FilterQuality.medium,
             gaplessPlayback: true,
             excludeFromSemantics: true,

@@ -1,11 +1,12 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
-import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/occasion_theme.dart';
 import '../../domain/reminders.dart' show isoDate;
+import '../../state/providers.dart' show liturgicalDayProvider;
 import 'admin_strings.dart';
 import 'state_switch.dart';
 
@@ -34,17 +35,20 @@ class OccasionThemeEditor extends StatefulWidget {
 }
 
 class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
-  late String _editing = widget.value.theme;
+  late String _editing =
+      ThemePresets.isFirestoreKey(widget.value.theme) ? widget.value.theme : ThemePresets.goldenHour;
   final Map<String, TextEditingController> _hex = {for (final k in ThemePalette.keys) k: TextEditingController()};
 
   FeatureSettings get f => widget.value;
   OccasionConfig get o => f.occasions;
 
-  DateTime get _today {
-    final t = widget.today;
-    if (t != null) return DateTime.utc(t.year, t.month, t.day);
-    final c = CairoTime.now();
-    return DateTime.utc(c.year, c.month, c.day);
+  Widget _withLiturgicalDay(BuildContext context, Widget Function(DateTime today) builder) {
+    final pinned = widget.today;
+    if (pinned != null) return builder(DateTime.utc(pinned.year, pinned.month, pinned.day));
+    if (context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() != null) {
+      return Consumer(builder: (context, ref, _) => builder(ref.watch(liturgicalDayProvider.select((d) => d.date))));
+    }
+    return builder(f.today.liturgicalDay(DateTime.now()).date);
   }
 
   @override
@@ -88,13 +92,13 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
     );
   }
 
-  Future<String?> _pickDate(String current, {String? notBefore}) async {
-    final first = parseDate(notBefore) ?? DateTime.utc(_today.year - 1);
-    final init = parseDate(current) ?? _today;
+  Future<String?> _pickDate(String current, {required DateTime today, String? notBefore}) async {
+    final first = parseDate(notBefore) ?? DateTime.utc(today.year - 1);
+    final init = parseDate(current) ?? today;
     final d = await showDatePicker(
       context: context,
       firstDate: first,
-      lastDate: DateTime.utc(_today.year + 5, 12, 31),
+      lastDate: DateTime.utc(today.year + 5, 12, 31),
       initialDate: init.isBefore(first) ? first : init,
     );
     return d == null ? null : isoDate(DateTime.utc(d.year, d.month, d.day));
@@ -130,7 +134,10 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
-    final today = _today;
+    return _withLiturgicalDay(context, (today) => _buildContent(context, today));
+  }
+
+  Widget _buildContent(BuildContext context, DateTime today) {
     final now = f.themeOn(today, activeSeasonKeys: widget.activeSeasonKeys);
     final easter = o.easterRanges(today.year);
     final arrow = context.isAr ? '←' : '→';
@@ -227,7 +234,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
             ),
           ),
         Text(context.tr('themeSchedule'), style: const TextStyle(fontWeight: FontWeight.w700)),
-        for (var i = 0; i < o.schedule.length; i++) _rangeRow(i, o.schedule[i]),
+        for (var i = 0; i < o.schedule.length; i++) _rangeRow(i, o.schedule[i], today),
         Align(
           alignment: AlignmentDirectional.centerStart,
           child: TextButton.icon(
@@ -237,7 +244,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
                 : () => _setO((o) => o.copyWith(schedule: [
                       ...o.schedule,
                       ThemeRange(
-                        theme: f.theme,
+                        theme: ThemePresets.isFirestoreKey(f.theme) ? f.theme : ThemePresets.goldenHour,
                         start: isoDate(today),
                         end: isoDate(today.add(const Duration(days: 6))),
                       ),
@@ -260,7 +267,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
             initialValue: _editing,
             isExpanded: true,
             decoration: InputDecoration(labelText: context.tr('themeEditing')),
-            items: [for (final k in ThemePresets.keys) DropdownMenuItem(value: k, child: Text(_label(k)))],
+            items: [for (final k in ThemePresets.firestoreKeys) DropdownMenuItem(value: k, child: Text(_label(k)))],
             onChanged: (k) {
               if (k == null) return;
               setState(() {
@@ -320,6 +327,9 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
   /// [SeasonThemes.defaults] are stored.
   Widget _seasonRow(String key) {
     final current = o.themeForSeason(key) ?? SeasonThemes.none;
+    final defaultTheme = SeasonThemes.defaults[key];
+    final showDefaultOption =
+        defaultTheme != null && defaultTheme != SeasonThemes.none && !ThemePresets.pickable.contains(defaultTheme);
     return Padding(
       key: ValueKey('occasions-season-$key'),
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -333,6 +343,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
             isExpanded: true,
             items: [
               DropdownMenuItem(value: SeasonThemes.none, child: Text(context.tr('themeSeasonNone'))),
+              if (showDefaultOption) DropdownMenuItem(value: defaultTheme, child: Text(_label(defaultTheme))),
               for (final t in ThemePresets.pickable) DropdownMenuItem(value: t, child: Text(_label(t))),
               if (current == ThemePresets.legacyPurple)
                 DropdownMenuItem(value: ThemePresets.legacyPurple, child: Text(_label(ThemePresets.legacyPurple))),
@@ -355,20 +366,20 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
     );
   }
 
-  Widget _rangeRow(int i, ThemeRange r) => Padding(
+  Widget _rangeRow(int i, ThemeRange r, DateTime today) => Padding(
         key: ValueKey('occasions-range-$i'),
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
           DropdownButton<String>(
             key: ValueKey('occasions-range-$i-theme'),
             value: r.theme,
-            items: [for (final k in ThemePresets.keys) DropdownMenuItem(value: k, child: Text(_label(k)))],
+            items: [for (final k in ThemePresets.firestoreKeys) DropdownMenuItem(value: k, child: Text(_label(k)))],
             onChanged: (k) => k == null ? null : _setRange(i, ThemeRange(theme: k, start: r.start, end: r.end)),
           ),
           OutlinedButton(
             key: ValueKey('occasions-range-$i-start'),
             onPressed: () async {
-              final d = await _pickDate(r.start);
+              final d = await _pickDate(r.start, today: today);
               if (d == null) return;
               // The end never falls before the start.
               final end = parseDate(r.end)!.isBefore(parseDate(d)!) ? d : r.end;
@@ -379,7 +390,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
           OutlinedButton(
             key: ValueKey('occasions-range-$i-end'),
             onPressed: () async {
-              final d = await _pickDate(r.end, notBefore: r.start);
+              final d = await _pickDate(r.end, today: today, notBefore: r.start);
               if (d != null) _setRange(i, ThemeRange(theme: r.theme, start: r.start, end: d));
             },
             child: Text('${context.tr('themeTo')} ${ltrIsolate(r.end)}'),

@@ -45,6 +45,22 @@ void main() {
       expect(feastSpec.bodyAr, 'بعد {days} أيام');
     });
 
+    test('NotifyConfig.fromFeatures and isWorkerQuietHours normalize Arabic-Indic digits and bidi marks', () {
+      final features = const FeatureSettings().copyWith(
+        notifyTypes: [
+          'seasons\u001f\u200F٠٨:١٥\u200E\u001f\u200E٥\u001fموسم\u001fSeason\u001fنص\u001fBody',
+        ],
+      );
+      final cfg = NotifyConfig.fromFeatures(features);
+      final seasonsSpec = cfg.specFor(NotifyType.seasons);
+      expect(seasonsSpec.time, '08:15');
+      expect(seasonsSpec.daysBefore, 5);
+
+      expect(isWorkerQuietHours('٢٣:٠٠'), isTrue);
+      expect(isWorkerQuietHours('\u200F٠٥:٣٠\u200E'), isTrue);
+      expect(isWorkerQuietHours('٠٨:٠٠'), isFalse);
+    });
+
     test('renderTemplate replaces placeholders correctly', () {
       const template = 'تذكير: {event} الساعة {time} في {place}';
       final vars = {
