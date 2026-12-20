@@ -446,3 +446,23 @@ test('checkWebBundle allows material_ui Scaffold BottomSheet only when modal bot
   assert.equal(leaked.success, false);
   assert.ok(leaked.errors.some((e) => e.includes('Forbidden source LEAKED into main.dart.js.map: bottom_sheet.dart')));
 });
+
+test('checkWebBundle optionally reports fingerprinted Wasm and MJS sizes without failing JS-only builds', (t) => {
+  const jsOnlyDir = createSyntheticBuild(t);
+  const jsOnly = checkWebBundle(jsOnlyDir);
+  assert.equal(jsOnly.success, true, jsOnly.errors.join('; '));
+  assert.equal(jsOnly.wasmBundle, null);
+
+  const wasmDir = createSyntheticBuild(t);
+  fs.writeFileSync(path.join(wasmDir, 'main.0123456789ab.dart.wasm'), Buffer.alloc(1200, 0x01));
+  fs.writeFileSync(path.join(wasmDir, 'main.fedcba987654.dart.mjs'), 'export default function() {}\n');
+  const withWasm = checkWebBundle(wasmDir);
+  assert.equal(withWasm.success, true, withWasm.errors.join('; '));
+  assert.equal(withWasm.wasmBundle.wasm.name, 'main.0123456789ab.dart.wasm');
+  assert.equal(withWasm.wasmBundle.wasm.rawBytes, 1200);
+  assert.ok(withWasm.wasmBundle.wasm.gzipBytes > 0);
+  assert.equal(withWasm.wasmBundle.mjs.name, 'main.fedcba987654.dart.mjs');
+  assert.ok(withWasm.report.includes('Wasm Bundle (optional):'));
+  assert.ok(withWasm.report.includes('main.0123456789ab.dart.wasm'));
+  assert.ok(withWasm.report.includes('main.fedcba987654.dart.mjs'));
+});

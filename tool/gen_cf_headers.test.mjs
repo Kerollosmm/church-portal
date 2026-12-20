@@ -47,6 +47,8 @@ const REPRESENTATIVE_PATHS = [
   '/news',
   '/main.dart.js',
   '/main.abc123def456.dart.js',
+  '/main.abc123def456.dart.wasm',
+  '/main.abc123def456.dart.mjs',
   '/main.dart.mjs',
   '/main.dart.wasm',
   '/main.dart.js_1.part.js',
@@ -64,8 +66,11 @@ const REPRESENTATIVE_PATHS = [
   '/flutter.js',
   '/canvaskit/canvaskit.js',
   '/canvaskit/canvaskit.wasm',
+  '/canvaskit/skwasm.js',
+  '/canvaskit/skwasm.wasm',
   '/canvaskit/chromium/canvaskit.js',
   '/canvaskit/chromium/canvaskit.wasm',
+  '/assets/fonts/MaterialIcons-Regular.abc123def456.otf',
   '/assets/assets/verses/daily_verses.json',
   '/assets/assets/seed/seed.json',
   '/assets/AssetManifest.bin',
@@ -149,6 +154,7 @@ describe('Cloudflare _headers generator', () => {
       [
         'x-content-type-options',
         'cross-origin-opener-policy',
+        'cross-origin-embedder-policy',
         'referrer-policy',
         'x-frame-options',
         'strict-transport-security',
@@ -185,6 +191,7 @@ describe('Cloudflare _headers generator', () => {
         'content-security-policy',
         'x-content-type-options',
         'cross-origin-opener-policy',
+        'cross-origin-embedder-policy',
         'referrer-policy',
         'x-frame-options',
         'strict-transport-security',
@@ -209,15 +216,42 @@ describe('Cloudflare _headers generator', () => {
     }
   });
 
-  test('fingerprinted main bundle is immutable and unhashed boot files stay no-cache', () => {
+  test('fingerprinted main bundle and icon font are immutable, COOP/COEP credentialless are set, and canvaskit/boot files revalidate', () => {
     const firebase = loadFirebase();
     const rules = parseCloudflareHeaders(generateCloudflareHeaders(firebase));
-    assert.equal(
-      evaluateCloudflareHeaders(rules, '/main.abc123def456.dart.js')['Cache-Control'],
-      'public, max-age=31536000, immutable',
-    );
+    const rootHeaders = evaluateCloudflareHeaders(rules, '/');
+    assert.equal(rootHeaders['Cross-Origin-Opener-Policy'], 'same-origin');
+    assert.equal(rootHeaders['Cross-Origin-Embedder-Policy'], 'credentialless');
+    for (const immutablePath of [
+      '/main.abc123def456.dart.js',
+      '/main.abc123def456.dart.mjs',
+      '/main.abc123def456.dart.wasm',
+      '/assets/fonts/MaterialIcons-Regular.abc123def456.otf',
+    ]) {
+      assert.equal(
+        evaluateCloudflareHeaders(rules, immutablePath)['Cache-Control'],
+        'public, max-age=31536000, immutable',
+        immutablePath,
+      );
+    }
+    for (const noCachePath of [
+      '/canvaskit/canvaskit.js',
+      '/canvaskit/canvaskit.wasm',
+      '/canvaskit/skwasm.js',
+      '/canvaskit/skwasm.wasm',
+      '/canvaskit/chromium/canvaskit.js',
+      '/canvaskit/chromium/canvaskit.wasm',
+    ]) {
+      assert.equal(
+        evaluateCloudflareHeaders(rules, noCachePath)['Cache-Control'],
+        'no-cache',
+        noCachePath,
+      );
+    }
     for (const urlPath of [
       '/main.dart.js',
+      '/main.dart.mjs',
+      '/main.dart.wasm',
       '/main.dart.js_1.part.js',
       '/flutter_bootstrap.js',
       '/firebase-messaging-sw.js',
@@ -231,7 +265,7 @@ describe('Cloudflare _headers generator', () => {
     ]) {
       assert.equal(
         evaluateCloudflareHeaders(rules, urlPath)['Cache-Control'],
-        urlPath === '/main.dart.js' || urlPath.startsWith('/main.dart.js_')
+        urlPath.startsWith('/main.dart.')
           ? 'no-cache'
           : 'no-cache, max-age=0, must-revalidate',
         urlPath,

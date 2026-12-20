@@ -240,7 +240,8 @@ void main() {
       }
       final all = (app['headers'] as List).cast<Map<String, dynamic>>().firstWhere((h) => h['source'] == '**');
       final keys = {for (final h in (all['headers'] as List).cast<Map<String, dynamic>>()) h['key']: h['value']};
-      expect(keys['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups');
+      expect(keys['Cross-Origin-Opener-Policy'], 'same-origin');
+      expect(keys['Cross-Origin-Embedder-Policy'], 'credentialless');
     });
   });
 }

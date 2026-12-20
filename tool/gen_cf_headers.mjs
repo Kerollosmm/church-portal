@@ -227,11 +227,9 @@ function mergeRule(ruleMap, pattern, ops) {
     return;
   }
   for (const op of ops) {
-    if (op.type === 'set') {
-      existing.ops = existing.ops.filter(
-        (prev) => !(prev.type === 'set' && prev.name.toLowerCase() === op.name.toLowerCase()),
-      );
-    }
+    existing.ops = existing.ops.filter(
+      (prev) => !(prev.type === op.type && prev.name.toLowerCase() === op.name.toLowerCase()),
+    );
     existing.ops.push(op);
   }
 }
@@ -253,13 +251,18 @@ function samplePathsForFirebase(hosting) {
     '/about/priests/example',
     '/main.dart.js',
     '/main.abc123def456.dart.js',
+    '/main.abc123def456.dart.wasm',
+    '/main.abc123def456.dart.mjs',
     '/main.dart.js_1.part.js',
     '/flutter_bootstrap.js',
     '/flutter.js',
     '/canvaskit/canvaskit.js',
     '/canvaskit/canvaskit.wasm',
+    '/canvaskit/skwasm.js',
+    '/canvaskit/skwasm.wasm',
     '/canvaskit/chromium/canvaskit.js',
     '/canvaskit/chromium/canvaskit.wasm',
+    '/assets/fonts/MaterialIcons-Regular.abc123def456.otf',
     '/assets/FontManifest.json',
     '/assets/foo.png',
     '/manifest.json',
@@ -368,14 +371,19 @@ function addFirebaseHeaderRules(ruleMap, hosting) {
 }
 
 function restoreCanvaskitScriptCache(ruleMap, hosting) {
-  // `/canvaskit/*` sorts after `/*.js` and would otherwise replace the JS/WASM
-  // cache with the shorter canvaskit/** Firebase rule. Restore the later
-  // Firebase `**/*.@(js|mjs|wasm)` winners for nested CanvasKit files.
-  const scriptRule = (hosting.headers ?? []).find((rule) => rule.source === '**/*.@(js|mjs|wasm)');
-  const scriptCache = scriptRule?.headers?.find((header) => header.key.toLowerCase() === 'cache-control')?.value;
-  if (!scriptCache) return;
-  for (const pattern of ['/canvaskit/*.js', '/canvaskit/*.mjs', '/canvaskit/*.wasm']) {
-    mergeRule(ruleMap, pattern, cacheOps(scriptCache));
+  // `/canvaskit/*` sorts after `/*.js` / `/*.mjs` / `/*.wasm`, so mirror
+  // whichever of `canvaskit/**` or `**/*.@(js|mjs|wasm)` appears last in
+  // firebase.json (currently `canvaskit/**` with `no-cache`).
+  const headers = hosting.headers ?? [];
+  const canvaskitIdx = headers.findIndex((rule) => rule.source === 'canvaskit/**');
+  const scriptIdx = headers.findIndex((rule) => rule.source === '**/*.@(js|mjs|wasm)');
+  const winningRule = canvaskitIdx > scriptIdx ? headers[canvaskitIdx] : headers[scriptIdx];
+  const winningCache = winningRule?.headers?.find(
+    (header) => header.key.toLowerCase() === 'cache-control',
+  )?.value;
+  if (!winningCache) return;
+  for (const pattern of ['/canvaskit/*', '/canvaskit/*.js', '/canvaskit/*.mjs', '/canvaskit/*.wasm']) {
+    mergeRule(ruleMap, pattern, cacheOps(winningCache));
   }
 }
 

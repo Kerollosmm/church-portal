@@ -421,6 +421,51 @@ function verifyMainBundle(buildDir, entries, maxGzipBytes) {
   return { mainFileName, mainBundle, errors, lines };
 }
 
+function measureOptionalAsset(buildDir, entries, pattern, label) {
+  const matches = entries.filter((f) => pattern.test(f)).sort();
+  if (matches.length === 0) return { asset: null, error: null, line: null };
+  if (matches.length > 1) {
+    return {
+      asset: null,
+      error: `Multiple ${label} bundle files found in ${buildDir}: ${matches.join(', ')}`,
+      line: null,
+    };
+  }
+  const fileName = matches[0];
+  const filePath = path.join(buildDir, fileName);
+  const buf = fs.readFileSync(filePath);
+  const rawBytes = buf.length;
+  const gzipBytes = zlib.gzipSync(buf, { level: 9 }).length;
+  return {
+    asset: { name: fileName, path: filePath, rawBytes, gzipBytes },
+    error: null,
+    line: `  - ${fileName.padEnd(32)} raw: ${formatBytes(rawBytes).padEnd(20)} gzip: ${formatBytes(gzipBytes)}`,
+  };
+}
+
+function verifyOptionalWasmBundle(buildDir, entries) {
+  const wasm = measureOptionalAsset(buildDir, entries, /^main(?:\.[0-9a-f]{12})?\.dart\.wasm$/, 'Wasm');
+  const mjs = measureOptionalAsset(buildDir, entries, /^main(?:\.[0-9a-f]{12})?\.dart\.mjs$/, 'MJS runtime');
+  const errors = [wasm.error, mjs.error].filter(Boolean);
+  if (!wasm.asset && !mjs.asset && errors.length === 0) {
+    return { wasmBundle: null, errors, lines: [] };
+  }
+  const lines = [
+    'Wasm Bundle (optional):',
+    ...(wasm.line ? [wasm.line] : []),
+    ...(mjs.line ? [mjs.line] : []),
+    '',
+  ];
+  return {
+    wasmBundle: {
+      wasm: wasm.asset,
+      mjs: mjs.asset,
+    },
+    errors,
+    lines,
+  };
+}
+
 function partNumber(name) {
   return parseInt(name.match(/main\.dart\.js_(\d+)\.part\.js/)?.[1] || '0', 10);
 }
@@ -602,6 +647,7 @@ export function checkWebBundle(buildDir, options = {}) {
 
   const entries = fs.readdirSync(buildDir);
   const mainCheck = verifyMainBundle(buildDir, entries, maxGzipBytes);
+  const wasmCheck = verifyOptionalWasmBundle(buildDir, entries);
   const partCheck = verifyPartFiles(buildDir, entries, minPartCount);
   const isolationCheck = verifyDeferredIsolation({
     buildDir,
@@ -615,6 +661,7 @@ export function checkWebBundle(buildDir, options = {}) {
 
   const errors = [
     ...mainCheck.errors,
+    ...wasmCheck.errors,
     ...partCheck.errors,
     ...isolationCheck.errors,
     ...fontCheck.errors,
@@ -626,6 +673,7 @@ export function checkWebBundle(buildDir, options = {}) {
     '                    WEB BUNDLE & DEFERRED ISOLATION REPORT',
     '================================================================================',
     ...mainCheck.lines,
+    ...wasmCheck.lines,
     ...partCheck.lines,
     ...isolationCheck.lines,
     ...fontCheck.lines,
@@ -639,6 +687,7 @@ export function checkWebBundle(buildDir, options = {}) {
   return {
     success,
     mainBundle: mainCheck.mainBundle,
+    wasmBundle: wasmCheck.wasmBundle,
     partFiles: partCheck.partFiles,
     partCountPassed: partCheck.partCountPassed,
     minPartCount,

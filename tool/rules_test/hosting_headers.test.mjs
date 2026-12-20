@@ -64,6 +64,8 @@ describe('Firebase Hosting emulator Content-Security-Policy headers', () => {
       assert.match(csp, /\bconnect-src\b[^;]*https:\/\/\*\.workers\.dev/, `${p} CSP connect-src must allow https://*.workers.dev`);
       assert.doesNotMatch(csp, /\bscript-src\b[^;]*'unsafe-inline'/, `${p} CSP script-src must not allow unsafe-inline`);
       assert.doesNotMatch(csp, /\bscript-src\b[^;]*'unsafe-eval'/, `${p} CSP script-src must not allow unsafe-eval`);
+      assert.equal(res.headers['cross-origin-opener-policy'], 'same-origin', `${p} COOP must be same-origin`);
+      assert.equal(res.headers['cross-origin-embedder-policy'], 'credentialless', `${p} COEP must be credentialless`);
     }
 
     assert.deepEqual(missingRoutes, [], `Routes missing CSP: ${missingRoutes.join(', ')}`);
@@ -81,6 +83,43 @@ describe('Firebase Hosting emulator Content-Security-Policy headers', () => {
     ];
 
     for (const [assetPath, expectedCacheControl] of cases) {
+      const res = await fetchPath(assetPath);
+      assert.equal(res.statusCode, 200, `Expected HTTP 200 for ${assetPath}, got ${res.statusCode}`);
+      assert.equal(
+        res.headers['cache-control'],
+        expectedCacheControl,
+        `Unexpected Cache-Control for ${assetPath}`,
+      );
+    }
+
+    const buildDir = path.resolve(__dirname, '../../build/web');
+    const rootEntries = fs.readdirSync(buildDir);
+    const dynamicCases = [];
+    for (const re of [
+      /^main\.[0-9a-f]{12}\.dart\.js$/,
+      /^main\.[0-9a-f]{12}\.dart\.mjs$/,
+      /^main\.[0-9a-f]{12}\.dart\.wasm$/,
+    ]) {
+      const match = rootEntries.find((f) => re.test(f));
+      if (match) dynamicCases.push([`/${match}`, 'public, max-age=31536000, immutable']);
+    }
+    const partMatch = rootEntries.find((f) => /^main\.dart\.js_\d+\.part\.js$/.test(f));
+    if (partMatch) dynamicCases.push([`/${partMatch}`, 'no-cache']);
+
+    const fontsDir = path.join(buildDir, 'assets', 'fonts');
+    if (fs.existsSync(fontsDir)) {
+      const iconFont = fs.readdirSync(fontsDir).find((f) => /^MaterialIcons-Regular\.[0-9a-f]{12}\.otf$/.test(f));
+      if (iconFont) dynamicCases.push([`/assets/fonts/${iconFont}`, 'public, max-age=31536000, immutable']);
+    }
+    const canvaskitDir = path.join(buildDir, 'canvaskit');
+    if (fs.existsSync(canvaskitDir)) {
+      for (const name of ['canvaskit.js', 'canvaskit.wasm', 'skwasm.js', 'skwasm.wasm']) {
+        if (fs.existsSync(path.join(canvaskitDir, name))) {
+          dynamicCases.push([`/canvaskit/${name}`, 'no-cache']);
+        }
+      }
+    }
+    for (const [assetPath, expectedCacheControl] of dynamicCases) {
       const res = await fetchPath(assetPath);
       assert.equal(res.statusCode, 200, `Expected HTTP 200 for ${assetPath}, got ${res.statusCode}`);
       assert.equal(

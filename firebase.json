@@ -38,7 +38,11 @@
             },
             {
               "key": "Cross-Origin-Opener-Policy",
-              "value": "same-origin-allow-popups"
+              "value": "same-origin"
+            },
+            {
+              "key": "Cross-Origin-Embedder-Policy",
+              "value": "credentialless"
             },
             {
               "key": "Referrer-Policy",
@@ -68,6 +72,15 @@
             {
               "key": "Cache-Control",
               "value": "public, max-age=604800"
+            }
+          ]
+        },
+        {
+          "source": "/assets/fonts/MaterialIcons-Regular.*.otf",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "public, max-age=31536000, immutable"
             }
           ]
         },
@@ -108,15 +121,6 @@
           ]
         },
         {
-          "source": "canvaskit/**",
-          "headers": [
-            {
-              "key": "Cache-Control",
-              "value": "public, max-age=604800"
-            }
-          ]
-        },
-        {
           "source": "**/*.@(js|mjs|wasm)",
           "headers": [
             {
@@ -126,7 +130,16 @@
           ]
         },
         {
-          "source": "/main.*.dart.js",
+          "source": "canvaskit/**",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache"
+            }
+          ]
+        },
+        {
+          "source": "/main.*.dart.@(js|mjs|wasm)",
           "headers": [
             {
               "key": "Cache-Control",
