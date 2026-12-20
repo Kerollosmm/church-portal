@@ -7,6 +7,7 @@ import 'coptic_calendar.dart' show DayStartModes;
 import 'coptic_feasts.dart';
 import 'custom_content.dart';
 import 'features.dart';
+import 'liturgical_guidance.dart';
 import 'models.dart';
 import 'rules.dart';
 import 'schedule.dart';
@@ -730,10 +731,16 @@ void _contactForm(
       '${c.allowsAnonymous ? '; can be sent anonymously' : ''}',
     );
   }
+  // Always include canonical Coptic Orthodox Rule #2 wedding lockout and
+  // universal condolence availability so `/ask` answers accurately even when
+  // `weddingBookingOff` is false.
+  final booking = [for (final c in cats) if (c.isBooking) c];
+  if (booking.isNotEmpty || f.weddingBookingOff) {
+    b.writeln('- $copticWeddingLockoutPromptRule');
+  }
   // The season preset's «إيقاف حجز الأفراح» (ADR-042) hides the wedding
   // choice; say so explicitly, so "can I book the hall for a wedding?" gets
   // a clear answer instead of silence (ADR-045, revival sim B4).
-  final booking = [for (final c in cats) if (c.isBooking) c];
   if (f.weddingBookingOff) {
     final others = [
       for (final c in booking)
@@ -1136,10 +1143,12 @@ String churchCalendarLine(FeatureSettings f, DateTime now,
   final fastClause = activeFast == null ? '' : 'Active fast: ${_bi(activeFast.ar, activeFast.en)}.';
   final statusClause = [feastClause, fastClause].where((x) => x.isNotEmpty).join(' ');
   final summary = statusClause.isEmpty ? 'No major feast or fast on this day.' : statusClause;
+  final bookingRule = calendarWeddingLockoutNote(activeFast);
   return 'Church calendar (the Coptic liturgical day starts the evening before, $start Cairo time): '
       'now ${day.label(arabic: false)} (${day.label(arabic: true)}). '
       '$summary'
-      '${commemorations.isEmpty ? '' : ' Commemorations (Synaxarium, Katameros): ${commemorations.join('; ')}.'}';
+      '${commemorations.isEmpty ? '' : ' Commemorations (Synaxarium, Katameros): ${commemorations.join('; ')}.'}'
+      ' $bookingRule';
 }
 
 String _bi(String ar, String en) => en.isNotEmpty && ar.isNotEmpty ? '$en ($ar)' : (en.isNotEmpty ? en : ar);

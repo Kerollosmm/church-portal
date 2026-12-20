@@ -10,6 +10,7 @@ import '../../domain/assistant_conversation.dart';
 import '../../domain/assistant_quota.dart';
 import '../../domain/assistant_settings.dart';
 import '../../domain/features.dart';
+import '../../domain/liturgical_guidance.dart';
 import '../../domain/models.dart' show ChurchSettings;
 import '../../domain/simple_markdown.dart' show arabicScriptRe, formatAssistantReply;
 import '../../state/assistant_providers.dart';
@@ -297,7 +298,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     final configuredSuggestions = cfg.visibleSuggestions(context.isAr, features.enabled);
     final suggestions = configuredSuggestions.isNotEmpty
         ? configuredSuggestions
-        : _defaultSuggestions(arabic: context.isAr, enabled: features.enabled);
+        : defaultAssistantSuggestions(
+            arabic: context.isAr,
+            enabled: features.enabled,
+            activeSeasonKeys: activeSeasonKeys,
+          );
     final welcome = cfg.welcome(context.isAr);
 
     final header = CustomizablePageHeader(
@@ -426,8 +431,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                           : Text(
                               caption,
                               key: const Key('askQuotaCaption'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              softWrap: true,
                               textAlign: TextAlign.center,
                               style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.muted),
                             ),
@@ -467,42 +471,64 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     );
   }
 
-  Widget _limitReachedBanner(BuildContext context, String caption, FeatureSettings features) => Container(
-        key: const Key('askQuotaExhaustedBanner'),
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: context.pal.alertGround,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: context.pal.ornament.withValues(alpha: 0.45)),
-        ),
-        child: Wrap(
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 10,
-          runSpacing: 4,
-          children: [
-            Text(
-              caption,
-              key: const Key('askQuotaCaption'),
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.ink),
+  Widget _limitReachedBanner(BuildContext context, String caption, FeatureSettings features) {
+    final bannerButtonStyle = OutlinedButton.styleFrom(
+      foregroundColor: context.pal.bar,
+      side: BorderSide(color: context.pal.ornament.withValues(alpha: 0.65)),
+      minimumSize: const Size(48, 48),
+      tapTargetSize: MaterialTapTargetSize.padded,
+      textStyle: const TextStyle(fontFamily: AppFonts.body, fontSize: 13, fontWeight: FontWeight.w600),
+    );
+    return Container(
+      key: const Key('askQuotaExhaustedBanner'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: context.pal.alertGround,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: context.pal.ornament.withValues(alpha: 0.45)),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 10,
+        runSpacing: 8,
+        children: [
+          Text(
+            caption,
+            key: const Key('askQuotaCaption'),
+            softWrap: true,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.ink),
+          ),
+          if (features.routeEnabled('/mass-schedule'))
+            OutlinedButton.icon(
+              key: const Key('askQuotaMassScheduleButton'),
+              style: bannerButtonStyle,
+              onPressed: () => context.go('/mass-schedule'),
+              icon: const Icon(Icons.access_time_filled_rounded, size: 16),
+              label: Text(context.tr('massSchedule')),
             ),
-            if (features.routeEnabled('/contact'))
-              OutlinedButton.icon(
-                key: const Key('askQuotaContactButton'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: context.pal.bar,
-                  side: BorderSide(color: context.pal.ornament.withValues(alpha: 0.65)),
-                  textStyle: const TextStyle(fontFamily: AppFonts.body, fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-                onPressed: () => context.go('/contact'),
-                icon: const Icon(Icons.mail_outline_rounded, size: 16),
-                label: Text(context.tr('contact')),
-              ),
-          ],
-        ),
-      );
+          if (features.routeEnabled('/readings'))
+            OutlinedButton.icon(
+              key: const Key('askQuotaReadingsButton'),
+              style: bannerButtonStyle,
+              onPressed: () => context.go('/readings'),
+              icon: const Icon(Icons.menu_book_rounded, size: 16),
+              label: Text(context.tr('readings')),
+            ),
+          if (features.routeEnabled('/contact'))
+            OutlinedButton.icon(
+              key: const Key('askQuotaContactButton'),
+              style: bannerButtonStyle,
+              onPressed: () => context.go('/contact'),
+              icon: const Icon(Icons.mail_outline_rounded, size: 16),
+              label: Text(context.tr('contact')),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _statusBubble(BuildContext context) {
     final statusText = context.tr('sending');
@@ -605,6 +631,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     final quietStyle = OutlinedButton.styleFrom(
       foregroundColor: context.pal.bar,
       side: BorderSide(color: context.pal.ornament.withValues(alpha: 0.65)),
+      minimumSize: const Size(48, 48),
+      tapTargetSize: MaterialTapTargetSize.padded,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       textStyle: const TextStyle(fontFamily: AppFonts.body, fontSize: 13, fontWeight: FontWeight.w500),
     );
@@ -618,12 +646,30 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           style: FilledButton.styleFrom(
             backgroundColor: context.pal.bar,
             foregroundColor: context.pal.onBar,
+            minimumSize: const Size(48, 48),
+            tapTargetSize: MaterialTapTargetSize.padded,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             textStyle: const TextStyle(fontFamily: AppFonts.body, fontSize: 13, fontWeight: FontWeight.w600),
           ),
           onPressed: session.busy ? null : () => _retryAt(index, m.retryQuestion!),
           icon: const Icon(Icons.refresh_rounded, size: 17),
           label: Text(context.tr('retry')),
+        ),
+      if (features.routeEnabled('/mass-schedule'))
+        OutlinedButton.icon(
+          key: const Key('askFailureMassScheduleButton'),
+          style: quietStyle,
+          onPressed: () => context.go('/mass-schedule'),
+          icon: const Icon(Icons.access_time_filled_rounded, size: 16),
+          label: Text(context.tr('massSchedule')),
+        ),
+      if (features.routeEnabled('/readings'))
+        OutlinedButton.icon(
+          key: const Key('askFailureReadingsButton'),
+          style: quietStyle,
+          onPressed: () => context.go('/readings'),
+          icon: const Icon(Icons.menu_book_rounded, size: 16),
+          label: Text(context.tr('readings')),
         ),
       if (m.showContactActions && features.routeEnabled('/contact'))
         OutlinedButton.icon(
@@ -651,23 +697,4 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         ),
     ];
   }
-}
-
-/// Built-in bilingual starter questions shown under the welcome message on
-/// `/ask` when no custom suggestions are configured in admin settings.
-/// Filtered by enabled sections so visitors never see disabled topics.
-List<String> _defaultSuggestions({
-  required bool arabic,
-  required bool Function(String section) enabled,
-}) {
-  const candidates = <(String section, String ar, String en)>[
-    (Sections.schedule, 'مواعيد قداسات بكرة إيه؟', "What are tomorrow's liturgy times?"),
-    (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
-    (Sections.meetings, 'مواعيد مدارس الأحد', 'Sunday school schedule'),
-    (Sections.contactInfo, 'أرقام تليفونات الكنيسة', 'Church phone numbers'),
-  ];
-  return [
-    for (final (section, ar, en) in candidates)
-      if (enabled(section)) (arabic ? ar : en),
-  ];
 }
