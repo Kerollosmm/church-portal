@@ -2,6 +2,7 @@ import 'package:church_portal/domain/admin_freshness.dart';
 import 'package:church_portal/domain/admin_whatsapp.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/season_schedule_templates.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -52,6 +53,11 @@ void main() {
         adminSectionShareUrl(offPriestsOnly, const AdminShareItem(collection: 'priests')),
         isNull,
       );
+
+      expect(
+        adminSectionShareUrl(offSchedule, const AdminShareItem(collection: 'seasons')),
+        isNull,
+      );
     });
 
     test('returns ?src=wa URL when section is enabled', () {
@@ -62,6 +68,14 @@ void main() {
       );
       expect(
         adminSectionShareUrl(features, const AdminShareItem(collection: 'liturgies', arabic: false)),
+        'https://maximos-domadios-church.web.app/mass-schedule?lang=en&src=wa',
+      );
+      expect(
+        adminSectionShareUrl(features, const AdminShareItem(collection: 'seasons')),
+        'https://maximos-domadios-church.web.app/mass-schedule?src=wa',
+      );
+      expect(
+        adminSectionShareUrl(features, const AdminShareItem(collection: 'seasons', arabic: false)),
         'https://maximos-domadios-church.web.app/mass-schedule?lang=en&src=wa',
       );
       expect(
@@ -205,6 +219,256 @@ void main() {
       );
       expect(disabledMsg, contains('نهضة السيدة العذراء'));
       expect(disabledMsg, isNot(contains('https://')));
+    });
+
+    test('includes localized speaker and topic metadata for liturgies and meetings with clean fallback', () {
+      final liturgyAr = formatAdminWhatsAppMessage(
+        const AdminShareItem(
+          collection: 'liturgies',
+          data: {
+            'nameAr': 'عشية النهضة',
+            'nameEn': 'Revival Vespers',
+            'weekday': 3,
+            'start': '18:30',
+            'end': '21:00',
+            'placeAr': 'الكنيسة الكبرى',
+            'placeEn': 'Main Church',
+            'speakerAr': 'القمص بولا',
+            'speakerEn': 'Fr. Paula',
+            'topicAr': 'قوة التوبة',
+            'topicEn': 'Power of Repentance',
+          },
+        ),
+        features: const FeatureSettings(),
+      );
+      expect(liturgyAr, contains('المتكلم: القمص بولا'));
+      expect(liturgyAr, contains('الموضوع: قوة التوبة'));
+
+      final liturgyEn = formatAdminWhatsAppMessage(
+        const AdminShareItem(
+          collection: 'liturgies',
+          arabic: false,
+          data: {
+            'nameAr': 'عشية النهضة',
+            'nameEn': 'Revival Vespers',
+            'weekday': 3,
+            'start': '18:30',
+            'end': '21:00',
+            'placeAr': 'الكنيسة الكبرى',
+            'placeEn': 'Main Church',
+            'speakerAr': 'القمص بولا',
+            'speakerEn': 'Fr. Paula',
+            'topicAr': 'قوة التوبة',
+            'topicEn': 'Power of Repentance',
+          },
+        ),
+        features: const FeatureSettings(),
+      );
+      expect(liturgyEn, contains('Speaker: Fr. Paula'));
+      expect(liturgyEn, contains('Topic: Power of Repentance'));
+      expect(liturgyEn, contains('/mass-schedule?lang=en&src=wa'));
+
+      // Single-language fallback when only Arabic speaker/topic is populated
+      final meetingEnFallback = formatAdminWhatsAppMessage(
+        const AdminShareItem(
+          collection: 'meetings',
+          arabic: false,
+          data: {
+            'nameEn': 'Youth Meeting',
+            'weekday': 5,
+            'start': '19:00',
+            'hallEn': 'Youth Hall',
+            'speakerAr': 'أبونا يوحنا',
+            'topicAr': 'حياة الصلاة',
+          },
+        ),
+        features: const FeatureSettings(),
+      );
+      expect(meetingEnFallback, contains('Youth Meeting'));
+      expect(meetingEnFallback, contains('Speaker: أبونا يوحنا'));
+      expect(meetingEnFallback, contains('Topic: حياة الصلاة'));
+    });
+
+    test('formats seasons document with localized name, date range, speaker/topic, and ?src=wa link', () {
+      final seasonAr = formatAdminWhatsAppMessage(
+        AdminShareItem(
+          collection: 'seasons',
+          data: {
+            'nameAr': 'نهضة السيدة العذراء',
+            'nameEn': "St. Mary's Revival",
+            'startsAt': CairoTime.at(2027, 8, 7).toUtc(),
+            'endsAt': CairoTime.at(2027, 8, 21).toUtc(),
+            'speakerAr': 'الأنبا إرميا',
+            'topicAr': 'العذراء قدوة الطهارة',
+          },
+        ),
+        features: const FeatureSettings(),
+      );
+      expect(seasonAr, contains('نهضة السيدة العذراء'));
+      expect(seasonAr, contains('٧ أغسطس ٢٠٢٧ – ٢١ أغسطس ٢٠٢٧'));
+      expect(seasonAr, contains('المتكلم: الأنبا إرميا'));
+      expect(seasonAr, contains('الموضوع: العذراء قدوة الطهارة'));
+      expect(seasonAr, contains('https://maximos-domadios-church.web.app/mass-schedule?src=wa'));
+
+      final seasonEnDisabled = formatAdminWhatsAppMessage(
+        AdminShareItem(
+          collection: 'seasons',
+          arabic: false,
+          data: {
+            'nameAr': 'نهضة السيدة العذراء',
+            'nameEn': "St. Mary's Revival",
+            'startsAt': CairoTime.at(2027, 8, 7).toUtc(),
+            'endsAt': CairoTime.at(2027, 8, 21).toUtc(),
+          },
+        ),
+        features: const FeatureSettings(sections: {Sections.schedule: false}),
+      );
+      expect(seasonEnDisabled, contains("St. Mary's Revival"));
+      expect(seasonEnDisabled, contains('7 Aug 2027 – 21 Aug 2027'));
+      expect(seasonEnDisabled, isNot(contains('https://')));
+    });
+  });
+
+  group('formatSeasonProgramWhatsAppMessage & checkWhatsAppShareUri', () {
+    final baseDay = CairoTime.at(2027, 8, 7);
+    final drafts = [
+      SeasonPrayerDraft(
+        uid: 'd3',
+        nameAr: 'صلاة اليوم الثالث',
+        date: CairoTime.at(2027, 8, 9),
+        start: '18:30',
+        end: '21:00',
+        placeAr: 'الكنيسة الكبرى',
+        speakerAr: 'القمص مرقس',
+        topicAr: 'الإيمان الحي',
+        order: 30,
+      ),
+      SeasonPrayerDraft(
+        uid: 'd1_late',
+        nameAr: 'عشية اليوم الأول',
+        date: baseDay,
+        start: '18:30',
+        end: '21:00',
+        placeAr: 'الكنيسة الكبرى',
+        speakerAr: 'القمص بولا',
+        topicAr: 'قوة التوبة',
+        order: 20,
+      ),
+      SeasonPrayerDraft(
+        uid: 'd1_early',
+        nameAr: 'قداس اليوم الأول',
+        date: baseDay,
+        start: '07:00',
+        end: '09:30',
+        placeAr: 'مذبح العذراء',
+        order: 10,
+      ),
+      SeasonPrayerDraft(
+        uid: 'd_hidden',
+        nameAr: 'بروفة داخلية مخفية',
+        date: baseDay,
+        start: '15:00',
+        visible: false,
+        order: 15,
+      ),
+      SeasonPrayerDraft(
+        uid: 'd10',
+        nameAr: 'صلاة اليوم العاشر',
+        date: CairoTime.at(2027, 8, 16),
+        start: '18:30',
+        order: 40,
+      ),
+    ];
+
+    final header = SeasonWhatsAppHeader(
+      nameAr: 'نهضة السيدة العذراء',
+      nameEn: "St. Mary's Revival",
+      startsAt: CairoTime.at(2027, 8, 7),
+      endsAt: CairoTime.at(2027, 8, 21),
+    );
+
+    test('filters hidden entries, orders chronologically, and includes metadata and ?src=wa link', () {
+      final msg = formatSeasonProgramWhatsAppMessage(
+        header: header,
+        items: drafts,
+        features: const FeatureSettings(),
+        now: baseDay,
+      );
+      expect(msg, contains('نهضة السيدة العذراء'));
+      expect(msg, contains('٧ أغسطس ٢٠٢٧ – ٢١ أغسطس ٢٠٢٧'));
+      expect(msg, isNot(contains('بروفة داخلية مخفية')));
+      expect(msg, contains('المتكلم: القمص بولا'));
+      expect(msg, contains('الموضوع: قوة التوبة'));
+      expect(msg, contains('الكنيسة الكبرى'));
+      expect(msg, contains('https://maximos-domadios-church.web.app/mass-schedule?src=wa'));
+
+      final idxEarly = msg.indexOf('قداس اليوم الأول');
+      final idxLate = msg.indexOf('عشية اليوم الأول');
+      final idxDay3 = msg.indexOf('صلاة اليوم الثالث');
+      final idxDay10 = msg.indexOf('صلاة اليوم العاشر');
+      expect(idxEarly, greaterThan(-1));
+      expect(idxEarly, lessThan(idxLate));
+      expect(idxLate, lessThan(idxDay3));
+      expect(idxDay3, lessThan(idxDay10));
+    });
+
+    test('applies day-window filter (today / next 3 days) and omits link when schedule disabled', () {
+      final todayOnly = formatSeasonProgramWhatsAppMessage(
+        header: header,
+        items: drafts,
+        features: const FeatureSettings(),
+        upcomingDays: 1,
+        now: baseDay,
+      );
+      expect(todayOnly, contains('قداس اليوم الأول'));
+      expect(todayOnly, contains('عشية اليوم الأول'));
+      expect(todayOnly, isNot(contains('صلاة اليوم الثالث')));
+      expect(todayOnly, isNot(contains('صلاة اليوم العاشر')));
+
+      final next3En = formatSeasonProgramWhatsAppMessage(
+        header: header,
+        items: drafts,
+        features: const FeatureSettings(sections: {Sections.schedule: false}),
+        arabic: false,
+        upcomingDays: 3,
+        now: baseDay,
+      );
+      expect(next3En, contains("St. Mary's Revival"));
+      expect(next3En, contains('صلاة اليوم الثالث'));
+      expect(next3En, isNot(contains('صلاة اليوم العاشر')));
+      expect(next3En, contains('Speaker: القمص بولا'));
+      expect(next3En, isNot(contains('https://')));
+    });
+
+    test('checkWhatsAppShareUri enforces safe encoded URI length threshold', () {
+      final shortCheck = checkWhatsAppShareUri('نهضة السيدة العذراء\nhttps://maximos-domadios-church.web.app/mass-schedule?src=wa');
+      expect(shortCheck.exceedsLimit, isFalse);
+      expect(shortCheck.uri.host, 'wa.me');
+      expect(shortCheck.uri.queryParameters['text'], contains('نهضة السيدة العذراء'));
+
+      final longDrafts = [
+        for (var i = 0; i < 15; i++)
+          SeasonPrayerDraft(
+            uid: 'rev_$i',
+            nameAr: 'صلاة نهضة السيدة العذراء مريم — اليوم ${i + 1}',
+            date: CairoTime.at(2027, 8, 7 + i),
+            start: '18:30',
+            end: '21:00',
+            placeAr: 'الكنيسة الكبرى بالعصافرة قبلي',
+            speakerAr: 'القمص بولا كاهن كنيسة القديسين مكسيموس ودوماديوس',
+            topicAr: 'تأملات روحية عميقة في فضائل السيدة العذراء وحياة الصلاة اليومية',
+            order: (i + 1) * 10,
+          ),
+      ];
+      final longMsg = formatSeasonProgramWhatsAppMessage(
+        header: header,
+        items: longDrafts,
+        features: const FeatureSettings(),
+        now: baseDay,
+      );
+      final longCheck = checkWhatsAppShareUri(longMsg);
+      expect(longCheck.exceedsLimit, isTrue);
+      expect(longCheck.encodedLength, greaterThan(kWhatsAppSafeUriLength));
     });
   });
 
