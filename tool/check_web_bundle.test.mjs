@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import {
   checkWebBundle,
   DEFAULT_DEFERRED_MODULES,
   DEFAULT_FORBIDDEN_MAIN_SOURCES,
   DEFAULT_REQUIRED_FONT_FAMILIES,
   DEFAULT_REQUIRED_FONTS,
+  resolveCliBuildDir,
 } from './check_web_bundle.mjs';
 
 function createSyntheticBuild(t) {
@@ -465,4 +467,12 @@ test('checkWebBundle optionally reports fingerprinted Wasm and MJS sizes without
   assert.ok(withWasm.report.includes('Wasm Bundle (optional):'));
   assert.ok(withWasm.report.includes('main.0123456789ab.dart.wasm'));
   assert.ok(withWasm.report.includes('main.fedcba987654.dart.mjs'));
+});
+
+test('resolveCliBuildDir keeps CLI path inside build/', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  assert.equal(resolveCliBuildDir(repoRoot, 'build/web'), path.join(repoRoot, 'build', 'web'));
+  assert.equal(resolveCliBuildDir(repoRoot, undefined), path.join(repoRoot, 'build', 'web'));
+  assert.throws(() => resolveCliBuildDir(repoRoot, '../etc'), /inside build/);
+  assert.throws(() => resolveCliBuildDir(repoRoot, '/tmp/outside'), /inside build/);
 });

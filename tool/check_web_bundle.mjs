@@ -192,6 +192,28 @@ export const DEFAULT_REQUIRED_FONTS = [
 
 export const DEFAULT_REQUIRED_FONT_FAMILIES = ['Roboto'];
 
+export function resolveCliBuildDir(repoRoot, requested) {
+  const buildDir = path.resolve(repoRoot, requested || path.join('build', 'web'));
+  const allowedRoot = path.resolve(repoRoot, 'build');
+  const relative = path.relative(allowedRoot, buildDir);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('CLI build directory must stay inside build/');
+  }
+  return buildDir;
+}
+
+function safeChildPath(baseDir, fileName) {
+  if (typeof fileName !== 'string' || !fileName || path.basename(fileName) !== fileName) {
+    throw new Error(`Invalid bundle filename: ${fileName}`);
+  }
+  const root = path.resolve(baseDir);
+  const resolved = path.resolve(root, fileName);
+  if (!resolved.startsWith(`${root}${path.sep}`)) {
+    throw new Error(`Bundle path escapes build directory: ${fileName}`);
+  }
+  return resolved;
+}
+
 function formatBytes(bytes) {
   if (bytes >= 1024 * 1024) {
     return `${bytes.toLocaleString()} B (${(bytes / 1024 / 1024).toFixed(2)} MB)`;
@@ -398,7 +420,7 @@ function verifyMainBundle(buildDir, entries, maxGzipBytes) {
     };
   }
 
-  const mainJsPath = path.join(buildDir, mainFileName);
+  const mainJsPath = safeChildPath(buildDir, mainFileName);
   const mainBuf = fs.readFileSync(mainJsPath);
   const rawBytes = mainBuf.length;
   const gzipBytes = zlib.gzipSync(mainBuf, { level: 9 }).length;
@@ -432,7 +454,7 @@ function measureOptionalAsset(buildDir, entries, pattern, label) {
     };
   }
   const fileName = matches[0];
-  const filePath = path.join(buildDir, fileName);
+  const filePath = safeChildPath(buildDir, fileName);
   const buf = fs.readFileSync(filePath);
   const rawBytes = buf.length;
   const gzipBytes = zlib.gzipSync(buf, { level: 9 }).length;
@@ -476,12 +498,12 @@ function verifyPartFiles(buildDir, entries, minPartCount) {
     .sort((a, b) => partNumber(a) - partNumber(b));
 
   const partFiles = partFileNames.map((pf) => {
-    const pBuf = fs.readFileSync(path.join(buildDir, pf));
+    const pBuf = fs.readFileSync(safeChildPath(buildDir, pf));
     return {
       name: pf,
       rawBytes: pBuf.length,
       gzipBytes: zlib.gzipSync(pBuf, { level: 9 }).length,
-      hasMap: fs.existsSync(path.join(buildDir, `${pf}.map`)),
+      hasMap: fs.existsSync(safeChildPath(buildDir, `${pf}.map`)),
     };
   });
 
@@ -704,7 +726,8 @@ const currentFile = fileURLToPath(import.meta.url);
 const invokedFile = process.argv[1] ? path.resolve(process.argv[1]) : '';
 
 if (invokedFile === currentFile) {
-  const targetDir = process.argv[2] || path.join('build', 'web');
+  const repoRoot = path.resolve(path.dirname(currentFile), '..');
+  const targetDir = resolveCliBuildDir(repoRoot, process.argv[2]);
   const result = checkWebBundle(targetDir);
   console.log(result.report);
   if (!result.success) {

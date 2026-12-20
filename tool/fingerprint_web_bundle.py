@@ -34,6 +34,41 @@ import json
 import os
 import re
 import sys
+import tempfile
+
+
+def _is_within(candidate: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([root, candidate]) == root
+    except ValueError:
+        return False
+
+
+def _resolve_cli_build_dir(repo_root: str, requested: str | None) -> str:
+    default_target = os.path.join(repo_root, 'build', 'web')
+    resolved = os.path.realpath(
+        os.path.join(repo_root, requested) if requested and not os.path.isabs(requested) else (requested or default_target)
+    )
+    build_root = os.path.realpath(os.path.join(repo_root, 'build'))
+    tmp_root = os.path.realpath(tempfile.gettempdir())
+    if not (_is_within(resolved, build_root) or _is_within(resolved, tmp_root)):
+        sys.exit(f'CLI build directory must stay inside build/ or temp directory: {resolved}')
+    return resolved
+
+
+def _is_simple_filename(name: str) -> bool:
+    if not name or name in ('.', '..'):
+        return False
+    return '/' not in name and '\\' not in name
+
+
+def _safe_child(web_dir_real: str, name: str) -> str:
+    if not _is_simple_filename(name):
+        sys.exit(f'Invalid bundle filename: {name}')
+    candidate = os.path.realpath(os.path.join(web_dir_real, name))
+    if not _is_within(candidate, web_dir_real):
+        sys.exit(f'Bundle path escapes build directory: {name}')
+    return candidate
 
 @dataclass(frozen=True)
 class _AssetSpec:
@@ -138,7 +173,7 @@ def _rewrite_bootstrap(content: str, bootstrap_path: str, spec: _AssetSpec, hash
 
 
 def _plan_asset(web_dir: str, entries: list[str], spec: _AssetSpec) -> dict | None:
-    unhashed_path = os.path.join(web_dir, spec.unhashed)
+    unhashed_path = _safe_child(web_dir, spec.unhashed)
     if os.path.isfile(unhashed_path):
         with open(unhashed_path, 'rb') as fh:
             raw = fh.read()
@@ -156,7 +191,7 @@ def _plan_asset(web_dir: str, entries: list[str], spec: _AssetSpec) -> dict | No
     if len(hashed) == 1:
         hashed_name = hashed[0]
         expected_map = f'{hashed_name}.map'
-        orphan_map = os.path.join(web_dir, f'{spec.unhashed}.map')
+        orphan_map = _safe_child(web_dir, f'{spec.unhashed}.map')
         if os.path.isfile(orphan_map):
             sys.exit(f'Found unhashed {spec.unhashed}.map alongside {hashed_name}')
         other_maps = [
@@ -178,38 +213,46 @@ def _plan_asset(web_dir: str, entries: list[str], spec: _AssetSpec) -> dict | No
     return None
 
 
+def _drop_stale_hashed(web_dir: str, spec: _AssetSpec, keep: set[str]) -> None:
+    for entry in os.listdir(web_dir):
+        if spec.hashed_or_map_re.match(entry) and entry not in keep:
+            os.remove(_safe_child(web_dir, entry))
+
+
+def _rewrite_source_map_url(unhashed_path: str, spec: _AssetSpec, raw: bytes, hashed_map: str) -> None:
+    rewritten = spec.source_map_re.sub(
+        f'//# sourceMappingURL={hashed_map}'.encode('utf-8'),
+        raw,
+    )
+    if rewritten != raw:
+        with open(unhashed_path, 'wb') as fh:
+            fh.write(rewritten)
+
+
 def _apply_rename(web_dir: str, plan: dict) -> tuple[str, str]:
     spec: _AssetSpec = plan['spec']
     hashed_name: str = plan['hashed_name']
     hashed_map: str = plan['hashed_map']
     raw: bytes = plan['raw']
 
-    # Drop stale hashed artifacts from any uncleaned rebuild directory.
-    for entry in os.listdir(web_dir):
-        if spec.hashed_or_map_re.match(entry) and entry not in (hashed_name, hashed_map):
-            os.remove(os.path.join(web_dir, entry))
+    _drop_stale_hashed(web_dir, spec, {hashed_name, hashed_map})
 
-    map_path = os.path.join(web_dir, f'{spec.unhashed}.map')
+    map_path = _safe_child(web_dir, f'{spec.unhashed}.map')
     has_map = os.path.isfile(map_path)
     if has_map:
-        os.replace(map_path, os.path.join(web_dir, hashed_map))
+        os.replace(map_path, _safe_child(web_dir, hashed_map))
 
-    unhashed_path = os.path.join(web_dir, spec.unhashed)
+    unhashed_path = _safe_child(web_dir, spec.unhashed)
     if has_map and not spec.is_binary:
-        rewritten = spec.source_map_re.sub(
-            f'//# sourceMappingURL={hashed_map}'.encode('utf-8'),
-            raw,
-        )
-        if rewritten != raw:
-            with open(unhashed_path, 'wb') as fh:
-                fh.write(rewritten)
+        _rewrite_source_map_url(unhashed_path, spec, raw, hashed_map)
 
-    os.replace(unhashed_path, os.path.join(web_dir, hashed_name))
+    os.replace(unhashed_path, _safe_child(web_dir, hashed_name))
     return (spec.unhashed, hashed_name)
 
 
 def fingerprint(web_dir: str) -> tuple[str, str] | None:
     """Fingerprints main.dart.js (and optional wasm/mjs), returns JS rename pair or None."""
+    web_dir = os.path.realpath(web_dir)
     if not os.path.isdir(web_dir):
         sys.exit(f'Build directory does not exist: {web_dir}')
 
@@ -217,7 +260,7 @@ def fingerprint(web_dir: str) -> tuple[str, str] | None:
     plans = [p for spec in _ASSET_SPECS if (p := _plan_asset(web_dir, entries, spec)) is not None]
 
     # Validate and prepare flutter_bootstrap.js before mutating any file on disk.
-    bootstrap_path = os.path.join(web_dir, 'flutter_bootstrap.js')
+    bootstrap_path = _safe_child(web_dir, 'flutter_bootstrap.js')
     if not os.path.isfile(bootstrap_path):
         sys.exit(f'flutter_bootstrap.js not found in {web_dir}')
     with open(bootstrap_path, 'r', encoding='utf-8') as fh:
@@ -246,7 +289,9 @@ def fingerprint(web_dir: str) -> tuple[str, str] | None:
 
 
 if __name__ == '__main__':
-    target = sys.argv[1] if len(sys.argv) > 1 else 'build/web'
+    repo_root = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+    requested = sys.argv[1] if len(sys.argv) > 1 else None
+    target = _resolve_cli_build_dir(repo_root, requested)
     res = fingerprint(target)
     if res:
         print(f'{res[0]} -> {res[1]}')

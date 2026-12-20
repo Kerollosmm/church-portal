@@ -653,7 +653,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
   Widget build(BuildContext context) {
     final isReadingRoute = location.startsWith('/readings');
     final focusMode = isReadingRoute && ref.watch(readerFocusModeProvider);
-    _syncSealHideAnimation(focusMode, reducedMotionRequested(MediaQuery.of(context)));
+    _syncSealHideAnimation(focusMode, reducedMotionOf(context));
     // Large system text makes the full link bar overflow: compare the width
     // in "unscaled text" units so big text switches to the compact bar.
     final size = MediaQuery.sizeOf(context);

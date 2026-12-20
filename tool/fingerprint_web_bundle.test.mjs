@@ -279,3 +279,10 @@ test('fingerprint_web_bundle.py hashes post-Sentry-injection bytes and preserves
   const bootstrap = fs.readFileSync(path.join(injectedDir, 'flutter_bootstrap.js'), 'utf8');
   assert.ok(bootstrap.includes(`"mainJsPath":"${injectedMain}"`), 'flutter_bootstrap.js references post-injection hash');
 });
+
+test('fingerprint_web_bundle.py rejects CLI paths outside build/ and temp directory', () => {
+  assert.throws(
+    () => execFileSync(PYTHON, [SCRIPT, '../outside-build'], { stdio: 'pipe' }),
+    /inside build\/ or temp directory/,
+  );
+});
