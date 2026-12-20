@@ -113,6 +113,7 @@ void main() {
       'liveEnabled': true,
       'liveUrl': 'https://www.youtube.com/@example/live',
       'liveLabelAr': 'بث مباشر: قداس عيد القيامة',
+      'liveBadgeHideOnHome': false,
     };
 
     testWidgets('no English label → the generic "Live now", never the Arabic text', (tester) async {

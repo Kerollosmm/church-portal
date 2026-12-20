@@ -32,10 +32,10 @@ import 'remind_me.dart';
 /// [OccasionColors.onBar]) and the live roles, so Holy Week turns it charcoal
 /// with a crimson badge like the rest of the site.
 /// Shown on every page or on Home only (settings/features.copticStrip); the
-/// badge follows the live switch (settings/features.live*), except on Home
-/// where the red [LiveStreamBanner] already carries «شاهد البث»: there it
-/// hides while the banner shows (settings/features.liveBadgeHideOnHome,
-/// default on). The badge opens the stream like the banner's button.
+/// badge follows the live switch (settings/features.live*), hidden by default
+/// while the red [LiveStreamBanner] (which already carries «شاهد البث») shows
+/// (settings/features.liveBadgeHideOnHome, default on). The badge opens the
+/// stream like the banner's button when explicitly enabled.
 class TopUtilityBar extends ConsumerWidget {
   final String location;
   const TopUtilityBar({super.key, required this.location});

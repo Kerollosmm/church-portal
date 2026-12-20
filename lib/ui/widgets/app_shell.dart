@@ -662,7 +662,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     // Top utility bar (ADR-044: Coptic date + live badge). The shell rebuilds
     // only when the bar appears / disappears, not on every 30 s clock tick.
     final todaySettings = ref.watch(todaySettingsProvider);
-    // The badge hides on Home while the live banner shows there (ADR-044).
+    // The badge hides by default while the live banner shows (ADR-044).
     final liveBadge =
         ref.watch(nowProvider.select((n) => todaySettings.liveBadgeOn(n.value ?? DateTime.now(), location)));
     final showTopBar = ready && !isLandscapeShort && (TopUtilityBar.shownOn(todaySettings.copticStrip, location) || liveBadge);

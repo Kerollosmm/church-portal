@@ -342,6 +342,7 @@ class DocEditorState extends State<DocEditor> {
   String? _wsLiveUrlError;
   List<SeasonPrayerDraft> _wsProgramInitial = const [];
   List<SeasonPrayerDraft> _wsProgramDrafts = const [];
+  bool _wsProgramManualEdit = false;
   String? _wsProgramError;
 
   bool get _isSeasonWorkspace => widget.def?.name == 'seasons' && widget.repo != null;
@@ -737,9 +738,24 @@ class DocEditorState extends State<DocEditor> {
       return;
     }
     final loaded = [for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] == trimmed) SeasonPrayerDraft.fromDoc(d.id, d.data)]..sort((a, b) => a.order.compareTo(b.order));
+    if (isNew && loaded.isNotEmpty) {
+      final draft = _draftSeason(collect());
+      final res = rebaseSeasonDraftsToWindow(loaded, SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt, fallbackAnchor: _wsNow()));
+      _wsProgramInitial = res.rebased ? const [] : loaded;
+      _wsProgramDrafts = List.of(res.items);
+      _wsProgramError = null;
+      return;
+    }
     _wsProgramInitial = loaded;
     _wsProgramDrafts = List.of(loaded);
     _wsProgramError = null;
+  }
+
+  void _syncAutoSeasonProgramDates() {
+    if (!isNew || !_isSeasonWorkspace || _wsProgramManualEdit) return;
+    final key = '${_values['key'] ?? ''}'.trim();
+    if (key.isEmpty) return;
+    _loadSeasonProgramDrafts(key);
   }
 
   List<AdminDoc> _stagedSeasonServices(String key) {
@@ -754,7 +770,7 @@ class DocEditorState extends State<DocEditor> {
   }
 
   void _applySeasonWorkspaceDefaults(String key) {
-    if (isNew && !hasSeasonProgramChanges(_wsProgramInitial, _wsProgramDrafts)) {
+    if (isNew && !_wsProgramManualEdit) {
       _loadSeasonProgramDrafts(key);
     }
     final defaults = PresetRequest.workspaceDefaultsFor(key, seasonTheme: _liveFeatures.occasions.themeForSeason(key));
@@ -821,7 +837,7 @@ class DocEditorState extends State<DocEditor> {
     return SeasonProgramPanel(
       seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
       items: _wsProgramDrafts, busy: _saving || _reverting || _actionGuard.isBusy, errorText: _wsProgramError,
-      onChanged: (next) => setState(() { _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
+      onChanged: (next) => setState(() { _wsProgramManualEdit = true; _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
     );
   }
 
@@ -1006,6 +1022,7 @@ class DocEditorState extends State<DocEditor> {
       _facilityDraftTick.value++;
     }
     if (widget.def?.name == 'seasons') {
+      _syncAutoSeasonProgramDates();
       _seasonDraftTick.value++;
     }
     final nextDirty = _computeDirty;
@@ -3192,6 +3209,7 @@ class DocEditorState extends State<DocEditor> {
           focusNode: _focusNode(f.key),
           isExpanded: true, // long labels ellipsize at 320 px / 200% text
           initialValue: _values[f.key] as String?,
+          autovalidateMode: AutovalidateMode.onUserInteraction,
           hint: f.nullableChoice && f.required
               ? Text(context.tr(isSeasonKey ? 'selectSeasonType' : 'required'))
               : null,

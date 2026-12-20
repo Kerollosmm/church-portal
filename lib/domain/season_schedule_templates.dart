@@ -102,6 +102,68 @@ DateTime _clampDay(DateTime day, DateTime? endDay) {
   return day.isAfter(endDay) ? endDay : day;
 }
 
+int _calendarDayDiff(DateTime from, DateTime to) =>
+    DateTime.utc(to.year, to.month, to.day).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
+
+/// Target date range for rebasing auto-populated seasonal schedule drafts.
+class SeasonDateWindow {
+  final DateTime? startsAt, endsAt, fallbackAnchor;
+  const SeasonDateWindow({this.startsAt, this.endsAt, this.fallbackAnchor});
+}
+
+bool _draftsWithinWindow(List<DateTime> days, DateTime? startDay, DateTime? endDay, DateTime? fallbackDay) {
+  if (startDay != null || endDay != null) {
+    return days.every((d) => (startDay == null || !d.isBefore(startDay)) && (endDay == null || !d.isAfter(endDay)));
+  }
+  if (fallbackDay == null) return true;
+  return days.every((d) => d.year == fallbackDay.year);
+}
+
+DateTime _rebaseAnchor(SeasonDateWindow w, DateTime? endDay, int spanDays) {
+  if (w.startsAt != null) return _cairoDay(w.startsAt!);
+  if (endDay != null) return CairoTime.at(endDay.year, endDay.month, endDay.day - spanDays);
+  return _cairoDay(w.fallbackAnchor!);
+}
+
+SeasonPrayerDraft _rebaseSingleDraft(SeasonPrayerDraft it, DateTime firstDay, DateTime anchor, DateTime? endDay) {
+  final shifted = it.date == null ? null : _clampDay(CairoTime.at(anchor.year, anchor.month, anchor.day + _calendarDayDiff(firstDay, _cairoDay(it.date!))), endDay);
+  return SeasonPrayerDraft(
+    uid: 'tpl_${it.uid}',
+    type: it.type,
+    nameAr: it.nameAr,
+    date: shifted,
+    weekday: it.weekday,
+    start: it.start,
+    end: it.end,
+    placeAr: it.placeAr,
+    speakerAr: it.speakerAr,
+    topicAr: it.topicAr,
+    order: it.order,
+    visible: it.visible,
+  );
+}
+
+/// Rebases auto-populated seasonal drafts into [window] whenever any dated item
+/// falls outside the current season's `[startsAt, endsAt]` range (or outside
+/// [SeasonDateWindow.fallbackAnchor]'s year before dates are entered).
+/// Detaches `docId` when rebased so saving a new season creates new liturgy docs.
+({List<SeasonPrayerDraft> items, bool rebased}) rebaseSeasonDraftsToWindow(
+  List<SeasonPrayerDraft> drafts,
+  SeasonDateWindow window,
+) {
+  final days = [for (final d in drafts) if (d.date != null) _cairoDay(d.date!)];
+  if (days.isEmpty) return (items: drafts, rebased: false);
+  final startDay = window.startsAt == null ? null : _cairoDay(window.startsAt!);
+  final endDay = window.endsAt == null ? null : _cairoDay(window.endsAt!);
+  final fallbackDay = window.fallbackAnchor == null ? null : _cairoDay(window.fallbackAnchor!);
+  if (_draftsWithinWindow(days, startDay, endDay, fallbackDay)) return (items: drafts, rebased: false);
+  if (startDay == null && endDay == null && fallbackDay == null) return (items: drafts, rebased: false);
+  days.sort();
+  final firstDay = days.first;
+  final anchor = _rebaseAnchor(window, endDay, _calendarDayDiff(firstDay, days.last));
+  return (items: [for (final it in drafts) _rebaseSingleDraft(it, firstDay, anchor, endDay)], rebased: true);
+}
+
 List<SeasonPrayerDraft> buildHolyWeekTemplate([HolyWeekConfig cfg = const HolyWeekConfig()]) {
   final endDay = cfg.endsAt == null ? null : _cairoDay(cfg.endsAt!);
   final anchor = _holyWeekAnchor(cfg, endDay);

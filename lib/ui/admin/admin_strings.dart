@@ -14,7 +14,7 @@ const Map<String, List<String>> adminStrings = {
   'switch_visible': ['ظاهر', 'Visible'],
   'switch_hidden': ['مخفي', 'Hidden'],
   'switch_enabled': ['مفعّل', 'Enabled'],
-  'switch_disabled': ['مقفول', 'Off'],
+  'switch_disabled': ['غير مفعّل', 'Off'],
   'switch_active': ['نشط', 'Active'],
   'switch_stopped': ['موقوف', 'Stopped'],
   'switch_sample': ['غير مؤكد (تجريبي)', 'Unconfirmed (sample)'],
@@ -1295,7 +1295,7 @@ const Map<String, List<String>> adminStrings = {
   ],
   // P18-6b: preview images-off pill, banner conflicts, disabled-route badge & Home Layout R2 anchors
   'previewImagesOffBadge': ['الصور متوقفة في الإعدادات', 'Images turned off in settings'],
-  'pageRouteDisabled': ['مقفول', 'Disabled'],
+  'pageRouteDisabled': ['غير مفعّل', 'Disabled'],
   'homeBannerDisabledNotice': ['شريط الإعلان مقفول حاليًا في صفحة «شريط الإعلان».', 'Announcement banner is currently turned off in "Announcement banner".'],
   'homeBannerEmptyNotice': ['شريط الإعلان فارغ ولن يظهر للزوار حتى تكتب نصه.', 'Announcement banner has no text and will stay hidden until you add copy.'],
   'bannerHiddenInHomeNotice': ['شريط الإعلان مخفي في ترتيب الصفحة الرئيسية ولن يظهر للزوار.', 'Announcement banner is hidden in Home Layout and will not appear to visitors.'],
