@@ -278,11 +278,30 @@ void _registerScalarParserTests() {
     expect((parseFieldTime('٩:٠٥'), parseFieldTime('23:59'), parseFieldTime('24:00')), ((9, 5), (23, 59), null));
     expect((parseFieldDateTime('2026-04-15T14:30'), parseFieldDateTime('٢٠٢٦-٠٤-١٥'), parseFieldDateTime('2026-02-30')),
         ((2026, 4, 15, 14, 30), (2026, 4, 15, 0, 0), null));
+    expect(
+      (
+        parseFieldDateTime('\u200F١٥/٠٤/٢٠٢٦'),
+        parseFieldDateTime('\u200E١٥/٠٤/٢٠٢٦ ١٩:٣٠'),
+        isValidDateTime('\u200F١٥/٠٤/٢٠٢٦'),
+        isValidDateTime('\u200E١٥/٠٤/٢٠٢٦ ٢٤:٠٠'),
+      ),
+      ((2026, 4, 15, 0, 0), (2026, 4, 15, 19, 30), false, false),
+    );
   });
 
   test('looseDate helpers validate, parse, clamp month days, and format partial dates', () {
     expect((daysInMonth(2024, 2), daysInMonth(2025, 2)), (29, 28));
-    expect((isValidLooseDate('2026'), isValidLooseDate('999'), isValidLooseDate('2025-02-29')), (true, false, false));
+    expect(
+      (
+        isValidLooseDate('2026'),
+        isValidLooseDate('999'),
+        isValidLooseDate('2025-02-29'),
+        isValidLooseDate('٢٠٢٥-٠٢-٢٩'),
+        isValidLooseDate('\u200F٢٠٢٦-٠٤-١٥'),
+        isValidLooseDate('21/03/1998'),
+      ),
+      (true, false, false, false, true, false),
+    );
     expect(
       (parseLooseDate('٢٠٢٤-٠٢'), formatLooseDateValue(2025), formatLooseDateValue(2025, 2), formatLooseDateValue(2025, 2, 31)),
       ((year: 2024, month: 2, day: null), '2025', '2025-02', '2025-02-28'),
@@ -328,7 +347,10 @@ void _registerScalarParserTests() {
       (FieldType.integer, '٤٢', 42),
       (FieldType.decimal, '٣.٥', 3.5),
       (FieldType.dateTime, '2026-01-15 09:05', DateTime.utc(2026, 1, 15, 7, 5)),
+      (FieldType.dateTime, '\u200E١٥/٠١/٢٠٢٦ ٠٩:٠٥', DateTime.utc(2026, 1, 15, 7, 5)),
       (FieldType.date, '2026-01-15', DateTime.utc(2026, 1, 14, 22, 0)),
+      (FieldType.date, '\u200F١٥/٠١/٢٠٢٦', DateTime.utc(2026, 1, 14, 22, 0)),
+      (FieldType.looseDate, '\u200F٢٠٢٦-٠١-١٥', '2026-01-15'),
       (FieldType.phone, '٠١٠-٩٩٩٩٩', '01099999'),
     ];
     for (final (type, raw, expected) in cases) {
@@ -500,7 +522,10 @@ void _registerEditorAndNotifyTests() {
     expect(validNotificationLink(r'/\example.org/canary'), isFalse);
     expect(validNotificationLink(r'/foo\bar'), isFalse);
     expect(validNotificationLink('/foo\x00bar'), isFalse);
-    expect((isValidHm('23:59'), isValidHm('24:00'), isValidVapidKey('A' * 80), isValidVapidKey('A' * 79)), (true, false, true, false));
+    expect(
+      (isValidHm('23:59'), isValidHm('٠٨:٠٠'), isValidHm('\u200F٠٨:٠٠\u200E'), isValidHm('24:00'), isValidHm('٢٤:٠٠'), isValidVapidKey('A' * 80), isValidVapidKey('A' * 79)),
+      (true, true, true, false, false, true, false),
+    );
   });
 
   test('validateScheduledNotificationFields and validateScheduledNotification report exact keys & precedence', () {

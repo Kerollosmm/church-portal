@@ -1,5 +1,7 @@
 // Validation for notification templates, scheduled notifications, links, and keys.
+import '../../../domain/bidi.dart' show stripBidiMarks;
 import '../../../domain/push.dart';
+import '../../../domain/rules.dart' show normalizeDigits;
 
 final _notifyIdRe = RegExp(r'^[a-z0-9_-]{1,24}$');
 final _notifyLinkRe = RegExp(r'^/[^/\\\s\x00-\x1f\x7f][^\\\s\x00-\x1f\x7f]{0,199}$');
@@ -91,8 +93,11 @@ bool validNotificationLink(String link) =>
 /// `lit-` / `meeting-` / `day-` / `season-` + lowercase id (firestore.rules).
 bool isValidPushEventKey(String key) => _pushEventKeyRe.hasMatch(key);
 
-/// `HH:mm` (24 h) or empty.
-bool isValidHm(String s) => s.isEmpty || _hmRe.hasMatch(s);
+/// `HH:mm` (24 h) or empty (supports Arabic-Indic digits and strips bidi marks).
+bool isValidHm(String s) {
+  final norm = normalizeDigits(stripBidiMarks(s)).trim();
+  return norm.isEmpty || _hmRe.hasMatch(norm);
+}
 
 /// The Web Push public key: empty or 80–100 URL-safe base64 characters.
 bool isValidVapidKey(String s) => s.isEmpty || _vapidKeyRe.hasMatch(s);

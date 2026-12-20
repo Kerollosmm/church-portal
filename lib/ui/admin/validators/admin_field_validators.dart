@@ -1,8 +1,10 @@
 // Field-level schema validation, parsing, row checks, and cover-image URL checks.
 import '../../../domain/assistant_quota.dart' show isValidSourceDomains;
 import '../../../domain/assistant_settings.dart' show countNonEmptyLines, isUsableModelName;
+import '../../../domain/bidi.dart' show stripBidiMarks;
 import '../../../domain/cairo_time.dart';
 import '../../../domain/custom_content.dart' show isValidSlug;
+import '../../../domain/date_input.dart' show parseArabicFlexibleDate;
 import '../../../domain/media.dart' show MediaSource, isValidImageUrl;
 import '../../../domain/rules.dart' show normalizeDigits;
 import '../admin_schema.dart';
@@ -50,8 +52,8 @@ String? _validateNumericField(FieldDef f, String v) {
 
 String? _validateTemporalField(FieldType type, String v) => switch (type) {
       FieldType.time => parseFieldTime(v) != null ? null : 'invalidTime',
-      FieldType.dateTime => isValidDateTime(normalizeDigits(v)) ? null : 'invalidDate',
-      FieldType.date => isValidDate(normalizeDigits(v)) ? null : 'invalidDate',
+      FieldType.dateTime => isValidDateTime(v) ? null : 'invalidDate',
+      FieldType.date => isValidDate(v) ? null : 'invalidDate',
       FieldType.looseDate => isValidLooseDate(v) ? null : 'invalidDate',
       _ => null,
     };
@@ -65,8 +67,9 @@ Object? parseFieldValue(FieldDef f, String raw) {
     FieldType.time => _parseTimeField(v),
     FieldType.integer => v.isEmpty ? null : int.tryParse(normalizeDigits(v)),
     FieldType.decimal => v.isEmpty ? null : double.tryParse(normalizeDigits(v)),
-    FieldType.dateTime => _parseInstantField(v, dateTimeRe, isValidDateTime, withTime: true),
-    FieldType.date => _parseInstantField(v, dateRe, isValidDate),
+    FieldType.dateTime => _parseInstantField(v, withTime: true),
+    FieldType.date => _parseInstantField(v),
+    FieldType.looseDate => normalizeDigits(stripBidiMarks(v)).trim(),
     FieldType.phone => normalizePhoneInput(v),
     _ => v,
   };
@@ -78,17 +81,15 @@ String _parseTimeField(String v) {
   return t == null ? v : formatPickedTime(t.$1, t.$2);
 }
 
-DateTime? _parseInstantField(
-  String v,
-  RegExp pattern,
-  bool Function(String) validator, {
-  bool withTime = false,
-}) {
-  final norm = normalizeDigits(v);
-  final m = pattern.firstMatch(norm);
-  if (m == null || !validator(norm)) return null;
-  final mins = withTime ? int.parse(m[4]!) * 60 + int.parse(m[5]!) : 0;
-  return CairoTime.at(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!), mins).toUtc();
+DateTime? _parseInstantField(String v, {bool withTime = false}) {
+  if (withTime) {
+    final dt = parseFlexibleDateTime(v);
+    if (dt == null) return null;
+    return CairoTime.at(dt.$1, dt.$2, dt.$3, dt.$4 * 60 + dt.$5).toUtc();
+  }
+  final d = parseArabicFlexibleDate(v);
+  if (d == null) return null;
+  return CairoTime.at(d.year, d.month, d.day, 0).toUtc();
 }
 
 /// Error key (`requiredTitleAnyLang`) when a list row (its sub-field texts in
@@ -99,13 +100,20 @@ String? validateRowAnyOf(FieldDef list, Map<String, String> row) {
 }
 
 /// Error key (`endDateBeforeStart`) when a row's [FieldDef.rowNotBefore] end
-/// date is set and earlier than its start date (YYYY-MM-DD compare as text).
+/// date is set and earlier than its start date.
 String? validateRowOrder(FieldDef list, Map<String, String> row) {
   final o = list.rowNotBefore;
   if (o == null) return null;
-  final end = normalizeDigits((row[o.key] ?? '').trim());
-  final start = normalizeDigits((row[o.value] ?? '').trim());
+  final end = normalizeDigits(stripBidiMarks(row[o.key] ?? '')).trim();
+  final start = normalizeDigits(stripBidiMarks(row[o.value] ?? '')).trim();
   if (end.isEmpty || start.isEmpty) return null;
+  final endDt = parseFieldDateTime(end);
+  final startDt = parseFieldDateTime(start);
+  if (endDt != null && startDt != null) {
+    final endVal = DateTime.utc(endDt.$1, endDt.$2, endDt.$3, endDt.$4, endDt.$5);
+    final startVal = DateTime.utc(startDt.$1, startDt.$2, startDt.$3, startDt.$4, startDt.$5);
+    return endVal.isBefore(startVal) ? 'endDateBeforeStart' : null;
+  }
   return end.compareTo(start) < 0 ? 'endDateBeforeStart' : null;
 }
 

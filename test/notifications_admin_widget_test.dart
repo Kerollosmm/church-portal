@@ -740,7 +740,7 @@ void main() {
   });
 
   testWidgets('ADR-162: seasons send time inside quiet hours (22:00-05:59) shows error and blocks save', (tester) async {
-    for (final badHm in const ['22:30', '05:30']) {
+    for (final badHm in const ['22:30', '05:30', '٢٣:٠٠', '\u200F٠٥:٣٠']) {
       repo = _FakeAdminRepo(seed(notifyTypes: [
         ['seasons', badHm, '3', '', '', '', ''].join(_s),
       ]));
@@ -754,5 +754,36 @@ void main() {
       await tapKey(tester, 'save-settings');
       expect(repo.saves['settings/features'] ?? const [], isEmpty, reason: 'hm=$badHm must not save');
     }
+  });
+
+  testWidgets('Arabic-Indic time and daysBefore save canonical ASCII and open time picker safely', (tester) async {
+    repo = _FakeAdminRepo(seed(notifyTypes: [
+      ['seasons', '\u200F٠٨:٠٠\u200E', '\u200F٥', '', '', '', ''].join(_s),
+    ]));
+    await pump(tester);
+
+    await tapKey(tester, 'customize-seasons');
+    expect(find.byKey(const ValueKey('err-seasons-quiet-time')), findsNothing);
+    // Dropdown reflects normalized daysBefore = 5 (not fallback 3).
+    final dropdown = tester.widget<DropdownButton<int>>(find.byKey(const ValueKey('daysBefore-seasons')));
+    expect(dropdown.value, 5);
+
+    // Tapping the time button opens showTimePicker without FormatException.
+    await tapKey(tester, 'time-seasons');
+    expect(tester.takeException(), isNull);
+    expect(find.byType(TimePickerDialog), findsOneWidget);
+    final cancelLabel = MaterialLocalizations.of(tester.element(find.byType(TimePickerDialog))).cancelButtonLabel;
+    await tester.tap(find.text(cancelLabel));
+    await tester.pumpAndSettle();
+
+    // Edit seasons title so notifyTypes is included in the diff payload and confirm canonical ASCII digits are saved.
+    final titleField = find.descendant(of: find.byKey(const ValueKey('type_seasons')), matching: find.byType(TextField)).first;
+    await tester.enterText(titleField, 'تذكير موسم خاص');
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'save-settings');
+    final saved = repo.lastSave('settings/features');
+    expect(saved, isNotNull);
+    final rows = List<String>.from(saved!['notifyTypes'] as List);
+    expect(rows.any((r) => r.startsWith('seasons${_s}08:00${_s}5$_sتذكير موسم خاص$_s')), isTrue, reason: 'rows=$rows');
   });
 }

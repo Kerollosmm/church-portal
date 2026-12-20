@@ -1,6 +1,6 @@
+import 'bidi.dart' show stripBidiMarks;
 import 'rules.dart' show normalizeDigits;
 
-final RegExp _bidiMarksRe = RegExp(r'[\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]');
 final RegExp _dmyRe = RegExp(r'^(\d{1,2})([/-])(\d{1,2})\2(\d{4})$');
 final RegExp _ymdRe = RegExp(r'^(\d{4})([/-])(\d{1,2})\2(\d{1,2})$');
 
@@ -10,7 +10,7 @@ final RegExp _ymdRe = RegExp(r'^(\d{4})([/-])(\d{1,2})\2(\d{1,2})$');
 /// separators. Returns local midnight `DateTime` or `null` if invalid.
 DateTime? parseArabicFlexibleDate(String? input) {
   if (input == null) return null;
-  final cleaned = normalizeDigits(input.replaceAll(_bidiMarksRe, '')).trim();
+  final cleaned = normalizeDigits(stripBidiMarks(input)).trim();
   if (cleaned.isEmpty) return null;
 
   int year, month, day;

@@ -13,6 +13,7 @@ import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
 import '../../domain/admin_whatsapp.dart';
+import '../../domain/bidi.dart' show stripBidiMarks;
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart' show builtInLinkTargets, customPagePath, categoryPath, isValidSlug;
 import '../../domain/error_privacy.dart' show redact, scrubText;
@@ -20,7 +21,7 @@ import '../../domain/features.dart' show FeatureSettings;
 import '../../domain/item_detail.dart' show DetailKind, detailPathFor;
 import '../../domain/push.dart';
 import '../../domain/reminders.dart' show EventKey, leadLabel;
-import '../../domain/rules.dart' show toArabicDigits;
+import '../../domain/rules.dart' show normalizeDigits, toArabicDigits;
 import '../../domain/time_format.dart';
 import '../../domain/today.dart';
 import 'admin_action_guard.dart';
@@ -435,21 +436,24 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     _initialPush = _collectPushMap();
   }
 
+  String _normNumText(String raw) => normalizeDigits(stripBidiMarks(raw)).trim();
+
   Map<String, dynamic> _collectPushMap() {
     final rows = <String>[];
     for (final type in NotifyType.values) {
       final c = _typeCtrls[type]!;
       final def = NotifyTypeSpec.builtInDefaults[type]!;
       String v(String k) => c[k]!.text.trim();
-      final days = type == NotifyType.seasons ? v('daysBefore') : '';
-      final modified = v('time') != def.time ||
+      final time = _normNumText(c['time']!.text);
+      final days = type == NotifyType.seasons ? _normNumText(c['daysBefore']!.text) : '';
+      final modified = time != def.time ||
           (type == NotifyType.seasons && days != '${def.daysBefore}') ||
           v('titleAr') != def.titleAr ||
           v('titleEn') != def.titleEn ||
           v('bodyAr') != def.bodyAr ||
           v('bodyEn') != def.bodyEn;
       if (modified) {
-        rows.add([type.name, v('time'), days, v('titleAr'), v('titleEn'), v('bodyAr'), v('bodyEn')].join('\u001f'));
+        rows.add([type.name, time, days, v('titleAr'), v('titleEn'), v('bodyAr'), v('bodyEn')].join('\u001f'));
       }
     }
     final leads = _reminderLeads.toList()..sort();
@@ -469,7 +473,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     if (widget.showTechnical && !isValidVapidKey(_vapidCtrl.text.trim())) return 'nm_errVapid';
     for (final type in NotifyType.values) {
       final c = _typeCtrls[type]!;
-      final timeText = c['time']!.text.trim();
+      final timeText = _normNumText(c['time']!.text);
       if (!isValidHm(timeText)) return 'nm_errTime';
       if (type == NotifyType.seasons && isWorkerQuietHours(timeText)) return 'nm_errSeasonsQuietTime';
       for (final k in ['titleAr', 'titleEn', 'bodyAr', 'bodyEn']) {
@@ -1945,10 +1949,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       NotifyType.reminders => context.tr('channelBadgeHybrid'),
       _ => context.tr('channelBadgeLocal'),
     };
-    final time = ctrls['time']!.text.trim();
+    final time = _normNumText(ctrls['time']!.text);
     final summary = [
       if (_timedTypes.contains(type) && isValidHm(time) && time.isNotEmpty) context.tr('nm_atTime', {'t': context.isAr ? formatTimeArabic(time) : formatTimeLatin(time)}),
-      if (type == NotifyType.seasons) _daysLabel(int.tryParse(ctrls['daysBefore']!.text.trim()) ?? def.daysBefore),
+      if (type == NotifyType.seasons) _daysLabel(int.tryParse(_normNumText(ctrls['daysBefore']!.text)) ?? def.daysBefore),
     ].join(' · ');
     return Padding(
       key: ValueKey('type_${type.name}'),
@@ -2005,10 +2009,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   Widget _typeEditor(BuildContext context, NotifyType type) {
     final ctrls = _typeCtrls[type]!;
     final def = NotifyTypeSpec.builtInDefaults[type]!;
-    final time = ctrls['time']!.text.trim();
+    final time = _normNumText(ctrls['time']!.text);
     final timeBad = !isValidHm(time);
     final seasonsQuietBad = type == NotifyType.seasons && !timeBad && isWorkerQuietHours(time);
-    final days = int.tryParse(ctrls['daysBefore']!.text.trim()) ?? def.daysBefore;
+    final days = int.tryParse(_normNumText(ctrls['daysBefore']!.text)) ?? def.daysBefore;
     // Latch once an unknown placeholder is on screen. Clearing the text must
     // not unmount the fields mid-edit; a doc reload clears the set.
     final hasUnknown = unknownPlaceholders(type.name, ctrls['titleEn']!.text).isNotEmpty ||
