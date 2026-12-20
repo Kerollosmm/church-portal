@@ -26,10 +26,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-tz.TZDateTime _cairo(int y, int m, int d, [int h = 0, int min = 0, int sec = 0]) => tz.TZDateTime.from(
-      CairoTime.at(y, m, d, h * 60 + min).add(Duration(seconds: sec)),
-      CairoTime.location,
-    );
+tz.TZDateTime _cairo(String iso) {
+  final d = DateTime.parse(iso);
+  return tz.TZDateTime(CairoTime.location, d.year, d.month, d.day, d.hour, d.minute, d.second);
+}
 
 class _TestRepo extends SeedRepository {
   final List<Liturgy> liturgyList;
@@ -138,7 +138,7 @@ void main() {
       container.listen(activeThemeProvider, (_, _) => themeNotifies++);
 
       // Palm Sunday Eve before Vespers: 24 Apr 2027 17:58 Cairo.
-      nowCtrl.add(_cairo(2027, 4, 24, 17, 58, 0));
+      nowCtrl.add(_cairo('2027-04-24 17:58:00'));
       await Future<void>.delayed(Duration.zero);
       expect(container.read(liturgicalDayProvider).date, DateTime.utc(2027, 4, 24));
       expect(container.read(activeThemeProvider).key, ThemePresets.goldenHour);
@@ -146,15 +146,15 @@ void main() {
       final baseTheme = themeNotifies;
 
       // Idle 30s ticks before 18:00 -> zero notifications.
-      nowCtrl.add(_cairo(2027, 4, 24, 17, 58, 30));
+      nowCtrl.add(_cairo('2027-04-24 17:58:30'));
       await Future<void>.delayed(Duration.zero);
-      nowCtrl.add(_cairo(2027, 4, 24, 17, 59, 0));
+      nowCtrl.add(_cairo('2027-04-24 17:59:00'));
       await Future<void>.delayed(Duration.zero);
       expect(dayNotifies, baseDay);
       expect(themeNotifies, baseTheme);
 
       // Vespers rollover at 18:00 -> both liturgicalDayProvider and activeThemeProvider update.
-      nowCtrl.add(_cairo(2027, 4, 24, 18, 0, 0));
+      nowCtrl.add(_cairo('2027-04-24 18:00:00'));
       await Future<void>.delayed(Duration.zero);
       expect(container.read(liturgicalDayProvider).date, DateTime.utc(2027, 4, 25));
       expect(container.read(liturgicalDayProvider).isEve, isTrue);
@@ -163,7 +163,7 @@ void main() {
       expect(themeNotifies, baseTheme + 1);
 
       // Cairo midnight -> civilDate advances (isEve becomes false), theme stays holyWeek.
-      nowCtrl.add(_cairo(2027, 4, 25, 0, 0, 0));
+      nowCtrl.add(_cairo('2027-04-25 00:00:00'));
       await Future<void>.delayed(Duration.zero);
       expect(container.read(liturgicalDayProvider).isEve, isFalse);
       expect(dayNotifies, baseDay + 2);
@@ -188,16 +188,16 @@ void main() {
 
       final civil = DateTime.utc(2026, 12, 11);
       final sunsetMin = dayStartOn(civil, mode: DayStartModes.sunset);
-      nowCtrl.add(_cairo(2026, 12, 11, (sunsetMin - 2) ~/ 60, (sunsetMin - 2) % 60));
+      nowCtrl.add(CairoTime.at(2026, 12, 11, sunsetMin - 2));
       await Future<void>.delayed(Duration.zero);
       expect(container.read(liturgicalDayProvider).isEve, isFalse);
       final base = dayNotifies;
 
-      nowCtrl.add(_cairo(2026, 12, 11, (sunsetMin - 1) ~/ 60, (sunsetMin - 1) % 60));
+      nowCtrl.add(CairoTime.at(2026, 12, 11, sunsetMin - 1));
       await Future<void>.delayed(Duration.zero);
       expect(dayNotifies, base);
 
-      nowCtrl.add(_cairo(2026, 12, 11, sunsetMin ~/ 60, sunsetMin % 60));
+      nowCtrl.add(CairoTime.at(2026, 12, 11, sunsetMin));
       await Future<void>.delayed(Duration.zero);
       expect(container.read(liturgicalDayProvider).isEve, isTrue);
       expect(dayNotifies, base + 1);
@@ -212,8 +212,8 @@ void main() {
         key: 'holy_week',
         nameAr: 'أسبوع الآلام',
         nameEn: 'Holy Week',
-        startsAt: _cairo(2026, 12, 11, 10, 0),
-        endsAt: _cairo(2026, 12, 11, 12, 0),
+        startsAt: _cairo('2026-12-11 10:00:00'),
+        endsAt: _cairo('2026-12-11 12:00:00'),
       );
 
       // Case 1: seasonsProvider loaded.
@@ -225,21 +225,21 @@ void main() {
 
       var c1Notifies = 0;
       c1.listen(activeSeasonKeysProvider, (_, _) => c1Notifies++);
-      nowCtrl.add(_cairo(2026, 12, 11, 9, 59, 0));
+      nowCtrl.add(_cairo('2026-12-11 09:59:00'));
       await Future<void>.delayed(Duration.zero);
       expect(c1.read(activeSeasonKeysProvider), '');
       final base1 = c1Notifies;
 
-      nowCtrl.add(_cairo(2026, 12, 11, 9, 59, 30));
+      nowCtrl.add(_cairo('2026-12-11 09:59:30'));
       await Future<void>.delayed(Duration.zero);
       expect(c1Notifies, base1);
 
-      nowCtrl.add(_cairo(2026, 12, 11, 10, 0, 0));
+      nowCtrl.add(_cairo('2026-12-11 10:00:00'));
       await Future<void>.delayed(Duration.zero);
       expect(c1.read(activeSeasonKeysProvider), 'holy_week');
       expect(c1Notifies, base1 + 1);
 
-      nowCtrl.add(_cairo(2026, 12, 11, 12, 0, 0));
+      nowCtrl.add(_cairo('2026-12-11 12:00:00'));
       await Future<void>.delayed(Duration.zero);
       expect(c1.read(activeSeasonKeysProvider), '');
       expect(c1Notifies, base1 + 2);
@@ -255,8 +255,8 @@ void main() {
             seasonPreset: SeasonPreset(
               seasonId: 's1',
               seasonKey: 'holy_week',
-              startsAt: _cairo(2026, 12, 11, 10, 0),
-              endsAt: _cairo(2026, 12, 11, 12, 0),
+              startsAt: _cairo('2026-12-11 10:00:00'),
+              endsAt: _cairo('2026-12-11 12:00:00'),
             ),
           )),
         ),
@@ -265,21 +265,21 @@ void main() {
 
       var c2Notifies = 0;
       c2.listen(activeSeasonKeysProvider, (_, _) => c2Notifies++);
-      nowCtrl.add(_cairo(2026, 12, 11, 9, 59, 0));
+      nowCtrl.add(_cairo('2026-12-11 09:59:00'));
       await Future<void>.delayed(Duration.zero);
       expect(c2.read(activeSeasonKeysProvider), '');
       final base2 = c2Notifies;
 
-      nowCtrl.add(_cairo(2026, 12, 11, 9, 59, 30));
+      nowCtrl.add(_cairo('2026-12-11 09:59:30'));
       await Future<void>.delayed(Duration.zero);
       expect(c2Notifies, base2);
 
-      nowCtrl.add(_cairo(2026, 12, 11, 10, 0, 0));
+      nowCtrl.add(_cairo('2026-12-11 10:00:00'));
       await Future<void>.delayed(Duration.zero);
       expect(c2.read(activeSeasonKeysProvider), 'holy_week');
       expect(c2Notifies, base2 + 1);
 
-      nowCtrl.add(_cairo(2026, 12, 11, 12, 0, 0));
+      nowCtrl.add(_cairo('2026-12-11 12:00:00'));
       await Future<void>.delayed(Duration.zero);
       expect(c2.read(activeSeasonKeysProvider), '');
       expect(c2Notifies, base2 + 2);
@@ -294,8 +294,8 @@ void main() {
         nameAr: 'نهضة الأنبا موسى',
         nameEn: 'Anba Moussa Revival',
         replacesRegular: false,
-        startsAt: _cairo(2026, 12, 11, 0, 0),
-        endsAt: _cairo(2026, 12, 12, 0, 0),
+        startsAt: _cairo('2026-12-11 00:00:00'),
+        endsAt: _cairo('2026-12-12 00:00:00'),
       );
       final revivalService = Liturgy(
         id: 'rev-lit',
@@ -333,37 +333,37 @@ void main() {
       var notifies = 0;
       container.listen(topEventProvider, (_, _) => notifies++);
 
-      nowCtrl.add(_cairo(2026, 12, 11, 11, 0, 0));
+      nowCtrl.add(_cairo('2026-12-11 11:00:00'));
       await pumpEventQueue();
       expect(container.read(topEventProvider)?.kind, TopEventKind.church);
       final base = notifies;
 
       // Idle ticks before 12:00 -> zero notifications.
-      nowCtrl.add(_cairo(2026, 12, 11, 11, 0, 30));
+      nowCtrl.add(_cairo('2026-12-11 11:00:30'));
       await Future<void>.delayed(Duration.zero);
-      nowCtrl.add(_cairo(2026, 12, 11, 11, 59, 30));
+      nowCtrl.add(_cairo('2026-12-11 11:59:30'));
       await Future<void>.delayed(Duration.zero);
       expect(notifies, base);
 
       // Church event ends at 12:00 -> falls through to revival programme service.
-      nowCtrl.add(_cairo(2026, 12, 11, 12, 0, 0));
+      nowCtrl.add(_cairo('2026-12-11 12:00:00'));
       await Future<void>.delayed(Duration.zero);
       expect(container.read(topEventProvider)?.kind, TopEventKind.service);
       expect(notifies, base + 1);
 
       // Idle ticks while programme service is active -> zero notifications.
-      nowCtrl.add(_cairo(2026, 12, 11, 19, 0, 0));
+      nowCtrl.add(_cairo('2026-12-11 19:00:00'));
       await Future<void>.delayed(Duration.zero);
-      nowCtrl.add(_cairo(2026, 12, 11, 19, 30, 0));
+      nowCtrl.add(_cairo('2026-12-11 19:30:00'));
       await Future<void>.delayed(Duration.zero);
       // Note: 18:00 Vespers rollover occurred between 12:00 and 19:00; verify subsequent idle ticks stay silent.
       final afterVespers = notifies;
-      nowCtrl.add(_cairo(2026, 12, 11, 19, 30, 30));
+      nowCtrl.add(_cairo('2026-12-11 19:30:30'));
       await Future<void>.delayed(Duration.zero);
       expect(notifies, afterVespers);
 
       // Programme service ends at 20:00 -> topEvent becomes null (commemoration is off).
-      nowCtrl.add(_cairo(2026, 12, 11, 20, 0, 0));
+      nowCtrl.add(_cairo('2026-12-11 20:00:00'));
       await Future<void>.delayed(Duration.zero);
       expect(container.read(topEventProvider), isNull);
       expect(notifies, afterVespers + 1);
@@ -401,7 +401,7 @@ void main() {
         ),
       ));
 
-      final tFar = _cairo(2026, 12, 11, 10, 0, 0); // Friday -> Sunday is dayOffset 2
+      final tFar = _cairo('2026-12-11 10:00:00'); // Friday -> Sunday is dayOffset 2
       nowCtrl.add(tFar);
       await tester.pumpAndSettle();
       expect(find.text('Sunday Mass'), findsOneWidget);
@@ -422,7 +422,7 @@ void main() {
       expect(farRebuilds, 0);
 
       // Advance to Sunday 07:00 (dayOffset == 0, 60 min before 08:00).
-      final tToday = _cairo(2026, 12, 13, 7, 0, 0);
+      final tToday = _cairo('2026-12-13 07:00:00');
       nowCtrl.add(tToday);
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.timer_outlined), findsOneWidget);
@@ -482,7 +482,7 @@ void main() {
           home: const Scaffold(body: ItemDetailPage(kind: DetailKind.priest, id: 'p1')),
         ),
       ));
-      final t0 = _cairo(2026, 12, 11, 18, 0, 0);
+      final t0 = _cairo('2026-12-11 18:00:00');
       nowCtrl.add(t0);
       await tester.pumpAndSettle();
       expect(find.text('Fr. John'), findsWidgets);
@@ -516,12 +516,12 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      nowCtrl.add(_cairo(2026, 12, 11, 18, 30, 0));
+      nowCtrl.add(_cairo('2026-12-11 18:30:00'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('detailPausedPill')), findsNothing);
 
       // Advance past validUntil (19:01 on the final valid day -> no future valid weekly start).
-      nowCtrl.add(_cairo(2026, 12, 11, 19, 1, 0));
+      nowCtrl.add(_cairo('2026-12-11 19:01:00'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('detailPausedPill')), findsOneWidget);
     });
@@ -549,7 +549,7 @@ void main() {
         end: '10:00',
       );
       final repo = _TestRepo(liturgyList: [friMass, sunMass]);
-      final now = _cairo(2026, 12, 11, 10, 0, 0); // Friday
+      final now = _cairo('2026-12-11 10:00:00'); // Friday
       tester.view.physicalSize = const Size(1200, 1600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -611,7 +611,7 @@ void main() {
         return true;
       }
 
-      final now = _cairo(2026, 12, 11, 10, 0, 0);
+      final now = _cairo('2026-12-11 10:00:00');
       final tick = ValueNotifier<int>(0);
       addTearDown(tick.dispose);
 
@@ -665,7 +665,7 @@ void main() {
         }),
       );
 
-      final ok = await store.prefetchForegroundWindow(todayCairo: _cairo(2026, 12, 10, 10, 0));
+      final ok = await store.prefetchForegroundWindow(todayCairo: _cairo('2026-12-10 10:00:00'));
       expect(ok, isTrue);
       expect(decodeCalls, 0);
       expect(httpCalls, 0);
@@ -702,7 +702,7 @@ void main() {
         );
 
         bool? result;
-        store.prefetchForegroundWindow(todayCairo: _cairo(2026, 12, 10, 10, 0)).then((v) => result = v);
+        store.prefetchForegroundWindow(todayCairo: _cairo('2026-12-10 10:00:00')).then((v) => result = v);
         async.elapse(const Duration(milliseconds: 150));
 
         expect(result, isTrue);
@@ -728,7 +728,7 @@ void main() {
         }),
       );
 
-      final ok = await store.prefetchForegroundWindow(todayCairo: _cairo(2026, 12, 10, 10, 0));
+      final ok = await store.prefetchForegroundWindow(todayCairo: _cairo('2026-12-10 10:00:00'));
       expect(ok, isFalse);
       expect(decodeCalls, 0);
       final prefs = await SharedPreferences.getInstance();
