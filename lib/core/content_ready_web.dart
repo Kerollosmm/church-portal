@@ -13,6 +13,17 @@ void dispatchContentReady() {
   } catch (_) {}
 }
 
+/// Exposes the compiled build commit SHA (`GIT_SHA`) on `window.__appCommit`
+/// so `web/pwa_update.js` keeps the running release as its baseline even when
+/// the first `/version.json` fetch is deferred until `app-content-ready`.
+void publishBuildCommit(String commit) {
+  final trimmed = commit.trim();
+  if (trimmed.isEmpty) return;
+  try {
+    globalContext['__appCommit'] = trimmed.toJS;
+  } catch (_) {}
+}
+
 /// Runs [f] once the loading screen has had time to fade and the main thread
 /// is idle (`requestIdleCallback`, capped at 2 s; Safari has none: 600 ms).
 void afterIdle(void Function() f) {

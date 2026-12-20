@@ -116,4 +116,55 @@ describe('web/boot_splash.js locale handling (P17-4)', () => {
       assert.ok(res.ignoredScripts.includes(service), `missing ${service} in flutterfire_ignore_scripts`);
     }
   });
+
+  test('hides FlutterFire App Check storage keys while firebase_app_check is deferred and restores reads once loaded', () => {
+    function FakeStorage(initial = {}) {
+      this._data = new Map(Object.entries(initial));
+    }
+    FakeStorage.prototype.getItem = function (k) {
+      return this._data.has(k) ? this._data.get(k) : null;
+    };
+    FakeStorage.prototype.setItem = function (k, v) {
+      this._data.set(k, String(v));
+    };
+
+    const local = new FakeStorage({ church_portal_lang: 'en' });
+    const session = new FakeStorage({ other_key: 'ok' });
+    const sandbox = {
+      URLSearchParams,
+      Intl: {},
+      Storage: FakeStorage,
+      setTimeout: () => 0,
+      location: { search: '', reload() {} },
+      localStorage: local,
+      sessionStorage: session,
+      document: {
+        documentElement: { lang: 'ar' },
+        getElementById: () => null,
+      },
+      window: {
+        addEventListener() {},
+      },
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(fs.readFileSync(BOOT_SPLASH_PATH, 'utf8'), sandbox, {
+      filename: BOOT_SPLASH_PATH,
+    });
+
+    // Simulate a concurrent /ask tab writing provider keys after boot cleanup.
+    local.setItem('FlutterFire-[DEFAULT]-recaptchaType', 'enterprise');
+    local.setItem('FlutterFire-[DEFAULT]-recaptchaSiteKey', 'site-key-123');
+    session.setItem('FlutterFire-[DEFAULT]-recaptchaType', 'enterprise');
+
+    assert.equal(local.getItem('FlutterFire-[DEFAULT]-recaptchaType'), null);
+    assert.equal(local.getItem('FlutterFire-[DEFAULT]-recaptchaSiteKey'), null);
+    assert.equal(session.getItem('FlutterFire-[DEFAULT]-recaptchaType'), null);
+    assert.equal(local.getItem('church_portal_lang'), 'en');
+    assert.equal(session.getItem('other_key'), 'ok');
+
+    // Once /ask loads the App Check SDK into window.firebase_app_check, reads pass through.
+    sandbox.window.firebase_app_check = { initializeAppCheck() {} };
+    assert.equal(local.getItem('FlutterFire-[DEFAULT]-recaptchaType'), 'enterprise');
+    assert.equal(local.getItem('FlutterFire-[DEFAULT]-recaptchaSiteKey'), 'site-key-123');
+  });
 });

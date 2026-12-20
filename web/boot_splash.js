@@ -317,3 +317,24 @@ setTimeout(splashFailed, 30000);
 })();
 
 window.flutterfire_ignore_scripts = ['messaging', 'auth', 'app_check', 'app-check'];
+
+// Prevent FlutterFire's App Check ensurePluginInitialized hook from auto-activating
+// when another /ask tab writes provider keys to shared localStorage after boot_prefs.js
+// ran, while firebase-app-check.js is still deferred.
+function isDeferredAppCheckKey(key) {
+  if (typeof key !== 'string') return false;
+  return key.indexOf('FlutterFire-') === 0 && key.indexOf('-recaptcha') > 0;
+}
+
+function installDeferredAppCheckGuard() {
+  try {
+    if (typeof Storage !== 'function' || !Storage.prototype) return;
+    var origGetItem = Storage.prototype.getItem;
+    if (typeof origGetItem !== 'function') return;
+    Storage.prototype.getItem = function (key) {
+      if (!window.firebase_app_check && isDeferredAppCheckKey(key)) return null;
+      return origGetItem.call(this, key);
+    };
+  } catch (e) {}
+}
+installDeferredAppCheckGuard();

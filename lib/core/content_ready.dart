@@ -68,6 +68,10 @@ class ContentReady {
   /// with `web/index.html`'s 9 s `splashDone` fallback timeout).
   static const maxWait = Duration(seconds: 9);
 
+  /// Publishes the running build's commit SHA on web so deferred update checks
+  /// compare against the loaded release instead of the first server response.
+  static void publishBuildCommit(String commit) => impl.publishBuildCommit(commit);
+
   /// Tells the loading screen that real content is on screen (idempotent).
   static void signal() {
     if (_signalled) return;
