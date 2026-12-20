@@ -99,6 +99,10 @@ Future<void> _start() async {
           isOffline: () => !connectivity.isOnline,
         )
       : SeedRepository(await SeedData.load());
+  if (repo is FirestoreRepository) {
+    repo.prewarmBootstrap();
+    if (kIsWeb) await Future<void>.delayed(Duration.zero);
+  }
   final MediaRepository? media =
       status.available ? createPublicMediaRepository(FirebaseFirestore.instance) : null;
 

@@ -17,6 +17,7 @@ class ContentReady {
   ContentReady._();
 
   static bool _signalled = false;
+  static int _generation = 0;
   static Completer<void> _signalledCompleter = Completer<void>();
   static Completer<void> _idle = Completer<void>();
 
@@ -33,6 +34,11 @@ class ContentReady {
 
   /// Whether [signal] has run.
   static bool get signalled => _signalled;
+
+  /// Monotonic counter incremented on [resetForTest] so deferred callbacks
+  /// tied to an earlier test generation become harmless no-ops.
+  @visibleForTesting
+  static int get generation => _generation;
 
   /// Whether [whenIdle] has completed.
   static bool get idle => _idle.isCompleted;
@@ -87,6 +93,7 @@ class ContentReady {
   static void resetForTest() {
     impl.cancelCap();
     _signalled = false;
+    _generation++;
     _capArmed = false;
     _signalledCompleter = Completer<void>();
     _idle = Completer<void>();
