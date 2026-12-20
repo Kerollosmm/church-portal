@@ -40,14 +40,14 @@ Set<String> _extractDeferredMapKeys(String dartSource) {
 
 void main() {
   group('ADR-077 bundle isolation & invariants', () {
-    test('CairoTime generated tzdata matches package:timezone latest_10y for Africa/Cairo', () {
+    test('CairoTime matches latest_10y through 2030 and extends statutory Egypt DST through 2099', () {
       CairoTime.ensureInitialized();
       final cairoOnly = CairoTime.location;
       final cairoZones = cairoOnly.zones.map((z) => (z.offset, z.isDst, z.abbreviation)).toList();
       final cairoTransitionAt = List<int>.from(cairoOnly.transitionAt);
       final cairoTransitionZone = List<int>.from(cairoOnly.transitionZone);
       final cairoOffsets = <int, (int offset, bool isDst, String abbr)>{};
-      for (var year = 2023; year <= 2036; year++) {
+      for (var year = 2023; year <= 2030; year++) {
         for (final probe in [
           DateTime.utc(year, 1, 15, 12),
           DateTime.utc(year, 4, 24, 21, 59),
@@ -67,30 +67,36 @@ void main() {
         }
       }
 
-      // Now load the full latest_10y database and verify Africa/Cairo is identical.
+      // Now load the full latest_10y database and verify the 2023–2030 prefix is identical.
       tzdata.initializeTimeZones();
       final fullCairo = tz.getLocation('Africa/Cairo');
+      final prefixLen = fullCairo.transitionAt.length;
 
       expect(cairoTzVersion, isNotEmpty);
       expect(cairoTzData, isNotEmpty);
       expect(cairoOnly.name, fullCairo.name);
-      expect(cairoTransitionAt, fullCairo.transitionAt);
-      expect(cairoTransitionZone, fullCairo.transitionZone);
-      expect(cairoZones.length, fullCairo.zones.length);
-      for (var i = 0; i < cairoZones.length; i++) {
-        expect(cairoZones[i].$1, fullCairo.zones[i].offset);
-        expect(cairoZones[i].$2, fullCairo.zones[i].isDst);
-        expect(cairoZones[i].$3, fullCairo.zones[i].abbreviation);
-      }
+      expect(cairoTransitionAt.length, greaterThan(prefixLen));
+      expect(cairoTransitionAt.sublist(0, prefixLen), fullCairo.transitionAt);
+      expect(cairoTransitionZone.sublist(0, prefixLen), fullCairo.transitionZone);
+      expect(cairoZones, fullCairo.zones.map((z) => (z.offset, z.isDst, z.abbreviation)).toList());
       for (final entry in cairoOffsets.entries) {
         final fullDt = tz.TZDateTime.from(DateTime.fromMillisecondsSinceEpoch(entry.key, isUtc: true), fullCairo);
-        expect(entry.value.$1, fullDt.timeZoneOffset.inMinutes, reason: 'UTC ms=${entry.key}');
-        expect(entry.value.$2, fullDt.timeZone.isDst, reason: 'UTC ms=${entry.key}');
-        expect(entry.value.$3, fullDt.timeZoneName, reason: 'UTC ms=${entry.key}');
+        expect(entry.value, (fullDt.timeZoneOffset.inMinutes, fullDt.timeZone.isDst, fullDt.timeZoneName),
+            reason: 'UTC ms=${entry.key}');
       }
 
-      // Restore the minimal Africa/Cairo-only database for subsequent tests in this isolate.
+      // Verify statutory post-2030 DST transitions extend through 2099.
+      final summer2031 = tz.TZDateTime.from(DateTime.utc(2031, 7, 1, 12), cairoOnly);
+      final winter2031 = tz.TZDateTime.from(DateTime.utc(2031, 11, 15, 12), cairoOnly);
+      final summer2099 = tz.TZDateTime.from(DateTime.utc(2099, 7, 1, 12), cairoOnly);
+      expect(
+        (summer2031.timeZoneOffset.inMinutes, winter2031.timeZoneOffset.inMinutes, summer2099.timeZoneOffset.inMinutes),
+        (180, 120, 180),
+      );
+
+      // Restore the minimal Africa/Cairo-only database with the extended location for subsequent tests.
       tz.initializeDatabase(Uint8List.fromList(cairoTzData));
+      tz.timeZoneDatabase.locations[cairoOnly.name] = cairoOnly;
     });
 
     test('tool/gen_cairo_tz.dart --check confirms generated file matches latest_10y', () {

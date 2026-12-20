@@ -336,4 +336,43 @@ void main() {
     expect(p.dayOf(d(2026, 11, 4))!.ar, ['نياحة']);
     expect(p.days.length, 1);
   });
+
+  group('Cairo DST statutory extension (2031–2037)', () {
+    final boundaries = <(int, DateTime, DateTime)>[
+      (2031, DateTime.utc(2031, 4, 24, 22), DateTime.utc(2031, 10, 30, 21)),
+      (2032, DateTime.utc(2032, 4, 29, 22), DateTime.utc(2032, 10, 28, 21)),
+      (2033, DateTime.utc(2033, 4, 28, 22), DateTime.utc(2033, 10, 27, 21)),
+      (2034, DateTime.utc(2034, 4, 27, 22), DateTime.utc(2034, 10, 26, 21)),
+      (2035, DateTime.utc(2035, 4, 26, 22), DateTime.utc(2035, 10, 25, 21)),
+      (2036, DateTime.utc(2036, 4, 24, 22), DateTime.utc(2036, 10, 30, 21)),
+      (2037, DateTime.utc(2037, 4, 23, 22), DateTime.utc(2037, 10, 29, 21)),
+    ];
+
+    test('switches EET (+02:00) <-> EEST (+03:00) at exact UTC boundaries for 2031–2037', () {
+      for (final (year, springUtc, fallUtc) in boundaries) {
+        final beforeSpring = CairoTime.fromInstant(springUtc.subtract(const Duration(minutes: 1)));
+        final atSpring = CairoTime.fromInstant(springUtc);
+        final beforeFall = CairoTime.fromInstant(fallUtc.subtract(const Duration(minutes: 1)));
+        final atFall = CairoTime.fromInstant(fallUtc);
+        expect(
+          (beforeSpring.timeZoneOffset.inMinutes, atSpring.timeZoneOffset.inMinutes,
+              beforeFall.timeZoneOffset.inMinutes, atFall.timeZoneOffset.inMinutes),
+          (120, 180, 180, 120),
+          reason: 'DST offset boundary mismatch in $year',
+        );
+      }
+    });
+
+    test('summer liturgicalDayAt Vespers 18:00 cutoff aligns with EEST (+03:00) in 2031–2037', () {
+      for (final (year, _, _) in boundaries) {
+        final beforeVespers = liturgicalDayAt(DateTime.utc(year, 7, 1, 14, 59));
+        final atVespers = liturgicalDayAt(DateTime.utc(year, 7, 1, 15, 0));
+        expect(
+          (beforeVespers.date, beforeVespers.isEve, atVespers.date, atVespers.isEve),
+          (d(year, 7, 1), false, d(year, 7, 2), true),
+          reason: 'Vespers cutoff shifted in summer $year',
+        );
+      }
+    });
+  });
 }
