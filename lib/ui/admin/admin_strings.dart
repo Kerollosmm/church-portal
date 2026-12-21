@@ -701,7 +701,7 @@ const Map<String, List<String>> adminStrings = {
   'mediaBytesKb': ['{kb} ك.ب', '{kb} KB'],
   'mediaPickerLoadError': ['تعذر تحميل مكتبة الصور', 'Could not load photo library'],
   'imageRemove': ['إزالة الصورة', 'Remove image'],
-  'imageUrlLabel': ['رابط الصورة (https://…)', 'Image URL (https://…)'],
+  'imageUrlLabel': ['رابط الصورة (\u2066/media/…\u2069 أو \u2066https://…\u2069)', 'Image URL (/media/… or https://…)'],
   'imageAlt': ['وصف الصورة (لقارئات الشاشة)', 'Image description (for screen readers)'],
   'imageProcessing': ['جارٍ تجهيز الصورة…', 'Preparing image…'],
   'imagePending': ['ستُرفع الصورة عند الحفظ', 'The image is uploaded when you save'],

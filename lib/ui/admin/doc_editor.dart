@@ -1181,8 +1181,10 @@ class DocEditorState extends State<DocEditor> {
           out[f.key] = [for (final g in _gallery[f.key]!) g.collect()];
         case FieldType.text:
         case FieldType.multiline:
-        case FieldType.url:
           out[f.key] = _text[f.key]!.text.trim();
+        case FieldType.url:
+          final rawUrl = _text[f.key]!.text.trim();
+          out[f.key] = f.allowMediaPath ? normalizeMediaUrlForStorage(rawUrl) : rawUrl;
         case FieldType.time:
           final cur = _text[f.key]!.text.trim();
           final rawInitial = _rawInitialTimeText[f.key];
@@ -1266,7 +1268,39 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  void _normalizeMediaCtrl(TextEditingController? ctrl) {
+    if (ctrl == null) return;
+    final norm = normalizeMediaUrlForStorage(ctrl.text);
+    if (ctrl.text != norm) ctrl.text = norm;
+  }
+
+  void _normalizeMediaSubFields(FieldDef f) {
+    final rows = _rows[f.key];
+    if (rows == null) return;
+    final mediaSubKeys = [
+      for (final sf in f.subFields)
+        if (sf.type == FieldType.url && sf.allowMediaPath) sf.key,
+    ];
+    if (mediaSubKeys.isEmpty) return;
+    for (final row in rows) {
+      for (final k in mediaSubKeys) {
+        _normalizeMediaCtrl(row.text[k]);
+      }
+    }
+  }
+
+  void _normalizeMediaUrlFields() {
+    for (final f in widget.fields) {
+      if (f.type == FieldType.url && f.allowMediaPath) {
+        _normalizeMediaCtrl(_text[f.key]);
+      } else if (f.type == FieldType.objectList) {
+        _normalizeMediaSubFields(f);
+      }
+    }
+  }
+
   void _normalizeFormBeforeSave() {
+    _normalizeMediaUrlFields();
     final methodRows = _rows['methods'];
     if (methodRows == null) return;
     for (final row in methodRows) {
@@ -2896,6 +2930,11 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  static String _urlHintText(FieldDef f) {
+    if (f.allowMediaPath) return '/media/… · https://…';
+    return f.allowPath ? '/mass-schedule  /  https://…' : 'https://…';
+  }
+
   Widget _textFieldBody(
       FieldDef f, TextEditingController c, String? Function()? rowError, String? reading, FocusNode? focusNode) {
     final ltr = f.ltr ||
@@ -2961,7 +3000,7 @@ class DocEditorState extends State<DocEditor> {
           FieldType.dateTime => context.tr('dateTimeFormatHint'),
           FieldType.date => '2027-01-06',
           FieldType.looseDate => '2009-03-08',
-          FieldType.url => f.allowPath ? '/mass-schedule  /  https://…' : 'https://…',
+          FieldType.url => _urlHintText(f),
           FieldType.phone => '01012345678',
           _ => null,
         },

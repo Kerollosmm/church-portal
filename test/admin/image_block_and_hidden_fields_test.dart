@@ -30,6 +30,7 @@ void main() {
       expect(urlField.effectiveStorageKey, 'url');
 
       expect(imageUrlField.allowPath, isFalse);
+      expect(imageUrlField.allowMediaPath, isTrue);
       expect(imageUrlField.linkPicker, isFalse);
       expect(imageUrlField.required, isTrue);
       expect(imageUrlField.showWhen?.key, 'type');
@@ -143,7 +144,7 @@ void main() {
           matching: find.byType(TextField),
         ),
       );
-      expect(imageUrlField.decoration?.hintText, 'https://…');
+      expect(imageUrlField.decoration?.hintText, '/media/… · https://…');
       expect(imageUrlField.decoration?.helperText, contains('https://'));
 
       // Switch to button: linkPick-url and path placeholder must appear.
@@ -194,7 +195,7 @@ void main() {
 
       final saveBtn = find.byKey(const Key('editor-save'));
       final urlInput = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.hintText == 'https://…',
+        (w) => w is TextField && w.decoration?.hintText == '/media/… · https://…',
       );
       expect(urlInput, findsOneWidget);
 
@@ -264,9 +265,9 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Row 0 (paragraph) is expanded; row 1 (image) starts collapsed so https://… input is not built.
+      // Row 0 (paragraph) is expanded; row 1 (image) starts collapsed so media/https input is not built.
       final urlInput = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.hintText == 'https://…',
+        (w) => w is TextField && w.decoration?.hintText == '/media/… · https://…',
       );
       expect(urlInput, findsNothing);
 
@@ -354,7 +355,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final imageUrlInput = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.hintText == 'https://…',
+        (w) => w is TextField && w.decoration?.hintText == '/media/… · https://…',
       );
       await tester.enterText(imageUrlInput, 'http://bad.example/pic.jpg');
       await tester.pumpAndSettle();
@@ -409,7 +410,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final urlInput = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.hintText == 'https://…',
+        (w) => w is TextField && w.decoration?.hintText == '/media/… · https://…',
       );
       expect(tester.widget<TextField>(urlInput).controller?.text, 'https://example.com/old.jpg');
 

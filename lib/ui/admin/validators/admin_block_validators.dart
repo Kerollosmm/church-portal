@@ -1,4 +1,5 @@
 // Custom page block validators (heading, image, list, details) mirrored in firestore.rules.
+import '../../../core/media_url.dart' show normalizeMediaUrlForStorage;
 import '../../../domain/custom_content.dart'
     show
         BlockTypes,
@@ -13,9 +14,11 @@ import '../../../domain/custom_content.dart'
 import '../../../domain/media.dart' show isValidImageUrl;
 import 'admin_input_parsers.dart' show isValidUrl;
 
-/// Validates a [BlockTypes.image] block URL: must be a valid HTTPS image URL.
+/// Validates a [BlockTypes.image] block URL: must be a valid HTTPS image URL
+/// or a safe relative `/media/...` path (normalizing first-party URLs and
+/// `media/...` paths first).
 String? validateImageBlockUrl(String? raw) =>
-    isValidImageUrl(raw ?? '') ? null : 'blockImageUrl';
+    isValidImageUrl(normalizeMediaUrlForStorage(raw ?? '')) ? null : 'blockImageUrl';
 
 /// Validates a [BlockTypes.button] / [BlockTypes.link] URL: required + valid URL or in-app path.
 String? validateLinkBlockUrl(String? raw) {
