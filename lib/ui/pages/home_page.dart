@@ -830,24 +830,40 @@ class _PaintedPatron extends StatelessWidget {
   const _PaintedPatron(this.asset);
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-        child: ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (r) => const RadialGradient(
-            radius: 0.62,
-            colors: [Color(0xFF000000), Color(0xFF000000), Color(0x00000000)], // palette-exempt: alpha mask
-            stops: [0, 0.6, 1],
-          ).createShader(r),
-          child: AspectRatio(
-            aspectRatio: 4 / 5,
-            child: Image.asset(
+  Widget build(BuildContext context) {
+    final scrim = context.pal.surfaceAlt;
+    return ExcludeSemantics(
+      child: AspectRatio(
+        aspectRatio: 4 / 5,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.asset(
               asset,
               fit: BoxFit.cover,
               cacheWidth: slotCacheWidth(context, asset, 230),
             ),
-          ),
+            IgnorePointer(
+              child: DecoratedBox(
+                key: const Key('paintedPatronFade'),
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    radius: 0.62,
+                    colors: [
+                      scrim.withValues(alpha: 0),
+                      scrim.withValues(alpha: 0),
+                      scrim,
+                    ],
+                    stops: const [0, 0.6, 1],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
-      );
+      ),
+    );
+  }
 }
 
 class _QuickContacts extends ConsumerWidget {

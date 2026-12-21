@@ -16,7 +16,7 @@ import 'hero_feather.dart';
 import 'hero_motion_flag.dart';
 import 'hero_video.dart' deferred as hero_clip;
 
-export 'hero_feather.dart' show BottomFeather, foldBottomFeatherIntoGradient;
+export 'hero_feather.dart' show BottomFeather, bottomFadeScrimGradient, foldBottomFeatherIntoGradient;
 
 /// "Golden hour" building blocks (docs/design/direction.md, ADR-022): the
 /// warm backdrop, translucent panels, the hanging seal tab, poster headings,
@@ -924,8 +924,6 @@ class _HeroStageState extends State<HeroStage>
     super.dispose();
   }
 
-  Widget _feather(Widget child) => widget.fadeBottom ? BottomFeather(child: child) : child;
-
   @override
   Widget build(BuildContext context) {
     final stillName = _still;
@@ -955,7 +953,7 @@ class _HeroStageState extends State<HeroStage>
         return child;
       },
     );
-    final featheredStill = sceneArt(context, _feather(still));
+    final artStill = sceneArt(context, still);
     // Ken Burns only on the painting: the video carries its own motion and
     // must stay registered with its poster. Also stay still on web until
     // ContentReady.whenIdlePriority(IdlePriority.ambient) completes.
@@ -970,14 +968,14 @@ class _HeroStageState extends State<HeroStage>
           kenBurns
               ? AnimatedBuilder(
                   animation: _clock,
-                  child: featheredStill,
+                  child: artStill,
                   builder: (context, child) => Transform.scale(
                     alignment: Alignment.bottomCenter,
                     scale: 1 + 0.06 * (0.5 - 0.5 * math.cos(_clock.value * 2 * math.pi)),
                     child: child,
                   ),
                 )
-              : featheredStill,
+              : artStill,
           // The bundled clip only: the YouTube hero video library was removed
           // (owner request, 4 Nov 2026 — ADR-036).
           if (_videoOn && _clipReady && _postQuietReady && widget.video != null)
@@ -997,22 +995,23 @@ class _HeroStageState extends State<HeroStage>
               cssFilter: art.artCssFilter,
               clouds: ArtAssets.clouds,
             ),
-          if (_ambient && !_domAmbient) RepaintBoundary(child: sceneArt(context, _feather(_HazeDrift(clock: _clock)))),
+          if (_ambient && !_domAmbient) sceneArt(context, _HazeDrift(clock: _clock)),
           // Phones skip the 14 blurred rays (a still MaskFilter is a large raster).
           if (widget.rays > 0 && !_domAmbient && !_phoneLike)
             RepaintBoundary(
               child: sceneArt(
-                  context,
-                  _feather(AnimatedBuilder(
-                    animation: _clock,
-                    builder: (context, _) => CustomPaint(
-                      painter: LightRaysPainter(
-                          shimmer: _ambient
-                              ? _clock.value * (HeroAmbientSpec.clock.inMilliseconds / HeroAmbientSpec.shimmerCycle.inMilliseconds) % 1
-                              : HeroAmbientSpec.stillShimmer,
-                          strength: widget.rays),
-                    ),
-                  ))),
+                context,
+                AnimatedBuilder(
+                  animation: _clock,
+                  builder: (context, _) => CustomPaint(
+                    painter: LightRaysPainter(
+                        shimmer: _ambient
+                            ? _clock.value * (HeroAmbientSpec.clock.inMilliseconds / HeroAmbientSpec.shimmerCycle.inMilliseconds) % 1
+                            : HeroAmbientSpec.stillShimmer,
+                        strength: widget.rays),
+                  ),
+                ),
+              ),
             ),
           // Season wash (ADR-050): a still gradient above every layer with
           // BottomFeather folded straight into the gradient stops (zero ShaderMask).
@@ -1034,6 +1033,14 @@ class _HeroStageState extends State<HeroStage>
                   ),
                 );
               }(),
+            ),
+          // Smoothstep canvas-scrim dissolve at the bottom edge (zero ShaderMask saveLayer).
+          if (widget.fadeBottom)
+            IgnorePointer(
+              child: DecoratedBox(
+                key: const Key('heroBottomFade'),
+                decoration: BoxDecoration(gradient: bottomFadeScrimGradient(art.background)),
+              ),
             ),
         ]),
       ),
