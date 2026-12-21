@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 /// Feathers a full-bleed hero layer into the page: fully opaque at the top,
-/// dissolving to transparent at the bottom edge, so the page backdrop shows
-/// through and there is no line where the hero ends. [cssMask] is the same
-/// ramp for the web `<video>` (a platform view cannot take a ShaderMask).
+/// dissolving to the canvas background at the bottom edge with zero
+/// `ShaderMask` `saveLayer`, so there is no hard line where the hero ends.
+/// [cssMask] is the matching ramp for the web `<video>`.
 class BottomFeather extends StatelessWidget {
   final Widget child;
   const BottomFeather({super.key, required this.child});
@@ -30,32 +30,23 @@ class BottomFeather extends StatelessWidget {
     return 'linear-gradient(to bottom, ${parts.join(', ')})';
   }
 
-  static Shader shader(Rect r) => LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [for (final a in alphas) Color.fromRGBO(0, 0, 0, a)],
-        stops: stops,
-      ).createShader(r);
-
-  // The mask rect is the layer's (fractional) size; on the web the last,
-  // partially covered device row escapes it and shows unmasked as a thin dark
-  // line. The feather is ~0 there anyway, so trim the last 2 px.
   @override
-  Widget build(BuildContext context) => ClipRect(
-        clipper: const _TrimBottom(2),
-        child: ShaderMask(key: const Key('heroFeather'), blendMode: BlendMode.dstIn, shaderCallback: shader, child: child),
+  Widget build(BuildContext context) => Stack(
+        fit: StackFit.passthrough,
+        children: [
+          child,
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                key: const Key('heroFeather'),
+                decoration: BoxDecoration(
+                  gradient: bottomFadeScrimGradient(Theme.of(context).scaffoldBackgroundColor),
+                ),
+              ),
+            ),
+          ),
+        ],
       );
-}
-
-class _TrimBottom extends CustomClipper<Rect> {
-  final double px;
-  const _TrimBottom(this.px);
-
-  @override
-  Rect getClip(Size size) => Rect.fromLTWH(0, 0, size.width, size.height > px ? size.height - px : 0);
-
-  @override
-  bool shouldReclip(_TrimBottom old) => old.px != px;
 }
 
 double _sampleStops(List<double> values, List<double> stops, double t) {
@@ -127,3 +118,38 @@ LinearGradient bottomFadeScrimGradient(Color canvasColor) => LinearGradient(
       ],
       stops: BottomFeather.stops,
     );
+
+/// Single folded vertical gradient combining subtle golden-hour warmth, a soft
+/// espresso top scrim for heading contrast, and the smoothstep parchment/ivory
+/// mist bottom dissolve into [canvasColor] (zero `ShaderMask` `saveLayer`).
+LinearGradient goldenHourHeroOverlayGradient({
+  required Color canvasColor,
+  required Color warmthColor,
+  required Color espressoColor,
+  bool dark = false,
+  bool fadeBottom = true,
+}) {
+  final topGlowAlpha = dark ? 0.06 : 0.14;
+  final scrimAlpha = dark ? 0.22 : 0.08;
+  final colors = <Color>[
+    warmthColor.withValues(alpha: topGlowAlpha),
+    espressoColor.withValues(alpha: scrimAlpha),
+    canvasColor.withValues(alpha: 0.0),
+  ];
+  final stops = <double>[0.0, 0.24, 0.54];
+  if (fadeBottom) {
+    for (var i = 1; i < BottomFeather.stops.length; i++) {
+      stops.add(BottomFeather.stops[i]);
+      colors.add(canvasColor.withValues(alpha: (1.0 - BottomFeather.alphas[i]).clamp(0.0, 1.0)));
+    }
+  } else {
+    stops.add(1.0);
+    colors.add(canvasColor.withValues(alpha: 0.0));
+  }
+  return LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: colors,
+    stops: stops,
+  );
+}

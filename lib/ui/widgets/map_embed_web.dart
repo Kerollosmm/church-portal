@@ -21,7 +21,7 @@ Widget buildMapView(BuildContext context, String embedUrl, Widget fallback) {
     resetToken: embedUrl,
     onActiveChanged: (active) => _syncIframeInteraction(embedUrl, active),
     activeChildBuilder: (activeContext) => _buildActiveMapView(activeContext, embedUrl, fallback),
-    child: ColoredBox(key: const Key('mapLazyBackdrop'), color: context.pal.surfaceAlt),
+    child: ColoredBox(key: const Key('mapLazyBackdrop'), color: context.pal.poster.parchmentSurface),
   );
 }
 

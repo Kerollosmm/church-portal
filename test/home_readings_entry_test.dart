@@ -11,7 +11,7 @@ import 'package:church_portal/domain/schedule.dart';
 import 'package:church_portal/domain/today.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
-import 'package:church_portal/ui/widgets/cards.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -120,7 +120,7 @@ Future<Finder> _expectDirectoryReadingsCard(
   expect(dir, findsOneWidget);
   final card = find.descendant(
     of: dir,
-    matching: find.ancestor(of: find.text(title), matching: find.byType(DirectoryCard)),
+    matching: find.ancestor(of: find.text(title), matching: find.byType(PosterSurfaceCard)),
   );
   expect(card, findsOneWidget);
   expect(find.descendant(of: card, matching: find.byIcon(Icons.menu_book_rounded)), findsOneWidget);

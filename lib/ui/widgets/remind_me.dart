@@ -75,6 +75,10 @@ class RemindMeButton extends ConsumerStatefulWidget {
   /// Inclusive Cairo-day upper bound for weekly recurring calendar exports.
   final DateTime? recurUntil;
 
+  /// When true, renders cream & antique-gold button styling for dark espresso
+  /// poster cards.
+  final bool onEspresso;
+
   const RemindMeButton({
     super.key,
     required this.eventKey,
@@ -84,6 +88,7 @@ class RemindMeButton extends ConsumerStatefulWidget {
     this.endsAt,
     this.recurring = false,
     this.recurUntil,
+    this.onEspresso = false,
   });
 
   @override
@@ -148,15 +153,25 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
         : context.tr('remindMe');
     final semanticName = actionSemanticLabel(visibleLabel, titleText);
 
+    final poster = pal.poster;
+    final goldInk = espressoGoldInk(pal);
+    final espressoFill = espressoTintSurface(pal, 0.14);
+    final setFg = widget.onEspresso
+        ? (deliveryActive ? goldInk : poster.espressoMuted)
+        : (deliveryActive ? pal.goldText : pal.muted);
+    final setBorder = widget.onEspresso
+        ? (deliveryActive ? poster.gold : poster.gold.withValues(alpha: 0.4))
+        : (deliveryActive ? pal.goldText : pal.controlBorder);
+
     if (isSet) {
       return OutlinedButton.icon(
         icon: ExcludeSemantics(
           child: _loading
-              ? DeferredActionSpinner(color: deliveryActive ? pal.goldText : pal.muted)
+              ? DeferredActionSpinner(color: setFg)
               : Icon(
                   deliveryActive ? Icons.notifications_active : Icons.notifications_off_outlined,
                   size: 18,
-                  color: deliveryActive ? pal.goldText : pal.muted,
+                  color: setFg,
                 ),
         ),
         label: Semantics(
@@ -167,15 +182,42 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.bold,
-                color: deliveryActive ? pal.goldText : pal.muted,
+                color: setFg,
               ),
             ),
           ),
         ),
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(48, 48),
-          side: BorderSide(color: deliveryActive ? pal.goldText : pal.controlBorder),
+          backgroundColor: widget.onEspresso ? espressoFill : null,
+          side: BorderSide(color: setBorder),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        ),
+        onPressed: handleTap,
+      );
+    }
+    if (widget.onEspresso) {
+      return OutlinedButton.icon(
+        icon: ExcludeSemantics(
+          child: _loading
+              ? DeferredActionSpinner(color: goldInk)
+              : Icon(Icons.notifications_none_outlined, size: 18, color: goldInk),
+        ),
+        label: Semantics(
+          label: semanticName,
+          child: ExcludeSemantics(
+            child: Text(
+              visibleLabel,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: poster.espressoInk),
+            ),
+          ),
+        ),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          backgroundColor: espressoFill,
+          foregroundColor: poster.espressoInk,
+          side: BorderSide(color: poster.gold.withValues(alpha: 0.48)),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         ),
         onPressed: handleTap,
       );

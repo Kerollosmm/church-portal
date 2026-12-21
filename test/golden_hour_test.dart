@@ -20,6 +20,7 @@ import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:church_portal/ui/pages/home_page.dart' show HaloText, HeroVerse, HomePage;
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -472,13 +473,14 @@ void main() {
     expect(glow.left, lessThan(text.left - 40));
     expect(glow.top, lessThan(text.top - 30));
     expect(glow.bottom, greaterThan(text.bottom + 30));
-    // The verse of the day sits on the same kind of soft glow (no panel).
+    // The verse of the day sits on a warm parchment PosterSurfaceCard (UI-2).
     final verse = find.descendant(of: hero, matching: find.byKey(const Key('heroVerse')));
     if (verse.evaluate().isNotEmpty) {
-      final vGlow = tester.getRect(find.descendant(of: verse, matching: find.byKey(const Key('textScrimGlow'))));
+      expect(tester.widget(verse), isA<PosterSurfaceCard>());
+      final vRect = tester.getRect(verse);
       final vText = tester.getRect(find.descendant(of: verse, matching: find.byKey(const Key('dailyVerseText'))));
-      expect(vGlow.left, lessThan(vText.left - 40));
-      expect(vGlow.top, lessThan(vText.top - 20));
+      expect(vRect.left, lessThanOrEqualTo(vText.left));
+      expect(vRect.top, lessThanOrEqualTo(vText.top));
     }
   });
 

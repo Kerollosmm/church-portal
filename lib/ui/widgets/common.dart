@@ -815,7 +815,8 @@ class IconLine extends StatelessWidget {
   final IconData icon;
   final String text;
   final TextStyle? style;
-  const IconLine(this.icon, this.text, {super.key, this.style});
+  final Color? iconColor;
+  const IconLine(this.icon, this.text, {super.key, this.style, this.iconColor});
 
   @override
   Widget build(BuildContext context) {
@@ -828,7 +829,7 @@ class IconLine extends StatelessWidget {
           ExcludeSemantics(
             child: Padding(
               padding: const EdgeInsets.only(top: 3),
-              child: Icon(icon, size: 16, color: context.pal.muted),
+              child: Icon(icon, size: 16, color: iconColor ?? context.pal.muted),
             ),
           ),
           const SizedBox(width: 6),
@@ -846,7 +847,8 @@ class IconLine extends StatelessWidget {
 class TimeRangeText extends StatelessWidget {
   final String start, end;
   final bool large;
-  const TimeRangeText(this.start, this.end, {super.key, this.large = false});
+  final Color? color;
+  const TimeRangeText(this.start, this.end, {super.key, this.large = false, this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -858,7 +860,7 @@ class TimeRangeText extends StatelessWidget {
     return Text(
       text,
       textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
-      style: displayStyle(context, size: large ? 28 : 21, color: context.pal.primary, height: 1.3),
+      style: displayStyle(context, size: large ? 28 : 21, color: color ?? context.pal.primary, height: 1.3),
     );
   }
 }
@@ -1290,6 +1292,29 @@ class _FooterState extends ConsumerState<Footer> {
                     ),
                   ),
                 ),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: 2,
+                  child: DecoratedBox(
+                    key: const Key('footerGoldRule'),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: AlignmentDirectional.centerStart,
+                        end: AlignmentDirectional.centerEnd,
+                        colors: [
+                          context.pal.poster.gold.withValues(alpha: 0.0),
+                          context.pal.poster.goldDeep.withValues(alpha: 0.35),
+                          context.pal.poster.gold.withValues(alpha: 0.65),
+                          context.pal.poster.goldDeep.withValues(alpha: 0.35),
+                          context.pal.poster.gold.withValues(alpha: 0.0),
+                        ],
+                        stops: const [0.06, 0.28, 0.5, 0.72, 0.94],
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -1310,8 +1335,11 @@ class _FooterState extends ConsumerState<Footer> {
                   padding: EdgeInsets.all(wide ? 28 : 18),
                   decoration: BoxDecoration(
                     color: context.pal.panel,
-                    borderRadius: BorderRadius.circular(kPanelRadius),
-                    border: Border.all(color: context.pal.ornamentLine),
+                    borderRadius: BorderRadius.circular(kPosterRadius),
+                    border: Border.all(
+                      color: context.pal.poster.goldBorder.withValues(alpha: 0.55),
+                      width: kPosterBorderWidth,
+                    ),
                     boxShadow: context.pal.panelShadow,
                   ),
                   child: Column(
