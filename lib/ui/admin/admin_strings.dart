@@ -1428,6 +1428,12 @@ const Map<String, List<String>> adminStrings = {
   'bannerPreviewHiddenInHomeTag': ['مخفي في الرئيسية', 'Hidden in Home Layout'],
   'bannerPreviewLangAr': ['عربي', 'Arabic'],
   'bannerPreviewLangEn': ['English', 'English'],
+  // Wave 3 (PR 3A): Overview quick-task read-only status badges
+  'overviewTaskLiveOn': ['مباشر', 'Live'],
+  'overviewTaskBannerOn': ['مفعّل', 'On'],
+  'overviewTaskAlertsActive': ['{n} نشط', '{n} active'],
+  'overviewTaskInboxUnread': ['{n} غير مقروءة', '{n} unread'],
+  // End Wave 3 (PR 3A)
 };
 
 

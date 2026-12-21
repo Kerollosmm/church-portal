@@ -12,7 +12,7 @@ import '../../domain/cairo_time.dart';
 import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
-import '../../domain/rules.dart' show normalizeDigits, normalizeEgyptianPhone, usableWhatsappLink;
+import '../../domain/rules.dart' show isAlertVisible, normalizeDigits, normalizeEgyptianPhone, usableWhatsappLink;
 import '../../domain/season_preset.dart';
 import '../../domain/time_format.dart';
 import '../widgets/cards.dart' show whatsappGreen;
@@ -414,6 +414,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
             _featuresLoaded = true;
             _failed.remove(featuresKey);
             _clearStreamWatch(featuresKey);
+            _rescheduleRefresh();
           }),
           onError: (_) => setState(() {
             _failed.add(featuresKey);
@@ -469,19 +470,24 @@ class _OverviewScreenState extends State<OverviewScreen> {
     if (!mounted) return;
     final nowUtc = (widget.now?.call() ?? DateTime.now()).toUtc();
     var delay = _maxRefreshInterval;
+    void consider(DateTime? target) {
+      if (target == null || !target.isAfter(nowUtc)) return;
+      final d = target.difference(nowUtc);
+      if (d < delay) delay = d;
+    }
+
     for (final a in _currentAlerts()) {
+      if (!a.visible || !a.active) continue;
+      consider(a.startsAt?.toUtc());
       final ends = a.endsAt?.toUtc();
-      if (!a.visible || !a.active || ends == null) continue;
-      final enterWindow = ends.subtract(const Duration(hours: 48));
-      if (enterWindow.isAfter(nowUtc)) {
-        final d = enterWindow.difference(nowUtc);
-        if (d < delay) delay = d;
+      if (ends != null) {
+        consider(ends.subtract(const Duration(hours: 48)));
+        consider(ends.add(const Duration(milliseconds: 1)));
       }
-      final expireAt = ends.add(const Duration(milliseconds: 1));
-      if (expireAt.isAfter(nowUtc)) {
-        final d = expireAt.difference(nowUtc);
-        if (d < delay) delay = d;
-      }
+    }
+    final liveEnds = FeatureSettings.fromMap(_features?.data).today.liveEndsAt?.toUtc();
+    if (liveEnds != null) {
+      consider(liveEnds.add(const Duration(milliseconds: 1)));
     }
     if (delay < _minRefreshDelay) delay = _minRefreshDelay;
     _refreshTimer = Timer(delay, () {
@@ -694,76 +700,15 @@ class _OverviewScreenState extends State<OverviewScreen> {
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
         ),
         const SizedBox(height: 8),
-        Wrap(
-          key: const ValueKey('quick-tasks'),
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _taskButton(
-              context,
-              key: const ValueKey('task-live'),
-              icon: Icons.live_tv_outlined,
-              label: context.tr('task_live'),
-              onTap: () => onOpen('today'),
-            ),
-            _taskButton(
-              context,
-              key: const ValueKey('task-alerts'),
-              icon: Icons.notification_important_outlined,
-              label: context.tr('task_alerts'),
-              onTap: () => onOpen('alerts'),
-            ),
-            _taskButton(
-              context,
-              key: const ValueKey('task-banner'),
-              icon: Icons.announcement_outlined,
-              label: context.tr('task_banner'),
-              onTap: () => onOpen('banner'),
-            ),
-            _taskButton(
-              context,
-              key: const ValueKey('task-schedules'),
-              icon: Icons.access_time_outlined,
-              label: context.tr('task_schedules'),
-              onTap: () => onOpen('liturgies'),
-            ),
-            _taskButton(
-              context,
-              key: const ValueKey('task-announcement'),
-              icon: Icons.campaign_outlined,
-              label: context.tr('task_announcement'),
-              onTap: () => onOpen('app'),
-            ),
-            _taskButton(
-              context,
-              key: const ValueKey('task-inbox'),
-              icon: Icons.mark_email_unread_outlined,
-              label: context.tr('task_inbox'),
-              onTap: () => onOpen('messages'),
-            ),
-            _taskButton(
-              context,
-              key: const ValueKey('task-service'),
-              icon: Icons.volunteer_activism_outlined,
-              label: context.tr('task_service'),
-              onTap: () => onOpen('facilities'),
-            ),
-            _taskButton(
-              context,
-              key: const ValueKey('task-priest'),
-              icon: Icons.person_add_alt_1_outlined,
-              label: context.tr('task_priest'),
-              onTap: () => onOpen('priests'),
-            ),
-            if (widget.role == AdminRoles.owner)
-              _taskButton(
-                context,
-                key: const ValueKey('task-donations'),
-                icon: Icons.card_giftcard_outlined,
-                label: context.tr('task_donations'),
-                onTap: () => onOpen('donations'),
-              ),
-          ],
+        _buildQuickTasks(
+          context,
+          _OverviewTaskState(
+            features: f,
+            alerts: alertsList,
+            newMessages: newMessages,
+            newMessagesCapped: newMessagesCapped,
+            now: currentNow,
+          ),
         ),
         const SizedBox(height: 20),
         Card(
@@ -882,18 +827,122 @@ class _OverviewScreenState extends State<OverviewScreen> {
     );
   }
 
-  Widget _taskButton(
-    BuildContext context, {
-    required Key key,
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) =>
-      FilledButton.tonalIcon(
-        key: key,
-        onPressed: onTap,
-        icon: Icon(icon, size: 18),
-        label: Text(label),
+  static int _countActiveAlerts(List<Alert> alerts, DateTime now) =>
+      alerts.where((a) => a.visible && isAlertVisible(a, now)).length;
+
+  static String? _formatInboxBadge(int unread, {required bool capped}) {
+    if (unread <= 0) return null;
+    if (unread > 50) return '50+';
+    return capped ? '$unread+' : '$unread';
+  }
+
+  Map<String, _TaskBadge> _buildTaskBadges(BuildContext context, _OverviewTaskState state) {
+    final pal = context.pal;
+    final badges = <String, _TaskBadge>{};
+    if (state.features.today.liveOn(state.now)) {
+      badges['live'] = _TaskBadge(
+        key: const ValueKey('task-live-badge'),
+        text: context.tr('overviewTaskLiveOn'),
+        background: pal.live,
+        foreground: pal.onLive,
+      );
+    }
+    final activeAlerts = _countActiveAlerts(state.alerts, state.now);
+    if (activeAlerts > 0) {
+      badges['alerts'] = _TaskBadge(
+        key: const ValueKey('task-alerts-badge'),
+        text: '$activeAlerts',
+        semanticsLabel: context.tr('overviewTaskAlertsActive', {'n': '$activeAlerts'}),
+        background: pal.alert,
+        foreground: pal.onAlert,
+        ltr: true,
+      );
+    }
+    if (state.features.showHomeBlock(HomeBlocks.banner)) {
+      badges['banner'] = _TaskBadge(
+        key: const ValueKey('task-banner-badge'),
+        text: context.tr('overviewTaskBannerOn'),
+        background: pal.onPrimary,
+        foreground: pal.primary,
+      );
+    }
+    final inboxBadge = _formatInboxBadge(state.newMessages, capped: state.newMessagesCapped);
+    if (inboxBadge != null) {
+      badges['inbox'] = _TaskBadge(
+        key: const ValueKey('task-inbox-badge'),
+        text: inboxBadge,
+        semanticsLabel: context.tr('overviewTaskInboxUnread', {'n': inboxBadge}),
+        background: pal.alert,
+        foreground: pal.onAlert,
+        ltr: true,
+      );
+    }
+    return badges;
+  }
+
+  Widget _buildQuickTasks(BuildContext context, _OverviewTaskState state) {
+    final onOpen = widget.onOpen;
+    final badges = _buildTaskBadges(context, state);
+    final tasks = <_OverviewTaskSpec>[
+      _OverviewTaskSpec(const ValueKey('task-live'), Icons.live_tv_outlined, context.tr('task_live'), () => onOpen('today'), badges['live']),
+      _OverviewTaskSpec(const ValueKey('task-alerts'), Icons.notification_important_outlined, context.tr('task_alerts'), () => onOpen('alerts'), badges['alerts']),
+      _OverviewTaskSpec(const ValueKey('task-banner'), Icons.announcement_outlined, context.tr('task_banner'), () => onOpen('banner'), badges['banner']),
+      _OverviewTaskSpec(const ValueKey('task-schedules'), Icons.access_time_outlined, context.tr('task_schedules'), () => onOpen('liturgies')),
+      _OverviewTaskSpec(const ValueKey('task-announcement'), Icons.campaign_outlined, context.tr('task_announcement'), () => onOpen('app')),
+      _OverviewTaskSpec(const ValueKey('task-inbox'), Icons.mark_email_unread_outlined, context.tr('task_inbox'), () => onOpen('messages'), badges['inbox']),
+      _OverviewTaskSpec(const ValueKey('task-service'), Icons.volunteer_activism_outlined, context.tr('task_service'), () => onOpen('facilities')),
+      _OverviewTaskSpec(const ValueKey('task-priest'), Icons.person_add_alt_1_outlined, context.tr('task_priest'), () => onOpen('priests')),
+      if (widget.role == AdminRoles.owner)
+        _OverviewTaskSpec(const ValueKey('task-donations'), Icons.card_giftcard_outlined, context.tr('task_donations'), () => onOpen('donations')),
+    ];
+
+    return Wrap(
+      key: const ValueKey('quick-tasks'),
+      spacing: 8,
+      runSpacing: 8,
+      children: [for (final spec in tasks) _taskButton(context, spec)],
+    );
+  }
+
+  Widget _taskButton(BuildContext context, _OverviewTaskSpec spec) => FilledButton.tonalIcon(
+        key: spec.key,
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          tapTargetSize: MaterialTapTargetSize.padded,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        ),
+        onPressed: spec.onTap,
+        icon: Icon(spec.icon, size: 18),
+        label: spec.badge == null
+            ? Text(spec.label)
+            : Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(spec.label),
+                  _taskBadge(spec.badge!),
+                ],
+              ),
+      );
+
+  Widget _taskBadge(_TaskBadge badge) => Container(
+        key: badge.key,
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: badge.background,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          badge.text,
+          textDirection: badge.ltr ? TextDirection.ltr : null,
+          semanticsLabel: badge.semanticsLabel,
+          style: TextStyle(
+            color: badge.foreground,
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
       );
 
   static String _iconFor(String col) {
@@ -910,6 +959,50 @@ class _OverviewScreenState extends State<OverviewScreen> {
     }
     return d.id;
   }
+}
+
+class _OverviewTaskState {
+  final FeatureSettings features;
+  final List<Alert> alerts;
+  final int newMessages;
+  final bool newMessagesCapped;
+  final DateTime now;
+
+  const _OverviewTaskState({
+    required this.features,
+    required this.alerts,
+    required this.newMessages,
+    required this.newMessagesCapped,
+    required this.now,
+  });
+}
+
+class _TaskBadge {
+  final Key key;
+  final String text;
+  final String? semanticsLabel;
+  final Color background;
+  final Color foreground;
+  final bool ltr;
+
+  const _TaskBadge({
+    required this.key,
+    required this.text,
+    this.semanticsLabel,
+    required this.background,
+    required this.foreground,
+    this.ltr = false,
+  });
+}
+
+class _OverviewTaskSpec {
+  final Key key;
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final _TaskBadge? badge;
+
+  const _OverviewTaskSpec(this.key, this.icon, this.label, this.onTap, [this.badge]);
 }
 
 IconData adminIcon(String name) => switch (name) {
