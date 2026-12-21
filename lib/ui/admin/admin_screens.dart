@@ -290,16 +290,31 @@ class _OverviewScreenState extends State<OverviewScreen> {
   final Map<String, Timer> _streamTimers = {};
   AdminDoc? _features;
   bool _featuresLoaded = false;
+  bool _initializing = false;
   final List<StreamSubscription<Object?>> _subs = [];
   StreamSubscription<List<AdminDoc>>? _localMessagesSub;
   MessagesFeed? _sharedFeed;
   Timer? _refreshTimer;
 
+  void _safeSetState(VoidCallback fn) {
+    if (_initializing) {
+      fn();
+      return;
+    }
+    if (!mounted) return;
+    setState(fn);
+  }
+
   @override
   void initState() {
     super.initState();
-    _subscribeCollections();
-    _rescheduleRefresh();
+    _initializing = true;
+    try {
+      _subscribeCollections();
+      _rescheduleRefresh();
+    } finally {
+      _initializing = false;
+    }
   }
 
   @override
@@ -315,12 +330,21 @@ class _OverviewScreenState extends State<OverviewScreen> {
         shared.addListener(_onSharedFeedChanged);
         _syncSharedFeedWatch(shared);
       } else {
-        _subscribeLocalMessages();
+        _subscribeLocalMessagesWithInitGuard();
       }
     } else if (shared != null) {
       _syncSharedFeedWatch(shared);
     } else if (_localMessagesSub == null) {
+      _subscribeLocalMessagesWithInitGuard();
+    }
+  }
+
+  void _subscribeLocalMessagesWithInitGuard() {
+    _initializing = true;
+    try {
       _subscribeLocalMessages();
+    } finally {
+      _initializing = false;
     }
   }
 
@@ -353,9 +377,14 @@ class _OverviewScreenState extends State<OverviewScreen> {
       _timedOut.clear();
       _features = null;
       _featuresLoaded = false;
-      _subscribeCollections();
-      if (_sharedFeed == null) {
-        _subscribeLocalMessages();
+      _initializing = true;
+      try {
+        _subscribeCollections();
+        if (_sharedFeed == null) {
+          _subscribeLocalMessages();
+        }
+      } finally {
+        _initializing = false;
       }
     }
     _rescheduleRefresh();
@@ -394,32 +423,46 @@ class _OverviewScreenState extends State<OverviewScreen> {
     for (final n in _watchedCollections) {
       _startStreamTimer(n);
       _subs.add(widget.repo.watchActive(n).listen(
-            (d) => setState(() {
+            (d) => _safeSetState(() {
               _docs[n] = d;
               _failed.remove(n);
               _clearStreamWatch(n);
               if (n == 'alerts') _rescheduleRefresh();
             }),
-            onError: (_) => setState(() {
+            onError: (_) => _safeSetState(() {
               _failed.add(n);
               _clearStreamWatch(n);
             }),
+            onDone: () {
+              if (_docs.containsKey(n) || _failed.contains(n)) return;
+              _safeSetState(() {
+                _failed.add(n);
+                _clearStreamWatch(n);
+              });
+            },
           ));
     }
     const featuresKey = 'settings/features';
     _startStreamTimer(featuresKey);
     _subs.add(widget.repo.watchDoc(featuresKey).listen(
-          (d) => setState(() {
+          (d) => _safeSetState(() {
             _features = d;
             _featuresLoaded = true;
             _failed.remove(featuresKey);
             _clearStreamWatch(featuresKey);
             _rescheduleRefresh();
           }),
-          onError: (_) => setState(() {
+          onError: (_) => _safeSetState(() {
             _failed.add(featuresKey);
             _clearStreamWatch(featuresKey);
           }),
+          onDone: () {
+            if (_featuresLoaded || _failed.contains(featuresKey)) return;
+            _safeSetState(() {
+              _failed.add(featuresKey);
+              _clearStreamWatch(featuresKey);
+            });
+          },
         ));
   }
 
@@ -428,15 +471,22 @@ class _OverviewScreenState extends State<OverviewScreen> {
     const key = 'contact_messages';
     _startStreamTimer(key);
     _localMessagesSub = widget.repo.watchOpenMessages(limit: MessagesFeed.openPageSize).listen(
-          (d) => setState(() {
+          (d) => _safeSetState(() {
             _docs[key] = d;
             _failed.remove(key);
             _clearStreamWatch(key);
           }),
-          onError: (_) => setState(() {
+          onError: (_) => _safeSetState(() {
             _failed.add(key);
             _clearStreamWatch(key);
           }),
+          onDone: () {
+            if (_docs.containsKey(key) || _failed.contains(key)) return;
+            _safeSetState(() {
+              _failed.add(key);
+              _clearStreamWatch(key);
+            });
+          },
         );
   }
 
@@ -572,7 +622,10 @@ class _OverviewScreenState extends State<OverviewScreen> {
     final featuresFailed =
         _failed.contains('settings/features') || _timedOut.contains('settings/features');
     final messagesReady = sharedFeed != null ? sharedFeed.hasOpenData : _docs.containsKey('contact_messages');
-    final ready = !hasError && _featuresLoaded && _watchedCollections.every(_docs.containsKey) && messagesReady;
+    final collectionsReady = _watchedCollections.every(_docs.containsKey);
+    final hasAnyData = _featuresLoaded || _docs.isNotEmpty || messagesReady;
+    final isInitialLoading = !hasAnyData && !hasError;
+    final ready = !hasError && _featuresLoaded && collectionsReady && messagesReady;
 
     final edited = <(String, AdminDoc)>[
       for (final e in _docs.entries)
@@ -591,6 +644,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
           help: context.tr('help_overview'),
         ),
         const SizedBox(height: 16),
+        if (isInitialLoading)
+          _buildLoadingSkeleton(context)
+        else ...[
         Text(
           context.tr('attentionTitle'),
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
@@ -627,6 +683,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
                 builder: (context, constraints) {
                   final retryBtn = TextButton.icon(
                     key: const ValueKey('attention-retry'),
+                    style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                     onPressed: _retry,
                     icon: const Icon(Icons.refresh, size: 18),
                     label: Text(context.tr('retry')),
@@ -753,6 +810,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
                             if (featuresFailed)
                               TextButton.icon(
                                 key: const ValueKey('sections-retry'),
+                                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                                 onPressed: _retry,
                                 icon: const Icon(Icons.refresh, size: 18),
                                 label: Text(context.tr('retry')),
@@ -770,23 +828,131 @@ class _OverviewScreenState extends State<OverviewScreen> {
         const SizedBox(height: 20),
         Text(context.tr('recentEdits'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
         const SizedBox(height: 8),
-        if (edited.isEmpty)
-          Text(context.tr('noRecentEdits'), style: TextStyle(color: context.pal.muted))
-        else
-          Card(
-            child: Column(children: [
-              for (final e in edited.take(8))
-                ListTile(
-                  dense: true,
-                  leading: Icon(adminIcon(_iconFor(e.$1)), color: context.pal.primary),
-                  title: Text(_titleOf(e.$2), overflow: TextOverflow.ellipsis),
-                  subtitle: Text(context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(e.$2.updatedAt!)), 'u': ltrIsolate(e.$2.updatedBy)})),
-                ),
-            ]),
-          ),
+        _buildRecentEdits(context, edited, collectionsReady: collectionsReady, hasError: hasError),
+        ],
         ]),
       ),
     );
+  }
+
+  Widget _buildLoadingSkeleton(BuildContext context) {
+    final pal = context.pal;
+    final barColor = pal.surfaceAlt;
+    final border = Border.all(color: pal.hairline);
+    Widget box(double width, double height, {double radius = 8}) => Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: barColor,
+            borderRadius: BorderRadius.circular(radius),
+            border: border,
+          ),
+        );
+    return Semantics(
+      label: context.tr('overviewLoading'),
+      child: Column(
+        key: const ValueKey('overview-loading-skeleton'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Card(
+            key: const ValueKey('attention-loading'),
+            margin: EdgeInsets.zero,
+            color: pal.surface,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    context.tr('overviewLoading'),
+                    style: TextStyle(color: pal.muted, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 10),
+                  const LinearProgressIndicator(),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Align(alignment: AlignmentDirectional.centerStart, child: box(140, 18)),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final w in const [132.0, 118.0, 146.0, 128.0, 140.0, 116.0]) box(w, 48, radius: 24),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Card(
+            margin: EdgeInsets.zero,
+            color: pal.surface,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [box(180, 16), const SizedBox(height: 8), box(120, 14)],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Card(
+            margin: EdgeInsets.zero,
+            color: pal.surface,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  box(160, 16),
+                  const SizedBox(height: 12),
+                  box(double.infinity, 14),
+                  const SizedBox(height: 8),
+                  box(double.infinity, 14),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRecentEdits(
+    BuildContext context,
+    List<(String, AdminDoc)> edited, {
+    required bool collectionsReady,
+    required bool hasError,
+  }) {
+    if (edited.isNotEmpty) {
+      return Card(
+        child: Column(children: [
+          for (final e in edited.take(8))
+            ListTile(
+              dense: true,
+              leading: Icon(adminIcon(_iconFor(e.$1)), color: context.pal.primary),
+              title: Text(_titleOf(e.$2), overflow: TextOverflow.ellipsis),
+              subtitle: Text(
+                context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(e.$2.updatedAt!)), 'u': ltrIsolate(e.$2.updatedBy)}),
+              ),
+            ),
+        ]),
+      );
+    }
+    if (!collectionsReady && !hasError) {
+      return const Card(
+        key: ValueKey('recent-edits-loading'),
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: EdgeInsets.all(14),
+          child: LinearProgressIndicator(),
+        ),
+      );
+    }
+    if (hasError) {
+      return Text(context.tr('attentionLoadError'), style: TextStyle(color: context.pal.muted));
+    }
+    return Text(context.tr('noRecentEdits'), style: TextStyle(color: context.pal.muted));
   }
 
   Widget _attentionTile(BuildContext context, AttentionItem item, void Function(String) onOpen, {String? subtitle}) {

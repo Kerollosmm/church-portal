@@ -588,6 +588,7 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
     }
     _wasAllowed = true;
     return AdminDashboard(
+      key: ValueKey('admin-dashboard-${widget.uid}'),
       repo: widget.repo,
       uid: widget.uid,
       email: widget.email.isEmpty ? widget.uid : widget.email,
@@ -945,7 +946,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
   final GlobalKey _overviewKey = GlobalKey();
   final ScrollController _sidebarScrollController = ScrollController();
   late AdminSection _current = AdminSection.parse(widget.initial);
-  bool _overviewMounted = false;
+  late bool _overviewMounted = _current == AdminSection.overview;
   int _navEpoch = 0;
   bool _confirmingDiscard = false;
   late MessagesFeed _messagesFeed = MessagesFeed(widget.repo);
@@ -959,7 +960,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
   @override
   void didUpdateWidget(covariant AdminDashboard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.repo != oldWidget.repo) {
+    if (widget.repo != oldWidget.repo || widget.uid != oldWidget.uid) {
       _messagesFeed.dispose();
       _messagesFeed = MessagesFeed(widget.repo);
     }
@@ -1295,6 +1296,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
               child: child!,
             ),
             child: Scaffold(
+              backgroundColor: context.pal.background,
               appBar: AppBar(
                 title: Row(
                   children: [

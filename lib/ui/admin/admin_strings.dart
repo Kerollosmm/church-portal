@@ -1466,6 +1466,8 @@ const Map<String, List<String>> adminStrings = {
   'alertExpiryPlus48h': ['+٤٨ ساعة', '+48h'],
   'alertExpiryPlus7d': ['+٧ أيام', '+7d'],
   'alertExpiryClear': ['مسح', 'Clear'],
+  // Wave 4C: OverviewScreen post-login loading skeleton
+  'overviewLoading': ['جارٍ تحميل لوحة التحكم…', 'Loading dashboard overview…'],
 };
 
 
