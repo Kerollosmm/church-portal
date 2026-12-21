@@ -398,7 +398,7 @@ Future<void> showSeasonWorkspacePreview(
     WorkspaceSaveContext(seasonPayload: const {}, now: now, seasonTheme: features.occasions.themeForSeason(previewSeason.key), liveEnd: liveEnd),
   );
   final staged = SeasonPreset.fromMap(plan.docs['settings/features']?['seasonPreset']);
-  final previewFeatures = staged == null ? features : FeatureSettings.fromMap({...features.toMap(), 'seasonPreset': staged.toMap()});
+  final previewFeatures = staged == null ? features : features.withSeasonPreset(staged);
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,

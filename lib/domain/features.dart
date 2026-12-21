@@ -586,6 +586,44 @@ class FeatureSettings {
         reminderSources: reminderSources ?? this.reminderSources,
       );
 
+  /// Returns a copy with [preset] replacing [seasonPreset], preserving all
+  /// non-serialized fields such as [today], [dayEvents], and [programOptions].
+  FeatureSettings withSeasonPreset(SeasonPreset? preset) => FeatureSettings(
+        sections: sections,
+        homeOrder: homeOrder,
+        homeHidden: homeHidden,
+        heroTitleAr: heroTitleAr,
+        heroTitleEn: heroTitleEn,
+        heroSubtitleAr: heroSubtitleAr,
+        heroSubtitleEn: heroSubtitleEn,
+        bannerEnabled: bannerEnabled,
+        bannerAr: bannerAr,
+        bannerEn: bannerEn,
+        bannerLink: bannerLink,
+        theme: theme,
+        pageHeaders: pageHeaders,
+        footer: footer,
+        heroMotion: heroMotion,
+        heroSeasonTint: heroSeasonTint,
+        heroShowAddress: heroShowAddress,
+        aboutMilestones: aboutMilestones,
+        imageStyles: imageStyles,
+        dailyVerse: dailyVerse,
+        occasions: occasions,
+        errorReporting: errorReporting,
+        englishEnabled: englishEnabled,
+        today: today,
+        dayEvents: dayEvents,
+        programOptions: programOptions,
+        seasonVerses: seasonVerses,
+        seasonPreset: preset,
+        weddingBookingOff: weddingBookingOff,
+        install: install,
+        pushSettings: pushSettings,
+        notifyTypes: notifyTypes,
+        reminderSources: reminderSources,
+      );
+
   /// What visitors see at [instant] (ADR-042 / ADR-133).
   ///
   /// A staged preset overlays its ticked options only inside

@@ -6,12 +6,15 @@ import '../../data/admin_repository.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
+import '../../domain/program.dart' show isValidAttachmentUrl;
 import '../../domain/schedule.dart';
 import '../../domain/schedule_snapshot.dart';
 import '../../domain/time_format.dart';
+import '../../domain/today.dart';
 import '../widgets/deferred_date_localizations.dart';
 import 'admin_strings.dart';
 import 'state_switch.dart';
+import 'visitor_visual_summary_card.dart';
 
 /// The quick church moments an administrator checks most (minutes of day).
 const _quickTimes = [6 * 60, 8 * 60, 18 * 60, 23 * 60 + 30];
@@ -155,17 +158,25 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
       opts: widget.features.programOptions,
       includeUnannounced: true,
     );
+    final snapshot = resolveDayScheduleSnapshot(
+      source,
+      day: dayStart,
+      simInstant: simInstant,
+      storedSeasons: widget.seasons,
+      index: idx,
+    );
+    final effectiveFeatures = widget.features.effectiveAt(simInstant);
     final data = _PreviewData(
-      snapshot: resolveDayScheduleSnapshot(
-        source,
-        day: dayStart,
-        simInstant: simInstant,
-        storedSeasons: widget.seasons,
-        index: idx,
-      ),
-      features: widget.features.effectiveAt(simInstant),
+      snapshot: snapshot,
+      features: effectiveFeatures,
       opts: widget.features.programOptions,
       time: _time,
+      visualSummary: _buildVisualSummary(
+        snapshot: snapshot,
+        effectiveFeatures: effectiveFeatures,
+        simInstant: simInstant,
+        index: idx,
+      ),
     );
     _memoDay = _day;
     _memoTime = _time;
@@ -175,6 +186,41 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     _memoFeatures = widget.features;
     _memoData = data;
     return data;
+  }
+
+  VisitorVisualSummary _buildVisualSummary({
+    required DayScheduleSnapshot snapshot,
+    required FeatureSettings effectiveFeatures,
+    required DateTime simInstant,
+    required ScheduleIndex index,
+  }) {
+    final liturgicalDay = effectiveFeatures.today.liturgicalDay(simInstant);
+    final activeSeasonKeys = [for (final s in activeSeasonsAt(_previewSeasons!, simInstant)) s.key];
+    final themeResolution = effectiveFeatures.themeOn(liturgicalDay.date, activeSeasonKeys: activeSeasonKeys);
+    final themePalette = effectiveFeatures.occasions.paletteFor(themeResolution.theme);
+    final effectiveHeroMotion =
+        effectiveFeatures.heroMotion && !ThemePresets.requiresStaticHero(themeResolution.theme);
+    final topEvent = resolveTopEvent(
+      now: simInstant,
+      settings: effectiveFeatures.today,
+      events: effectiveFeatures.dayEvents,
+      liturgies: widget.liturgies,
+      seasons: _previewSeasons!,
+      index: index,
+    );
+    final pdfSeasons = [
+      for (final s in snapshot.seasonsInEffect)
+        if (isValidAttachmentUrl(s.program.attachmentUrl)) s,
+    ];
+    return VisitorVisualSummary(
+      themeResolution: themeResolution,
+      themePalette: themePalette,
+      effectiveHeroMotion: effectiveHeroMotion,
+      today: effectiveFeatures.today,
+      simInstant: simInstant,
+      topEvent: topEvent,
+      pdfSeasons: pdfSeasons,
+    );
   }
 
   Future<void> _pickDate() async {
@@ -237,12 +283,14 @@ class _PreviewData {
   final FeatureSettings features;
   final ProgramOptions opts;
   final TimeOfDay time;
+  final VisitorVisualSummary visualSummary;
 
   const _PreviewData({
     required this.snapshot,
     required this.features,
     required this.opts,
     required this.time,
+    required this.visualSummary,
   });
 
   String timeLabel(BuildContext context) =>
@@ -340,17 +388,21 @@ class _PreviewList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
+    return SingleChildScrollView(
       padding: const EdgeInsets.only(top: 8),
-      children: [
-        _FeaturePills(data: data),
-        _NowSection(data: data),
-        _NextSection(data: data),
-        _SeasonsSection(data: data),
-        _ServicesSection(data: data),
-        _SuppressedSection(data: data),
-        const SizedBox(height: 8),
-      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _FeaturePills(data: data),
+          VisitorVisualSummaryCard(summary: data.visualSummary),
+          _NowSection(data: data),
+          _NextSection(data: data),
+          _SeasonsSection(data: data),
+          _ServicesSection(data: data),
+          _SuppressedSection(data: data),
+          const SizedBox(height: 8),
+        ],
+      ),
     );
   }
 }
@@ -374,12 +426,13 @@ class _FeaturePills extends StatelessWidget {
 
   List<Widget> _pills(BuildContext context) {
     final f = data.features;
+    final theme = data.visualSummary.themeResolution.theme;
     return [
-      if (f.theme != ThemePresets.goldenHour)
-        _pill(context, const Key('preview-feature-theme'), context.tr('previewFeatureTheme', {'theme': _themeLabel(context, f.theme)})),
+      if (theme != ThemePresets.goldenHour)
+        _pill(context, const Key('preview-feature-theme'), context.tr('previewFeatureTheme', {'theme': _themeLabel(context, theme)})),
       if (!f.enabled(Sections.meetings))
         _pill(context, const Key('preview-feature-meetings-off'), context.tr('previewFeatureMeetingsOff')),
-      if (!f.heroMotion)
+      if (!data.visualSummary.effectiveHeroMotion)
         _pill(context, const Key('preview-feature-hero-motion-off'), context.tr('previewFeatureHeroMotionOff')),
       if (f.weddingBookingOff)
         _pill(context, const Key('preview-feature-wedding-off'), context.tr('previewFeatureWeddingOff')),
