@@ -1466,6 +1466,11 @@ const Map<String, List<String>> adminStrings = {
   'alertExpiryPlus48h': ['+٤٨ ساعة', '+48h'],
   'alertExpiryPlus7d': ['+٧ أيام', '+7d'],
   'alertExpiryClear': ['مسح', 'Clear'],
+  // Wave 4A: alert expiry Cairo-time validation message
+  'alertPreviewInvalidEndsAt': [
+    'تاريخ الانتهاء غير صالح — لن يظهر التنبيه للزوار حتى يتم تصحيحه.',
+    'Invalid end date — alert will not show to visitors until fixed.',
+  ],
   // Wave 4C: OverviewScreen post-login loading skeleton
   'overviewLoading': ['جارٍ تحميل لوحة التحكم…', 'Loading dashboard overview…'],
 };
