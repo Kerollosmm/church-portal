@@ -14,7 +14,6 @@ import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'helpers/poster_guard_helper.dart';
@@ -29,26 +28,24 @@ SeedData _loadSeed() {
   return SeedData(raw);
 }
 
-Future<GoRouter> _pumpHome(
-  WidgetTester tester,
-  SeedData seed, {
+Future<void> _pumpHome(
+  WidgetTester tester, {
   Size size = const Size(1366, 4800),
-  double dpr = 1.0,
   double textScale = 1.0,
-  String themePreset = ThemePresets.goldenHour,
 }) async {
-  tester.view.physicalSize = size * dpr;
-  tester.view.devicePixelRatio = dpr;
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
   final container = ProviderContainer(overrides: [
-    repositoryProvider.overrideWithValue(SeedRepository(seed)),
+    repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
     nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 4, 15, 10 * 60).toUtc())),
   ]);
   addTearDown(container.dispose);
 
   final router = container.read(routerProvider);
   const locale = Locale('ar');
+  const themePreset = ThemePresets.goldenHour;
   final palette = ThemePresets.palettes[themePreset]!;
   await tester.pumpWidget(UncontrolledProviderScope(
     container: container,
@@ -65,7 +62,6 @@ Future<GoRouter> _pumpHome(
     ),
   ));
   await tester.pumpAndSettle();
-  return router;
 }
 
 void main() {
@@ -136,7 +132,7 @@ void main() {
   group('UI-2 Home poster layout & RTL', () {
     testWidgets('desktop 1366px AR RTL renders transparent church, hero seal, espresso Next Service, 0-shadow grid, and footer rule',
         (tester) async {
-      await _pumpHome(tester, _loadSeed(), size: const Size(1366, 4800));
+      await _pumpHome(tester, size: const Size(1366, 4800));
 
       expect(tester.takeException(), isNull);
       final homeTree = find.byType(HomePage);
@@ -187,7 +183,7 @@ void main() {
     testWidgets('mobile 390px and 500px AR RTL omit hero seal, select church-800, and satisfy >= 48px targets with no overflow',
         (tester) async {
       for (final width in [390.0, 500.0]) {
-        await _pumpHome(tester, _loadSeed(), size: Size(width, 4800));
+        await _pumpHome(tester, size: Size(width, 4800));
         expect(tester.takeException(), isNull, reason: 'Overflow at width=$width');
 
         final heroImg = tester.widget<Image>(find.byKey(const Key('heroStill')));
@@ -201,7 +197,7 @@ void main() {
     });
 
     testWidgets('mobile 390px at 200% text scaling renders with zero overflow', (tester) async {
-      await _pumpHome(tester, _loadSeed(), size: const Size(390, 6400), textScale: 2.0);
+      await _pumpHome(tester, size: const Size(390, 6400), textScale: 2.0);
       expect(tester.takeException(), isNull);
       expect(find.byKey(const Key('heroTitle')), findsOneWidget);
       expect(find.byKey(const Key('homeNextServiceCard')), findsOneWidget);
