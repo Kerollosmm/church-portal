@@ -302,6 +302,11 @@ class SeasonThemeSwatchPreview extends StatelessWidget {
   }
 }
 
+String? _expiredOtherSeasonId(SeasonPreset? existing, String seasonId, DateTime now) {
+  if (existing == null || existing.seasonId == seasonId) return null;
+  return existing.expiredAt(now) ? existing.seasonId : null;
+}
+
 /// Commits `seasons/{id}` and staged `settings/features.seasonPreset` atomically.
 Future<bool> commitSeasonWorkspaceSave(
   AdminBackend repo,
@@ -314,7 +319,10 @@ Future<bool> commitSeasonWorkspaceSave(
   var blocked = false;
   final currentFeatures = (await repo.watchDoc('settings/features').first)?.data;
   final existing = SeasonPreset.fromMap(currentFeatures?['seasonPreset']);
-  final expiredOther = existing != null && existing.seasonId != season.id && existing.expiredAt(now) ? existing.seasonId : null;
+  final ownsPreset = existing?.seasonId == season.id;
+  final isUnownedDraft = !season.active && !ownsPreset;
+  if (isUnownedDraft && seasonPayload.isEmpty) return false;
+  final expiredOther = season.active ? _expiredOtherSeasonId(existing, season.id, now) : null;
   await repo.saveDocsFresh(
     ['settings/features', 'seasons/${season.id}', if (expiredOther != null) 'seasons/$expiredOther'],
     (cur) {

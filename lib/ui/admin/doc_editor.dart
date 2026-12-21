@@ -720,7 +720,12 @@ class DocEditorState extends State<DocEditor> {
       _values['replacesRegular'] = _wsOptions.contains(PresetOption.replaceRegular);
       _wsInitialLiveUrl = '';
     } else {
+      final isInactiveDraft = _values['active'] != true && own == null;
+      final defaults = isInactiveDraft
+          ? PresetRequest.workspaceDefaultsFor(key, seasonTheme: _liveFeatures.occasions.themeForSeason(key))
+          : const <String>{};
       _wsOptions = {
+        ...defaults,
         if (own != null) ...own.options,
         if (_values['replacesRegular'] != false) PresetOption.replaceRegular,
       };
@@ -2345,11 +2350,11 @@ class DocEditorState extends State<DocEditor> {
           widget.repo!,
           draft,
           _workspaceRequest(data),
-          seasonPayload: isNew ? withPresenceKeys('seasons', payload) : payload,
+          seasonPayload: !_persisted ? withPresenceKeys('seasons', payload) : payload,
           liveEnd: _workspaceLiveEnd(draft),
           now: _wsNow(),
         );
-        if (isNew) _createdDocId = targetId;
+        if (!_persisted) _createdDocId = targetId;
         _persisted = true;
         _initialValues = {..._initialValues, ...payload};
         _wsInitialOptions = Set.of(_wsOptions);

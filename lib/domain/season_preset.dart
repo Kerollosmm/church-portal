@@ -690,9 +690,19 @@ Map<String, Map<String, dynamic>> _seasonOnlyDocs(String seasonPath, Map<String,
 };
 
 WorkspaceSavePlan _emptyWorkspacePlan(String seasonPath, Season season, WorkspaceSaveContext ctx) {
-  final clearOwn = ctx.existingPreset?.seasonId == season.id;
+  final existing = ctx.existingPreset;
+  final clearOwn = existing != null && existing.seasonId == season.id;
+  final Map<String, dynamic>? features;
+  if (!clearOwn) {
+    features = null;
+  } else if (existing.isStaged) {
+    features = const {'seasonPreset': null};
+  } else {
+    final keys = [for (final k in ctx.sections.keys) k, if (!ctx.sections.containsKey('meetings')) 'meetings'];
+    features = planRestore(existing, sections: ctx.sections, sectionKeys: keys).features;
+  }
   return WorkspaceSavePlan({
-    if (clearOwn) 'settings/features': const {'seasonPreset': null},
+    'settings/features': ?features,
     ..._seasonOnlyDocs(seasonPath, ctx.seasonPayload),
   });
 }

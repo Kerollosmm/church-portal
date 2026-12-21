@@ -543,6 +543,16 @@ void _registerWorkspaceWidgetTests() {
       expect(batch['settings/features'], {'seasonPreset': null});
     });
 
+    testWidgets('editing an existing inactive draft preserves season fields with zero writes to live seasonPreset', _testEditInactiveDraftPreservesOtherPreset);
+
+    testWidgets('deactivating an active season that does not own seasonPreset leaves another active preset untouched', _testDeactivateUnownedLeavesOtherPreset);
+
+    testWidgets('activating an existing inactive fast draft stages seasonal defaults into seasonPreset', _testActivateInactiveKiahkDraftStagesDefaults);
+
+    testWidgets('draft to active transition hard-blocks 0-prayer replacement with zero writes', _testDraftToActiveZeroPrayersBlocked);
+
+    testWidgets('draft to active transition enforces >3-day replace guardrail before staging preset', _testDraftToActiveLongReplaceGuardrail);
+
     for (final width in [390.0, 1366.0]) {
       testWidgets('RTL Arabic layout renders draft-only notice without overflow at ${width.toInt()}px', (tester) async {
         final repo = _AtomicBackend();
@@ -557,4 +567,159 @@ void _registerWorkspaceWidgetTests() {
       });
     }
   });
+}
+
+Map<String, dynamic> _otherActiveFeaturesDoc() => {
+      'seasonPreset': SeasonPreset(
+        seasonId: 'lent27',
+        seasonKey: 'great_lent',
+        startsAt: _before.subtract(const Duration(days: 5)),
+        endsAt: _end,
+        options: const [PresetOption.weddingOff, PresetOption.theme],
+        isStaged: true,
+      ).toMap(),
+    };
+
+Future<void> _testEditInactiveDraftPreservesOtherPreset(WidgetTester tester) async {
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('hwDraft', {
+          'key': 'holy_week',
+          'nameAr': 'مسودة أسبوع الآلام',
+          'startsAt': _start,
+          'endsAt': _start.add(const Duration(days: 2)),
+          'active': false,
+          'replacesRegular': false,
+        }),
+      ],
+    },
+    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+  );
+
+  await _openExistingSeasonWorkspace(tester, repo, 'مسودة أسبوع الآلام');
+  expect(find.byKey(const Key('ws-draft-only-notice')), findsOneWidget);
+
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'مسودة محدثة');
+  await tester.enterText(find.byKey(const ValueKey('ws-pdf-url')), 'https://drive.google.com/file/d/draft/view');
+  await _tapKey(tester, const ValueKey('ws-opt-hideMeetings'));
+  await _tapKey(tester, const Key('editor-save'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final batch = repo.atomicBatches.single;
+  expect((batch.containsKey('settings/features'), batch['seasons/hwDraft']?['nameAr'], batch['seasons/hwDraft']?['attachmentUrl']),
+      (false, 'مسودة محدثة', 'https://drive.google.com/file/d/draft/view'));
+  expect(SeasonPreset.fromMap(repo.docs['settings/features']?['seasonPreset'])?.seasonId, 'lent27');
+}
+
+Future<void> _testDeactivateUnownedLeavesOtherPreset(WidgetTester tester) async {
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('rev27', {
+          'key': 'revival_moses',
+          'nameAr': 'نهضة الأنبا موسى',
+          'startsAt': _start,
+          'endsAt': _start.add(const Duration(days: 2)),
+          'active': true,
+          'replacesRegular': false,
+        }),
+      ],
+    },
+    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+  );
+
+  await _openExistingSeasonWorkspace(tester, repo, 'نهضة الأنبا موسى');
+  await _tapKey(tester, const ValueKey('field-active'));
+  await _tapKey(tester, const Key('editor-save'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final batch = repo.atomicBatches.single;
+  expect((batch.containsKey('settings/features'), batch['seasons/rev27']?['active']), (false, false));
+  expect(SeasonPreset.fromMap(repo.docs['settings/features']?['seasonPreset'])?.seasonId, 'lent27');
+}
+
+Future<void> _testActivateInactiveKiahkDraftStagesDefaults(WidgetTester tester) async {
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('kiahk27', {
+          'key': 'kiahk',
+          'nameAr': 'شهر كيهك',
+          'startsAt': _start,
+          'endsAt': _end,
+          'active': false,
+          'replacesRegular': false,
+        }),
+      ],
+    },
+  );
+
+  await _openExistingSeasonWorkspace(tester, repo, 'شهر كيهك');
+  expect((_switchVal(tester, const ValueKey('field-replacesRegular')), _switchVal(tester, const ValueKey('ws-opt-weddingOff')), _switchVal(tester, const ValueKey('ws-opt-theme'))),
+      (false, true, true));
+
+  await _tapKey(tester, const ValueKey('field-active'));
+  await _tapKey(tester, const Key('editor-save'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final batch = repo.atomicBatches.single;
+  final staged = SeasonPreset.fromMap(batch['settings/features']?['seasonPreset'])!;
+  expect((batch['seasons/kiahk27']?['active'], staged.seasonId, staged.isStaged), (true, 'kiahk27', true));
+  expect(staged.options, containsAll([PresetOption.weddingOff, PresetOption.theme]));
+  expect(staged.options, isNot(contains(PresetOption.replaceRegular)));
+}
+
+Future<void> _testDraftToActiveZeroPrayersBlocked(WidgetTester tester) async {
+  final emptyRepo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('pas27', {
+          'key': 'pascha',
+          'nameAr': 'عيد القيامة ٢٠٢٧',
+          'startsAt': _start,
+          'endsAt': _start.add(const Duration(days: 5)),
+          'active': false,
+          'replacesRegular': true,
+        }),
+      ],
+    },
+  );
+  await _openExistingSeasonWorkspace(tester, emptyRepo, 'عيد القيامة ٢٠٢٧');
+  await _tapKey(tester, const ValueKey('field-active'));
+  await _tapKey(tester, const Key('editor-save'));
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+  expect(emptyRepo.atomicBatches, isEmpty);
+}
+
+Future<void> _testDraftToActiveLongReplaceGuardrail(WidgetTester tester) async {
+  final readyRepo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('pas27', {
+          'key': 'pascha',
+          'nameAr': 'عيد القيامة ٢٠٢٧',
+          'startsAt': _start,
+          'endsAt': _start.add(const Duration(days: 5)),
+          'active': false,
+          'replacesRegular': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('p1', {'nameAr': 'قداس القيامة', 'seasonKey': 'pascha', 'weekday': 7, 'start': '07:00', 'visible': true}),
+      ],
+    },
+  );
+  await _openExistingSeasonWorkspace(tester, readyRepo, 'عيد القيامة ٢٠٢٧');
+  await _tapKey(tester, const ValueKey('field-active'));
+  await _tapKey(tester, const Key('editor-save'));
+  expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsOneWidget);
+  expect(find.byKey(const Key('presetReplaceLongWarn')), findsOneWidget);
+
+  await _tapKey(tester, const Key('seasonReplaceGuardrailConfirm'));
+  expect(readyRepo.atomicBatches, hasLength(1));
+  final batch = readyRepo.atomicBatches.single;
+  final staged = SeasonPreset.fromMap(batch['settings/features']?['seasonPreset'])!;
+  expect((batch['seasons/pas27']?['active'], staged.seasonId, staged.isStaged), (true, 'pas27', true));
+  expect(staged.options, containsAll([PresetOption.replaceRegular, PresetOption.theme]));
 }
