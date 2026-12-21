@@ -13,6 +13,20 @@ import 'freshness_stamp.dart';
 @visibleForTesting
 Future<void> Function(String url)? debugLaunchAdminWhatsAppUrl;
 
+/// Optional customization for [AdminWhatsAppShareSheet] (custom message
+/// formatter, initial language override, and non-blocking warning notices).
+class AdminWhatsAppShareOptions {
+  final String Function(bool arabic)? messageBuilder;
+  final List<String> warnings;
+  final bool? initialArabic;
+
+  const AdminWhatsAppShareOptions({
+    this.messageBuilder,
+    this.warnings = const [],
+    this.initialArabic,
+  });
+}
+
 /// Opens the deferred admin WhatsApp share sheet for either a single [item] or
 /// a multi-day seasonal program ([seasonHeader] + [seasonItems]).
 Future<void> showAdminWhatsAppShareSheet(
@@ -22,6 +36,7 @@ Future<void> showAdminWhatsAppShareSheet(
   SeasonWhatsAppHeader? seasonHeader,
   List<SeasonPrayerDraft>? seasonItems,
   DateTime? now,
+  AdminWhatsAppShareOptions? options,
 }) async {
   registerAdminStrings();
   await showModalBottomSheet<void>(
@@ -35,8 +50,9 @@ Future<void> showAdminWhatsAppShareSheet(
       seasonHeader: seasonHeader,
       seasonItems: seasonItems,
       now: now,
-      initialArabic: item?.arabic ?? context.isAr,
+      initialArabic: options?.initialArabic ?? item?.arabic ?? context.isAr,
       feedbackContext: context,
+      options: options,
     ),
   );
 }
@@ -51,6 +67,7 @@ class AdminWhatsAppShareSheet extends StatefulWidget {
   final DateTime? now;
   final bool initialArabic;
   final BuildContext? feedbackContext;
+  final AdminWhatsAppShareOptions? options;
 
   const AdminWhatsAppShareSheet({
     super.key,
@@ -61,6 +78,7 @@ class AdminWhatsAppShareSheet extends StatefulWidget {
     this.now,
     this.initialArabic = true,
     this.feedbackContext,
+    this.options,
   });
 
   bool get isSeasonProgram => seasonHeader != null && seasonItems != null;
@@ -96,6 +114,8 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
   }
 
   String _buildMessage() {
+    final customBuilder = widget.options?.messageBuilder;
+    if (customBuilder != null) return customBuilder(_arabic);
     if (widget.isSeasonProgram) {
       return formatSeasonProgramWhatsAppMessage(
         header: widget.seasonHeader!,
@@ -250,6 +270,29 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
         ),
       );
 
+  Widget? _warningsSection(BuildContext context) {
+    final warnings = widget.options?.warnings ?? const <String>[];
+    if (warnings.isEmpty) return null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        key: const Key('wa-sheet-warnings'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < warnings.length; i++) ...[
+            if (i > 0) const SizedBox(height: 6),
+            _noticeBanner(
+              context,
+              ValueKey('wa-sheet-warning-$i'),
+              warnings[i],
+              context.pal.alert,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final text = _controller.text.trim();
@@ -304,6 +347,7 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
                 context.pal.goldText,
               ),
             ],
+            ?_warningsSection(context),
             const SizedBox(height: 10),
             TextField(
               key: const Key('wa-sheet-preview'),

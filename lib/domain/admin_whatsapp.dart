@@ -450,8 +450,29 @@ String formatScheduledPushWhatsAppMessage(
   return _joinLines([title, body, url]);
 }
 
+bool _isSafeHttpsUrl(String raw) {
+  if (raw.isEmpty || raw.contains(RegExp(r'\s'))) return false;
+  final parsed = Uri.tryParse(raw);
+  if (parsed == null) return false;
+  return parsed.scheme == 'https' && parsed.host.isNotEmpty;
+}
+
+String? _resolveBannerShareUrl(
+  FeatureSettings features, {
+  required bool arabic,
+  required String origin,
+}) {
+  final safeOrigin = origin.trim().isEmpty ? kCanonicalOrigin : origin.trim();
+  final rawLink = features.bannerLink.trim();
+  if (_isSafeHttpsUrl(rawLink)) return rawLink;
+  final isInternalPath = rawLink.startsWith('/') && !rawLink.startsWith('//');
+  final path = isInternalPath ? rawLink : '/';
+  final item = AdminShareItem(collection: path, arabic: arabic, origin: safeOrigin);
+  return _attributedPath(features, path, item) ?? _attributedPath(features, '/', item);
+}
+
 /// Formats the top announcement banner from [features] into a clean WhatsApp
-/// message with an attributed `?src=wa` link (or the external banner link).
+/// message with an attributed `?src=wa` link (or a validated `https://` link).
 String formatBannerWhatsAppMessage(
   FeatureSettings features, {
   bool arabic = true,
@@ -464,14 +485,6 @@ String formatBannerWhatsAppMessage(
     arabic: arabic,
   );
   if (text.isEmpty) return '';
-  final rawLink = features.bannerLink.trim();
-  final String? url;
-  if (rawLink.startsWith('http://') || rawLink.startsWith('https://')) {
-    url = rawLink;
-  } else {
-    final path = rawLink.startsWith('/') ? rawLink : '/';
-    final item = AdminShareItem(collection: path, arabic: arabic, origin: origin);
-    url = _attributedPath(features, path, item) ?? _attributedPath(features, '/', item);
-  }
+  final url = _resolveBannerShareUrl(features, arabic: arabic, origin: origin);
   return _joinLines([text, url]);
 }
