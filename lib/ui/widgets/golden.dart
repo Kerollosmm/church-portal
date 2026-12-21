@@ -956,7 +956,7 @@ class _HeroStageState extends State<HeroStage>
         child: Stack(fit: StackFit.expand, children: [
           ColoredBox(
             key: const Key('heroBaseFill'),
-            color: art.dark ? art.background : AppColors.posterBrown,
+            color: art.dark ? art.background : art.poster.espressoSurface,
           ),
           kenBurns
               ? AnimatedBuilder(
