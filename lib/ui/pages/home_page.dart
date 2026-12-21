@@ -6,14 +6,18 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/bidi.dart';
+import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
-import '../../domain/reminders.dart' show isoDate;
+import '../../domain/reminders.dart' show EventKey, isoDate;
+import '../../domain/schedule.dart';
+import '../../domain/schedule_snapshot.dart';
 import '../../domain/season_verses.dart';
 import '../../domain/share.dart';
+import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/a11y.dart';
 import '../widgets/cards.dart';
@@ -22,6 +26,9 @@ import '../widgets/item_image.dart';
 import '../widgets/map_embed.dart';
 import '../widgets/milestone_card.dart';
 import '../widgets/golden.dart';
+import '../widgets/poster_system.dart';
+import '../widgets/program_details.dart' show servicePlace, serviceWithPlace;
+import '../widgets/remind_me.dart';
 import '../widgets/today_widgets.dart';
 import '../widgets/custom_section_widgets.dart' show CustomPageCard, categoryIcon;
 
@@ -119,17 +126,27 @@ class HomePage extends ConsumerWidget {
         return _DirectoryBlock(features: f);
       case HomeBlocks.map:
         final s = settings.value;
+        void retryMap() => ref.invalidate(settingsProvider);
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SectionTitle(context.tr('location'), accent: context.tr('accentLocation')),
+          PosterSectionHeader(title: context.tr('location'), accent: context.tr('accentLocation')),
+          const SizedBox(height: Space.m),
           if (s != null)
             ChurchMap(settings: s)
           else if (settings.hasError)
-            ErrorState(
-              key: const Key('homeMapError'),
-              onRetry: () => ref.invalidate(settingsProvider),
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              excludeFromSemantics: true,
+              onTap: retryMap,
+              child: PosterStateCard.error(
+                key: const Key('homeMapError'),
+                message: context.tr('loadFailed'),
+                icon: Icons.refresh,
+                retryLabel: context.tr('retry'),
+                onRetry: retryMap,
+              ),
             )
           else
-            const SkeletonBox(height: 360, radius: 16),
+            const PosterStateCard.loading(lineCount: 3, skeletonHeight: 280),
         ]);
     }
     return const SizedBox.shrink();
@@ -271,9 +288,373 @@ class _DeferredNextMassCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _DeferredHomeSection(
         storageKey: 'nextMass',
-        placeholder: const SkeletonBox(height: 200, radius: kPanelRadius),
-        builder: (_) => NextMassCard(wideLayout: wideLayout),
+        placeholder: const PosterStateCard.loading(
+          variant: PosterSurfaceVariant.espresso,
+          lineCount: 3,
+          skeletonHeight: 160,
+        ),
+        builder: (_) => _HomeNextServiceCard(wideLayout: wideLayout),
       );
+}
+
+class _HomeNextServiceCard extends ConsumerWidget {
+  final bool? wideLayout;
+  const _HomeNextServiceCard({this.wideLayout});
+
+  static String _hm(BuildContext context, DateTime t) {
+    final c = CairoTime.fromInstant(t);
+    final hm = '${c.hour.toString().padLeft(2, '0')}:${c.minute.toString().padLeft(2, '0')}';
+    return context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lits = ref.watch(liturgiesProvider);
+    final seasons = ref.watch(seasonsProvider);
+    final waitingSeasons = ref.watch(seasonsGateWaitingProvider);
+    final scheduleNow = ref.watch(seasonsScheduleNowProvider);
+
+    if ((!lits.hasValue && lits.hasError) || (!seasons.hasValue && seasons.hasError)) {
+      return PosterStateCard.error(
+        key: const Key('homeNextServiceError'),
+        variant: PosterSurfaceVariant.espresso,
+        message: context.tr('loadFailed'),
+        retryLabel: context.tr('retry'),
+        onRetry: () {
+          if (!lits.hasValue) ref.invalidate(liturgiesProvider);
+          if (!seasons.hasValue) ref.invalidate(seasonsProvider);
+        },
+      );
+    }
+    if ((!lits.hasValue && lits.isLoading) || waitingSeasons) {
+      return const PosterStateCard.loading(
+        key: Key('homeNextServiceLoading'),
+        variant: PosterSurfaceVariant.espresso,
+        lineCount: 3,
+        skeletonHeight: 160,
+      );
+    }
+    final s = ref.watch(settingsProvider).value;
+    final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
+    final loadedSeasons = seasons.value ?? const <Season>[];
+    final presentation = resolveNextMassPresentation(
+      ScheduleSource(liturgies: lits.value ?? const [], seasons: loadedSeasons, opts: opts),
+      now: scheduleNow,
+      index: ref.watch(scheduleIndexProvider),
+      precomputedResult: ref.watch(nextMassProvider),
+    );
+    final r = presentation.result;
+    if (r.isEmpty) {
+      return PosterStateCard.empty(
+        key: const Key('homeNextServiceEmpty'),
+        variant: PosterSurfaceVariant.espresso,
+        message: context.tr('noUpcoming'),
+        icon: Icons.event_busy,
+      );
+    }
+    final shown = [r.happeningNow, r.next].whereType<LiturgyOccurrence>();
+    final todayDay = CairoTime.startOfDay(CairoTime.fromInstant(scheduleNow));
+    final seasonal = activeSeasonsAt(loadedSeasons, scheduleNow).any((se) => se.replacesOn(todayDay)) ||
+        shown.any((o) => o.liturgy.type != 'mass');
+    final contactSettings = ref.watch(featuresProvider.select((f) => f.enabled(Sections.contactInfo))) ? s : null;
+    final body = _buildLoadedBody(
+      context,
+      ref,
+      (
+        result: r,
+        presentation: presentation,
+        opts: opts,
+        seasons: loadedSeasons,
+        settings: s,
+        contactSettings: contactSettings,
+        seasonal: seasonal,
+      ),
+    );
+    return PosterSurfaceCard(
+      key: const Key('homeNextServiceCard'),
+      variant: PosterSurfaceVariant.espresso,
+      padding: const EdgeInsets.all(Space.posterCard),
+      child: body,
+    );
+  }
+
+  Widget _buildLoadedBody(
+    BuildContext context,
+    WidgetRef ref,
+    ({
+      NextMassResult result,
+      NextMassPresentation presentation,
+      ProgramOptions opts,
+      List<Season> seasons,
+      ChurchSettings? settings,
+      ChurchSettings? contactSettings,
+      bool seasonal,
+    }) data,
+  ) {
+    final poster = context.pal.poster;
+    final r = data.result;
+    final children = <Widget>[
+      PosterSectionHeader(
+        title: context.tr(data.seasonal ? 'nextPrayer' : 'nextMass'),
+        titleSize: 22,
+        onEspresso: true,
+        trailing: TextButton.icon(
+          key: const Key('homeFullScheduleCta'),
+          onPressed: () => context.go('/mass-schedule'),
+          style: TextButton.styleFrom(
+            foregroundColor: poster.gold,
+            minimumSize: const Size(48, 48),
+          ),
+          icon: const Icon(Icons.calendar_month_rounded, size: 18),
+          label: Text(context.tr('fullSchedule')),
+        ),
+      ),
+      const SizedBox(height: Space.m),
+    ];
+    if (r.activeSeasons.isNotEmpty) {
+      children.add(Padding(
+        padding: const EdgeInsets.only(bottom: Space.s),
+        child: PosterStatusBadge(
+          label: seasonModeCardLabel(r.activeSeasons, arabic: context.isAr),
+          icon: Icons.auto_awesome,
+          tone: PosterBadgeTone.gold,
+        ),
+      ));
+    }
+    if (r.happeningNow != null) {
+      children.add(_buildHappeningNow(context, r.happeningNow!, data.opts, data.presentation.nowParallel));
+    }
+    if (r.next != null) {
+      return _buildNextOccurrence(context, ref, children, data);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children);
+  }
+
+  Widget _buildHappeningNow(
+    BuildContext context,
+    LiturgyOccurrence occ,
+    ProgramOptions opts,
+    List<Liturgy> nowParallel,
+  ) {
+    final poster = context.pal.poster;
+    final lineHasVenue = context.pick(occ.liturgy.placeAr, occ.liturgy.placeEn).trim().isEmpty;
+    final nowParallelText = parallelSummary(context, opts, nowParallel);
+    return Container(
+      key: const Key('happeningNowBox'),
+      padding: const EdgeInsets.all(10),
+      margin: const EdgeInsets.only(bottom: Space.m),
+      decoration: BoxDecoration(
+        color: poster.maroonSurface.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: poster.gold.withValues(alpha: 0.45), width: kPosterBorderWidth),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            PosterStatusBadge(label: context.tr('happeningNow'), icon: Icons.circle, tone: PosterBadgeTone.success),
+            Text(
+              serviceWithPlace(context, opts, occ.liturgy),
+              key: const Key('happeningNowLine'),
+              style: TextStyle(fontWeight: FontWeight.w700, color: poster.espressoInk),
+            ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsetsDirectional.only(top: 6),
+          child: Text(
+            context.tr('untilTime', {'t': _hm(context, occ.end)}),
+            key: const Key('happeningNowUntil'),
+            style: TextStyle(color: poster.gold, fontWeight: FontWeight.w700),
+          ),
+        ),
+        ProgramDetails(occ.liturgy.program, showVenue: !lineHasVenue, parallelText: nowParallelText),
+      ]),
+    );
+  }
+
+  Widget _buildNextOccurrence(
+    BuildContext context,
+    WidgetRef ref,
+    List<Widget> children,
+    ({
+      NextMassResult result,
+      NextMassPresentation presentation,
+      ProgramOptions opts,
+      List<Season> seasons,
+      ChurchSettings? settings,
+      ChurchSettings? contactSettings,
+      bool seasonal,
+    }) data,
+  ) {
+    final n = data.result.next!;
+    final dayLabel = switch (n.dayOffset) {
+      0 => context.tr('today'),
+      1 => context.tr('tomorrow'),
+      _ => context.inDays(n.dayOffset),
+    };
+    final timeRaw = context.isAr
+        ? formatRangeArabic(n.liturgy.start, n.liturgy.end)
+        : formatRangeLatin(n.liturgy.start, n.liturgy.end);
+    final liturgyTitle = context.pick(n.liturgy.nameAr, n.liturgy.nameEn);
+    final placeText = servicePlace(context, data.opts, n.liturgy);
+    final recurUntil = liturgyRecurUntil(n.liturgy, seasons: data.seasons, now: n.start);
+    final sharePath = n.liturgy.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule?season=0';
+    final shareTitle = '${context.tr(n.liturgy.type == 'mass' ? 'nextMass' : 'nextPrayer')} — $liturgyTitle';
+    final shareText = formatScheduleShareText(
+      title: shareTitle,
+      day: '$dayLabel • ${weekdayLabel(context, n.start.weekday)}',
+      time: timeRaw,
+      location: placeText,
+      path: sharePath,
+      highlightId: n.liturgy.id,
+      english: !context.isAr,
+    );
+    final calendarData = liturgyCalendarData(
+      context,
+      n.liturgy,
+      schedule: (startsAt: n.start, endsAt: n.end, recurUntil: recurUntil),
+      target: (
+        location: calendarLocation(context, data.contactSettings, place: placeText),
+        path: '$sharePath&highlight=${Uri.encodeQueryComponent(n.liturgy.id)}',
+      ),
+    );
+    final infoColumn = _buildNextInfoColumn(
+      context,
+      ref,
+      (occ: n, dayLabel: dayLabel, timeRaw: timeRaw, liturgyTitle: liturgyTitle, settings: data.settings),
+    );
+    final actions = _buildNextActions(
+      context,
+      (occ: n, recurUntil: recurUntil, shareTitle: shareTitle, shareText: shareText, sharePath: sharePath),
+    );
+    final useWideRow = wideLayout ?? (MediaQuery.sizeOf(context).width >= 600);
+    children.add(_buildNextRowOrStack(infoColumn, actions, wide: useWideRow));
+    return EventCardLongPress(
+      onLongPress: () => showEventCardMenu(
+        context,
+        title: liturgyTitle,
+        calendar: calendarData,
+        onShare: () => shareCardText(context, title: shareTitle, text: shareText),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children),
+    );
+  }
+
+  Widget _buildNextInfoColumn(
+    BuildContext context,
+    WidgetRef ref,
+    ({LiturgyOccurrence occ, String dayLabel, String timeRaw, String liturgyTitle, ChurchSettings? settings}) info,
+  ) {
+    final poster = context.pal.poster;
+    final n = info.occ;
+    final today = ref.watch(todaySettingsProvider);
+    final eve = today.isEveService(n.start, lat: info.settings?.lat, lng: info.settings?.lng);
+    final weekdayText = eve
+        ? context.tr('eveOf', {'d': weekdayLabel(context, CairoTime.at(n.start.year, n.start.month, n.start.day + 1).weekday)})
+        : weekdayLabel(context, n.start.weekday);
+    final tabPrimary = eve && n.dayOffset == 0 ? context.tr('tonight') : info.dayLabel;
+    final place = context.pick(n.liturgy.placeAr, n.liturgy.placeEn);
+    final audience = context.pick(n.liturgy.audienceAr, n.liturgy.audienceEn);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        PosterDateTab(
+          key: const Key('homeNextServiceDateTab'),
+          label: tabPrimary,
+          secondaryLabel: weekdayText,
+          selected: true,
+          isolateBidi: false,
+          onTap: () => context.go('/mass-schedule'),
+        ),
+        const SizedBox(height: Space.m),
+        Text(
+          info.liturgyTitle,
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: poster.espressoInk),
+        ),
+        if (info.timeRaw.isNotEmpty) ...[
+          const SizedBox(height: Space.xs),
+          Text(
+            posterIsolateBidi(info.timeRaw),
+            textDirection: context.isAr ? TextDirection.rtl : TextDirection.ltr,
+            style: displayStyle(context, size: 26, color: poster.gold, height: 1.3),
+          ),
+        ],
+        if (place.isNotEmpty) ...[
+          const SizedBox(height: Space.xs),
+          Text(place, style: TextStyle(color: poster.espressoMuted, fontSize: 14, height: 1.5)),
+        ],
+        if (audience.isNotEmpty)
+          Text(audience, style: TextStyle(color: poster.espressoMuted, fontSize: 13.5, height: 1.5)),
+      ],
+    );
+  }
+
+  List<Widget> _buildNextActions(
+    BuildContext context,
+    ({LiturgyOccurrence occ, DateTime? recurUntil, String shareTitle, String shareText, String sharePath}) info,
+  ) {
+    final poster = context.pal.poster;
+    final n = info.occ;
+    final isWeekly = n.liturgy.date == null;
+    return [
+      RemindMeButton(
+        eventKey: EventKey.liturgy(n.liturgy.id),
+        occurrence: isWeekly ? null : isoDate(CairoTime.calendarDate(n.liturgy.date!)),
+        title: {'ar': n.liturgy.nameAr, 'en': n.liturgy.nameEn},
+        startsAt: n.start,
+        endsAt: n.end,
+        recurring: isWeekly,
+        recurUntil: info.recurUntil,
+      ),
+      OutlinedButton.icon(
+        key: const Key('nextMassWhatsappShare'),
+        style: OutlinedButton.styleFrom(
+          backgroundColor: poster.espressoSurface,
+          foregroundColor: poster.espressoInk,
+          side: BorderSide(color: poster.gold, width: kPosterBorderWidth),
+          minimumSize: const Size(48, 48),
+        ),
+        onPressed: () => openUrl(
+          whatsappShareUri(
+            title: info.shareTitle,
+            text: info.shareText,
+            path: info.sharePath,
+            english: !context.isAr,
+          ).toString(),
+        ),
+        icon: const Icon(Icons.chat_rounded, size: 18),
+        label: Text(context.tr('shareWhatsapp')),
+      ),
+    ];
+  }
+
+  Widget _buildNextRowOrStack(Widget infoColumn, List<Widget> actions, {required bool wide}) {
+    if (!wide) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          infoColumn,
+          const SizedBox(height: Space.m),
+          Wrap(spacing: 8, runSpacing: 8, children: actions),
+        ],
+      );
+    }
+    return Row(
+      key: const Key('nextMassWideRow'),
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: infoColumn),
+        const SizedBox(width: 16),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 280),
+          child: Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: actions),
+        ),
+      ],
+    );
+  }
 }
 
 class _DeferredAnnouncementBanner extends StatelessWidget {
@@ -303,15 +684,16 @@ class _MilestonesBlock extends StatelessWidget {
   Widget build(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionTitle(context.tr('ourStory'), accent: context.tr('accentStory')),
+          PosterSectionHeader(title: context.tr('ourStory'), accent: context.tr('accentStory')),
+          const SizedBox(height: Space.m),
           _DeferredHomeSection(
             storageKey: 'milestones',
-            placeholder: const SkeletonList(count: 4, itemHeight: 120),
+            placeholder: const PosterStateCard.loading(lineCount: 4, skeletonHeight: 280),
             builder: (_) => AsyncSection<List<Milestone>>(
               provider: milestonesProvider,
               retry: milestonesProvider,
               isEmpty: (d) => d.isEmpty,
-              loading: const SkeletonList(count: 4, itemHeight: 120),
+              loading: const PosterStateCard.loading(lineCount: 4, skeletonHeight: 280),
               builder: (context, items) => ResponsiveGrid(
                 children: [for (final m in items) MilestoneCard(m, key: ValueKey('homeMilestone-${m.id}'))],
               ),
@@ -361,11 +743,35 @@ class _DirectoryBlock extends ConsumerWidget {
 
   static Widget _section(BuildContext context, List<Widget> cards) {
     if (cards.isEmpty) return const SizedBox.shrink();
+    final poster = context.pal.poster;
+    final tileTheme = Theme.of(context).copyWith(
+      cardTheme: CardThemeData(
+        color: poster.parchmentTranslucent,
+        elevation: 0,
+        shadowColor: Colors.transparent,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(kPosterRadius),
+          side: BorderSide(
+            color: poster.goldBorder.withValues(alpha: 0.55),
+            width: kPosterBorderWidth,
+          ),
+        ),
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionTitle(context.tr('directory'), accent: context.tr('accentServices')),
-        ResponsiveGrid(alignment: WrapAlignment.center, children: cards),
+        PosterSectionHeader(
+          title: context.tr('directory'),
+          accent: context.tr('accentServices'),
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: Space.m),
+        Theme(
+          data: tileTheme,
+          child: ResponsiveGrid(alignment: WrapAlignment.center, children: cards),
+        ),
       ],
     );
   }
@@ -432,7 +838,8 @@ class _FeaturedPagesContent extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionTitle(context.tr('featuredPagesTitle')),
+          PosterSectionHeader(title: context.tr('featuredPagesTitle')),
+          const SizedBox(height: Space.m),
           if (pages.length == 1)
             Center(
               child: ConstrainedBox(
@@ -561,130 +968,226 @@ class _Hero extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final s = settings.value;
-    final hasError = s == null && settings.hasError;
+    ref.watch(activeThemeProvider);
     final w = MediaQuery.sizeOf(context).width;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     final wide = w >= 900;
     final narrow = w < 600;
+    final pal = context.pal;
+    final pad = narrow ? 16.0 : (wide ? 40.0 : 24.0);
+    final churchAsset = ArtAssets.churchHeroForWidth(w);
+    final sealAsset = ArtAssets.sealForSlot(72, dpr: dpr);
+    return ConstrainedBox(
+      key: const Key('homeHero'),
+      constraints: BoxConstraints(minHeight: wide ? 780 : (narrow ? 680 : 740)),
+      child: ColoredBox(
+        color: pal.poster.espressoSurface,
+        child: Stack(children: [
+          ..._buildHeroBackdrop(context, churchAsset, wide: wide, narrow: narrow),
+          if (wide)
+            PositionedDirectional(
+              top: 20,
+              end: 24,
+              child: PosterSealMedallion(
+                key: const Key('homeHeroSeal'),
+                size: 72,
+                image: AssetImage(sealAsset),
+                slotCacheWidth: slotCacheWidth(context, sealAsset, 72, maxDpr: 2.0),
+              ),
+            ),
+          Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 960),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(pad, wide ? 48 : 40, pad, wide ? 240 : 200),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: _buildHeroForeground(context, ref, wide: wide, narrow: narrow),
+                ),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  List<Widget> _buildHeroBackdrop(
+    BuildContext context,
+    String churchAsset, {
+    required bool wide,
+    required bool narrow,
+  }) {
+    final pal = context.pal;
+    return [
+      Positioned.fill(
+        child: ExcludeSemantics(
+          child: DecoratedBox(
+            key: const Key('heroWarmthBackdrop'),
+            decoration: BoxDecoration(
+              gradient: heroGoldenPosterGradient(pal, includeSeasonTint: features.heroSeasonTint),
+            ),
+          ),
+        ),
+      ),
+      Positioned.fill(
+        child: ExcludeSemantics(
+          child: Padding(
+            padding: EdgeInsets.only(top: wide ? 110 : (narrow ? 120 : 112)),
+            child: sceneArt(
+              context,
+              Image.asset(
+                churchAsset,
+                key: const Key('heroStill'),
+                fit: BoxFit.contain,
+                alignment: Alignment.bottomCenter,
+                gaplessPlayback: true,
+                cacheWidth: heroCacheWidth(context, churchAsset),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Positioned.fill(
+        child: ExcludeSemantics(
+          child: IgnorePointer(
+            child: DecoratedBox(
+              key: const Key('heroBottomFade'),
+              decoration: BoxDecoration(gradient: bottomFadeScrimGradient(pal.background)),
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: wide ? 112 : 84,
+        child: ExcludeSemantics(
+          child: IgnorePointer(
+            child: CustomPaint(
+              key: const Key('heroMistArc'),
+              painter: HeroMistArcPainter(mistColor: pal.background),
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  Widget _buildHeroForeground(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool wide,
+    required bool narrow,
+  }) {
+    final s = settings.value;
+    final hasError = s == null && settings.hasError;
     final f = features;
     final readingsIso = isoDate(ref.watch(liturgicalDayProvider.select((d) => d.date)));
     final title = s == null ? '' : context.pick(f.heroTitleAr, f.heroTitleEn);
     final subtitle = s == null ? '' : context.pick(f.heroSubtitleAr, f.heroSubtitleEn);
-    final pad = narrow ? 16.0 : (wide ? 40.0 : 24.0);
     final address = s == null ? '' : context.pick(s.addressAr, s.addressEn);
     final heroLine = subtitle.isNotEmpty ? subtitle : (f.heroShowAddress ? address : '');
-
-    final text = Column(crossAxisAlignment: CrossAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
+    return Column(crossAxisAlignment: CrossAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
       if (hasError)
-        TextScrim(
-          opacity: 0.84,
-          child: ErrorState(
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: PosterStateCard.error(
             key: const Key('heroError'),
+            variant: PosterSurfaceVariant.espresso,
+            message: context.tr('loadFailed'),
+            retryLabel: context.tr('retry'),
             onRetry: () => ref.invalidate(settingsProvider),
           ),
         )
-      else if (s == null) ...[
-        const SkeletonBox(height: 34, width: 300),
-        const SizedBox(height: 12),
-        const SkeletonBox(height: 20, width: 220),
-      ] else ...[
-        TextScrim(
-          opacity: 0.84,
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: narrow ? 8 : 36, vertical: 12),
-            child: PosterHeading(
-              title.isNotEmpty ? title : context.pick(s.nameAr, s.nameEn),
-              key: const Key('heroTitle'),
-              accent: context.tr('heroAccent'),
-              size: wide ? 56 : (narrow ? 34 : 44),
-              glow: true,
-            ),
-          ),
+      else if (s == null)
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: const PosterStateCard.loading(variant: PosterSurfaceVariant.espresso, lineCount: 2),
+        )
+      else ...[
+        PosterSectionHeader(
+          key: const Key('heroTitle'),
+          title: title.isNotEmpty ? title : context.pick(s.nameAr, s.nameEn),
+          accent: context.tr('heroAccent'),
+          titleSize: wide ? 44 : (narrow ? 30 : 38),
+          textAlign: TextAlign.center,
+          onEspresso: true,
         ),
-        // The admin's hero subtitle as a ribbon; the address only when the
-        // admin switches it on (features.heroShowAddress, default off): it
-        // lives on the contact page, in the footer and on the map.
         if (heroLine.isNotEmpty) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: Space.s),
           TitleRibbon(heroLine, key: const Key('heroRibbon'), icon: subtitle.isNotEmpty ? null : Icons.place_outlined),
         ],
       ],
-      const SizedBox(height: 20),
-      Wrap(
-        key: const Key('heroCtaCluster'),
-        alignment: WrapAlignment.center,
-        spacing: 12,
-        runSpacing: 10,
-        children: [
-          if (f.routeEnabled('/mass-schedule'))
-            FilledButton.icon(
-              onPressed: () => context.go('/mass-schedule'),
-              icon: const Icon(Icons.access_time_filled_rounded, size: 20),
-              label: Text(context.tr('massSchedule')),
-            ),
-          if (f.routeEnabled('/readings'))
-            OutlinedButton.icon(
-              key: const Key('heroReadingsButton'),
-              onPressed: () => context.go('/readings/$readingsIso'),
-              icon: const Icon(Icons.menu_book_rounded, size: 20),
-              label: Text(context.tr('readings')),
-            ),
-          if (f.routeEnabled('/donations'))
-            OutlinedButton.icon(
-              key: const Key('heroDonationsButton'),
-              onPressed: () => context.go('/donations'),
-              icon: const Icon(Icons.card_giftcard_rounded, size: 20),
-              label: Text(context.tr('donations')),
-            ),
-          if (f.routeEnabled('/about'))
-            OutlinedButton.icon(
-              onPressed: () => context.go('/about'),
-              icon: const Icon(Icons.church_outlined, size: 20),
-              label: Text(context.tr('aboutChurchCta')),
-            )
-          else if (f.routeEnabled('/contact'))
-            OutlinedButton.icon(
-              onPressed: () => context.go('/contact'),
-              icon: const Icon(Icons.call_rounded, size: 20),
-              label: Text(context.tr('contact')),
-            ),
-        ],
-      ),
+      const SizedBox(height: Space.l),
+      _buildCtaCluster(context, f, readingsIso),
       if (s != null) ...[
-        const SizedBox(height: 24),
-        // Verse of the day (settings/features.dailyVerse, ADR-024 / ADR-172):
-        // placed below the primary CTAs so post-idle hydration fades in
-        // smoothly without shifting any interactive button above it.
+        const SizedBox(height: Space.xl),
         const HeroVerse(),
       ],
     ]);
+  }
 
-    return ConstrainedBox(
-      key: const Key('homeHero'),
-      // Room under the content for the church rising from the mist.
-      constraints: BoxConstraints(minHeight: wide ? 780 : (narrow ? 700 : 760)),
-      child: Stack(children: [
-        Positioned.fill(
-          child: HeroStage(
-            image: narrow ? ArtAssets.heroTall : ArtAssets.heroWide,
-            alignment: Alignment.bottomCenter,
-            motion: ref.watch(effectiveHeroMotionProvider),
-            tint: f.heroSeasonTint,
-            video: ArtAssets.heroVideo,
-            poster: narrow ? ArtAssets.heroPosterTall : ArtAssets.heroPoster,
+  Widget _buildCtaCluster(BuildContext context, FeatureSettings f, String readingsIso) {
+    final poster = context.pal.poster;
+    final primaryStyle = FilledButton.styleFrom(
+      backgroundColor: poster.parchmentSurface,
+      foregroundColor: poster.parchmentInk,
+      minimumSize: const Size(48, 48),
+      side: BorderSide(color: poster.gold, width: kPosterBorderWidth),
+    );
+    final secondaryStyle = OutlinedButton.styleFrom(
+      backgroundColor: poster.espressoTranslucent,
+      foregroundColor: poster.espressoInk,
+      minimumSize: const Size(48, 48),
+      side: BorderSide(color: poster.gold.withValues(alpha: 0.8), width: kPosterBorderWidth),
+    );
+    return Wrap(
+      key: const Key('heroCtaCluster'),
+      alignment: WrapAlignment.center,
+      spacing: 12,
+      runSpacing: 10,
+      children: [
+        if (f.routeEnabled('/mass-schedule'))
+          FilledButton.icon(
+            style: primaryStyle,
+            onPressed: () => context.go('/mass-schedule'),
+            icon: const Icon(Icons.access_time_filled_rounded, size: 20),
+            label: Text(context.tr('massSchedule')),
           ),
-        ),
-        Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 960),
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(pad, wide ? 56 : 52, pad, wide ? 260 : 220),
-              child: SizedBox(width: double.infinity, child: text),
-            ),
+        if (f.routeEnabled('/readings'))
+          OutlinedButton.icon(
+            key: const Key('heroReadingsButton'),
+            style: secondaryStyle,
+            onPressed: () => context.go('/readings/$readingsIso'),
+            icon: const Icon(Icons.menu_book_rounded, size: 20),
+            label: Text(context.tr('readings')),
           ),
-        ),
-      ]),
+        if (f.routeEnabled('/donations'))
+          OutlinedButton.icon(
+            key: const Key('heroDonationsButton'),
+            style: secondaryStyle,
+            onPressed: () => context.go('/donations'),
+            icon: const Icon(Icons.card_giftcard_rounded, size: 20),
+            label: Text(context.tr('donations')),
+          ),
+        if (f.routeEnabled('/about'))
+          OutlinedButton.icon(
+            style: secondaryStyle,
+            onPressed: () => context.go('/about'),
+            icon: const Icon(Icons.church_outlined, size: 20),
+            label: Text(context.tr('aboutChurchCta')),
+          )
+        else if (f.routeEnabled('/contact'))
+          OutlinedButton.icon(
+            style: secondaryStyle,
+            onPressed: () => context.go('/contact'),
+            icon: const Icon(Icons.call_rounded, size: 20),
+            label: Text(context.tr('contact')),
+          ),
+      ],
     );
   }
 }
@@ -700,7 +1203,7 @@ class _PatronsTeaser extends ConsumerWidget {
   static const _skeleton = Padding(
     key: Key('patronsBandSkeleton'),
     padding: EdgeInsets.only(top: 28),
-    child: SkeletonBox(height: 240, radius: 28),
+    child: PosterStateCard.loading(lineCount: 3, skeletonHeight: 180),
   );
 
   @override
@@ -792,8 +1295,9 @@ class _PatronsTeaserContent extends ConsumerWidget {
           if (path != null) DetailsLink(path: path, title: name, id: saint.id),
         ],
       );
-      return WarmPanel(
+      return PosterSurfaceCard(
         key: ValueKey('homePatron-${saint.id}'),
+        variant: PosterSurfaceVariant.parchment,
         padding: EdgeInsets.zero,
         child: DetailTapArea(
           path: path,
@@ -869,15 +1373,20 @@ class _PatronsTeaserContent extends ConsumerWidget {
               28,
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              TextScrim(
-                opacity: 0.8,
-                bleed: const EdgeInsets.symmetric(horizontal: 56, vertical: 28),
-                child: SectionTitle(
-                  context.tr('patronsOfOurChurch'),
+              PosterSurfaceCard(
+                variant: PosterSurfaceVariant.parchment,
+                padding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: Space.m),
+                child: PosterSectionHeader(
+                  title: context.tr('patronsOfOurChurch'),
                   accent: context.tr('accentPatrons'),
-                  trailing: TextButton(onPressed: () => context.go('/about'), child: Text(context.tr('aboutChurchCta'))),
+                  trailing: TextButton(
+                    style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                    onPressed: () => context.go('/about'),
+                    child: Text(context.tr('aboutChurchCta')),
+                  ),
                 ),
               ),
+              const SizedBox(height: Space.m),
               panels,
             ]),
           ),
@@ -938,29 +1447,21 @@ class _QuickContacts extends ConsumerWidget {
     return AsyncSection<ChurchSettings>(
       provider: settingsProvider,
       retry: settingsProvider,
-      loading: const SkeletonBox(height: 200, radius: 20),
-      builder: (context, s) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              ExcludeSemantics(child: Icon(Icons.call_rounded, color: context.pal.primary)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(context.tr('phones'),
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: context.pal.primary)),
-              ),
-            ]),
-            const SizedBox(height: 8),
-            for (final p in s.phones.take(3)) PhoneRow(phone: p),
-            const SizedBox(height: 6),
-            TextButton.icon(
-              onPressed: () => context.go('/contact'),
-              icon: const Icon(Icons.more_horiz),
-              label: Text(context.tr('contact')),
-            ),
-          ]),
-        ),
+      loading: const PosterStateCard.loading(lineCount: 3, skeletonHeight: 160),
+      builder: (context, s) => PosterSurfaceCard(
+        variant: PosterSurfaceVariant.parchment,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          PosterSectionHeader(title: context.tr('phones'), titleSize: 20),
+          const SizedBox(height: Space.s),
+          for (final p in s.phones.take(3)) PhoneRow(phone: p),
+          const SizedBox(height: 6),
+          TextButton.icon(
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            onPressed: () => context.go('/contact'),
+            icon: const Icon(Icons.more_horiz),
+            label: Text(context.tr('contact')),
+          ),
+        ]),
       ),
     );
   }
@@ -1069,8 +1570,18 @@ class HaloText extends StatelessWidget {
 class HeroVerse extends ConsumerWidget {
   const HeroVerse({super.key});
 
-  static Widget _loadingSlot(BuildContext context) =>
-      SizedBox(key: const Key('heroVerseLoading'), height: MediaQuery.sizeOf(context).width < 600 ? 148 : 124);
+  static Widget _loadingSlot(BuildContext context) {
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 640),
+      child: PosterStateCard.loading(
+        key: const Key('heroVerseLoading'),
+        variant: PosterSurfaceVariant.parchment,
+        lineCount: 2,
+        skeletonHeight: narrow ? 96 : 76,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1111,77 +1622,84 @@ class HeroVerse extends ConsumerWidget {
     // the Arabic text with its Arabic reference (never mixed).
     final shown = verse.display(english: !context.isAr);
     final reference = shown.ref;
-    final ground = context.pal.background;
     final readingsEnabled = features.routeEnabled('/readings');
     final readingsPath = '/readings/${isoDate(liturgicalDate)}?tab=verse';
 
+    final poster = context.pal.poster;
     final verseContent = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
-      child: TextScrim(
+      child: PosterSurfaceCard(
         key: const Key('heroVerse'),
-        opacity: ThemePalette.verseScrimAlpha,
-        bleed: const EdgeInsets.symmetric(horizontal: 64, vertical: 40),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: narrow ? 8 : 26, vertical: 6),
-          child: Semantics(
-            container: true,
-            label: context.tr('dailyVerse'),
-            child: Column(children: [
-              Semantics(
-                attributedLabel: !context.isAr && shown.rtl
-                    ? localizedAttributedString('«${shown.text}»', locale: const Locale('ar'))
-                    : null,
-                child: HaloText(shown.rtl ? '«${shown.text}»' : '“${shown.text}”',
-                    key: const Key('dailyVerseText'),
-                    ground: ground,
-                    textAlign: TextAlign.center,
-                    textDirection: shown.rtl ? TextDirection.rtl : TextDirection.ltr,
-                    style: AppFonts.script(
-                        size: shown.rtl ? (narrow ? 20 : 24) : (narrow ? 18 : 22),
-                        color: context.pal.ink,
-                        height: shown.rtl ? 1.8 : 1.5)),
+        variant: PosterSurfaceVariant.parchment,
+        padding: EdgeInsets.symmetric(horizontal: narrow ? 14 : 24, vertical: 14),
+        child: Semantics(
+          container: true,
+          label: context.tr('dailyVerse'),
+          child: Column(children: [
+            Semantics(
+              attributedLabel: !context.isAr && shown.rtl
+                  ? localizedAttributedString('«${shown.text}»', locale: const Locale('ar'))
+                  : null,
+              child: Text(
+                shown.rtl ? '«${shown.text}»' : '“${shown.text}”',
+                key: const Key('dailyVerseText'),
+                textAlign: TextAlign.center,
+                textDirection: shown.rtl ? TextDirection.rtl : TextDirection.ltr,
+                style: AppFonts.script(
+                  size: shown.rtl ? (narrow ? 20 : 24) : (narrow ? 18 : 22),
+                  color: poster.parchmentInk,
+                  height: shown.rtl ? 1.8 : 1.5,
+                ),
               ),
-              if (reference.isNotEmpty) ...[
-                () {
-                  final refRtl = shown.rtl || reference != verse.refEn.trim();
-                  final displayRef = formatBidiScriptureRef(reference, isRtl: refRtl);
-                  return Semantics(
-                    attributedLabel: !context.isAr && refRtl
-                        ? localizedAttributedString(reference, locale: const Locale('ar'))
-                        : null,
-                    child: HaloText(displayRef,
-                        key: const Key('dailyVerseRef'),
-                        ground: ground,
-                        textDirection: refRtl ? TextDirection.rtl : TextDirection.ltr,
-                        style: TextStyle(color: context.pal.goldText, fontSize: 13, fontWeight: FontWeight.w700)),
-                  );
-                }(),
-              ],
-              const SizedBox(height: 4),
-              Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
-                if (readingsEnabled)
-                  Flexible(
-                    child: TextButton.icon(
-                      key: const Key('heroVerseReadingsLink'),
-                      onPressed: () => context.go(readingsPath),
-                      style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: context.pal.primary),
-                      icon: const Icon(Icons.menu_book_rounded, size: 16),
-                      label: Text(context.tr('readReadings'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ),
+            ),
+            if (reference.isNotEmpty) ...[
+              const SizedBox(height: Space.xs),
+              () {
+                final refRtl = shown.rtl || reference != verse.refEn.trim();
+                final displayRef = formatBidiScriptureRef(reference, isRtl: refRtl);
+                return Semantics(
+                  attributedLabel: !context.isAr && refRtl
+                      ? localizedAttributedString(reference, locale: const Locale('ar'))
+                      : null,
+                  child: Text(
+                    displayRef,
+                    key: const Key('dailyVerseRef'),
+                    textAlign: TextAlign.center,
+                    textDirection: refRtl ? TextDirection.rtl : TextDirection.ltr,
+                    style: TextStyle(color: context.pal.goldText, fontSize: 13, fontWeight: FontWeight.w700),
                   ),
-                CompactShareButton(
-                  key: const Key('heroVerseShareButton'),
-                  title: context.tr('dailyVerse'),
-                  color: context.pal.primary,
-                  onTap: () => shareCardText(
-                    context,
-                    title: context.tr('dailyVerse'),
-                    text: formatVerseShareText(verse: shown.text, ref: reference, path: readingsEnabled ? readingsPath : '/', english: !context.isAr),
+                );
+              }(),
+            ],
+            const SizedBox(height: Space.xs),
+            Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
+              if (readingsEnabled)
+                Flexible(
+                  child: TextButton.icon(
+                    key: const Key('heroVerseReadingsLink'),
+                    onPressed: () => context.go(readingsPath),
+                    style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: context.pal.primary),
+                    icon: const Icon(Icons.menu_book_rounded, size: 16),
+                    label: Text(context.tr('readReadings'), maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ),
-              ]),
+              CompactShareButton(
+                key: const Key('heroVerseShareButton'),
+                title: context.tr('dailyVerse'),
+                color: context.pal.primary,
+                onTap: () => shareCardText(
+                  context,
+                  title: context.tr('dailyVerse'),
+                  text: formatVerseShareText(
+                    verse: shown.text,
+                    ref: reference,
+                    path: readingsEnabled ? readingsPath : '/',
+                    english: !context.isAr,
+                  ),
+                ),
+              ),
             ]),
-          ),
+          ]),
         ),
       ),
     );

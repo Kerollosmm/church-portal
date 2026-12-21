@@ -11,8 +11,8 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
-import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -323,7 +323,7 @@ void main() {
         expect(repo.alertsCalls, 1);
         expect(repo.liturgiesCalls, 1);
         expect(repo.seasonsCalls, 1);
-        expect(find.byType(NextMassCard), findsOneWidget);
+        expect(find.byKey(const Key('homeNextServiceCard')), findsOneWidget);
         expect(find.text('القداس الأول'), findsOneWidget);
 
         // Continue scrolling through remaining below-fold discovery sections.
@@ -343,7 +343,7 @@ void main() {
 
         await tester.scrollUntilVisible(
           find.byKey(const ValueKey('homeMilestone-ms-1')),
-          400,
+          200,
           scrollable: scrollable,
         );
         expect(repo.milestonesCalls, 1);
@@ -461,8 +461,16 @@ void main() {
 
         final scrollable = find.descendant(of: find.byType(PageBody), matching: find.byType(Scrollable)).first;
         await tester.scrollUntilVisible(
-          find.byType(NextMassCard),
-          350,
+          find.text('تنويه عاجل عن القداس'),
+          250,
+          scrollable: scrollable,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('تنويه عاجل عن القداس'), findsOneWidget);
+
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('homeNextServiceCard')),
+          250,
           scrollable: scrollable,
         );
         await tester.pumpAndSettle();
@@ -470,7 +478,6 @@ void main() {
         expect(repo.alertsCalls, 1);
         expect(repo.liturgiesCalls, 1);
         expect(repo.seasonsCalls, 1);
-        expect(find.text('تنويه عاجل عن القداس'), findsOneWidget);
         expect(find.text('القداس الأول'), findsOneWidget);
 
         // Deep discovery sections still unsubscribed until scrolled near them.
@@ -587,26 +594,26 @@ void main() {
 
         final scrollable = find.descendant(of: find.byType(PageBody), matching: find.byType(Scrollable)).first;
         await tester.scrollUntilVisible(
-          find.byType(NextMassCard),
+          find.byKey(const Key('homeNextServiceLoading')),
           350,
           scrollable: scrollable,
         );
         await tester.pump();
 
-        // Subscribed once; loading skeleton visible inside NextMassCard while stream is pending.
+        // Subscribed once; loading skeleton visible inside Next Service card while stream is pending.
         expect(repo.liturgiesCalls, 1);
         expect(repo.alertsCalls, 1);
-        expect(find.byType(NextMassCard), findsOneWidget);
+        expect(find.byKey(const Key('homeNextServiceLoading')), findsOneWidget);
         expect(
-          find.descendant(of: find.byType(NextMassCard), matching: find.byType(SkeletonBox)),
+          find.byType(PosterStateCard),
           findsWidgets,
         );
 
-        // Emit empty liturgies -> EmptyState renders cleanly inside NextMassCard.
+        // Emit empty liturgies -> PosterStateCard.empty renders cleanly inside Next Service card.
         liturgiesCtrl.add(const []);
         await tester.pumpAndSettle();
         expect(
-          find.descendant(of: find.byType(NextMassCard), matching: find.byType(EmptyState)),
+          find.byKey(const Key('homeNextServiceEmpty')),
           findsOneWidget,
         );
       },

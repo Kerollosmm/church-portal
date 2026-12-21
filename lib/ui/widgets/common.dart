@@ -1290,6 +1290,29 @@ class _FooterState extends ConsumerState<Footer> {
                     ),
                   ),
                 ),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: 2,
+                  child: DecoratedBox(
+                    key: const Key('footerGoldTopRule'),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: AlignmentDirectional.centerStart,
+                        end: AlignmentDirectional.centerEnd,
+                        colors: [
+                          Colors.transparent,
+                          context.pal.poster.goldDeep,
+                          context.pal.poster.gold,
+                          context.pal.poster.goldDeep,
+                          Colors.transparent,
+                        ],
+                        stops: const [0.0, 0.2, 0.5, 0.8, 1.0],
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -1309,10 +1332,20 @@ class _FooterState extends ConsumerState<Footer> {
                   key: const Key('footerPanel'),
                   padding: EdgeInsets.all(wide ? 28 : 18),
                   decoration: BoxDecoration(
-                    color: context.pal.panel,
-                    borderRadius: BorderRadius.circular(kPanelRadius),
-                    border: Border.all(color: context.pal.ornamentLine),
-                    boxShadow: context.pal.panelShadow,
+                    color: context.pal.poster.parchmentTranslucent,
+                    borderRadius: BorderRadius.circular(kPosterRadius),
+                    border: Border.all(
+                      color: context.pal.poster.goldBorder.withValues(alpha: 0.55),
+                      width: kPosterBorderWidth,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: context.pal.shadow(0.18),
+                        blurRadius: 20,
+                        offset: const Offset(0, 8),
+                        spreadRadius: -10,
+                      ),
+                    ],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,

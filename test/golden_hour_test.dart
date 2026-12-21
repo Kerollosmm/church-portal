@@ -273,8 +273,10 @@ void main() {
 
   testWidgets('home: hero stage, accent + title, patrons band follows the saints switch', (tester) async {
     await _pump(tester, _seedWith(const {}));
-    expect(find.byKey(const Key('homeHero')), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const Key('homeHero')), matching: find.byType(HeroStage)), findsOneWidget);
+    final homeHero = find.byKey(const Key('homeHero'));
+    expect(homeHero, findsOneWidget);
+    expect(find.descendant(of: homeHero, matching: find.byKey(const Key('heroStill'))), findsOneWidget);
+    expect(find.descendant(of: homeHero, matching: find.byKey(const Key('heroWarmthBackdrop'))), findsOneWidget);
     expect(find.text('Welcome to'), findsOneWidget);
     expect(find.byKey(const ValueKey('homePatron-maximus-domadius')), findsOneWidget);
     // No uploaded icon (golden rule 9): the painted patron fills the halo.
@@ -452,64 +454,46 @@ void main() {
     expect(BottomFeather.cssMask, endsWith('rgba(0,0,0,0.0) 100.0%)'));
   });
 
-  testWidgets('hero seams: every stage layer is full-bleed (not capped at 1200), feathered, scrims bleed', (tester) async {
+  testWidgets('hero seams: every stage layer is full-bleed (not capped at 1200) and feathered into parchment', (tester) async {
     await _pump(tester, _seedWith(const {}), size: const Size(1600, 5000));
     final hero = find.byKey(const Key('homeHero'));
     final heroRect = tester.getRect(hero);
     expect(heroRect.width, 1600, reason: 'full width, outside the content cap');
-    final stage = find.descendant(of: hero, matching: find.byType(HeroStage));
-    expect(tester.getRect(stage), heroRect);
-    // Still + rays dissolve into the page via a full-bleed canvas scrim (no line where the hero ends).
-    final bottomFade = find.descendant(of: stage, matching: find.byKey(const Key('heroBottomFade')));
+    final backdrop = find.descendant(of: hero, matching: find.byKey(const Key('heroWarmthBackdrop')));
+    expect(backdrop, findsOneWidget);
+    expect(tester.getRect(backdrop), heroRect);
+    final bottomFade = find.descendant(of: hero, matching: find.byKey(const Key('heroBottomFade')));
     expect(bottomFade, findsOneWidget);
     expect(tester.getRect(bottomFade), heroRect);
-    expect(tester.getRect(find.descendant(of: stage, matching: find.byKey(const Key('heroStill')))), heroRect);
-    // The title glow is a radial bleed bigger than the text, not a box.
-    final scrim = find.ancestor(
-        of: find.descendant(of: hero, matching: find.byKey(const Key('heroTitle'))), matching: find.byType(TextScrim));
-    final glow = tester.getRect(find.descendant(of: scrim, matching: find.byKey(const Key('textScrimGlow'))));
-    final text = tester.getRect(find.descendant(of: scrim, matching: find.byKey(const Key('heroTitle'))));
-    expect(glow.left, lessThan(text.left - 40));
-    expect(glow.top, lessThan(text.top - 30));
-    expect(glow.bottom, greaterThan(text.bottom + 30));
-    // The verse of the day sits on the same kind of soft glow (no panel).
-    final verse = find.descendant(of: hero, matching: find.byKey(const Key('heroVerse')));
-    if (verse.evaluate().isNotEmpty) {
-      final vGlow = tester.getRect(find.descendant(of: verse, matching: find.byKey(const Key('textScrimGlow'))));
-      final vText = tester.getRect(find.descendant(of: verse, matching: find.byKey(const Key('dailyVerseText'))));
-      expect(vGlow.left, lessThan(vText.left - 40));
-      expect(vGlow.top, lessThan(vText.top - 20));
-    }
+    expect(find.descendant(of: hero, matching: find.byKey(const Key('heroMistArc'))), findsOneWidget);
+    final still = tester.widget<Image>(find.descendant(of: hero, matching: find.byKey(const Key('heroStill'))));
+    expect(_assetName(still.image), ArtAssets.church1200);
+    expect(find.descendant(of: hero, matching: find.byKey(const Key('homeHeroSeal'))), findsOneWidget);
+    expect(find.descendant(of: hero, matching: find.byKey(const Key('heroTitle'))), findsOneWidget);
+    expect(find.descendant(of: hero, matching: find.byKey(const Key('heroVerse'))), findsOneWidget);
   });
 
-  testWidgets('phone home hero is a static poster: no video, haze, or blurred rays', (tester) async {
+  testWidgets('phone home hero uses responsive church-800.webp with zero video, haze, rays, or corner seal', (tester) async {
     await _pump(tester, _seedWith(const {}), size: const Size(390, 3000));
-    final stage = tester.widget<HeroStage>(
-        find.descendant(of: find.byKey(const Key('homeHero')), matching: find.byType(HeroStage)));
-    expect(stage.video, ArtAssets.heroVideo, reason: 'the clip stays configured for desktop widths');
-    expect(stage.poster, ArtAssets.heroPosterTall);
-    expect(stage.image, ArtAssets.heroTall);
-    expect(stage.motion, isTrue, reason: 'heroMotion defaults on');
-    final still = tester.widget<Image>(find.descendant(of: find.byType(HeroStage), matching: find.byKey(const Key('heroStill'))));
-    expect(_assetName(still.image), ArtAssets.heroPosterTall);
+    final hero = find.byKey(const Key('homeHero'));
+    final still = tester.widget<Image>(find.descendant(of: hero, matching: find.byKey(const Key('heroStill'))));
+    expect(_assetName(still.image), ArtAssets.church800);
     expect(find.byKey(const Key('heroStill')), findsOneWidget);
+    expect(find.byKey(const Key('homeHeroSeal')), findsNothing);
     expect(find.byKey(const Key('heroHaze')), findsNothing);
     expect(find.byWidgetPredicate((w) => w is CustomPaint && w.painter is LightRaysPainter), findsNothing);
   });
 
-  testWidgets('desktop home hero keeps the wide clip and the light rays', (tester) async {
+  testWidgets('desktop home hero uses responsive church-1000.webp at 1400px with corner seal and zero ShaderMask', (tester) async {
     await _pump(tester, _seedWith(const {}), size: const Size(1400, 3000));
-    final stage = tester.widget<HeroStage>(
-        find.descendant(of: find.byKey(const Key('homeHero')), matching: find.byType(HeroStage)));
-    expect(stage.video, ArtAssets.heroVideo);
-    expect(stage.poster, ArtAssets.heroPoster);
-    final still = tester.widget<Image>(find.descendant(of: find.byType(HeroStage), matching: find.byKey(const Key('heroStill'))));
-    // flutter test freezes motion, so the painting shows instead of the poster-under-video.
-    expect(_assetName(still.image), ArtAssets.heroWide);
-    expect(find.byWidgetPredicate((w) => w is CustomPaint && w.painter is LightRaysPainter), findsOneWidget);
+    final hero = find.byKey(const Key('homeHero'));
+    final still = tester.widget<Image>(find.descendant(of: hero, matching: find.byKey(const Key('heroStill'))));
+    expect(_assetName(still.image), ArtAssets.church1000);
+    expect(find.descendant(of: hero, matching: find.byKey(const Key('homeHeroSeal'))), findsOneWidget);
+    expect(find.byType(ShaderMask), findsNothing);
   });
 
-  testWidgets('hero plays only the bundled clip, even with a stored YouTube library (ADR-036)', (tester) async {
+  testWidgets('home hero ignores stored YouTube library and renders transparent church cutout (ADR-036 / UI-2)', (tester) async {
     await _pump(
         tester,
         _seedWith(const {}, features: const {
@@ -521,11 +505,10 @@ void main() {
           },
         }),
         size: const Size(1280, 3000));
-    final stage = tester.widget<HeroStage>(
-        find.descendant(of: find.byKey(const Key('homeHero')), matching: find.byType(HeroStage)));
-    expect(stage.video, ArtAssets.heroVideo);
-    expect(stage.poster, ArtAssets.heroPoster);
-    expect(stage.image, ArtAssets.heroWide);
+    final hero = find.byKey(const Key('homeHero'));
+    final still = tester.widget<Image>(find.descendant(of: hero, matching: find.byKey(const Key('heroStill'))));
+    expect(_assetName(still.image), ArtAssets.church1000);
+    expect(find.descendant(of: hero, matching: find.byKey(const Key('homeHeroSeal'))), findsOneWidget);
   });
 
   testWidgets('seal tab: new seal on a gold ring with a soft shadow', (tester) async {
@@ -643,13 +626,13 @@ void main() {
           _seedWith(const {}),
           options: (size: const Size(1400, 3000), reduceMotion: false, themePreset: ThemePresets.resurrection),
         );
-        final stage = find.byType(HeroStage);
-        expect(stage, findsWidgets);
-        final firstStage = stage.first;
-        expect(find.descendant(of: firstStage, matching: find.byType(AnimatedOpacity)), findsNothing);
-        expect(find.descendant(of: firstStage, matching: find.byType(ShaderMask)), findsNothing);
-        expect(find.descendant(of: firstStage, matching: find.byKey(const Key('heroBottomFade'))), findsOneWidget);
-        expect(find.descendant(of: firstStage, matching: find.byKey(const Key('heroSeasonTint'))), findsOneWidget);
+        final homeHero = find.byKey(const Key('homeHero'));
+        expect(homeHero, findsOneWidget);
+        expect(find.descendant(of: homeHero, matching: find.byType(AnimatedOpacity)), findsNothing);
+        expect(find.descendant(of: homeHero, matching: find.byType(ShaderMask)), findsNothing);
+        expect(find.descendant(of: homeHero, matching: find.byKey(const Key('heroWarmthBackdrop'))), findsOneWidget);
+        expect(find.descendant(of: homeHero, matching: find.byKey(const Key('heroBottomFade'))), findsOneWidget);
+        expect(find.descendant(of: homeHero, matching: find.byKey(const Key('heroMistArc'))), findsOneWidget);
 
         final patronsBand = find.byKey(const Key('patronsBand'));
         expect(patronsBand, findsOneWidget);

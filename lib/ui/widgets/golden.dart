@@ -16,7 +16,13 @@ import 'hero_feather.dart';
 import 'hero_motion_flag.dart';
 import 'hero_video.dart' deferred as hero_clip;
 
-export 'hero_feather.dart' show BottomFeather, bottomFadeScrimGradient, foldBottomFeatherIntoGradient;
+export 'hero_feather.dart'
+    show
+        BottomFeather,
+        HeroMistArcPainter,
+        bottomFadeScrimGradient,
+        foldBottomFeatherIntoGradient,
+        heroGoldenPosterGradient;
 
 /// "Golden hour" building blocks (docs/design/direction.md, ADR-022): the
 /// warm backdrop, translucent panels, the hanging seal tab, poster headings,
@@ -41,6 +47,29 @@ class ArtAssets {
   static const heroVideo = 'assets/video/hero_clouds.mp4';
   static const heroPoster = 'assets/art/hero_poster.webp';
   static const heroPosterTall = 'assets/art/hero_poster_tall.webp';
+  // Owner-approved enhanced transparent church cutout & seal WebPs (UI-2).
+  static const church800 = 'assets/art/church-800.webp';
+  static const church1000 = 'assets/art/church-1000.webp';
+  static const church1200 = 'assets/art/church-1200.webp';
+  static const seal200 = 'assets/art/seal-200.webp';
+  static const seal512 = 'assets/art/seal-512.webp';
+
+  /// Responsive transparent church hero asset for [logicalWidth]:
+  /// - Mobile (`< 700`): `church-800.webp` (~94 KB <= 95 KB budget)
+  /// - Tablet & standard desktop (`700..1439`, incl. 1366 px): `church-1000.webp` (~130 KB; + seal-200 ~158 KB <= 170 KB)
+  /// - Wide desktop (`>= 1440`): `church-1200.webp` (~166 KB)
+  static String churchHeroForWidth(double logicalWidth) {
+    if (logicalWidth < 700) return church800;
+    if (logicalWidth < 1440) return church1000;
+    return church1200;
+  }
+
+  /// Responsive parish seal WebP for a circular medallion of [logicalSize] dp
+  /// with DPR capped at `min(dpr, 2.0)`.
+  static String sealForSlot(double logicalSize, {double dpr = 1.0}) {
+    final cappedDpr = math.min(dpr <= 0 ? 1.0 : dpr, 2.0);
+    return (logicalSize * cappedDpr).round() <= 200 ? seal200 : seal512;
+  }
 
   /// Intrinsic pixel width, so a decode size never upscales the bitmap.
   static int? pixelWidth(String asset) => switch (asset) {
@@ -53,6 +82,11 @@ class ArtAssets {
         clouds => 960,
         saintMoses => 720,
         saintMaximusDomadius => 720,
+        church800 => 800,
+        church1000 => 1000,
+        church1200 => 1200,
+        seal200 => 200,
+        seal512 => 512,
         _ => null,
       };
 
@@ -131,12 +165,20 @@ String heroStillAsset({
 int? heroCacheWidth(BuildContext context, String asset) =>
     slotCacheWidth(context, asset, MediaQuery.sizeOf(context).width);
 
-/// Decode width for [asset] inside a slot of [logicalWidth] dp, or null when
-/// the physical slot width is already at least the bitmap's intrinsic width.
-int? slotCacheWidth(BuildContext context, String asset, double logicalWidth) {
+/// Decode width for [asset] inside a slot of [logicalWidth] dp, optionally
+/// capping DPR at [maxDpr], or null when the physical slot width is already at
+/// least the bitmap's intrinsic width.
+int? slotCacheWidth(
+  BuildContext context,
+  String asset,
+  double logicalWidth, {
+  double? maxDpr,
+}) {
   final cap = ArtAssets.pixelWidth(asset);
   if (cap == null) return null;
-  final px = (logicalWidth * MediaQuery.devicePixelRatioOf(context)).round();
+  final rawDpr = MediaQuery.devicePixelRatioOf(context);
+  final dpr = maxDpr != null ? math.min(rawDpr, maxDpr) : rawDpr;
+  final px = (logicalWidth * dpr).round();
   if (px <= 0 || px >= cap) return null;
   return px;
 }

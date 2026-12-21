@@ -7,6 +7,7 @@ import '../../core/theme.dart';
 import '../../domain/models.dart';
 import '../../state/providers.dart';
 import 'map_embed_stub.dart' if (dart.library.js_interop) 'map_embed_web.dart' as platform;
+import 'poster_system.dart';
 
 /// Builds the map view for an embed URL (iframe on web, [fallback] elsewhere).
 typedef MapViewBuilder = Widget Function(BuildContext context, String embedUrl, Widget fallback);
@@ -25,7 +26,9 @@ class ChurchMap extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final isOnline = ref.watch(connectivityProvider).value ?? ref.watch(connectivityEnvProvider).isOnline;
     final fallback = _fallback(context);
-    return Card(
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      padding: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SizedBox(
@@ -35,7 +38,7 @@ class ChurchMap extends ConsumerWidget {
               : fallback,
         ),
         Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               ExcludeSemantics(child: Icon(Icons.location_on, color: context.pal.primary)),
@@ -48,11 +51,13 @@ class ChurchMap extends ConsumerWidget {
             const SizedBox(height: 10),
             Wrap(spacing: 8, runSpacing: 8, children: [
               FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
                 onPressed: () => openUrl(mapsSearchUrl(settings)),
                 icon: const Icon(Icons.map_outlined),
                 label: Text(context.tr('openInMaps')),
               ),
               OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
                 onPressed: () => openUrl(mapsDirectionsUrl(settings)),
                 icon: const Icon(Icons.directions),
                 label: Text(context.tr('directions')),
@@ -67,7 +72,7 @@ class ChurchMap extends ConsumerWidget {
   Widget _fallback(BuildContext context) => InkWell(
         onTap: () => openUrl(mapsSearchUrl(settings)),
         child: Container(
-          color: context.pal.surfaceAlt,
+          color: context.pal.poster.parchmentSurface,
           child: Center(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               ExcludeSemantics(child: Icon(Icons.map_rounded, size: 56, color: context.pal.primary)),
@@ -167,32 +172,37 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
                       onTap: () => _setActive(true),
                       child: Container(
                         decoration: BoxDecoration(
-                          color: context.pal.shadow(0.08),
+                          color: context.pal.poster.parchmentSurface.withValues(alpha: 0.45),
                           border: _shieldFocused ? Border.all(color: context.pal.primary, width: 3) : null,
                         ),
                         alignment: Alignment.center,
                         child: ExcludeSemantics(
                           child: Builder(builder: (context) {
+                            final poster = context.pal.poster;
                             final pill = Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                              constraints: const BoxConstraints(minHeight: 48),
+                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                               decoration: BoxDecoration(
-                                color: context.pal.bar,
+                                color: poster.espressoSurface,
                                 borderRadius: BorderRadius.circular(999),
-                                border: _shieldFocused ? Border.all(color: context.pal.onBar, width: 2.5) : null,
+                                border: Border.all(
+                                  color: _shieldFocused ? poster.espressoInk : poster.gold,
+                                  width: _shieldFocused ? 2.5 : kPosterBorderWidth,
+                                ),
                                 boxShadow: [
-                                  BoxShadow(color: context.pal.shadow(0.4), blurRadius: 10, offset: const Offset(0, 3)),
+                                  BoxShadow(color: context.pal.shadow(0.32), blurRadius: 10, offset: const Offset(0, 3)),
                                 ],
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.touch_app_rounded, color: context.pal.onBar, size: 20),
+                                  Icon(Icons.touch_app_rounded, color: poster.gold, size: 20),
                                   const SizedBox(width: 8),
                                   Flexible(
                                     child: Text(
                                       context.tr('mapTapToInteract'),
                                       style: TextStyle(
-                                        color: context.pal.onBar,
+                                        color: poster.espressoInk,
                                         fontWeight: FontWeight.w700,
                                         fontSize: 14,
                                       ),
