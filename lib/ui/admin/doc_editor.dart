@@ -3419,6 +3419,17 @@ class DocEditorState extends State<DocEditor> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              AlertExpiryPresets(
+                controller: _text[f.key]!,
+                now: _wsNow,
+                onSelect: (formatted) {
+                  _text[f.key]!.text = formatted;
+                  setState(() {
+                    _dirty = _computeDirty;
+                    _saveError = null;
+                  });
+                },
+              ),
               input,
               ListenableBuilder(
                 listenable: _text[f.key]!,
@@ -5018,28 +5029,61 @@ class DocEditorState extends State<DocEditor> {
                       if (_isSeasonWorkspace && _hasInitialValues) _buildSeasonBehaviorPanel(context),
                       if (widget.def?.name == 'facilities' && _hasInitialValues)
                         _facilityEmptyDetailHintBanner(context),
-                      if (widget.def?.name == 'alerts' && _hasInitialValues) ...[
-                        AlertPublishStatusNotice(
-                          active: _values['active'] == true,
-                          visible: _values['visible'] == true,
-                        ),
+                      if (widget.def?.name == 'alerts' && _hasInitialValues)
                         ListenableBuilder(
                           listenable: Listenable.merge([
-                            for (final k in const ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'link'])
+                            for (final k in const ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'link', 'startsAt', 'endsAt'])
                               if (_text[k] != null) _text[k]!,
                           ]),
-                          builder: (context, _) => AlertMobilePreviewCard(
-                            draft: AlertPreviewDraft(
-                              titleAr: _text['titleAr']?.text ?? '',
-                              titleEn: _text['titleEn']?.text ?? '',
-                              bodyAr: _text['bodyAr']?.text ?? '',
-                              bodyEn: _text['bodyEn']?.text ?? '',
-                              link: _text['link']?.text ?? '',
-                              published: _values['active'] == true && _values['visible'] == true,
-                            ),
-                          ),
+                          builder: (context, _) {
+                            final active = _values['active'] == true;
+                            final visible = _values['visible'] == true;
+                            final startsAt = parseAlertScheduleInstant(_text['startsAt']?.text ?? '');
+                            final endsAt = parseAlertScheduleInstant(_text['endsAt']?.text ?? '');
+                            final now = _wsNow();
+                            final status = resolveAlertScheduleStatus(
+                              active: active,
+                              visible: visible,
+                              startsAt: startsAt,
+                              endsAt: endsAt,
+                              now: now,
+                            );
+                            final link = _text['link']?.text ?? '';
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                AlertPublishStatusNotice(
+                                  active: active,
+                                  visible: visible,
+                                  startsAt: startsAt,
+                                  endsAt: endsAt,
+                                  now: now,
+                                ),
+                                AlertMobilePreviewCard(
+                                  draft: AlertPreviewDraft(
+                                    titleAr: _text['titleAr']?.text ?? '',
+                                    titleEn: _text['titleEn']?.text ?? '',
+                                    bodyAr: _text['bodyAr']?.text ?? '',
+                                    bodyEn: _text['bodyEn']?.text ?? '',
+                                    link: link,
+                                    published: status == AlertScheduleStatus.live,
+                                    status: status,
+                                    image: MediaImage.fromMap(_values['image']),
+                                    pendingImageBytes: _pending['image']?.bytes,
+                                    imageLoader: widget.media?.load,
+                                    linkStatus: evaluateAlertPreviewLink(
+                                      link,
+                                      features: _liveFeatures,
+                                      pageSlugs: widget.previewPageSlugs,
+                                      categorySlugs: widget.previewCategorySlugs,
+                                    ),
+                                    englishEnabled: widget.englishEnabled,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
                         ),
-                      ],
                       if (advancedFields.isNotEmpty) _advancedCard(advancedFields),
                       for (final g in FieldGroup.values)
                         if (g != FieldGroup.basic && widget.fields.any((f) => f.group == g && _isShown(f, _values)))
