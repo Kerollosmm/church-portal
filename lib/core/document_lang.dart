@@ -217,6 +217,25 @@ class DocumentHeadSpec {
     this.ogImageAlt = kDefaultOgImageAlt,
   });
 
+  (String?, bool, String, String, String, String, int?, int?, String) get _props => (
+        canonicalUrl,
+        noIndex,
+        title,
+        description,
+        ogUrl,
+        ogImage,
+        ogImageWidth,
+        ogImageHeight,
+        ogImageAlt,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) || (other is DocumentHeadSpec && _props == other._props);
+
+  @override
+  int get hashCode => _props.hashCode;
+
   @override
   String toString() =>
       'DocumentHeadSpec(canonicalUrl: $canonicalUrl, noIndex: $noIndex, '
@@ -261,10 +280,28 @@ DocumentHeadSpec routeHeadSpec({
 @visibleForTesting
 void Function(DocumentHeadSpec spec)? debugOnRouteMeta;
 
+/// Records each [DocumentHeadSpec] forwarded to the platform `<head>` writer
+/// after deduplication.
+@visibleForTesting
+void Function(DocumentHeadSpec spec)? debugOnApplyDocumentHead;
+
 String? _activeLanguageCode;
 DocumentHeadSpec? _activeHeadSpec;
+DocumentHeadSpec? _lastAppliedHeadSpec;
+int _headCacheGeneration = 0;
 String? _activeHeadPath;
 String? _activeTitleLanguageCode;
+
+/// Current cache generation for platform head writers (bumped by
+/// [resetDocumentHeadCacheForTest]).
+int get documentHeadCacheGeneration => _headCacheGeneration;
+
+void _applyHeadIfChanged(DocumentHeadSpec spec) {
+  if (spec == _lastAppliedHeadSpec) return;
+  _lastAppliedHeadSpec = spec;
+  debugOnApplyDocumentHead?.call(spec);
+  impl.applyDocumentHead(spec);
+}
 
 /// Returns the last title applied via [setDocumentRouteMeta] when it matches
 /// [languageCode] (and normalized [path], if provided). Used by
@@ -281,7 +318,15 @@ String? activeDocumentTitleForLanguage(String languageCode, {String? path}) {
 /// nothing has changed or on non-web platforms).
 void reapplyActiveDocumentHead() {
   final spec = _activeHeadSpec;
-  if (spec != null) impl.applyDocumentHead(spec);
+  if (spec != null) _applyHeadIfChanged(spec);
+}
+
+/// Clears the cached last-applied [DocumentHeadSpec] between tests so the next
+/// head sync performs a full write.
+@visibleForTesting
+void resetDocumentHeadCacheForTest() {
+  _lastAppliedHeadSpec = null;
+  _headCacheGeneration++;
 }
 
 /// Clears tracked active head state between tests.
@@ -291,6 +336,7 @@ void resetDocumentHeadState() {
   _activeHeadSpec = null;
   _activeHeadPath = null;
   _activeTitleLanguageCode = null;
+  resetDocumentHeadCacheForTest();
 }
 
 /// Syncs `<title>`, `<link rel="canonical">`, `<meta name="robots">`,
@@ -314,5 +360,5 @@ void setDocumentRouteMeta({
   _activeHeadPath = _normalizeRoutePath(path);
   _activeTitleLanguageCode = (title != null && title.trim().isNotEmpty) ? _activeLanguageCode : null;
   debugOnRouteMeta?.call(spec);
-  impl.applyDocumentHead(spec);
+  _applyHeadIfChanged(spec);
 }

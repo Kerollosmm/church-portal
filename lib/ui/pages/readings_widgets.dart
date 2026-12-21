@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart' show HardwareKeyboard, KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
@@ -104,10 +105,16 @@ Widget _buildHorizontalEdgeFade({
   );
 }
 
+String _resolveJumpBarActiveId(List<ReadingsOutlineEntry> entries, String? rawId) {
+  if (entries.isEmpty) return '';
+  if (rawId != null && entries.any((e) => e.id == rawId)) return rawId;
+  return entries.first.id;
+}
+
 /// Pinned horizontal jump bar for Katameros liturgical sections and key sub-readings.
 class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
   final List<ReadingsOutlineEntry> entries;
-  final String activeId;
+  final ValueListenable<String?> activeIdListenable;
   final OccasionColors pal;
   final bool isAr;
   final String semanticsLabel;
@@ -118,7 +125,7 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
 
   const ReadingsSectionJumpBarDelegate({
     required this.entries,
-    required this.activeId,
+    required this.activeIdListenable,
     required this.pal,
     required this.isAr,
     required this.semanticsLabel,
@@ -136,10 +143,8 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
-    return MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.0),
-      ),
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 2.0,
       child: Semantics(
         container: true,
         label: semanticsLabel,
@@ -162,12 +167,15 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
                 constraints: BoxConstraints(maxWidth: maxWidth),
                 child: SizedBox(
                   width: double.infinity,
-                  child: _ReadingsJumpBarStrip(
-                    entries: entries,
-                    activeId: activeId,
-                    pal: pal,
-                    isAr: isAr,
-                    onSelect: onSelect,
+                  child: ValueListenableBuilder<String?>(
+                    valueListenable: activeIdListenable,
+                    builder: (context, rawActiveId, _) => _ReadingsJumpBarStrip(
+                      entries: entries,
+                      activeId: _resolveJumpBarActiveId(entries, rawActiveId),
+                      pal: pal,
+                      isAr: isAr,
+                      onSelect: onSelect,
+                    ),
                   ),
                 ),
               ),
@@ -181,7 +189,7 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
   @override
   bool shouldRebuild(ReadingsSectionJumpBarDelegate oldDelegate) =>
       entries != oldDelegate.entries ||
-      activeId != oldDelegate.activeId ||
+      activeIdListenable != oldDelegate.activeIdListenable ||
       pal != oldDelegate.pal ||
       isAr != oldDelegate.isAr ||
       extent != oldDelegate.extent ||
