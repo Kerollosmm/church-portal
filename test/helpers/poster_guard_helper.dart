@@ -49,6 +49,9 @@ final RegExp _forbiddenLayerRe = RegExp(
 final RegExp _legacyCardRe = RegExp(r'\bCard\s*\(');
 final RegExp _legacyLoaderRe = RegExp(r'\bCircularProgressIndicator\s*\(');
 final RegExp _legacyEmptyErrorBoxRe = RegExp(r'\b(EmptyState|ErrorBox|ErrorState|ErrorView)\s*\(');
+final RegExp _hardcodedAssetPathRe = RegExp(r'''['"][^'"]*assets/[^'"]*['"]''');
+final RegExp _hardcodedAssetLoaderRe = RegExp(r'\b(Image\.asset|AssetImage)\s*\(');
+final RegExp _colorFilteredRe = RegExp(r'\bColorFiltered\s*\(');
 
 const Set<String> _allowedPosterImports = {
   'package:flutter/material.dart',
@@ -162,13 +165,61 @@ void _collectLegacyViolations(
   }
 }
 
-/// Audits `lib/ui/widgets/poster_system.dart` on disk for DAG imports and
-/// forbidden layer widgets.
+/// Checks that [file] (`poster_system.dart`) has zero hardcoded `assets/`
+/// paths, zero `Image.asset`/`AssetImage` loaders, and zero `ColorFiltered`
+/// grading primitives.
+List<PosterGuardViolation> checkPosterSystemPurity(PosterSourceFile file) {
+  final violations = <PosterGuardViolation>[];
+  final lines = file.lines;
+  for (var i = 0; i < lines.length; i++) {
+    if (_isCommentOrExempt(lines, i)) continue;
+    _collectPurityViolations(file, i, violations);
+  }
+  return violations;
+}
+
+void _collectPurityViolations(
+  PosterSourceFile file,
+  int lineIndex,
+  List<PosterGuardViolation> out,
+) {
+  final path = file.path.replaceAll('\\', '/');
+  final lineNumber = lineIndex + 1;
+  final line = file.lines[lineIndex];
+  if (_hardcodedAssetPathRe.hasMatch(line)) {
+    out.add(PosterGuardViolation(
+      file: path,
+      line: lineNumber,
+      rule: 'hardcoded-asset-path',
+      snippet: line.trim(),
+    ));
+  }
+  if (_hardcodedAssetLoaderRe.hasMatch(line)) {
+    out.add(PosterGuardViolation(
+      file: path,
+      line: lineNumber,
+      rule: 'hardcoded-asset-loader',
+      snippet: line.trim(),
+    ));
+  }
+  if (_colorFilteredRe.hasMatch(line)) {
+    out.add(PosterGuardViolation(
+      file: path,
+      line: lineNumber,
+      rule: 'forbidden-color-filter',
+      snippet: line.trim(),
+    ));
+  }
+}
+
+/// Audits `lib/ui/widgets/poster_system.dart` on disk for DAG imports,
+/// forbidden layer widgets, and zero hardcoded assets / ColorFiltered.
 List<PosterGuardViolation> auditPosterSystemFile([File? target]) {
   final source = PosterSourceFile.fromFile(target ?? File(kPosterSystemPath));
   return [
     ...checkPosterSystemImports(source),
     ...checkNoForbiddenLayers(source),
+    ...checkPosterSystemPurity(source),
   ];
 }
 

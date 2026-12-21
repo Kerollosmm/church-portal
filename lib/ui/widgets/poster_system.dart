@@ -22,16 +22,17 @@ String posterIsolateBidi(String text) {
 
 /// Computes a DPR-aware decode width cap for a circular seal slot so the image
 /// decoder never allocates a bitmap larger than the painted medallion or its
-/// intrinsic asset width.
+/// intrinsic width cap.
 int posterSealCacheWidth(
   BuildContext context,
   double logicalSize, {
   int maxIntrinsicWidth = 512,
 }) {
   final dpr = MediaQuery.devicePixelRatioOf(context);
+  final cap = maxIntrinsicWidth <= 0 ? 1 : maxIntrinsicWidth;
   final px = (logicalSize * dpr).round();
   if (px <= 0) return 1;
-  return px > maxIntrinsicWidth ? maxIntrinsicWidth : px;
+  return px > cap ? cap : px;
 }
 
 /// Surface tone for poster cards and state boxes.
@@ -628,13 +629,13 @@ class PosterStatusBadge extends StatelessWidget {
 }
 
 /// 6. Circular parish seal medallion framed in an antique-gold ring, with
-/// DPR-capped `slotCacheWidth` decoding and `ExcludeSemantics` when decorative.
+/// caller-provided [image] or [child] fallback, DPR-capped [slotCacheWidth]
+/// decoding via [ResizeImage.resizeIfNeeded], and [ExcludeSemantics] when
+/// decorative. Contains zero hardcoded image paths or asset loaders.
 class PosterSealMedallion extends StatelessWidget {
-  static const String defaultAsset = 'assets/branding/seal.png';
-
   final double size;
-  final String assetPath;
-  final int maxIntrinsicWidth;
+  final ImageProvider? image;
+  final int? slotCacheWidth;
   final bool decorative;
   final String? semanticLabel;
   final Widget? child;
@@ -642,8 +643,8 @@ class PosterSealMedallion extends StatelessWidget {
   const PosterSealMedallion({
     super.key,
     this.size = 64,
-    this.assetPath = defaultAsset,
-    this.maxIntrinsicWidth = 512,
+    this.image,
+    this.slotCacheWidth,
     this.decorative = true,
     this.semanticLabel,
     this.child,
@@ -654,18 +655,29 @@ class PosterSealMedallion extends StatelessWidget {
     final pal = context.pal;
     final poster = pal.poster;
     final ringWidth = (size * 0.04).clamp(1.5, 3.0);
-    final cacheW = posterSealCacheWidth(context, size, maxIntrinsicWidth: maxIntrinsicWidth);
+    final cacheW = posterSealCacheWidth(
+      context,
+      size,
+      maxIntrinsicWidth: slotCacheWidth ?? 512,
+    );
 
     final Widget inner = child ??
         ColoredBox(
           color: poster.sealGround,
-          child: Image.asset(
-            assetPath,
-            fit: BoxFit.cover,
-            cacheWidth: cacheW,
-            filterQuality: FilterQuality.medium,
-            semanticLabel: decorative ? '' : semanticLabel,
-          ),
+          child: image != null
+              ? Image(
+                  image: ResizeImage.resizeIfNeeded(cacheW, null, image!),
+                  fit: BoxFit.cover,
+                  filterQuality: FilterQuality.medium,
+                  semanticLabel: decorative ? '' : semanticLabel,
+                )
+              : Center(
+                  child: Icon(
+                    Icons.church_outlined,
+                    size: size * 0.45,
+                    color: poster.gold,
+                  ),
+                ),
         );
 
     final medallion = Container(

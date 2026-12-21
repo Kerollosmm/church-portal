@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/domain/occasion_theme.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
@@ -5,6 +7,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'helpers/poster_guard_helper.dart';
+
+final Uint8List _kTransparentPng = Uint8List.fromList(const <int>[
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+  0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+  0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+]);
 
 Widget _wrapPoster(
   Widget child, {
@@ -254,24 +265,38 @@ void main() {
   });
 
   group('PosterSealMedallion', () {
-    testWidgets('caps slotCacheWidth by DPR/intrinsic cap and excludes semantics when decorative', (tester) async {
+    testWidgets('caps slotCacheWidth by DPR via ResizeImage and excludes semantics when decorative', (tester) async {
       tester.view.devicePixelRatio = 3.0;
       addTearDown(tester.view.reset);
 
+      final testImage = MemoryImage(_kTransparentPng);
       late int computedCap;
       await tester.pumpWidget(_wrapPoster(
         Builder(
           builder: (context) {
             computedCap = posterSealCacheWidth(context, 64, maxIntrinsicWidth: 160);
-            return const Column(
+            return Column(
               children: [
-                PosterSealMedallion(key: Key('decorativeSeal'), size: 64, maxIntrinsicWidth: 160, decorative: true),
-                SizedBox(height: 8),
                 PosterSealMedallion(
-                  key: Key('semanticSeal'),
+                  key: const Key('decorativeSeal'),
                   size: 64,
+                  image: testImage,
+                  slotCacheWidth: 160,
+                  decorative: true,
+                ),
+                const SizedBox(height: 8),
+                PosterSealMedallion(
+                  key: const Key('semanticSeal'),
+                  size: 64,
+                  image: testImage,
                   decorative: false,
                   semanticLabel: 'شعار الكنيسة',
+                ),
+                const SizedBox(height: 8),
+                const PosterSealMedallion(
+                  key: Key('fallbackSeal'),
+                  size: 48,
+                  child: Icon(Icons.verified_outlined),
                 ),
               ],
             );
@@ -279,7 +304,7 @@ void main() {
         ),
       ));
 
-      expect(computedCap, 160); // 64 * 3.0 = 192, capped to maxIntrinsicWidth 160
+      expect(computedCap, 160); // 64 * 3.0 = 192, capped to slotCacheWidth 160
       expect(
         find.descendant(of: find.byKey(const Key('decorativeSeal')), matching: find.byType(ExcludeSemantics)),
         findsOneWidget,
@@ -292,6 +317,10 @@ void main() {
         find.descendant(of: find.byKey(const Key('decorativeSeal')), matching: find.byType(Image)),
       );
       expect((img.image as ResizeImage).width, 160);
+      expect(
+        find.descendant(of: find.byKey(const Key('fallbackSeal')), matching: find.byIcon(Icons.verified_outlined)),
+        findsOneWidget,
+      );
     });
   });
 
@@ -357,8 +386,27 @@ void main() {
   });
 
   group('Static guard helper (poster_guard_helper.dart)', () {
-    test('lib/ui/widgets/poster_system.dart passes DAG import and zero-saveLayer audit', () {
+    test('lib/ui/widgets/poster_system.dart passes DAG import, zero-saveLayer, and purity audit', () {
       expect(auditPosterSystemFile(), isEmpty);
+    });
+
+    test('fails on hardcoded assets/ paths, Image.asset/AssetImage, and ColorFiltered in poster_system.dart', () {
+      const impureSource = '''
+const seal = 'assets/branding/seal.png';
+Widget a() => Image.asset(seal);
+Widget b() => ColorFiltered(
+  colorFilter: const ColorFilter.mode(Colors.black, BlendMode.darken),
+  child: const SizedBox(),
+);
+''';
+      final violations = checkPosterSystemPurity(
+        const PosterSourceFile(path: kPosterSystemPath, content: impureSource),
+      );
+      expect(violations.map((v) => v.rule), [
+        'hardcoded-asset-path',
+        'hardcoded-asset-loader',
+        'forbidden-color-filter',
+      ]);
     });
 
     test('fails on forbidden imports in poster_system.dart', () {
