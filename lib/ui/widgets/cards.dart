@@ -373,6 +373,7 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
 
     final card = PosterSurfaceCard(
       variant: PosterSurfaceVariant.parchment,
+      elevated: false,
       padding: const EdgeInsets.all(14),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           ExcludeSemantics(

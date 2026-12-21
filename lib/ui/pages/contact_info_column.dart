@@ -95,11 +95,15 @@ class ContactInfoColumn extends StatelessWidget {
     BuildContext context, {
     required IconData icon,
     required String label,
-    required Color brandColor,
+    Color? accentColor,
     required VoidCallback onTap,
   }) {
     final pal = context.pal;
     final poster = pal.poster;
+    final medallionBg = accentColor != null
+        ? accentColor.withValues(alpha: pal.dark ? 0.28 : 0.14)
+        : poster.gold.withValues(alpha: pal.dark ? 0.24 : 0.16);
+    final iconColor = accentColor ?? pal.primary;
     return OutlinedButton.icon(
       onPressed: onTap,
       style: OutlinedButton.styleFrom(
@@ -116,10 +120,11 @@ class ContactInfoColumn extends StatelessWidget {
         width: 26,
         height: 26,
         decoration: BoxDecoration(
-          color: brandColor.withValues(alpha: pal.dark ? 0.28 : 0.16),
+          color: medallionBg,
           shape: BoxShape.circle,
+          border: Border.all(color: poster.gold.withValues(alpha: 0.35), width: 0.8),
         ),
-        child: Icon(icon, size: 15, color: poster.parchmentInk),
+        child: Icon(icon, size: 15, color: pal.dark ? poster.parchmentInk : iconColor),
       ),
       label: Text(label),
     );
@@ -154,17 +159,17 @@ class ContactInfoColumn extends StatelessWidget {
               if (s.whatsappChannel.isNotEmpty)
                 _posterSocialPill(
                   context,
-                  icon: Icons.chat_rounded,
+                  icon: Icons.forum_rounded,
                   label: context.tr('whatsappChannel'),
-                  brandColor: whatsappGreen,
+                  accentColor: whatsappGreen,
                   onTap: () => openUrl(s.whatsappChannel),
                 ),
               if (s.whatsapp.isNotEmpty)
                 _posterSocialPill(
                   context,
-                  icon: Icons.chat_rounded,
+                  icon: Icons.chat_bubble_rounded,
                   label: context.tr('whatsapp'),
-                  brandColor: whatsappGreen,
+                  accentColor: whatsappGreen,
                   onTap: () => openWhatsApp(s.whatsapp),
                 ),
               if (s.facebook.isNotEmpty)
@@ -172,7 +177,6 @@ class ContactInfoColumn extends StatelessWidget {
                   context,
                   icon: Icons.facebook,
                   label: context.tr('facebook'),
-                  brandColor: facebookBlue,
                   onTap: () => openUrl(s.facebook),
                 ),
               if (s.youtube.isNotEmpty)
@@ -180,7 +184,6 @@ class ContactInfoColumn extends StatelessWidget {
                   context,
                   icon: Icons.play_circle_filled_rounded,
                   label: context.tr('youtube'),
-                  brandColor: youtubeRed,
                   onTap: () => openUrl(s.youtube),
                 ),
               if (s.instagram.isNotEmpty)
@@ -188,7 +191,6 @@ class ContactInfoColumn extends StatelessWidget {
                   context,
                   icon: Icons.photo_camera_rounded,
                   label: context.tr('instagram'),
-                  brandColor: instagramPink,
                   onTap: () => openUrl(s.instagram),
                 ),
             ]),

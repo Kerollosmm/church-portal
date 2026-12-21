@@ -1102,8 +1102,11 @@ class _RelatedLink extends StatelessWidget {
     final primary = context.pal.primary;
     final route = detailPathFor(kind, id);
     void open() => context.go(route);
-    return Card(
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      elevated: false,
       margin: const EdgeInsets.only(bottom: 8),
+      padding: EdgeInsets.zero,
       child: Semantics(
         container: true,
         link: true,
@@ -1111,7 +1114,7 @@ class _RelatedLink extends StatelessWidget {
         label: actionSemanticLabel(context.tr('details'), title),
         child: InkWell(
           key: ValueKey('relatedLink-$id'),
-          borderRadius: BorderRadius.circular(kPanelRadius),
+          borderRadius: BorderRadius.circular(kPosterRadius),
           onTap: open,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),

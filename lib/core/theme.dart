@@ -316,6 +316,13 @@ class OccasionColors extends ThemeExtension<OccasionColors> {
   /// Opacity of the cloud texture on the page backdrop.
   double get textureOpacity => palette.textureAlpha;
 
+  /// Effective rendered canvas tone of [WarmBackdrop] (page wash blended with
+  /// the average warm tone of `assets/art/clouds.webp` at [textureOpacity]) so
+  /// hero bottom dissolves meet the backdrop with zero horizontal tone step.
+  Color get canvas => dark
+      ? background
+      : Color.alphaBlend(const Color(0xFFD0AE8C).withValues(alpha: textureOpacity), background);
+
   /// Dark scenes dim the golden art to a sombre grey (null = unchanged).
   ColorFilter? get artFilter => dark ? kSombreArtFilter : null;
 
@@ -428,16 +435,21 @@ Color readableOn(Color fg, List<Color> grounds, {double minContrast = kBodyContr
 Color espressoTintSurface(OccasionColors pal, [double goldAlpha = 0.16]) =>
     Color.alphaBlend(pal.poster.gold.withValues(alpha: goldAlpha), pal.poster.espressoSurface);
 
-/// Luminous champagne-gold ink guaranteed ≥ 7.0:1 (WCAG AAA) on every espresso
-/// surface (opaque, 92% translucent over the page background, and tinted
+/// Luminous warm-gold ink (`#E8C97A` on Golden Hour, harmonized per season)
+/// guaranteed ≥ 7.0:1 (WCAG AAA) on every espresso surface (opaque espresso,
+/// maroon-brown top stop, 92% translucent over the page canvas, and tinted
 /// espresso pills).
 Color espressoGoldInk(OccasionColors pal) {
   final poster = pal.poster;
-  final champagne = Color(mixColor(poster.gold.toARGB32(), poster.espressoInk.toARGB32(), 0.25));
+  const canonicalGoldInk = 0xFFE8C97A;
+  final base = pal.key == ThemePresets.goldenHour
+      ? const Color(canonicalGoldInk)
+      : Color(mixColor(canonicalGoldInk, poster.gold.toARGB32(), 0.22));
   return readableOn(
-    champagne,
+    base,
     [
       poster.espressoSurface,
+      poster.maroonSurface,
       Color.alphaBlend(poster.espressoTranslucent, pal.background),
       espressoTintSurface(pal),
     ],

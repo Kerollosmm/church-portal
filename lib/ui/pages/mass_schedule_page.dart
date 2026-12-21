@@ -135,7 +135,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
           side: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected)
                 ? BorderSide(color: pal.selectedChipBorder, width: 1.6)
-                : BorderSide(color: pal.controlBorder),
+                : BorderSide(color: pal.poster.goldBorder, width: 1.2),
           ),
           textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w800)),
           padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12, vertical: 12)),

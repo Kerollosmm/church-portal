@@ -7,6 +7,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
+import '../../domain/occasion_theme.dart' show kBlack, mixColor;
 
 const String _kLri = '\u2066';
 const String _kPdi = '\u2069';
@@ -47,6 +48,7 @@ class PosterSurfaceCard extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final EdgeInsetsGeometry? margin;
   final double radius;
+  final bool elevated;
   final VoidCallback? onTap;
   final String? semanticLabel;
   final Clip clipBehavior;
@@ -58,6 +60,7 @@ class PosterSurfaceCard extends StatelessWidget {
     this.padding = const EdgeInsets.all(Space.posterCard),
     this.margin,
     this.radius = kPosterRadius,
+    this.elevated = true,
     this.onTap,
     this.semanticLabel,
     this.clipBehavior = Clip.antiAlias,
@@ -71,20 +74,19 @@ class PosterSurfaceCard extends StatelessWidget {
     final bg = isEspresso ? poster.espressoTranslucent : poster.parchmentTranslucent;
     final fg = isEspresso ? poster.espressoInk : poster.parchmentInk;
     final borderColor = isEspresso
-        ? poster.gold.withValues(alpha: 0.30)
-        : poster.goldBorder.withValues(alpha: 0.22);
+        ? poster.gold.withValues(alpha: 0.42)
+        : poster.goldBorder.withValues(alpha: 0.32);
     final borderRadius = BorderRadius.circular(radius);
+    final deepEspresso = Color(mixColor(poster.espressoSurface.toARGB32(), kBlack, 0.12));
     final surfaceGradient = isEspresso
         ? LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              Color.alphaBlend(poster.gold.withValues(alpha: 0.08), poster.espressoSurface)
-                  .withValues(alpha: poster.espressoTranslucent.a),
-              poster.espressoTranslucent,
-              poster.espressoSurface.withValues(alpha: 0.95),
+              poster.maroonSurface.withValues(alpha: poster.espressoTranslucent.a),
+              deepEspresso.withValues(alpha: 0.96),
             ],
-            stops: const [0.0, 0.52, 1.0],
+            stops: const [0.0, 1.0],
           )
         : LinearGradient(
             begin: Alignment.topCenter,
@@ -124,24 +126,16 @@ class PosterSurfaceCard extends StatelessWidget {
       ],
       stops: const [0.08, 0.5, 0.92],
     );
-    final cardShadows = <BoxShadow>[
-      BoxShadow(
-        color: poster.gold.withValues(alpha: isEspresso ? 0.14 : 0.10),
-        blurRadius: 18,
-        spreadRadius: 1,
-      ),
-      BoxShadow(
-        color: pal.shadow(isEspresso ? 0.24 : 0.14),
-        blurRadius: 24,
-        offset: const Offset(0, 8),
-        spreadRadius: -6,
-      ),
-      BoxShadow(
-        color: pal.shadow(0.05),
-        blurRadius: 6,
-        offset: const Offset(0, 2),
-      ),
-    ];
+    final cardShadows = elevated
+        ? <BoxShadow>[
+            BoxShadow(
+              color: pal.shadow(isEspresso ? 0.22 : 0.12),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
+              spreadRadius: -6,
+            ),
+          ]
+        : null;
 
     Widget content = Padding(
       padding: padding,
