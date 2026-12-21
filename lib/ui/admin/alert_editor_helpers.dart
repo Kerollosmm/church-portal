@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../../domain/alert_schedule.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart' show canonicalRoute, isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart' show FeatureSettings;
@@ -11,7 +12,19 @@ import '../../domain/media.dart' show MediaImage, MediaSource, isRelativeMediaPa
 import '../../domain/rules.dart' show normalizeDigits, toArabicDigits;
 import '../../domain/time_format.dart' show formatDateTime;
 import '../widgets/item_image.dart' show MediaImageView, MediaLoader;
-import 'validators/admin_input_parsers.dart' show formatPickedDateTime, isValidUrl, parseFlexibleDateTime;
+import 'validators/admin_input_parsers.dart' show formatPickedDateTime, isValidUrl;
+
+export '../../domain/alert_schedule.dart'
+    show
+        AlertScheduleStatus,
+        AlertScheduleWindow,
+        AlertVisibilityGate,
+        ParsedAlertScheduleBoundary,
+        evaluateAlertScheduleStatus,
+        isAlertEndsAtExpired,
+        isAlertStartsAtScheduled,
+        parseAlertScheduleBoundary,
+        parseAlertScheduleInstant;
 
 /// Semantic urgency presets backed by the existing integer `priority` field (`0..1000`).
 const List<(int value, String labelKey)> alertUrgencyPresets = [
@@ -19,9 +32,6 @@ const List<(int value, String labelKey)> alertUrgencyPresets = [
   (50, 'alertUrgencyImportant'),
   (100, 'alertUrgencyUrgent'),
 ];
-
-/// Schedule-aware visibility state of an alert evaluated in Cairo time.
-enum AlertScheduleStatus { live, scheduled, expired, hidden }
 
 /// Non-blocking validation state for the alert's optional "Learn more" link.
 enum AlertPreviewLinkStatus { none, valid, disabled, invalid }
@@ -39,27 +49,21 @@ enum AlertExpiryPreset {
   const AlertExpiryPreset(this.keySuffix, this.labelKey);
 }
 
-/// Parses a `startsAt` / `endsAt` text input into a UTC instant via Cairo wall time.
-DateTime? parseAlertScheduleInstant(String raw) {
-  final dt = parseFlexibleDateTime(raw);
-  if (dt == null) return null;
-  return CairoTime.at(dt.$1, dt.$2, dt.$3, dt.$4 * 60 + dt.$5).toUtc();
-}
-
 /// Evaluates whether an alert is `live`, `scheduled`, `expired`, or `hidden` at [now] in Cairo time.
 AlertScheduleStatus resolveAlertScheduleStatus({
   required bool active,
   required bool visible,
-  DateTime? startsAt,
-  DateTime? endsAt,
+  Object? startsAt,
+  Object? endsAt,
   DateTime? now,
-}) {
-  if (!active || !visible) return AlertScheduleStatus.hidden;
-  final current = (now ?? DateTime.now()).toUtc();
-  if (endsAt != null && current.isAfter(endsAt)) return AlertScheduleStatus.expired;
-  if (startsAt != null && current.isBefore(startsAt)) return AlertScheduleStatus.scheduled;
-  return AlertScheduleStatus.live;
-}
+}) =>
+    evaluateAlertScheduleStatus(
+      visibility: active && visible
+          ? AlertVisibilityGate.published
+          : AlertVisibilityGate.hidden,
+      window: (startsAt: startsAt, endsAt: endsAt, invalidEndsAt: false),
+      now: now,
+    );
 
 /// Formats a quick-expiry preset value as `"YYYY-MM-DD HH:mm"` in Cairo wall time (or `''` for clear).
 String formatAlertExpiryPreset(AlertExpiryPreset preset, DateTime now) {
@@ -139,8 +143,9 @@ String _statusNoticeKey(AlertScheduleStatus status) => switch (status) {
 class AlertPublishStatusNotice extends StatelessWidget {
   final bool active;
   final bool visible;
-  final DateTime? startsAt;
-  final DateTime? endsAt;
+  final Object? startsAt;
+  final Object? endsAt;
+  final bool invalidEndsAt;
   final DateTime? now;
 
   const AlertPublishStatusNotice({
@@ -149,21 +154,31 @@ class AlertPublishStatusNotice extends StatelessWidget {
     required this.visible,
     this.startsAt,
     this.endsAt,
+    this.invalidEndsAt = false,
     this.now,
   });
 
-  String _message(BuildContext context, AlertScheduleStatus status) {
+  String _message(
+    BuildContext context,
+    AlertScheduleStatus status, {
+    required DateTime? parsedStart,
+    required DateTime? parsedEnd,
+  }) {
     final ar = context.isAr;
     return switch (status) {
       AlertScheduleStatus.live => context.tr('alertPublishReady'),
-      AlertScheduleStatus.scheduled => context.tr(
-          'alertPreviewScheduledDetail',
-          {'t': formatDateTime(startsAt!, arabic: ar)},
-        ),
-      AlertScheduleStatus.expired => context.tr(
-          'alertPreviewExpiredDetail',
-          {'t': formatDateTime(endsAt!, arabic: ar)},
-        ),
+      AlertScheduleStatus.scheduled => parsedStart == null
+          ? context.tr('alertPreviewStatusScheduled')
+          : context.tr(
+              'alertPreviewScheduledDetail',
+              {'t': formatDateTime(parsedStart, arabic: ar)},
+            ),
+      AlertScheduleStatus.expired => parsedEnd == null
+          ? context.tr('alertPreviewInvalidEndsAt')
+          : context.tr(
+              'alertPreviewExpiredDetail',
+              {'t': formatDateTime(parsedEnd, arabic: ar)},
+            ),
       AlertScheduleStatus.hidden => context.tr(
           !active && !visible
               ? 'alertPublishHiddenBoth'
@@ -174,15 +189,26 @@ class AlertPublishStatusNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status = resolveAlertScheduleStatus(
-      active: active,
-      visible: visible,
-      startsAt: startsAt,
-      endsAt: endsAt,
+    final parsedStart = parseAlertScheduleBoundary(startsAt);
+    final parsedEnd = parseAlertScheduleBoundary(endsAt, endOfDay: true);
+    final status = evaluateAlertScheduleStatus(
+      visibility: active && visible
+          ? AlertVisibilityGate.published
+          : AlertVisibilityGate.hidden,
+      window: (
+        startsAt: parsedStart.instant,
+        endsAt: parsedEnd.instant,
+        invalidEndsAt: invalidEndsAt || parsedEnd.isInvalid,
+      ),
       now: now,
     );
     final style = _statusStyle(context.pal, status);
-    final message = _message(context, status);
+    final message = _message(
+      context,
+      status,
+      parsedStart: parsedStart.instant,
+      parsedEnd: parsedEnd.instant,
+    );
     final label = status == AlertScheduleStatus.live
         ? message
         : '${context.tr(style.tagKey)} — $message';

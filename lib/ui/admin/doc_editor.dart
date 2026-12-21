@@ -5038,14 +5038,14 @@ class DocEditorState extends State<DocEditor> {
                           builder: (context, _) {
                             final active = _values['active'] == true;
                             final visible = _values['visible'] == true;
-                            final startsAt = parseAlertScheduleInstant(_text['startsAt']?.text ?? '');
-                            final endsAt = parseAlertScheduleInstant(_text['endsAt']?.text ?? '');
+                            final startsAtRaw = _text['startsAt']?.text ?? '';
+                            final endsAtRaw = _text['endsAt']?.text ?? '';
                             final now = _wsNow();
                             final status = resolveAlertScheduleStatus(
                               active: active,
                               visible: visible,
-                              startsAt: startsAt,
-                              endsAt: endsAt,
+                              startsAt: startsAtRaw,
+                              endsAt: endsAtRaw,
                               now: now,
                             );
                             final link = _text['link']?.text ?? '';
@@ -5055,8 +5055,8 @@ class DocEditorState extends State<DocEditor> {
                                 AlertPublishStatusNotice(
                                   active: active,
                                   visible: visible,
-                                  startsAt: startsAt,
-                                  endsAt: endsAt,
+                                  startsAt: startsAtRaw,
+                                  endsAt: endsAtRaw,
                                   now: now,
                                 ),
                                 AlertMobilePreviewCard(
