@@ -96,6 +96,11 @@ class FieldDef {
   /// URL fields: also accept in-app paths such as /mass-schedule.
   final bool allowPath;
 
+  /// URL fields: also accept safe site-relative `/media/...` paths (and
+  /// normalize first-party `/media/...` URLs and `media/...` paths on save)
+  /// without opening arbitrary in-app routes like `/about`.
+  final bool allowMediaPath;
+
   /// Row fields for [FieldType.objectList].
   final List<FieldDef> subFields;
 
@@ -209,6 +214,7 @@ class FieldDef {
       this.min,
       this.max,
       this.allowPath = false,
+      this.allowMediaPath = false,
       this.subFields = const [],
       this.rowRequireAnyOf = const [],
       this.hintAr = '',
@@ -969,12 +975,13 @@ const adminCollections = <CollectionDef>[
               showWhen: MapEntry('type', [BlockTypes.button, BlockTypes.link]),
               hintAr: 'صفحة داخلية في الموقع أو رابط خارجي.',
               hintEn: 'An in-app page or an external URL.'),
-          FieldDef('imageUrl', 'رابط الصورة (https)', 'Image link (https)', FieldType.url,
+          FieldDef('imageUrl', 'رابط الصورة (\u2066/media/…\u2069 أو https)', 'Image link (/media/… or https)', FieldType.url,
               required: true,
+              allowMediaPath: true,
               storageKey: 'url',
               showWhen: MapEntry('type', [BlockTypes.image]),
-              hintAr: 'رابط مباشر للصورة يبدأ بـ https:// (مثل رابط صورة من موقع خارجي).',
-              hintEn: 'Direct picture link starting with https:// (external image URL).'),
+              hintAr: 'مسار صورة داخل الموقع (\u2066/media/…\u2069) أو رابط مباشر يبدأ بـ \u2066https://\u2069.',
+              hintEn: 'Site media path (/media/…) or a direct https:// image URL.'),
           FieldDef('bank', 'اسم البنك', 'Bank name', FieldType.text,
               maxLength: blockBankMax, storageKey: 'account', showWhen: MapEntry('type', [BlockTypes.donation])),
           FieldDef('account', 'رقم الحساب البنكي', 'Bank account number', FieldType.text,
@@ -1142,7 +1149,8 @@ const churchInfoDoc = DocDef(
     FieldDef('youtube', 'يوتيوب', 'YouTube', FieldType.url, group: FieldGroup.contacts),
     FieldDef('instagram', 'إنستغرام', 'Instagram', FieldType.url, group: FieldGroup.contacts),
     // Hero group
-    FieldDef('heroImageUrl', 'صورة الواجهة (رابط)', 'Hero image URL', FieldType.url, group: FieldGroup.hero),
+    FieldDef('heroImageUrl', 'صورة الواجهة (رابط)', 'Hero image URL', FieldType.url,
+        allowMediaPath: true, group: FieldGroup.hero),
     // History & altars group
     FieldDef('historyAr', 'التاريخ (عربي)', 'History (Arabic)', FieldType.multiline,
         maxLength: 8000, group: FieldGroup.history),
