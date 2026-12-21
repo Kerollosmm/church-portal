@@ -161,7 +161,7 @@ void main() {
       await tester.ensureVisible(find.byKey(const ValueKey('choice-exceptionalSeasons-apostles')));
       await tester.tap(find.byKey(const ValueKey('choice-exceptionalSeasons-apostles')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       expect(saved!['exceptionalSeasons'], [
         'holy_week', 'pascha', 'nativity', 'marian', 'revival_maximus', 'revival_moses', 'apostles', 'kiahk', 'great_lent', //
@@ -198,7 +198,7 @@ void main() {
       await tester.tap(del);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('date-replaceDates-2027-07-11')), findsNothing);
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       expect(saved!['replaceDates'], ['2027-07-12']);
     });

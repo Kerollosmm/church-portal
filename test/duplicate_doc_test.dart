@@ -333,8 +333,8 @@ void main() {
       expect(collected['weekday'], 7);
       expect(collected['start'], '08:00');
 
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
 
       expect(backend.saves, hasLength(1));
@@ -443,8 +443,8 @@ void main() {
       await tester.ensureVisible(find.byKey(const ValueKey('duplicateEntry-e1')));
       await tester.tap(find.byKey(const ValueKey('duplicateEntry-e1')));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       expect(catBackend.saves, hasLength(1));
       expect(catBackend.saves.single.$1, 'entries');

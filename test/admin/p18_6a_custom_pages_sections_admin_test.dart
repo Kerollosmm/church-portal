@@ -85,8 +85,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect({
@@ -688,8 +687,7 @@ void main() {
 
       await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'صفحة صالحة محدثة');
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect({
@@ -779,8 +777,7 @@ void main() {
 
       await tester.enterText(find.byKey(const ValueKey('field-addressAr')), 'العصافرة قبلي');
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
@@ -828,8 +825,7 @@ void main() {
       );
       await tester.enterText(heroFieldFinder, 'https://maximos-domadios-church.web.app/media/hero/banner.webp');
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
@@ -879,8 +875,7 @@ void main() {
         await tester.ensureVisible(imgUrlField);
         await tester.enterText(imgUrlField, '/media/pages/photo.webp');
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         final blocks = saved?['blocks'] as List?;

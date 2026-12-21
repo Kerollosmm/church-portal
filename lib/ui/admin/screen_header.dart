@@ -82,29 +82,46 @@ class AdminScreenHeader extends StatelessWidget {
     this.trailing,
   });
 
-  Widget _titleColumn(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (title.isNotEmpty)
-            Text(
-              title,
-              key: const Key('screen-title'),
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-                color: context.pal.primary,
+  Widget _titleColumn(BuildContext context) {
+    final pal = context.pal;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (title.isNotEmpty) ...[
+          Text(
+            title,
+            key: const Key('screen-title'),
+            style: TextStyle(
+              fontSize: 21,
+              fontWeight: FontWeight.w800,
+              color: pal.primary,
+              height: 1.25,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Container(
+              width: 48,
+              height: 2,
+              decoration: BoxDecoration(
+                color: pal.ornament.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-          if (help.isNotEmpty) ...[
-            if (title.isNotEmpty) const SizedBox(height: 4),
-            Text(
-              help,
-              key: const Key('screen-help'),
-              style: TextStyle(color: context.pal.muted, height: 1.45),
-            ),
-          ],
+          ),
         ],
-      );
+        if (help.isNotEmpty) ...[
+          if (title.isNotEmpty) const SizedBox(height: 6),
+          Text(
+            help,
+            key: const Key('screen-help'),
+            style: TextStyle(color: pal.muted, height: 1.45),
+          ),
+        ],
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -227,8 +244,8 @@ class BulkSelectionBar extends StatelessWidget {
     final bool? selectAllValue = allSelected ? true : (selectedCount > 0 ? null : false);
     return Material(
       key: const Key('bulk-selection-bar'),
-      color: context.pal.surfaceAlt,
-      elevation: 1,
+      color: context.pal.surface,
+      elevation: 0,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -272,7 +289,7 @@ class BulkSelectionBar extends StatelessWidget {
                               child: Text(
                                 context.tr('selectedCount', {'n': '$selectedCount'}),
                                 key: const Key('bulk-selected-count'),
-                                style: const TextStyle(fontWeight: FontWeight.w700),
+                                style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.ink),
                               ),
                             ),
                           ),
@@ -295,7 +312,7 @@ class BulkSelectionBar extends StatelessWidget {
               ),
             ),
           ),
-          const Divider(height: 1),
+          Divider(height: 1, color: context.pal.ornament.withValues(alpha: 0.4)),
         ],
       ),
     );

@@ -143,8 +143,8 @@ void main() {
 
       await tester.enterText(find.byKey(const ValueKey('field-welcomeAr')), 'ترحيب محدث');
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
 
       expect(saved, {'welcomeAr': 'ترحيب محدث'});
@@ -186,8 +186,8 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('field-perDaySeason')), '6');
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
 
       final modelError = tester.state<FormFieldState<String>>(find.byKey(const ValueKey('field-model'))).errorText;
@@ -251,8 +251,8 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('field-refusalEn')), 'Updated English refusal');
       await tester.enterText(find.byKey(const ValueKey('field-faithReplyEn')), 'Updated English faith reply');
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
 
       expect(saved, {

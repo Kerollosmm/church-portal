@@ -5,6 +5,7 @@ import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/features.dart';
+import '../widgets/poster_system.dart';
 import 'admin_schema.dart';
 import 'admin_screens.dart';
 import 'admin_stream_error.dart';
@@ -153,51 +154,48 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
           final sectionOn = rawSections is! Map || rawSections[Sections.assistant] != false;
           final ready = church.hasData && features.hasData && !_saving;
           final allLive = sectionOn && enabled && widget.appCheckActive;
-          return Card(
-            margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                _AssistantReadinessHeader(
-                  allLive: allLive,
-                  appCheckActive: widget.appCheckActive,
-                  onOpenAsk: () => _openAsk(context),
-                ),
-                const Divider(height: 1, indent: 16, endIndent: 16),
-                AdminStateSwitch(
-                  key: const Key('assistantSectionSwitch'),
-                  title: Text(context.tr('assistantSectionSwitch')),
-                  subtitle: Text(context.tr('assistantSectionSwitchHint')),
-                  value: sectionOn,
-                  onLabel: context.tr('switch_visible'),
-                  offLabel: context.tr('switch_hidden'),
-                  // Only `sections.assistant` is written (a field-path update),
-                  // so another admin's concurrent change to a different section
-                  // is never reverted by a stale map.
-                  onChanged: ready
-                      ? (v) => features.data == null
-                          ? _save('settings/features', {
-                              'sections': {Sections.assistant: v},
-                            })
-                          : _update('settings', 'features', {'sections.${Sections.assistant}': v})
-                      : null,
-                ),
-                const Divider(height: 1, indent: 16, endIndent: 16),
-                AdminStateSwitch(
-                  key: const Key('assistantEnabledSwitch'),
-                  title: Text(context.tr('assistantEnabledSwitch')),
-                  subtitle: Text(context.tr('assistantEnabledSwitchHint')),
-                  value: enabled,
-                  onLabel: context.tr('switch_enabled'),
-                  offLabel: context.tr('switch_disabled'),
-                  onChanged: church.data == null || !ready
-                      ? null
-                      : (v) => _save('settings/church', {'assistantEnabled': v}),
-                ),
-                const Divider(height: 1, indent: 16, endIndent: 16),
-                _AppCheckGateRow(active: widget.appCheckActive),
-              ]),
-            ),
+          return PosterSurfaceCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _AssistantReadinessHeader(
+                allLive: allLive,
+                appCheckActive: widget.appCheckActive,
+                onOpenAsk: () => _openAsk(context),
+              ),
+              Divider(height: 1, indent: 16, endIndent: 16, color: context.pal.ornament.withValues(alpha: 0.3)),
+              AdminStateSwitch(
+                key: const Key('assistantSectionSwitch'),
+                title: Text(context.tr('assistantSectionSwitch')),
+                subtitle: Text(context.tr('assistantSectionSwitchHint')),
+                value: sectionOn,
+                onLabel: context.tr('switch_visible'),
+                offLabel: context.tr('switch_hidden'),
+                // Only `sections.assistant` is written (a field-path update),
+                // so another admin's concurrent change to a different section
+                // is never reverted by a stale map.
+                onChanged: ready
+                    ? (v) => features.data == null
+                        ? _save('settings/features', {
+                            'sections': {Sections.assistant: v},
+                          })
+                        : _update('settings', 'features', {'sections.${Sections.assistant}': v})
+                    : null,
+              ),
+              Divider(height: 1, indent: 16, endIndent: 16, color: context.pal.ornament.withValues(alpha: 0.3)),
+              AdminStateSwitch(
+                key: const Key('assistantEnabledSwitch'),
+                title: Text(context.tr('assistantEnabledSwitch')),
+                subtitle: Text(context.tr('assistantEnabledSwitchHint')),
+                value: enabled,
+                onLabel: context.tr('switch_enabled'),
+                offLabel: context.tr('switch_disabled'),
+                onChanged: church.data == null || !ready
+                    ? null
+                    : (v) => _save('settings/church', {'assistantEnabled': v}),
+              ),
+              Divider(height: 1, indent: 16, endIndent: 16, color: context.pal.ornament.withValues(alpha: 0.3)),
+              _AppCheckGateRow(active: widget.appCheckActive),
+            ]),
           );
         },
       ),
@@ -271,17 +269,11 @@ class _AppCheckGateRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.pal;
     final color = active ? pal.success : pal.alert;
-    final badge = Container(
+    final badge = KeyedSubtree(
       key: const Key('assistantAppCheckBadge'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-      ),
-      child: Text(
-        context.tr(active ? 'assistantAppCheckOn' : 'assistantAppCheckOff'),
-        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: color),
+      child: PosterStatusBadge(
+        label: context.tr(active ? 'assistantAppCheckOn' : 'assistantAppCheckOff'),
+        tone: active ? PosterBadgeTone.success : PosterBadgeTone.alert,
       ),
     );
     return Padding(

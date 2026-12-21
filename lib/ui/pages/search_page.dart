@@ -13,6 +13,7 @@ import '../../domain/features.dart';
 import '../../domain/site_search.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart';
+import '../widgets/poster_system.dart';
 
 /// Snapshot of the pre-normalized [SearchIndex], active feature toggles, and
 /// per-collection stream readiness phases watched by `/search`.
@@ -313,24 +314,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         child: Padding(
           key: const Key('site-search-loading-more'),
           padding: const EdgeInsets.only(top: 12, bottom: 4),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: context.pal.primary,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  context.tr('searchLoadingMore'),
-                  style: TextStyle(color: context.pal.muted, fontSize: 14, height: 1.4),
-                ),
-              ),
-            ],
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: PosterStatusBadge(
+              label: context.tr('searchLoadingMore'),
+              icon: Icons.hourglass_top_rounded,
+              tone: PosterBadgeTone.gold,
+            ),
           ),
         ),
       );
@@ -366,35 +356,29 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       liveRegion: true,
       child: Padding(
         padding: const EdgeInsets.only(top: 16),
-        child: DecoratedBox(
+        child: PosterSurfaceCard(
           key: const Key('site-search-partial-error'),
-          decoration: BoxDecoration(
-            color: context.pal.surfaceAlt,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: context.pal.hairline),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                if (constraints.maxWidth < 360) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      messageRow,
-                      Align(alignment: AlignmentDirectional.centerEnd, child: retryButton),
-                    ],
-                  );
-                }
-                return Row(
+          variant: PosterSurfaceVariant.parchment,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 360) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(child: messageRow),
-                    const SizedBox(width: 8),
-                    retryButton,
+                    messageRow,
+                    Align(alignment: AlignmentDirectional.centerEnd, child: retryButton),
                   ],
                 );
-              },
-            ),
+              }
+              return Row(
+                children: [
+                  Expanded(child: messageRow),
+                  const SizedBox(width: 8),
+                  retryButton,
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -425,16 +409,21 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ],
       );
     }
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: ListTile(
-        key: ValueKey('search-hit-${r.kind.name}-${r.id}'),
-        minTileHeight: 48,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-        title: Text(context.pick(r.titleAr, r.titleEn), style: const TextStyle(fontWeight: FontWeight.w700)),
-        subtitle: subtitle,
-        trailing: Icon(Icons.chevron_right_rounded, color: context.pal.muted),
-        onTap: () => context.go(r.route),
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      margin: const EdgeInsets.only(bottom: Space.s),
+      padding: EdgeInsets.zero,
+      child: Material(
+        type: MaterialType.transparency,
+        child: ListTile(
+          key: ValueKey('search-hit-${r.kind.name}-${r.id}'),
+          minTileHeight: 48,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+          title: Text(context.pick(r.titleAr, r.titleEn), style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: subtitle,
+          trailing: Icon(Icons.chevron_right_rounded, color: context.pal.muted),
+          onTap: () => context.go(r.route),
+        ),
       ),
     );
   }
@@ -450,9 +439,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final g in groups) ...[
-          SectionTitle(
-            '${searchKindLabel(context, g.kind)} (${localDigits(context, '${g.items.length}')})',
-            key: ValueKey('search-group-${g.kind.name}'),
+          Padding(
+            padding: const EdgeInsets.only(top: Space.m, bottom: Space.s),
+            child: PosterSectionHeader(
+              key: ValueKey('search-group-${g.kind.name}'),
+              title: '${searchKindLabel(context, g.kind)} (${localDigits(context, '${g.items.length}')})',
+              titleSize: 21,
+            ),
           ),
           for (final r in g.items) _buildResultTile(context, r),
         ],
@@ -520,16 +513,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       required bool selected,
       required VoidCallback onTap,
     }) =>
-        ChoiceChip(
+        PosterDateTab(
           key: key,
-          materialTapTargetSize: MaterialTapTargetSize.padded,
+          label: label,
           selected: selected,
-          label: Text(label),
-          labelStyle: TextStyle(
-            color: selected ? context.pal.onBar : context.pal.primary,
-            fontWeight: FontWeight.w700,
-          ),
-          onSelected: (_) => onTap(),
+          isolateBidi: false,
+          onTap: onTap,
         );
     return Padding(
       padding: const EdgeInsets.only(top: 10),
@@ -600,13 +589,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             constraints: const BoxConstraints(maxWidth: 640),
             child: Semantics(
               label: context.tr('search'),
-              child: DecoratedBox(
+              child: PosterSurfaceCard(
                 key: const Key('site-search-bar-container'),
-                decoration: BoxDecoration(
-                  color: context.pal.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: context.pal.panelShadow,
-                ),
+                variant: PosterSurfaceVariant.parchment,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 child: TextField(
                   key: const Key('site-search-field'),
                   controller: _controller,
@@ -655,30 +641,47 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ],
         const SizedBox(height: 16),
         switch (viewState.kind) {
-          SearchViewKind.idle => EmptyState(
-              icon: Icons.search_rounded,
-              message: context.tr('searchEmptyHint'),
-              action: _buildQuickSuggestions(context, features, promptKey: 'searchSuggestionsTitle'),
+          SearchViewKind.idle => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PosterStateCard.empty(
+                  icon: Icons.search_rounded,
+                  message: context.tr('searchEmptyHint'),
+                ),
+                const SizedBox(height: Space.m),
+                _buildQuickSuggestions(context, features, promptKey: 'searchSuggestionsTitle'),
+              ],
             ),
           SearchViewKind.loading => Semantics(
               liveRegion: true,
               label: context.tr('searchSearching'),
-              child: const SkeletonList(key: Key('site-search-loading')),
+              child: const PosterStateCard.loading(
+                key: Key('site-search-loading'),
+                lineCount: 4,
+              ),
             ),
           SearchViewKind.error => Semantics(
               liveRegion: true,
-              child: ErrorState(
+              child: PosterStateCard.error(
                 key: const Key('site-search-error'),
+                message: context.tr('loadError'),
+                retryLabel: context.tr('retry'),
                 onRetry: () => _retryFailedSources(features, sources!),
               ),
             ),
           SearchViewKind.empty => Semantics(
               liveRegion: true,
-              child: EmptyState(
-                key: const Key('site-search-empty'),
-                icon: Icons.search_off_rounded,
-                message: context.tr('searchNoResults'),
-                action: _buildQuickSuggestions(context, features, promptKey: 'searchEmptyAction'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  PosterStateCard.empty(
+                    key: const Key('site-search-empty'),
+                    icon: Icons.search_off_rounded,
+                    message: context.tr('searchNoResults'),
+                  ),
+                  const SizedBox(height: Space.m),
+                  _buildQuickSuggestions(context, features, promptKey: 'searchEmptyAction'),
+                ],
               ),
             ),
           SearchViewKind.results => _buildResults(context, visibleGroups, viewState, features, sources!),

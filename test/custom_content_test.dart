@@ -1,3 +1,4 @@
+import 'admin/admin_test_helpers.dart' show triggerDocEditorSave;
 // ADR-027 / ADR-028: admin-defined categories and their items, custom pages
 // (blocks, donation info, link targets), contact categories (bookings,
 // anonymous complaints / suggestions) and the admin inbox.
@@ -1070,7 +1071,7 @@ void main() {
       expect(newId, isNot('c5'));
       await tester.enterText(labelKeys, 'شكر');
       await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       final cats = b.savedDocs['settings/contact']!['categories'] as Map;
       expect(cats.keys, ['c1', 'c2', 'c3', newId]);
@@ -1476,7 +1477,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('field-slug')).hitTestable(), findsNothing);
 
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('error-summary-slug')));
@@ -1538,7 +1539,7 @@ void main() {
       await tester.pump();
 
       // Step 4: tap Save
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       // splitSavePayload writes base fields then `blocks` on its own write (2 writes).
@@ -1818,7 +1819,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('field-categoryId')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, isNull, reason: 'section placement requires categoryId');
 
@@ -1830,7 +1831,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('field-featured')));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved?['placement'], PagePlacements.section);
       expect(saved?['categoryId'], 'k1');
@@ -2052,7 +2053,7 @@ void main() {
       expect(find.byKey(const ValueKey('field-categoryId')), findsNothing);
 
       // Save -> payload preserves categoryId: 'k1'
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved?['placement'], PagePlacements.link);
       expect(state.collect()['categoryId'], 'k1');
@@ -2278,7 +2279,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Try saving -> invalid block error summary appears because collapsed block 3 has invalid url
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
 
@@ -2741,7 +2742,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.enterText(find.byKey(const ValueKey('field-slug')), 'new-building-donations');
         await tester.pump();
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         expect(b.saves, isEmpty);
@@ -2758,7 +2759,7 @@ void main() {
         await tester.enterText(find.byKey(const ValueKey('field-slug')), 'choir-guide');
         await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'دليل الكورال المحدّث');
         await tester.pump();
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
         expect(b.saves, hasLength(1));
         expect(b.saves.single.$1, 'pages');
@@ -2784,7 +2785,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.enterText(find.byKey(const ValueKey('field-slug')), 'new-building-donations');
         await tester.pump();
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         expect(b2.saves, hasLength(1));
@@ -2906,7 +2907,7 @@ void main() {
       await tester.tap(find.text('Activities & choirs').last);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(b.saves, isNotEmpty);
@@ -3125,14 +3126,14 @@ void main() {
       await tester.pump();
       expect(find.text('This address is already used'), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(b.saves, isEmpty);
 
       // Unique slug saves cleanly.
       await tester.enterText(find.byKey(const ValueKey('field-slug')), 'unique-choir-slug');
       await tester.pump();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(b.saves, hasLength(1));
       expect(b.saves.single.$1, 'pages');
@@ -4105,8 +4106,7 @@ void main() {
 
         // Save immediately with zero further edits -> creates a new doc in 'pages'
         // (splitSavePayload sends base fields first with id==null, then blocks to 'new-1').
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         final firstCreate = b.saves.where((s) => s.$2 == null).toList();
@@ -4157,8 +4157,7 @@ void main() {
           urlState.collect()['image'],
           {'source': MediaSource.url, 'url': 'https://example.com/cover.jpg', 'alt': 'Cover'},
         );
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
         final allCreates = b.saves.where((s) => s.$2 == null).toList();
         expect(allCreates, hasLength(2));
@@ -4229,8 +4228,7 @@ void main() {
         expect(builtInState.collect()['categoryId'], BuiltInSections.activities);
         expect(builtInState.collect()['placement'], PagePlacements.section);
 
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
         expect(b.saves, hasLength(1));
         expect(b.saves.single.$1, 'pages');
@@ -4429,8 +4427,7 @@ void main() {
         expect(b.savedDocs, isEmpty);
 
         // Only pressing Save persists the new document.
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
         expect(b.saves, hasLength(1));
         expect(b.saves.single.$1, 'pages');
@@ -4569,8 +4566,7 @@ void main() {
         final state = tester.state<DocEditorState>(find.byType(DocEditor));
         expect(state.collect()['slug'], 'orig-slug-copy-2');
 
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
         expect(b.saves, hasLength(1));
         expect(b.saves.single.$3['slug'], 'orig-slug-copy-2');
@@ -4874,8 +4870,7 @@ void main() {
         await tester.enterText(find.byKey(const Key('listItemEn-0-1')), 'Item two');
         await tester.pumpAndSettle();
 
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         final expected = PageBlock.list(
@@ -4928,8 +4923,7 @@ void main() {
         // Block 0 is expanded initially; block 1 (list) is collapsed.
         expect(find.byKey(const Key('listItemAr-1-1')), findsNothing);
 
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         expect(saved, isNull);
@@ -4955,8 +4949,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('listItemRemove-1-0')));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
         expect(saved, isNull);
         expect(find.byKey(const Key('error-summary-blocks-1-list-block-ar-blockListEmpty')), findsOneWidget);
@@ -4978,8 +4971,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('editor-error-summary')), findsNothing);
 
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
         expect(saved, isNotNull);
         final blocks = saved!['blocks'] as List;
@@ -5040,8 +5032,7 @@ void main() {
         await tester.tap(find.byKey(const Key('listItemRemove-0-0')));
         await tester.pumpAndSettle();
 
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         expect(saved, isNotNull);
@@ -5528,9 +5519,7 @@ void main() {
         await tester.enterText(find.byKey(const Key('detailsBodyEn-0')), 'Bring a copy of your ID.');
         await tester.pumpAndSettle();
 
-        final saveBtn = find.byKey(const Key('editor-save'));
-        await tester.ensureVisible(saveBtn);
-        await tester.tap(saveBtn);
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         expect(saved, isNotNull);
@@ -5579,9 +5568,7 @@ void main() {
         // Row 1 starts collapsed.
         expect(find.byKey(const Key('detailsSummaryAr-1')), findsNothing);
 
-        final saveBtn = find.byKey(const Key('editor-save'));
-        await tester.ensureVisible(saveBtn);
-        await tester.tap(saveBtn);
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         expect(saved, isNull);
@@ -5647,9 +5634,7 @@ void main() {
         // Row 1 starts collapsed: body input not yet visible.
         expect(find.byKey(const Key('detailsBodyAr-1')), findsNothing);
 
-        final saveBtn = find.byKey(const Key('editor-save'));
-        await tester.ensureVisible(saveBtn);
-        await tester.tap(saveBtn);
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
         expect(saved, isNull);
         final summary = find.byKey(const Key('editor-error-summary'));
@@ -5684,8 +5669,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('editor-error-summary')), findsNothing);
 
-        await tester.ensureVisible(saveBtn);
-        await tester.tap(saveBtn);
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
         expect(saved, isNotNull);
         final parsed = PageBlock.fromStored((saved!['blocks'] as List)[1])!;
@@ -5737,9 +5721,7 @@ void main() {
         await tester.enterText(find.byKey(const Key('detailsBodyAr-0')), 'نص محدث');
         await tester.pumpAndSettle();
 
-        final saveBtn = find.byKey(const Key('editor-save'));
-        await tester.ensureVisible(saveBtn);
-        await tester.tap(saveBtn);
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         expect(saved, isNotNull);
@@ -6009,8 +5991,7 @@ void main() {
         expect(find.descendant(of: blocksBox, matching: find.byIcon(Icons.expand_more)), findsOneWidget);
         expect(find.descendant(of: blocksBox, matching: find.byIcon(Icons.expand_less)), findsNothing);
 
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         expect(saved, isNotNull);

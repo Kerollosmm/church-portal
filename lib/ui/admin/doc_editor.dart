@@ -212,6 +212,11 @@ class DocEditor extends StatefulWidget {
   /// immediately reconcile any deferred remote snapshot.
   final VoidCallback? onClean;
 
+  /// Optional header widget rendered inside the page-level [SingleChildScrollView]
+  /// above the form fields (so embedded screens like Admin Assistant scroll as
+  /// one unified page instead of pinning large cards above the form).
+  final Widget? header;
+
   const DocEditor({
     super.key,
     required this.title,
@@ -251,6 +256,7 @@ class DocEditor extends StatefulWidget {
     this.previewCategorySlugs,
     this.now,
     this.onClean,
+    this.header,
   });
 
   @override
@@ -1056,6 +1062,9 @@ class DocEditorState extends State<DocEditor> {
         nextCanCopy != _lastCanCopyWhatsApp ||
         _showErrorSummary ||
         _saveError != null) {
+      if (_saveError != null) {
+        ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+      }
       final becameClean = _dirty && !nextDirty;
       setState(() {
         _dirty = nextDirty;
@@ -4925,15 +4934,6 @@ class DocEditorState extends State<DocEditor> {
     final summaryErrors = _showErrorSummary ? _collectErrors() : const <_FieldErrorEntry>[];
     final busy = _saving || _reverting;
     final actionLocked = busy || _actionGuard.isBusy;
-    final saveButton = FilledButton.icon(
-      key: const Key('editor-save'),
-      onPressed: actionLocked ? null : save,
-      icon: _saving
-          ? SizedBox.square(
-              dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor()))
-          : const Icon(Icons.save),
-      label: Text(context.tr(_saving ? 'saving' : 'save')),
-    );
     return UnsavedGuard(
       dirty: _dirty,
       handlePop: widget.popOnSave,
@@ -4962,16 +4962,10 @@ class DocEditorState extends State<DocEditor> {
                               style: TextStyle(color: context.pal.ink, fontWeight: FontWeight.w700),
                             ),
                           ),
-                  TextButton(
-                    key: const Key('editor-save-top'),
-                    onPressed: actionLocked ? null : save,
-                    child: Text(context.tr(_saving ? 'saving' : 'save'),
-                        style: TextStyle(color: context.pal.primary, fontWeight: FontWeight.w800)),
-                  ),
                 ],
               ),
         bottomNavigationBar: UnsavedBar(
-          dirty: _dirty,
+          dirty: _dirty || (isNew && widget.newDefaults.isNotEmpty),
           saving: busy,
           disabled: _actionGuard.isBusy,
           onSave: save,
@@ -5011,6 +5005,11 @@ class DocEditorState extends State<DocEditor> {
                           title: widget.title,
                           help: widget.help,
                           padding: const EdgeInsets.only(bottom: 12),
+                        ),
+                      if (widget.header != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: widget.header!,
                         ),
                       if (_remoteStale)
                         Padding(
@@ -5170,11 +5169,8 @@ class DocEditorState extends State<DocEditor> {
                                 icon: const Icon(Icons.visibility_outlined),
                                 label: Text(context.tr('previewPage')),
                               ),
-                            saveButton,
                           ],
-                        )
-                      else
-                        saveButton,
+                        ),
                       const SizedBox(height: 40),
                     ],
                   ),

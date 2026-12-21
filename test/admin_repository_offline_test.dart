@@ -327,7 +327,7 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('field-bodyAr')), 'نص محفوظ في النموذج');
       await tester.pump();
 
-      await tester.tap(find.byKey(const ValueKey('editor-save-top')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
 
       expect(saveCalls, 1);

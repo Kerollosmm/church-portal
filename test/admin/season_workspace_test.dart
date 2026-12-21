@@ -394,7 +394,7 @@ void _registerWorkspaceWidgetTests() {
       await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'مسودة أسبوع الآلام');
       await tester.pumpAndSettle();
 
-      await _tapKey(tester, const Key('editor-save'));
+      await _tapKey(tester, const ValueKey('unsaved-bar-save'));
 
       expect(repo.atomicBatches, hasLength(1));
       final batch = repo.atomicBatches.single;
@@ -447,7 +447,7 @@ void _registerWorkspaceWidgetTests() {
       await _tapKey(tester, const ValueKey('field-active'));
       expect(find.byKey(const Key('ws-draft-only-notice')), findsNothing);
 
-      await _tapKey(tester, const Key('editor-save'));
+      await _tapKey(tester, const ValueKey('unsaved-bar-save'));
 
       expect(repo.atomicBatches, hasLength(1));
       final batch = repo.atomicBatches.single;
@@ -487,7 +487,7 @@ void _registerWorkspaceWidgetTests() {
       await _tapKey(tester, const ValueKey('field-active'));
       expect(find.byKey(const Key('ws-draft-only-notice')), findsNothing);
 
-      await _tapKey(tester, const Key('editor-save'));
+      await _tapKey(tester, const ValueKey('unsaved-bar-save'));
 
       expect(repo.atomicBatches, hasLength(1));
       final batch = repo.atomicBatches.single;
@@ -535,7 +535,7 @@ void _registerWorkspaceWidgetTests() {
       await _tapKey(tester, const ValueKey('field-active'));
       expect(find.byKey(const Key('ws-draft-only-notice')), findsOneWidget);
 
-      await _tapKey(tester, const Key('editor-save'));
+      await _tapKey(tester, const ValueKey('unsaved-bar-save'));
 
       expect(repo.atomicBatches, hasLength(1));
       final batch = repo.atomicBatches.single;
@@ -603,7 +603,7 @@ Future<void> _testEditInactiveDraftPreservesOtherPreset(WidgetTester tester) asy
   await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'مسودة محدثة');
   await tester.enterText(find.byKey(const ValueKey('ws-pdf-url')), 'https://drive.google.com/file/d/draft/view');
   await _tapKey(tester, const ValueKey('ws-opt-hideMeetings'));
-  await _tapKey(tester, const Key('editor-save'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
 
   expect(repo.atomicBatches, hasLength(1));
   final batch = repo.atomicBatches.single;
@@ -631,7 +631,7 @@ Future<void> _testDeactivateUnownedLeavesOtherPreset(WidgetTester tester) async 
 
   await _openExistingSeasonWorkspace(tester, repo, 'نهضة الأنبا موسى');
   await _tapKey(tester, const ValueKey('field-active'));
-  await _tapKey(tester, const Key('editor-save'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
 
   expect(repo.atomicBatches, hasLength(1));
   final batch = repo.atomicBatches.single;
@@ -660,7 +660,7 @@ Future<void> _testActivateInactiveKiahkDraftStagesDefaults(WidgetTester tester) 
       (false, true, true));
 
   await _tapKey(tester, const ValueKey('field-active'));
-  await _tapKey(tester, const Key('editor-save'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
 
   expect(repo.atomicBatches, hasLength(1));
   final batch = repo.atomicBatches.single;
@@ -687,7 +687,7 @@ Future<void> _testDraftToActiveZeroPrayersBlocked(WidgetTester tester) async {
   );
   await _openExistingSeasonWorkspace(tester, emptyRepo, 'عيد القيامة ٢٠٢٧');
   await _tapKey(tester, const ValueKey('field-active'));
-  await _tapKey(tester, const Key('editor-save'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
   expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
   expect(emptyRepo.atomicBatches, isEmpty);
 }
@@ -712,7 +712,7 @@ Future<void> _testDraftToActiveLongReplaceGuardrail(WidgetTester tester) async {
   );
   await _openExistingSeasonWorkspace(tester, readyRepo, 'عيد القيامة ٢٠٢٧');
   await _tapKey(tester, const ValueKey('field-active'));
-  await _tapKey(tester, const Key('editor-save'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
   expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsOneWidget);
   expect(find.byKey(const Key('presetReplaceLongWarn')), findsOneWidget);
 

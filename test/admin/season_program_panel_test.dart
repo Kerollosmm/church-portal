@@ -104,7 +104,7 @@ Future<void> _testHolyWeekFlow(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   // Holy Week is exempt from the >3-day warning when prayers exist: saves directly.
-  await _tapKey(tester, const Key('editor-save'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
   expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsNothing);
   expect(repo.batchCalls, hasLength(1));
   final batch = repo.batchCalls.single;
@@ -212,7 +212,7 @@ Future<void> _testRevivalFlow(WidgetTester tester) async {
   await tester.enterText(topicFinder, 'قوة التوبة');
   await tester.pumpAndSettle();
 
-  await _tapKey(tester, const Key('editor-save'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
   expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsOneWidget);
   await _tapKey(tester, const Key('seasonReplaceGuardrailConfirm'));
   expect(repo.batchCalls, hasLength(1));

@@ -242,7 +242,7 @@ void _registerSearchPageTests() {
     expect(alertSubs, 1);
 
     fail = false;
-    await tester.tap(find.descendant(of: find.byKey(const Key('site-search-error')), matching: find.byType(TextButton)));
+    await tester.tap(find.descendant(of: find.byKey(const Key('site-search-error')), matching: find.byType(FilledButton)));
     await tester.pump();
     expect(alertSubs, 2);
 

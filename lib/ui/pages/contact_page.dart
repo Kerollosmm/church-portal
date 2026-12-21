@@ -25,6 +25,7 @@ import '../widgets/common.dart';
 import '../widgets/deferred_date_localizations.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/map_embed.dart';
+import '../widgets/poster_system.dart';
 import 'contact_wedding_pause_banner.dart';
 import 'home_page.dart' show PhoneRow;
 
@@ -65,7 +66,7 @@ class ContactPage extends ConsumerWidget {
         AsyncSection<ChurchSettings>(
           provider: settingsProvider,
           retry: settingsProvider,
-          loading: const SkeletonList(count: 2, itemHeight: 220),
+          loading: const PosterStateCard.loading(lineCount: 4, skeletonHeight: 160),
           builder: (context, s) {
             final hasInfo = showInfo || showSocial;
             final info = HighlightTarget(
@@ -91,7 +92,10 @@ class ContactPage extends ConsumerWidget {
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               top,
               if (showInfo) ...[
-                SectionTitle(context.tr('location'), icon: Icons.location_on_rounded),
+                Padding(
+                  padding: const EdgeInsets.only(top: Space.l, bottom: Space.s),
+                  child: PosterSectionHeader(title: context.tr('location'), titleSize: 22),
+                ),
                 ChurchMap(settings: s, height: 380),
               ],
             ]);
@@ -166,81 +170,75 @@ class _InfoColumn extends StatelessWidget {
     final addressActions = _buildAddressActions(context, address);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (showInfo && s.phones.isNotEmpty) ...[
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(context.tr('phones'),
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: context.pal.primary)),
-            const SizedBox(height: 6),
-            for (final p in s.phones) PhoneRow(phone: p),
-          ]),
-        ),
+      PosterSurfaceCard(
+        variant: PosterSurfaceVariant.parchment,
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          PosterSectionHeader(title: context.tr('phones'), titleSize: 20),
+          const SizedBox(height: 8),
+          for (final p in s.phones) PhoneRow(phone: p),
+        ]),
       ),
       const SizedBox(height: 12),
       ],
       if (showSocial && _hasSocials) ...[
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(context.tr('social'),
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: context.pal.primary)),
-            const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              if (s.whatsappChannel.isNotEmpty)
-                ActionChipButton(
-                    icon: Icons.campaign_rounded,
-                    label: context.tr('whatsappChannel'),
-                    color: whatsappGreen,
-                    onTap: () => openUrl(s.whatsappChannel)),
-              if (s.whatsapp.isNotEmpty)
-                ActionChipButton(
-                    icon: Icons.chat_rounded,
-                    label: context.tr('whatsapp'),
-                    color: whatsappGreen,
-                    onTap: () => openWhatsApp(s.whatsapp)),
-              if (s.facebook.isNotEmpty)
-                ActionChipButton(
-                    icon: Icons.facebook, label: context.tr('facebook'), color: facebookBlue, onTap: () => openUrl(s.facebook)),
-              if (s.youtube.isNotEmpty)
-                ActionChipButton(
-                    icon: Icons.live_tv_rounded,
-                    label: context.tr('youtube'),
-                    color: youtubeRed,
-                    onTap: () => openUrl(s.youtube)),
-              if (s.instagram.isNotEmpty)
-                ActionChipButton(
-                    icon: Icons.photo_camera_rounded,
-                    label: context.tr('instagram'),
-                    color: instagramPink,
-                    onTap: () => openUrl(s.instagram)),
-            ]),
+      PosterSurfaceCard(
+        variant: PosterSurfaceVariant.parchment,
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          PosterSectionHeader(title: context.tr('social'), titleSize: 20),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            if (s.whatsappChannel.isNotEmpty)
+              ActionChipButton(
+                  icon: Icons.campaign_rounded,
+                  label: context.tr('whatsappChannel'),
+                  color: whatsappGreen,
+                  onTap: () => openUrl(s.whatsappChannel)),
+            if (s.whatsapp.isNotEmpty)
+              ActionChipButton(
+                  icon: Icons.chat_rounded,
+                  label: context.tr('whatsapp'),
+                  color: whatsappGreen,
+                  onTap: () => openWhatsApp(s.whatsapp)),
+            if (s.facebook.isNotEmpty)
+              ActionChipButton(
+                  icon: Icons.facebook, label: context.tr('facebook'), color: facebookBlue, onTap: () => openUrl(s.facebook)),
+            if (s.youtube.isNotEmpty)
+              ActionChipButton(
+                  icon: Icons.live_tv_rounded,
+                  label: context.tr('youtube'),
+                  color: youtubeRed,
+                  onTap: () => openUrl(s.youtube)),
+            if (s.instagram.isNotEmpty)
+              ActionChipButton(
+                  icon: Icons.photo_camera_rounded,
+                  label: context.tr('instagram'),
+                  color: instagramPink,
+                  onTap: () => openUrl(s.instagram)),
           ]),
-        ),
+        ]),
       ),
       const SizedBox(height: 12),
       ],
       if (showInfo)
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(context.tr('address'),
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: context.pal.primary)),
-            const SizedBox(height: 6),
-            IconLine(Icons.location_on_outlined, address,
-                style: const TextStyle(fontWeight: FontWeight.w700, height: 1.5)),
-            const SizedBox(height: 10),
-            Text(context.tr('transport'), style: const TextStyle(fontWeight: FontWeight.w800)),
-            const SizedBox(height: 4),
-            IconLine(Icons.directions_bus_outlined, context.pick(s.transportAr, s.transportEn)),
-            if (addressActions != null) ...[
-              const SizedBox(height: 12),
-              addressActions,
-            ],
-          ]),
-        ),
+      PosterSurfaceCard(
+        variant: PosterSurfaceVariant.parchment,
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          PosterSectionHeader(title: context.tr('address'), titleSize: 20),
+          const SizedBox(height: 8),
+          IconLine(Icons.location_on_outlined, address,
+              style: const TextStyle(fontWeight: FontWeight.w700, height: 1.5)),
+          const SizedBox(height: 10),
+          Text(context.tr('transport'), style: const TextStyle(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 4),
+          IconLine(Icons.directions_bus_outlined, context.pick(s.transportAr, s.transportEn)),
+          if (addressActions != null) ...[
+            const SizedBox(height: 12),
+            addressActions,
+          ],
+        ]),
       ),
     ]);
   }
@@ -1137,16 +1135,17 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final anonymous = _anonymous && (cat?.allowsAnonymous ?? false);
     final booking = cat?.isBooking ?? false;
     final effectiveSub = _effectiveBookingType(cat);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      padding: const EdgeInsets.all(16),
+      child: Material(
+        type: MaterialType.transparency,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             AutofillGroup(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(context.tr('contactForm'),
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: context.pal.primary)),
+          PosterSectionHeader(title: context.tr('contactForm'), titleSize: 20),
             if (queue.hasUnverifiedPrevious) ...[
               const SizedBox(height: 10),
               Semantics(
@@ -1495,7 +1494,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               icon: _sending
                   ? SizedBox.square(
                       dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor()))
+                      child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor())) // poster-guard-exempt: inline button busy indicator
                   : Icon(hasPendingWrites ? _kScheduleSendRtlIcon : Icons.send_rounded),
               label: Text(context.tr(_sending ? 'sending' : 'send')),
             ),

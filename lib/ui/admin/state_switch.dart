@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
+import '../widgets/poster_system.dart';
 
 /// A switch with an explicit, bilingual written state badge («ظاهر / مخفي»,
 /// «مفعّل / غير مفعّل», etc.) so administrators never rely on switch thumb position
@@ -43,37 +44,33 @@ class AdminStateSwitch extends StatelessWidget {
     final isInteractive = onChanged != null;
     final disabledColor = Theme.of(context).disabledColor;
 
-    final badgeTextColor = isInteractive
-        ? (value ? context.pal.primary : context.pal.muted)
-        : disabledColor;
-    final badgeBgColor = isInteractive
-        ? (value
-            ? context.pal.primary.withValues(alpha: 0.12)
-            : context.pal.muted.withValues(alpha: 0.10))
-        : context.pal.muted.withValues(alpha: 0.06);
-    final badgeBorderColor = isInteractive
-        ? (value
-            ? context.pal.primary.withValues(alpha: 0.35)
-            : context.pal.hairline)
-        : context.pal.hairline.withValues(alpha: 0.6);
-
-    final badgeBox = Container(
-      key: const ValueKey('state-badge'),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: badgeBgColor,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: badgeBorderColor),
-      ),
-      child: Text(
-        stateWord,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: badgeTextColor,
-        ),
-      ),
-    );
+    final badgeBox = isInteractive
+        ? KeyedSubtree(
+            key: const ValueKey('state-badge'),
+            child: PosterStatusBadge(
+              label: stateWord,
+              tone: value ? PosterBadgeTone.success : PosterBadgeTone.parchment,
+            ),
+          )
+        : DecoratedBox(
+            key: const ValueKey('state-badge'),
+            decoration: BoxDecoration(
+              color: context.pal.surface,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: context.pal.ornament.withValues(alpha: 0.45)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Text(
+                stateWord,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: disabledColor,
+                ),
+              ),
+            ),
+          );
 
     final badge = semanticLabel != null
         ? Semantics(

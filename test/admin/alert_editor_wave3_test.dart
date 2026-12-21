@@ -102,7 +102,7 @@ Future<void> _testQuickExpiryPresetsAndDirtyPath(WidgetTester tester) async {
   final after2h = (state.collect()['endsAt'] as DateTime?)?.toUtc();
   final dirtyAfter2h = state.dirty;
 
-  await _tapKey(tester, const Key('editor-save'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
   final hasSaveErr = find.textContaining('save failed').evaluate().isNotEmpty ||
       find.byIcon(Icons.error_outline_rounded).evaluate().isNotEmpty;
 
@@ -182,7 +182,8 @@ Future<void> _testPreviewLangMediaAndLinkWarning(WidgetTester tester) async {
 
   // Non-blocking warning: saving still succeeds
   await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'تنويه محدّث');
-  await _tapKey(tester, const Key('editor-save'));
+  await tester.pump();
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
 
   expect(
     {

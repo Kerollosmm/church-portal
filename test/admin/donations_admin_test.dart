@@ -90,10 +90,7 @@ void main() {
       await tester.tap(find.byKey(const Key('addDonation-tmpl-0')));
       await tester.pumpAndSettle();
 
-      final saveBtn = find.byKey(const Key('editor-save'));
-      await tester.ensureVisible(saveBtn);
-      await tester.pump();
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       final saved = repo.savedDocs.where((d) => d.collection == 'donations').toList();
@@ -310,9 +307,7 @@ void main() {
       expect(find.byKey(const Key('method-row-error-1')), findsOneWidget);
 
       // Tap Save while row 0 (bad mobile wallet) is expanded -> blocks save & shows inline error
-      final saveBtn = find.byKey(const Key('editor-save'));
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(find.textContaining('valid Egyptian mobile number'), findsOneWidget);
 
@@ -321,8 +316,7 @@ void main() {
       await tester.ensureVisible(expandIcon);
       await tester.tap(expandIcon);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(
@@ -387,9 +381,7 @@ void main() {
         '٠١٠٠١٢٣٤٥٦٧',
       );
 
-      final saveBtn = find.byKey(const Key('editor-save'));
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       final savedMethods = (savedPayload?['methods'] as List?)?.cast<String>() ?? const <String>[];
@@ -434,9 +426,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tester.enterText(find.widgetWithText(TextFormField, 'Category title (Arabic) *'), 'تبرعات جديدة');
-        final saveBtn = find.byKey(const Key('editor-save'));
-        await tester.ensureVisible(saveBtn);
-        await tester.tap(saveBtn);
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
         return payload;
       }

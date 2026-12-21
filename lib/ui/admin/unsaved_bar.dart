@@ -41,13 +41,13 @@ class UnsavedBar extends StatelessWidget {
 
     return Material(
       key: const ValueKey('unsaved-bar'),
-      elevation: 8,
+      elevation: 4,
       color: context.pal.surface,
       child: SafeArea(
         top: false,
         child: Container(
           decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: context.pal.hairline)),
+            border: Border(top: BorderSide(color: context.pal.ornament.withValues(alpha: 0.55), width: 1.5)),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Wrap(
@@ -79,11 +79,13 @@ class UnsavedBar extends StatelessWidget {
                 children: [
                   TextButton(
                     key: cancelKey ?? const ValueKey('unsaved-bar-cancel'),
+                    style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                     onPressed: isDisabled ? null : onCancel,
                     child: Text(cancelLabel ?? context.tr('cancel')),
                   ),
                   FilledButton(
                     key: saveKey ?? const ValueKey('unsaved-bar-save'),
+                    style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
                     onPressed: isDisabled ? null : onSave,
                     child: saving
                         ? Row(
@@ -92,7 +94,7 @@ class UnsavedBar extends StatelessWidget {
                               SizedBox(
                                 width: 16,
                                 height: 16,
-                                child: CircularProgressIndicator(
+                                child: CircularProgressIndicator( // poster-guard-exempt: inline button busy indicator
                                   strokeWidth: 2,
                                   color: context.pal.disabledSpinnerFor(),
                                 ),

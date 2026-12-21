@@ -75,7 +75,7 @@ Future<void> _testErrorSummaryBannerAndFocus(WidgetTester tester) async {
   ));
   await tester.pumpAndSettle();
 
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
 
   expect(saved, isNull);
@@ -218,7 +218,7 @@ Future<void> _verifyArabicOnlyNewChurch(WidgetTester tester) async {
 
   await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'كنيسة العصافرة');
   await tester.enterText(find.byKey(const ValueKey('field-addressAr')), 'شارع ٤٥، العصافرة');
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const ValueKey('confirm-ok')));
   await tester.pumpAndSettle();
@@ -249,7 +249,7 @@ Future<Map<String, dynamic>?> _verifyArabicOnlyPreservesEn(
   expect(find.text('St. Mary Altar'), findsNothing);
 
   await tester.enterText(find.byKey(const ValueKey('field-nameAr')).first, 'كنيسة القديسين الجديدة');
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const ValueKey('confirm-ok')));
   await tester.pumpAndSettle();
@@ -324,7 +324,7 @@ Future<void> _testGroupCardExcludesEnFields(WidgetTester tester) async {
   final nameAr = find.byKey(const ValueKey('field-nameAr'));
   await tester.ensureVisible(nameAr);
   await tester.enterText(nameAr, 'اجتماع الشباب الجديد');
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(find.byKey(const Key('editor-error-summary')), findsNothing);
   expect(saved, {'nameAr': 'اجتماع الشباب الجديد'});
@@ -370,7 +370,7 @@ Future<void> _testCollectExcludesHiddenEnDrafts(WidgetTester tester) async {
 
   expect(find.byKey(const ValueKey('field-nameEn')), findsNothing);
   await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'كنيسة محدثة');
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const ValueKey('confirm-ok')));
   await tester.pumpAndSettle();
@@ -399,9 +399,7 @@ Future<void> _testPendingErrorFocusClears(WidgetTester tester) async {
   ));
   await tester.pumpAndSettle();
 
-  final saveBtn = find.byKey(const Key('editor-save'));
-  await tester.ensureVisible(saveBtn);
-  await tester.tap(saveBtn);
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   final errEntry = find.byKey(const ValueKey('error-summary-contactPhone'));
   expect(errEntry, findsOneWidget);
@@ -575,7 +573,7 @@ Future<void> _verifyNarrowDocAndFeaturesForLocale(
     locale: locale,
   ));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
   expect(tester.takeException(), isNull, reason: 'DocEditor summary locale=${locale.languageCode}');

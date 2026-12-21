@@ -251,7 +251,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('field-whatsapp')), '01012345678');
 
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
@@ -429,7 +429,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Tap top save button
-        await tester.tap(find.byKey(const Key('editor-save-top')));
+        await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
         await tester.pumpAndSettle();
 
         // Persistent error banner is shown
@@ -448,7 +448,7 @@ void main() {
         expect(find.byKey(const Key('editor-save-error')), findsNothing);
 
         // Save again to trigger failure again
-        await tester.tap(find.byKey(const Key('editor-save-top')));
+        await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
 
@@ -722,7 +722,7 @@ void main() {
         expect(find.byKey(const ValueKey('unsaved-bar')), findsOneWidget);
 
         // Tap save -> in flight
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
         await tester.pump();
 
         // Trigger popstate discard while save is in flight

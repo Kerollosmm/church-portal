@@ -13,6 +13,7 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/donations_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -163,7 +164,7 @@ void _registerListAndStateTests() {
     ctrl.addError(Exception('offline'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(ErrorState), findsOneWidget);
+    expect(find.byType(PosterStateCard), findsOneWidget);
   });
 
   testWidgets('renders clean campaign image without blur fill only when image != null and showImages == true',
@@ -508,7 +509,7 @@ void _registerAccessibilityAndResponsiveTests() {
         final loadingFinder = find.byKey(const ValueKey('donationsLoading'));
         expect(loadingFinder, findsOneWidget);
         expect(find.text(c.expected), findsOneWidget);
-        expect(find.byType(SkeletonList), findsOneWidget);
+        expect(find.byType(PosterStateCard), findsOneWidget);
 
         final data = tester.getSemantics(loadingFinder).getSemanticsData();
         expect(data.flagsCollection.isLiveRegion, isTrue);

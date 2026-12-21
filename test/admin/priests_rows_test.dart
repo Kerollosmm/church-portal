@@ -74,7 +74,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('admin-add-priests')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('field-name')), 'أبونا يوسف');
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(repo.savedDocs.last.data['status'], 'departed');
 
@@ -1010,7 +1010,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('field-order')).hitTestable(), findsNothing);
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, isNull);
       expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
@@ -1036,7 +1036,7 @@ void main() {
       expect(find.descendant(of: find.byKey(const ValueKey('groupCard-advanced')), matching: find.text('Advanced options')),
           findsOneWidget);
       await tester.enterText(find.byKey(const ValueKey('field-contactPhone')), '01012345678');
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, {'contactPhone': '01012345678'});
 
