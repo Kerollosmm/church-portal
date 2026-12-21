@@ -326,41 +326,16 @@ class _HomeNextServiceCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final date = ref.watch(liturgicalDayProvider.select((d) => d.date));
     final showSchedule = ref.watch(featuresProvider.select((f) => f.routeEnabled('/mass-schedule')));
     final narrow = MediaQuery.sizeOf(context).width < 600;
     return PosterSurfaceCard(
       key: const Key('homeNextServiceCard'),
       variant: PosterSurfaceVariant.espresso,
-      padding: EdgeInsets.all(narrow ? Space.s : Space.m),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (showSchedule) ...[
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: PosterDateTab(
-                key: const Key('homeNextServiceDateTab'),
-                label: isoDate(date),
-                secondaryLabel: context.tr('fullSchedule'),
-                selected: true,
-                onTap: () => context.go('/mass-schedule'),
-              ),
-            ),
-            const SizedBox(height: Space.s),
-          ],
-          DefaultTextStyle.merge(
-            style: TextStyle(color: context.pal.ink),
-            child: IconTheme.merge(
-              data: IconThemeData(color: context.pal.ink),
-              child: NextMassCard(
-                wideLayout: wideLayout,
-                showFullScheduleLink: !showSchedule,
-              ),
-            ),
-          ),
-        ],
+      padding: EdgeInsets.all(narrow ? Space.m : Space.l),
+      child: NextMassCard(
+        wideLayout: wideLayout,
+        showFullScheduleLink: showSchedule,
+        posterEspresso: true,
       ),
     );
   }

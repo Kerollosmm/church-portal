@@ -57,6 +57,8 @@ Future<void> _pumpHome(
         ),
         child: MaterialApp(
           locale: locale,
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           theme: buildTheme(locale),
           home: Directionality(
             textDirection: locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
@@ -153,7 +155,7 @@ void main() {
   });
 
   group('UI-2 Poster cards, headings, footer & states on Home', () {
-    testWidgets('Home adopts PosterSectionHeader, espresso Next Service + PosterDateTab, parchment tiles, and gold footer rule',
+    testWidgets('Home adopts PosterSectionHeader, single espresso Next Service card (no maroon bar / no ISO tab), parchment tiles, and gold footer rule',
         (tester) async {
       await _pumpHome(tester, size: const Size(1366, 3600));
 
@@ -166,14 +168,22 @@ void main() {
       await tester.scrollUntilVisible(find.byKey(const Key('homeNextServiceCard')), 300, scrollable: scrollable);
       await tester.pumpAndSettle();
 
-      // Next service uses PosterSurfaceCard.espresso + PosterDateTab (>= 48x48).
-      final nextCard = tester.widget<PosterSurfaceCard>(find.byKey(const Key('homeNextServiceCard')));
+      // Next service uses ONE single PosterSurfaceCard.espresso with gold hairline
+      // divider, no maroon header bar, no ISO date tab, and one «الجدول الكامل» (>= 48x48).
+      final nextCardFinder = find.byKey(const Key('homeNextServiceCard'));
+      final nextCard = tester.widget<PosterSurfaceCard>(nextCardFinder);
       expect(nextCard.variant, PosterSurfaceVariant.espresso);
-      final dateTabFinder = find.byKey(const Key('homeNextServiceDateTab'));
-      expect(dateTabFinder, findsOneWidget);
-      final tabSize = tester.getSize(dateTabFinder);
-      expect(tabSize.width, greaterThanOrEqualTo(48));
-      expect(tabSize.height, greaterThanOrEqualTo(48));
+      expect(find.byKey(const Key('homeNextServiceDateTab')), findsNothing);
+      expect(find.byType(PosterDateTab), findsNothing);
+      expect(find.byKey(const Key('nextMassBand')), findsNothing);
+      expect(find.descendant(of: nextCardFinder, matching: find.byKey(const Key('nextMassPosterHeader'))), findsOneWidget);
+      expect(find.descendant(of: nextCardFinder, matching: find.byKey(const Key('nextMassGoldDivider'))), findsOneWidget);
+      expect(find.descendant(of: nextCardFinder, matching: find.text('الجدول الكامل')), findsOneWidget);
+      final fullScheduleFinder = find.byKey(const Key('nextMassFullScheduleLink'));
+      expect(fullScheduleFinder, findsOneWidget);
+      final linkSize = tester.getSize(fullScheduleFinder);
+      expect(linkSize.width, greaterThanOrEqualTo(48));
+      expect(linkSize.height, greaterThanOrEqualTo(48));
 
       // Section headings use PosterSectionHeader.
       await tester.scrollUntilVisible(find.byKey(const ValueKey('home-directory')), 400, scrollable: scrollable);

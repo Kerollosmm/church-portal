@@ -815,7 +815,8 @@ class IconLine extends StatelessWidget {
   final IconData icon;
   final String text;
   final TextStyle? style;
-  const IconLine(this.icon, this.text, {super.key, this.style});
+  final Color? iconColor;
+  const IconLine(this.icon, this.text, {super.key, this.style, this.iconColor});
 
   @override
   Widget build(BuildContext context) {
@@ -828,7 +829,7 @@ class IconLine extends StatelessWidget {
           ExcludeSemantics(
             child: Padding(
               padding: const EdgeInsets.only(top: 3),
-              child: Icon(icon, size: 16, color: context.pal.muted),
+              child: Icon(icon, size: 16, color: iconColor ?? context.pal.muted),
             ),
           ),
           const SizedBox(width: 6),
@@ -846,7 +847,8 @@ class IconLine extends StatelessWidget {
 class TimeRangeText extends StatelessWidget {
   final String start, end;
   final bool large;
-  const TimeRangeText(this.start, this.end, {super.key, this.large = false});
+  final Color? color;
+  const TimeRangeText(this.start, this.end, {super.key, this.large = false, this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -858,7 +860,7 @@ class TimeRangeText extends StatelessWidget {
     return Text(
       text,
       textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
-      style: displayStyle(context, size: large ? 28 : 21, color: context.pal.primary, height: 1.3),
+      style: displayStyle(context, size: large ? 28 : 21, color: color ?? context.pal.primary, height: 1.3),
     );
   }
 }

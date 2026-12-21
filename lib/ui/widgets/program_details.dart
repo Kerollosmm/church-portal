@@ -49,8 +49,16 @@ class ProgramDetails extends ConsumerWidget {
   /// «وبعدها ٠٧:٠٠ ص: …» lines for parallel services that start later, while
   /// this one runs (ADR-053), already worded ([parallelThenLine]).
   final List<String> parallelThen;
+
+  /// When true, renders high-contrast cream & antique-gold text/icons for dark
+  /// espresso poster surfaces.
+  final bool onEspresso;
   const ProgramDetails(this.program,
-      {super.key, this.showVenue = true, this.parallelText = '', this.parallelThen = const []});
+      {super.key,
+      this.showVenue = true,
+      this.parallelText = '',
+      this.parallelThen = const [],
+      this.onEspresso = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -64,28 +72,47 @@ class ProgramDetails extends ConsumerWidget {
     final audience = audienceLabel(context, opts, p.audience);
     final label = context.pick(p.attachmentLabelAr, p.attachmentLabelEn);
     final primary = context.pal.primary;
+    final poster = context.pal.poster;
+    final lineStyle = onEspresso ? TextStyle(color: poster.espressoMuted, height: 1.4) : null;
+    final iconColor = onEspresso ? poster.gold : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (venue.isNotEmpty || audience.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 2),
           child: Wrap(spacing: 6, runSpacing: 4, children: [
-            if (venue.isNotEmpty) Pill(venue, icon: Icons.place_outlined, color: primary),
-            if (audience.isNotEmpty) Pill(audience, icon: Icons.groups_outlined, color: context.pal.goldText),
+            if (venue.isNotEmpty) Pill(venue, icon: Icons.place_outlined, color: onEspresso ? poster.gold : primary),
+            if (audience.isNotEmpty)
+              Pill(audience, icon: Icons.groups_outlined, color: onEspresso ? poster.gold : context.pal.goldText),
           ]),
         ),
       if (speaker.isNotEmpty)
-        IconLine(Icons.record_voice_over_outlined, '${context.tr('speakerLabel')}: $speaker'),
-      if (topic.isNotEmpty) IconLine(Icons.menu_book_outlined, '${context.tr('topicLabel')}: $topic'),
-      if (choir.isNotEmpty) IconLine(Icons.music_note_outlined, '${context.tr('choirLabel')}: $choir'),
-      if (parallelText.isNotEmpty) IconLine(Icons.call_split_rounded, context.tr('parallelAt', {'v': parallelText})),
-      for (final (i, t) in parallelThen.indexed) IconLine(Icons.call_split_rounded, t, key: Key('parallelThen$i')),
+        IconLine(Icons.record_voice_over_outlined, '${context.tr('speakerLabel')}: $speaker',
+            style: lineStyle, iconColor: iconColor),
+      if (topic.isNotEmpty)
+        IconLine(Icons.menu_book_outlined, '${context.tr('topicLabel')}: $topic',
+            style: lineStyle, iconColor: iconColor),
+      if (choir.isNotEmpty)
+        IconLine(Icons.music_note_outlined, '${context.tr('choirLabel')}: $choir',
+            style: lineStyle, iconColor: iconColor),
+      if (parallelText.isNotEmpty)
+        IconLine(Icons.call_split_rounded, context.tr('parallelAt', {'v': parallelText}),
+            style: lineStyle, iconColor: iconColor),
+      for (final (i, t) in parallelThen.indexed)
+        IconLine(Icons.call_split_rounded, t, key: Key('parallelThen$i'), style: lineStyle, iconColor: iconColor),
       if (p.hasAttachment)
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: OutlinedButton.icon(
             key: const Key('programPdf'),
             onPressed: () => openUrl(p.attachmentUrl),
-            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+            style: onEspresso
+                ? OutlinedButton.styleFrom(
+                    backgroundColor: poster.gold.withValues(alpha: 0.14),
+                    foregroundColor: poster.espressoInk,
+                    side: BorderSide(color: poster.gold.withValues(alpha: 0.5)),
+                  )
+                : null,
+            icon: Icon(Icons.picture_as_pdf_outlined, size: 18, color: onEspresso ? poster.gold : null),
             label: Text(label.isNotEmpty ? label : context.tr('programPdf')),
           ),
         ),
