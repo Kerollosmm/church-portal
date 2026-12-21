@@ -16,6 +16,7 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
+import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 
 IconData facilityIcon(String t) => switch (t) {
       'nursery' => Icons.child_friendly_rounded,
@@ -225,8 +226,9 @@ class _FacilityCard extends StatelessWidget {
     );
     final hours = isolatePhoneNumbersInText(context.pick(f.hoursAr, f.hoursEn), isRtl: context.isAr);
     final actions = _cardActions(context, name);
-    return Card(
-      clipBehavior: Clip.antiAlias,
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      padding: EdgeInsets.zero,
       child: DetailTapArea(
         path: detail,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

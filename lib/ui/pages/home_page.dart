@@ -76,17 +76,19 @@ class HomePage extends ConsumerWidget {
         children.add(Padding(
           key: const ValueKey('home-nextMass+quickContacts'),
           padding: const EdgeInsets.only(bottom: 12),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(
-              flex: first ? 3 : 2,
-              child: first ? _DeferredNextMassCard(wideLayout: pairedMassWide) : const _QuickContacts(),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              flex: first ? 2 : 3,
-              child: first ? const _QuickContacts() : _DeferredNextMassCard(wideLayout: pairedMassWide),
-            ),
-          ]),
+          child: IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(
+                flex: first ? 3 : 2,
+                child: first ? _DeferredNextMassCard(wideLayout: pairedMassWide) : const _QuickContacts(),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                flex: first ? 2 : 3,
+                child: first ? const _QuickContacts() : _DeferredNextMassCard(wideLayout: pairedMassWide),
+              ),
+            ]),
+          ),
         ));
         i++;
         continue;
@@ -327,16 +329,10 @@ class _HomeNextServiceCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final showSchedule = ref.watch(featuresProvider.select((f) => f.routeEnabled('/mass-schedule')));
-    final narrow = MediaQuery.sizeOf(context).width < 600;
-    return PosterSurfaceCard(
-      key: const Key('homeNextServiceCard'),
-      variant: PosterSurfaceVariant.espresso,
-      padding: EdgeInsets.all(narrow ? Space.m : Space.l),
-      child: NextMassCard(
-        wideLayout: wideLayout,
-        showFullScheduleLink: showSchedule,
-        posterEspresso: true,
-      ),
+    return NextMassCard(
+      cardKey: const Key('homeNextServiceCard'),
+      wideLayout: wideLayout,
+      showFullScheduleLink: showSchedule,
     );
   }
 }
@@ -1213,6 +1209,7 @@ class _QuickContacts extends ConsumerWidget {
         final pal = context.pal;
         final poster = pal.poster;
         return PosterSurfaceCard(
+          key: const Key('homeQuickContactsCard'),
           variant: PosterSurfaceVariant.parchment,
           padding: const EdgeInsets.all(Space.m),
           child: Column(

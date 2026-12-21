@@ -81,6 +81,10 @@ String normalizeDigits(String input) {
   return buf == null ? input : buf.toString();
 }
 
+/// Converts Arabic-Indic (`\u0660–\u0669`) and Extended Arabic-Indic
+/// (`\u06F0–\u06F9`) digits to Western ASCII `0–9`.
+String toWesternDigits(String input) => normalizeDigits(input);
+
 /// Converts ASCII digits to Arabic-Indic digits.
 String toArabicDigits(String input) => input.replaceAllMapped(RegExp(r'\d'), (m) => _arabicIndic[int.parse(m[0]!)]);
 

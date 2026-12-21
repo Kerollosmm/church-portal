@@ -100,7 +100,7 @@ class AppFonts {
         fontWeight: FontWeight.w400,
         fontSize: size,
         color: color,
-        height: height ?? 1.3,
+        height: height ?? 1.32,
       );
 
   /// Calligraphic accent (Ruqaa) — a word above a title, or a verse.
@@ -110,7 +110,7 @@ class AppFonts {
         fontWeight: FontWeight.w700,
         fontSize: size,
         color: color ?? AppColors.script,
-        height: height ?? 1.35,
+        height: height ?? 1.45,
       );
 
 }
@@ -412,10 +412,15 @@ extension OccasionColorsContext on BuildContext {
   OccasionColors get pal => Theme.of(this).extension<OccasionColors>() ?? OccasionColors.golden;
 }
 
-/// [fg] made readable (≥ 4.5:1) on the opaque [grounds]: status colours
-/// (success green, alert red) on a dark theme's panels.
-Color readableOn(Color fg, List<Color> grounds) =>
-    Color(ensureContrast(fg.toARGB32() | 0xFF000000, [for (final g in grounds) g.toARGB32() | 0xFF000000]));
+/// [fg] made readable (≥ [minContrast], default 4.5:1) on the opaque [grounds]:
+/// status colours (success green, alert red) on a dark theme's panels.
+Color readableOn(Color fg, List<Color> grounds, {double minContrast = kBodyContrast}) => Color(
+      ensureContrast(
+        fg.toARGB32() | 0xFF000000,
+        [for (final g in grounds) g.toARGB32() | 0xFF000000],
+        minContrast,
+      ),
+    );
 
 /// Pre-composited opaque gold-tinted espresso surface for pills, callout boxes,
 /// and outlined buttons inside espresso poster cards, preserving exact visual
@@ -423,15 +428,21 @@ Color readableOn(Color fg, List<Color> grounds) =>
 Color espressoTintSurface(OccasionColors pal, [double goldAlpha = 0.16]) =>
     Color.alphaBlend(pal.poster.gold.withValues(alpha: goldAlpha), pal.poster.espressoSurface);
 
-/// Antique-gold ink guaranteed ≥ 4.5:1 on every espresso surface (opaque,
-/// 92% translucent over the page background, and tinted espresso pills).
+/// Luminous champagne-gold ink guaranteed ≥ 7.0:1 (WCAG AAA) on every espresso
+/// surface (opaque, 92% translucent over the page background, and tinted
+/// espresso pills).
 Color espressoGoldInk(OccasionColors pal) {
   final poster = pal.poster;
-  return readableOn(poster.gold, [
-    poster.espressoSurface,
-    Color.alphaBlend(poster.espressoTranslucent, pal.background),
-    espressoTintSurface(pal),
-  ]);
+  final champagne = Color(mixColor(poster.gold.toARGB32(), poster.espressoInk.toARGB32(), 0.25));
+  return readableOn(
+    champagne,
+    [
+      poster.espressoSurface,
+      Color.alphaBlend(poster.espressoTranslucent, pal.background),
+      espressoTintSurface(pal),
+    ],
+    minContrast: kAaaContrast,
+  );
 }
 
 /// [child] through the active theme's art filter (dark scenes only).

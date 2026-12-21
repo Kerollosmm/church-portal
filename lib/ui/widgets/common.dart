@@ -25,6 +25,7 @@ import 'coptic_cross.dart';
 import 'deferred_action.dart';
 import 'golden.dart';
 import 'landmarks.dart';
+import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 import 'responsive_grid.dart';
 
 export 'balanced_text.dart';
@@ -284,56 +285,64 @@ class PageHeader extends ConsumerWidget {
         Positioned.fill(
           child: HeroStage(
             image: backdrop == ArtAssets.heroWide && phone ? ArtAssets.heroWideSmall : backdrop,
-            alignment: backdrop == ArtAssets.heroWide ? const Alignment(0, -0.35) : Alignment.center,
+            alignment: backdrop == ArtAssets.heroWide ? const Alignment(0, -0.15) : Alignment.center,
             motion: motion,
             tint: tint,
             rays: backdrop == ArtAssets.heroWide ? 1 : 0.6,
           ),
         ),
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: kMaxContentWidth),
-            child: Padding(
-              // Top room for the seal tab hanging from the app bar.
-              padding: EdgeInsets.fromLTRB(pad, wide ? 44 : 40, pad, wide ? 52 : 36),
-              child: SizedBox(
-                width: double.infinity,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (portrait != null) ...[portrait!, const SizedBox(height: 14)],
-                    TextScrim(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
-                        child: PosterHeading(title, accent: accent, size: wide ? 54 : (phone ? 34 : 44), glow: true),
-                      ),
-                    ),
-                    if (sub.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 720),
-                        child: TitleRibbon(sub),
-                      ),
-                    ],
-                    if (lastUpdated != null) ...[
-                      const SizedBox(height: 10),
+        ConstrainedBox(
+          constraints: BoxConstraints(minHeight: wide ? 290 : (phone ? 236 : 0)),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: kMaxContentWidth),
+              child: Padding(
+                // Top room for the seal tab hanging from the app bar.
+                padding: EdgeInsets.fromLTRB(pad, wide ? 56 : 44, pad, wide ? 52 : 34),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (portrait != null) ...[portrait!, const SizedBox(height: 14)],
                       TextScrim(
-                        bleed: const EdgeInsets.symmetric(horizontal: 36, vertical: 16),
-                        child: Text(
-                          '${context.tr('lastUpdated')}: ${formatDateTime(lastUpdated!, arabic: context.isAr)}',
-                          key: const Key('pageHeaderLastUpdated'),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: context.pal.muted,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            height: 1.4,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
+                          child: PosterHeading(title, accent: accent, size: wide ? 54 : (phone ? 34 : 44), glow: true),
                         ),
                       ),
+                      if (sub.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 720),
+                          child: TitleRibbon(sub),
+                        ),
+                      ],
+                      if (lastUpdated != null) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: context.pal.poster.parchmentTranslucent,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: context.pal.poster.goldBorder),
+                          ),
+                          child: Text(
+                            '${context.tr('lastUpdated')}: ${formatDateTime(lastUpdated!, arabic: context.isAr)}',
+                            key: const Key('pageHeaderLastUpdated'),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: context.pal.poster.parchmentInk,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              height: 1.4,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -399,7 +408,8 @@ class PageIntro extends ConsumerWidget {
     return Padding(
       key: const Key('pageIntro'),
       padding: const EdgeInsets.only(bottom: 12),
-      child: WarmPanel(
+      child: PosterSurfaceCard(
+        variant: PosterSurfaceVariant.parchment,
         padding: const EdgeInsets.all(16),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,

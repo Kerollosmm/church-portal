@@ -109,7 +109,7 @@ void main() {
       // Pill is stacked above happeningNowLine (smaller Y coordinate).
       final pillRect = tester.getRect(find.descendant(
         of: find.byKey(const Key('happeningNowBox')),
-        matching: find.byType(Pill),
+        matching: find.byKey(const Key('happeningNowPill')),
       ));
       final lineRect = tester.getRect(find.byKey(const Key('happeningNowLine')));
       expect(pillRect.bottom, lessThanOrEqualTo(lineRect.top + 1));
@@ -328,6 +328,12 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('scheduleModeToggle')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         final segmented = tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle')));
         expect(segmented.showSelectedIcon, isTrue);
         expect(find.byIcon(Icons.check_rounded), findsOneWidget);

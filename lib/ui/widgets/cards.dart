@@ -10,9 +10,11 @@ import '../../core/theme.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart' show customLinkTargets, isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart';
+import '../../domain/image_style.dart' show ImageStyles;
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart';
+import '../../domain/rules.dart' show toWesternDigits;
 import '../../domain/schedule.dart';
 import '../../domain/schedule_snapshot.dart';
 import '../../domain/share.dart';
@@ -23,6 +25,7 @@ import 'common.dart';
 import 'deferred_action.dart';
 import 'event_card_menu.dart' deferred as card_menu;
 import 'item_image.dart';
+import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 import 'program_details.dart';
 import 'remind_me.dart';
 import 'styled_image.dart';
@@ -368,10 +371,10 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       showEventCardMenu(context, title: title, calendar: cal, onShare: shareLiturgy);
     }
 
-    final card = Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    final card = PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      padding: const EdgeInsets.all(14),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           ExcludeSemantics(
             child: Container(
               width: 46,
@@ -449,28 +452,23 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
           ),
           CompactShareButton(key: ValueKey('liturgyShare-${l.id}'), title: title, onTap: shareLiturgy),
         ]),
-      ),
     );
     return EventCardLongPress(onLongPress: openCardMenu, child: card);
   }
 }
 
-/// "Next liturgy" smart card (top of Home).
+/// "Next liturgy" smart card (unified dark-brown espresso poster card across
+/// Home `/` and `/mass-schedule`).
 class NextMassCard extends ConsumerWidget {
+  final Key? cardKey;
   final bool showFullScheduleLink;
   final bool? wideLayout;
 
-  /// When true (Home `/` poster surface), renders directly inside the parent
-  /// espresso `PosterSurfaceCard` with an integrated header + antique-gold
-  /// hairline divider (no nested light card, no maroon header bar, and a single
-  /// «الجدول الكامل» link).
-  final bool posterEspresso;
-
   const NextMassCard({
     super.key,
+    this.cardKey,
     this.showFullScheduleLink = true,
     this.wideLayout,
-    this.posterEspresso = false,
   });
 
   @override
@@ -518,12 +516,12 @@ class NextMassCard extends ConsumerWidget {
       // The «يُقام الآن» box names the services running at this moment in
       // the other halls (ADR-049 item 1: youth and children's Pascha beside
       // the main church's): no extra read, the card already holds them.
-      final parallelText = parallelSummary(context, opts, presentation.nextParallelSameTime);
+      final parallelText = toWesternDigits(parallelSummary(context, opts, presentation.nextParallelSameTime));
       final parallelThen = [
         for (final o in presentation.nextParallelThen)
-          parallelThenLine(context, opts, o.liturgy, _hm(context, o.start)),
+          toWesternDigits(parallelThenLine(context, opts, o.liturgy, _hm(context, o.start))),
       ];
-      final nowParallelText = parallelSummary(context, opts, presentation.nowParallel);
+      final nowParallelText = toWesternDigits(parallelSummary(context, opts, presentation.nowParallel));
       final contactSettings = ref.watch(featuresProvider.select((f) => f.enabled(Sections.contactInfo))) ? s : null;
       body = _content(context, r, ref.watch(todaySettingsProvider), s?.lat, s?.lng, parallelText, opts,
           nowParallelText, parallelThen, loadedSeasons, contactSettings);
@@ -539,39 +537,43 @@ class NextMassCard extends ConsumerWidget {
     final seasonal = activeSeasonsAt(seasons.value ?? const [], scheduleNow).any((s) => s.replacesOn(today)) ||
         shown.any((o) => o.liturgy.type != 'mass');
 
-    if (posterEspresso) {
-      final poster = pal.poster;
-      final goldInk = espressoGoldInk(pal);
-      final compactHeader = MediaQuery.sizeOf(context).width < 420 || MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.5;
-      final headerTitle = Row(mainAxisSize: MainAxisSize.min, children: [
-        ExcludeSemantics(child: Icon(Icons.access_time_filled_rounded, color: goldInk, size: 22)),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            context.tr(seasonal ? 'nextPrayer' : 'nextMass'),
-            style: displayStyle(context, size: 22, color: poster.espressoInk, height: 1.3),
-          ),
+    final poster = pal.poster;
+    final goldInk = espressoGoldInk(pal);
+    final compactHeader = MediaQuery.sizeOf(context).width < 420 || MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.5;
+    final headerTitle = Row(mainAxisSize: MainAxisSize.min, children: [
+      ExcludeSemantics(child: Icon(Icons.access_time_filled_rounded, color: goldInk, size: 22)),
+      const SizedBox(width: 8),
+      Flexible(
+        child: Text(
+          context.tr(seasonal ? 'nextPrayer' : 'nextMass'),
+          style: displayStyle(context, size: 22, color: poster.espressoInk, height: 1.3),
         ),
-      ]);
-      final scheduleBtn = showScheduleLink
-          ? OutlinedButton.icon(
-              key: const Key('nextMassFullScheduleLink'),
-              onPressed: () => context.go('/mass-schedule'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: goldInk,
-                backgroundColor: espressoTintSurface(pal, 0.14),
-                side: BorderSide(color: poster.gold.withValues(alpha: 0.65), width: 1.2),
-                minimumSize: const Size(48, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                shape: const StadiumBorder(),
-                textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
-              ),
-              iconAlignment: IconAlignment.end,
-              icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
-              label: Text(context.tr('fullSchedule')),
-            )
-          : null;
-      return Column(
+      ),
+    ]);
+    final scheduleBtn = showScheduleLink
+        ? OutlinedButton.icon(
+            key: const Key('nextMassFullScheduleLink'),
+            onPressed: () => context.go('/mass-schedule'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: goldInk,
+              backgroundColor: espressoTintSurface(pal, 0.14),
+              side: BorderSide(color: goldInk.withValues(alpha: 0.78), width: 1.3),
+              minimumSize: const Size(48, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              shape: const StadiumBorder(),
+              textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+            ),
+            iconAlignment: IconAlignment.end,
+            icon: ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17, color: goldInk)),
+            label: Text(context.tr('fullSchedule')),
+          )
+        : null;
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    return PosterSurfaceCard(
+      key: cardKey,
+      variant: PosterSurfaceVariant.espresso,
+      padding: EdgeInsets.all(narrow ? Space.m : Space.l),
+      child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -620,52 +622,7 @@ class NextMassCard extends ConsumerWidget {
           ),
           body,
         ],
-      );
-    }
-
-    // Warm panel with a title band in the theme's band colours (maroon on
-    // the posters; charcoal with a crimson edge on Holy Week — ADR-043).
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: pal.panel,
-        borderRadius: BorderRadius.circular(kPanelRadius),
-        border: Border.all(color: pal.ornamentLine),
-        boxShadow: pal.panelShadow,
       ),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Container(
-          key: const Key('nextMassBand'),
-          decoration: BoxDecoration(
-            gradient: pal.barGradient(),
-            border: pal.barEdge == null ? null : Border(bottom: BorderSide(color: pal.barEdge!, width: 2)),
-          ),
-          padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 6, 6),
-          // Wrap: on narrow screens / large text "Full schedule" moves under
-          // the title instead of overflowing.
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                ExcludeSemantics(child: Icon(Icons.access_time_filled_rounded, color: pal.onBarAccent, size: 20)),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(context.tr(seasonal ? 'nextPrayer' : 'nextMass'),
-                      style: displayStyle(context, size: 18, color: pal.onBar, height: 1.4)),
-                ),
-              ]),
-              if (showScheduleLink)
-                TextButton(
-                  onPressed: () => context.go('/mass-schedule'),
-                  style: TextButton.styleFrom(foregroundColor: pal.onBarAccent),
-                  child: Text(context.tr('fullSchedule')),
-                ),
-            ],
-          ),
-        ),
-        Padding(padding: const EdgeInsets.fromLTRB(18, 14, 18, 16), child: body),
-      ]),
     );
   }
 
@@ -693,7 +650,7 @@ class NextMassCard extends ConsumerWidget {
       decoration: BoxDecoration(
         color: espressoTintSurface(pal),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: poster.gold.withValues(alpha: 0.42)),
+        border: Border.all(color: goldInk.withValues(alpha: 0.52)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -734,24 +691,14 @@ class NextMassCard extends ConsumerWidget {
     final goldInk = espressoGoldInk(pal);
     final children = <Widget>[];
     final seasonChip = r.activeSeasons.isNotEmpty
-        ? (posterEspresso
-            ? _espressoPill(
-                context,
-                seasonModeCardLabel(r.activeSeasons, arabic: context.isAr),
-                key: const Key('seasonActivePill'),
-                icon: Icons.auto_awesome,
-                maxLines: null,
-                balanced: true,
-              )
-            : Pill(
-                seasonModeCardLabel(r.activeSeasons, arabic: context.isAr),
-                maxLines: null, // every active season name must stay readable
-                // Balanced lines: a long name never leaves «ش)» alone (ADR-054).
-                balanced: true,
-                key: const Key('seasonActivePill'),
-                color: context.pal.primary,
-                icon: Icons.auto_awesome,
-              ))
+        ? _espressoPill(
+            context,
+            toWesternDigits(seasonModeCardLabel(r.activeSeasons, arabic: context.isAr)),
+            key: const Key('seasonActivePill'),
+            icon: Icons.auto_awesome,
+            maxLines: null, // every active season name must stay readable
+            balanced: true,
+          )
         : null;
     if (seasonChip != null && r.next == null) {
       children.add(Padding(
@@ -768,11 +715,9 @@ class NextMassCard extends ConsumerWidget {
         padding: const EdgeInsets.all(10),
         margin: const EdgeInsets.only(bottom: 10),
         decoration: BoxDecoration(
-          color: posterEspresso
-              ? espressoTintSurface(pal, 0.12)
-              : context.pal.success.withValues(alpha: 0.08),
+          color: espressoTintSurface(pal, 0.12),
           borderRadius: BorderRadius.circular(14),
-          border: posterEspresso ? Border.all(color: poster.gold.withValues(alpha: 0.35)) : null,
+          border: Border.all(color: goldInk.withValues(alpha: 0.45)),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(
@@ -780,27 +725,29 @@ class NextMassCard extends ConsumerWidget {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              posterEspresso
-                  ? _espressoPill(context, context.tr('happeningNow'), icon: Icons.circle)
-                  : Pill(context.tr('happeningNow'), icon: Icons.circle, color: context.pal.success),
+              _espressoPill(
+                context,
+                context.tr('happeningNow'),
+                key: const Key('happeningNowPill'),
+                icon: Icons.circle,
+              ),
               Text(
-                serviceWithPlace(context, opts, o.liturgy),
+                toWesternDigits(serviceWithPlace(context, opts, o.liturgy)),
                 key: const Key('happeningNowLine'),
-                style: TextStyle(fontWeight: FontWeight.w700, color: posterEspresso ? poster.espressoInk : null),
+                style: TextStyle(fontWeight: FontWeight.w700, color: poster.espressoInk),
               ),
             ],
           ),
-          // When it ends («حتى ٠٣:٣٠ ص»), in the app's 12-hour ص/م format
-          // (ADR-050, issue 15); a service without an end time runs its
+          // When it ends («حتى 03:30 ص»), in the app's 12-hour ص/م format
+          // with Western digits (0–9); a service without an end time runs its
           // default 120 minutes, as the card counts it.
           Padding(
             padding: const EdgeInsetsDirectional.only(top: 6),
-            child: Text(context.tr('untilTime', {'t': _hm(context, o.end)}),
-                key: const Key('happeningNowUntil'),
-                style: TextStyle(
-                  color: posterEspresso ? goldInk : context.pal.goldText,
-                  fontWeight: FontWeight.w700,
-                )),
+            child: Text(
+              toWesternDigits(context.tr('untilTime', {'t': _hm(context, o.end)})),
+              key: const Key('happeningNowUntil'),
+              style: TextStyle(color: goldInk, fontWeight: FontWeight.w700),
+            ),
           ),
           // While it runs (18:30–21:30 on a revival night, exactly when
           // visitors open the site) the programme stays: speaker, topic,
@@ -809,7 +756,8 @@ class NextMassCard extends ConsumerWidget {
             o.liturgy.program,
             showVenue: !lineHasVenue,
             parallelText: nowParallelText,
-            onEspresso: posterEspresso,
+            onEspresso: true,
+            westernDigits: true,
           ),
         ]),
       ));
@@ -819,16 +767,17 @@ class NextMassCard extends ConsumerWidget {
       final dayLabel = switch (n.dayOffset) {
         0 => context.tr('today'),
         1 => context.tr('tomorrow'),
-        _ => context.inDays(n.dayOffset),
+        _ => toWesternDigits(context.inDays(n.dayOffset)),
       };
       // A service after the liturgical day's start (18:00 by default)
       // belongs to the next day: «الليلة • ليلة الخميس» (ADR-039).
       final eve = today.isEveService(n.start, lat: lat, lng: lng);
-      final dayPillText = eve
-          ? '${n.dayOffset == 0 ? context.tr('tonight') : dayLabel} • ${context.tr('eveOf', {'d': weekdayLabel(context, CairoTime.at(n.start.year, n.start.month, n.start.day + 1).weekday)})}'
-          : '$dayLabel • ${weekdayLabel(context, n.start.weekday)}';
-      final iconLineStyle = posterEspresso ? TextStyle(color: poster.espressoMuted, height: 1.4) : null;
-      final iconLineColor = posterEspresso ? goldInk : null;
+      final dayPillText = toWesternDigits(
+        eve
+            ? '${n.dayOffset == 0 ? context.tr('tonight') : dayLabel} • ${context.tr('eveOf', {'d': weekdayLabel(context, CairoTime.at(n.start.year, n.start.month, n.start.day + 1).weekday)})}'
+            : '$dayLabel • ${weekdayLabel(context, n.start.weekday)}',
+      );
+      final iconLineStyle = TextStyle(color: poster.espressoMuted, height: 1.4);
       final infoColumn = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -838,18 +787,16 @@ class NextMassCard extends ConsumerWidget {
               children: [
                 Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   ?seasonChip,
-                  posterEspresso
-                      ? _espressoPill(context, dayPillText)
-                      : Pill(dayPillText, color: context.pal.primary),
-                  if (n.dayOffset == 0) _NextMassCountdownPill(start: n.start, onEspresso: posterEspresso),
+                  _espressoPill(context, dayPillText),
+                  if (n.dayOffset == 0) _NextMassCountdownPill(start: n.start, westernDigits: true),
                 ]),
                 const SizedBox(height: 10),
                 Text(
-                  localProseDigits(context, context.pick(n.liturgy.nameAr, n.liturgy.nameEn)),
+                  toWesternDigits(context.pick(n.liturgy.nameAr, n.liturgy.nameEn)),
                   style: TextStyle(
-                    fontSize: posterEspresso ? 21 : 20,
+                    fontSize: 21,
                     fontWeight: FontWeight.w800,
-                    color: posterEspresso ? poster.espressoInk : null,
+                    color: poster.espressoInk,
                     height: 1.35,
                   ),
                 ),
@@ -858,14 +805,14 @@ class NextMassCard extends ConsumerWidget {
                   n.liturgy.start,
                   n.liturgy.end,
                   large: true,
-                  arabicIndic: true,
-                  color: posterEspresso ? goldInk : null,
+                  arabicIndic: false,
+                  color: goldInk,
                 ),
                 const SizedBox(height: 6),
-                IconLine(Icons.place_outlined, context.pick(n.liturgy.placeAr, n.liturgy.placeEn),
-                    style: iconLineStyle, iconColor: iconLineColor),
-                IconLine(Icons.people_outline, context.pick(n.liturgy.audienceAr, n.liturgy.audienceEn),
-                    style: iconLineStyle, iconColor: iconLineColor),
+                IconLine(Icons.place_outlined, toWesternDigits(context.pick(n.liturgy.placeAr, n.liturgy.placeEn)),
+                    style: iconLineStyle, iconColor: goldInk),
+                IconLine(Icons.people_outline, toWesternDigits(context.pick(n.liturgy.audienceAr, n.liturgy.audienceEn)),
+                    style: iconLineStyle, iconColor: goldInk),
               ],
             ),
           ),
@@ -873,7 +820,8 @@ class NextMassCard extends ConsumerWidget {
             n.liturgy.program,
             parallelText: parallelText,
             parallelThen: parallelThen,
-            onEspresso: posterEspresso,
+            onEspresso: true,
+            westernDigits: true,
           ),
         ],
       );
@@ -902,7 +850,7 @@ class NextMassCard extends ConsumerWidget {
           endsAt: n.end,
           recurring: isWeekly,
           recurUntil: recurUntil,
-          onEspresso: posterEspresso,
+          onEspresso: true,
         ),
         ActionChipButton(
           key: const Key('nextMassWhatsappShare'),
@@ -923,10 +871,10 @@ class NextMassCard extends ConsumerWidget {
           key: const Key('nextMassWideRow'),
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Expanded(child: infoColumn),
+            Expanded(flex: 3, child: infoColumn),
             const SizedBox(width: 20),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 320),
+            Expanded(
+              flex: 2,
               child: Wrap(
                 alignment: WrapAlignment.end,
                 spacing: 8,
@@ -972,8 +920,8 @@ class NextMassCard extends ConsumerWidget {
 /// today (`dayOffset == 0`), keeping [NextMassCard] free of 30s clock rebuilds.
 class _NextMassCountdownPill extends ConsumerWidget {
   final DateTime start;
-  final bool onEspresso;
-  const _NextMassCountdownPill({required this.start, this.onEspresso = false});
+  final bool westernDigits;
+  const _NextMassCountdownPill({required this.start, this.westernDigits = true});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -982,39 +930,37 @@ class _NextMassCountdownPill extends ConsumerWidget {
     );
     if (mins < 0) return const SizedBox.shrink();
     final h = mins ~/ 60, m = mins % 60;
+    String fmtNum(int v) => westernDigits ? '$v' : localDigits(context, '$v');
     final t = h > 0
-        ? '${localDigits(context, '$h')} ${context.tr('hoursShort')} ${localDigits(context, '$m')} ${context.tr('minutesShort')}'
-        : '${localDigits(context, '$m')} ${context.tr('minutesShort')}';
+        ? '${fmtNum(h)} ${context.tr('hoursShort')} ${fmtNum(m)} ${context.tr('minutesShort')}'
+        : '${fmtNum(m)} ${context.tr('minutesShort')}';
     final label = context.tr('startsIn', {'t': t});
-    if (onEspresso) {
-      final pal = context.pal;
-      final poster = pal.poster;
-      final goldInk = espressoGoldInk(pal);
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
-        decoration: BoxDecoration(
-          color: espressoTintSurface(pal),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: poster.gold.withValues(alpha: 0.42)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ExcludeSemantics(child: Icon(Icons.timer_outlined, size: 14, color: goldInk)),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: poster.espressoInk, fontWeight: FontWeight.w700, fontSize: 12),
-              ),
+    final pal = context.pal;
+    final poster = pal.poster;
+    final goldInk = espressoGoldInk(pal);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+      decoration: BoxDecoration(
+        color: espressoTintSurface(pal),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: goldInk.withValues(alpha: 0.52)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ExcludeSemantics(child: Icon(Icons.timer_outlined, size: 14, color: goldInk)),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: poster.espressoInk, fontWeight: FontWeight.w700, fontSize: 12),
             ),
-          ],
-        ),
-      );
-    }
-    return Pill(label, color: context.pal.goldText, icon: Icons.timer_outlined);
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -1098,18 +1044,21 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
     );
   }
 
+  bool _hasTopCover(Alert a, FeatureSettings f) =>
+      f.showImages && a.image != null && f.imageStyleFor('alerts', a.imageStyle) != ImageStyles.avatar;
+
   Widget _buildAlertCard(BuildContext context, Alert a, String? resolvedLink, {required bool compact}) {
     final title = localProseDigits(context, context.pick(a.titleAr, a.titleEn));
     final body = localProseDigits(context, context.pick(a.bodyAr, a.bodyEn));
     final pal = context.pal;
+    final poster = pal.poster;
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.only(bottom: Space.m),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: pal.alertGround,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: pal.alert.withValues(alpha: 0.25)),
+        color: Color.alphaBlend(pal.alert.withValues(alpha: pal.dark ? 0.14 : 0.05), poster.parchmentSurface),
+        borderRadius: BorderRadius.circular(kPosterRadius),
+        border: Border.all(color: poster.goldBorder),
         boxShadow: pal.panelShadow,
       ),
       child: IntrinsicHeight(
@@ -1126,42 +1075,48 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
                   constraints: const BoxConstraints(maxHeight: 220),
                   child: CardCover(collection: 'alerts', itemStyle: a.imageStyle, image: a.image, label: title),
                 ),
-                Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                    CardLead(
-                      collection: 'alerts',
-                      itemStyle: a.imageStyle,
-                      image: a.image,
-                      size: 52,
-                      label: title,
-                      placeholder: Icon(Icons.campaign_rounded, color: pal.alert),
-                    ),
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: pal.alert)),
-                        if (body.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text(body, style: TextStyle(height: 1.5, color: pal.ink)),
-                          ),
-                        // Phones / large text: the button goes under the text so the
-                        // row never overflows.
-                        if (compact && resolvedLink != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Align(
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: _learnMore(context, resolvedLink, title),
-                            ),
-                          ),
-                      ]),
-                    ),
-                    if (!compact && resolvedLink != null) ...[
-                      const SizedBox(width: 12),
-                      _learnMore(context, resolvedLink, title),
-                    ],
-                  ]),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                      CardLead(
+                        collection: 'alerts',
+                        itemStyle: a.imageStyle,
+                        image: a.image,
+                        size: 56,
+                        label: title,
+                        placeholder: Icon(Icons.campaign_rounded, color: pal.alert),
+                      ),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: pal.alert)),
+                            if (body.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Text(body, style: TextStyle(height: 1.5, color: pal.ink)),
+                              ),
+                            // Phones / large text: the button goes under the text so the
+                            // row never overflows.
+                            if (compact && resolvedLink != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: _learnMore(context, resolvedLink, title),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (!compact && resolvedLink != null) ...[
+                        const SizedBox(width: 12),
+                        _learnMore(context, resolvedLink, title),
+                      ],
+                    ]),
+                  ),
                 ),
               ]),
             ),
@@ -1169,6 +1124,66 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
         ),
       ),
     );
+  }
+
+  Widget _singleAlertSlot(
+    BuildContext context,
+    Alert a,
+    String? resolvedLink, {
+    required bool wide,
+    required bool compact,
+  }) {
+    final card = _buildAlertCard(context, a, resolvedLink, compact: compact);
+    final title = context.pick(a.titleAr, a.titleEn);
+    final body = context.pick(a.bodyAr, a.bodyEn);
+    final centerShort = wide && resolvedLink == null && title.length + body.length <= 120;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Space.m),
+      child: centerShort
+          ? Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: card))
+          : card,
+    );
+  }
+
+  List<Widget> _buildAlertRows(
+    BuildContext context,
+    List<(Alert alert, String? link)> entries,
+    FeatureSettings features, {
+    required bool wide,
+    required bool compact,
+  }) {
+    final rows = <Widget>[];
+    var i = 0;
+    while (i < entries.length) {
+      final current = entries[i];
+      if (!wide || _hasTopCover(current.$1, features)) {
+        rows.add(_singleAlertSlot(context, current.$1, current.$2, wide: false, compact: compact));
+        i++;
+        continue;
+      }
+      final hasPair = i + 1 < entries.length && !_hasTopCover(entries[i + 1].$1, features);
+      if (hasPair) {
+        final next = entries[i + 1];
+        rows.add(Padding(
+          padding: const EdgeInsets.only(bottom: Space.m),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: _buildAlertCard(context, current.$1, current.$2, compact: compact)),
+                const SizedBox(width: 16),
+                Expanded(child: _buildAlertCard(context, next.$1, next.$2, compact: compact)),
+              ],
+            ),
+          ),
+        ));
+        i += 2;
+      } else {
+        rows.add(_singleAlertSlot(context, current.$1, current.$2, wide: true, compact: compact));
+        i++;
+      }
+    }
+    return rows;
   }
 
   @override
@@ -1180,12 +1195,13 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
     final displayed = _expanded ? visible : visible.take(_collapsedCount).toList();
     final slugs = watchCustomLinkSlugs(ref, features, [for (final a in displayed) a.link]);
     final hidden = visible.length - _collapsedCount;
-    final compact =
-        MediaQuery.sizeOf(context).width < 600 || MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.5;
-    return Column(children: [
+    final size = MediaQuery.sizeOf(context);
+    final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final compact = size.width < 600 || textScale >= 1.5;
+    final wide = size.width >= 900 && textScale < 1.4;
+    final entries = <(Alert, String?)>[
       for (final a in displayed)
-        _buildAlertCard(
-          context,
+        (
           a,
           resolvePublicLink(
             a.link ?? '',
@@ -1193,8 +1209,10 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
             pageSlugs: slugs.pageSlugs,
             categorySlugs: slugs.categorySlugs,
           ),
-          compact: compact,
         ),
+    ];
+    return Column(children: [
+      ..._buildAlertRows(context, entries, features, wide: wide, compact: compact),
       if (hidden > 0 || features.routeEnabled('/news'))
         Wrap(
           alignment: WrapAlignment.end,
@@ -1244,56 +1262,55 @@ class DirectoryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final primary = context.pal.primary;
     return MergeSemantics(
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: EdgeAccent(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                // Maroon badge (follows the admin colour preset).
-                ExcludeSemantics(
-                  child: Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      gradient: context.pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Icon(icon, color: context.pal.onBarAccent, size: 24),
+      child: PosterSurfaceCard(
+        variant: PosterSurfaceVariant.parchment,
+        padding: EdgeInsets.zero,
+        onTap: onTap,
+        child: EdgeAccent(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              // Maroon badge (follows the admin colour preset).
+              ExcludeSemantics(
+                child: Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    gradient: context.pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
+                    borderRadius: BorderRadius.circular(16),
                   ),
+                  child: Icon(icon, color: context.pal.onBarAccent, size: 24),
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(title, style: displayStyle(context, size: 21, color: primary, height: 1.35)),
-                    if (subtitle.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        maxLines: subtitleMaxLines,
-                        overflow: subtitleMaxLines != null ? TextOverflow.ellipsis : null,
-                        style: TextStyle(color: context.pal.muted, fontSize: 13.5, height: 1.55),
-                      ),
-                    ],
-                    const SizedBox(height: 6),
-                    // Flexible: "Learn more" wraps instead of overflowing at 320 px / 200% text.
-                    Row(children: [
-                      Flexible(
-                        child: Text(context.tr('learnMore'),
-                            style: TextStyle(
-                                color: context.pal.primary, fontWeight: FontWeight.w700, fontSize: 13)),
-                      ),
-                      const SizedBox(width: 4),
-                      ExcludeSemantics(
-                        child: Icon(Icons.arrow_forward_rounded, size: 16, color: context.pal.primary),
-                      ),
-                    ]),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: displayStyle(context, size: 21, color: primary, height: 1.35)),
+                  if (subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: subtitleMaxLines,
+                      overflow: subtitleMaxLines != null ? TextOverflow.ellipsis : null,
+                      style: TextStyle(color: context.pal.muted, fontSize: 13.5, height: 1.55),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  // Flexible: "Learn more" wraps instead of overflowing at 320 px / 200% text.
+                  Row(children: [
+                    Flexible(
+                      child: Text(context.tr('learnMore'),
+                          style: TextStyle(
+                              color: context.pal.primary, fontWeight: FontWeight.w700, fontSize: 13)),
+                    ),
+                    const SizedBox(width: 4),
+                    ExcludeSemantics(
+                      child: Icon(Icons.arrow_forward_rounded, size: 16, color: context.pal.primary),
+                    ),
                   ]),
-                ),
-              ]),
-            ),
+                ]),
+              ),
+            ]),
           ),
         ),
       ),

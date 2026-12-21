@@ -504,6 +504,18 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
   }
 }
 
+/// Pure decision helper: on web (where CanvasKit font rasterization during
+/// scroll-triggered translate/fade can appear garbled or leave sections blank),
+/// under reduced motion, or when ambient loops are disallowed, [Reveal] stays
+/// static and immediately visible.
+@visibleForTesting
+bool revealShouldStayStatic({
+  required bool isWeb,
+  required bool reducedMotion,
+  required bool ambientLoopAllowed,
+}) =>
+    isWeb || reducedMotion || !ambientLoopAllowed;
+
 /// Fade-and-rise reveal the first time a section scrolls into view. Always
 /// builds its child (finders, semantics and focus are unaffected); under
 /// reduced motion / tests it shows the child as is. Persists its revealed
@@ -571,7 +583,11 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
   void didChangeDependencies() {
     final width = MediaQuery.sizeOf(context).width;
     final platform = Theme.of(context).platform;
-    _static = reducedMotionOf(context) || !heroAmbientLoopAllowed(platform: platform, width: width);
+    _static = revealShouldStayStatic(
+      isWeb: kIsWeb,
+      reducedMotion: reducedMotionOf(context),
+      ambientLoopAllowed: heroAmbientLoopAllowed(platform: platform, width: width),
+    );
     if (_static) {
       _revealed = true;
       _settled = true;
@@ -580,6 +596,14 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
       _restoreRevealedState();
     }
     super.didChangeDependencies();
+  }
+
+  @override
+  void didUpdateWidget(covariant Reveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_static && !_revealed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+    }
   }
 
   @override
@@ -622,7 +646,8 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
           child: AnimatedBuilder(
             animation: curve,
             child: widget.child,
-            builder: (context, child) => Transform.translate(offset: Offset(0, 28 * (1 - curve.value)), child: child),
+            builder: (context, child) =>
+                Transform.translate(offset: Offset(0, (20 * (1 - curve.value)).roundToDouble()), child: child),
           ),
         ),
       ),

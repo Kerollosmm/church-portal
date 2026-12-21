@@ -392,6 +392,8 @@ void main() {
       await tester.tap(find.byKey(const Key('newsFilter-all')));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(find.byKey(const Key('newsLoadMoreButton')), 200);
+      await tester.ensureVisible(find.byKey(const Key('newsLoadMoreButton')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('newsLoadMoreButton')));
       await tester.pumpAndSettle();
 

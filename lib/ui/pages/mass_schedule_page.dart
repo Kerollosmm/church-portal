@@ -16,6 +16,7 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
+import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 
 class MassSchedulePage extends ConsumerStatefulWidget {
   final String? initialDay;
@@ -298,13 +299,11 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   Widget _seasonsErrorNotice(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: 12),
-        child: Card(
+        child: PosterSurfaceCard(
           key: const Key('seasonsErrorNotice'),
-          color: context.pal.surfaceAlt,
-          margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: LayoutBuilder(
+          variant: PosterSurfaceVariant.parchment,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: LayoutBuilder(
               builder: (context, constraints) {
                 final retryBtn = TextButton.icon(
                   onPressed: () => ref.invalidate(seasonsProvider),
@@ -341,7 +340,6 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                   ],
                 );
               },
-            ),
           ),
         ),
       );
@@ -642,12 +640,12 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   Widget _seasonPendingCard(BuildContext context, Season s) {
     final pal = context.pal;
     final range = formatSeasonDateRange(s, arabic: context.isAr);
-    return Card(
+    return PosterSurfaceCard(
       key: ValueKey('seasonPendingNotice-${s.id}'),
+      variant: PosterSurfaceVariant.parchment,
       margin: const EdgeInsets.only(top: Space.m),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
+      padding: const EdgeInsets.all(16),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
@@ -679,7 +677,6 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
               label: Text(context.tr('viewWeeklySchedule')),
             ),
           ],
-        ),
       ),
     );
   }

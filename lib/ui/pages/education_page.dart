@@ -18,6 +18,7 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
+import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 import '../widgets/remind_me.dart';
 
 export '../../domain/education_filter.dart' show meetingGroupOf, stageLabels, stageOrder;
@@ -267,8 +268,9 @@ class _MeetingCard extends ConsumerWidget {
         location: context.pick(m.hallAr, m.hallEn), path: detail ?? '/church-education', highlightId: detail == null ? m.id : null, english: !context.isAr,
       ),
     );
-    return Card(
-      clipBehavior: Clip.antiAlias,
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      padding: EdgeInsets.zero,
       child: DetailTapArea(
         path: detail,
         onLongPress: () => showEventCardMenu(context, title: name, calendar: calendarData, onShare: shareMeeting),

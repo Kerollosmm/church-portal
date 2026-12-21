@@ -25,6 +25,7 @@ import 'cards.dart'
     show CalendarExportData, CompactShareButton, EventCardLongPress, actionSemanticLabel, calendarEndsAt, calendarLocation, liturgyCalendarData, safeIcsFilename, shareCardText, showEventCardMenu, watchCustomLinkSlugs;
 import 'common.dart';
 import 'golden.dart' show heroAmbientLoopAllowed;
+import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 import 'program_details.dart';
 import 'remind_me.dart';
 
@@ -602,16 +603,11 @@ class TopEventCard extends ConsumerWidget {
         ], spacing: 12));
       }
     }
-    final card = Container(
+    final card = PosterSurfaceCard(
       key: const Key('topEventCard'),
+      variant: PosterSurfaceVariant.parchment,
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
-      decoration: BoxDecoration(
-        color: context.pal.panel,
-        borderRadius: BorderRadius.circular(kPanelRadius),
-        border: Border.all(color: context.pal.ornamentLine),
-        boxShadow: context.pal.panelShadow,
-      ),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         ExcludeSemantics(
           child: Icon(
