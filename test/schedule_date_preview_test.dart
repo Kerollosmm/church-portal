@@ -2,13 +2,18 @@
 // would see it at a simulated moment — running/next service, parallel halls,
 // the announced season badge, effective FeatureSettings and suppressed masses.
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/occasion_theme.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/domain/time_format.dart';
+import 'package:church_portal/domain/today.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/schedule_date_preview.dart';
+import 'package:church_portal/ui/admin/season_behavior_panel.dart';
+import 'package:church_portal/ui/admin/visitor_visual_summary_card.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -20,6 +25,7 @@ void main() {
   registerAdminStrings();
 
   group('ScheduleDatePreviewSheet simulated time', _registerSimulatedTimeGroup);
+  group('VisitorVisualSummaryCard in ScheduleDatePreviewSheet', _registerVisualSummaryGroup);
 }
 
 const _regular = Liturgy(
@@ -368,7 +374,7 @@ Future<void> _testResponsiveWidths(WidgetTester tester) async {
         seasonKey: 'great_lent',
       );
 
-      for (final width in [320.0, 400.0, 1400.0]) {
+      for (final width in [320.0, 390.0, 400.0, 1366.0, 1400.0]) {
         for (final locale in const [Locale('ar'), Locale('en')]) {
           for (final scale in const [1.0, 2.0]) {
             tester.view.physicalSize = Size(width, 2000);
@@ -380,6 +386,15 @@ Future<void> _testResponsiveWidths(WidgetTester tester) async {
                 key: ValueKey('preview-$width-${locale.languageCode}-$scale'),
                 liturgies: const [regular, lentMass, revivalMain, revivalLower],
                 seasons: [lent, revivalSeason],
+                features: FeatureSettings(
+                  today: TodaySettings(
+                    liveEnabled: true,
+                    liveUrl: 'https://youtu.be/church-live-stream-2027',
+                    liveLabelAr: 'البث المباشر لقداس الصوم',
+                    liveLabelEn: 'Great Lent liturgy live',
+                    liveEndsAt: cairo(2027, 4, 25, 11, 0),
+                  ),
+                ),
                 initialDate: DateTime(2027, 4, 25),
                 now: cairo(2027, 4, 25, 8, 0),
               ),
@@ -388,6 +403,7 @@ Future<void> _testResponsiveWidths(WidgetTester tester) async {
             ));
             await tester.pumpAndSettle();
 
+            expect(find.byKey(const Key('preview-visual-summary')), findsOneWidget);
             expect(find.textContaining('18:00'), findsWidgets);
             expect(
               tester.takeException(),
@@ -443,4 +459,433 @@ Future<void> _testFutureDayNextDate(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(find.byKey(const ValueKey('preview-next-regular-sun')), findsOneWidget);
   expect(find.byKey(const Key('preview-next-date')), findsNothing);
+}
+
+void _registerVisualSummaryGroup() {
+  testWidgets('resolves kiahk and resurrection themes with 4 WCAG swatches and updated theme pill', _testSeasonThemeSwatches);
+  testWidgets('resolves scheduled ThemeRange and Coptic Easter automatic occasion themes', _testScheduledAndEasterThemes);
+  testWidgets('reflects effectiveHeroMotionProvider across global switch, staged preset, and Holy Week', _testHeroMotionStates);
+  testWidgets('renders TopEvent seasonal programme service, DayEvent, and muted off/none notices', _testTopEventSummary);
+  testWidgets('renders /media/... and https:// PDF buttons >= 48x48 and hides malformed or empty links', _testProgramPdfLinks);
+  testWidgets('reflects active and expired/off live-stream banner state including staged preset live URL', _testLiveStreamSummary);
+  testWidgets('preserves PR #438 unsaved-draft live preview through showSeasonWorkspacePreview', _testWorkspaceDraftPreview);
+}
+
+void _expectSwatchesMatch(WidgetTester tester, ThemePalette expected) {
+  final roles = {
+    'background': expected.background,
+    'surface': expected.surface,
+    'primary': expected.primary,
+    'accent': expected.script,
+  };
+  for (final e in roles.entries) {
+    final box = tester.widget<Container>(find.byKey(ValueKey('preview-swatch-color-${e.key}')));
+    final color = (box.decoration! as BoxDecoration).color;
+    expect(color, Color(e.value), reason: 'swatch ${e.key}');
+  }
+}
+
+Future<void> _testSeasonThemeSwatches(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final kiahkSeason = Season(
+    id: 'kiahk-2027',
+    key: 'kiahk',
+    nameAr: 'شهر كيهك',
+    nameEn: 'Kiahk',
+    startsAt: DateTime.utc(2027, 12, 10),
+    endsAt: DateTime.utc(2028, 1, 6),
+  );
+  const customOccasions = OccasionConfig(
+    followSeason: true,
+    custom: {
+      ThemePresets.kiahk: {'primary': '#1E3A8A'},
+    },
+  );
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      liturgies: const [_regular],
+      seasons: [kiahkSeason],
+      features: const FeatureSettings(theme: ThemePresets.goldenHour, occasions: customOccasions),
+      initialDate: DateTime(2027, 12, 15),
+      now: cairo(2027, 12, 15, 8, 0),
+    ),
+  ));
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const Key('preview-feature-theme')), findsOneWidget);
+  expect(find.textContaining('شهر كيهك'), findsWidgets);
+  expect(find.byKey(const Key('preview-summary-theme-source')), findsOneWidget);
+  expect(find.text('من الموسم النشط'), findsOneWidget);
+  _expectSwatchesMatch(tester, customOccasions.paletteFor(ThemePresets.kiahk));
+
+  final paschaSeason = Season(
+    id: 'pascha-2027',
+    key: 'pascha',
+    nameAr: 'عيد القيامة',
+    nameEn: 'Resurrection',
+    startsAt: DateTime.utc(2027, 5, 1),
+    endsAt: DateTime.utc(2027, 6, 1),
+  );
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      key: const ValueKey('preview-resurrection'),
+      liturgies: const [_regular],
+      seasons: [paschaSeason],
+      features: const FeatureSettings(theme: ThemePresets.goldenHour),
+      initialDate: DateTime(2027, 5, 2),
+      now: cairo(2027, 5, 2, 8, 0),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const Key('preview-feature-theme')), findsOneWidget);
+  expect(find.textContaining('Resurrection'), findsWidgets);
+  expect(find.text('From active season'), findsOneWidget);
+  _expectSwatchesMatch(tester, OccasionConfig.defaults.paletteFor(ThemePresets.resurrection));
+}
+
+Future<void> _testScheduledAndEasterThemes(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  const scheduled = FeatureSettings(
+    theme: ThemePresets.goldenHour,
+    occasions: OccasionConfig(
+      auto: true,
+      easter: true,
+      schedule: [ThemeRange(theme: ThemePresets.marian, start: '2027-08-07', end: '2027-08-22')],
+    ),
+  );
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      liturgies: const [_regular],
+      seasons: const [],
+      features: scheduled,
+      initialDate: DateTime(2027, 8, 15),
+      now: cairo(2027, 8, 15, 8, 0),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  expect(find.text('From scheduled range'), findsOneWidget);
+  _expectSwatchesMatch(tester, scheduled.occasions.paletteFor(ThemePresets.marian));
+
+  // Coptic Easter 2027 is 2027-05-02.
+  final easter = orthodoxEaster(2027);
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      key: const ValueKey('preview-easter'),
+      liturgies: const [_regular],
+      seasons: const [],
+      features: scheduled,
+      initialDate: DateTime(easter.year, easter.month, easter.day),
+      now: cairo(easter.year, easter.month, easter.day, 8, 0),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  expect(find.text('From Coptic Easter'), findsOneWidget);
+  _expectSwatchesMatch(tester, scheduled.occasions.paletteFor(ThemePresets.resurrection));
+}
+
+Future<void> _testHeroMotionStates(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final staged = SeasonPreset(
+    seasonId: 'revival-preset',
+    seasonKey: 'revival_maximus',
+    startsAt: cairo(2027, 4, 20, 18, 0),
+    endsAt: cairo(2027, 4, 21, 23, 0),
+    options: const [PresetOption.heroMotionOff],
+    isStaged: true,
+  );
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      liturgies: const [_regular],
+      seasons: const [],
+      features: FeatureSettings(seasonPreset: staged),
+      initialDate: DateTime(2027, 4, 20),
+      now: cairo(2027, 4, 20, 8, 0),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  expect(find.text('Animated (default)'), findsOneWidget);
+  expect(find.byKey(const Key('preview-feature-hero-motion-off')), findsNothing);
+
+  await tester.tap(find.byKey(const Key('preview-quick-1800')));
+  await tester.pumpAndSettle();
+
+  expect(find.text('Calm / static'), findsOneWidget);
+  expect(find.byKey(const Key('preview-feature-hero-motion-off')), findsOneWidget);
+
+  // Holy Week theme forces calm/static hero even when global heroMotion is true.
+  final holyWeek = Season(
+    id: 'hw',
+    key: 'holy_week',
+    nameAr: 'أسبوع الآلام',
+    nameEn: 'Holy Week',
+    startsAt: DateTime.utc(2027, 4, 24),
+    endsAt: DateTime.utc(2027, 5, 2),
+  );
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      key: const ValueKey('preview-hw-hero'),
+      liturgies: const [_regular],
+      seasons: [holyWeek],
+      features: const FeatureSettings(heroMotion: true),
+      initialDate: DateTime(2027, 4, 26),
+      now: cairo(2027, 4, 26, 8, 0),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  expect(find.text('Calm / static'), findsOneWidget);
+  expect(find.byKey(const Key('preview-feature-hero-motion-off')), findsOneWidget);
+}
+
+Future<void> _testTopEventSummary(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  const eveningTalk = Liturgy(
+    id: 'revival-talk',
+    type: 'vespers',
+    nameAr: 'الليلة الرابعة من النهضة',
+    nameEn: 'Revival Night 4',
+    weekday: 7,
+    start: '19:00',
+    end: '21:00',
+    seasonKey: 'revival_maximus',
+    program: ProgramInfo(
+      speakerAr: 'القمص بولا',
+      speakerEn: 'Fr. Paula',
+      topicAr: 'الرجاء في التجربة',
+      topicEn: 'Hope in trial',
+    ),
+  );
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      liturgies: const [_regular, eveningTalk],
+      seasons: [_revivalSeason],
+      initialDate: DateTime(2027, 4, 25),
+      now: cairo(2027, 4, 25, 18, 0),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  final topBox = find.byKey(const Key('preview-summary-top-event'));
+  expect(find.descendant(of: topBox, matching: find.text('Tonight at church')), findsOneWidget);
+  expect(find.descendant(of: topBox, matching: find.text('Revival Night 4')), findsOneWidget);
+  expect(find.descendant(of: topBox, matching: find.textContaining('Fr. Paula')), findsOneWidget);
+  expect(find.descendant(of: topBox, matching: find.textContaining('Hope in trial')), findsOneWidget);
+  expect(find.byKey(const Key('preview-summary-top-event-time')), findsOneWidget);
+
+  // When topEvent is disabled, shows clear muted notice.
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      key: const ValueKey('preview-top-off'),
+      liturgies: const [_regular, eveningTalk],
+      seasons: [_revivalSeason],
+      features: const FeatureSettings(today: TodaySettings(topEvent: false)),
+      initialDate: DateTime(2027, 4, 25),
+      now: cairo(2027, 4, 25, 18, 0),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const Key('preview-summary-top-event-off')), findsOneWidget);
+}
+
+Future<void> _testProgramPdfLinks(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final opened = <String>[];
+  debugLaunchPreviewUrl = (url) async => opened.add(url);
+  addTearDown(() => debugLaunchPreviewUrl = null);
+
+  final mediaSeason = Season(
+    id: 'hw-media',
+    key: 'holy_week',
+    nameAr: 'أسبوع الآلام',
+    nameEn: 'Holy Week',
+    startsAt: DateTime.utc(2027, 4, 24),
+    endsAt: DateTime.utc(2027, 5, 2),
+    program: const ProgramInfo(
+      attachmentUrl: '/media/seasons/holy-week-2027.pdf',
+      attachmentLabelAr: 'كتيب البصخة',
+      attachmentLabelEn: 'Pascha Booklet',
+    ),
+  );
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      liturgies: const [_regular],
+      seasons: [mediaSeason],
+      initialDate: DateTime(2027, 4, 26),
+      now: cairo(2027, 4, 26, 8, 0),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  final pdfBtn = find.byKey(const ValueKey('preview-pdf-hw-media'));
+  expect(pdfBtn, findsOneWidget);
+  expect(find.descendant(of: pdfBtn, matching: find.text('Pascha Booklet')), findsOneWidget);
+  final size = tester.getSize(pdfBtn);
+  expect(size.width, greaterThanOrEqualTo(48));
+  expect(size.height, greaterThanOrEqualTo(48));
+
+  await tester.tap(pdfBtn);
+  await tester.pumpAndSettle();
+  expect(opened, hasLength(1));
+  expect(opened.single, endsWith('/media/seasons/holy-week-2027.pdf'));
+
+  // Empty or malformed attachmentUrl cleanly hides the PDF section.
+  final badSeason = Season(
+    id: 'bad-pdf',
+    key: 'revival_maximus',
+    nameAr: 'نهضة',
+    nameEn: 'Revival',
+    startsAt: DateTime.utc(2027, 4, 1),
+    endsAt: DateTime.utc(2027, 5, 31),
+    program: const ProgramInfo(attachmentUrl: 'javascript:alert(1)'),
+  );
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      key: const ValueKey('preview-bad-pdf'),
+      liturgies: const [_regular],
+      seasons: [badSeason],
+      initialDate: DateTime(2027, 4, 25),
+      now: cairo(2027, 4, 25, 8, 0),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const Key('preview-summary-pdfs')), findsNothing);
+}
+
+Future<void> _testLiveStreamSummary(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final staged = SeasonPreset(
+    seasonId: 'hw-live',
+    seasonKey: 'holy_week',
+    startsAt: cairo(2027, 4, 20, 18, 0),
+    endsAt: cairo(2027, 4, 20, 22, 0),
+    options: const [PresetOption.live],
+    stagedLiveUrl: 'https://youtu.be/pascha-live-2027',
+    stagedLiveEndsAt: cairo(2027, 4, 20, 21, 0),
+    isStaged: true,
+  );
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      liturgies: const [_regular],
+      seasons: const [],
+      features: FeatureSettings(
+        seasonPreset: staged,
+        today: const TodaySettings(
+          liveEnabled: true,
+          liveLabelAr: 'بث البصخة المباشر',
+          liveLabelEn: 'Pascha live stream',
+        ),
+      ),
+      initialDate: DateTime(2027, 4, 20),
+      now: cairo(2027, 4, 20, 8, 0),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  // Outside staged window -> off.
+  expect(find.byKey(const Key('preview-summary-live-off')), findsOneWidget);
+
+  // Inside staged window (18:00) -> active with label, URL, and auto-off time.
+  await tester.tap(find.byKey(const Key('preview-quick-1800')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('preview-summary-live-active')), findsOneWidget);
+  expect(find.text('Pascha live stream'), findsOneWidget);
+  expect(find.textContaining('https://youtu.be/pascha-live-2027'), findsOneWidget);
+  expect(find.byKey(const Key('preview-summary-live-until')), findsOneWidget);
+
+  // After liveEndsAt (23:30) -> off again.
+  await tester.tap(find.byKey(const Key('preview-quick-2330')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('preview-summary-live-off')), findsOneWidget);
+}
+
+Future<void> _testWorkspaceDraftPreview(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final draft = Season(
+    id: 'draft-kiahk',
+    key: 'kiahk',
+    nameAr: 'مسودة كيهك ٢٠٢٧',
+    nameEn: 'Kiahk 2027 Draft',
+    startsAt: cairo(2027, 12, 10, 0, 0),
+    endsAt: cairo(2028, 1, 6, 23, 59),
+    active: false,
+    program: const ProgramInfo(attachmentUrl: '/media/kiahk-2027.pdf', attachmentLabelAr: 'برنامج كيهك'),
+  );
+  await tester.pumpWidget(_wrap(
+    Builder(
+      builder: (ctx) => Center(
+        child: ElevatedButton(
+          key: const Key('open-draft-preview'),
+          onPressed: () => showSeasonWorkspacePreview(
+            ctx,
+            draftSeason: draft,
+            existingSeasons: const [],
+            linkedServices: const [
+              AdminDoc('kiahk-vigil', {
+                'nameAr': 'تسبحة كيهك',
+                'nameEn': 'Kiahk Vigil',
+                'seasonKey': 'kiahk',
+                'weekday': 5,
+                'start': '21:00',
+                'end': '03:00',
+                'speakerAr': 'أبونا يوحنا',
+              }),
+            ],
+            features: const FeatureSettings(today: TodaySettings(liveEnabled: true)),
+            request: const PresetRequest(
+              options: {PresetOption.heroMotionOff, PresetOption.theme, PresetOption.live},
+              liveUrl: 'https://youtu.be/kiahk-vigil',
+            ),
+            now: cairo(2027, 12, 10, 18, 0),
+          ),
+          child: const Text('Open'),
+        ),
+      ),
+    ),
+  ));
+  await tester.tap(find.byKey(const Key('open-draft-preview')));
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const Key('preview-visual-summary')), findsOneWidget);
+  expect(find.textContaining('شهر كيهك'), findsWidgets);
+  expect(find.text('هادئ / ثابت'), findsOneWidget);
+  expect(find.byKey(const Key('preview-summary-live-active')), findsOneWidget);
+  expect(find.byKey(const ValueKey('preview-pdf-draft-kiahk')), findsOneWidget);
+  expect(find.textContaining('تسبحة كيهك'), findsWidgets);
 }
