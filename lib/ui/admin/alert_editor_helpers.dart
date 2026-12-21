@@ -18,6 +18,7 @@ export '../../domain/alert_schedule.dart'
     show
         AlertScheduleStatus,
         AlertScheduleWindow,
+        AlertVisibilityGate,
         ParsedAlertScheduleBoundary,
         evaluateAlertScheduleStatus,
         isAlertEndsAtExpired,
@@ -57,8 +58,9 @@ AlertScheduleStatus resolveAlertScheduleStatus({
   DateTime? now,
 }) =>
     evaluateAlertScheduleStatus(
-      active: active,
-      visible: visible,
+      visibility: active && visible
+          ? AlertVisibilityGate.published
+          : AlertVisibilityGate.hidden,
       window: (startsAt: startsAt, endsAt: endsAt, invalidEndsAt: false),
       now: now,
     );
@@ -190,8 +192,9 @@ class AlertPublishStatusNotice extends StatelessWidget {
     final parsedStart = parseAlertScheduleBoundary(startsAt);
     final parsedEnd = parseAlertScheduleBoundary(endsAt, endOfDay: true);
     final status = evaluateAlertScheduleStatus(
-      active: active,
-      visible: visible,
+      visibility: active && visible
+          ? AlertVisibilityGate.published
+          : AlertVisibilityGate.hidden,
       window: (
         startsAt: parsedStart.instant,
         endsAt: parsedEnd.instant,

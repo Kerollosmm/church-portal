@@ -10,8 +10,9 @@ export 'contact_categories.dart' show ContactCategory, ContactKinds, ContactSett
 
 bool isAlertVisible(Alert a, DateTime now) =>
     evaluateAlertScheduleStatus(
-      active: a.active,
-      visible: a.visible,
+      visibility: a.active && a.visible
+          ? AlertVisibilityGate.published
+          : AlertVisibilityGate.hidden,
       window: (
         startsAt: a.startsAt,
         endsAt: a.endsAt,

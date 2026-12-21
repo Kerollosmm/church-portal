@@ -10,6 +10,9 @@ import 'rules.dart' show normalizeDigits;
 /// Schedule-aware visibility state of an alert evaluated in Cairo time.
 enum AlertScheduleStatus { live, scheduled, expired, hidden }
 
+/// Visibility gate of an alert independent of its schedule window.
+enum AlertVisibilityGate { published, hidden }
+
 /// Parsed result for a raw alert `startsAt` / `endsAt` boundary value.
 ///
 /// - Empty / `null` input -> `isPresent: false, isInvalid: false, instant: null`.
@@ -27,6 +30,8 @@ typedef AlertScheduleWindow = ({
   Object? endsAt,
   bool invalidEndsAt,
 });
+
+enum _BoundaryEdge { start, end }
 
 const ParsedAlertScheduleBoundary _absentBoundary = (
   instant: null,
@@ -51,75 +56,75 @@ ParsedAlertScheduleBoundary _validBoundary(DateTime instant) => (
       isInvalid: false,
     );
 
-bool _inRange(int value, int min, int max) => value >= min && value <= max;
-
-bool _isRealYmd(int year, int month, int day) {
+bool _isRealIsoYmd(RegExpMatch ymd) {
+  final year = int.parse(ymd[1]!);
+  final month = int.parse(ymd[2]!);
+  final day = int.parse(ymd[3]!);
   if (year < 1) return false;
-  if (!_inRange(month, 1, 12)) return false;
-  if (!_inRange(day, 1, 31)) return false;
+  if (month < 1) return false;
+  if (month > 12) return false;
+  if (day < 1) return false;
+  if (day > 31) return false;
   final check = DateTime.utc(year, month, day);
   return (check.year, check.month, check.day) == (year, month, day);
 }
 
-bool _isValidHms(int hour, int minute, int second) {
-  if (hour > 23) return false;
-  if (minute > 59) return false;
-  return second <= 59;
-}
-
-bool _hasInvalidIsoYmdPrefix(String cleaned) {
-  final ymd = _isoYmdPrefixRe.firstMatch(cleaned);
-  if (ymd == null) return false;
-  return !_isRealYmd(
-    int.parse(ymd[1]!),
-    int.parse(ymd[2]!),
-    int.parse(ymd[3]!),
-  );
-}
-
-ParsedAlertScheduleBoundary _parseExplicitTzIso(String cleaned) {
-  if (_hasInvalidIsoYmdPrefix(cleaned)) return _invalidBoundary;
-  final parsed = DateTime.tryParse(cleaned);
-  return parsed == null ? _invalidBoundary : _validBoundary(parsed);
-}
-
-ParsedAlertScheduleBoundary _parseCairoDateTime(RegExpMatch m) {
-  final d = parseArabicFlexibleDate(m[1]!);
-  if (d == null) return _invalidBoundary;
+DateTime? _buildCairoDateTime(DateTime date, RegExpMatch m) {
   final hour = int.parse(m[2]!);
   final minute = int.parse(m[3]!);
   final second = m[4] == null ? 0 : int.parse(m[4]!);
-  if (!_isValidHms(hour, minute, second)) return _invalidBoundary;
-  final instant = CairoTime.at(d.year, d.month, d.day, hour * 60 + minute)
+  if (hour > 23) return null;
+  if (minute > 59) return null;
+  if (second > 59) return null;
+  return CairoTime.at(date.year, date.month, date.day, hour * 60 + minute)
       .add(Duration(seconds: second));
-  return _validBoundary(instant);
 }
 
-ParsedAlertScheduleBoundary _parseCairoDateOnly(
-  String cleaned, {
-  required bool endOfDay,
-}) {
-  final dateOnly = parseArabicFlexibleDate(cleaned);
-  if (dateOnly == null) return _invalidBoundary;
-  final instant = endOfDay
-      ? CairoTime.at(dateOnly.year, dateOnly.month, dateOnly.day, 23 * 60 + 59)
-          .add(const Duration(seconds: 59))
-      : CairoTime.at(dateOnly.year, dateOnly.month, dateOnly.day);
-  return _validBoundary(instant);
+ParsedAlertScheduleBoundary _parseCairoDateTime(RegExpMatch m) {
+  final date = parseArabicFlexibleDate(m[1]!);
+  if (date == null) return _invalidBoundary;
+  final instant = _buildCairoDateTime(date, m);
+  return instant == null ? _invalidBoundary : _validBoundary(instant);
 }
 
-ParsedAlertScheduleBoundary _parseStringBoundary(
-  String raw, {
-  required bool endOfDay,
-}) {
-  final cleaned = normalizeDigits(stripBidiMarks(raw)).trim();
-  if (cleaned.isEmpty) return _absentBoundary;
-  if (_explicitTzSuffixRe.hasMatch(cleaned)) {
-    return _parseExplicitTzIso(cleaned);
+class _BoundaryStringParser {
+  final String _cleaned;
+  final _BoundaryEdge _edge;
+
+  _BoundaryStringParser(String raw, this._edge)
+      : _cleaned = normalizeDigits(stripBidiMarks(raw)).trim();
+
+  ParsedAlertScheduleBoundary parse() {
+    if (_cleaned.isEmpty) return _absentBoundary;
+    if (_explicitTzSuffixRe.hasMatch(_cleaned)) {
+      return _parseExplicitTzIso();
+    }
+    final dateTimeMatch = _cairoDateTimeRe.firstMatch(_cleaned);
+    if (dateTimeMatch != null) return _parseCairoDateTime(dateTimeMatch);
+    return _parseCairoDateOnly();
   }
-  final dateTimeMatch = _cairoDateTimeRe.firstMatch(cleaned);
-  if (dateTimeMatch != null) return _parseCairoDateTime(dateTimeMatch);
-  return _parseCairoDateOnly(cleaned, endOfDay: endOfDay);
+
+  bool _hasInvalidIsoYmdPrefix() {
+    final ymd = _isoYmdPrefixRe.firstMatch(_cleaned);
+    if (ymd == null) return false;
+    return !_isRealIsoYmd(ymd);
+  }
+
+  ParsedAlertScheduleBoundary _parseExplicitTzIso() {
+    if (_hasInvalidIsoYmdPrefix()) return _invalidBoundary;
+    final parsed = DateTime.tryParse(_cleaned);
+    return parsed == null ? _invalidBoundary : _validBoundary(parsed);
+  }
+
+  ParsedAlertScheduleBoundary _parseCairoDateOnly() {
+    final dateOnly = parseArabicFlexibleDate(_cleaned);
+    if (dateOnly == null) return _invalidBoundary;
+    final instant = _edge == _BoundaryEdge.end
+        ? CairoTime.at(dateOnly.year, dateOnly.month, dateOnly.day, 23 * 60 + 59)
+            .add(const Duration(seconds: 59))
+        : CairoTime.at(dateOnly.year, dateOnly.month, dateOnly.day);
+    return _validBoundary(instant);
+  }
 }
 
 DateTime? _tryExtractTimestampDate(Object raw) {
@@ -158,7 +163,10 @@ ParsedAlertScheduleBoundary parseAlertScheduleBoundary(
   if (raw is int) {
     return _validBoundary(DateTime.fromMillisecondsSinceEpoch(raw, isUtc: true));
   }
-  if (raw is String) return _parseStringBoundary(raw, endOfDay: endOfDay);
+  if (raw is String) {
+    final edge = endOfDay ? _BoundaryEdge.end : _BoundaryEdge.start;
+    return _BoundaryStringParser(raw, edge).parse();
+  }
   final tsDate = _tryExtractTimestampDate(raw);
   return tsDate == null ? _invalidBoundary : _validBoundary(tsDate);
 }
@@ -170,12 +178,7 @@ DateTime? parseAlertScheduleInstant(Object? raw, {bool endOfDay = false}) =>
 
 /// Whether a raw `endsAt` value is expired (or non-empty unparseable) relative
 /// to [now] in Cairo time at minute/instant precision.
-bool isAlertEndsAtExpired(
-  Object? endsAt, {
-  DateTime? now,
-  bool invalidEndsAt = false,
-}) {
-  if (invalidEndsAt) return true;
+bool isAlertEndsAtExpired(Object? endsAt, {DateTime? now}) {
   final parsed = parseAlertScheduleBoundary(endsAt, endOfDay: true);
   if (parsed.isInvalid) return true;
   if (parsed.instant == null) return false;
@@ -199,8 +202,7 @@ bool isAlertStartsAtScheduled(Object? startsAt, {DateTime? now}) {
 /// is never silently treated as active/unbounded; it resolves to
 /// [AlertScheduleStatus.expired] (unless already [AlertScheduleStatus.hidden]).
 AlertScheduleStatus evaluateAlertScheduleStatus({
-  required bool active,
-  required bool visible,
+  required AlertVisibilityGate visibility,
   AlertScheduleWindow window = const (
     startsAt: null,
     endsAt: null,
@@ -208,13 +210,12 @@ AlertScheduleStatus evaluateAlertScheduleStatus({
   ),
   DateTime? now,
 }) {
-  if (!active || !visible) return AlertScheduleStatus.hidden;
+  if (visibility == AlertVisibilityGate.hidden) {
+    return AlertScheduleStatus.hidden;
+  }
+  if (window.invalidEndsAt) return AlertScheduleStatus.expired;
   final current = (now ?? CairoTime.now()).toUtc();
-  if (isAlertEndsAtExpired(
-    window.endsAt,
-    now: current,
-    invalidEndsAt: window.invalidEndsAt,
-  )) {
+  if (isAlertEndsAtExpired(window.endsAt, now: current)) {
     return AlertScheduleStatus.expired;
   }
   if (isAlertStartsAtScheduled(window.startsAt, now: current)) {
