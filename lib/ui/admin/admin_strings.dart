@@ -1434,6 +1434,38 @@ const Map<String, List<String>> adminStrings = {
   'overviewTaskAlertsActive': ['{n} نشط', '{n} active'],
   'overviewTaskInboxUnread': ['{n} غير مقروءة', '{n} unread'],
   // End Wave 3 (PR 3A)
+  // Wave 3 (PR 3B): alert schedule-aware preview, quick expiry presets & link/media indicators
+  'alertPreviewStatusLive': ['مباشر الآن', 'Live now'],
+  'alertPreviewStatusScheduled': ['مجدول', 'Scheduled'],
+  'alertPreviewStatusExpired': ['منتهي', 'Expired'],
+  'alertPreviewStatusHidden': ['مخفي', 'Hidden'],
+  'alertPreviewScheduledDetail': [
+    'سيظهر للزوار بتوقيت القاهرة بدءًا من {t}.',
+    'Will show to visitors starting {t} (Cairo time).',
+  ],
+  'alertPreviewExpiredDetail': [
+    'انتهى وقت العرض في {t} بتوقيت القاهرة — لن يظهر للزوار.',
+    'Ended at {t} (Cairo time) — no longer shown to visitors.',
+  ],
+  'alertPreviewLangAr': ['عربي', 'AR'],
+  'alertPreviewLangEn': ['EN', 'EN'],
+  'alertPreviewMediaPath': ['صورة /media/', '/media/ image'],
+  'alertPreviewMediaInline': ['صورة مرفقة', 'Attached image'],
+  'alertPreviewMediaUrl': ['صورة خارجية', 'External image'],
+  'alertPreviewLinkDisabled': [
+    'الرابط يشير إلى صفحة أو قسم معطّل حاليًا — لن يظهر زر «اعرف المزيد» للزوار حتى يُفعّل.',
+    'Link points to a disabled page or section — "Learn more" stays hidden until enabled.',
+  ],
+  'alertPreviewLinkInvalid': [
+    'الرابط غير صالح — لن يظهر زر «اعرف المزيد» للزوار حتى يتم تصحيحه.',
+    'Invalid link — "Learn more" will not appear to visitors until fixed.',
+  ],
+  'alertExpiryLabel': ['انتهاء سريع', 'Quick expiry'],
+  'alertExpiryPlus2h': ['+٢ ساعة', '+2h'],
+  'alertExpiryEndOfToday': ['نهاية اليوم', 'End of today'],
+  'alertExpiryPlus48h': ['+٤٨ ساعة', '+48h'],
+  'alertExpiryPlus7d': ['+٧ أيام', '+7d'],
+  'alertExpiryClear': ['مسح', 'Clear'],
 };
 
 
