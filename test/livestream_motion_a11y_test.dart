@@ -31,45 +31,37 @@ const _liveSettings = TodaySettings(
   liveLabelEn: 'Sunday Liturgy Live',
 );
 
-Widget _wrap({
-  required Widget child,
+Widget _wrap(
+  Widget child, {
   Locale locale = const Locale('en'),
-  Size size = const Size(1280, 800),
-  bool disableAnimations = false,
-  double textScale = 1.0,
-  FeatureSettings? features,
-  TodaySettings? today,
-  ThemePalette palette = ThemePresets.goldenHourPalette,
-  String themeKey = ThemePresets.goldenHour,
+  MediaQueryData media = const MediaQueryData(size: Size(1280, 800)),
 }) {
-  final effectiveFeatures = features ??
-      FeatureSettings.fromMap({
-        'liveEnabled': true,
-        'liveUrl': _liveSettings.liveUrl,
-        'liveLabelAr': _liveSettings.liveLabelAr,
-        'liveLabelEn': _liveSettings.liveLabelEn,
-        'heroMotion': false,
-      });
-  final effectiveToday = today ?? effectiveFeatures.today;
+  final effectiveFeatures = FeatureSettings.fromMap({
+    'liveEnabled': true,
+    'liveUrl': _liveSettings.liveUrl,
+    'liveLabelAr': _liveSettings.liveLabelAr,
+    'liveLabelEn': _liveSettings.liveLabelEn,
+    'heroMotion': false,
+  });
   return ProviderScope(
     overrides: [
       repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
       featuresProvider.overrideWithValue(effectiveFeatures),
       featuresReadyProvider.overrideWithValue(true),
-      todaySettingsProvider.overrideWithValue(effectiveToday),
+      todaySettingsProvider.overrideWithValue(effectiveFeatures.today),
       nowProvider.overrideWith((_) => Stream.value(_now)),
     ],
     child: MediaQuery(
-      data: MediaQueryData(
-        size: size,
-        disableAnimations: disableAnimations,
-        textScaler: TextScaler.linear(textScale),
-      ),
+      data: media,
       child: MaterialApp(
         locale: locale,
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: appLocalizationsDelegates,
-        theme: buildTheme(locale, palette: palette, key: themeKey).copyWith(
+        theme: buildTheme(
+          locale,
+          palette: ThemePresets.goldenHourPalette,
+          key: ThemePresets.goldenHour,
+        ).copyWith(
           platform: TargetPlatform.linux,
         ),
         home: Scaffold(body: child),
@@ -126,9 +118,12 @@ void main() {
       final handle = tester.ensureSemantics();
       try {
         await tester.pumpWidget(_wrap(
-          child: const LiveStreamBanner(),
-          disableAnimations: true,
+          const LiveStreamBanner(),
           locale: const Locale('en'),
+          media: const MediaQueryData(
+            size: Size(1280, 800),
+            disableAnimations: true,
+          ),
         ));
         await tester.pump(const Duration(milliseconds: 550));
 
@@ -170,7 +165,7 @@ void main() {
         ]) {
           userMotionPaused.value = false;
           await tester.pumpWidget(_wrap(
-            child: const LiveStreamBanner(),
+            const LiveStreamBanner(),
             locale: locale,
           ));
           await tester.pump();
@@ -227,7 +222,7 @@ void main() {
       addTearDown(tester.view.reset);
 
       await tester.pumpWidget(_wrap(
-        child: const Column(
+        const Column(
           children: [
             LiveStreamBanner(),
             SizedBox(width: 800, height: 320, child: HeroStage(image: ArtAssets.heroWide, motion: true)),
@@ -258,7 +253,7 @@ void main() {
       MotionEnv.debugIsTestOverride = false;
 
       await tester.pumpWidget(_wrap(
-        child: const TopUtilityBar(location: '/readings'),
+        const TopUtilityBar(location: '/readings'),
       ));
       await tester.pump();
 
@@ -291,9 +286,9 @@ void main() {
           addTearDown(tester.view.reset);
 
           await tester.pumpWidget(_wrap(
-            size: Size(width, 844),
+            const AppShell(location: '/', child: SizedBox.expand()),
             locale: const Locale('ar'),
-            child: const AppShell(location: '/', child: SizedBox.expand()),
+            media: MediaQueryData(size: Size(width, 844)),
           ));
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull, reason: 'width=$width');
@@ -338,10 +333,12 @@ void main() {
 
       for (final locale in const [Locale('ar'), Locale('en')]) {
         await tester.pumpWidget(_wrap(
-          size: const Size(320, 900),
+          const LiveStreamBanner(),
           locale: locale,
-          textScale: 2.0,
-          child: const LiveStreamBanner(),
+          media: const MediaQueryData(
+            size: Size(320, 900),
+            textScaler: TextScaler.linear(2.0),
+          ),
         ));
         await tester.pumpAndSettle();
 
