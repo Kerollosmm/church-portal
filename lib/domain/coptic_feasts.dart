@@ -10,6 +10,7 @@
 
 import 'coptic_calendar.dart';
 import 'occasion_theme.dart' show orthodoxEaster;
+import 'season_keys.dart';
 
 /// Higher ranks win when several feasts fall on one day.
 enum FeastRank { commemoration, minor, fast, major }
@@ -188,6 +189,32 @@ CopticFast? copticFastOn(DateTime date) {
   if (c.month == 12 && c.day >= 1 && c.day <= 15) return _virginMaryFast;
   final isWedOrFri = d.weekday == DateTime.wednesday || d.weekday == DateTime.friday;
   if (isWedOrFri && !_isWeeklyFastExcluded(d, c, easterOffset)) return _weeklyFast;
+  return null;
+}
+
+bool _isBeforeNativity(DateTime d) => d.month == 12 || (d.month == 1 && d.day <= 6);
+
+bool _isKiahkSeason(DateTime d, CopticDate c) => c.month == 4 && _isBeforeNativity(d);
+
+bool _isVirginMarySeason(CopticDate c) => c.month == 12 && c.day <= 16;
+
+/// Pure-Dart liturgical season key for the Gregorian date [date] (y/m/d only),
+/// derived deterministically from the Coptic calendar and Orthodox Easter
+/// computus without Firestore or network access.
+///
+/// Returns one of [SeasonKeys.holyWeek], [SeasonKeys.greatLent],
+/// [SeasonKeys.pascha], [SeasonKeys.apostles], [SeasonKeys.marian], or
+/// [SeasonKeys.kiahk], or `null` during Ordinary Time.
+String? localLiturgicalSeasonKey(DateTime date) {
+  final d = DateTime.utc(date.year, date.month, date.day);
+  final c = CopticDate.fromGregorian(d);
+  final easterOffset = d.difference(orthodoxEaster(d.year)).inDays;
+  if (easterOffset >= -8 && easterOffset <= -1) return SeasonKeys.holyWeek;
+  if (easterOffset >= -55 && easterOffset <= -9) return SeasonKeys.greatLent;
+  if (easterOffset >= 0 && easterOffset <= 49) return SeasonKeys.pascha;
+  if (_isApostlesFast(easterOffset, c)) return SeasonKeys.apostles;
+  if (_isVirginMarySeason(c)) return SeasonKeys.marian;
+  if (_isKiahkSeason(d, c)) return SeasonKeys.kiahk;
   return null;
 }
 

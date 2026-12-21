@@ -264,10 +264,14 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     final settings = ref.watch(settingsProvider);
     if (visible && clientGrounding && ref.watch(featuresReadyProvider)) _watchGrounding();
     if (settings.hasError && !settings.hasValue) {
+      final features = ref.watch(featuresProvider);
       return PageBody(
         header: CustomizablePageHeader(
             pageKey: CustomizablePages.ask, title: context.tr('askTitle'), icon: Icons.auto_awesome_rounded),
-        children: [ErrorState(onRetry: () => ref.invalidate(settingsProvider))],
+        children: [
+          ErrorState(onRetry: () => ref.invalidate(settingsProvider)),
+          _quickRouteShortcuts(context, features, keyPrefix: 'askError', centered: true),
+        ],
       );
     }
     if (!settings.hasValue && settings.isLoading) {
@@ -285,6 +289,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     final cfg = ref.watch(assistantSettingsProvider).value ?? AssistantSettings.defaults;
     final features = ref.watch(featuresProvider);
     final today = ref.watch(cairoDateProvider);
+    final liturgicalDate = ref.watch(liturgicalDayProvider.select((d) => d.date));
     final activeSeasonKeys = _watchActiveSeasonKeys(clientGrounding: clientGrounding, features: features);
     final usageStore = ref.watch(assistantUsageStoreProvider).value ?? notifier.conversation.limiter.usage;
     final effectiveLimit = cfg.withSeasonLimit(activeSeasonKeys).perDay;
@@ -302,6 +307,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
             arabic: context.isAr,
             enabled: features.enabled,
             activeSeasonKeys: activeSeasonKeys,
+            liturgicalDate: liturgicalDate,
           );
     final welcome = cfg.welcome(context.isAr);
 
@@ -345,13 +351,16 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                 church: church,
                 features: features,
               ),
+              if (session.messages.isEmpty)
+                _quickRouteShortcuts(context, features, keyPrefix: 'askStarter'),
               if (session.messages.isEmpty && suggestions.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.only(top: 10),
                   child: Wrap(spacing: 8, runSpacing: 8, children: [
                     for (final s in suggestions)
                       ActionChip(
-                        label: Text(s),
+                        materialTapTargetSize: MaterialTapTargetSize.padded,
+                        label: Text(s, softWrap: true),
                         avatar: Icon(Icons.lightbulb_outline, size: 18, color: context.pal.goldText),
                         onPressed: session.busy || quotaExhausted ? null : () => _send(s),
                       ),
@@ -467,6 +476,52 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _quickRouteShortcuts(
+    BuildContext context,
+    FeatureSettings features, {
+    required String keyPrefix,
+    bool centered = false,
+  }) {
+    final showMass = features.routeEnabled('/mass-schedule');
+    final showReadings = features.routeEnabled('/readings');
+    if (!showMass && !showReadings) return const SizedBox.shrink();
+    final style = OutlinedButton.styleFrom(
+      foregroundColor: context.pal.bar,
+      side: BorderSide(color: context.pal.ornament.withValues(alpha: 0.65)),
+      minimumSize: const Size(48, 48),
+      tapTargetSize: MaterialTapTargetSize.padded,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      textStyle: const TextStyle(fontFamily: AppFonts.body, fontSize: 13, fontWeight: FontWeight.w600),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Wrap(
+        key: Key('${keyPrefix}Shortcuts'),
+        alignment: centered ? WrapAlignment.center : WrapAlignment.start,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          if (showMass)
+            OutlinedButton.icon(
+              key: Key('${keyPrefix}MassScheduleButton'),
+              style: style,
+              onPressed: () => context.go('/mass-schedule'),
+              icon: const Icon(Icons.access_time_filled_rounded, size: 17),
+              label: Text(context.tr('massSchedule')),
+            ),
+          if (showReadings)
+            OutlinedButton.icon(
+              key: Key('${keyPrefix}ReadingsButton'),
+              style: style,
+              onPressed: () => context.go('/readings'),
+              icon: const Icon(Icons.menu_book_rounded, size: 17),
+              label: Text(context.tr('readings')),
+            ),
+        ],
       ),
     );
   }
