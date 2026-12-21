@@ -73,6 +73,13 @@ class AppColors {
 
   static const success = Color(0xFF2E6B45);
   static const alert = Color(0xFFB3261E);
+
+  /// Unified church poster identity tokens (UI-1).
+  static const posterBrown = Color(PosterPalette.canonicalEspresso);
+  static const posterGold = Color(PosterPalette.canonicalGold);
+  static const posterGoldDeep = Color(PosterPalette.canonicalGoldDeep);
+  static const posterParchment = Color(PosterPalette.canonicalParchment);
+  static const posterCreamInk = Color(PosterPalette.canonicalCreamInk);
 }
 
 /// Bundled font families (pubspec `fonts:`; SIL OFL 1.1).
@@ -110,6 +117,15 @@ class AppFonts {
 /// Panel / card radius (soft rounded, like the posters' boxes).
 const double kPanelRadius = 20;
 
+/// Unified poster card corner radius (UI-1).
+const double kPosterRadius = 18;
+
+/// Hairline antique-gold border width for poster cards and badges.
+const double kPosterBorderWidth = 1.0;
+
+/// Translucent alpha for espresso deep-brown poster cards (~92%).
+const double kPosterEspressoAlpha = PosterPalette.espressoAlpha;
+
 /// Standard corner radius for notice, alert, and status banners.
 const double kBannerRadius = 14;
 
@@ -136,6 +152,11 @@ class Space {
 
   /// Inner padding of a content card.
   static const double card = 16;
+
+  /// Unified poster spacing tokens (UI-1).
+  static const double posterCard = 16;
+  static const double posterGap = 12;
+  static const double posterSection = 20;
 }
 
 /// Deeper end of the active primary (tab gradients, pressed states): darker
@@ -184,6 +205,10 @@ class OccasionColors extends ThemeExtension<OccasionColors> {
   /// these, never a fixed colour.
   SceneAccents get accents => _accentCache.putIfAbsent((key, palette), () => SceneAccents.of(key, palette));
   static final _accentCache = <(String, ThemePalette), SceneAccents>{};
+
+  /// Unified poster identity colors resolved for the active seasonal theme (UI-1).
+  PosterColors get poster => _posterCache.putIfAbsent((key, palette), () => PosterColors(PosterPalette.of(key, palette)));
+  static final _posterCache = <(String, ThemePalette), PosterColors>{};
 
   /// Decorative metal (gold; ash on Holy Week): rings, rules. Never text.
   Color get ornament => Color(accents.ornament);
@@ -350,6 +375,30 @@ const kSombreArtFilter = ColorFilter.matrix(<double>[
   0.0893, 0.3007, 0.0302, 0, 0,
   0, 0, 0, 1, 0,
 ]);
+
+/// Flutter [Color] view of [PosterPalette] exposed via `context.pal.poster`.
+@immutable
+class PosterColors {
+  final PosterPalette palette;
+  const PosterColors(this.palette);
+
+  Color get espressoSurface => Color(palette.espressoSurface);
+  Color get espressoTranslucent => espressoSurface.withValues(alpha: PosterPalette.espressoAlpha);
+  Color get espressoInk => Color(palette.espressoInk);
+  Color get espressoMuted => Color(palette.espressoMuted);
+
+  Color get parchmentSurface => Color(palette.parchmentSurface);
+  Color get parchmentTranslucent => parchmentSurface.withValues(alpha: PosterPalette.parchmentAlpha);
+  Color get parchmentInk => Color(palette.parchmentInk);
+  Color get parchmentMuted => Color(palette.parchmentMuted);
+
+  Color get gold => Color(palette.gold);
+  Color get goldDeep => Color(palette.goldDeep);
+  Color get goldBorder => Color(palette.goldBorder);
+  Color get activeTabBorder => Color(palette.activeTabBorder);
+  Color get skeletonFill => Color(palette.skeletonFill);
+  Color get sealGround => Color(palette.sealGround);
+}
 
 extension OccasionColorsContext on BuildContext {
   /// The active theme's colours.

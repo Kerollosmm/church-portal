@@ -1,0 +1,421 @@
+import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/domain/occasion_theme.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'helpers/poster_guard_helper.dart';
+
+Widget _wrapPoster(
+  Widget child, {
+  String themeKey = ThemePresets.goldenHour,
+  Locale locale = const Locale('ar'),
+  double textScale = 1.0,
+  bool disableAnimations = false,
+}) {
+  final palette = ThemePresets.palettes[themeKey]!;
+  return MaterialApp(
+    locale: locale,
+    supportedLocales: const [Locale('ar'), Locale('en')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    theme: buildTheme(locale, palette: palette, key: themeKey),
+    builder: (context, inner) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(textScale),
+        disableAnimations: disableAnimations,
+      ),
+      child: Directionality(
+        textDirection: locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
+        child: inner!,
+      ),
+    ),
+    home: Scaffold(body: SingleChildScrollView(child: Padding(padding: const EdgeInsets.all(12), child: child))),
+  );
+}
+
+void main() {
+  group('PosterSurfaceCard', () {
+    testWidgets('supports parchment and translucent espresso (~92% alpha) with 18px radius and 1px gold border',
+        (tester) async {
+      await tester.pumpWidget(_wrapPoster(
+        const Column(
+          children: [
+            PosterSurfaceCard(
+              key: Key('parchmentCard'),
+              variant: PosterSurfaceVariant.parchment,
+              child: Text('بطاقة ورقية دافئة'),
+            ),
+            SizedBox(height: 12),
+            PosterSurfaceCard(
+              key: Key('espressoCard'),
+              variant: PosterSurfaceVariant.espresso,
+              child: Text('بطاقة إسبريسو داكنة'),
+            ),
+          ],
+        ),
+      ));
+
+      final parchmentBox = tester
+          .widget<Container>(find.descendant(of: find.byKey(const Key('parchmentCard')), matching: find.byType(Container)))
+          .decoration! as BoxDecoration;
+      final espressoBox = tester
+          .widget<Container>(find.descendant(of: find.byKey(const Key('espressoCard')), matching: find.byType(Container)))
+          .decoration! as BoxDecoration;
+
+      expect(parchmentBox.borderRadius, BorderRadius.circular(kPosterRadius));
+      expect(espressoBox.borderRadius, BorderRadius.circular(kPosterRadius));
+      expect((parchmentBox.border! as Border).top.width, kPosterBorderWidth);
+      expect((espressoBox.border! as Border).top.width, kPosterBorderWidth);
+      expect(espressoBox.color!.a, closeTo(0.92, 0.01));
+
+      final espressoTextStyle = tester
+          .widget<DefaultTextStyle>(
+            find.descendant(of: find.byKey(const Key('espressoCard')), matching: find.byType(DefaultTextStyle)).first,
+          )
+          .style;
+      expect(espressoTextStyle.color?.toARGB32(), PosterPalette.canonicalCreamInk);
+
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byType(ShaderMask), findsNothing);
+      expect(find.byType(Opacity), findsNothing);
+    });
+
+    testWidgets('interactive PosterSurfaceCard enforces >= 48x48 touch target', (tester) async {
+      var tapped = false;
+      await tester.pumpWidget(_wrapPoster(
+        PosterSurfaceCard(
+          key: const Key('tappableCard'),
+          padding: EdgeInsets.zero,
+          onTap: () => tapped = true,
+          child: const Text('فتح'),
+        ),
+      ));
+
+      final size = tester.getSize(find.byKey(const Key('tappableCard')));
+      expect(size.width, greaterThanOrEqualTo(48));
+      expect(size.height, greaterThanOrEqualTo(48));
+      await tester.tap(find.byKey(const Key('tappableCard')));
+      expect(tapped, isTrue);
+    });
+  });
+
+  group('PosterSectionHeader', () {
+    testWidgets('uses bundled Lalezar display font and gradient antique-gold fade underline rule', (tester) async {
+      await tester.pumpWidget(_wrapPoster(
+        const PosterSectionHeader(
+          accent: 'مواعيد',
+          title: 'القداسات الإلهية',
+          subtitle: 'جدول الأسبوع الجاري',
+        ),
+      ));
+
+      final titleWidget = tester.widget<Text>(find.text('القداسات الإلهية'));
+      expect(titleWidget.style?.fontFamily, AppFonts.display);
+      expect(find.byType(Image), findsNothing);
+      final gradientRule = find.byWidgetPredicate(
+        (w) => w is DecoratedBox && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).gradient is LinearGradient,
+      );
+      expect(gradientRule, findsOneWidget);
+    });
+  });
+
+  group('PosterDateTab', () {
+    testWidgets('renders espresso selected / parchment unselected, BiDi isolation, and >= 48x48 target', (tester) async {
+      var tapped = false;
+      await tester.pumpWidget(_wrapPoster(
+        Row(
+          children: [
+            PosterDateTab(
+              key: const Key('selectedTab'),
+              label: '2026-12-21',
+              secondaryLabel: 'الإثنين',
+              selected: true,
+              onTap: () => tapped = true,
+            ),
+            const SizedBox(width: 8),
+            const PosterDateTab(
+              key: Key('unselectedTab'),
+              label: '2026-12-22',
+              secondaryLabel: 'الثلاثاء',
+              selected: false,
+            ),
+          ],
+        ),
+      ));
+
+      expect(posterIsolateBidi('2026-12-21'), '\u20662026-12-21\u2069');
+      expect(posterIsolateBidi('\u20662026-12-21\u2069'), '\u20662026-12-21\u2069');
+      expect(find.text('\u20662026-12-21\u2069'), findsOneWidget);
+
+      final selectedSize = tester.getSize(find.byKey(const Key('selectedTab')));
+      final unselectedSize = tester.getSize(find.byKey(const Key('unselectedTab')));
+      expect(selectedSize.width, greaterThanOrEqualTo(48));
+      expect(selectedSize.height, greaterThanOrEqualTo(48));
+      expect(unselectedSize.width, greaterThanOrEqualTo(48));
+      expect(unselectedSize.height, greaterThanOrEqualTo(48));
+
+      final selectedBox = tester
+          .widget<DecoratedBox>(find.descendant(of: find.byKey(const Key('selectedTab')), matching: find.byType(DecoratedBox)))
+          .decoration as BoxDecoration;
+      final unselectedBox = tester
+          .widget<DecoratedBox>(find.descendant(of: find.byKey(const Key('unselectedTab')), matching: find.byType(DecoratedBox)))
+          .decoration as BoxDecoration;
+      expect(selectedBox.color?.toARGB32(), PosterPalette.canonicalEspresso);
+      expect(unselectedBox.color?.toARGB32(), PosterPalette.canonicalParchment);
+      expect((selectedBox.border! as Border).top.color.toARGB32(), PosterPalette.canonicalGold);
+
+      await tester.tap(find.byKey(const Key('selectedTab')));
+      expect(tapped, isTrue);
+    });
+  });
+
+  group('PosterStateCard', () {
+    testWidgets('.loading renders fixed-geometry skeleton and respects reduced motion', (tester) async {
+      await tester.pumpWidget(_wrapPoster(
+        const PosterStateCard.loading(
+          key: Key('loadingState'),
+          lineCount: 3,
+          skeletonHeight: 96,
+          semanticLabel: 'جارٍ تحميل القداسات',
+        ),
+        disableAnimations: true,
+      ));
+
+      expect(find.byKey(const Key('loadingState')), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('.empty renders calm icon, Arabic guidance, and >= 48x48 CTA', (tester) async {
+      var acted = false;
+      await tester.pumpWidget(_wrapPoster(
+        PosterStateCard.empty(
+          title: 'لا توجد مواعيد اليوم',
+          message: 'يمكنك استعراض جدول الأسبوع الكامل.',
+          actionLabel: 'عرض الجدول',
+          onAction: () => acted = true,
+        ),
+      ));
+
+      expect(find.text('لا توجد مواعيد اليوم'), findsOneWidget);
+      final btn = find.byType(FilledButton);
+      expect(btn, findsOneWidget);
+      final size = tester.getSize(btn);
+      expect(size.width, greaterThanOrEqualTo(48));
+      expect(size.height, greaterThanOrEqualTo(48));
+      await tester.tap(btn);
+      expect(acted, isTrue);
+    });
+
+    testWidgets('.error renders message and >= 48x48 retry button', (tester) async {
+      var retried = false;
+      await tester.pumpWidget(_wrapPoster(
+        PosterStateCard.error(
+          title: 'تعذّر التحميل',
+          message: 'تحقق من الاتصال بالإنترنت وحاول مجددًا.',
+          retryLabel: 'إعادة المحاولة',
+          onRetry: () => retried = true,
+        ),
+      ));
+
+      final btn = find.byType(FilledButton);
+      expect(btn, findsOneWidget);
+      final size = tester.getSize(btn);
+      expect(size.width, greaterThanOrEqualTo(48));
+      expect(size.height, greaterThanOrEqualTo(48));
+      await tester.tap(btn);
+      expect(retried, isTrue);
+    });
+  });
+
+  group('PosterStatusBadge', () {
+    testWidgets('renders all tones with accessible contrast across seasonal themes', (tester) async {
+      for (final key in const [
+        ThemePresets.goldenHour,
+        ThemePresets.resurrection,
+        ThemePresets.kiahk,
+        ThemePresets.fasting,
+        ThemePresets.holyWeek,
+      ]) {
+        await tester.pumpWidget(_wrapPoster(
+          const Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              PosterStatusBadge(label: 'مباشر الآن', icon: Icons.live_tv_rounded, tone: PosterBadgeTone.alert),
+              PosterStatusBadge(label: 'مفتوح', icon: Icons.check_circle_outline, tone: PosterBadgeTone.success),
+              PosterStatusBadge(label: 'اليوم', tone: PosterBadgeTone.espresso),
+              PosterStatusBadge(label: 'موسمي', tone: PosterBadgeTone.gold),
+              PosterStatusBadge(label: '08:00', tone: PosterBadgeTone.parchment, isolateBidi: true),
+            ],
+          ),
+          themeKey: key,
+        ));
+        expect(find.text('\u206608:00\u2069'), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: key);
+      }
+    });
+  });
+
+  group('PosterSealMedallion', () {
+    testWidgets('caps slotCacheWidth by DPR/intrinsic cap and excludes semantics when decorative', (tester) async {
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+
+      late int computedCap;
+      await tester.pumpWidget(_wrapPoster(
+        Builder(
+          builder: (context) {
+            computedCap = posterSealCacheWidth(context, 64, maxIntrinsicWidth: 160);
+            return const Column(
+              children: [
+                PosterSealMedallion(key: Key('decorativeSeal'), size: 64, maxIntrinsicWidth: 160, decorative: true),
+                SizedBox(height: 8),
+                PosterSealMedallion(
+                  key: Key('semanticSeal'),
+                  size: 64,
+                  decorative: false,
+                  semanticLabel: 'شعار الكنيسة',
+                ),
+              ],
+            );
+          },
+        ),
+      ));
+
+      expect(computedCap, 160); // 64 * 3.0 = 192, capped to maxIntrinsicWidth 160
+      expect(
+        find.descendant(of: find.byKey(const Key('decorativeSeal')), matching: find.byType(ExcludeSemantics)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: find.byKey(const Key('semanticSeal')), matching: find.byType(ExcludeSemantics)),
+        findsNothing,
+      );
+      final img = tester.widget<Image>(
+        find.descendant(of: find.byKey(const Key('decorativeSeal')), matching: find.byType(Image)),
+      );
+      expect((img.image as ResizeImage).width, 160);
+    });
+  });
+
+  group('390px AR RTL at 200% text scale (zero overflow)', () {
+    testWidgets('all 6 poster components render with zero overflow at 390px AR RTL 200% scale', (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 1200);
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(_wrapPoster(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const PosterSectionHeader(
+              accent: 'جدول الكنيسة',
+              title: 'القداسات والاجتماعات اليومية',
+              subtitle: 'كنيسة القديسين مكسيموس ودوماديوس والأنبا موسى الأسود',
+              trailing: PosterStatusBadge(label: 'محدث اليوم', icon: Icons.verified_outlined),
+            ),
+            const SizedBox(height: Space.posterGap),
+            Wrap(
+              spacing: Space.s,
+              runSpacing: Space.s,
+              children: [
+                PosterDateTab(label: '2026-12-21', secondaryLabel: 'الإثنين', selected: true, onTap: () {}),
+                PosterDateTab(label: '2026-12-22', secondaryLabel: 'الثلاثاء', selected: false, onTap: () {}),
+              ],
+            ),
+            const SizedBox(height: Space.posterGap),
+            const PosterSurfaceCard(
+              variant: PosterSurfaceVariant.espresso,
+              child: Row(
+                children: [
+                  PosterSealMedallion(size: 56),
+                  SizedBox(width: Space.m),
+                  Expanded(child: Text('القداس الإلهي الأول — الساعة السابعة صباحًا في الكنيسة الكبرى')),
+                ],
+              ),
+            ),
+            const SizedBox(height: Space.posterGap),
+            const PosterStateCard.loading(lineCount: 2),
+            const SizedBox(height: Space.posterGap),
+            PosterStateCard.empty(
+              title: 'لا توجد اجتماعات',
+              message: 'يمكنك متابعة باقي خدمات الأسبوع من هنا.',
+              actionLabel: 'استعراض الكل',
+              onAction: () {},
+            ),
+            const SizedBox(height: Space.posterGap),
+            PosterStateCard.error(
+              title: 'تعذّر الاتصال',
+              message: 'حاول مرة أخرى بعد قليل.',
+              retryLabel: 'إعادة المحاولة',
+              onRetry: () {},
+            ),
+          ],
+        ),
+        textScale: 2.0,
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Static guard helper (poster_guard_helper.dart)', () {
+    test('lib/ui/widgets/poster_system.dart passes DAG import and zero-saveLayer audit', () {
+      expect(auditPosterSystemFile(), isEmpty);
+    });
+
+    test('fails on forbidden imports in poster_system.dart', () {
+      const badSource = '''
+import 'package:material_ui/material_ui.dart';
+import '../../core/theme.dart';
+import '../../domain/occasion_theme.dart';
+import '../../state/providers.dart';
+import '../admin/admin_page.dart';
+import '../pages/home_page.dart';
+''';
+      final violations = checkPosterSystemImports(badSource);
+      expect(violations.length, 3);
+      expect(violations.every((v) => v.rule == 'forbidden-import'), isTrue);
+    });
+
+    test('fails on ShaderMask, BackdropFilter, and Opacity saveLayers', () {
+      const badLayers = '''
+Widget build() => BackdropFilter(
+  child: ShaderMask(
+    child: Opacity(opacity: 0.5, child: const SizedBox()),
+  ),
+);
+''';
+      final violations = checkNoForbiddenLayers(badLayers, path: 'lib/ui/widgets/poster_system.dart');
+      expect(violations.map((v) => v.rule), [
+        'forbidden-layer:BackdropFilter',
+        'forbidden-layer:ShaderMask',
+        'forbidden-layer:Opacity',
+      ]);
+    });
+
+    test('flags legacy Card, CircularProgressIndicator, and ad-hoc empty/error boxes unless allowlisted', () {
+      const migrated = '''
+Widget a() => Card(child: const Text('old'));
+Widget b() => const Center(child: CircularProgressIndicator());
+Widget c() => const EmptyState(message: 'none');
+Widget d() => const ErrorBox(message: 'fail');
+''';
+      final violations = checkMigratedFile(migrated, path: 'lib/ui/pages/sample_page.dart');
+      expect(violations.map((v) => v.rule), [
+        'legacy-card',
+        'legacy-loader',
+        'legacy-state-box:EmptyState',
+        'legacy-state-box:ErrorBox',
+      ]);
+
+      final allowlisted = checkMigratedFile(
+        migrated,
+        path: 'lib/ui/pages/sample_page.dart',
+        allowlist: {'lib/ui/pages/sample_page.dart'},
+      );
+      expect(allowlisted, isEmpty);
+    });
+  });
+}

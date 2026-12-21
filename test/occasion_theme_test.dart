@@ -306,6 +306,68 @@ void main() {
       );
       expect(tint.last.a, 0);
     });
+
+    test('poster identity tokens define canonical colors, 18px radius, and AAA espresso contrast across seasons', () {
+      expect(AppColors.posterBrown.toARGB32(), 0xFF3B2416);
+      expect(AppColors.posterGold.toARGB32(), 0xFFC59B43);
+      expect(AppColors.posterGoldDeep.toARGB32(), 0xFFB58932);
+      expect(AppColors.posterParchment.toARGB32(), 0xFFF7F1E5);
+      expect(AppColors.posterCreamInk.toARGB32(), 0xFFFDF8EE);
+      expect(kPosterRadius, 18.0);
+      expect(kPosterEspressoAlpha, 0.92);
+
+      const coreSeasons = [
+        ThemePresets.goldenHour,
+        ThemePresets.resurrection,
+        ThemePresets.kiahk,
+        ThemePresets.fasting,
+        ThemePresets.holyWeek,
+      ];
+
+      for (final key in ThemePresets.keys) {
+        final palette = ThemePresets.palettes[key]!;
+        final poster = PosterPalette.of(key, palette);
+        expect(poster.failures, isEmpty, reason: '$key poster failures: ${poster.failures}');
+        for (final ground in poster.espressoGrounds) {
+          expect(
+            contrastRatio(poster.espressoInk, ground),
+            greaterThanOrEqualTo(kAaaContrast),
+            reason: '$key espresso cream-on-brown must pass AAA >= 7:1 on ${colorToHex(ground)}',
+          );
+          expect(
+            contrastRatio(poster.espressoMuted, ground),
+            greaterThanOrEqualTo(kBodyContrast),
+            reason: '$key espresso muted must pass AA >= 4.5:1 on ${colorToHex(ground)}',
+          );
+        }
+        for (final ground in poster.parchmentGrounds) {
+          expect(
+            contrastRatio(poster.parchmentInk, ground),
+            greaterThanOrEqualTo(kBodyContrast),
+            reason: '$key parchment ink must pass AA >= 4.5:1 on ${colorToHex(ground)}',
+          );
+          expect(
+            contrastRatio(poster.parchmentMuted, ground),
+            greaterThanOrEqualTo(kBodyContrast),
+            reason: '$key parchment muted must pass AA >= 4.5:1 on ${colorToHex(ground)}',
+          );
+        }
+        for (final color in poster.all) {
+          expect(isVioletPurple(color), isFalse, reason: '$key poster must stay non-violet: ${colorToHex(color)}');
+        }
+      }
+
+      // Core seasonal themes remain distinct from each other across espresso/parchment/gold tokens.
+      final signatures = <String, (int, int, int)>{
+        for (final key in coreSeasons)
+          key: (
+            PosterPalette.of(key, ThemePresets.palettes[key]!).espressoSurface,
+            PosterPalette.of(key, ThemePresets.palettes[key]!).parchmentSurface,
+            PosterPalette.of(key, ThemePresets.palettes[key]!).gold,
+          ),
+      };
+      expect(signatures.values.toSet().length, coreSeasons.length, reason: 'Each seasonal poster theme must be distinct');
+    });
   });
 
   group('admin colour edits are auto-corrected', () {
