@@ -16,6 +16,7 @@ import '../../domain/rules.dart' show isAlertVisible, normalizeDigits, normalize
 import '../../domain/season_preset.dart';
 import '../../domain/time_format.dart';
 import '../widgets/cards.dart' show whatsappGreen;
+import '../widgets/poster_system.dart';
 import 'admin_access.dart';
 import 'admin_action_guard.dart';
 import 'admin_schema.dart';
@@ -1303,7 +1304,15 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
           );
         }
         if (!snap.hasData && snap.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: PosterStateCard.loading(semanticLabel: context.tr('loading')),
+              ),
+            ),
+          );
         }
         final latest = snap.data;
         final changed = !_loaded || latest?.updatedAt != _shown?.updatedAt || (latest == null) != (_shown == null);
@@ -1333,14 +1342,8 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
                 (stagedPreset.stagedLiveUrl.isNotEmpty || stagedPreset.stagedLiveEndsAt != null)
             ? stagedPreset
             : null;
-        return Column(children: [
-          if (widget.showHeader && widget.header != null)
-            AdminScreenHeader(
-              title: title,
-              help: help,
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            ),
-          ?widget.header,
+        final headerItems = <Widget>[
+          if (widget.header != null) widget.header!,
           if (stale)
             MaterialBanner(
               content: Text(context.tr('updatedElsewhere')),
@@ -1357,8 +1360,12 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
           if (doc != null)
             Container(
               width: double.infinity,
-              color: context.pal.surfaceAlt,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              decoration: BoxDecoration(
+                color: context.pal.surfaceAlt,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: context.pal.ornament.withValues(alpha: 0.25)),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               child: AdminFreshnessStamp(
                 key: ValueKey('doc-freshness-${widget.doc.path}'),
                 updatedAt: doc.updatedAt,
@@ -1370,7 +1377,6 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
             Container(
               key: const Key('today-staged-live-banner'),
               width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
                 color: context.pal.ornament.withValues(alpha: 0.12),
@@ -1391,43 +1397,53 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
                 ],
               ),
             ),
-          Expanded(
-            child: DocEditor(
-              key: _editorKey,
-              title: widget.showHeader && widget.header == null ? title : '',
-              help: widget.showHeader && widget.header == null ? help : '',
-              fields: widget.doc.fields,
-              data: doc?.data ?? const {},
-              popOnSave: false,
-              englishEnabled: englishEnabled,
-              confirmSave: identical(widget.doc, churchInfoDoc) || identical(widget.doc, todaySettingsDoc),
-              repo: widget.repo,
-              revisionPath: widget.doc.path,
-              docExists: doc != null,
-              isOwner: widget.isOwner,
-              // ADR-141 Night-2: manual live edits clear the staged copy
-              // inside DocEditor, before its diff, confirmation and revision.
-              transformSaveData: identical(widget.doc, todaySettingsDoc) ? todaySaveWithStagedLiveCleared : null,
-              onSave: (data) => widget.repo.saveDoc(widget.doc.path, data),
-              onSaveFresh: (data, expectedUpdatedAt) => widget.repo.saveDocFresh(
-                widget.doc.path,
-                data,
-                expectedUpdatedAt: expectedUpdatedAt,
-                allowCreate: doc == null,
-              ),
-              onSaveFreshBatch: (chunks, expectedUpdatedAt, revision) => widget.repo.saveFreshWithRevision(
-                widget.doc.path,
-                chunks,
-                expectedUpdatedAt: expectedUpdatedAt,
-                allowCreate: doc == null,
-                revision: revision,
-              ),
-              onClean: () {
-                if (mounted) setState(() {});
-              },
-            ),
+        ];
+        return DocEditor(
+          key: _editorKey,
+          title: widget.showHeader ? title : '',
+          help: widget.showHeader ? help : '',
+          header: headerItems.isEmpty
+              ? null
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < headerItems.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      headerItems[i],
+                    ],
+                  ],
+                ),
+          fields: widget.doc.fields,
+          data: doc?.data ?? const {},
+          popOnSave: false,
+          englishEnabled: englishEnabled,
+          confirmSave: identical(widget.doc, churchInfoDoc) || identical(widget.doc, todaySettingsDoc),
+          repo: widget.repo,
+          revisionPath: widget.doc.path,
+          docExists: doc != null,
+          isOwner: widget.isOwner,
+          // ADR-141 Night-2: manual live edits clear the staged copy
+          // inside DocEditor, before its diff, confirmation and revision.
+          transformSaveData: identical(widget.doc, todaySettingsDoc) ? todaySaveWithStagedLiveCleared : null,
+          onSave: (data) => widget.repo.saveDoc(widget.doc.path, data),
+          onSaveFresh: (data, expectedUpdatedAt) => widget.repo.saveDocFresh(
+            widget.doc.path,
+            data,
+            expectedUpdatedAt: expectedUpdatedAt,
+            allowCreate: doc == null,
           ),
-        ]);
+          onSaveFreshBatch: (chunks, expectedUpdatedAt, revision) => widget.repo.saveFreshWithRevision(
+            widget.doc.path,
+            chunks,
+            expectedUpdatedAt: expectedUpdatedAt,
+            allowCreate: doc == null,
+            revision: revision,
+          ),
+          onClean: () {
+            if (mounted) setState(() {});
+          },
+        );
       },
     );
   }

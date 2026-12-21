@@ -810,7 +810,7 @@ void main() {
       await tester.tap(uploadBtn);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const ValueKey('editor-save-top')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
 
       expect(editorKey.currentState!.saving, isFalse);

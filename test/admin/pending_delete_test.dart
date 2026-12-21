@@ -1484,10 +1484,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        final saveBtn = find.byKey(const Key('editor-save'));
-        await tester.ensureVisible(saveBtn);
-        await tester.pumpAndSettle();
-        await tester.tap(saveBtn);
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         expect(saved, 0);

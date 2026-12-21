@@ -464,7 +464,7 @@ void main() {
       expect(find.byKey(const Key('alert-no-endsAt-warning')), findsOneWidget);
 
       // Saving still succeeds (non-blocking)
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       expect(saved, isTrue);
     });

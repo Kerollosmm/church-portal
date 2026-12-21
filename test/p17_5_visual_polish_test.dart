@@ -18,6 +18,7 @@ import 'package:church_portal/ui/widgets/accessible_nav.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/item_image.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -373,7 +374,7 @@ void main() {
         ],
       ));
       await tester.pumpAndSettle();
-      expect(find.byType(EmptyState), findsOneWidget);
+      expect(find.byType(PosterStateCard), findsOneWidget);
     });
 
     test('buildTheme defines elevatedButtonTheme and OccasionColors pill/error tokens', () {

@@ -28,6 +28,7 @@ import 'package:church_portal/ui/admin/admin_validators.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
 import 'package:church_portal/ui/widgets/assistant_gate.dart';
 import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:church_portal/ui/widgets/safe_markdown.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1601,7 +1602,7 @@ void main() {
       expect(errState.hasError, isTrue);
       expect(errState.hasValue, isFalse);
       expect(errState.isLoading, isTrue);
-      expect(find.byType(ErrorState), findsOneWidget);
+      expect(find.byType(PosterStateCard), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('Retry'), findsOneWidget);
 
@@ -1609,7 +1610,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.settingsCalls, greaterThanOrEqualTo(2));
-      expect(find.byType(ErrorState), findsNothing);
+      expect(find.byType(PosterStateCard), findsNothing);
       expect(find.byKey(const Key('askInput')), findsOneWidget);
     });
 
@@ -1644,7 +1645,7 @@ void main() {
         expect(find.byType(CustomizablePageHeader), findsOneWidget, reason: label);
         expect(find.text('Ask the church'), findsOneWidget, reason: label);
         expect(
-          find.byType(label == 'page' ? SkeletonList : CircularProgressIndicator),
+          find.byType(label == 'page' ? PosterStateCard : CircularProgressIndicator),
           findsOneWidget,
           reason: label,
         );

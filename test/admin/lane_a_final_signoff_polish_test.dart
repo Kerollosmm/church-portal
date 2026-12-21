@@ -117,7 +117,8 @@ Future<void> _testSeasonTypeErrorClearsImmediately(WidgetTester tester) async {
   ));
   await tester.pumpAndSettle();
 
-  await _tapKey(tester, const Key('editor-save'));
+  await triggerDocEditorSave(tester);
+  await tester.pumpAndSettle();
   expect(find.text('يرجى اختيار نوع الموسم'), findsOneWidget);
 
   await _tapKey(tester, const ValueKey('field-key'));

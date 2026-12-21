@@ -46,7 +46,7 @@ Future<void> _testInvalidBlocksThenSaves(WidgetTester tester) async {
     popOnSave: false,
     onSave: (d) async => saved = d,
   )));
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved, isNull);
   expect(find.text('Required'), findsWidgets);
@@ -58,11 +58,11 @@ Future<void> _testInvalidBlocksThenSaves(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('group-advanced')));
   await tester.pumpAndSettle();
   await tester.enterText(find.byKey(const ValueKey('field-order')), 'abc'); // invalid
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved, isNull);
   await tester.enterText(find.byKey(const ValueKey('field-order')), '30');
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved, isNotNull);
   // New doc: every field, except an unset image style (ADR-023: missing =
@@ -96,14 +96,14 @@ Future<void> _testEditsObjectList(WidgetTester tester) async {
   )));
   await tester.tap(find.text('Add row'));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved, isNull, reason: 'new row has a required number');
   final numberFields = find.byKey(const ValueKey('field-number'));
   expect(numberFields, findsNWidgets(2));
   await tester.enterText(find.byKey(const ValueKey('field-labelAr')).last, 'أبونا');
   await tester.enterText(numberFields.last, '01012345678');
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved!['phones'], hasLength(2));
   expect((saved!['phones'] as List).last['number'], '01012345678');
@@ -137,7 +137,7 @@ Future<void> _testInvalidCoverRemoveSaves(WidgetTester tester) async {
   // The bad link is shown as an error in the field, not dropped silently.
   expect(find.text('لينك الصورة مش صالح — صلّح اللينك أو امسح الصورة.'), findsOneWidget);
 
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved, isNull, reason: 'an invalid cover link must block the save');
   expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
@@ -151,7 +151,7 @@ Future<void> _testInvalidCoverRemoveSaves(WidgetTester tester) async {
   // «امسح الصورة» unblocks the save, and the image is gone.
   await tester.tap(find.byKey(const Key('imageRemoveBtn')));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved, isNotNull);
   expect(saved!['image'], isNull);
@@ -188,7 +188,7 @@ Future<void> _testInvalidCoverUrlDialogSaves(WidgetTester tester) async {
   await tester.enterText(find.byKey(const Key('imageUrlInput')), 'https://example.org/cover.jpg');
   await tester.tap(find.byKey(const Key('imageUrlOk')));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved, isNotNull);
   expect((saved!['image'] as Map)['url'], 'https://example.org/cover.jpg');
@@ -228,7 +228,7 @@ Future<void> _testInvalidCoverUploadReplacesSaves(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   // The bad link blocks the save first.
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved, isNull);
   expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
@@ -241,7 +241,7 @@ Future<void> _testInvalidCoverUploadReplacesSaves(WidgetTester tester) async {
   expect(find.text('لينك الصورة مش صالح — صلّح اللينك أو امسح الصورة.'), findsNothing);
   expect(find.byKey(const Key('editor-error-summary')), findsNothing);
 
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved, isNotNull);
   expect((saved!['image'] as Map)['mediaId'], 'm1');
@@ -291,12 +291,12 @@ Future<void> _testExistingDocWritesOnlyEditedField(WidgetTester tester) async {
     popOnSave: false,
     onSave: (d) async => saved = d,
   )));
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved, isNull);
   expect(find.text('No changes to save'), findsOneWidget);
   await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'جديد');
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved, {'titleAr': 'جديد'}); // visible:false is not written back
 }
@@ -330,7 +330,7 @@ Future<void> _testArabicFlexibleDateFieldsSaveCanonicalValues(WidgetTester teste
   // Flexible dateTime input renders the friendly 12-hour reading helper.
   expect(find.textContaining('7:30 PM'), findsOneWidget);
 
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
 
   expect(saved, isNotNull);

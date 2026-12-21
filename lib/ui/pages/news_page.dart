@@ -15,6 +15,7 @@ import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
+import '../widgets/poster_system.dart';
 
 const Map<String, List<String>> newsPageStrings = {
   'newsSubtitle': ['جميع إعلانات وتنويهات الكنيسة الحالية والسابقة مرتبة من الأحدث', 'All current and past parish announcements, newest first'],
@@ -157,19 +158,17 @@ class _NewsPageState extends ConsumerState<NewsPage> {
   }
 
   Widget _buildFilterBar(BuildContext context) {
-    final pal = context.pal;
     const options = [(NewsFilter.all, 'newsFilterAll', 'all'), (NewsFilter.active, 'newsFilterActive', 'active'), (NewsFilter.past, 'newsFilterPast', 'past')];
     return Padding(
       padding: const EdgeInsets.only(top: Space.s, bottom: Space.m),
       child: Wrap(spacing: 8, runSpacing: 8, children: [
         for (final opt in options)
-          ChoiceChip(
+          PosterDateTab(
             key: Key('newsFilter-${opt.$3}'),
-            materialTapTargetSize: MaterialTapTargetSize.padded,
-            label: Text(context.tr(opt.$2)),
+            label: context.tr(opt.$2),
             selected: _filter == opt.$1,
-            labelStyle: TextStyle(color: _filter == opt.$1 ? pal.onBar : pal.primary, fontWeight: FontWeight.w700),
-            onSelected: (_) => setState(() => _filter = opt.$1),
+            isolateBidi: false,
+            onTap: () => setState(() => _filter = opt.$1),
           ),
       ]),
     );
@@ -179,17 +178,20 @@ class _NewsPageState extends ConsumerState<NewsPage> {
     if (_loadMoreError) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: Space.m),
-        child: Column(children: [
-          Text(context.tr('newsLoadMoreError'), style: TextStyle(color: context.pal.alert)),
-          const SizedBox(height: Space.s),
-          OutlinedButton.icon(
-            key: const Key('newsLoadMoreRetry'),
-            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-            onPressed: _loadMore,
-            icon: const Icon(Icons.refresh_rounded),
-            label: Text(context.tr('retry')),
-          ),
-        ]),
+        child: PosterSurfaceCard(
+          variant: PosterSurfaceVariant.parchment,
+          child: Column(children: [
+            Text(context.tr('newsLoadMoreError'), style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w600)),
+            const SizedBox(height: Space.s),
+            OutlinedButton.icon(
+              key: const Key('newsLoadMoreRetry'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: _loadMore,
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text(context.tr('retry')),
+            ),
+          ]),
+        ),
       );
     }
     if (!_hasMore) return const SizedBox.shrink();
@@ -200,7 +202,7 @@ class _NewsPageState extends ConsumerState<NewsPage> {
           key: const Key('newsLoadMoreButton'),
           style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
           onPressed: _loadingMore ? null : _loadMore,
-          icon: _loadingMore ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.expand_more_rounded),
+          icon: Icon(_loadingMore ? Icons.hourglass_top_rounded : Icons.expand_more_rounded),
           label: Text(context.tr('newsLoadMore')),
         ),
       ),
@@ -208,22 +210,25 @@ class _NewsPageState extends ConsumerState<NewsPage> {
   }
 
   List<Widget> _buildBody(BuildContext context, FeatureSettings features, DateTime now) {
-    if (_loading) return const [SkeletonList(count: 4, itemHeight: 132)];
+    if (_loading) {
+      return const [
+        PosterStateCard.loading(lineCount: 4, skeletonHeight: 132),
+        SizedBox(height: Space.m),
+        PosterStateCard.loading(lineCount: 3, skeletonHeight: 112),
+      ];
+    }
     if (_error) {
       return [
         Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
-            child: Card(
+            child: KeyedSubtree(
               key: const Key('newsErrorCard'),
-              color: context.pal.surface,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(kPanelRadius),
-                side: BorderSide(color: context.pal.ornamentLine),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(Space.m),
-                child: ErrorState(key: const Key('newsErrorState'), onRetry: _loadInitial),
+              child: PosterStateCard.error(
+                key: const Key('newsErrorState'),
+                message: context.tr('loadError'),
+                retryLabel: context.tr('retry'),
+                onRetry: _loadInitial,
               ),
             ),
           ),
@@ -231,7 +236,13 @@ class _NewsPageState extends ConsumerState<NewsPage> {
       ];
     }
     if (_items.isEmpty) {
-      return [EmptyState(key: const Key('newsEmptyState'), icon: Icons.campaign_outlined, message: context.tr('newsEmpty'))];
+      return [
+        PosterStateCard.empty(
+          key: const Key('newsEmptyState'),
+          icon: Icons.campaign_outlined,
+          message: context.tr('newsEmpty'),
+        ),
+      ];
     }
     final filtered = filterNewsItems(_items, _filter, now);
     final slugs = filtered.isEmpty
@@ -240,15 +251,12 @@ class _NewsPageState extends ConsumerState<NewsPage> {
     return [
       _buildFilterBar(context),
       if (filtered.isEmpty)
-        EmptyState(
+        PosterStateCard.empty(
           key: const Key('newsFilteredEmpty'),
           icon: Icons.filter_list_off_rounded,
           message: context.tr('newsFilteredEmpty'),
-          action: OutlinedButton(
-            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-            onPressed: () => setState(() => _filter = NewsFilter.all),
-            child: Text(context.tr('newsShowAll')),
-          ),
+          actionLabel: context.tr('newsShowAll'),
+          onAction: () => setState(() => _filter = NewsFilter.all),
         )
       else
         for (final alert in filtered)
@@ -289,10 +297,10 @@ class _NewsCard extends StatelessWidget {
   final String? resolvedLink;
   const _NewsCard({required this.alert, required this.status, required this.resolvedLink});
 
-  (String, Color) _statusBadge(BuildContext context) => switch (status) {
-        NewsItemStatus.active => (context.tr('newsStatusActive'), context.pal.alert),
-        NewsItemStatus.upcoming => (context.tr('newsStatusUpcoming'), context.pal.primary),
-        NewsItemStatus.past => (context.tr('newsStatusPast'), context.pal.muted),
+  (String, Color, PosterBadgeTone) _statusBadge(BuildContext context) => switch (status) {
+        NewsItemStatus.active => (context.tr('newsStatusActive'), context.pal.alert, PosterBadgeTone.alert),
+        NewsItemStatus.upcoming => (context.tr('newsStatusUpcoming'), context.pal.primary, PosterBadgeTone.gold),
+        NewsItemStatus.past => (context.tr('newsStatusPast'), context.pal.muted, PosterBadgeTone.parchment),
       };
 
   @override
@@ -301,66 +309,64 @@ class _NewsCard extends StatelessWidget {
     final title = context.pick(alert.titleAr, alert.titleEn);
     final body = isolatePhoneNumbersInText(context.pick(alert.bodyAr, alert.bodyEn), isRtl: context.isAr);
     final date = alert.updatedAt ?? alert.startsAt ?? alert.endsAt;
-    final (badgeText, badgeColor) = _statusBadge(context);
+    final (badgeText, badgeColor, badgeTone) = _statusBadge(context);
     final isPast = status == NewsItemStatus.past;
     final link = resolvedLink;
 
-    return Container(
+    return PosterSurfaceCard(
       key: Key('newsCard-${alert.id}'),
-      width: double.infinity,
+      variant: PosterSurfaceVariant.parchment,
       margin: const EdgeInsets.only(bottom: Space.m),
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: isPast ? pal.surface : pal.alertGround,
-        borderRadius: BorderRadius.circular(14),
-        border: BorderDirectional(start: BorderSide(color: isPast ? pal.muted : pal.alert, width: 5)),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 220),
-          child: CardCover(collection: 'alerts', itemStyle: alert.imageStyle, image: alert.image, label: title),
+      padding: EdgeInsets.zero,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: isPast ? Colors.transparent : pal.alertGround.withValues(alpha: 0.45),
+          border: BorderDirectional(start: BorderSide(color: isPast ? pal.poster.goldBorder : pal.alert, width: 4)),
         ),
-        Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            CardLead(
-              collection: 'alerts',
-              itemStyle: alert.imageStyle,
-              image: alert.image,
-              size: 48,
-              label: title,
-              placeholder: Icon(Icons.campaign_rounded, color: badgeColor),
-            ),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: badgeColor.withValues(alpha: pal.dark ? 0.22 : 0.12),
-                      borderRadius: BorderRadius.circular(999),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220),
+            child: CardCover(collection: 'alerts', itemStyle: alert.imageStyle, image: alert.image, label: title),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              CardLead(
+                collection: 'alerts',
+                itemStyle: alert.imageStyle,
+                image: alert.image,
+                size: 48,
+                label: title,
+                placeholder: Icon(Icons.campaign_rounded, color: badgeColor),
+              ),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    PosterStatusBadge(label: badgeText, tone: badgeTone),
+                    if (date != null)
+                      Text(
+                        posterIsolateBidi(formatDate(date, arabic: context.isAr)),
+                        style: TextStyle(fontSize: 12, color: pal.muted),
+                      ),
+                  ]),
+                  const SizedBox(height: 6),
+                  Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: isPast ? pal.ink : pal.alert)),
+                  if (body.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(body, style: TextStyle(height: 1.5, color: pal.ink))),
+                  if (link != null)
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: TextButton(
+                        style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.dark && !isPast ? pal.alert : null),
+                        onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
+                        child: Semantics(label: actionSemanticLabel(context.tr('learnMore'), title), child: ExcludeSemantics(child: Text(context.tr('learnMore')))),
+                      ),
                     ),
-                    child: Text(badgeText, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: badgeColor)),
-                  ),
-                  if (date != null) Text(formatDate(date, arabic: context.isAr), style: TextStyle(fontSize: 12, color: pal.muted)),
                 ]),
-                const SizedBox(height: 6),
-                Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: isPast ? pal.ink : pal.alert)),
-                if (body.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(body, style: TextStyle(height: 1.5, color: pal.ink))),
-                if (link != null)
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: TextButton(
-                      style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.dark && !isPast ? pal.alert : null),
-                      onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
-                      child: Semantics(label: actionSemanticLabel(context.tr('learnMore'), title), child: ExcludeSemantics(child: Text(context.tr('learnMore')))),
-                    ),
-                  ),
-              ]),
-            ),
-          ]),
-        ),
-      ]),
+              ),
+            ]),
+          ),
+        ]),
+      ),
     );
   }
 }

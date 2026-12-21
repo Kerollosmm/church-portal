@@ -243,7 +243,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('field-liveEnabled')));
       await tester.pump();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
 
       final diffList = find.byKey(const ValueKey('save-diff-list'));
@@ -255,7 +255,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(repo.saveCalls, 0);
 
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
@@ -289,7 +289,7 @@ void main() {
 
       await tester.enterText(find.byKey(const ValueKey('field-liveUrl')), 'https://youtube.com/new');
       await tester.pump();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();

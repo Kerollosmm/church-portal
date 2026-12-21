@@ -1,3 +1,4 @@
+import 'admin/admin_test_helpers.dart' show triggerDocEditorSave;
 // ADR-049 item 5: admin time / date pickers. Every FieldType.time / date /
 // dateTime field (top-level and inside rows) can be typed directly or filled
 // from showTimePicker (12-hour AM/PM, ص/م in Arabic) / showDatePicker; stored
@@ -123,7 +124,7 @@ void main() {
       expect(_text(tester, 'start'), '12:00');
       expect(find.text('12:00 PM'), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved?['start'], '12:00');
       expect(saved?['end'], '00:00');
@@ -171,7 +172,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('clear-end')));
       await tester.pumpAndSettle();
       expect(_text(tester, 'end'), '');
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved?['date'], CairoTime.at(2027, 1, 15).toUtc(), reason: 'stored type unchanged (instant)');
       expect(saved?['start'], '09:00');
@@ -229,7 +230,7 @@ void main() {
       await enterTimeInOpenPicker(tester, 18, 30); // 6:30 PM
       expect(_text(tester, 'startsAt'), '2027-04-26 18:30');
       expect(find.text('26 Apr 2027, 06:30 PM'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved?['startsAt'], isA<DateTime>());
       expect(saved?['startsAt'], CairoTime.at(2027, 4, 26, 18 * 60 + 30).toUtc());
@@ -255,7 +256,7 @@ void main() {
       expect(_text(tester, 'start', index: 0), isNot(''), reason: 'row prefilled');
       await pickTime(tester, 'end', 21, 0);
       await pickDay(tester, 'date', 30); // opens on the row's April 2027
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
@@ -350,7 +351,7 @@ void main() {
 
       // Typing a bare year still validates & saves cleanly.
       await tester.enterText(find.byKey(const ValueKey('field-hegumenDate')), '1995');
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved?['ordinationDate'], '2009-03-08');
       expect(saved?['hegumenDate'], '1995');
@@ -435,10 +436,10 @@ void main() {
       expect(find.byType(TimePickerDialog), findsNothing);
       expect(find.text('09:30 ص'), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pump();
-      // Both DocEditor saveButton and UnsavedBar show the Arabic saving progress text.
-      expect(find.text('جارٍ الحفظ…'), findsNWidgets(2));
+      // Single sticky bottom UnsavedBar Save button shows the Arabic saving progress text.
+      expect(find.text('جارٍ الحفظ…'), findsOneWidget);
 
       completer.complete();
       await tester.pumpAndSettle();
@@ -473,12 +474,12 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('field-start')).first, '٩:٠٠');
       await tester.pump();
 
-      await tester.tap(find.byKey(const Key('editor-save-top')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pump();
-      // Top bar Action + UnsavedBar + saveButton all reflect Saving… while in flight.
-      expect(find.text('Saving…'), findsNWidgets(3));
+      // Single sticky bottom UnsavedBar Save button reflects Saving… while in flight.
+      expect(find.text('Saving…'), findsOneWidget);
 
       completer.complete();
       await tester.pumpAndSettle();
@@ -510,7 +511,7 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('field-startsAt')), '2027-02-30 10:00');
       await tester.enterText(find.byKey(const ValueKey('field-endsAt')), '2027-01-06 25:00');
       await tester.pump();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, isNull);
 
@@ -520,7 +521,7 @@ void main() {
       await tester.pump();
       expect(find.textContaining('08:00 م'), findsWidgets);
 
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved?['startsAt'], DateTime.utc(2027, 1, 6, 18, 0));
       expect(saved?['endsAt'], DateTime.utc(2027, 1, 7, 18, 0));
@@ -592,7 +593,7 @@ void main() {
       // Edit only nameAr without touching legacy start='9:00'.
       await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'قداس ثاني');
       await tester.pump();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saved, isNotNull);

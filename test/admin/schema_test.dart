@@ -450,15 +450,16 @@ void main() {
       )));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('editor-save')), findsOneWidget);
+      expect(find.byKey(const ValueKey('unsaved-bar-save')), findsNothing);
       for (final f in appInstallDoc.fields) {
         expect(find.byKey(ValueKey('field-${f.key}')), findsOneWidget, reason: 'Field ${f.key} must be rendered');
       }
 
       await tester.enterText(find.byKey(const ValueKey('field-installApkVersion')), '1.2.0');
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('unsaved-bar-save')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saved, isNotNull);

@@ -934,7 +934,7 @@ void main() {
       expect(find.text(adminStrings['updatedElsewhere']![1]), findsOneWidget);
 
       // Saving before reloading rejects with StaleDocumentException and does NOT overwrite.
-      await tester.tap(find.byKey(const Key('editor-save-top')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
       expect(find.textContaining(adminStrings['staleDocError']![1]), findsWidgets);
@@ -951,7 +951,7 @@ void main() {
 
       await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'تعديل مدمج بعد التحميل');
       await tester.pump();
-      await tester.tap(find.byKey(const Key('editor-save-top')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       expect(backend.docs['alerts/a1']!['titleAr'], 'تعديل مدمج بعد التحميل');
     });
@@ -970,7 +970,7 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'تنويه جديد');
       await tester.enterText(find.byKey(const ValueKey('field-bodyAr')), 'نص التنويه الجديد');
       await tester.pump();
-      await tester.tap(find.byKey(const Key('editor-save-top')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
 
       expect(backend.collectionSaves, hasLength(1));

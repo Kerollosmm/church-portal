@@ -15,10 +15,10 @@ import '../../data/auth_loader.dart';
 import '../../data/error_reporting.dart';
 import '../../domain/cairo_time.dart';
 import '../../state/providers.dart';
-import '../widgets/common.dart' show ErrorState;
 import '../widgets/coptic_cross.dart';
 import '../widgets/deferred_date_localizations.dart';
 import '../widgets/offline_banner.dart';
+import '../widgets/poster_system.dart';
 import 'admin_access.dart';
 import 'admin_action_guard.dart';
 import 'admin_schema.dart';
@@ -225,12 +225,32 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
       if (!authLoaded.hasValue && authLoaded.hasError && !authLoaded.isRefreshing) {
         return _AdminFrame(
           child: Center(
-            child: ErrorState(onRetry: () => ref.invalidate(adminAuthLoadedProvider)),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: PosterStateCard.error(
+                  message: context.tr('loadError'),
+                  retryLabel: context.tr('retry'),
+                  onRetry: () => ref.invalidate(adminAuthLoadedProvider),
+                ),
+              ),
+            ),
           ),
         );
       }
       if (!authLoaded.hasValue && authLoaded.isLoading) {
-        return const _AdminFrame(child: Center(child: CircularProgressIndicator()));
+        return _AdminFrame(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: PosterStateCard.loading(semanticLabel: context.tr('loading')),
+              ),
+            ),
+          ),
+        );
       }
       return _AdminFrame(child: Center(child: Text(context.tr('adminUnavailable'))));
     }
@@ -239,11 +259,31 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
       initialData: repo.auth.currentUser,
       builder: (context, snap) {
         if (_signingOut) {
-          return const _AdminFrame(child: Center(child: CircularProgressIndicator()));
+          return _AdminFrame(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: PosterStateCard.loading(semanticLabel: context.tr('loading')),
+                ),
+              ),
+            ),
+          );
         }
         final user = snap.data ?? repo.auth.currentUser;
         if (snap.connectionState == ConnectionState.waiting && user == null) {
-          return const _AdminFrame(child: Center(child: CircularProgressIndicator()));
+          return _AdminFrame(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: PosterStateCard.loading(semanticLabel: context.tr('loading')),
+                ),
+              ),
+            ),
+          );
         }
         if (user == null) {
           _clearUser();
@@ -462,24 +502,40 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
 
   Widget _errorScreen(BuildContext context) => _AdminFrame(
         child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.cloud_off_rounded, size: 48, color: context.pal.alert),
-              const SizedBox(height: 8),
-              Text(context.tr('adminCheckFailed'), textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                children: [
-                  FilledButton(
-                    onPressed: () => setState(() => _resetAccessCheck(isRetry: true)),
-                    child: Text(context.tr('retry')),
-                  ),
-                  OutlinedButton(onPressed: widget.onSignOut, child: Text(context.tr('signOut'))),
-                ],
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: PosterSurfaceCard(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.cloud_off_rounded, size: 48, color: context.pal.alert),
+                    const SizedBox(height: 10),
+                    Text(context.tr('adminCheckFailed'), textAlign: TextAlign.center),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        FilledButton(
+                          style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                          onPressed: () => setState(() => _resetAccessCheck(isRetry: true)),
+                          child: Text(context.tr('retry')),
+                        ),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                          onPressed: widget.onSignOut,
+                          child: Text(context.tr('signOut')),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ],
+            ),
           ),
         ),
       );
@@ -510,7 +566,17 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
         }
         if (initialData == null && !live.hasData) {
           if (live.connectionState == ConnectionState.waiting) {
-            return const _AdminFrame(child: Center(child: CircularProgressIndicator()));
+            return _AdminFrame(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: PosterStateCard.loading(semanticLabel: context.tr('loading')),
+                  ),
+                ),
+              ),
+            );
           }
           return _errorScreen(context);
         }
@@ -531,7 +597,17 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
       future: _future,
       builder: (context, adm) {
         if (adm.connectionState != ConnectionState.done) {
-          return const _AdminFrame(child: Center(child: CircularProgressIndicator()));
+          return _AdminFrame(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: PosterStateCard.loading(semanticLabel: context.tr('loading')),
+                ),
+              ),
+            ),
+          );
         }
         if (adm.hasError) {
           return _errorScreen(context);
@@ -571,16 +647,27 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
         child: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 48, color: context.pal.alert),
-                const SizedBox(height: 8),
-                Text(message, textAlign: TextAlign.center),
-                Text(widget.email, style: TextStyle(color: context.pal.muted)),
-                const SizedBox(height: 12),
-                OutlinedButton(onPressed: widget.onSignOut, child: Text(context.tr('signOut'))),
-              ],
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: PosterSurfaceCard(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 48, color: context.pal.alert),
+                    const SizedBox(height: 10),
+                    Text(message, textAlign: TextAlign.center),
+                    const SizedBox(height: 4),
+                    Text(widget.email, style: TextStyle(color: context.pal.muted)),
+                    const SizedBox(height: 14),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                      onPressed: widget.onSignOut,
+                      child: Text(context.tr('signOut')),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -700,22 +787,21 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
     registerAdminStrings();
     final busy = _signingIn || _actionGuard.isBusy;
     return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400),
-        child: Card(
-          margin: const EdgeInsets.all(16),
-          child: Padding(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: PosterSurfaceCard(
             padding: const EdgeInsets.all(20),
-            child: AutofillGroup(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    context.tr('signIn'),
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: context.pal.primary),
-                  ),
-                  const SizedBox(height: 16),
+            child: Material(
+              type: MaterialType.transparency,
+              child: AutofillGroup(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    PosterSectionHeader(title: context.tr('signIn')),
+                    const SizedBox(height: 16),
                   TextField(
                     key: const ValueKey('login-email'),
                     controller: _email,
@@ -762,22 +848,28 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                   const SizedBox(height: 12),
                   FilledButton(
                     key: const ValueKey('login-submit'),
+                    style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
                     onPressed: busy ? null : _signIn,
                     child: _signingIn
                         ? SizedBox.square(
                             dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor()),
+                            child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor()), // poster-guard-exempt: inline button busy indicator
                           )
                         : Text(context.tr('signIn')),
                   ),
                   const SizedBox(height: 6),
-                  TextButton(onPressed: busy ? null : _resetPassword, child: Text(context.tr('forgotPassword'))),
+                  TextButton(
+                    style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                    onPressed: busy ? null : _resetPassword,
+                    child: Text(context.tr('forgotPassword')),
+                  ),
                 ],
               ),
             ),
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -1162,31 +1254,34 @@ class _AdminDashboardState extends State<AdminDashboard> {
           children: [
             Padding(
               key: const ValueKey('nav-header'),
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-              child: Row(
-                children: [
-                  Icon(Icons.verified_user, color: context.pal.success, size: 18),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.email,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        Text(
-                          context.tr('role_${widget.role}'),
-                          style: TextStyle(color: context.pal.muted, fontSize: 12),
-                        ),
-                      ],
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+              child: PosterSurfaceCard(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.verified_user, color: context.pal.success, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.email,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.ink),
+                          ),
+                          Text(
+                            context.tr('role_${widget.role}'),
+                            style: TextStyle(color: context.pal.muted, fontSize: 12),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-            const Divider(key: ValueKey('nav-divider-top')),
+            Divider(key: const ValueKey('nav-divider-top'), color: context.pal.ornament.withValues(alpha: 0.35)),
             for (final g in AdminGroup.values)
               if (dests.any((d) => d.group == g)) ...[
                 Padding(
@@ -1240,20 +1335,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
         builder: (context, _) {
           final unread = _messagesFeed.unreadCount;
           if (unread <= 0) return const SizedBox.shrink();
-          return Container(
+          return KeyedSubtree(
             key: const ValueKey('nav-messages-badge'),
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(
-              color: context.pal.alert,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              _messagesFeed.unreadBadgeLabel,
-              style: TextStyle(
-                color: context.pal.onAlert,
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-              ),
+            child: PosterStatusBadge(
+              label: _messagesFeed.unreadBadgeLabel,
+              tone: PosterBadgeTone.alert,
             ),
           );
         },

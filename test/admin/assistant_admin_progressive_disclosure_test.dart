@@ -172,8 +172,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Save and inspect exact payload.
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
 
       expect(savedPayload, isNotNull);
@@ -218,8 +218,8 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('choice-exceptionalSeasons-apostles')));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
 
       expect(savedPayload, isNotNull);

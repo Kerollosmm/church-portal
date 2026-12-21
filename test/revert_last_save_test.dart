@@ -468,7 +468,7 @@ void main() {
       // Edit nameAr and save
       await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'القداس المعدل');
       await tester.pump();
-      await tester.tap(find.byKey(const Key('editor-save-top')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
 
       expect(repo.docs['liturgies/sun-1']!['nameAr'], 'القداس المعدل');
@@ -571,8 +571,8 @@ void main() {
         await tester.ensureVisible(uploadBtn);
         await tester.tap(uploadBtn);
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
+        await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
         await tester.pumpAndSettle();
       }
 

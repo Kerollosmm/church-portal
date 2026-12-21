@@ -333,6 +333,7 @@ Future<void> _mountAndSignIn(
   await tester.pump();
   auth.emitSignedOut();
   await tester.pump();
+  await tester.pump();
   await tester.enterText(find.byKey(const ValueKey('login-email')), 'owner@church.org');
   await tester.enterText(find.byKey(const ValueKey('login-password')), 'secret123');
   await tester.tap(find.byKey(const ValueKey('login-submit')));

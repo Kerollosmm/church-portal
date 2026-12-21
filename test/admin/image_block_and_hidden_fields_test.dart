@@ -193,15 +193,13 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      final saveBtn = find.byKey(const Key('editor-save'));
       final urlInput = find.byWidgetPredicate(
         (w) => w is TextField && w.decoration?.hintText == '/media/… · https://…',
       );
       expect(urlInput, findsOneWidget);
 
       // 1) Blank image URL
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, isNull);
       expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
@@ -210,8 +208,7 @@ void main() {
       // 2) Relative path /mass-schedule
       await tester.enterText(urlInput, '/mass-schedule');
       await tester.pumpAndSettle();
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, isNull);
       expect(find.byKey(const ValueKey('error-summary-blocks-0-imageUrl')), findsOneWidget);
@@ -220,8 +217,7 @@ void main() {
       await tester.enterText(urlInput, 'http://example.com/a.jpg');
       await tester.pumpAndSettle();
       expect(find.text(adminStrings['blockImageUrl']![1]), findsOneWidget);
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, isNull);
       expect(find.byKey(const ValueKey('error-summary-blocks-0-imageUrl')), findsOneWidget);
@@ -229,8 +225,7 @@ void main() {
       // 4) Valid HTTPS URL unblocks save
       await tester.enterText(urlInput, 'https://example.com/a.jpg');
       await tester.pumpAndSettle();
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, isNotNull);
       expect(
@@ -271,9 +266,7 @@ void main() {
       );
       expect(urlInput, findsNothing);
 
-      final saveBtn = find.byKey(const Key('editor-save'));
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saved, isNull);
@@ -331,9 +324,7 @@ void main() {
       await tester.tap(find.text('Paragraph').last);
       await tester.pumpAndSettle();
 
-      final saveBtn = find.byKey(const Key('editor-save'));
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saved, isNotNull);
@@ -366,8 +357,7 @@ void main() {
       await tester.tap(find.text('Donation info').last);
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saved, isNotNull);
@@ -417,9 +407,7 @@ void main() {
       await tester.enterText(urlInput, 'https://example.com/new.jpg');
       await tester.pumpAndSettle();
 
-      final saveBtn = find.byKey(const Key('editor-save'));
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saved, isNotNull);
@@ -500,9 +488,7 @@ void main() {
       expect(find.textContaining(PageBlock.listSeparator), findsNothing);
 
       // Trying to save with empty Arabic text must be blocked (hidden textEn must not satisfy paragraph validation).
-      final saveBtn = find.byKey(const Key('editor-save'));
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, isNull);
 
@@ -565,8 +551,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saved, isNotNull);
@@ -629,9 +614,7 @@ void main() {
       await tester.enterText(instapayField, 'church@instapay');
       await tester.pumpAndSettle();
 
-      final saveBtn = find.byKey(const Key('editor-save'));
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saved, isNotNull);

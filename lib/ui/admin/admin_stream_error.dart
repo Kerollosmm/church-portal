@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/error_reporting.dart';
+import '../widgets/poster_system.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 
@@ -83,15 +84,10 @@ class _AdminStreamErrorViewState extends State<AdminStreamErrorView> {
     final detail = formatAdminError(widget.error, isAr: context.isAr);
 
     if (widget.compact) {
-      return Card(
-        key: widget.cardKey ?? const Key('adminStreamErrorView'),
-        color: pal.surface,
-        margin: widget.margin ?? const EdgeInsets.fromLTRB(12, 12, 12, 0),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: pal.hairline),
-        ),
-        child: Padding(
+      return Padding(
+        padding: widget.margin ?? const EdgeInsets.fromLTRB(12, 12, 12, 0),
+        child: PosterSurfaceCard(
+          key: widget.cardKey ?? const Key('adminStreamErrorView'),
           padding: const EdgeInsets.all(14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -163,15 +159,9 @@ class _AdminStreamErrorViewState extends State<AdminStreamErrorView> {
         padding: const EdgeInsets.all(24),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 480),
-          child: Container(
+          child: PosterSurfaceCard(
             key: widget.cardKey ?? const Key('adminStreamErrorView'),
-            width: double.infinity,
             padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: pal.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: pal.hairline),
-            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.center,
