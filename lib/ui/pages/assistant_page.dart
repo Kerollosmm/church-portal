@@ -269,7 +269,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       final features = ref.watch(featuresProvider);
       return PageBody(
         header: CustomizablePageHeader(
-            pageKey: CustomizablePages.ask, title: context.tr('askTitle'), icon: Icons.auto_awesome_rounded),
+            pageKey: CustomizablePages.ask,
+            title: context.tr('askTitle'),
+            icon: Icons.auto_awesome_rounded,
+            compact: true),
         children: [
           PosterStateCard.error(
             message: context.tr('loadError'),
@@ -283,7 +286,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     if (!settings.hasValue && settings.isLoading) {
       return PageBody(
         header: CustomizablePageHeader(
-            pageKey: CustomizablePages.ask, title: context.tr('askTitle'), icon: Icons.auto_awesome_rounded),
+            pageKey: CustomizablePages.ask,
+            title: context.tr('askTitle'),
+            icon: Icons.auto_awesome_rounded,
+            compact: true),
         children: const [PosterStateCard.loading(lineCount: 3, skeletonHeight: 96)],
       );
     }
@@ -327,8 +333,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       title: context.tr('askTitle'),
       subtitle: context.tr('askDisclaimer'),
       icon: Icons.auto_awesome_rounded,
+      compact: true,
     );
     final scrollHeader = MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.4;
+    final wide = MediaQuery.sizeOf(context).width >= 900;
 
     return Column(children: [
       if (!scrollHeader) header,
@@ -336,73 +344,89 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 800),
-            child: ListView(controller: _scroll, padding: const EdgeInsets.all(16), children: [
-              if (scrollHeader) ...[header, const SizedBox(height: 12)],
-              const PageIntro(pageKey: CustomizablePages.ask),
-              if (session.messages.any((m) => m.user) && !session.busy)
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: TextButton.icon(
-                      key: const Key('askNewConversationButton'),
-                      onPressed: notifier.resetConversation,
-                      icon: const Icon(Icons.add_comment_outlined, size: 18),
-                      label: Text(context.tr('askNewConversation')),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(wide ? 16 : 8, wide ? 14 : 8, wide ? 16 : 8, wide ? 14 : 8),
+              child: PosterSurfaceCard(
+                key: const Key('askChatSurface'),
+                variant: PosterSurfaceVariant.parchment,
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: ListView(controller: _scroll, padding: const EdgeInsets.all(16), children: [
+                        if (scrollHeader) ...[header, const SizedBox(height: 12)],
+                        const PageIntro(pageKey: CustomizablePages.ask),
+                        if (session.messages.any((m) => m.user) && !session.busy)
+                          Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: TextButton.icon(
+                                key: const Key('askNewConversationButton'),
+                                onPressed: notifier.resetConversation,
+                                icon: const Icon(Icons.add_comment_outlined, size: 18),
+                                label: Text(context.tr('askNewConversation')),
+                              ),
+                            ),
+                          ),
+                        _bubble(
+                          AssistantMessage(
+                            false,
+                            welcome.isNotEmpty ? welcome : askIntroText(arabic: context.isAr, enabled: features.enabled),
+                          ),
+                          index: -1,
+                          session: session,
+                          church: church,
+                          features: features,
+                        ),
+                        if (session.messages.isEmpty)
+                          _quickRouteShortcuts(context, features, keyPrefix: 'askStarter'),
+                        if (session.messages.isEmpty && suggestions.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: Wrap(spacing: 8, runSpacing: 8, children: [
+                              for (final s in suggestions)
+                                ActionChip(
+                                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                                  backgroundColor: context.pal.surface,
+                                  side: BorderSide(color: context.pal.poster.goldBorder, width: 1.1),
+                                  label: Text(s, softWrap: true, style: TextStyle(color: context.pal.poster.parchmentInk)),
+                                  avatar: Icon(Icons.lightbulb_outline, size: 18, color: context.pal.goldText),
+                                  onPressed: session.busy || quotaExhausted ? null : () => _send(s),
+                                ),
+                            ]),
+                          ),
+                        for (var i = 0; i < session.messages.length; i++)
+                          session.messages[i].retrying
+                              ? _statusBubble(context)
+                              : _bubble(
+                                  session.messages[i],
+                                  index: i,
+                                  session: session,
+                                  church: church,
+                                  features: features,
+                                ),
+                        if (session.busy && !session.hasInPlaceRetry) _statusBubble(context),
+                      ]),
                     ),
-                  ),
+                    _composer(
+                      context,
+                      cfg: cfg,
+                      session: session,
+                      features: features,
+                      effectiveLimit: effectiveLimit,
+                      localRemaining: localRemaining,
+                      effectiveRemaining: effectiveRemaining,
+                      serverQuota: activeServerQuota,
+                      serverLimitOutcome: activeServerLimitOutcome,
+                      quotaExhausted: quotaExhausted,
+                    ),
+                  ],
                 ),
-              _bubble(
-                AssistantMessage(
-                  false,
-                  welcome.isNotEmpty ? welcome : askIntroText(arabic: context.isAr, enabled: features.enabled),
-                ),
-                index: -1,
-                session: session,
-                church: church,
-                features: features,
               ),
-              if (session.messages.isEmpty)
-                _quickRouteShortcuts(context, features, keyPrefix: 'askStarter'),
-              if (session.messages.isEmpty && suggestions.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Wrap(spacing: 8, runSpacing: 8, children: [
-                    for (final s in suggestions)
-                      ActionChip(
-                        materialTapTargetSize: MaterialTapTargetSize.padded,
-                        label: Text(s, softWrap: true),
-                        avatar: Icon(Icons.lightbulb_outline, size: 18, color: context.pal.goldText),
-                        onPressed: session.busy || quotaExhausted ? null : () => _send(s),
-                      ),
-                  ]),
-                ),
-              for (var i = 0; i < session.messages.length; i++)
-                session.messages[i].retrying
-                    ? _statusBubble(context)
-                    : _bubble(
-                        session.messages[i],
-                        index: i,
-                        session: session,
-                        church: church,
-                        features: features,
-                      ),
-              if (session.busy && !session.hasInPlaceRetry) _statusBubble(context),
-            ]),
+            ),
           ),
         ),
-      ),
-      _composer(
-        context,
-        cfg: cfg,
-        session: session,
-        features: features,
-        effectiveLimit: effectiveLimit,
-        localRemaining: localRemaining,
-        effectiveRemaining: effectiveRemaining,
-        serverQuota: activeServerQuota,
-        serverLimitOutcome: activeServerLimitOutcome,
-        quotaExhausted: quotaExhausted,
       ),
     ]);
   }
@@ -432,65 +456,114 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           )
         : null;
 
+    final pal = context.pal;
+    final poster = pal.poster;
+    final inputBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(color: poster.goldBorder, width: 1.3),
+    );
+    final focusedBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(color: pal.primary, width: 1.8),
+    );
     return SafeArea(
       top: false,
       child: Container(
         decoration: BoxDecoration(
-          color: context.pal.poster.parchmentSurface,
-          border: Border(top: BorderSide(color: context.pal.poster.goldBorder.withValues(alpha: 0.55))),
+          color: poster.parchmentSurface,
+          border: Border(top: BorderSide(color: poster.goldBorder.withValues(alpha: 0.6))),
         ),
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 800),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (caption != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Semantics(
+                  liveRegion: true,
+                  child: quotaExhausted
+                      ? _limitReachedBanner(context, caption, features)
+                      : Text(
+                          caption,
+                          key: const Key('askQuotaCaption'),
+                          softWrap: true,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: poster.parchmentInk,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            height: 1.4,
+                          ),
+                        ),
+                ),
+              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (caption != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Semantics(
-                      liveRegion: true,
-                      child: quotaExhausted
-                          ? _limitReachedBanner(context, caption, features)
-                          : Text(
-                              caption,
-                              key: const Key('askQuotaCaption'),
-                              softWrap: true,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.muted),
+                Expanded(
+                  child: TextField(
+                    controller: _input,
+                    key: const Key('askInput'),
+                    enabled: !disabled,
+                    maxLength: cfg.maxChars,
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: disabled ? null : (_) => _send(),
+                    buildCounter: (
+                      context, {
+                      required currentLength,
+                      required isFocused,
+                      required maxLength,
+                    }) =>
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Text(
+                              '${localDigits(context, '$currentLength')}/${localDigits(context, '${maxLength ?? cfg.maxChars}')}',
+                              style: TextStyle(
+                                color: poster.parchmentMuted,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
+                          ),
+                        ),
+                    decoration: InputDecoration(
+                      labelText: context.tr('askInputLabel'),
+                      hintText: context.tr('askHint'),
+                      filled: true,
+                      fillColor: pal.surface,
+                      enabledBorder: inputBorder,
+                      focusedBorder: focusedBorder,
+                      disabledBorder: inputBorder,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                     ),
                   ),
-                Row(children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _input,
-                      key: const Key('askInput'),
-                      enabled: !disabled,
-                      maxLength: cfg.maxChars,
-                      minLines: 1,
-                      maxLines: 4,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: disabled ? null : (_) => _send(),
-                      decoration: InputDecoration(
-                        labelText: context.tr('askInputLabel'),
-                        hintText: context.tr('askHint'),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(
+                ),
+                const SizedBox(width: 10),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: IconButton.filled(
                     key: const Key('askSendButton'),
                     tooltip: context.tr('send'),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                      backgroundColor: pal.primary,
+                      foregroundColor: pal.onPrimary,
+                      disabledBackgroundColor: poster.goldBorder.withValues(alpha: 0.55),
+                      disabledForegroundColor: poster.parchmentMuted,
+                    ),
                     onPressed: disabled ? null : _send,
                     icon: const Icon(Icons.send_rounded),
                   ),
-                ]),
+                ),
               ],
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -600,7 +673,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   }
 
   Widget _statusBubble(BuildContext context) {
-    final statusText = context.tr('sending');
+    final statusText = context.pick('جارٍ البحث في بيانات الكنيسة…', 'Searching parish information…');
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: Semantics(
@@ -619,14 +692,14 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
               mainAxisSize: MainAxisSize.min,
               children: [
                 const SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2.2), // poster-guard-exempt: inline chat status busy indicator
+                  dimension: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2), // poster-guard-exempt: inline chat status busy indicator
                 ),
                 const SizedBox(width: 10),
                 Flexible(
                   child: Text(
                     statusText,
-                    style: TextStyle(color: context.pal.poster.parchmentMuted, height: 1.4),
+                    style: TextStyle(color: context.pal.poster.parchmentInk, fontWeight: FontWeight.w600, height: 1.4),
                   ),
                 ),
               ],

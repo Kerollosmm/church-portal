@@ -21,6 +21,7 @@ import 'package:church_portal/ui/pages/activities_page.dart';
 import 'package:church_portal/ui/pages/education_page.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
 import 'package:church_portal/ui/pages/public_services_page.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -237,6 +238,7 @@ void main() {
       expect(find.byKey(const ValueKey('dir-cat-hidden')), findsNothing);
 
       await tester.ensureVisible(find.byKey(const ValueKey('dir-cat-trips')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('dir-cat-trips')));
       await tester.pumpAndSettle();
       expect(router.routerDelegate.currentConfiguration.uri.path, '/section/trips');
@@ -359,7 +361,7 @@ void main() {
       );
       await _pumpPage(tester, const PublicServicesPage(), repo: repo);
 
-      final cards = find.byType(Card);
+      final cards = find.byType(PosterSurfaceCard);
       expect(cards, findsNWidgets(3));
       expect(find.descendant(of: cards.at(0), matching: find.text('WhatsApp')), findsOneWidget);
       expect(find.descendant(of: cards.at(1), matching: find.text('WhatsApp')), findsNothing);

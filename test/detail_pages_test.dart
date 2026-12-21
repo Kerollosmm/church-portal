@@ -22,6 +22,7 @@ import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/ics_download.dart' show debugOnIcsDownload;
 import 'package:church_portal/ui/widgets/item_image.dart' show preloadImageViewerForTest;
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -851,7 +852,7 @@ void main() {
         expect(find.byType(AddToCalendarButton), findsNothing, reason: 'no visible calendar button ($locale)');
         expect(find.byType(RemindMeButton), findsWidgets, reason: 'remind-me button on meetings ($locale)');
         expect(find.byKey(const ValueKey('detailsLink-angels')), findsNothing, reason: 'no hollow DetailsLink ($locale)');
-        await tester.longPress(find.byType(Card).first);
+        await tester.longPress(find.byType(PosterSurfaceCard).first);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('cardMenuAddToCalendar')), findsOneWidget);
         expect(find.byKey(const Key('cardMenuShare')), findsOneWidget);
@@ -870,7 +871,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byType(RemindMeButton), findsNothing);
       expect(find.byType(AddToCalendarButton), findsNothing);
-      await tester.longPress(find.byType(Card).first);
+      await tester.longPress(find.byType(PosterSurfaceCard).first);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('cardMenuAddToCalendar')), findsOneWidget);
     });

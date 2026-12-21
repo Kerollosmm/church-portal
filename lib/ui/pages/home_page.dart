@@ -76,17 +76,19 @@ class HomePage extends ConsumerWidget {
         children.add(Padding(
           key: const ValueKey('home-nextMass+quickContacts'),
           padding: const EdgeInsets.only(bottom: 12),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(
-              flex: first ? 3 : 2,
-              child: first ? _DeferredNextMassCard(wideLayout: pairedMassWide) : const _QuickContacts(),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              flex: first ? 2 : 3,
-              child: first ? const _QuickContacts() : _DeferredNextMassCard(wideLayout: pairedMassWide),
-            ),
-          ]),
+          child: IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(
+                flex: first ? 3 : 2,
+                child: first ? _DeferredNextMassCard(wideLayout: pairedMassWide) : const _QuickContacts(),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                flex: first ? 2 : 3,
+                child: first ? const _QuickContacts() : _DeferredNextMassCard(wideLayout: pairedMassWide),
+              ),
+            ]),
+          ),
         ));
         i++;
         continue;
@@ -327,16 +329,10 @@ class _HomeNextServiceCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final showSchedule = ref.watch(featuresProvider.select((f) => f.routeEnabled('/mass-schedule')));
-    final narrow = MediaQuery.sizeOf(context).width < 600;
-    return PosterSurfaceCard(
-      key: const Key('homeNextServiceCard'),
-      variant: PosterSurfaceVariant.espresso,
-      padding: EdgeInsets.all(narrow ? Space.m : Space.l),
-      child: NextMassCard(
-        wideLayout: wideLayout,
-        showFullScheduleLink: showSchedule,
-        posterEspresso: true,
-      ),
+    return NextMassCard(
+      cardKey: const Key('homeNextServiceCard'),
+      wideLayout: wideLayout,
+      showFullScheduleLink: showSchedule,
     );
   }
 }
@@ -622,7 +618,7 @@ class _AnnouncementBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final text = context.pick(features.bannerAr, features.bannerEn);
+    final text = localProseDigits(context, context.pick(features.bannerAr, features.bannerEn));
     final rawLink = features.bannerLink.trim();
     final canonicalPath = isInternalAppLink(rawLink) ? canonicalRoute(rawLink) : null;
     final pages = canonicalPath != null &&
@@ -642,51 +638,82 @@ class _AnnouncementBanner extends ConsumerWidget {
           categories: categories,
         ) ??
         '';
-    final primary = context.pal.primary;
+    final pal = context.pal;
+    final poster = pal.poster;
+    final primary = pal.primary;
     final action = link.isEmpty
         ? null
-        : TextButton(
+        : OutlinedButton.icon(
             onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
-            child: Semantics(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: primary,
+              backgroundColor: poster.parchmentSurface,
+              side: BorderSide(color: poster.goldBorder, width: 1.2),
+              minimumSize: const Size(48, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: const StadiumBorder(),
+              textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+            ),
+            iconAlignment: IconAlignment.end,
+            icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
+            label: Semantics(
               label: actionSemanticLabel(context.tr('learnMore'), text),
               child: ExcludeSemantics(child: Text(context.tr('learnMore'))),
             ),
           );
     final headerRow = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        ExcludeSemantics(child: Padding(padding: const EdgeInsets.only(top: 2), child: Icon(Icons.campaign_outlined, color: primary))),
+        ExcludeSemantics(child: Icon(Icons.campaign_outlined, color: primary)),
         const SizedBox(width: 10),
-        Expanded(child: Text(text, style: const TextStyle(fontWeight: FontWeight.w700, height: 1.6))),
+        Expanded(child: Text(text, style: TextStyle(fontWeight: FontWeight.w700, height: 1.6, color: poster.parchmentInk))),
       ],
     );
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: context.pal.ornament.withValues(alpha: 0.16),
+        color: poster.parchmentSurface,
         borderRadius: BorderRadius.circular(kBannerRadius),
-        border: Border.all(color: context.pal.ornament.withValues(alpha: 0.6)),
+        border: Border.all(color: poster.goldBorder),
+        boxShadow: pal.panelShadow,
       ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final stack = action != null &&
-              (constraints.maxWidth < 420 || MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.4);
-          if (stack) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                headerRow,
-                const SizedBox(height: 4),
-                Align(alignment: AlignmentDirectional.centerEnd, child: action),
-              ],
-            );
-          }
-          return Row(children: [
-            Expanded(child: headerRow),
-            if (action != null) ...[const SizedBox(width: 8), action],
-          ]);
-        },
+      child: Stack(
+        children: [
+          PositionedDirectional(
+            top: 0,
+            bottom: 0,
+            start: 0,
+            width: 5,
+            child: ColoredBox(color: primary),
+          ),
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(21, 12, 16, 12),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final stack = action != null &&
+                    (constraints.maxWidth < 420 || MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.4);
+                if (stack) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      headerRow,
+                      const SizedBox(height: 8),
+                      Align(alignment: AlignmentDirectional.centerEnd, child: action),
+                    ],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(child: headerRow),
+                    if (action != null) ...[const SizedBox(width: 14), action],
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -756,48 +783,73 @@ class _Hero extends ConsumerWidget {
         ],
       ],
       const SizedBox(height: 20),
-      Wrap(
-        key: const Key('heroCtaCluster'),
-        alignment: WrapAlignment.center,
-        spacing: 12,
-        runSpacing: 10,
-        children: [
-          if (f.routeEnabled('/mass-schedule'))
-            FilledButton.icon(
-              onPressed: () => context.go('/mass-schedule'),
-              icon: const Icon(Icons.access_time_filled_rounded, size: 20),
-              label: Text(context.tr('massSchedule')),
-            ),
-          if (f.routeEnabled('/readings'))
-            OutlinedButton.icon(
-              key: const Key('heroReadingsButton'),
-              onPressed: () => context.go('/readings/$readingsIso'),
-              icon: const Icon(Icons.menu_book_rounded, size: 20),
-              label: Text(context.tr('readings')),
-            ),
-          if (f.routeEnabled('/donations'))
-            OutlinedButton.icon(
-              key: const Key('heroDonationsButton'),
-              onPressed: () => context.go('/donations'),
-              icon: const Icon(Icons.card_giftcard_rounded, size: 20),
-              label: Text(context.tr('donations')),
-            ),
-          if (f.routeEnabled('/about'))
-            OutlinedButton.icon(
-              onPressed: () => context.go('/about'),
-              icon: const Icon(Icons.church_outlined, size: 20),
-              label: Text(context.tr('aboutChurchCta')),
-            )
-          else if (f.routeEnabled('/contact'))
-            OutlinedButton.icon(
-              onPressed: () => context.go('/contact'),
-              icon: const Icon(Icons.call_rounded, size: 20),
-              label: Text(context.tr('contact')),
-            ),
-        ],
-      ),
+      () {
+        final pal = context.pal;
+        final poster = pal.poster;
+        final hasNavbar = Scaffold.maybeOf(context)?.hasAppBar ?? false;
+        final secondaryStyle = OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          backgroundColor: poster.parchmentSurface.withValues(alpha: pal.dark ? 0.92 : 0.94),
+          foregroundColor: poster.parchmentInk,
+          side: BorderSide(color: poster.goldBorder, width: 1.3),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14.5),
+        );
+        return Wrap(
+          key: const Key('heroCtaCluster'),
+          alignment: WrapAlignment.center,
+          spacing: 12,
+          runSpacing: 10,
+          children: [
+            if (f.routeEnabled('/mass-schedule'))
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: () => context.go('/mass-schedule'),
+                icon: const Icon(Icons.access_time_filled_rounded, size: 20),
+                label: Text(hasNavbar
+                    ? context.pick('جدول الصلوات اليوم', "Today's prayer schedule")
+                    : context.tr('massSchedule')),
+              ),
+            if (f.routeEnabled('/readings'))
+              OutlinedButton.icon(
+                key: const Key('heroReadingsButton'),
+                style: secondaryStyle,
+                onPressed: () => context.go('/readings/$readingsIso'),
+                icon: Icon(Icons.menu_book_rounded, size: 20, color: pal.primary),
+                label: Text(context.tr('readings')),
+              ),
+            if (f.routeEnabled('/donations'))
+              OutlinedButton.icon(
+                key: const Key('heroDonationsButton'),
+                style: secondaryStyle,
+                onPressed: () => context.go('/donations'),
+                icon: Icon(Icons.card_giftcard_rounded, size: 20, color: pal.primary),
+                label: Text(context.tr('donations')),
+              ),
+            if (f.routeEnabled('/about'))
+              OutlinedButton.icon(
+                style: secondaryStyle,
+                onPressed: () => context.go('/about'),
+                icon: Icon(Icons.church_outlined, size: 20, color: pal.primary),
+                label: Text(context.tr('aboutChurchCta')),
+              )
+            else if (f.routeEnabled('/contact'))
+              OutlinedButton.icon(
+                style: secondaryStyle,
+                onPressed: () => context.go('/contact'),
+                icon: Icon(Icons.call_rounded, size: 20, color: pal.primary),
+                label: Text(context.tr('contact')),
+              ),
+          ],
+        );
+      }(),
       if (s != null) ...[
-        const SizedBox(height: 24),
+        const SizedBox(height: 18),
         // Verse of the day (settings/features.dailyVerse, ADR-024 / ADR-172):
         // placed below the primary CTAs so post-idle hydration fades in
         // smoothly without shifting any interactive button above it.
@@ -807,6 +859,7 @@ class _Hero extends ConsumerWidget {
 
     final sealDpr = math.min(MediaQuery.devicePixelRatioOf(context), kHeroMaxDpr);
     final heroSealCacheW = (72 * sealDpr).round().clamp(1, ChurchSeal.pixelWidth);
+    final hasNavbarSeal = Scaffold.maybeOf(context)?.hasAppBar ?? false;
 
     return ConstrainedBox(
       key: const Key('homeHero'),
@@ -823,7 +876,7 @@ class _Hero extends ConsumerWidget {
             poster: narrow ? ArtAssets.heroPosterTall : ArtAssets.heroPoster,
           ),
         ),
-        if (wide)
+        if (wide && !hasNavbarSeal)
           PositionedDirectional(
             top: 20,
             end: 24,
@@ -840,7 +893,7 @@ class _Hero extends ConsumerWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(pad, wide ? 56 : 52, pad, wide ? 260 : 220),
+              padding: EdgeInsets.fromLTRB(pad, wide ? 44 : 44, pad, wide ? 280 : 220),
               child: SizedBox(width: double.infinity, child: text),
             ),
           ),
@@ -1070,7 +1123,24 @@ class _PatronsTeaserContent extends ConsumerWidget {
                   child: _HomeSectionHeader(
                     title: context.tr('patronsOfOurChurch'),
                     accent: context.tr('accentPatrons'),
-                    trailing: TextButton(onPressed: () => context.go('/about'), child: Text(context.tr('aboutChurchCta'))),
+                    trailing: Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: OutlinedButton.icon(
+                        onPressed: () => context.go('/about'),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          backgroundColor: pal.poster.parchmentSurface,
+                          foregroundColor: pal.primary,
+                          side: BorderSide(color: pal.poster.goldBorder, width: 1.3),
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                          shape: const StadiumBorder(),
+                          textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14),
+                        ),
+                        iconAlignment: IconAlignment.end,
+                        icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
+                        label: Text(context.tr('aboutChurchCta')),
+                      ),
+                    ),
                   ),
                 ),
                 panels,
@@ -1135,28 +1205,58 @@ class _QuickContacts extends ConsumerWidget {
       provider: settingsProvider,
       retry: settingsProvider,
       loading: const PosterStateCard.loading(skeletonHeight: 168),
-      builder: (context, s) => PosterSurfaceCard(
-        variant: PosterSurfaceVariant.parchment,
-        padding: const EdgeInsets.all(Space.m),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            ExcludeSemantics(child: Icon(Icons.call_rounded, color: context.pal.primary)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(context.tr('phones'),
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: context.pal.primary)),
-            ),
-          ]),
-          const SizedBox(height: 8),
-          for (final p in s.phones.take(3)) PhoneRow(phone: p),
-          const SizedBox(height: 6),
-          TextButton.icon(
-            onPressed: () => context.go('/contact'),
-            icon: const Icon(Icons.more_horiz),
-            label: Text(context.tr('contact')),
+      builder: (context, s) {
+        final pal = context.pal;
+        final poster = pal.poster;
+        return PosterSurfaceCard(
+          key: const Key('homeQuickContactsCard'),
+          variant: PosterSurfaceVariant.parchment,
+          padding: const EdgeInsets.all(Space.m),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(children: [
+                    ExcludeSemantics(child: Icon(Icons.call_rounded, color: pal.primary)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(context.tr('phones'),
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: pal.primary)),
+                    ),
+                  ]),
+                  const SizedBox(height: 10),
+                  for (final p in s.phones.take(3)) PhoneRow(phone: p),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: OutlinedButton.icon(
+                    onPressed: () => context.go('/contact'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: pal.primary,
+                      backgroundColor: pal.dark ? pal.primary.withValues(alpha: 0.14) : poster.parchmentSurface,
+                      side: BorderSide(color: poster.goldBorder, width: 1.2),
+                      minimumSize: const Size(48, 48),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      shape: const StadiumBorder(),
+                      textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                    iconAlignment: IconAlignment.end,
+                    icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
+                    label: Text(context.tr('contact')),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ]),
-      ),
+        );
+      },
     );
   }
 }
@@ -1182,7 +1282,10 @@ class PhoneRow extends StatelessWidget {
               Text(context.pick(phone.labelAr, phone.labelEn), style: TextStyle(color: context.pal.muted, fontSize: 12)),
               Directionality(
                 textDirection: TextDirection.ltr,
-                child: Text(phone.number, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.5)),
+                child: Text(
+                  phone.number,
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.5),
+                ),
               ),
             ]),
           ),
@@ -1339,7 +1442,10 @@ class HeroVerse extends ConsumerWidget {
             if (reference.isNotEmpty) ...[
               () {
                 final refRtl = shown.rtl || reference != verse.refEn.trim();
-                final displayRef = formatBidiScriptureRef(reference, isRtl: refRtl);
+                final displayRef = formatBidiScriptureRef(
+                  refRtl ? localProseDigits(context, reference) : reference,
+                  isRtl: refRtl,
+                );
                 return Semantics(
                   attributedLabel: !context.isAr && refRtl
                       ? localizedAttributedString(reference, locale: const Locale('ar'))

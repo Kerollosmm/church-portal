@@ -1371,8 +1371,8 @@ void main() {
     testWidgets('busy state shows visible localized progress text with spinner inside liveRegion in EN and AR',
         (tester) async {
       for (final (locale, expectedLabel, sendTooltip) in [
-        ('en', 'Sending…', 'Send'),
-        ('ar', 'جارٍ الإرسال…', 'إرسال'),
+        ('en', 'Searching parish information…', 'Send'),
+        ('ar', 'جارٍ البحث في بيانات الكنيسة…', 'إرسال'),
       ]) {
         tester.view.physicalSize = const Size(900, 1600);
         tester.view.devicePixelRatio = 1;

@@ -14,8 +14,8 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/custom_section_widgets.dart';
-import '../widgets/golden.dart';
 import '../widgets/highlight_target.dart';
+import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 
 export '../widgets/custom_section_widgets.dart' show BuiltInSectionPages, CustomPageCard, categoryIcon;
 
@@ -89,7 +89,8 @@ class CategoryPage extends ConsumerWidget {
             if (intro.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: WarmPanel(
+                child: PosterSurfaceCard(
+                  variant: PosterSurfaceVariant.parchment,
                   padding: const EdgeInsets.all(16),
                   child: Text(intro, style: TextStyle(height: 1.75, color: context.pal.ink)),
                 ),
@@ -187,9 +188,10 @@ class EntryCard extends ConsumerWidget {
     final style = e.imageStyle.isNotEmpty ? e.imageStyle : category.imageStyle;
     final linkLabel = context.pick(e.externalLabelAr.trim(), e.externalLabelEn.trim());
     final primary = context.pal.primary;
-    return Card(
+    return PosterSurfaceCard(
       key: Key('entry-${e.id}'),
-      clipBehavior: Clip.antiAlias,
+      variant: PosterSurfaceVariant.parchment,
+      padding: EdgeInsets.zero,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         CardCover(collection: 'entries', itemStyle: style, image: e.image, label: title),
         Padding(

@@ -1,0 +1,222 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/l10n.dart';
+import '../../core/launch.dart';
+import '../../core/theme.dart';
+import '../../domain/models.dart';
+import '../../domain/rules.dart';
+import '../widgets/cards.dart';
+import '../widgets/common.dart';
+import '../widgets/poster_system.dart';
+import 'home_page.dart' show PhoneRow;
+
+/// Parish contact info column displayed beside (or above) [ContactForm]:
+/// phones, social channels, address, transport directions, and quick actions.
+class ContactInfoColumn extends StatelessWidget {
+  final ChurchSettings s;
+  final bool showInfo;
+  final bool showSocial;
+
+  const ContactInfoColumn({
+    super.key,
+    required this.s,
+    this.showInfo = true,
+    this.showSocial = true,
+  });
+
+  bool get _hasSocials =>
+      [s.whatsappChannel, s.whatsapp, s.facebook, s.youtube, s.instagram].any((u) => u.isNotEmpty);
+
+  bool get _hasDestination {
+    if (s.mapsQuery.trim().isNotEmpty) return true;
+    if (s.lat != null && s.lng != null) return true;
+    return s.addressAr.trim().isNotEmpty;
+  }
+
+  Widget? _buildAddressActions(BuildContext context, String address) {
+    final hasDirections = _hasDestination;
+    final hasAddress = address.isNotEmpty;
+    if (!hasDirections && !hasAddress) return null;
+    final pal = context.pal;
+    final poster = pal.poster;
+    final secondaryBtnStyle = OutlinedButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      backgroundColor: poster.parchmentSurface,
+      foregroundColor: poster.parchmentInk,
+      side: BorderSide(color: poster.goldBorder, width: 1.2),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      shape: const StadiumBorder(),
+      textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+    );
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        if (hasDirections) ...[
+          FilledButton.icon(
+            key: const Key('addressDirectionsBtn'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              shape: const StadiumBorder(),
+            ),
+            onPressed: () => openUrl(mapsDirectionsUrl(s)),
+            icon: const Icon(Icons.directions),
+            label: Text(context.tr('directions')),
+          ),
+          OutlinedButton.icon(
+            key: const Key('addressOpenMapsBtn'),
+            style: secondaryBtnStyle,
+            onPressed: () => openUrl(mapsSearchUrl(s)),
+            icon: Icon(Icons.location_on_outlined, color: pal.primary),
+            label: Text(context.tr('openInMaps')),
+          ),
+        ],
+        if (hasAddress)
+          OutlinedButton.icon(
+            key: const Key('addressCopyBtn'),
+            style: secondaryBtnStyle,
+            onPressed: () => copyTextWithFeedback(
+              context,
+              text: address,
+              copiedMessage: context.tr('copied'),
+              copyFailedMessage: context.tr('addressCopyFailed', {'a': address}),
+            ),
+            icon: Icon(Icons.copy_rounded, size: 18, color: pal.primary),
+            label: Text(context.tr('copyAddress')),
+          ),
+      ],
+    );
+  }
+
+  Widget _posterSocialPill(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required Color brandColor,
+    required VoidCallback onTap,
+  }) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    return OutlinedButton.icon(
+      onPressed: onTap,
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        backgroundColor: pal.dark ? pal.surface : poster.parchmentSurface,
+        foregroundColor: poster.parchmentInk,
+        side: BorderSide(color: poster.goldBorder, width: 1.2),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+      ),
+      icon: Container(
+        width: 26,
+        height: 26,
+        decoration: BoxDecoration(
+          color: brandColor.withValues(alpha: pal.dark ? 0.28 : 0.16),
+          shape: BoxShape.circle,
+        ),
+        child: Icon(icon, size: 15, color: poster.parchmentInk),
+      ),
+      label: Text(label),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final address = context.pick(s.addressAr, s.addressEn).trim();
+    final transport = formatTransportDisplay(context.pick(s.transportAr, s.transportEn), arabic: context.isAr);
+    final addressActions = _buildAddressActions(context, address);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (showInfo && s.phones.isNotEmpty) ...[
+        PosterSurfaceCard(
+          variant: PosterSurfaceVariant.parchment,
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            PosterSectionHeader(title: context.tr('phones'), titleSize: 20),
+            const SizedBox(height: 8),
+            for (final p in s.phones) PhoneRow(phone: p),
+          ]),
+        ),
+        const SizedBox(height: 10),
+      ],
+      if (showSocial && _hasSocials) ...[
+        PosterSurfaceCard(
+          variant: PosterSurfaceVariant.parchment,
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            PosterSectionHeader(title: context.tr('social'), titleSize: 20),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              if (s.whatsappChannel.isNotEmpty)
+                _posterSocialPill(
+                  context,
+                  icon: Icons.chat_rounded,
+                  label: context.tr('whatsappChannel'),
+                  brandColor: whatsappGreen,
+                  onTap: () => openUrl(s.whatsappChannel),
+                ),
+              if (s.whatsapp.isNotEmpty)
+                _posterSocialPill(
+                  context,
+                  icon: Icons.chat_rounded,
+                  label: context.tr('whatsapp'),
+                  brandColor: whatsappGreen,
+                  onTap: () => openWhatsApp(s.whatsapp),
+                ),
+              if (s.facebook.isNotEmpty)
+                _posterSocialPill(
+                  context,
+                  icon: Icons.facebook,
+                  label: context.tr('facebook'),
+                  brandColor: facebookBlue,
+                  onTap: () => openUrl(s.facebook),
+                ),
+              if (s.youtube.isNotEmpty)
+                _posterSocialPill(
+                  context,
+                  icon: Icons.play_circle_filled_rounded,
+                  label: context.tr('youtube'),
+                  brandColor: youtubeRed,
+                  onTap: () => openUrl(s.youtube),
+                ),
+              if (s.instagram.isNotEmpty)
+                _posterSocialPill(
+                  context,
+                  icon: Icons.photo_camera_rounded,
+                  label: context.tr('instagram'),
+                  brandColor: instagramPink,
+                  onTap: () => openUrl(s.instagram),
+                ),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 10),
+      ],
+      if (showInfo)
+        PosterSurfaceCard(
+          variant: PosterSurfaceVariant.parchment,
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            PosterSectionHeader(title: context.tr('address'), titleSize: 20),
+            const SizedBox(height: 8),
+            IconLine(Icons.location_on_outlined, address,
+                style: TextStyle(fontWeight: FontWeight.w700, height: 1.5, color: context.pal.poster.parchmentInk)),
+            const SizedBox(height: 8),
+            Text(context.tr('transport'),
+                style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.poster.parchmentInk)),
+            const SizedBox(height: 4),
+            IconLine(Icons.directions_bus_outlined, transport,
+                style: TextStyle(height: 1.5, color: context.pal.poster.parchmentMuted)),
+            if (addressActions != null) ...[
+              const SizedBox(height: 10),
+              addressActions,
+            ],
+          ]),
+        ),
+    ]);
+  }
+}

@@ -15,6 +15,59 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+typedef _WrapFn = Widget Function(Widget child, List<dynamic> overrides);
+typedef _OverridesFn = List<dynamic> Function({required dynamic liturgiesOverride, required dynamic seasonsOverride});
+
+class _TimeoutHarness {
+  final Liturgy lit;
+  final _WrapFn wrapWidget;
+  final _OverridesFn buildOverrides;
+  const _TimeoutHarness(this.lit, this.wrapWidget, this.buildOverrides);
+}
+
+Future<void> _testLiturgiesTimeoutErrorState(WidgetTester tester, _TimeoutHarness h) async {
+  var attempts = 0;
+  var shouldFail = true;
+  final ctl = StreamController<List<Liturgy>>.broadcast();
+  addTearDown(ctl.close);
+
+  final overrides = h.buildOverrides(
+    liturgiesOverride: liturgiesProvider.overrideWith((_) {
+      attempts++;
+      if (shouldFail) {
+        return Stream<List<Liturgy>>.error(TimeoutException('timed out'));
+      }
+      return ctl.stream;
+    }),
+    seasonsOverride: seasonsProvider.overrideWith((_) => const Stream<List<Season>>.empty()),
+  );
+
+  tester.view.physicalSize = const Size(800, 1400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  await tester.pumpWidget(h.wrapWidget(const MassSchedulePage(), overrides));
+  await tester.pump();
+  await tester.pump();
+
+  expect(find.byType(ErrorState), findsNWidgets(2));
+  expect(find.text('إعادة المحاولة'), findsNWidgets(2));
+  expect(find.textContaining('قداس البذرة الوهمي'), findsNothing);
+
+  shouldFail = false;
+  final beforeTap = attempts;
+  await tester.ensureVisible(find.text('إعادة المحاولة').first);
+  await tester.tap(find.text('إعادة المحاولة').first);
+  await tester.pump();
+  expect(attempts, beforeTap + 1);
+
+  ctl.add([h.lit]);
+  await tester.pump(seasonsGateTimeout);
+  await tester.pumpAndSettle();
+  expect(find.text('قداس اليوم الحي'), findsWidgets);
+  expect(find.byType(ErrorState), findsNothing);
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
 
@@ -174,45 +227,7 @@ void main() {
   });
 
   testWidgets('NextMassCard and MassSchedulePage show ErrorState + retry (never seed) on liturgies timeout',
-      (tester) async {
-    final lit = todayLiturgy();
-    var attempts = 0;
-    var shouldFail = true;
-    final ctl = StreamController<List<Liturgy>>.broadcast();
-    addTearDown(ctl.close);
-
-    final overrides = baseOverrides(
-      liturgiesOverride: liturgiesProvider.overrideWith((_) {
-        attempts++;
-        if (shouldFail) {
-          return Stream<List<Liturgy>>.error(TimeoutException('timed out'));
-        }
-        return ctl.stream;
-      }),
-      seasonsOverride: seasonsProvider.overrideWith((_) => const Stream<List<Season>>.empty()),
-    );
-
-    await tester.pumpWidget(wrap(const MassSchedulePage(), overrides));
-    await tester.pump();
-    await tester.pump();
-
-    expect(find.byType(ErrorState), findsNWidgets(2));
-    expect(find.text('إعادة المحاولة'), findsNWidgets(2));
-    expect(find.textContaining('قداس البذرة الوهمي'), findsNothing);
-
-    shouldFail = false;
-    final beforeTap = attempts;
-    await tester.ensureVisible(find.text('إعادة المحاولة').first);
-    await tester.tap(find.text('إعادة المحاولة').first);
-    await tester.pump();
-    expect(attempts, beforeTap + 1);
-
-    ctl.add([lit]);
-    await tester.pump(seasonsGateTimeout);
-    await tester.pumpAndSettle();
-    expect(find.text('قداس اليوم الحي'), findsWidgets);
-    expect(find.byType(ErrorState), findsNothing);
-  });
+      (tester) => _testLiturgiesTimeoutErrorState(tester, _TimeoutHarness(todayLiturgy(), wrap, baseOverrides)));
 
   testWidgets('MassSchedulePage surfaces seasons error notice on weekly view, ErrorState on card and seasonal view',
       (tester) async {

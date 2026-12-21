@@ -681,7 +681,7 @@ void main() {
       expect(spinner, findsOneWidget);
       final live = find.ancestor(of: spinner, matching: find.byWidgetPredicate(isLiveRegion));
       expect(live, findsOneWidget);
-      expect(tester.widget<Semantics>(live).properties.label, 'Sending…');
+      expect(tester.widget<Semantics>(live).properties.label, 'Searching parish information…');
       pending.complete('Friday at 7:00 AM');
       await tester.pumpAndSettle();
     });

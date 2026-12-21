@@ -70,18 +70,21 @@ class CardCover extends ConsumerWidget {
       );
     }
     final portrait = _portrait(collection);
-    final useCover = _usesPortraitAlignment(collection);
+    final isMilestone = collection == 'milestones';
+    final useCover = _usesPortraitAlignment(collection) || isMilestone;
     return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(Space.m, Space.m, Space.m, 0),
+      padding: isMilestone
+          ? EdgeInsets.zero
+          : const EdgeInsetsDirectional.fromSTEB(Space.m, Space.m, Space.m, 0),
       child: FittedCover(
         key: const Key('cardCover'),
         image: img,
         label: label,
-        aspectRatio: aspectRatio ?? (portrait ? 4 / 5 : 4 / 3),
-        maxHeight: maxHeight ?? (portrait ? 360 : 280),
-        radius: 14,
+        aspectRatio: aspectRatio ?? (portrait ? 4 / 5 : (isMilestone ? 16 / 10 : 4 / 3)),
+        maxHeight: maxHeight ?? (portrait ? 360 : (isMilestone ? 260 : 280)),
+        radius: isMilestone ? 0 : 14,
         enlargeOnTap: enlargeOnTap,
-        alignment: align,
+        alignment: isMilestone ? Alignment.topCenter : align,
         fit: useCover ? BoxFit.cover : BoxFit.contain,
       ),
     );

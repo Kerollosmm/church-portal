@@ -14,6 +14,7 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
+import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 
 const _categoryOrder = [
   'service', 'choir', 'hymns', 'youth', 'servants', 'media', 'drama', //
@@ -219,9 +220,10 @@ class _ActivityCard extends ConsumerWidget {
     ]);
     if (wide) {
       final hasImage = a.image != null && showImages;
-      return Card(
+      return PosterSurfaceCard(
         key: ValueKey('activityWideCard-${a.id}'),
-        clipBehavior: Clip.antiAlias,
+        variant: PosterSurfaceVariant.parchment,
+        padding: EdgeInsets.zero,
         child: DetailTapArea(
           path: detail,
           child: Padding(
@@ -282,8 +284,9 @@ class _ActivityCard extends ConsumerWidget {
         ),
       );
     }
-    return Card(
-      clipBehavior: Clip.antiAlias,
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      padding: EdgeInsets.zero,
       child: DetailTapArea(
         path: detail,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
