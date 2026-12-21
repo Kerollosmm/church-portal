@@ -10,20 +10,16 @@ final _start = DateTime.utc(2027, 4, 12, 4);
 final _end = DateTime.utc(2027, 4, 17, 22);
 
 Season _season({
-  String id = 'pas27',
-  String key = SeasonKeys.pascha,
   bool active = false,
   bool replacesRegular = true,
-  DateTime? startsAt,
-  DateTime? endsAt,
 }) =>
     Season(
-      id: id,
-      key: key,
+      id: 'pas27',
+      key: SeasonKeys.pascha,
       nameAr: 'عيد القيامة',
       nameEn: 'Resurrection',
-      startsAt: startsAt ?? _start,
-      endsAt: endsAt ?? _end,
+      startsAt: _start,
+      endsAt: _end,
       active: active,
       replacesRegular: replacesRegular,
     );
