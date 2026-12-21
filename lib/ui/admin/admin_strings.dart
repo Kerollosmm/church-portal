@@ -1429,7 +1429,7 @@ const Map<String, List<String>> adminStrings = {
     'الرابط غير صالح — لن يظهر زر «اعرف المزيد» للزوار حتى يتم تصحيحه.',
     'Invalid link — "Learn more" will not appear to visitors until fixed.',
   ],
-  'alertExpiryLabel': ['انتهاء سريع (بتوقيت القاهرة)', 'Quick expiry (Cairo time)'],
+  'alertExpiryLabel': ['انتهاء سريع', 'Quick expiry'],
   'alertExpiryPlus2h': ['+٢ ساعة', '+2h'],
   'alertExpiryEndOfToday': ['نهاية اليوم', 'End of today'],
   'alertExpiryPlus48h': ['+٤٨ ساعة', '+48h'],

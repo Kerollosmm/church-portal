@@ -182,10 +182,14 @@ class AlertPublishStatusNotice extends StatelessWidget {
       now: now,
     );
     final style = _statusStyle(context.pal, status);
+    final message = _message(context, status);
+    final label = status == AlertScheduleStatus.live
+        ? message
+        : '${context.tr(style.tagKey)} — $message';
     return Container(
       key: ValueKey(_statusNoticeKey(status)),
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
       decoration: BoxDecoration(
         color: style.bg,
         borderRadius: BorderRadius.circular(10),
@@ -198,8 +202,8 @@ class AlertPublishStatusNotice extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '${context.tr(style.tagKey)} — ${_message(context, status)}',
-              style: TextStyle(color: style.accent, fontSize: 13, fontWeight: FontWeight.w700, height: 1.4),
+              label,
+              style: TextStyle(color: style.accent, fontSize: 13, fontWeight: FontWeight.w700, height: 1.35),
             ),
           ),
         ],
@@ -226,39 +230,35 @@ class AlertPriorityPresets extends StatelessWidget {
       listenable: controller,
       builder: (context, _) {
         final current = int.tryParse(normalizeDigits(controller.text.trim()));
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                context.tr('alertUrgencyLabel'),
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.ink),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                key: const ValueKey('alert-priority-presets'),
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  for (final (value, labelKey) in alertUrgencyPresets)
-                    ChoiceChip(
-                      key: ValueKey('alert-priority-preset-$value'),
-                      label: Text('${context.tr(labelKey)} (${context.isAr ? toArabicDigits('$value') : '$value'})'),
-                      selected: current == value,
-                      selectedColor: pal.primary,
-                      checkmarkColor: pal.onBar,
-                      labelStyle: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: current == value ? pal.onBar : pal.primary,
-                      ),
-                      onSelected: (_) => onSelect(value),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              context.tr('alertUrgencyLabel'),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.ink),
+            ),
+            Wrap(
+              key: const ValueKey('alert-priority-presets'),
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final (value, labelKey) in alertUrgencyPresets)
+                  ChoiceChip(
+                    key: ValueKey('alert-priority-preset-$value'),
+                    label: Text('${context.tr(labelKey)} (${context.isAr ? toArabicDigits('$value') : '$value'})'),
+                    selected: current == value,
+                    selectedColor: pal.primary,
+                    checkmarkColor: pal.onBar,
+                    labelStyle: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: current == value ? pal.onBar : pal.primary,
                     ),
-                ],
-              ),
-            ],
-          ),
+                    onSelected: (_) => onSelect(value),
+                  ),
+              ],
+            ),
+          ],
         );
       },
     );
@@ -301,26 +301,18 @@ class AlertExpiryPresets extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            context.tr('alertExpiryLabel'),
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: context.pal.ink),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            key: const ValueKey('alert-expiry-presets'),
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              for (final preset in AlertExpiryPreset.values) _chip(context, preset),
-            ],
-          ),
-        ],
-      ),
+    return Wrap(
+      key: const ValueKey('alert-expiry-presets'),
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        Text(
+          context.tr('alertExpiryLabel'),
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: context.pal.ink),
+        ),
+        for (final preset in AlertExpiryPreset.values) _chip(context, preset),
+      ],
     );
   }
 }
@@ -431,19 +423,18 @@ class _AlertMobilePreviewCardState extends State<AlertMobilePreviewCard> {
     );
   }
 
-  Widget _previewHeader(BuildContext context, AlertScheduleStatus status, bool previewAr) {
+  Widget _previewHeader(BuildContext context, AlertScheduleStatus status) {
     final pal = context.pal;
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 8,
-      runSpacing: 6,
+      runSpacing: 4,
       children: [
         Text(
           context.tr('mobilePreviewTitle'),
           style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.muted),
         ),
         _statusBadge(context, status),
-        if (widget.draft.englishEnabled) _langToggle(context, previewAr),
       ],
     );
   }
@@ -544,7 +535,7 @@ class _AlertMobilePreviewCardState extends State<AlertMobilePreviewCard> {
     return Container(
       key: const ValueKey('alert-mobile-preview'),
       width: double.infinity,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         color: pal.alertGround,
         borderRadius: BorderRadius.circular(14),
@@ -600,16 +591,15 @@ class _AlertMobilePreviewCardState extends State<AlertMobilePreviewCard> {
     final previewAr = _effectivePreviewAr(context);
     final showLearnMore = linkStatus == AlertPreviewLinkStatus.valid;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _previewHeader(context, status, previewAr),
-          const SizedBox(height: 6),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: ConstrainedBox(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 360),
               child: Localizations.override(
                 context: context,
@@ -626,10 +616,18 @@ class _AlertMobilePreviewCardState extends State<AlertMobilePreviewCard> {
                 ),
               ),
             ),
-          ),
-          ?_linkWarning(context, linkStatus),
-        ],
-      ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _previewHeader(context, status),
+                if (d.englishEnabled) _langToggle(context, previewAr),
+              ],
+            ),
+          ],
+        ),
+        ?_linkWarning(context, linkStatus),
+      ],
     );
   }
 }
