@@ -332,7 +332,7 @@ class _HomeNextServiceCard extends ConsumerWidget {
     return PosterSurfaceCard(
       key: const Key('homeNextServiceCard'),
       variant: PosterSurfaceVariant.espresso,
-      padding: EdgeInsets.symmetric(horizontal: narrow ? Space.s : Space.m, vertical: Space.s),
+      padding: EdgeInsets.all(narrow ? Space.s : Space.m),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -354,7 +354,10 @@ class _HomeNextServiceCard extends ConsumerWidget {
             style: TextStyle(color: context.pal.ink),
             child: IconTheme.merge(
               data: IconThemeData(color: context.pal.ink),
-              child: NextMassCard(wideLayout: wideLayout),
+              child: NextMassCard(
+                wideLayout: wideLayout,
+                showFullScheduleLink: !showSchedule,
+              ),
             ),
           ),
         ],
@@ -442,7 +445,10 @@ class _HomeServiceTile extends StatelessWidget {
                 decoration: BoxDecoration(
                   gradient: pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: poster.gold.withValues(alpha: 0.55), width: kPosterBorderWidth),
+                  border: Border.all(color: poster.gold.withValues(alpha: 0.28), width: kPosterBorderWidth),
+                  boxShadow: [
+                    BoxShadow(color: pal.shadow(0.16), blurRadius: 10, offset: const Offset(0, 3)),
+                  ],
                 ),
                 child: Icon(icon, color: pal.onBarAccent, size: 24),
               ),
@@ -972,8 +978,9 @@ class _PatronsTeaserContent extends ConsumerWidget {
           if (path != null) DetailsLink(path: path, title: name, id: saint.id),
         ],
       );
-      return WarmPanel(
+      return PosterSurfaceCard(
         key: ValueKey('homePatron-${saint.id}'),
+        variant: PosterSurfaceVariant.parchment,
         padding: EdgeInsets.zero,
         child: DetailTapArea(
           path: path,
@@ -996,72 +1003,106 @@ class _PatronsTeaserContent extends ConsumerWidget {
     final showPaintedMoses = !saints.any((s) => s.id == 'moses-black' && f.showImages && s.image != null);
     final showPaintedMaximus = !saints.any((s) => s.id == 'maximus-domadius' && f.showImages && s.image != null);
     final panels = ResponsiveGrid(maxColumns: 2, minItemWidth: 380, spacing: 18, children: [for (final s in saints.take(2)) saintPanel(s)]);
+    final pal = context.pal;
+    final poster = pal.poster;
 
     return Padding(
       padding: const EdgeInsets.only(top: 28),
-      child: ClipRRect(
-        key: const Key('patronsBand'),
-        borderRadius: BorderRadius.circular(28),
-        child: Stack(children: [
-          // Lazy: the band is below the fold on every screen.
-          Positioned.fill(
-            child: LazyArt(
-              placeholder: ColoredBox(color: context.pal.surfaceAlt),
-              builder: (_) => ExcludeSemantics(
-                child: sceneArt(
-                  context,
-                  Image.asset(
-                    ArtAssets.nile,
-                    fit: BoxFit.cover,
-                    alignment: const Alignment(0, 0.2),
-                    cacheWidth: heroCacheWidth(context, ArtAssets.nile),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(28),
+          boxShadow: [
+            BoxShadow(color: poster.gold.withValues(alpha: 0.12), blurRadius: 22, spreadRadius: 1),
+            BoxShadow(color: pal.shadow(0.16), blurRadius: 28, offset: const Offset(0, 10), spreadRadius: -8),
+          ],
+        ),
+        child: ClipRRect(
+          key: const Key('patronsBand'),
+          borderRadius: BorderRadius.circular(28),
+          child: Stack(children: [
+            // Lazy: the band is below the fold on every screen.
+            Positioned.fill(
+              child: LazyArt(
+                placeholder: ColoredBox(color: pal.surfaceAlt),
+                builder: (_) => ExcludeSemantics(
+                  child: sceneArt(
+                    context,
+                    Image.asset(
+                      ArtAssets.nile,
+                      fit: BoxFit.cover,
+                      alignment: const Alignment(0, 0.2),
+                      cacheWidth: heroCacheWidth(context, ArtAssets.nile),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          if (wide && showPaintedMoses)
-            PositionedDirectional(
-              start: -10,
-              bottom: 0,
-              width: 230,
-              child: LazyArt(
-                placeholder: const SizedBox(height: 280),
-                builder: (_) => _PaintedPatron(ArtAssets.saintMoses),
-              ),
-            ),
-          if (wide && showPaintedMaximus)
-            PositionedDirectional(
-              end: -10,
-              bottom: 0,
-              width: 230,
-              child: LazyArt(
-                placeholder: const SizedBox(height: 280),
-                builder: (_) => _PaintedPatron(ArtAssets.saintMaximusDomadius),
-              ),
-            ),
-          Padding(
-            // Top room so the title glow fades out before the band's edge.
-            padding: EdgeInsetsDirectional.fromSTEB(
-              wide && showPaintedMoses ? 190 : (narrow ? 12 : 24),
-              36,
-              wide && showPaintedMaximus ? 190 : (narrow ? 12 : 24),
-              28,
-            ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              TextScrim(
-                opacity: 0.8,
-                bleed: const EdgeInsets.symmetric(horizontal: 56, vertical: 28),
-                child: _HomeSectionHeader(
-                  title: context.tr('patronsOfOurChurch'),
-                  accent: context.tr('accentPatrons'),
-                  trailing: TextButton(onPressed: () => context.go('/about'), child: Text(context.tr('aboutChurchCta'))),
+            // Soft top/bottom mist fade so the Nile band dissolves gently into the page canvas.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ExcludeSemantics(
+                  child: DecoratedBox(
+                    key: const Key('patronsBandEdgeFade'),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          pal.background.withValues(alpha: 0.72),
+                          pal.background.withValues(alpha: 0.0),
+                          pal.background.withValues(alpha: 0.0),
+                          pal.background.withValues(alpha: 0.62),
+                        ],
+                        stops: const [0.0, 0.16, 0.84, 1.0],
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              panels,
-            ]),
-          ),
-        ]),
+            ),
+            if (wide && showPaintedMoses)
+              PositionedDirectional(
+                start: -10,
+                bottom: 0,
+                width: 230,
+                child: LazyArt(
+                  placeholder: const SizedBox(height: 280),
+                  builder: (_) => _PaintedPatron(ArtAssets.saintMoses),
+                ),
+              ),
+            if (wide && showPaintedMaximus)
+              PositionedDirectional(
+                end: -10,
+                bottom: 0,
+                width: 230,
+                child: LazyArt(
+                  placeholder: const SizedBox(height: 280),
+                  builder: (_) => _PaintedPatron(ArtAssets.saintMaximusDomadius),
+                ),
+              ),
+            Padding(
+              // Top room so the title glow fades out before the band's edge.
+              padding: EdgeInsetsDirectional.fromSTEB(
+                wide && showPaintedMoses ? 190 : (narrow ? 12 : 24),
+                36,
+                wide && showPaintedMaximus ? 190 : (narrow ? 12 : 24),
+                28,
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                TextScrim(
+                  opacity: 0.8,
+                  bleed: const EdgeInsets.symmetric(horizontal: 56, vertical: 28),
+                  child: _HomeSectionHeader(
+                    title: context.tr('patronsOfOurChurch'),
+                    accent: context.tr('accentPatrons'),
+                    trailing: TextButton(onPressed: () => context.go('/about'), child: Text(context.tr('aboutChurchCta'))),
+                  ),
+                ),
+                panels,
+              ]),
+            ),
+          ]),
+        ),
       ),
     );
   }
@@ -1299,7 +1340,8 @@ class HeroVerse extends ConsumerWidget {
       child: PosterSurfaceCard(
         key: const Key('heroVerse'),
         variant: PosterSurfaceVariant.parchment,
-        padding: EdgeInsets.symmetric(horizontal: narrow ? 12 : 26, vertical: narrow ? 10 : 14),
+        radius: 24,
+        padding: EdgeInsets.symmetric(horizontal: narrow ? 14 : 28, vertical: narrow ? 12 : 16),
         child: Semantics(
           container: true,
           label: context.tr('dailyVerse'),

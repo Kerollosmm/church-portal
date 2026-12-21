@@ -9,6 +9,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
+import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -195,6 +196,54 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('footerTopFade')), findsOneWidget);
       expect(find.byKey(const Key('footerGoldRule')), findsOneWidget);
+    });
+
+    testWidgets('PosterSurfaceCard uses pure-gradient soft edges and Patrons band includes soft edge fade', (tester) async {
+      await _pumpHome(tester, size: const Size(1366, 3600));
+      final verseCard = find.byKey(const Key('heroVerse'));
+      final verseContainer = tester.widget<Container>(
+        find.descendant(of: verseCard, matching: find.byType(Container)).first,
+      );
+      final dec = verseContainer.decoration! as BoxDecoration;
+      expect(dec.gradient, isA<LinearGradient>());
+      expect((dec.border! as Border).top.color.a, lessThan(0.35));
+
+      final scrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(find.byKey(const Key('patronsBand')), 400, scrollable: scrollable);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('patronsBandEdgeFade')), findsOneWidget);
+      expect(find.byType(ShaderMask), findsNothing);
+      expect(find.byType(BackdropFilter), findsNothing);
+    });
+
+    testWidgets('AppShell renders اسأل الكنيسة nav item when assistantVisibleProvider is true (as on live)', (tester) async {
+      tester.view.physicalSize = const Size(1366, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final seed = _seed();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(seed)),
+            nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 1, 10 * 60).toUtc())),
+            contentReadyProvider.overrideWith((ref) => true),
+            assistantVisibleProvider.overrideWith((ref) => true),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const Directionality(
+              textDirection: TextDirection.rtl,
+              child: AppShell(location: '/', child: HomePage()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('اسأل الكنيسة'), findsWidgets);
     });
 
     testWidgets('Home error state uses PosterStateCard', (tester) async {

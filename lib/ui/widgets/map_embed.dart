@@ -181,7 +181,16 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
                       onTap: () => _setActive(true),
                       child: Container(
                         decoration: BoxDecoration(
-                          color: context.pal.shadow(0.08),
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              context.pal.poster.parchmentSurface.withValues(alpha: 0.24),
+                              context.pal.poster.parchmentSurface.withValues(alpha: 0.08),
+                              context.pal.poster.parchmentSurface.withValues(alpha: 0.92),
+                            ],
+                            stops: const [0.0, 0.72, 1.0],
+                          ),
                           border: _shieldFocused ? Border.all(color: context.pal.primary, width: 3) : null,
                         ),
                         alignment: Alignment.center,
@@ -194,11 +203,11 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
                                 color: poster.espressoSurface,
                                 borderRadius: BorderRadius.circular(999),
                                 border: Border.all(
-                                  color: _shieldFocused ? poster.espressoInk : poster.gold,
+                                  color: _shieldFocused ? poster.espressoInk : poster.gold.withValues(alpha: 0.65),
                                   width: _shieldFocused ? 2.5 : kPosterBorderWidth,
                                 ),
                                 boxShadow: [
-                                  BoxShadow(color: context.pal.shadow(0.32), blurRadius: 10, offset: const Offset(0, 3)),
+                                  BoxShadow(color: context.pal.shadow(0.28), blurRadius: 12, offset: const Offset(0, 3)),
                                 ],
                               ),
                               child: Row(

@@ -71,9 +71,77 @@ class PosterSurfaceCard extends StatelessWidget {
     final bg = isEspresso ? poster.espressoTranslucent : poster.parchmentTranslucent;
     final fg = isEspresso ? poster.espressoInk : poster.parchmentInk;
     final borderColor = isEspresso
-        ? poster.gold.withValues(alpha: 0.65)
-        : poster.goldBorder.withValues(alpha: 0.55);
+        ? poster.gold.withValues(alpha: 0.30)
+        : poster.goldBorder.withValues(alpha: 0.22);
     final borderRadius = BorderRadius.circular(radius);
+    final surfaceGradient = isEspresso
+        ? LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color.alphaBlend(poster.gold.withValues(alpha: 0.08), poster.espressoSurface)
+                  .withValues(alpha: poster.espressoTranslucent.a),
+              poster.espressoTranslucent,
+              poster.espressoSurface.withValues(alpha: 0.95),
+            ],
+            stops: const [0.0, 0.52, 1.0],
+          )
+        : LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              poster.mist.withValues(alpha: 0.96),
+              poster.parchmentTranslucent,
+              Color.alphaBlend(poster.gold.withValues(alpha: 0.06), poster.parchmentSurface).withValues(alpha: 0.90),
+            ],
+            stops: const [0.0, 0.52, 1.0],
+          );
+    final topEdgeGlow = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        (isEspresso ? poster.gold : poster.mist).withValues(alpha: isEspresso ? 0.10 : 0.32),
+        (isEspresso ? poster.gold : poster.mist).withValues(alpha: 0.0),
+      ],
+    );
+    final topGoldFade = LinearGradient(
+      begin: AlignmentDirectional.centerStart,
+      end: AlignmentDirectional.centerEnd,
+      colors: [
+        poster.gold.withValues(alpha: 0.0),
+        poster.gold.withValues(alpha: isEspresso ? 0.52 : 0.40),
+        poster.gold.withValues(alpha: 0.0),
+      ],
+      stops: const [0.04, 0.5, 0.96],
+    );
+    final bottomGoldFade = LinearGradient(
+      begin: AlignmentDirectional.centerStart,
+      end: AlignmentDirectional.centerEnd,
+      colors: [
+        poster.goldDeep.withValues(alpha: 0.0),
+        poster.goldDeep.withValues(alpha: isEspresso ? 0.34 : 0.24),
+        poster.goldDeep.withValues(alpha: 0.0),
+      ],
+      stops: const [0.08, 0.5, 0.92],
+    );
+    final cardShadows = <BoxShadow>[
+      BoxShadow(
+        color: poster.gold.withValues(alpha: isEspresso ? 0.14 : 0.10),
+        blurRadius: 18,
+        spreadRadius: 1,
+      ),
+      BoxShadow(
+        color: pal.shadow(isEspresso ? 0.24 : 0.14),
+        blurRadius: 24,
+        offset: const Offset(0, 8),
+        spreadRadius: -6,
+      ),
+      BoxShadow(
+        color: pal.shadow(0.05),
+        blurRadius: 6,
+        offset: const Offset(0, 2),
+      ),
+    ];
 
     Widget content = Padding(
       padding: padding,
@@ -105,11 +173,50 @@ class PosterSurfaceCard extends StatelessWidget {
       clipBehavior: clipBehavior,
       decoration: BoxDecoration(
         color: bg,
+        gradient: surfaceGradient,
         borderRadius: borderRadius,
         border: Border.all(color: borderColor, width: kPosterBorderWidth),
-        boxShadow: pal.panelShadow,
+        boxShadow: cardShadows,
       ),
-      child: content,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          content,
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 18,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: DecoratedBox(decoration: BoxDecoration(gradient: topEdgeGlow)),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 1.5,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: DecoratedBox(decoration: BoxDecoration(gradient: topGoldFade)),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            height: 1.5,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: DecoratedBox(decoration: BoxDecoration(gradient: bottomGoldFade)),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
 
     if (semanticLabel != null && semanticLabel!.isNotEmpty) {
@@ -214,25 +321,29 @@ class _GoldFadeRule extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fadeZero = gold.withValues(alpha: 0.0);
     final colors = centered
-        ? [Colors.transparent, goldDeep, gold, goldDeep, Colors.transparent]
-        : [goldDeep, gold, gold.withValues(alpha: 0.35), Colors.transparent];
-    final stops = centered ? const [0.0, 0.22, 0.5, 0.78, 1.0] : const [0.0, 0.35, 0.72, 1.0];
-    return ExcludeSemantics(
-      child: SizedBox(
-        height: 2,
-        width: double.infinity,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: AlignmentDirectional.centerStart,
-              end: AlignmentDirectional.centerEnd,
-              colors: colors,
-              stops: stops,
-            ),
+        ? [fadeZero, goldDeep.withValues(alpha: 0.45), gold.withValues(alpha: 0.85), goldDeep.withValues(alpha: 0.45), fadeZero]
+        : [goldDeep.withValues(alpha: 0.75), gold.withValues(alpha: 0.85), gold.withValues(alpha: 0.30), fadeZero];
+    final stops = centered ? const [0.0, 0.24, 0.5, 0.76, 1.0] : const [0.0, 0.35, 0.72, 1.0];
+    final rule = SizedBox(
+      height: 2,
+      width: double.infinity,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: AlignmentDirectional.centerStart,
+            end: AlignmentDirectional.centerEnd,
+            colors: colors,
+            stops: stops,
           ),
         ),
       ),
+    );
+    return ExcludeSemantics(
+      child: centered
+          ? ConstrainedBox(constraints: const BoxConstraints(maxWidth: 360), child: rule)
+          : rule,
     );
   }
 }
