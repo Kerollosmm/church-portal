@@ -81,6 +81,7 @@ class AssistantSessionState {
   final List<AssistantMessage> messages;
   final bool busy;
   final ServerQuotaSnapshot? serverQuota;
+  final String? serverQuotaDay;
   final AssistantOutcome? serverLimitOutcome;
   final int usageVersion;
   final bool authUnconfigured;
@@ -89,6 +90,7 @@ class AssistantSessionState {
     this.messages = const [],
     this.busy = false,
     this.serverQuota,
+    this.serverQuotaDay,
     this.serverLimitOutcome,
     this.usageVersion = 0,
     this.authUnconfigured = false,
@@ -96,10 +98,21 @@ class AssistantSessionState {
 
   bool get hasInPlaceRetry => messages.any((m) => m.retrying);
 
+  bool _isServerStateValidForDay(String cairoDay) => serverQuotaDay == null || serverQuotaDay == cairoDay;
+
+  ServerQuotaSnapshot? serverQuotaForDay(String cairoDay) =>
+      _isServerStateValidForDay(cairoDay) ? serverQuota : null;
+
+  AssistantOutcome? serverLimitOutcomeForDay(String cairoDay) =>
+      _isServerStateValidForDay(cairoDay) ? serverLimitOutcome : null;
+
   AssistantSessionState copyWith({
     List<AssistantMessage>? messages,
     bool? busy,
     ServerQuotaSnapshot? serverQuota,
+    bool clearServerQuota = false,
+    String? serverQuotaDay,
+    bool clearServerQuotaDay = false,
     AssistantOutcome? serverLimitOutcome,
     bool clearServerLimit = false,
     int? usageVersion,
@@ -108,7 +121,8 @@ class AssistantSessionState {
       AssistantSessionState(
         messages: messages ?? this.messages,
         busy: busy ?? this.busy,
-        serverQuota: serverQuota ?? this.serverQuota,
+        serverQuota: clearServerQuota ? null : (serverQuota ?? this.serverQuota),
+        serverQuotaDay: clearServerQuotaDay ? null : (serverQuotaDay ?? this.serverQuotaDay),
         serverLimitOutcome: clearServerLimit ? null : (serverLimitOutcome ?? this.serverLimitOutcome),
         usageVersion: usageVersion ?? this.usageVersion,
         authUnconfigured: authUnconfigured ?? this.authUnconfigured,
@@ -117,12 +131,19 @@ class AssistantSessionState {
 
 /// Reconciles local device remaining quota with server quota headers so
 /// `askQuotaCaption` never shows a higher count than the binding server cap.
+/// Daily server locks and snapshots expire once [todayCairoDay] advances past
+/// [serverQuotaDay].
 int? computeEffectiveRemaining({
   required int? localRemaining,
   required ServerQuotaSnapshot? serverQuota,
   AssistantOutcome? serverLimitOutcome,
+  String? serverQuotaDay,
+  String? todayCairoDay,
 }) {
   if (localRemaining == null) return null;
+  if (todayCairoDay != null && serverQuotaDay != null && serverQuotaDay != todayCairoDay) {
+    return localRemaining;
+  }
   if (serverLimitOutcome == AssistantOutcome.serverRateLimitedDay ||
       serverLimitOutcome == AssistantOutcome.serverBusyOrQuota) {
     return 0;
@@ -443,25 +464,51 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         AssistantOutcome.answer || AssistantOutcome.refused => AssistantMessage(false, r.text, outcome: r.outcome),
         AssistantOutcome.sourceSearch => AssistantMessage(false, _sourceSearchText(q, s), outcome: r.outcome),
         AssistantOutcome.error => _failureMsg(r.failureKind ?? AssistantFailureKind.generic, q),
+        AssistantOutcome.serverRateLimitedMinute => AssistantMessage(
+            false,
+            '',
+            localizedText: _blockedMessage(AssistantOutcome.serverRateLimitedMinute, s),
+            error: true,
+            retryQuestion: q,
+            outcome: AssistantOutcome.serverRateLimitedMinute,
+          ),
         final o => AssistantMessage(false, '', localizedText: _blockedMessage(o, s), error: true, outcome: o),
       };
 
-  void _applyOutcomeMessage(AssistantMessage msg, {int? replaceIndex, AssistantOutcome? replyOutcome}) {
+  void _applyOutcomeMessage(
+    AssistantMessage msg, {
+    required String cairoDay,
+    int? replaceIndex,
+    AssistantOutcome? replyOutcome,
+  }) {
     final next = List<AssistantMessage>.of(state.messages);
     if (replaceIndex != null && replaceIndex >= 0 && replaceIndex < next.length) {
       next[replaceIndex] = msg;
     } else {
       next.add(msg);
     }
+    final dayChanged = state.serverQuotaDay != null && state.serverQuotaDay != cairoDay;
     final isServerLimit = replyOutcome == AssistantOutcome.serverRateLimitedDay ||
         replyOutcome == AssistantOutcome.serverBusyOrQuota;
+    final freshQuota = conversation.serverQuotaForDay(cairoDay);
+    final clearLimit = dayChanged ||
+        replyOutcome == AssistantOutcome.answer ||
+        replyOutcome == AssistantOutcome.refused ||
+        replyOutcome == AssistantOutcome.sourceSearch;
+    final nextQuota = freshQuota ?? (dayChanged ? null : state.serverQuota);
+    final nextLimitOutcome = isServerLimit ? replyOutcome : (clearLimit ? null : state.serverLimitOutcome);
+    final hasServerState = nextQuota != null || nextLimitOutcome != null;
+    final nextServerDay = isServerLimit || freshQuota != null
+        ? cairoDay
+        : (hasServerState ? state.serverQuotaDay : null);
     state = state.copyWith(
       messages: next,
-      serverQuota: conversation.lastServerQuota,
-      serverLimitOutcome: isServerLimit ? replyOutcome : null,
-      clearServerLimit: replyOutcome == AssistantOutcome.answer ||
-          replyOutcome == AssistantOutcome.refused ||
-          replyOutcome == AssistantOutcome.sourceSearch,
+      serverQuota: nextQuota,
+      clearServerQuota: nextQuota == null,
+      serverQuotaDay: nextServerDay,
+      clearServerQuotaDay: nextServerDay == null,
+      serverLimitOutcome: nextLimitOutcome,
+      clearServerLimit: nextLimitOutcome == null,
       usageVersion: state.usageVersion + 1,
     );
   }
@@ -523,14 +570,17 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     }
 
     var shouldClearInput = false;
+    var activeNow = ref.read(nowProvider).value ?? DateTime.now();
     try {
       await _ensurePrecheckReady();
       final s = _settings;
       final now = ref.read(nowProvider).value ?? DateTime.now();
+      activeNow = now;
       final blocked = conversation.precheck(q, s, now);
       if (blocked != null) {
         _applyOutcomeMessage(
           AssistantMessage(false, '', localizedText: _blockedMessage(blocked, s), error: true, outcome: blocked),
+          cairoDay: cairoDayKey(now),
           replaceIndex: isRetry ? replaceIndex : null,
           replyOutcome: blocked,
         );
@@ -544,6 +594,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       final clientGrounding = ref.read(assistantClientGroundingProvider);
       if (clientGrounding) await _awaitContent();
       final askNow = ref.read(nowProvider).value ?? DateTime.now();
+      activeNow = askNow;
       final f = ref.read(featuresProvider);
       final instruction = clientGrounding ? _buildInstruction(askNow) : '';
       final historyKey = clientGrounding ? _historyKey(instruction) : _serverGroundedHistoryKey(f, askNow);
@@ -558,6 +609,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       );
       _applyOutcomeMessage(
         _replyToMsg(r, q, s),
+        cairoDay: cairoDayKey(askNow),
         replaceIndex: isRetry ? replaceIndex : null,
         replyOutcome: r.outcome,
       );
@@ -574,9 +626,21 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       }
       final typed = classifyServerOutcome(e);
       final msg = typed != null
-          ? AssistantMessage(false, '', localizedText: _blockedMessage(typed, _settings), error: true, outcome: typed)
+          ? AssistantMessage(
+              false,
+              '',
+              localizedText: _blockedMessage(typed, _settings),
+              error: true,
+              retryQuestion: typed == AssistantOutcome.serverRateLimitedMinute ? q : null,
+              outcome: typed,
+            )
           : _failureMsg(classifyAssistantFailure(e), q);
-      _applyOutcomeMessage(msg, replaceIndex: isRetry ? replaceIndex : null, replyOutcome: typed);
+      _applyOutcomeMessage(
+        msg,
+        cairoDay: cairoDayKey(activeNow),
+        replaceIndex: isRetry ? replaceIndex : null,
+        replyOutcome: typed,
+      );
     } finally {
       if (!_disposed) {
         state = state.copyWith(

@@ -225,18 +225,19 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     required int effectiveRemaining,
     required int effectiveLimit,
     required int localRemaining,
-    required AssistantSessionState session,
+    required ServerQuotaSnapshot? serverQuota,
+    required AssistantOutcome? serverLimitOutcome,
   }) {
-    if (session.serverLimitOutcome == AssistantOutcome.serverBusyOrQuota) {
+    if (serverLimitOutcome == AssistantOutcome.serverBusyOrQuota) {
       return context.tr('askQuotaServerUnavailable');
     }
-    if (session.serverLimitOutcome == AssistantOutcome.serverRateLimitedDay) {
+    if (serverLimitOutcome == AssistantOutcome.serverRateLimitedDay) {
       return context.tr('askQuotaServerLimited');
     }
     if (effectiveRemaining <= 0) {
       return context.tr('askQuotaReset', {'limit': localDigits(context, '$effectiveLimit')});
     }
-    final sq = session.serverQuota;
+    final sq = serverQuota;
     final serverTighter = sq != null && sq.scope != ServerQuotaScope.ipMinute && sq.remaining < localRemaining;
     if (serverTighter && sq.scope == ServerQuotaScope.ipDay) {
       return context.tr('askQuotaServerShared', {
@@ -289,15 +290,20 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     final cfg = ref.watch(assistantSettingsProvider).value ?? AssistantSettings.defaults;
     final features = ref.watch(featuresProvider);
     final today = ref.watch(cairoDateProvider);
+    final todayKey = cairoDayKey(today);
     final liturgicalDate = ref.watch(liturgicalDayProvider.select((d) => d.date));
     final activeSeasonKeys = _watchActiveSeasonKeys(clientGrounding: clientGrounding, features: features);
     final usageStore = ref.watch(assistantUsageStoreProvider).value ?? notifier.conversation.limiter.usage;
     final effectiveLimit = cfg.withSeasonLimit(activeSeasonKeys).perDay;
-    final localRemaining = usageStore?.read().remaining(cairoDayKey(today), effectiveLimit);
+    final localRemaining = usageStore?.read().remaining(todayKey, effectiveLimit);
+    final activeServerQuota = session.serverQuotaForDay(todayKey);
+    final activeServerLimitOutcome = session.serverLimitOutcomeForDay(todayKey);
     final effectiveRemaining = computeEffectiveRemaining(
       localRemaining: localRemaining,
-      serverQuota: session.serverQuota,
-      serverLimitOutcome: session.serverLimitOutcome,
+      serverQuota: activeServerQuota,
+      serverLimitOutcome: activeServerLimitOutcome,
+      serverQuotaDay: session.serverQuotaDay,
+      todayCairoDay: todayKey,
     );
     final quotaExhausted = effectiveRemaining != null && effectiveRemaining <= 0;
     final configuredSuggestions = cfg.visibleSuggestions(context.isAr, features.enabled);
@@ -389,6 +395,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         effectiveLimit: effectiveLimit,
         localRemaining: localRemaining,
         effectiveRemaining: effectiveRemaining,
+        serverQuota: activeServerQuota,
+        serverLimitOutcome: activeServerLimitOutcome,
         quotaExhausted: quotaExhausted,
       ),
     ]);
@@ -402,6 +410,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     required int effectiveLimit,
     required int? localRemaining,
     required int? effectiveRemaining,
+    required ServerQuotaSnapshot? serverQuota,
+    required AssistantOutcome? serverLimitOutcome,
     required bool quotaExhausted,
   }) {
     final disabled = session.busy || quotaExhausted;
@@ -412,7 +422,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
             effectiveRemaining: effectiveRemaining,
             effectiveLimit: effectiveLimit,
             localRemaining: localRemaining,
-            session: session,
+            serverQuota: serverQuota,
+            serverLimitOutcome: serverLimitOutcome,
           )
         : null;
 
