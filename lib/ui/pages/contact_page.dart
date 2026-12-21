@@ -998,7 +998,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   initialValue: cat?.slot,
                   decoration: contactPosterFieldDecoration(
                     context,
-                    prefixIcon: const Icon(Icons.forum_outlined),
+                    const ContactPosterFieldSpec(prefixIcon: Icon(Icons.forum_outlined)),
                   ),
                   items: [
                     for (final c in cats) DropdownMenuItem(value: c.slot, child: Text(context.pick(c.labelAr, c.labelEn))),
@@ -1127,9 +1127,11 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 buildCounter: contactLocalizedCounter,
                 decoration: contactPosterFieldDecoration(
                   context,
-                  hintText: '${context.tr('name')} *',
-                  errorText: _err(ContactField.name),
-                  prefixIcon: const Icon(Icons.person),
+                  ContactPosterFieldSpec(
+                    hintText: '${context.tr('name')} *',
+                    errorText: _err(ContactField.name),
+                    prefixIcon: const Icon(Icons.person),
+                  ),
                 ),
               ),
             ),
@@ -1149,10 +1151,12 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   onChanged: (_) => _clearFieldErrors(const [ContactField.phone, ContactField.contact]),
                   decoration: contactPosterFieldDecoration(
                     context,
-                    hintText: booking ? '${context.tr('phone')} *' : context.tr('phone'),
-                    helperText: isolatePlus20Bidi(context.tr('phoneHelper'), arabic: context.isAr),
-                    errorText: _err(ContactField.phone),
-                    prefixIcon: const Icon(Icons.phone_iphone),
+                    ContactPosterFieldSpec(
+                      hintText: booking ? '${context.tr('phone')} *' : context.tr('phone'),
+                      helperText: isolatePlus20Bidi(context.tr('phoneHelper'), arabic: context.isAr),
+                      errorText: _err(ContactField.phone),
+                      prefixIcon: const Icon(Icons.phone_iphone),
+                    ),
                   ),
                 ),
               ),
@@ -1173,9 +1177,11 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   onChanged: (_) => _clearFieldErrors(const [ContactField.email, ContactField.contact]),
                   decoration: contactPosterFieldDecoration(
                     context,
-                    hintText: context.tr(booking ? 'emailOptional' : 'email'),
-                    errorText: _err(ContactField.email),
-                    prefixIcon: const Icon(Icons.alternate_email),
+                    ContactPosterFieldSpec(
+                      hintText: context.tr(booking ? 'emailOptional' : 'email'),
+                      errorText: _err(ContactField.email),
+                      prefixIcon: const Icon(Icons.alternate_email),
+                    ),
                   ),
                 ),
               ),
@@ -1216,9 +1222,11 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 buildCounter: contactLocalizedCounter,
                 decoration: contactPosterFieldDecoration(
                   context,
-                  hintText: '${context.tr('message')} *',
-                  helperText: localProseDigits(context, context.tr('messageHelper')),
-                  errorText: _err(ContactField.message),
+                  ContactPosterFieldSpec(
+                    hintText: '${context.tr('message')} *',
+                    helperText: localProseDigits(context, context.tr('messageHelper')),
+                    errorText: _err(ContactField.message),
+                  ),
                 ),
               ),
             ),

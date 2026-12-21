@@ -28,14 +28,26 @@ Widget contactFieldLabel(BuildContext context, String text) {
   );
 }
 
+/// Field-specific decoration overrides for [contactPosterFieldDecoration].
+class ContactPosterFieldSpec {
+  final String? hintText;
+  final String? helperText;
+  final String? errorText;
+  final Widget? prefixIcon;
+
+  const ContactPosterFieldSpec({
+    this.hintText,
+    this.helperText,
+    this.errorText,
+    this.prefixIcon,
+  });
+}
+
 /// Consistent warm parchment input decoration for `/contact` form controls.
 InputDecoration contactPosterFieldDecoration(
-  BuildContext context, {
-  String? hintText,
-  String? helperText,
-  String? errorText,
-  Widget? prefixIcon,
-}) {
+  BuildContext context, [
+  ContactPosterFieldSpec spec = const ContactPosterFieldSpec(),
+]) {
   final pal = context.pal;
   final poster = pal.poster;
   final enabledBorder = OutlineInputBorder(
@@ -52,15 +64,15 @@ InputDecoration contactPosterFieldDecoration(
   );
   return InputDecoration(
     isDense: true,
-    hintText: hintText,
+    hintText: spec.hintText,
     hintStyle: TextStyle(color: poster.parchmentMuted, fontSize: 14),
-    helperText: helperText,
+    helperText: spec.helperText,
     helperMaxLines: 2,
     helperStyle: TextStyle(color: poster.parchmentMuted, fontSize: 13, height: 1.35),
-    errorText: errorText,
+    errorText: spec.errorText,
     errorMaxLines: 2,
     errorStyle: TextStyle(color: pal.alert, fontSize: 13, fontWeight: FontWeight.w600),
-    prefixIcon: prefixIcon,
+    prefixIcon: spec.prefixIcon,
     filled: true,
     fillColor: pal.surface,
     enabledBorder: enabledBorder,
