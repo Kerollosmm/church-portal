@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +8,7 @@ import '../../core/content_ready.dart';
 import '../../core/document_lang.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
+import '../../core/motion_env.dart';
 import '../../core/theme.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart' show isInternalAppLink, resolvePublicLink;
@@ -17,11 +20,11 @@ import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../domain/today.dart';
 import '../../state/providers.dart';
-import 'a11y.dart' show userMotionPaused;
+import 'a11y.dart' show isMotionPausedFor, motionToggleLabel, toggleUserMotionPaused, userMotionPaused;
 import 'cards.dart'
     show CalendarExportData, CompactShareButton, EventCardLongPress, actionSemanticLabel, calendarEndsAt, calendarLocation, liturgyCalendarData, safeIcsFilename, shareCardText, showEventCardMenu, watchCustomLinkSlugs;
 import 'common.dart';
-import 'golden.dart' show mobileMotionSuppressed;
+import 'golden.dart' show heroAmbientLoopAllowed;
 import 'program_details.dart';
 import 'remind_me.dart';
 
@@ -172,7 +175,7 @@ class _LiveBadge extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const _PulseDot(size: 7),
+                  const _PulseDot(size: 7, maxDuration: Duration(seconds: 4)),
                   const SizedBox(width: 5),
                   Flexible(
                     child: Text(
@@ -210,59 +213,107 @@ class LiveStreamBanner extends ConsumerWidget {
     // The theme's live colours (red; deep crimson on Holy Week — ADR-043).
     final red = context.pal.live, onRed = context.pal.onLive;
     void open() => openUrl(t.liveUrl);
-    return Semantics(
-      container: true,
-      button: true,
-      label: '$label — ${context.tr('watchLive')}',
-      child: Material(
-        key: const Key('liveStreamBanner'),
-        color: red,
-        child: InkWell(
-          onTap: open,
-          child: ExcludeSemantics(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 10,
-                runSpacing: 6,
-                children: [
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    const _PulseDot(),
-                    const SizedBox(width: 10),
-                    Flexible(
-                      child: Text(label,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: onRed, fontWeight: FontWeight.w800, fontSize: 14.5)),
-                    ),
-                  ]),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(color: onRed, borderRadius: BorderRadius.circular(999)),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.play_arrow_rounded, size: 18, color: red),
-                      Flexible(
-                        child: Text(context.tr('watchLive'),
-                            style: TextStyle(color: red, fontWeight: FontWeight.w800, fontSize: 13)),
+    return Material(
+      color: red,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: Semantics(
+              container: true,
+              button: true,
+              label: '$label — ${context.tr('watchLive')}',
+              child: InkWell(
+                key: const Key('liveStreamBanner'),
+                onTap: open,
+                child: ExcludeSemantics(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 4, 8),
+                      child: Center(
+                        child: Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 10,
+                          runSpacing: 6,
+                          children: [
+                            Row(mainAxisSize: MainAxisSize.min, children: [
+                              const _PulseDot(),
+                              const SizedBox(width: 10),
+                              Flexible(
+                                child: Text(label,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: onRed, fontWeight: FontWeight.w800, fontSize: 14.5)),
+                              ),
+                            ]),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(color: onRed, borderRadius: BorderRadius.circular(999)),
+                              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                Icon(Icons.play_arrow_rounded, size: 18, color: red),
+                                Flexible(
+                                  child: Text(context.tr('watchLive'),
+                                      style: TextStyle(color: red, fontWeight: FontWeight.w800, fontSize: 13)),
+                                ),
+                              ]),
+                            ),
+                          ],
+                        ),
                       ),
-                    ]),
+                    ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
-        ),
+          _LiveStreamMotionToggle(foreground: onRed),
+        ],
       ),
     );
   }
 }
 
-/// The pulsing "on air" dot (static when the visitor asked for less motion).
+/// 48x48dp keyboard-focusable pause/play toggle inside [LiveStreamBanner]
+/// wired to [userMotionPaused] (WCAG 2.2 SC 2.2.2 Pause, Stop, Hide).
+class _LiveStreamMotionToggle extends StatelessWidget {
+  final Color foreground;
+  const _LiveStreamMotionToggle({required this.foreground});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: userMotionPaused,
+      builder: (context, userPaused, _) {
+        final paused = isMotionPausedFor(context, userPaused);
+        final label = motionToggleLabel(context, paused: paused);
+        return IconButton(
+          key: const Key('liveStreamMotionToggle'),
+          tooltip: label,
+          onPressed: toggleUserMotionPaused,
+          style: IconButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            foregroundColor: foreground,
+          ),
+          icon: Icon(
+            paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+            size: 22,
+            semanticLabel: label,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The pulsing "on air" dot (auto-paused under reduced motion while allowing
+/// manual toggle via [userMotionPaused], and optionally bounded by
+/// [maxDuration] for compact badges without a dedicated pause control).
 class _PulseDot extends StatefulWidget {
   final double size;
-  const _PulseDot({this.size = 12});
+  final Duration? maxDuration;
+  const _PulseDot({this.size = 12, this.maxDuration});
 
   @override
   State<_PulseDot> createState() => _PulseDotState();
@@ -272,12 +323,31 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
   late final AnimationController _c =
       AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
   final _waiter = ContentReadyWaiter();
+  Timer? _boundTimer;
+  bool _boundCompleted = false;
+
+  void _onBoundElapsed() {
+    _boundTimer = null;
+    _boundCompleted = true;
+    if (!mounted) return;
+    if (_c.isAnimating) _c.stop();
+    _c.value = 1;
+  }
 
   void _sync() {
     if (!mounted) return;
-    final suppressed = userMotionPaused.value || mobileMotionSuppressed(context);
+    final envBlocked = MotionEnv.isTest ||
+        MotionEnv.saveData ||
+        !heroAmbientLoopAllowed(
+          platform: Theme.of(context).platform,
+          width: MediaQuery.sizeOf(context).width,
+        );
+    final paused = isMotionPausedFor(context, userMotionPaused.value);
+    final suppressed = envBlocked || paused || _boundCompleted;
     final waitForIdle = ContentReady.isWeb && !ContentReady.idle;
     if (suppressed || waitForIdle) {
+      _boundTimer?.cancel();
+      _boundTimer = null;
       if (_c.isAnimating) _c.stop();
       _c.value = 1;
       if (!suppressed && waitForIdle) {
@@ -289,6 +359,9 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
       }
     } else if (!_c.isAnimating) {
       _c.repeat(reverse: true);
+      if (widget.maxDuration != null) {
+        _boundTimer ??= Timer(widget.maxDuration!, _onBoundElapsed);
+      }
     }
   }
 
@@ -305,7 +378,20 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
   }
 
   @override
+  void didUpdateWidget(covariant _PulseDot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.maxDuration != widget.maxDuration) {
+      _boundTimer?.cancel();
+      _boundTimer = null;
+      _boundCompleted = false;
+      _sync();
+    }
+  }
+
+  @override
   void dispose() {
+    _boundTimer?.cancel();
+    _boundTimer = null;
     userMotionPaused.removeListener(_sync);
     _c.dispose();
     super.dispose();
