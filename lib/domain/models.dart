@@ -2,6 +2,7 @@
 // business logic stays unit-testable. The data layer normalises Firestore
 // values (Timestamp -> DateTime) before calling the `fromMap` factories.
 
+import 'alert_schedule.dart';
 import 'cairo_time.dart';
 import 'features.dart';
 import 'media.dart';
@@ -60,6 +61,9 @@ bool isExpiredAdminDoc(
   Map<String, dynamic> data,
   DateTime nowCairo,
 ) {
+  if (collectionName == 'alerts') {
+    return isAlertEndsAtExpired(data['endsAt'], now: nowCairo);
+  }
   final now = CairoTime.fromInstant(nowCairo);
   final todayStart = CairoTime.startOfDay(now);
 
@@ -112,6 +116,9 @@ bool isScheduledAdminDoc(
   Map<String, dynamic> data,
   DateTime nowCairo,
 ) {
+  if (collectionName == 'alerts') {
+    return isAlertStartsAtScheduled(data['startsAt'], now: nowCairo);
+  }
   if (!const {'pages', 'entries'}.contains(collectionName)) return false;
   final start = parseDate(data['startsAt']);
   if (start == null) return false;
@@ -385,6 +392,10 @@ class Alert implements Hideable {
   final String titleAr, titleEn, bodyAr, bodyEn;
   final bool active;
   final DateTime? startsAt, endsAt;
+
+  /// True when a non-empty `endsAt` value failed to parse; prevents treating a
+  /// malformed expiry as active/unbounded.
+  final bool hasInvalidEndsAt;
   final int priority;
   final String? link;
 
@@ -405,29 +416,35 @@ class Alert implements Hideable {
     this.active = true,
     this.startsAt,
     this.endsAt,
+    this.hasInvalidEndsAt = false,
     this.priority = 0,
     this.link,
     this.image,
     this.imageStyle = '',
     this.updatedAt,
   });
-  factory Alert.fromMap(String id, Map<String, dynamic> m) => Alert(
-        visible: m['visible'] is bool ? m['visible'] as bool : true,
-        order: _ni(m['order']) ?? 0,
-        id: id,
-        titleAr: _s(m['titleAr']),
-        titleEn: _s(m['titleEn']),
-        bodyAr: _s(m['bodyAr']),
-        bodyEn: _s(m['bodyEn']),
-        active: _b(m['active']),
-        startsAt: parseDate(m['startsAt']),
-        endsAt: parseDate(m['endsAt']),
-        priority: _ni(m['priority']) ?? 0,
-        link: _ns(m['link']),
-        image: MediaImage.fromMap(m['image']),
-        imageStyle: _s(m['imageStyle']),
-        updatedAt: parseDate(m['updatedAt']),
-      );
+  factory Alert.fromMap(String id, Map<String, dynamic> m) {
+    final parsedStart = parseAlertScheduleBoundary(m['startsAt']);
+    final parsedEnd = parseAlertScheduleBoundary(m['endsAt'], endOfDay: true);
+    return Alert(
+      visible: m['visible'] is bool ? m['visible'] as bool : true,
+      order: _ni(m['order']) ?? 0,
+      id: id,
+      titleAr: _s(m['titleAr']),
+      titleEn: _s(m['titleEn']),
+      bodyAr: _s(m['bodyAr']),
+      bodyEn: _s(m['bodyEn']),
+      active: _b(m['active']),
+      startsAt: parsedStart.instant,
+      endsAt: parsedEnd.instant,
+      hasInvalidEndsAt: parsedEnd.isInvalid,
+      priority: _ni(m['priority']) ?? 0,
+      link: _ns(m['link']),
+      image: MediaImage.fromMap(m['image']),
+      imageStyle: _s(m['imageStyle']),
+      updatedAt: parseDate(m['updatedAt']),
+    );
+  }
 }
 
 class Season {

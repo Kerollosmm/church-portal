@@ -1,3 +1,4 @@
+import 'alert_schedule.dart';
 import 'booking_policy.dart';
 import 'cairo_time.dart';
 import 'models.dart';
@@ -7,12 +8,16 @@ export 'contact_categories.dart' show ContactCategory, ContactKinds, ContactSett
 
 // ---------------------------------------------------------------- Alerts
 
-bool isAlertVisible(Alert a, DateTime now) {
-  if (!a.active) return false;
-  if (a.startsAt != null && now.isBefore(a.startsAt!)) return false;
-  if (a.endsAt != null && now.isAfter(a.endsAt!)) return false;
-  return true;
-}
+bool isAlertVisible(Alert a, DateTime now) =>
+    resolveAlertScheduleStatus(
+      active: a.active,
+      visible: a.visible,
+      startsAt: a.startsAt,
+      endsAt: a.endsAt,
+      invalidEndsAt: a.hasInvalidEndsAt,
+      now: now,
+    ) ==
+    AlertScheduleStatus.live;
 
 /// Alerts to show in the urgent banner: active, within window, highest
 /// priority first (ties: the one that started most recently first).
@@ -32,12 +37,13 @@ List<Alert> visibleAlerts(Iterable<Alert> alerts, DateTime now) {
 /// (`>`) of an active alert, allowing `nowProvider.select` to avoid 30s
 /// rebuild churn on `AlertBanner`.
 String alertsScheduleStateKey(Iterable<Alert> alerts, DateTime now) {
+  final current = now.toUtc();
   final buf = StringBuffer();
   for (final a in alerts) {
-    if (!a.active) continue;
-    if (a.startsAt == null && a.endsAt == null) continue;
-    final started = a.startsAt != null && !now.isBefore(a.startsAt!) ? 1 : 0;
-    final ended = a.endsAt != null && now.isAfter(a.endsAt!) ? 1 : 0;
+    if (!a.active || !a.visible) continue;
+    if (a.startsAt == null && a.endsAt == null && !a.hasInvalidEndsAt) continue;
+    final started = a.startsAt != null && !current.isBefore(a.startsAt!.toUtc()) ? 1 : 0;
+    final ended = a.hasInvalidEndsAt || (a.endsAt != null && current.isAfter(a.endsAt!.toUtc())) ? 1 : 0;
     buf.write('a:${a.id}:$started:$ended;');
   }
   return buf.toString();
