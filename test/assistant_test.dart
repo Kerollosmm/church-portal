@@ -971,6 +971,7 @@ void main() {
         String reply = outOfScopeToken,
         AssistantUsageStore? usage,
         String locale = 'en',
+        DateTime? now,
         ContentRepository Function(SeedData, AssistantSettings)? repo}) async {
       tester.view.physicalSize = const Size(900, 1600);
       tester.view.devicePixelRatio = 1;
@@ -983,6 +984,7 @@ void main() {
           firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
           assistantModelProvider.overrideWithValue(model),
           assistantUsageStoreProvider.overrideWith((ref) async => usage ?? MemoryUsageStore()),
+          if (now != null) nowProvider.overrideWithValue(AsyncData(now)),
         ],
         child: MaterialApp(
           locale: Locale(locale),
@@ -1141,7 +1143,11 @@ void main() {
 
     testWidgets('shows built-in default suggested-question chips under welcome message when admin suggestions are off',
         (tester) async {
-      await pump(tester, settings: AssistantSettings.fromMap({'suggestionsEn': 'When is mass?'}));
+      await pump(
+        tester,
+        settings: AssistantSettings.fromMap({'suggestionsEn': 'When is mass?'}),
+        now: CairoTime.at(2026, 10, 8, 10 * 60),
+      );
       expect(find.byType(ActionChip), findsNWidgets(4));
       expect(find.widgetWithText(ActionChip, "What are tomorrow's liturgy times?"), findsOneWidget);
       expect(find.widgetWithText(ActionChip, 'When is mass?'), findsNothing);
