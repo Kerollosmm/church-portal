@@ -1403,6 +1403,31 @@ const Map<String, List<String>> adminStrings = {
   'homeAnchorOpenPages': ['فتح الصفحات', 'Open pages'],
   'homeAnchorPatrons': ['شفعاء الكنيسة', 'Patron saints'],
   'homeAnchorPatronsOff': ['قسم شفعاء الكنيسة مقفول حاليًا', 'Patron saints section is currently off'],
+  // Wave 3 PR 3C: banner WhatsApp share sheet warnings & preview AR/EN toggle
+  'bannerWaShare': ['مشاركة على واتساب', 'Share on WhatsApp'],
+  'bannerWaWarnUnsaved': [
+    'التعديلات غير محفوظة بعد — احفظ الشريط أولًا ليظهر للزوار على الموقع.',
+    'Unsaved changes — save the banner first so visitors see it on the site.',
+  ],
+  'bannerWaWarnDisabled': [
+    'شريط الإعلان مقفول حاليًا — لن يظهر للزوار على الموقع حتى تفعّله.',
+    'Banner is currently turned off — visitors will not see it on the site until enabled.',
+  ],
+  'bannerWaWarnHiddenInHome': [
+    'شريط الإعلان مخفي في ترتيب الصفحة الرئيسية ولن يظهر للزوار على الموقع.',
+    'Banner is hidden in Home Layout and will not appear to visitors on the site.',
+  ],
+  'bannerWaWarnDisabledRoute': [
+    'الرابط الداخلي يشير إلى قسم مقفول حاليًا — سيتم استخدام رابط الصفحة الرئيسية في رسالة واتساب.',
+    'The internal link points to a disabled section — the home page link will be used in WhatsApp.',
+  ],
+  'bannerWaWarnInlineHint': [
+    'تنبيه قبل المشاركة: الشريط غير محفوظ أو غير ظاهر بالكامل للزوار.',
+    'Heads-up before sharing: this banner is unsaved or not fully visible to visitors.',
+  ],
+  'bannerPreviewHiddenInHomeTag': ['مخفي في الرئيسية', 'Hidden in Home Layout'],
+  'bannerPreviewLangAr': ['عربي', 'Arabic'],
+  'bannerPreviewLangEn': ['English', 'English'],
 };
 
 

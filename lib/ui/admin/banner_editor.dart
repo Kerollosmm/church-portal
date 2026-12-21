@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
@@ -13,12 +14,12 @@ import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'features_doc_shell.dart';
-import 'freshness_stamp.dart';
 import 'save_diff.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
 import 'unsaved_bar.dart';
 import 'unsaved_guard.dart';
+import 'whatsapp_share_sheet.dart';
 
 /// Top announcement banner screen (`settings/features` banner keys only).
 class BannerScreen extends StatefulWidget {
@@ -173,6 +174,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
   bool _dirty = false;
   bool _saving = false;
   bool _pendingReset = false;
+  bool? _previewArabic;
   AdminActionGuard? _ownedGuard;
   AdminActionGuard? _listenedGuard;
 
@@ -489,10 +491,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
                             ),
                           ),
                           ?_disabledLinkNotice(context),
-                          _BannerMobilePreview(
-                            features: collect(),
-                            onCopyWhatsApp: _copyWhatsApp,
-                          ),
+                          _buildMobilePreview(context),
                         ],
                       ),
                     ),
@@ -506,11 +505,56 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
     );
   }
 
-  Future<void> _copyWhatsApp() async {
-    final text = formatBannerWhatsAppMessage(collect(), arabic: context.isAr);
-    if (text.isEmpty) return;
-    await copyAdminWhatsApp(context, text: text);
+  bool _effectivePreviewArabic(BuildContext context) {
+    if (!_f.englishEnabled) return true;
+    return _previewArabic ?? context.isAr;
   }
+
+  bool _hasDisabledBannerRoute(FeatureSettings collected) {
+    final canon = canonicalRoute(collected.bannerLink);
+    return canon != null && !collected.routeEnabled(canon);
+  }
+
+  List<String> _bannerShareWarnings(BuildContext context, FeatureSettings collected) => [
+        if (_dirty) context.tr('bannerWaWarnUnsaved'),
+        if (!collected.bannerEnabled) context.tr('bannerWaWarnDisabled'),
+        if (collected.homeHidden.contains(HomeBlocks.banner)) context.tr('bannerWaWarnHiddenInHome'),
+        if (_hasDisabledBannerRoute(collected)) context.tr('bannerWaWarnDisabledRoute'),
+      ];
+
+  Widget _buildMobilePreview(BuildContext context) {
+    final collected = collect();
+    final warnings = _bannerShareWarnings(context, collected);
+    return _BannerMobilePreview(
+      state: _BannerPreviewState(
+        features: collected,
+        previewArabic: _effectivePreviewArabic(context),
+        hasWarnings: warnings.isNotEmpty,
+        busy: _guard.isBusy,
+      ),
+      onPreviewArabicChanged: (arabic) => setState(() => _previewArabic = arabic),
+      onShareWhatsApp: _openWhatsAppShare,
+    );
+  }
+
+  Future<void> _openWhatsAppShare() => _guard.runExclusive(() async {
+        final collected = collect();
+        final initialArabic = _effectivePreviewArabic(context);
+        final initialText = formatBannerWhatsAppMessage(collected, arabic: initialArabic);
+        if (initialText.isEmpty) return;
+        final warnings = _bannerShareWarnings(context, collected);
+        // Best-effort clipboard pre-copy without blocking the share sheet.
+        Clipboard.setData(ClipboardData(text: initialText)).catchError((_) {});
+        await showAdminWhatsAppShareSheet(
+          context,
+          features: collected,
+          options: AdminWhatsAppShareOptions(
+            initialArabic: initialArabic,
+            warnings: warnings,
+            messageBuilder: (arabic) => formatBannerWhatsAppMessage(collected, arabic: arabic),
+          ),
+        );
+      });
 
   Widget? _bannerConflictNotice(BuildContext context) {
     final conflict = bannerEditorConflict(_f, bannerAr: _bannerAr.text, bannerEn: _bannerEn.text);
@@ -553,21 +597,162 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
       );
 }
 
-class _BannerMobilePreview extends StatelessWidget {
+class _BannerPreviewState {
   final FeatureSettings features;
-  final VoidCallback onCopyWhatsApp;
+  final bool previewArabic;
+  final bool hasWarnings;
+  final bool busy;
+
+  const _BannerPreviewState({
+    required this.features,
+    required this.previewArabic,
+    required this.hasWarnings,
+    required this.busy,
+  });
+}
+
+class _BannerMobilePreview extends StatelessWidget {
+  final _BannerPreviewState state;
+  final ValueChanged<bool> onPreviewArabicChanged;
+  final VoidCallback onShareWhatsApp;
 
   const _BannerMobilePreview({
-    required this.features,
-    required this.onCopyWhatsApp,
+    required this.state,
+    required this.onPreviewArabicChanged,
+    required this.onShareWhatsApp,
   });
+
+  Widget? _visibilityBadge(BuildContext context) {
+    final features = state.features;
+    if (!features.bannerEnabled) {
+      return _statusTag(context, const ValueKey('banner-preview-hidden-tag'), context.tr('previewHiddenTag'));
+    }
+    if (bannerEditorConflict(features) == BannerConflict.hiddenInHomeLayout) {
+      return _statusTag(
+        context,
+        const ValueKey('banner-preview-hidden-home-tag'),
+        context.tr('bannerPreviewHiddenInHomeTag'),
+      );
+    }
+    return null;
+  }
+
+  Widget _statusTag(BuildContext context, Key key, String label) => Container(
+        key: key,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: context.pal.alertGround,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: context.pal.alert),
+        ),
+      );
+
+  Widget _langChip(BuildContext context, {required bool arabic}) => ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        child: ChoiceChip(
+          key: Key(arabic ? 'banner-preview-lang-ar' : 'banner-preview-lang-en'),
+          label: Text(context.tr(arabic ? 'bannerPreviewLangAr' : 'bannerPreviewLangEn')),
+          selected: state.previewArabic == arabic,
+          materialTapTargetSize: MaterialTapTargetSize.padded,
+          onSelected: (_) => onPreviewArabicChanged(arabic),
+        ),
+      );
+
+  Widget _previewCard(BuildContext context, String text) {
+    final pal = context.pal;
+    final previewArabic = state.previewArabic;
+    final empty = text.isEmpty;
+    final hasLink = state.features.bannerLink.trim().isNotEmpty;
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: Directionality(
+          textDirection: previewArabic ? TextDirection.rtl : TextDirection.ltr,
+          child: Container(
+            key: const ValueKey('banner-mobile-preview'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: pal.ornament.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(kBannerRadius),
+              border: Border.all(color: pal.ornament.withValues(alpha: 0.6)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(Icons.campaign_outlined, color: pal.primary),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        empty ? context.tr('bannerPreviewEmpty') : text,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                          height: 1.5,
+                          color: empty ? pal.muted : pal.ink,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (hasLink)
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        previewArabic ? 'اعرف المزيد' : 'Learn more',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.primary),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _shareActions(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            OutlinedButton.icon(
+              key: const Key('banner-copy-whatsapp'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: state.busy ? null : onShareWhatsApp,
+              icon: const Icon(Icons.share_outlined, size: 18),
+              label: Text(context.tr('bannerWaShare')),
+            ),
+            if (state.hasWarnings)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  context.tr('bannerWaWarnInlineHint'),
+                  key: const ValueKey('banner-wa-warning-hint'),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: context.pal.alert),
+                ),
+              ),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
-    final pal = context.pal;
-    final text = context.pick(features.bannerAr.trim(), features.bannerEn.trim());
-    final hasLink = features.bannerLink.trim().isNotEmpty;
-    final empty = text.isEmpty;
+    final features = state.features;
+    final text = pickBilingual(features.bannerAr, features.bannerEn, isAr: state.previewArabic);
 
     return Padding(
       padding: const EdgeInsets.only(top: 6),
@@ -581,84 +766,26 @@ class _BannerMobilePreview extends StatelessWidget {
             children: [
               Text(
                 context.tr('mobilePreviewTitle'),
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.muted),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: context.pal.muted),
               ),
-              if (!features.bannerEnabled)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: pal.alertGround,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    context.tr('previewHiddenTag'),
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pal.alert),
-                  ),
-                ),
+              ?_visibilityBadge(context),
             ],
           ),
-          const SizedBox(height: 6),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
-              child: Container(
-                key: const ValueKey('banner-mobile-preview'),
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: pal.ornament.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(kBannerRadius),
-                  border: Border.all(color: pal.ornament.withValues(alpha: 0.6)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Icon(Icons.campaign_outlined, color: pal.primary),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            empty ? context.tr('bannerPreviewEmpty') : text,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14,
-                              height: 1.5,
-                              color: empty ? pal.muted : pal.ink,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (hasLink)
-                      Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text(
-                            context.tr('learnMore'),
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.primary),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          if (!empty)
+          if (features.englishEnabled)
             Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: CopyWhatsAppButton(
-                key: const Key('banner-copy-whatsapp'),
-                onPressed: onCopyWhatsApp,
+              padding: const EdgeInsets.only(top: 4),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  _langChip(context, arabic: true),
+                  _langChip(context, arabic: false),
+                ],
               ),
             ),
+          const SizedBox(height: 6),
+          _previewCard(context, text),
+          if (text.isNotEmpty) _shareActions(context),
         ],
       ),
     );
