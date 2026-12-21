@@ -7,6 +7,7 @@ import '../../domain/custom_content.dart' show BuiltInSections;
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
+import '../../domain/rules.dart' show formatArabicProse;
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
@@ -14,6 +15,7 @@ import '../widgets/common.dart';
 import '../widgets/coptic_cross.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/milestone_card.dart';
+import '../widgets/poster_system.dart';
 
 class AboutPage extends ConsumerStatefulWidget {
   final String? highlightId;
@@ -44,7 +46,9 @@ class _AboutPageState extends ConsumerState<AboutPage> {
     final hasMilestones = f.showAboutMilestones && (ref.watch(milestonesProvider).value?.isNotEmpty ?? false);
     final hasSaints = f.enabled(Sections.saints) && (ref.watch(saintsProvider).value?.isNotEmpty ?? false);
     final showServing = f.enabled(Sections.priests), showDeparted = f.enabled(Sections.departedPriests);
-    final priests = (showServing || showDeparted) ? (ref.watch(priestsProvider).value ?? const <Priest>[]) : const <Priest>[];
+    final priests = (showServing || showDeparted)
+        ? (ref.watch(priestsProvider).value ?? const <Priest>[]).where((p) => !isTestOrDraftPriest(p)).toList()
+        : const <Priest>[];
     final hasPriests = (showServing && priests.any((p) => !p.departed)) || (showDeparted && priests.any((p) => p.departed));
     return <(String, String, IconData, GlobalKey)>[
       if (hasHistory) ('history', context.tr('aboutJumpHistory'), Icons.history_edu_rounded, _historyKey),
@@ -56,15 +60,36 @@ class _AboutPageState extends ConsumerState<AboutPage> {
 
   Widget _buildJumpChips(List<(String, String, IconData, GlobalKey)> jumps) {
     if (jumps.length < 2) return const SizedBox.shrink();
-    final style = OutlinedButton.styleFrom(minimumSize: const Size(48, 48));
+    final pal = context.pal;
+    final poster = pal.poster;
+    final style = OutlinedButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      backgroundColor: poster.parchmentSurface,
+      foregroundColor: poster.parchmentInk,
+      side: BorderSide(color: poster.goldBorder, width: 1.2),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      shape: const StadiumBorder(),
+      textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+    );
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Wrap(
-        key: const Key('aboutSectionJumps'), spacing: 8, runSpacing: 8,
-        children: [
-          for (final (id, label, icon, key) in jumps)
-            OutlinedButton.icon(key: Key('aboutJump-$id'), style: style, onPressed: () => _jumpTo(key), icon: Icon(icon, size: 18), label: Text(label)),
-        ],
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Center(
+        child: Wrap(
+          key: const Key('aboutSectionJumps'),
+          alignment: WrapAlignment.center,
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            for (final (id, label, icon, key) in jumps)
+              OutlinedButton.icon(
+                key: Key('aboutJump-$id'),
+                style: style,
+                onPressed: () => _jumpTo(key),
+                icon: Icon(icon, size: 18, color: pal.primary),
+                label: Text(label),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -99,27 +124,40 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                 s.altars.isEmpty,
             loading: const SkeletonBox(height: 160, radius: 16),
             builder: (context, s) {
-              final bishop = context.pick(s.bishopAr, s.bishopEn).trim();
-              final history = context.pick(s.historyAr, s.historyEn).trim();
+              final pal = context.pal;
+              final poster = pal.poster;
+              final bishop = formatArabicProse(context.pick(s.bishopAr, s.bishopEn).trim(), arabic: context.isAr);
+              final history = formatArabicProse(context.pick(s.historyAr, s.historyEn).trim(), arabic: context.isAr);
               return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 if (bishop.isNotEmpty || history.isNotEmpty)
                   HighlightTarget(
                     highlighted: highlightId == 'history',
-                    child: Card(
-                      key: const Key('aboutHistoryCard'),
-                      child: Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          if (bishop.isNotEmpty)
-                            IconLine(Icons.workspace_premium_rounded, '${context.tr('bishop')}: $bishop',
-                                style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.primary)),
-                          if (bishop.isNotEmpty && history.isNotEmpty) const SizedBox(height: 8),
-                          if (history.isNotEmpty)
-                            for (final (idx, para) in splitHistoryParagraphs(history).indexed) ...[
-                              if (idx > 0) const SizedBox(height: Space.m),
-                              Text(para, style: const TextStyle(height: 1.9, fontSize: 15)),
-                            ],
-                        ]),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 740),
+                        child: PosterSurfaceCard(
+                          key: const Key('aboutHistoryCard'),
+                          variant: PosterSurfaceVariant.parchment,
+                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 22),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            if (bishop.isNotEmpty)
+                              IconLine(Icons.workspace_premium_rounded, '${context.tr('bishop')}: $bishop',
+                                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: pal.primary)),
+                            if (bishop.isNotEmpty && history.isNotEmpty) const SizedBox(height: 12),
+                            if (history.isNotEmpty)
+                              for (final (idx, para) in splitHistoryParagraphs(history).indexed) ...[
+                                if (idx > 0) const SizedBox(height: Space.m),
+                                Text(
+                                  para,
+                                  style: TextStyle(
+                                    height: 1.95,
+                                    fontSize: 16.5,
+                                    color: poster.parchmentInk,
+                                  ),
+                                ),
+                              ],
+                          ]),
+                        ),
                       ),
                     ),
                   ),
@@ -129,23 +167,27 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                     highlighted: highlightId == 'altars',
                     child: ResponsiveGrid(minItemWidth: 260, children: [
                       for (final a in s.altars)
-                        Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Row(children: [
-                              CopticCross(
-                                  size: 30,
-                                  color: a.kind == 'main'
-                                      ? context.pal.ornament
-                                      : Color.lerp(context.pal.primary, context.pal.background, 0.15)!),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(context.pick(a.nameAr, a.nameEn),
-                                    style: TextStyle(
-                                        fontWeight: a.kind == 'main' ? FontWeight.w800 : FontWeight.w600, height: 1.5)),
+                        PosterSurfaceCard(
+                          variant: PosterSurfaceVariant.parchment,
+                          padding: const EdgeInsets.all(14),
+                          child: Row(children: [
+                            CopticCross(
+                                size: 30,
+                                color: a.kind == 'main'
+                                    ? pal.ornament
+                                    : Color.lerp(pal.primary, pal.background, 0.15)!),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                formatArabicProse(context.pick(a.nameAr, a.nameEn), arabic: context.isAr),
+                                style: TextStyle(
+                                  fontWeight: a.kind == 'main' ? FontWeight.w800 : FontWeight.w600,
+                                  height: 1.5,
+                                  color: poster.parchmentInk,
+                                ),
                               ),
-                            ]),
-                          ),
+                            ),
+                          ]),
                         ),
                     ]),
                   ),
@@ -166,7 +208,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
             builder: (context, items) => ResponsiveGrid(
               maxColumns: 2,
               minItemWidth: 340,
-              equalRowHeights: true,
+              equalRowHeights: false,
               children: [
                 for (final m in items)
                   HighlightTarget(
@@ -198,7 +240,8 @@ class _AboutPageState extends ConsumerState<AboutPage> {
             child: AsyncSection<List<Priest>>(
               provider: priestsProvider,
               retry: priestsProvider,
-              builder: (context, priests) {
+              builder: (context, rawPriests) {
+                final priests = rawPriests.where((p) => !isTestOrDraftPriest(p)).toList();
                 final serving = showServing ? priests.where((p) => !p.departed).toList() : <Priest>[];
                 final departed = showDeparted ? priests.where((p) => p.departed).toList() : <Priest>[];
                 if (serving.isEmpty && departed.isEmpty && waitingForPages) return const SkeletonList(count: 2);
@@ -208,23 +251,29 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                     if (serving.isEmpty)
                       const EmptyState()
                     else
-                      ResponsiveGrid(children: [
-                        for (final p in serving)
+                      ResponsiveGrid(
+                        equalRowHeights: true,
+                        children: [
+                          for (final p in serving)
+                            HighlightTarget(
+                              highlighted: highlightId != null && highlightId == p.id,
+                              child: PriestCard(p, key: ValueKey('aboutCard-${p.id}')),
+                            ),
+                        ],
+                      ),
+                  ],
+                  if (departed.isNotEmpty) ...[
+                    SectionTitle(context.tr('departedPriests'), icon: Icons.local_florist_rounded),
+                    ResponsiveGrid(
+                      equalRowHeights: true,
+                      children: [
+                        for (final p in departed)
                           HighlightTarget(
                             highlighted: highlightId != null && highlightId == p.id,
                             child: PriestCard(p, key: ValueKey('aboutCard-${p.id}')),
                           ),
-                      ]),
-                  ],
-                  if (departed.isNotEmpty) ...[
-                    SectionTitle(context.tr('departedPriests'), icon: Icons.local_florist_rounded),
-                    ResponsiveGrid(children: [
-                      for (final p in departed)
-                        HighlightTarget(
-                          highlighted: highlightId != null && highlightId == p.id,
-                          child: PriestCard(p, key: ValueKey('aboutCard-${p.id}')),
-                        ),
-                    ]),
+                      ],
+                    ),
                   ],
                 ]);
               },
@@ -239,63 +288,157 @@ class PriestCard extends StatelessWidget {
   final Priest p;
   const PriestCard(this.p, {super.key});
 
+  /// Trims a redundant leading ordination sentence from [bio] when the same
+  /// ordination year is already displayed in the card metadata row (P2.2).
+  static String _trimRedundantOrdination(String bio, String ordinationDate) {
+    final trimmed = bio.trim();
+    if (trimmed.isEmpty || ordinationDate.trim().isEmpty) return trimmed;
+    final yearMatch = RegExp(r'\b(19|20)\d{2}\b').firstMatch(ordinationDate);
+    if (yearMatch == null) return trimmed;
+    final year = yearMatch.group(0)!;
+    final sentences = trimmed.split(RegExp(r'(?<=[.؟!])\s+'));
+    if (sentences.length >= 2 &&
+        (sentences.first.contains('سيم') || sentences.first.contains('رُسِم') || sentences.first.toLowerCase().contains('ordained')) &&
+        sentences.first.contains(year)) {
+      return sentences.skip(1).join(' ').trim();
+    }
+    return trimmed;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final name = context.isAr ? p.name : (p.nameEn.isNotEmpty ? p.nameEn : p.name);
+    final pal = context.pal;
+    final poster = pal.poster;
+    final name = formatArabicProse(
+      context.isAr ? p.name : (p.nameEn.isNotEmpty ? p.nameEn : p.name),
+      arabic: context.isAr,
+    );
     final detail = cardDetailPath(DetailKind.priest, p.id, p.details, hasContent: itemHasDetailOnlyContent(p));
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      color: p.departed ? context.pal.surfaceAlt : context.pal.surface,
-      child: DetailTapArea(
-        path: detail,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          CardCover(
-              collection: 'priests', itemStyle: p.imageStyle, image: p.displayImage, label: name, enlargeOnTap: detail == null),
-          Padding(
-        padding: const EdgeInsets.all(Space.card),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          CardLead(
-            collection: 'priests',
-            itemStyle: p.imageStyle,
-            image: p.displayImage,
-            size: 72,
-            label: name,
-            enlargeOnTap: detail == null,
-            placeholder: CircleAvatar(
-              radius: 34,
-              backgroundColor: p.departed ? context.pal.surface : context.pal.surfaceAlt,
-              child: Icon(Icons.person, size: 36, color: context.pal.primary),
-            ),
+    final rawBio = _trimRedundantOrdination(context.pick(p.bioAr, p.bioEn), p.ordinationDate);
+    final bio = formatArabicProse(rawBio, arabic: context.isAr);
+    final hasDates = p.ordinationDate.isNotEmpty || p.hegumenDate.isNotEmpty || (p.departed && p.departedDate.isNotEmpty);
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      padding: EdgeInsets.zero,
+      child: Container(
+        color: p.departed ? pal.surfaceAlt.withValues(alpha: 0.45) : null,
+        child: DetailTapArea(
+          path: detail,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CardCover(
+                    collection: 'priests',
+                    itemStyle: p.imageStyle,
+                    image: p.displayImage,
+                    label: name,
+                    enlargeOnTap: detail == null,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(Space.card, Space.card, Space.card, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Top header row: portrait + Name & Rank (P0.6 — eliminates L-shaped void).
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            CardLead(
+                              collection: 'priests',
+                              itemStyle: p.imageStyle,
+                              image: p.displayImage,
+                              size: 84,
+                              label: name,
+                              enlargeOnTap: detail == null,
+                              placeholder: Container(
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: poster.goldBorder, width: 1.5),
+                                ),
+                                child: CircleAvatar(
+                                  radius: 38,
+                                  backgroundColor: p.departed
+                                      ? pal.surface
+                                      : pal.ornament.withValues(alpha: pal.dark ? 0.22 : 0.16),
+                                  child: Icon(Icons.person, size: 38, color: pal.primary),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    name,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 16,
+                                      height: 1.35,
+                                      color: poster.parchmentInk,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    context.tr(p.rank == 'hegumen' ? 'hegumen' : 'priest'),
+                                    style: TextStyle(color: pal.goldText, fontWeight: FontWeight.w700, fontSize: 13),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        // Full-width metadata & bio underneath (no L-shaped void).
+                        if (hasDates) ...[
+                          const SizedBox(height: Space.s),
+                          if (p.ordinationDate.isNotEmpty)
+                            IconLine(
+                              Icons.event_outlined,
+                              '${context.tr('ordained')}: ${formatLooseDate(p.ordinationDate, arabic: context.isAr)}',
+                              style: TextStyle(color: poster.parchmentMuted, fontSize: 13.5, height: 1.45),
+                              iconColor: pal.goldText,
+                            ),
+                          if (p.hegumenDate.isNotEmpty)
+                            IconLine(
+                              Icons.workspace_premium_outlined,
+                              '${context.tr('hegumenSince')}: ${formatLooseDate(p.hegumenDate, arabic: context.isAr)}',
+                              style: TextStyle(color: poster.parchmentMuted, fontSize: 13.5, height: 1.45),
+                              iconColor: pal.goldText,
+                            ),
+                          if (p.departed && p.departedDate.isNotEmpty)
+                            IconLine(
+                              Icons.local_florist_outlined,
+                              '${context.tr('departedOn')}: ${formatLooseDate(p.departedDate, arabic: context.isAr)}',
+                              style: TextStyle(color: poster.parchmentMuted, fontSize: 13.5, height: 1.45),
+                              iconColor: pal.goldText,
+                            ),
+                        ],
+                        if (bio.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              bio,
+                              style: TextStyle(color: poster.parchmentMuted, fontSize: 14, height: 1.7),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Space.card, Space.s, Space.card, Space.card),
+                child: detail != null ? DetailsLink(path: detail, title: name, id: p.id) : const SizedBox.shrink(),
+              ),
+            ],
           ),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(name,
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, height: 1.4)),
-              Text(context.tr(p.rank == 'hegumen' ? 'hegumen' : 'priest'),
-                  style: TextStyle(color: context.pal.goldText, fontWeight: FontWeight.w700, fontSize: 12)),
-              if (p.ordinationDate.isNotEmpty || p.hegumenDate.isNotEmpty || (p.departed && p.departedDate.isNotEmpty))
-                const SizedBox(height: Space.xs),
-              if (p.ordinationDate.isNotEmpty)
-                IconLine(Icons.event_outlined,
-                    '${context.tr('ordained')}: ${formatLooseDate(p.ordinationDate, arabic: context.isAr)}'),
-              if (p.hegumenDate.isNotEmpty)
-                IconLine(Icons.workspace_premium_outlined,
-                    '${context.tr('hegumenSince')}: ${formatLooseDate(p.hegumenDate, arabic: context.isAr)}'),
-              if (p.departed && p.departedDate.isNotEmpty)
-                IconLine(Icons.local_florist_outlined,
-                    '${context.tr('departedOn')}: ${formatLooseDate(p.departedDate, arabic: context.isAr)}'),
-              if (context.pick(p.bioAr, p.bioEn).isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(context.pick(p.bioAr, p.bioEn),
-                      style: TextStyle(color: context.pal.muted, fontSize: 13, height: 1.6)),
-                ),
-              if (detail != null) DetailsLink(path: detail, title: name, id: p.id),
-            ]),
-          ),
-        ]),
-      ),
-        ]),
+        ),
       ),
     );
   }
@@ -307,51 +450,90 @@ class SaintCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final name = context.pick(s.nameAr, s.nameEn);
+    final pal = context.pal;
+    final poster = pal.poster;
+    final name = formatArabicProse(context.pick(s.nameAr, s.nameEn), arabic: context.isAr);
     final detail = cardDetailPath(DetailKind.saint, s.id, s.details, hasContent: itemHasDetailOnlyContent(s));
-    final feast = context.pick(s.feastCopticAr, s.feastCopticEn);
-    final gregorian = context.pick(s.feastGregorianAr, s.feastGregorian);
-    final bio = context.pick(s.bioAr, s.bioEn);
-    return Card(
-      clipBehavior: Clip.antiAlias,
+    final feast = formatArabicProse(context.pick(s.feastCopticAr, s.feastCopticEn), arabic: context.isAr);
+    final gregorian = formatArabicProse(context.pick(s.feastGregorianAr, s.feastGregorian), arabic: context.isAr);
+    final bio = formatArabicProse(context.pick(s.bioAr, s.bioEn), arabic: context.isAr);
+    final combinedFeast = [
+      if (feast.isNotEmpty) '${context.tr('feast')}: $feast',
+      if (gregorian.isNotEmpty) gregorian,
+    ].join(' · ');
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      padding: EdgeInsets.zero,
       child: DetailTapArea(
         path: detail,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           CardCover(collection: 'saints', itemStyle: s.imageStyle, image: s.image, label: name, enlargeOnTap: detail == null),
           Padding(
-          padding: const EdgeInsets.all(Space.card),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              // No image: nothing here, the card keeps its text-only look.
-              CardLead(
-                collection: 'saints',
-                itemStyle: s.imageStyle,
-                image: s.image,
-                size: 64,
-                label: name,
-                enlargeOnTap: detail == null,
-              ),
-              Expanded(
-                child: Text(name,
-                    style: TextStyle(
-                        fontWeight: FontWeight.w800, fontSize: 16, color: context.pal.primary)),
-              ),
-            ]),
-            if (feast.isNotEmpty || gregorian.isNotEmpty) ...[
-              const SizedBox(height: Space.s),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                if (feast.isNotEmpty)
-                  Pill('${context.tr('feast')}: $feast', color: context.pal.primary, icon: Icons.event),
-                if (gregorian.isNotEmpty) Pill(gregorian, color: context.pal.muted),
+            padding: const EdgeInsets.all(Space.card),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                // No image: nothing here, the card keeps its text-only look.
+                CardLead(
+                  collection: 'saints',
+                  itemStyle: s.imageStyle,
+                  image: s.image,
+                  size: 68,
+                  label: name,
+                  enlargeOnTap: detail == null,
+                ),
+                Expanded(
+                  child: Text(
+                    name,
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17.5, color: pal.primary, height: 1.35),
+                  ),
+                ),
               ]),
-            ],
-            if (bio.isNotEmpty) ...[
-              const SizedBox(height: Space.m),
-              Text(bio, style: const TextStyle(height: 1.8)),
-            ],
-            if (detail != null) DetailsLink(path: detail, title: name, id: s.id),
-          ]),
-        ),
+              if (combinedFeast.isNotEmpty) ...[
+                const SizedBox(height: Space.s),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: pal.ornament.withValues(alpha: pal.dark ? 0.22 : 0.16),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: poster.goldBorder),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ExcludeSemantics(child: Icon(Icons.event_rounded, size: 16, color: pal.goldText)),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          combinedFeast,
+                          style: TextStyle(
+                            color: poster.parchmentInk,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (bio.isNotEmpty) ...[
+                const SizedBox(height: Space.m),
+                Text(
+                  bio,
+                  style: TextStyle(
+                    height: 1.85,
+                    fontSize: 15.5,
+                    color: poster.parchmentInk,
+                  ),
+                ),
+              ],
+              if (detail != null) ...[
+                const SizedBox(height: Space.s),
+                DetailsLink(path: detail, title: name, id: s.id),
+              ],
+            ]),
+          ),
         ]),
       ),
     );

@@ -216,7 +216,7 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
           minimumSize: const Size(48, 48),
           backgroundColor: espressoFill,
           foregroundColor: poster.espressoInk,
-          side: BorderSide(color: poster.gold.withValues(alpha: 0.48)),
+          side: BorderSide(color: poster.gold.withValues(alpha: 0.78), width: 1.4),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         ),
         onPressed: handleTap,

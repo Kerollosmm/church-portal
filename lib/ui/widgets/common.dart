@@ -184,6 +184,7 @@ class PageHeader extends ConsumerWidget {
   final Widget? portrait;
   final String backdrop;
   final DateTime? lastUpdated;
+  final bool compact;
   const PageHeader({
     super.key,
     required this.title,
@@ -193,6 +194,7 @@ class PageHeader extends ConsumerWidget {
     this.portrait,
     this.backdrop = ArtAssets.heroWide,
     this.lastUpdated,
+    this.compact = false,
   });
 
   @override
@@ -201,9 +203,82 @@ class PageHeader extends ConsumerWidget {
     final wide = w >= 900;
     final phone = w < 600;
     final pad = phone ? 16.0 : (wide ? 40.0 : 24.0);
+    final sub = subtitle?.trim() ?? '';
+    if (compact) {
+      final pal = context.pal;
+      final poster = pal.poster;
+      return Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: poster.parchmentSurface,
+          border: Border(bottom: BorderSide(color: poster.goldBorder)),
+        ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: kMaxContentWidth),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(pad, wide ? 18 : 14, pad, wide ? 16 : 14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (icon != null) ...[
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: pal.primary.withValues(alpha: pal.dark ? 0.22 : 0.10),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: poster.goldBorder),
+                          ),
+                          child: Icon(icon, size: 20, color: pal.primary),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Flexible(
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            title,
+                            textAlign: TextAlign.center,
+                            style: displayStyle(
+                              context,
+                              size: wide ? 28 : (phone ? 22 : 24),
+                              color: pal.primary,
+                              height: 1.25,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (sub.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 680),
+                      child: Text(
+                        sub,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: poster.parchmentMuted,
+                          fontSize: 14.5,
+                          height: 1.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final motion = ref.watch(featuresProvider.select((f) => f.heroMotion)) && context.pal.allowsHeroMotion;
     final tint = ref.watch(featuresProvider.select((f) => f.heroSeasonTint));
-    final sub = subtitle?.trim() ?? '';
     return Stack(
       children: [
         Positioned.fill(
@@ -280,6 +355,7 @@ class CustomizablePageHeader extends ConsumerWidget {
   final String? subtitle;
   final IconData? icon;
   final DateTime? lastUpdated;
+  final bool compact;
   const CustomizablePageHeader({
     super.key,
     required this.pageKey,
@@ -287,6 +363,7 @@ class CustomizablePageHeader extends ConsumerWidget {
     this.subtitle,
     this.icon,
     this.lastUpdated,
+    this.compact = false,
   });
 
   @override
@@ -303,6 +380,7 @@ class CustomizablePageHeader extends ConsumerWidget {
       icon: icon,
       accent: context.trOrNull('accent_$pageKey'),
       lastUpdated: lastUpdated,
+      compact: compact,
     );
   }
 }
@@ -374,18 +452,18 @@ class SectionTitle extends StatelessWidget {
               style: displayStyle(context, size: compact ? 20 : (wide ? 38 : 28), color: primary, height: 1.3),
             ),
           ),
-          SizedBox(height: compact ? 4 : 6),
+          SizedBox(height: compact ? 6 : 8),
           ExcludeSemantics(
             child: Container(
-              width: compact ? 110 : 170,
-              height: compact ? 4 : 8,
+              width: compact ? 96 : 148,
+              height: 1.5,
               decoration: BoxDecoration(
                 borderRadius: const BorderRadius.all(Radius.circular(99)),
                 gradient: LinearGradient(colors: [
-                  context.pal.ribbon.withValues(alpha: 0),
-                  context.pal.ribbon.withValues(alpha: 0.7),
-                  context.pal.ribbon.withValues(alpha: 0),
-                ]), // decorative
+                  context.pal.poster.gold.withValues(alpha: 0),
+                  context.pal.poster.gold.withValues(alpha: context.pal.dark ? 0.85 : 0.72),
+                  context.pal.poster.gold.withValues(alpha: 0),
+                ]),
               ),
             ),
           ),
@@ -848,7 +926,8 @@ class TimeRangeText extends StatelessWidget {
   final String start, end;
   final bool large;
   final Color? color;
-  const TimeRangeText(this.start, this.end, {super.key, this.large = false, this.color});
+  final bool arabicIndic;
+  const TimeRangeText(this.start, this.end, {super.key, this.large = false, this.color, this.arabicIndic = false});
 
   @override
   Widget build(BuildContext context) {
@@ -856,7 +935,8 @@ class TimeRangeText extends StatelessWidget {
     if (start.trim().isEmpty) return const SizedBox.shrink();
     final ar = context.isAr;
     final raw = ar ? formatRangeArabic(start, end) : formatRangeLatin(start, end);
-    final text = raw.isEmpty ? '' : (ar ? '\u2067$raw\u2069' : '\u2066$raw\u2069');
+    final formatted = (ar && arabicIndic) ? toArabicDigits(raw) : raw;
+    final text = formatted.isEmpty ? '' : (ar ? '\u2067$formatted\u2069' : '\u2066$formatted\u2069');
     return Text(
       text,
       textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
@@ -869,6 +949,10 @@ String weekdayLabel(BuildContext context, int? wd) => weekdayName(wd, arabic: co
 
 /// Localised digits for small numbers in running text.
 String localDigits(BuildContext context, String s) => context.isAr ? toArabicDigits(s) : s;
+
+/// Converts ASCII digits to Arabic-Indic in Arabic prose while preserving URLs
+/// and email addresses.
+String localProseDigits(BuildContext context, String s) => context.isAr ? localizeArabicDisplayDigits(s) : s;
 
 /// Site footer (FR-G-04): church name and address, quick phone numbers,
 /// official social icons, quick links and an optional admin note, each

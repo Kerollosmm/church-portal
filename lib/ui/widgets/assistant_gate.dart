@@ -26,14 +26,20 @@ class AssistantGate extends ConsumerWidget {
       setDocumentRouteMeta(path: '/ask', indexable: false, title: context.documentTitle(context.tr('ask')));
       return PageBody(
         header: CustomizablePageHeader(
-            pageKey: CustomizablePages.ask, title: context.tr('askTitle'), icon: Icons.auto_awesome_rounded),
+            pageKey: CustomizablePages.ask,
+            title: context.tr('askTitle'),
+            icon: Icons.auto_awesome_rounded,
+            compact: true),
         children: [ErrorState(onRetry: () => ref.invalidate(settingsProvider))],
       );
     }
     if (!settings.hasValue && settings.isLoading) {
       return Column(children: [
         CustomizablePageHeader(
-            pageKey: CustomizablePages.ask, title: context.tr('askTitle'), icon: Icons.auto_awesome_rounded),
+            pageKey: CustomizablePages.ask,
+            title: context.tr('askTitle'),
+            icon: Icons.auto_awesome_rounded,
+            compact: true),
         const Expanded(child: Center(child: CircularProgressIndicator())),
       ]);
     }
@@ -58,7 +64,10 @@ class AssistantUnavailablePage extends ConsumerWidget {
     final actions = _buildUnavailableActions(context, ref);
     return PageBody(
       header: CustomizablePageHeader(
-          pageKey: CustomizablePages.ask, title: context.tr('askTitle'), icon: Icons.auto_awesome_rounded),
+          pageKey: CustomizablePages.ask,
+          title: context.tr('askTitle'),
+          icon: Icons.auto_awesome_rounded,
+          compact: true),
       children: [
         const PageIntro(pageKey: CustomizablePages.ask),
         EmptyState(message: context.tr('askUnavailable'), icon: Icons.smart_toy_outlined),

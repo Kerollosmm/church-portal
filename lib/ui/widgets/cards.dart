@@ -542,43 +542,58 @@ class NextMassCard extends ConsumerWidget {
     if (posterEspresso) {
       final poster = pal.poster;
       final goldInk = espressoGoldInk(pal);
+      final compactHeader = MediaQuery.sizeOf(context).width < 420 || MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.5;
+      final headerTitle = Row(mainAxisSize: MainAxisSize.min, children: [
+        ExcludeSemantics(child: Icon(Icons.access_time_filled_rounded, color: goldInk, size: 22)),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            context.tr(seasonal ? 'nextPrayer' : 'nextMass'),
+            style: displayStyle(context, size: 22, color: poster.espressoInk, height: 1.3),
+          ),
+        ),
+      ]);
+      final scheduleBtn = showScheduleLink
+          ? OutlinedButton.icon(
+              key: const Key('nextMassFullScheduleLink'),
+              onPressed: () => context.go('/mass-schedule'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: goldInk,
+                backgroundColor: espressoTintSurface(pal, 0.14),
+                side: BorderSide(color: poster.gold.withValues(alpha: 0.65), width: 1.2),
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                shape: const StadiumBorder(),
+                textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
+              iconAlignment: IconAlignment.end,
+              icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
+              label: Text(context.tr('fullSchedule')),
+            )
+          : null;
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            key: const Key('nextMassPosterHeader'),
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                ExcludeSemantics(child: Icon(Icons.access_time_filled_rounded, color: goldInk, size: 22)),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    context.tr(seasonal ? 'nextPrayer' : 'nextMass'),
-                    style: displayStyle(context, size: 22, color: poster.espressoInk, height: 1.3),
-                  ),
-                ),
-              ]),
-              if (showScheduleLink)
-                TextButton.icon(
-                  key: const Key('nextMassFullScheduleLink'),
-                  onPressed: () => context.go('/mass-schedule'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: goldInk,
-                    minimumSize: const Size(48, 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14),
-                  ),
-                  iconAlignment: IconAlignment.end,
-                  icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
-                  label: Text(context.tr('fullSchedule')),
-                ),
-            ],
-          ),
+          if (compactHeader)
+            Wrap(
+              key: const Key('nextMassPosterHeader'),
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 6,
+              children: [headerTitle, ?scheduleBtn],
+            )
+          else
+            Row(
+              key: const Key('nextMassPosterHeader'),
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(child: headerTitle),
+                if (scheduleBtn != null) ...[const SizedBox(width: 12), scheduleBtn],
+              ],
+            ),
           Padding(
             padding: const EdgeInsets.only(top: 8, bottom: 14),
             child: ExcludeSemantics(
@@ -658,7 +673,7 @@ class NextMassCard extends ConsumerWidget {
   static String _hm(BuildContext context, DateTime t) {
     final c = CairoTime.fromInstant(t);
     final hm = '${c.hour.toString().padLeft(2, '0')}:${c.minute.toString().padLeft(2, '0')}';
-    return context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm);
+    return context.isAr ? localDigits(context, formatTimeArabic(hm)) : formatTimeLatin(hm);
   }
 
   Widget _espressoPill(
@@ -718,28 +733,30 @@ class NextMassCard extends ConsumerWidget {
     final poster = pal.poster;
     final goldInk = espressoGoldInk(pal);
     final children = <Widget>[];
-    if (r.activeSeasons.isNotEmpty) {
-      final seasonLabel = seasonModeCardLabel(r.activeSeasons, arabic: context.isAr);
-      children.add(Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: posterEspresso
+    final seasonChip = r.activeSeasons.isNotEmpty
+        ? (posterEspresso
             ? _espressoPill(
                 context,
-                seasonLabel,
+                seasonModeCardLabel(r.activeSeasons, arabic: context.isAr),
                 key: const Key('seasonActivePill'),
                 icon: Icons.auto_awesome,
                 maxLines: null,
                 balanced: true,
               )
             : Pill(
-                seasonLabel,
+                seasonModeCardLabel(r.activeSeasons, arabic: context.isAr),
                 maxLines: null, // every active season name must stay readable
                 // Balanced lines: a long name never leaves «ش)» alone (ADR-054).
                 balanced: true,
                 key: const Key('seasonActivePill'),
                 color: context.pal.primary,
                 icon: Icons.auto_awesome,
-              ),
+              ))
+        : null;
+    if (seasonChip != null && r.next == null) {
+      children.add(Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: seasonChip,
       ));
     }
     if (r.happeningNow != null) {
@@ -820,6 +837,7 @@ class NextMassCard extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  ?seasonChip,
                   posterEspresso
                       ? _espressoPill(context, dayPillText)
                       : Pill(dayPillText, color: context.pal.primary),
@@ -827,7 +845,7 @@ class NextMassCard extends ConsumerWidget {
                 ]),
                 const SizedBox(height: 10),
                 Text(
-                  context.pick(n.liturgy.nameAr, n.liturgy.nameEn),
+                  localProseDigits(context, context.pick(n.liturgy.nameAr, n.liturgy.nameEn)),
                   style: TextStyle(
                     fontSize: posterEspresso ? 21 : 20,
                     fontWeight: FontWeight.w800,
@@ -840,6 +858,7 @@ class NextMassCard extends ConsumerWidget {
                   n.liturgy.start,
                   n.liturgy.end,
                   large: true,
+                  arabicIndic: true,
                   color: posterEspresso ? goldInk : null,
                 ),
                 const SizedBox(height: 6),
@@ -1055,12 +1074,24 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
   // protocol-relative link.
   Widget _learnMore(BuildContext context, String link, String title) {
     final label = context.tr('learnMore');
-    return TextButton(
+    final pal = context.pal;
+    final fg = pal.dark ? pal.alert : pal.primary;
+    return OutlinedButton.icon(
       onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
       // The notice box stays light on every theme: a light (dark-theme)
       // primary would vanish on it.
-      style: context.pal.dark ? TextButton.styleFrom(foregroundColor: context.pal.alert) : null,
-      child: Semantics(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: fg,
+        backgroundColor: pal.alert.withValues(alpha: 0.08),
+        side: BorderSide(color: pal.alert.withValues(alpha: 0.45), width: 1.2),
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+      ),
+      iconAlignment: IconAlignment.end,
+      icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
+      label: Semantics(
         label: actionSemanticLabel(label, title),
         child: ExcludeSemantics(child: Text(label)),
       ),
@@ -1068,55 +1099,75 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
   }
 
   Widget _buildAlertCard(BuildContext context, Alert a, String? resolvedLink, {required bool compact}) {
-    final title = context.pick(a.titleAr, a.titleEn);
-    final body = context.pick(a.bodyAr, a.bodyEn);
+    final title = localProseDigits(context, context.pick(a.titleAr, a.titleEn));
+    final body = localProseDigits(context, context.pick(a.bodyAr, a.bodyEn));
+    final pal = context.pal;
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: Space.m),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: context.pal.alertGround,
-        borderRadius: BorderRadius.circular(14),
-        border: BorderDirectional(start: BorderSide(color: context.pal.alert, width: 5)),
+        color: pal.alertGround,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: pal.alert.withValues(alpha: 0.25)),
+        boxShadow: pal.panelShadow,
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        // Card / banner style: the picture across the top (ADR-023).
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 220),
-          child: CardCover(collection: 'alerts', itemStyle: a.imageStyle, image: a.image, label: title),
-        ),
-        Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            CardLead(
-              collection: 'alerts',
-              itemStyle: a.imageStyle,
-              image: a.image,
-              size: 52,
-              label: title,
-              placeholder: Icon(Icons.campaign_rounded, color: context.pal.alert),
-            ),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Inner accent stripe clipped cleanly to the rounded container
+            // corners instead of BorderDirectional+borderRadius (P1.2).
+            Container(width: 5, color: pal.alert),
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.alert)),
-                if (body.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(body, style: TextStyle(height: 1.5, color: context.pal.ink)),
-                  ),
-                // Phones / large text: the button goes under the text so the
-                // row never overflows.
-                if (compact && resolvedLink != null)
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: _learnMore(context, resolvedLink, title),
-                  ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                // Card / banner style: the picture across the top (ADR-023).
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  child: CardCover(collection: 'alerts', itemStyle: a.imageStyle, image: a.image, label: title),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                    CardLead(
+                      collection: 'alerts',
+                      itemStyle: a.imageStyle,
+                      image: a.image,
+                      size: 52,
+                      label: title,
+                      placeholder: Icon(Icons.campaign_rounded, color: pal.alert),
+                    ),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: pal.alert)),
+                        if (body.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(body, style: TextStyle(height: 1.5, color: pal.ink)),
+                          ),
+                        // Phones / large text: the button goes under the text so the
+                        // row never overflows.
+                        if (compact && resolvedLink != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: _learnMore(context, resolvedLink, title),
+                            ),
+                          ),
+                      ]),
+                    ),
+                    if (!compact && resolvedLink != null) ...[
+                      const SizedBox(width: 12),
+                      _learnMore(context, resolvedLink, title),
+                    ],
+                  ]),
+                ),
               ]),
             ),
-            if (!compact && resolvedLink != null) _learnMore(context, resolvedLink, title),
-          ]),
+          ],
         ),
-      ]),
+      ),
     );
   }
 
@@ -1438,7 +1489,7 @@ class _AddToCalendarButtonState extends State<AddToCalendarButton> {
 
 // Darkened brand fills so white button text meets WCAG AA (>= 4.5:1).
 // Third-party brand colours, not theme colours (palette-exempt).
-const whatsappGreen = Color(0xFF157338); // palette-exempt: WhatsApp brand
+const whatsappGreen = Color(0xFF1F7A4C); // palette-exempt: WhatsApp brand (harmonized)
 const facebookBlue = Color(0xFF145DBF); // palette-exempt: Facebook brand
 const youtubeRed = Color(0xFFD32F2F); // palette-exempt: YouTube brand
 const instagramPink = Color(0xFFC13584); // palette-exempt: Instagram brand
@@ -1502,7 +1553,9 @@ class DetailsLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = context.tr('details');
-    final primary = context.pal.primary;
+    final pal = context.pal;
+    final poster = pal.poster;
+    final primary = pal.primary;
     void open() => context.go(path);
     return Align(
       key: const Key('detailsLink'),
@@ -1513,7 +1566,9 @@ class DetailsLink extends StatelessWidget {
         linkUrl: Uri.tryParse(path),
         label: actionSemanticLabel(label, title),
         child: Material(
-          type: MaterialType.transparency,
+          color: pal.dark ? primary.withValues(alpha: 0.16) : poster.parchmentSurface,
+          shape: StadiumBorder(side: BorderSide(color: poster.goldBorder, width: 1.2)),
+          clipBehavior: Clip.antiAlias,
           child: InkWell(
             key: ValueKey('detailsLink-$id'),
             onTap: open,
@@ -1521,16 +1576,16 @@ class DetailsLink extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                 child: ExcludeSemantics(
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Flexible(
-                        child: Text(label, style: TextStyle(fontWeight: FontWeight.w800, color: primary)),
+                        child: Text(label, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: primary)),
                       ),
                       const SizedBox(width: 6),
-                      Icon(Icons.arrow_forward_rounded, size: 18, color: primary),
+                      Icon(Icons.arrow_forward_rounded, size: 17, color: primary),
                     ],
                   ),
                 ),

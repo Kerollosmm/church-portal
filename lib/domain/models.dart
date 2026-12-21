@@ -912,6 +912,22 @@ class Priest implements Hideable {
   MediaImage? get displayImage => image ?? (isValidImageUrl(photoUrl) ? MediaImage.url(photoUrl) : null);
 }
 
+final _testPriestNameRe = RegExp(
+  r'^(?:a\s+)?test(?:\b|[\s_\-0-9])|^تجرب[ةه](?:\b|[\s_\-0-9])|^اختبار(?:\b|[\s_\-0-9])|^dummy\b|^placeholder\b|^sample\b',
+  caseSensitive: false,
+);
+
+/// Pure-Dart public UI guard that filters obvious test/placeholder priest
+/// records (e.g. `A test 2026-11-30`) so they never leak into public views.
+bool isTestOrDraftPriest(Priest p) {
+  final ar = p.name.trim();
+  final en = p.nameEn.trim();
+  if (ar.isEmpty && en.isEmpty) return true;
+  if (ar.isNotEmpty && _testPriestNameRe.hasMatch(ar)) return true;
+  if (en.isNotEmpty && _testPriestNameRe.hasMatch(en)) return true;
+  return false;
+}
+
 class Milestone implements Hideable {
 
   /// Shown on the public site (false = hidden by an admin, not deleted).

@@ -718,29 +718,32 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
     // is already available in the navigation drawer. On desktop (width >= 600),
     // keep it visible in the AppBar actions when the English site is enabled.
     final showBarLang = ready && width >= 600 && features.englishEnabled;
-    final tabW = wide ? 88.0 : (ultraNarrow ? 54.0 : 64.0);
-    final tabH = wide ? 108.0 : (ultraNarrow ? 58.0 : 64.0);
-    final tabStart = (showBack ? 48.0 : 0.0) + (wide ? 24.0 : 6.0);
-    final titleSpacingVal = wide ? 24.0 : (showBack ? 0.0 : 6.0);
+    final mainBarH = (wide ? 76.0 : 64.0) * textScale.clamp(1.0, 1.45);
+    // Keep the maroon church seal strictly inside the navbar height (no
+    // downward overhang covering the hero or scrolled cards — P0.3).
+    final tabW = wide ? 68.0 : (ultraNarrow ? 54.0 : 58.0);
+    final tabH = wide ? (mainBarH - 4.0) : (ultraNarrow ? 54.0 : (mainBarH - 4.0));
+    final tabStart = (showBack ? 48.0 : 0.0) + (wide ? 16.0 : 6.0);
+    final titleSpacingVal = wide ? 16.0 : (showBack ? 0.0 : 6.0);
     final leadingEnd = showBack ? 48.0 : 0.0;
     final tabSpace = (tabStart + tabW + (wide ? 12.0 : 6.0)) - (leadingEnd + titleSpacingVal);
 
-    // Dynamic nav max width so that AppBar.title is guaranteed enough width
-    // for tabSpace + readable church name & subtitle without cutoff across 1024px–1400px.
-    final compactDesktopNav = wide && width < 1280;
+    // Dynamic nav max width so that AppBar.title maintains a clean single-line
+    // subtitle while all desktop nav items fit at 1366px without overflow
+    // scroll chevrons or redundant hamburger menus (P0.3).
+    final compactDesktopNav = wide && width < 1260;
     final showNotifications = features.routeEnabled('/notifications');
     final hasMoreMenu = compactDesktopNav && (showAsk || showNotifications);
-    final otherActionsWidth = 54.0 /* search */ +
-        (showBarLang ? 54.0 : 0.0) + (showMass ? (context.isAr ? 220.0 : 174.0) : 0.0) + 32.0;
+    final otherActionsWidth = 52.0 /* search */ +
+        (showBarLang ? 52.0 : 0.0) + (showMass ? (context.isAr ? 186.0 : 164.0) : 0.0) + 20.0;
     final minTitleSlot = tabSpace +
         (context.isAr || compactDesktopNav
-            ? 240.0
-            : (width >= 1300 ? 100.0 : 200.0));
+            ? 200.0
+            : (width >= 1300 ? 100.0 : 185.0));
     final maxNavWidth = wide
-        ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.64)
+        ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.68)
         : 0.0;
 
-    final mainBarH = (wide ? 76.0 : 64.0) * textScale.clamp(1.0, 1.45);
     final mainAppBar = AppBar(
       primary: !showTopBar,
       toolbarHeight: mainBarH,
@@ -798,9 +801,10 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                     if (wide)
                       Text(fullName,
                           key: const Key('appBarSubtitle'),
-                          maxLines: 2,
+                          maxLines: 1,
+                          softWrap: false,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, height: 1.2, color: context.pal.muted, fontWeight: FontWeight.w400)),
+                          style: TextStyle(fontSize: 12, height: 1.2, color: context.pal.muted, fontWeight: FontWeight.w500)),
                   ]),
                 ),
               ]);
@@ -1022,8 +1026,8 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                           duration: reducedMotionOf(context) ? Duration.zero : const Duration(milliseconds: 200),
                           curve: Curves.easeOutCubic,
                           builder: (context, t, _) {
-                            final sealW = wide ? tabW + (60.0 - tabW) * t : tabW;
-                            final sealH = wide ? tabH + (72.0 - tabH) * t : tabH;
+                            final sealW = wide ? tabW + (58.0 - tabW) * t : tabW;
+                            final sealH = wide ? tabH + ((mainBarH - 8.0) - tabH) * t : tabH;
                             return SealTabHomeLink(width: sealW, height: sealH, onTap: _goHome);
                           },
                         ),
