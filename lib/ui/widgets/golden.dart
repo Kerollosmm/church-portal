@@ -15,8 +15,10 @@ import 'hero_ambient_spec.dart';
 import 'hero_feather.dart';
 import 'hero_motion_flag.dart';
 import 'hero_video.dart' deferred as hero_clip;
+import 'poster_system.dart';
 
-export 'hero_feather.dart' show BottomFeather, bottomFadeScrimGradient, foldBottomFeatherIntoGradient;
+export 'hero_feather.dart'
+    show BottomFeather, bottomFadeScrimGradient, foldBottomFeatherIntoGradient, goldenHourHeroOverlayGradient;
 
 /// "Golden hour" building blocks (docs/design/direction.md, ADR-022): the
 /// warm backdrop, translucent panels, the hanging seal tab, poster headings,
@@ -55,6 +57,14 @@ class ArtAssets {
         saintMaximusDomadius => 720,
         _ => null,
       };
+
+  /// Responsive hero artwork selection by logical viewport width (`800w` /
+  /// `1000w` / `1200w` tiers).
+  static String heroForWidth(double logicalWidth) {
+    if (logicalWidth < 600) return heroTall;
+    if (logicalWidth < 1100) return heroWideSmall;
+    return heroWide;
+  }
 
   /// Painted art for a patron saint id (decorative fallback when the saint
   /// has no uploaded icon), or null.
@@ -126,17 +136,23 @@ String heroStillAsset({
   return image;
 }
 
-/// Decode width for [asset] at this screen, or null when the screen is already
-/// at least the bitmap's width (a larger request would upscale).
-int? heroCacheWidth(BuildContext context, String asset) =>
-    slotCacheWidth(context, asset, MediaQuery.sizeOf(context).width);
+/// Maximum device pixel ratio used for hero and medallion decode caps.
+const double kHeroMaxDpr = 2.0;
 
-/// Decode width for [asset] inside a slot of [logicalWidth] dp, or null when
-/// the physical slot width is already at least the bitmap's intrinsic width.
-int? slotCacheWidth(BuildContext context, String asset, double logicalWidth) {
+/// Decode width for [asset] at this screen, capped at DPR <= 2.0, or null when
+/// the physical width is already at least the bitmap's intrinsic width.
+int? heroCacheWidth(BuildContext context, String asset) =>
+    slotCacheWidth(context, asset, MediaQuery.sizeOf(context).width, maxDpr: kHeroMaxDpr);
+
+/// Decode width for [asset] inside a slot of [logicalWidth] dp, optionally
+/// capped by [maxDpr], or null when physical width is already at least the
+/// bitmap's intrinsic width.
+int? slotCacheWidth(BuildContext context, String asset, double logicalWidth, {double? maxDpr}) {
   final cap = ArtAssets.pixelWidth(asset);
   if (cap == null) return null;
-  final px = (logicalWidth * MediaQuery.devicePixelRatioOf(context)).round();
+  final rawDpr = MediaQuery.devicePixelRatioOf(context);
+  final dpr = maxDpr == null ? rawDpr : math.min(rawDpr, maxDpr);
+  final px = (logicalWidth * dpr).round();
   if (px <= 0 || px >= cap) return null;
   return px;
 }
@@ -287,9 +303,9 @@ class SealTab extends StatelessWidget {
   }
 }
 
-/// Poster heading: an optional calligraphic accent word (Ruqaa, script red)
-/// sitting on top of a heavy display title (Lalezar, primary), then a soft
-/// brown rule. Centred, like the posters. The title is the semantic header.
+/// Poster heading: delegates to [PosterSectionHeader] with calligraphic accent
+/// (`Ruqaa`), heavy display title (`Lalezar`), and antique-gold fade rule.
+/// Preserves [title] and `Semantics(header: true)` for existing callers/tests.
 class PosterHeading extends StatelessWidget {
   final String title;
   final String? accent;
@@ -306,39 +322,12 @@ class PosterHeading extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final primary = context.pal.primary;
-    // The glow is the scene colour (warm cream, or black on a dark theme).
-    final halo = context.pal.glow;
-    final shadows = glow
-        ? [Shadow(color: halo.withValues(alpha: 0.95), blurRadius: 18), Shadow(color: halo.withValues(alpha: 0.9), blurRadius: 4)]
-        : null;
-    final cross = align == TextAlign.center ? CrossAxisAlignment.center : CrossAxisAlignment.start;
-    return Column(
-      crossAxisAlignment: cross,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (accent != null && accent!.isNotEmpty) ...[
-          ExcludeSemantics(
-            child: Text(
-              accent!,
-              textAlign: align,
-              style: AppFonts.script(size: size * 0.74, height: 1.35, color: context.pal.script).copyWith(shadows: shadows),
-            ),
-          ),
-          const SizedBox(height: 4),
-        ],
-        Semantics(
-          header: true,
-          child: Text(
-            title,
-            textAlign: align,
-            style: displayStyle(context, size: size, color: primary, height: 1.25).copyWith(shadows: shadows),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => PosterSectionHeader(
+        title: title,
+        accent: accent,
+        titleSize: size,
+        textAlign: align,
+      );
 }
 
 /// Pill-shaped title ribbon (sepia brown fading out at both ends, cream
@@ -965,6 +954,10 @@ class _HeroStageState extends State<HeroStage>
     final stage = ExcludeSemantics(
       child: ClipRect(
         child: Stack(fit: StackFit.expand, children: [
+          ColoredBox(
+            key: const Key('heroBaseFill'),
+            color: art.dark ? art.background : AppColors.posterBrown,
+          ),
           kenBurns
               ? AnimatedBuilder(
                   animation: _clock,
@@ -1034,12 +1027,39 @@ class _HeroStageState extends State<HeroStage>
                 );
               }(),
             ),
-          // Smoothstep canvas-scrim dissolve at the bottom edge (zero ShaderMask saveLayer).
+          // Folded golden-hour warmth + subtle espresso depth + smoothstep ivory
+          // mist dissolve at the bottom edge (single pass, zero ShaderMask).
           if (widget.fadeBottom)
             IgnorePointer(
               child: DecoratedBox(
                 key: const Key('heroBottomFade'),
-                decoration: BoxDecoration(gradient: bottomFadeScrimGradient(art.background)),
+                decoration: BoxDecoration(
+                  gradient: goldenHourHeroOverlayGradient(
+                    canvasColor: art.background,
+                    warmthColor: art.poster.glow,
+                    espressoColor: art.poster.espressoSurface,
+                    dark: art.dark,
+                    fadeBottom: true,
+                  ),
+                ),
+              ),
+            ),
+          // Tiny static cached bezier mist arc dissolving the lower horizon
+          // into the page parchment (`shouldRepaint => false`, zero bitmaps).
+          if (widget.fadeBottom)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 44,
+              child: RepaintBoundary(
+                key: ValueKey<int>(art.background.toARGB32()),
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    key: const Key('heroMistArc'),
+                    painter: _HeroMistArcPainter(art.background),
+                  ),
+                ),
               ),
             ),
         ]),
@@ -1060,32 +1080,58 @@ class _HeroStageState extends State<HeroStage>
   }
 }
 
-/// Gold haze drifting sideways across the whole stage. The strip is the
-/// cloud texture, its mirror image, then the texture again, so neighbours
-/// meet edge-to-edge without a seam and the loop restarts on an identical
-/// frame; a vertical alpha ramp keeps it a soft veil with no box edge.
+/// Static cached soft cloud/mist bezier arc at the hero's bottom horizon.
+class _HeroMistArcPainter extends CustomPainter {
+  final Color color;
+  const _HeroMistArcPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final path = Path()
+      ..moveTo(0, size.height)
+      ..lineTo(0, size.height * 0.62)
+      ..quadraticBezierTo(size.width * 0.28, size.height * 0.14, size.width * 0.52, size.height * 0.42)
+      ..quadraticBezierTo(size.width * 0.76, size.height * 0.68, size.width, size.height * 0.28)
+      ..lineTo(size.width, size.height)
+      ..close();
+    final paint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [color.withValues(alpha: 0.0), color.withValues(alpha: 0.65), color],
+        stops: const [0.0, 0.55, 1.0],
+      ).createShader(Offset.zero & size);
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(_HeroMistArcPainter old) => false;
+}
+
+/// Gold haze drifting sideways across the whole stage without any `ShaderMask`
+/// `saveLayer`. The strip is the cloud texture, its mirror image, then the
+/// texture again, so neighbours meet edge-to-edge without a seam and the loop
+/// restarts on an identical frame.
 class _HazeDrift extends StatelessWidget {
   final Animation<double> clock;
   const _HazeDrift({required this.clock});
 
-  static Shader _veil(Rect r) => LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [for (final (a, _) in HeroAmbientSpec.hazeVeil) Color.fromRGBO(0, 0, 0, a)],
-        stops: [for (final (_, s) in HeroAmbientSpec.hazeVeil) s],
-      ).createShader(r);
-
   @override
-  Widget build(BuildContext context) => ShaderMask(
+  Widget build(BuildContext context) => LayoutBuilder(
         key: const Key('heroHaze'),
-        blendMode: BlendMode.dstIn,
-        shaderCallback: _veil,
-        child: LayoutBuilder(builder: (context, c) {
+        builder: (context, c) {
           final w = c.maxWidth, h = c.maxHeight;
-          final dpr = MediaQuery.devicePixelRatioOf(context);
+          final dpr = math.min(MediaQuery.devicePixelRatioOf(context), kHeroMaxDpr);
           final px = w.isFinite ? (w * dpr).round().clamp(1, ArtAssets.pixelWidth(ArtAssets.clouds)!) : 960;
           Widget tile(bool mirror) {
-            final img = Image.asset(ArtAssets.clouds, fit: BoxFit.cover, gaplessPlayback: true, cacheWidth: px);
+            final img = Image.asset(
+              ArtAssets.clouds,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              opacity: const AlwaysStoppedAnimation<double>(0.24),
+              cacheWidth: px,
+            );
             return SizedBox(width: w, height: h, child: mirror ? Transform.flip(flipX: true, child: img) : img);
           }
 
@@ -1104,7 +1150,7 @@ class _HazeDrift extends StatelessWidget {
               child: child,
             ),
           );
-        }),
+        },
       );
 }
 

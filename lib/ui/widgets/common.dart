@@ -1290,6 +1290,29 @@ class _FooterState extends ConsumerState<Footer> {
                     ),
                   ),
                 ),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: 2,
+                  child: DecoratedBox(
+                    key: const Key('footerGoldRule'),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: AlignmentDirectional.centerStart,
+                        end: AlignmentDirectional.centerEnd,
+                        colors: [
+                          Colors.transparent,
+                          context.pal.poster.goldDeep,
+                          context.pal.poster.gold,
+                          context.pal.poster.goldDeep,
+                          Colors.transparent,
+                        ],
+                        stops: const [0.0, 0.18, 0.5, 0.82, 1.0],
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -1310,8 +1333,11 @@ class _FooterState extends ConsumerState<Footer> {
                   padding: EdgeInsets.all(wide ? 28 : 18),
                   decoration: BoxDecoration(
                     color: context.pal.panel,
-                    borderRadius: BorderRadius.circular(kPanelRadius),
-                    border: Border.all(color: context.pal.ornamentLine),
+                    borderRadius: BorderRadius.circular(kPosterRadius),
+                    border: Border.all(
+                      color: context.pal.poster.goldBorder.withValues(alpha: 0.55),
+                      width: kPosterBorderWidth,
+                    ),
                     boxShadow: context.pal.panelShadow,
                   ),
                   child: Column(
