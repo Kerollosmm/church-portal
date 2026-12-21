@@ -85,6 +85,7 @@ Future<GoRouter> _pumpRouterApp(
   AssistantSettings? assistantSettings,
   bool withWhatsApp = true,
   Locale locale = const Locale('en'),
+  Stream<DateTime>? nowStream,
 }) async {
   tester.view.physicalSize = const Size(900, 1400);
   tester.view.devicePixelRatio = 1;
@@ -118,6 +119,7 @@ Future<GoRouter> _pumpRouterApp(
       firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
       assistantModelProvider.overrideWithValue(model),
       assistantUsageStoreProvider.overrideWith((_) async => usage ?? MemoryUsageStore()),
+      if (nowStream != null) nowProvider.overrideWith((_) => nowStream),
     ],
     child: MaterialApp.router(
       locale: locale,
@@ -665,6 +667,224 @@ void main() {
         ),
         (true, 1, false, true, 0, 2),
       );
+    });
+
+    test('computeEffectiveRemaining clears daily server locks and snapshots on next Cairo day', () {
+      const zeroIpDay = ServerQuotaSnapshot(remaining: 0, limit: 3, scope: ServerQuotaScope.ipDay);
+      const zeroDevice = ServerQuotaSnapshot(remaining: 0, limit: 10, scope: ServerQuotaScope.device);
+      const zeroIpMinute = ServerQuotaSnapshot(
+        remaining: 0,
+        limit: 4,
+        scope: ServerQuotaScope.ipMinute,
+        retryAfterSeconds: 60,
+      );
+
+      // Same Cairo day: daily caps lock remaining to 0; ipMinute burst never locks.
+      expect(
+        computeEffectiveRemaining(
+          localRemaining: 5,
+          serverQuota: zeroIpDay,
+          serverLimitOutcome: AssistantOutcome.serverRateLimitedDay,
+          serverQuotaDay: '20261215',
+          todayCairoDay: '20261215',
+        ),
+        0,
+      );
+      expect(
+        computeEffectiveRemaining(
+          localRemaining: 5,
+          serverQuota: null,
+          serverLimitOutcome: AssistantOutcome.serverBusyOrQuota,
+          serverQuotaDay: '20261215',
+          todayCairoDay: '20261215',
+        ),
+        0,
+      );
+      expect(
+        computeEffectiveRemaining(
+          localRemaining: 5,
+          serverQuota: zeroDevice,
+          serverQuotaDay: '20261215',
+          todayCairoDay: '20261215',
+        ),
+        0,
+      );
+      expect(
+        computeEffectiveRemaining(
+          localRemaining: 5,
+          serverQuota: zeroIpMinute,
+          serverQuotaDay: '20261215',
+          todayCairoDay: '20261215',
+        ),
+        5,
+      );
+
+      // Next Cairo day: yesterday's daily server locks and remaining=0 snapshots expire.
+      expect(
+        computeEffectiveRemaining(
+          localRemaining: 10,
+          serverQuota: zeroIpDay,
+          serverLimitOutcome: AssistantOutcome.serverRateLimitedDay,
+          serverQuotaDay: '20261215',
+          todayCairoDay: '20261216',
+        ),
+        10,
+      );
+      expect(
+        computeEffectiveRemaining(
+          localRemaining: 10,
+          serverQuota: null,
+          serverLimitOutcome: AssistantOutcome.serverBusyOrQuota,
+          serverQuotaDay: '20261215',
+          todayCairoDay: '20261216',
+        ),
+        10,
+      );
+      expect(
+        computeEffectiveRemaining(
+          localRemaining: 10,
+          serverQuota: zeroDevice,
+          serverQuotaDay: '20261215',
+          todayCairoDay: '20261216',
+        ),
+        10,
+      );
+    });
+
+    testWidgets('transient upstream_rate_limit does not lock composer and remains retryable', (tester) async {
+      var shouldRateLimit = true;
+      final model = _ScriptedModel((_, _) async {
+        if (shouldRateLimit) {
+          throw const AssistantWorkerException(429, 'upstream_rate_limit');
+        }
+        return 'Friday liturgy is at 7:00 AM.';
+      });
+
+      await _pumpRouterApp(tester, model: model, usage: MemoryUsageStore());
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'When is Friday mass?');
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+
+      // Composer stays enabled, no quota-exhausted banner, and Retry button is available.
+      expect(find.byKey(const Key('askQuotaExhaustedBanner')), findsNothing);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isTrue);
+      expect(find.byKey(const Key('askRetryButton')), findsOneWidget);
+
+      // Retrying once burst clears succeeds in-place.
+      shouldRateLimit = false;
+      await tester.tap(find.byKey(const Key('askRetryButton')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Friday liturgy is at 7:00 AM.'), findsOneWidget);
+      expect(find.byKey(const Key('askRetryButton')), findsNothing);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isTrue);
+    });
+
+    testWidgets('transient ip_cap_minute does not lock composer and remains retryable', (tester) async {
+      var shouldRateLimit = true;
+      final model = _ScriptedModel((_, _) async {
+        if (shouldRateLimit) {
+          throw const AssistantWorkerException(
+            429,
+            'ip_cap_minute',
+            ServerQuotaSnapshot(
+              remaining: 0,
+              limit: 4,
+              scope: ServerQuotaScope.ipMinute,
+              retryAfterSeconds: 60,
+            ),
+            60,
+          );
+        }
+        return 'Sunday liturgy starts at 7:00 AM.';
+      });
+
+      await _pumpRouterApp(tester, model: model, usage: MemoryUsageStore());
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'When is Sunday mass?');
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+
+      // Burst per-minute rate limit must NOT lock the composer or show daily exhausted banner.
+      expect(find.byKey(const Key('askQuotaExhaustedBanner')), findsNothing);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isTrue);
+      expect(find.byKey(const Key('askRetryButton')), findsOneWidget);
+
+      shouldRateLimit = false;
+      await tester.tap(find.byKey(const Key('askRetryButton')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sunday liturgy starts at 7:00 AM.'), findsOneWidget);
+      expect(find.byKey(const Key('askRetryButton')), findsNothing);
+    });
+
+    testWidgets('ip_cap_day lock clears after Cairo midnight while app stays open and survives Day 2 timeout',
+        (tester) async {
+      final nowCtrl = StreamController<DateTime>.broadcast();
+      addTearDown(nowCtrl.close);
+      // 2026-12-15 23:59 Cairo (UTC+2 in winter => 21:59Z)
+      final day1Late = DateTime.utc(2026, 12, 15, 21, 59);
+      // 2026-12-16 00:01 Cairo (UTC+2 in winter => 22:01Z)
+      final day2Early = DateTime.utc(2026, 12, 15, 22, 1);
+
+      var mode = 'ip_cap_day';
+      final model = _ScriptedModel((_, _) async {
+        if (mode == 'ip_cap_day') {
+          throw const AssistantWorkerException(
+            429,
+            'ip_cap_day',
+            ServerQuotaSnapshot(remaining: 0, limit: 3, scope: ServerQuotaScope.ipDay),
+          );
+        }
+        if (mode == 'timeout') {
+          throw TimeoutException('transient timeout');
+        }
+        return 'Next day answer works!';
+      });
+
+      await _pumpRouterApp(
+        tester,
+        model: model,
+        usage: MemoryUsageStore(),
+        nowStream: nowCtrl.stream,
+      );
+      nowCtrl.add(day1Late);
+      await tester.pumpAndSettle();
+
+      // Hit daily server quota lock on Cairo Day 1.
+      await tester.enterText(find.byKey(const Key('askInput')), 'Day 1 question');
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('askQuotaExhaustedBanner')), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isFalse);
+
+      // Advance clock past Cairo midnight while /ask stays open.
+      nowCtrl.add(day2Early);
+      await tester.pumpAndSettle();
+
+      // Exhausted banner clears and composer re-enables automatically.
+      expect(find.byKey(const Key('askQuotaExhaustedBanner')), findsNothing);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isTrue);
+
+      // A transient timeout on Day 2 must NOT re-apply Day 1's remaining=0 snapshot.
+      mode = 'timeout';
+      await tester.enterText(find.byKey(const Key('askInput')), 'Day 2 question');
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('askQuotaExhaustedBanner')), findsNothing);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isTrue);
+      expect(find.byKey(const Key('askRetryButton')), findsOneWidget);
+
+      // Retrying on Day 2 succeeds.
+      mode = 'ok';
+      await tester.tap(find.byKey(const Key('askRetryButton')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Next day answer works!'), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isTrue);
     });
   });
 }
