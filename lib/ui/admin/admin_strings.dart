@@ -1471,6 +1471,8 @@ const Map<String, List<String>> adminStrings = {
     'تاريخ الانتهاء غير صالح — لن يظهر التنبيه للزوار حتى يتم تصحيحه.',
     'Invalid end date — alert will not show to visitors until fixed.',
   ],
+  // Wave 4C: OverviewScreen post-login loading skeleton
+  'overviewLoading': ['جارٍ تحميل لوحة التحكم…', 'Loading dashboard overview…'],
 };
 
 
