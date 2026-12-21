@@ -1403,6 +1403,12 @@ const Map<String, List<String>> adminStrings = {
   'homeAnchorOpenPages': ['فتح الصفحات', 'Open pages'],
   'homeAnchorPatrons': ['شفعاء الكنيسة', 'Patron saints'],
   'homeAnchorPatronsOff': ['قسم شفعاء الكنيسة مقفول حاليًا', 'Patron saints section is currently off'],
+  // Wave 3 (PR 3A): Overview quick-task read-only status badges
+  'overviewTaskLiveOn': ['مباشر', 'Live'],
+  'overviewTaskBannerOn': ['مفعّل', 'On'],
+  'overviewTaskAlertsActive': ['{n} نشط', '{n} active'],
+  'overviewTaskInboxUnread': ['{n} غير مقروءة', '{n} unread'],
+  // End Wave 3 (PR 3A)
 };
 
 
