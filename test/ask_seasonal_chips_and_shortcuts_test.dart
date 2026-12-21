@@ -141,7 +141,8 @@ void main() {
 
   _registerPureDartSeasonTests();
   _registerLocalSeasonWidgetTests();
-  _registerShortcutNavigationTests();
+  _registerOfflineAndGatingShortcutTests();
+  _registerErrorAndAuthShortcutTests();
   _registerLayoutAndTouchTargetTests();
 }
 
@@ -218,8 +219,8 @@ void _registerLocalSeasonWidgetTests() {
   });
 }
 
-void _registerShortcutNavigationTests() {
-  group('/ask offline-safe & auth-independent /mass-schedule and /readings shortcuts', () {
+void _registerOfflineAndGatingShortcutTests() {
+  group('/ask offline-safe /mass-schedule and /readings shortcuts & route gating', () {
     testWidgets('renders and navigates starter shortcuts while offline before any send', (tester) async {
       final router = await _pumpAsk(tester, _AskTestConfig()..online = false);
 
@@ -234,6 +235,38 @@ void _registerShortcutNavigationTests() {
       expect((router.routerDelegate.currentConfiguration.uri.path, find.text('READINGS_DEST').evaluate().length), ('/readings', 1));
     });
 
+    testWidgets('respects features.routeEnabled gating for /mass-schedule and /readings', (tester) async {
+      const noSchedule = FeatureSettings(sections: {Sections.schedule: false});
+      await _pumpAsk(tester, _AskTestConfig()..features = noSchedule);
+      expect(
+        (
+          noSchedule.routeEnabled('/mass-schedule'),
+          noSchedule.routeEnabled('/readings'),
+          find.byKey(const Key('askStarterMassScheduleButton')).evaluate().length,
+          find.byKey(const Key('askStarterReadingsButton')).evaluate().length,
+        ),
+        (false, true, 0, 1),
+      );
+
+      await _pumpAsk(
+        tester,
+        _AskTestConfig()
+          ..features = noSchedule
+          ..settingsError = true,
+      );
+      expect(
+        (
+          find.byKey(const Key('askErrorMassScheduleButton')).evaluate().length,
+          find.byKey(const Key('askErrorReadingsButton')).evaluate().length,
+        ),
+        (0, 1),
+      );
+    });
+  });
+}
+
+void _registerErrorAndAuthShortcutTests() {
+  group('/ask error & auth-independent /mass-schedule and /readings shortcuts', () {
     testWidgets('renders and navigates shortcuts on settings error and #475 unconfigured-auth warm-up', (tester) async {
       final errorRouter = await _pumpAsk(tester, _AskTestConfig()..settingsError = true);
       await tester.tap(find.byKey(const Key('askErrorMassScheduleButton')));
@@ -276,34 +309,6 @@ void _registerShortcutNavigationTests() {
       await tester.tap(find.byKey(const Key('askFailureReadingsButton')));
       await tester.pumpAndSettle();
       expect(authRouter.routerDelegate.currentConfiguration.uri.path, '/readings');
-    });
-
-    testWidgets('respects features.routeEnabled gating for /mass-schedule and /readings', (tester) async {
-      const noSchedule = FeatureSettings(sections: {Sections.schedule: false});
-      await _pumpAsk(tester, _AskTestConfig()..features = noSchedule);
-      expect(
-        (
-          noSchedule.routeEnabled('/mass-schedule'),
-          noSchedule.routeEnabled('/readings'),
-          find.byKey(const Key('askStarterMassScheduleButton')).evaluate().length,
-          find.byKey(const Key('askStarterReadingsButton')).evaluate().length,
-        ),
-        (false, true, 0, 1),
-      );
-
-      await _pumpAsk(
-        tester,
-        _AskTestConfig()
-          ..features = noSchedule
-          ..settingsError = true,
-      );
-      expect(
-        (
-          find.byKey(const Key('askErrorMassScheduleButton')).evaluate().length,
-          find.byKey(const Key('askErrorReadingsButton')).evaluate().length,
-        ),
-        (0, 1),
-      );
     });
   });
 }
