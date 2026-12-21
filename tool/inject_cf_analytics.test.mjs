@@ -54,7 +54,7 @@ describe('inject_cf_analytics', () => {
     }
   });
 
-  test('deploy.yml injects CF token only on push/workflow_dispatch to main and before gen_og_shells', () => {
+  test('deploy.yml injects CF token only on push/workflow_dispatch to live branch and before gen_og_shells', () => {
     const deployYmlPath = path.resolve(
       path.dirname(fileURLToPath(import.meta.url)),
       '../.github/workflows/deploy.yml',
@@ -72,8 +72,8 @@ describe('inject_cf_analytics', () => {
     const stepBlock = yml.slice(stepStart, nextStep === -1 ? yml.length : nextStep);
     assert.match(
       stepBlock,
-      /^\s*if:\s*\(github\.event_name\s*==\s*'push'\s*\|\|\s*github\.event_name\s*==\s*'workflow_dispatch'\)\s*&&\s*github\.ref\s*==\s*'refs\/heads\/main'/m,
-      'CF token injection step must run only on push or workflow_dispatch to main',
+      /^\s*if:\s*\(github\.event_name\s*==\s*'push'\s*\|\|\s*github\.event_name\s*==\s*'workflow_dispatch'\)\s*&&\s*github\.ref\s*==\s*'refs\/heads\/(?:main|dev)'/m,
+      'CF token injection step must run only on push or workflow_dispatch to main or dev',
     );
   });
 });
