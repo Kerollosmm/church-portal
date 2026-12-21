@@ -309,12 +309,17 @@ void main() {
 
     test('poster identity tokens define canonical colors, 18px radius, and AAA espresso contrast across seasons', () {
       expect(AppColors.posterBrown.toARGB32(), 0xFF3B2416);
+      expect(AppColors.posterMaroon.toARGB32(), 0xFF4B261C);
       expect(AppColors.posterGold.toARGB32(), 0xFFC59B43);
       expect(AppColors.posterGoldDeep.toARGB32(), 0xFFB58932);
       expect(AppColors.posterParchment.toARGB32(), 0xFFF7F1E5);
       expect(AppColors.posterCreamInk.toARGB32(), 0xFFFDF8EE);
       expect(kPosterRadius, 18.0);
       expect(kPosterEspressoAlpha, 0.92);
+      final goldenPoster = PosterPalette.of(ThemePresets.goldenHour, ThemePresets.palettes[ThemePresets.goldenHour]!);
+      expect(goldenPoster.maroonSurface, 0xFF4B261C);
+      expect(goldenPoster.mist, isNot(0));
+      expect(goldenPoster.glow, isNot(0));
 
       const coreSeasons = [
         ThemePresets.goldenHour,

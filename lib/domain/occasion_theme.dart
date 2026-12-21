@@ -115,6 +115,7 @@ const double kLargeContrast = 3.0;
 /// translucent (`92%` alpha) espresso grounds.
 class PosterPalette {
   static const int canonicalEspresso = 0xFF3B2416;
+  static const int canonicalMaroon = 0xFF4B261C;
   static const int canonicalGold = 0xFFC59B43;
   static const int canonicalGoldDeep = 0xFFB58932;
   static const int canonicalParchment = 0xFFF7F1E5;
@@ -124,6 +125,7 @@ class PosterPalette {
   static const double parchmentAlpha = 0.95;
 
   final int espressoSurface;
+  final int maroonSurface;
   final int espressoInk;
   final int espressoMuted;
   final int parchmentSurface;
@@ -133,11 +135,14 @@ class PosterPalette {
   final int goldDeep;
   final int goldBorder;
   final int activeTabBorder;
+  final int mist;
+  final int glow;
   final int skeletonFill;
   final int sealGround;
 
   const PosterPalette({
     required this.espressoSurface,
+    required this.maroonSurface,
     required this.espressoInk,
     required this.espressoMuted,
     required this.parchmentSurface,
@@ -147,6 +152,8 @@ class PosterPalette {
     required this.goldDeep,
     required this.goldBorder,
     required this.activeTabBorder,
+    required this.mist,
+    required this.glow,
     required this.skeletonFill,
     required this.sealGround,
   });
@@ -181,6 +188,7 @@ class PosterPalette {
 
   List<int> get all => [
         espressoSurface,
+        maroonSurface,
         espressoInk,
         espressoMuted,
         parchmentSurface,
@@ -190,6 +198,8 @@ class PosterPalette {
         goldDeep,
         goldBorder,
         activeTabBorder,
+        mist,
+        glow,
         skeletonFill,
         sealGround,
       ];
@@ -205,6 +215,9 @@ class PosterPalette {
         ThemePresets.marian => 0xFF193052, // deep Marian navy
         _ => _darkenForEspresso(mixColor(canonicalEspresso, palette.primary, 0.25)),
       };
+
+  static int _maroonForKey(String key, int espresso, ThemePalette palette) =>
+      key == ThemePresets.goldenHour ? canonicalMaroon : mixColor(espresso, palette.primary, 0.28);
 
   static int _darkenForEspresso(int color) {
     var c = color;
@@ -234,8 +247,10 @@ class PosterPalette {
   /// distinction while enforcing WCAG AA everywhere and AAA on espresso.
   factory PosterPalette.of(String key, ThemePalette palette) {
     final espresso = _espressoForKey(key, palette);
+    final maroon = _maroonForKey(key, espresso, palette);
     final parchment = key == ThemePresets.goldenHour ? canonicalParchment : palette.surface;
     final (gold, goldDeep) = _metalsForKey(key, palette);
+    final accents = SceneAccents.of(key, palette);
 
     final espressoGrounds = [
       espresso,
@@ -253,10 +268,13 @@ class PosterPalette {
     final parchmentInk = ensureContrast(palette.ink, parchmentGrounds, kBodyContrast);
     final parchmentMuted = ensureContrast(palette.muted, parchmentGrounds, kBodyContrast);
     final activeBorder = key == ThemePresets.holyWeek ? SceneAccents.crimson : gold;
+    final mist = mixColor(parchment, palette.background, 0.35);
+    final glow = accents.glow;
     final skeletonFill = mixColor(parchment, palette.dark ? kWhite : goldDeep, palette.dark ? 0.14 : 0.16);
 
     return PosterPalette(
       espressoSurface: espresso,
+      maroonSurface: maroon,
       espressoInk: espressoInk,
       espressoMuted: espressoMuted,
       parchmentSurface: parchment,
@@ -266,6 +284,8 @@ class PosterPalette {
       goldDeep: goldDeep,
       goldBorder: goldDeep,
       activeTabBorder: activeBorder,
+      mist: mist,
+      glow: glow,
       skeletonFill: skeletonFill,
       sealGround: kWhite,
     );
@@ -275,6 +295,7 @@ class PosterPalette {
   bool operator ==(Object other) =>
       other is PosterPalette &&
       other.espressoSurface == espressoSurface &&
+      other.maroonSurface == maroonSurface &&
       other.espressoInk == espressoInk &&
       other.espressoMuted == espressoMuted &&
       other.parchmentSurface == parchmentSurface &&
@@ -284,6 +305,8 @@ class PosterPalette {
       other.goldDeep == goldDeep &&
       other.goldBorder == goldBorder &&
       other.activeTabBorder == activeTabBorder &&
+      other.mist == mist &&
+      other.glow == glow &&
       other.skeletonFill == skeletonFill &&
       other.sealGround == sealGround;
 

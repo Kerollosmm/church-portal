@@ -76,6 +76,7 @@ class AppColors {
 
   /// Unified church poster identity tokens (UI-1).
   static const posterBrown = Color(PosterPalette.canonicalEspresso);
+  static const posterMaroon = Color(PosterPalette.canonicalMaroon);
   static const posterGold = Color(PosterPalette.canonicalGold);
   static const posterGoldDeep = Color(PosterPalette.canonicalGoldDeep);
   static const posterParchment = Color(PosterPalette.canonicalParchment);
@@ -384,6 +385,8 @@ class PosterColors {
 
   Color get espressoSurface => Color(palette.espressoSurface);
   Color get espressoTranslucent => espressoSurface.withValues(alpha: PosterPalette.espressoAlpha);
+  Color get maroonSurface => Color(palette.maroonSurface);
+  Color get maroonTranslucent => maroonSurface.withValues(alpha: PosterPalette.espressoAlpha);
   Color get espressoInk => Color(palette.espressoInk);
   Color get espressoMuted => Color(palette.espressoMuted);
 
@@ -396,6 +399,10 @@ class PosterColors {
   Color get goldDeep => Color(palette.goldDeep);
   Color get goldBorder => Color(palette.goldBorder);
   Color get activeTabBorder => Color(palette.activeTabBorder);
+  Color get mist => Color(palette.mist);
+  Color mistWash([double alpha = 0.85]) => mist.withValues(alpha: alpha);
+  Color get glow => Color(palette.glow);
+  Color glowWash([double alpha = 0.28]) => glow.withValues(alpha: alpha);
   Color get skeletonFill => Color(palette.skeletonFill);
   Color get sealGround => Color(palette.sealGround);
 }

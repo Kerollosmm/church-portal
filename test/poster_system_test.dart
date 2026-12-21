@@ -9,10 +9,9 @@ import 'helpers/poster_guard_helper.dart';
 Widget _wrapPoster(
   Widget child, {
   String themeKey = ThemePresets.goldenHour,
-  Locale locale = const Locale('ar'),
-  double textScale = 1.0,
-  bool disableAnimations = false,
+  MediaQueryData? media,
 }) {
+  const locale = Locale('ar');
   final palette = ThemePresets.palettes[themeKey]!;
   return MaterialApp(
     locale: locale,
@@ -20,12 +19,9 @@ Widget _wrapPoster(
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: buildTheme(locale, palette: palette, key: themeKey),
     builder: (context, inner) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: TextScaler.linear(textScale),
-        disableAnimations: disableAnimations,
-      ),
+      data: media ?? MediaQuery.of(context),
       child: Directionality(
-        textDirection: locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
+        textDirection: TextDirection.rtl,
         child: inner!,
       ),
     ),
@@ -178,7 +174,7 @@ void main() {
           skeletonHeight: 96,
           semanticLabel: 'جارٍ تحميل القداسات',
         ),
-        disableAnimations: true,
+        media: const MediaQueryData(disableAnimations: true),
       ));
 
       expect(find.byKey(const Key('loadingState')), findsOneWidget);
@@ -353,7 +349,7 @@ void main() {
             ),
           ],
         ),
-        textScale: 2.0,
+        media: const MediaQueryData(size: Size(390, 1200), textScaler: TextScaler.linear(2.0)),
       ));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -374,23 +370,34 @@ import '../../state/providers.dart';
 import '../admin/admin_page.dart';
 import '../pages/home_page.dart';
 ''';
-      final violations = checkPosterSystemImports(badSource);
+      final violations = checkPosterSystemImports(
+        const PosterSourceFile(path: kPosterSystemPath, content: badSource),
+      );
       expect(violations.length, 3);
       expect(violations.every((v) => v.rule == 'forbidden-import'), isTrue);
     });
 
-    test('fails on ShaderMask, BackdropFilter, and Opacity saveLayers', () {
+    test('fails on ShaderMask, BackdropFilter, ImageFilter.blur, Opacity, and AnimatedOpacity', () {
       const badLayers = '''
 Widget build() => BackdropFilter(
+  filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
   child: ShaderMask(
-    child: Opacity(opacity: 0.5, child: const SizedBox()),
+    child: AnimatedOpacity(
+      opacity: 0.8,
+      duration: const Duration(milliseconds: 200),
+      child: Opacity(opacity: 0.5, child: const SizedBox()),
+    ),
   ),
 );
 ''';
-      final violations = checkNoForbiddenLayers(badLayers, path: 'lib/ui/widgets/poster_system.dart');
+      final violations = checkNoForbiddenLayers(
+        const PosterSourceFile(path: kPosterSystemPath, content: badLayers),
+      );
       expect(violations.map((v) => v.rule), [
         'forbidden-layer:BackdropFilter',
+        'forbidden-layer:ImageFilter.blur',
         'forbidden-layer:ShaderMask',
+        'forbidden-layer:AnimatedOpacity',
         'forbidden-layer:Opacity',
       ]);
     });
@@ -402,7 +409,8 @@ Widget b() => const Center(child: CircularProgressIndicator());
 Widget c() => const EmptyState(message: 'none');
 Widget d() => const ErrorBox(message: 'fail');
 ''';
-      final violations = checkMigratedFile(migrated, path: 'lib/ui/pages/sample_page.dart');
+      const sampleFile = PosterSourceFile(path: 'lib/ui/pages/sample_page.dart', content: migrated);
+      final violations = checkMigratedFile(sampleFile);
       expect(violations.map((v) => v.rule), [
         'legacy-card',
         'legacy-loader',
@@ -411,8 +419,7 @@ Widget d() => const ErrorBox(message: 'fail');
       ]);
 
       final allowlisted = checkMigratedFile(
-        migrated,
-        path: 'lib/ui/pages/sample_page.dart',
+        sampleFile,
         allowlist: {'lib/ui/pages/sample_page.dart'},
       );
       expect(allowlisted, isEmpty);
