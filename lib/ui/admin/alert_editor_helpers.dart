@@ -17,12 +17,13 @@ import 'validators/admin_input_parsers.dart' show formatPickedDateTime, isValidU
 export '../../domain/alert_schedule.dart'
     show
         AlertScheduleStatus,
+        AlertScheduleWindow,
         ParsedAlertScheduleBoundary,
+        evaluateAlertScheduleStatus,
         isAlertEndsAtExpired,
         isAlertStartsAtScheduled,
         parseAlertScheduleBoundary,
-        parseAlertScheduleInstant,
-        resolveAlertScheduleStatus;
+        parseAlertScheduleInstant;
 
 /// Semantic urgency presets backed by the existing integer `priority` field (`0..1000`).
 const List<(int value, String labelKey)> alertUrgencyPresets = [
@@ -46,6 +47,21 @@ enum AlertExpiryPreset {
   final String labelKey;
   const AlertExpiryPreset(this.keySuffix, this.labelKey);
 }
+
+/// Evaluates whether an alert is `live`, `scheduled`, `expired`, or `hidden` at [now] in Cairo time.
+AlertScheduleStatus resolveAlertScheduleStatus({
+  required bool active,
+  required bool visible,
+  Object? startsAt,
+  Object? endsAt,
+  DateTime? now,
+}) =>
+    evaluateAlertScheduleStatus(
+      active: active,
+      visible: visible,
+      window: (startsAt: startsAt, endsAt: endsAt, invalidEndsAt: false),
+      now: now,
+    );
 
 /// Formats a quick-expiry preset value as `"YYYY-MM-DD HH:mm"` in Cairo wall time (or `''` for clear).
 String formatAlertExpiryPreset(AlertExpiryPreset preset, DateTime now) {
@@ -173,12 +189,14 @@ class AlertPublishStatusNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final parsedStart = parseAlertScheduleBoundary(startsAt);
     final parsedEnd = parseAlertScheduleBoundary(endsAt, endOfDay: true);
-    final status = resolveAlertScheduleStatus(
+    final status = evaluateAlertScheduleStatus(
       active: active,
       visible: visible,
-      startsAt: parsedStart.instant,
-      endsAt: parsedEnd.instant,
-      invalidEndsAt: invalidEndsAt || parsedEnd.isInvalid,
+      window: (
+        startsAt: parsedStart.instant,
+        endsAt: parsedEnd.instant,
+        invalidEndsAt: invalidEndsAt || parsedEnd.isInvalid,
+      ),
       now: now,
     );
     final style = _statusStyle(context.pal, status);

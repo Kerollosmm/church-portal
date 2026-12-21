@@ -9,12 +9,14 @@ export 'contact_categories.dart' show ContactCategory, ContactKinds, ContactSett
 // ---------------------------------------------------------------- Alerts
 
 bool isAlertVisible(Alert a, DateTime now) =>
-    resolveAlertScheduleStatus(
+    evaluateAlertScheduleStatus(
       active: a.active,
       visible: a.visible,
-      startsAt: a.startsAt,
-      endsAt: a.endsAt,
-      invalidEndsAt: a.hasInvalidEndsAt,
+      window: (
+        startsAt: a.startsAt,
+        endsAt: a.endsAt,
+        invalidEndsAt: a.hasInvalidEndsAt,
+      ),
       now: now,
     ) ==
     AlertScheduleStatus.live;
