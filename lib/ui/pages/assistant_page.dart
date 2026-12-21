@@ -322,7 +322,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
             child: ListView(controller: _scroll, padding: const EdgeInsets.all(16), children: [
               if (scrollHeader) ...[header, const SizedBox(height: 12)],
               const PageIntro(pageKey: CustomizablePages.ask),
-              if (session.messages.isNotEmpty && !session.busy)
+              if (session.messages.any((m) => m.user) && !session.busy)
                 Align(
                   alignment: AlignmentDirectional.centerEnd,
                   child: Padding(

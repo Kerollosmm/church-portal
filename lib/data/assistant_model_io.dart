@@ -54,10 +54,12 @@ ServerQuotaSnapshot? parseWorkerQuotaHeaders(HttpHeaders headers) => ServerQuota
 /// Gemini model allowlist, server-side church system prompt, and per-uid
 /// rate limits. The page still runs [AssistantConversation], so the
 /// per-device Cairo-day limit and per-minute limit are checked first.
-class WorkerAssistantModel implements AssistantModel, AssistantQuotaAware, AssistantServerGrounded {
+class WorkerAssistantModel
+    implements AssistantModel, AssistantQuotaAware, AssistantServerGrounded, AssistantAuthHealthAware {
   final AssistantTokenProvider _tokenProvider;
   final String? endpointUrl;
   ServerQuotaSnapshot? _lastServerQuota;
+  (Object, StackTrace)? _latchedAuthError;
 
   WorkerAssistantModel({
     AssistantTokenProvider? tokenProvider,
@@ -68,9 +70,30 @@ class WorkerAssistantModel implements AssistantModel, AssistantQuotaAware, Assis
   ServerQuotaSnapshot? get lastServerQuota => _lastServerQuota;
 
   @override
-  Future<void> warmUp() async {
+  (Object, StackTrace)? get latchedAuthError => _latchedAuthError;
+
+  void _latchIfAuthDisabled(Object e, StackTrace st) {
+    if (_latchedAuthError == null && isAnonymousAuthDisabledError(e)) {
+      _latchedAuthError = (e, st);
+    }
+  }
+
+  Future<String?> _fetchIdToken({required bool forceRefresh, required Duration timeout}) async {
+    final latched = _latchedAuthError;
+    if (latched != null) Error.throwWithStackTrace(latched.$1, latched.$2);
     try {
-      await _tokenProvider(forceRefresh: false).timeout(const Duration(seconds: 15));
+      return await _tokenProvider(forceRefresh: forceRefresh).timeout(timeout);
+    } catch (e, st) {
+      _latchIfAuthDisabled(e, st);
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> warmUp() async {
+    if (_latchedAuthError != null) return;
+    try {
+      await _fetchIdToken(forceRefresh: false, timeout: const Duration(seconds: 15));
     } catch (e) {
       debugPrint('Assistant: Worker auth warm-up failed: $e');
     }
@@ -78,8 +101,9 @@ class WorkerAssistantModel implements AssistantModel, AssistantQuotaAware, Assis
 
   @override
   Future<void> refreshToken() async {
+    if (_latchedAuthError != null) return;
     try {
-      await _tokenProvider(forceRefresh: true).timeout(const Duration(seconds: 15));
+      await _fetchIdToken(forceRefresh: true, timeout: const Duration(seconds: 15));
     } catch (e) {
       debugPrint('Assistant: Worker auth refresh failed: $e');
     }
@@ -92,6 +116,8 @@ class WorkerAssistantModel implements AssistantModel, AssistantQuotaAware, Assis
     required List<AssistantTurn> history,
     required String prompt,
   }) async {
+    final latched = _latchedAuthError;
+    if (latched != null) Error.throwWithStackTrace(latched.$1, latched.$2);
     final url = (endpointUrl ?? AppConfig.assistantWorkerUrl).trim();
     if (url.isEmpty) throw StateError('ASSISTANT_WORKER_URL is not set');
     final deadline = DateTime.now().add(const Duration(seconds: 45));
@@ -110,7 +136,7 @@ class WorkerAssistantModel implements AssistantModel, AssistantQuotaAware, Assis
     }));
 
     for (var attempt = 0; attempt < 2; attempt++) {
-      final idToken = (await _tokenProvider(forceRefresh: attempt > 0).timeout(remaining()))?.trim() ?? '';
+      final idToken = (await _fetchIdToken(forceRefresh: attempt > 0, timeout: remaining()))?.trim() ?? '';
       if (idToken.isEmpty) {
         throw const AssistantWorkerException(401, 'unauthorized');
       }

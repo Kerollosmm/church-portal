@@ -450,12 +450,19 @@ console.
   them — never got liturgies & co. on a direct visit to `/ask`: `_awaitContent` hit its 10 s timeout and the first
   prompt had empty sections (live: «مواعيد القداسات إيه؟» → "no mass schedule data"). Rule: **any content the
   instruction reads must be watched by the page**, never only read. Watching also preloads the data on page open.
-- **PR #20 (first-call error):** `AssistantModel.warmUp()` mints the App Check token in `initState` (when
-  `firebaseStatus.appCheckActive`; `FirebaseAppCheck.getToken`, 15 s, errors swallowed), and
-  `AssistantConversation.ask` retries a failed or empty call **once** after `retryDelay` (700 ms) — still one
-  question for the limits; quota / rate-limit / bad-request / safety errors are not retried
-  (`isRetryableAssistantError`); the model-unavailable fallback is unchanged. The one-off "تعذّر الحصول على إجابة الآن" on
-  the first question was most likely the first reCAPTCHA Enterprise token racing the call (no client logs to prove it).
+- **PR #20 (first-call error) & ADR-238 (Android anonymous-auth circuit breaker):** `AssistantModel.warmUp()` mints
+  the App Check token (web) or Firebase Auth ID token (Android `WorkerAssistantModel`) in `initState` (when
+  `firebaseStatus.appCheckActive`, 15 s timeout), and `AssistantConversation.ask` retries a failed or empty call **once**
+  after `retryDelay` (700 ms) — still one question for the limits; quota / rate-limit / bad-request / safety /
+  anonymous-auth restriction (`admin-restricted-operation`, `operation-not-allowed`) errors are not retried
+  (`isRetryableAssistantError` returns `false`, `classifyAssistantFailure` returns `AssistantFailureKind.unconfigured`);
+  the model-unavailable fallback is unchanged. When `WorkerAssistantModel.warmUp()` or `generate()` encounters
+  `admin-restricted-operation` or `operation-not-allowed`, it latches `latchedAuthError` (`AssistantAuthHealthAware`) and
+  `AssistantSessionNotifier` latches an in-memory session circuit breaker: `AssistantPage` renders `askErrorUnconfigured`
+  with Contact/Call/WhatsApp actions and no Retry button, further sends short-circuit locally with zero auth/HTTP calls,
+  and Sentry receives at most one redacted `AssistantFailure(FirebaseAuthException)` event per session. Restoration is a
+  manual owner step in Firebase Console (**Authentication → Sign-in method → Anonymous → Enable**; see
+  `documentation/en/operations.md` and `documentation/operations.md`).
 - **Admin-editable** (`settings/assistant`, `/admin` → AI assistant): model, persona instructions, allowed topics,
   refusal (ar/en), welcome text (ar/en; else `askIntro`), `showSuggestions` (default **off**; when on only the admin's
   suggested questions ar/en, ≤ 3 lines — there are no built-in ones since PR #21), `sourceDomains`, `faithReplyAr/En`,

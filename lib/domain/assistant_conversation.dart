@@ -94,6 +94,13 @@ abstract class AssistantQuotaAware {
 /// live grounding Firestore streams and building client instructions (ADR-202).
 abstract class AssistantServerGrounded {}
 
+/// Optional interface implemented by backends (such as [WorkerAssistantModel])
+/// that latch a terminal anonymous-auth configuration failure during warm-up
+/// or send so the session can short-circuit further attempts without `dart:io`.
+abstract class AssistantAuthHealthAware {
+  (Object, StackTrace)? get latchedAuthError;
+}
+
 /// The generative model behind the assistant. The app uses Firebase AI
 /// Logic (`lib/data/assistant_model.dart`); tests use a fake.
 abstract class AssistantModel {
@@ -272,7 +279,15 @@ bool isTransientServerError(Object e) {
 Duration retryDelayFor(Object? lastError, Duration baseDelay) =>
     lastError != null && isTransientServerError(lastError) ? baseDelay * 2 : baseDelay;
 
-const _unconfiguredTokens = ['assistant_worker_url', 'unconfigured'];
+const _authDisabledTokens = ['admin-restricted-operation', 'operation-not-allowed'];
+const _unconfiguredTokens = ['assistant_worker_url', 'unconfigured', ..._authDisabledTokens];
+
+/// Whether [e] indicates Firebase Anonymous Auth is disabled in the project
+/// (`admin-restricted-operation` or `operation-not-allowed`).
+bool isAnonymousAuthDisabledError(Object e) {
+  final t = e.toString().toLowerCase();
+  return _authDisabledTokens.any(t.contains);
+}
 const _throttledTokens = ['app-check/throttled', 'throttled', '403', 'forbidden'];
 const _offlineTokens = [
   'socketexception',
@@ -294,6 +309,7 @@ const _nonRetryableTokens = [
   'forbidden',
   'unconfigured',
   'assistant_worker_url',
+  ..._authDisabledTokens,
   '413',
   'too_large',
   'response_too_large',

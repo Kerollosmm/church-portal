@@ -83,6 +83,7 @@ class AssistantSessionState {
   final ServerQuotaSnapshot? serverQuota;
   final AssistantOutcome? serverLimitOutcome;
   final int usageVersion;
+  final bool authUnconfigured;
 
   const AssistantSessionState({
     this.messages = const [],
@@ -90,6 +91,7 @@ class AssistantSessionState {
     this.serverQuota,
     this.serverLimitOutcome,
     this.usageVersion = 0,
+    this.authUnconfigured = false,
   });
 
   bool get hasInPlaceRetry => messages.any((m) => m.retrying);
@@ -101,6 +103,7 @@ class AssistantSessionState {
     AssistantOutcome? serverLimitOutcome,
     bool clearServerLimit = false,
     int? usageVersion,
+    bool? authUnconfigured,
   }) =>
       AssistantSessionState(
         messages: messages ?? this.messages,
@@ -108,6 +111,7 @@ class AssistantSessionState {
         serverQuota: serverQuota ?? this.serverQuota,
         serverLimitOutcome: clearServerLimit ? null : (serverLimitOutcome ?? this.serverLimitOutcome),
         usageVersion: usageVersion ?? this.usageVersion,
+        authUnconfigured: authUnconfigured ?? this.authUnconfigured,
       );
 }
 
@@ -137,29 +141,62 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   bool _inBackground = false;
   bool _backgroundedDuringAsk = false;
   bool _warmedUp = false;
+  bool _disposed = false;
+  bool _authDisabledLatched = false;
+  bool _authDisabledReported = false;
+
+  @visibleForTesting
+  Future<void>? debugWarmUpFuture;
 
   @override
   AssistantSessionState build() {
+    ref.onDispose(() => _disposed = true);
     conversation = AssistantConversation(
       ref.read(assistantModelProvider),
       defaultModel: AppConfig.geminiModel,
       isBackgrounded: () => _inBackground,
-      onError: (failure, st) {
-        if (failure.isTimeout && (_inBackground || _backgroundedDuringAsk)) return;
-        ErrorReporting.capture(failure, st, section: 'assistant');
-      },
+      onError: _onConversationError,
     );
     _attachUsageStore();
     return const AssistantSessionState();
   }
 
+  void _onConversationError(AssistantFailure failure, StackTrace st) {
+    if (failure.isTimeout && (_inBackground || _backgroundedDuringAsk)) return;
+    if (isAnonymousAuthDisabledError(failure)) {
+      _authDisabledLatched = true;
+      if (_authDisabledReported) return;
+      _authDisabledReported = true;
+    }
+    ErrorReporting.capture(failure, st, section: 'assistant');
+  }
+
+  void _reportAuthDisabledOnce(Object error, StackTrace st, {Iterable<String> secrets = const []}) {
+    if (_authDisabledReported) return;
+    _authDisabledReported = true;
+    ErrorReporting.capture(AssistantFailure.from(error, secrets), st, section: 'assistant');
+  }
+
+  void _latchAuthUnconfigured(Object error, StackTrace st, {Iterable<String> secrets = const []}) {
+    _authDisabledLatched = true;
+    _reportAuthDisabledOnce(error, st, secrets: secrets);
+    if (_disposed) return;
+    final hasNotice = state.messages.any((m) => m.failureKind == AssistantFailureKind.unconfigured);
+    state = state.copyWith(
+      authUnconfigured: true,
+      messages: hasNotice || state.busy ? null : [...state.messages, _failureMsg(AssistantFailureKind.unconfigured, '')],
+    );
+  }
+
   void _attachUsageStore() {
     ref.read(assistantUsageStoreProvider.future).then(
       (u) {
+        if (_disposed) return;
         conversation.limiter.usage ??= u;
         state = state.copyWith(usageVersion: state.usageVersion + 1);
       },
       onError: (Object _) {
+        if (_disposed) return;
         conversation.limiter.usage ??= MemoryUsageStore();
         state = state.copyWith(usageVersion: state.usageVersion + 1);
       },
@@ -169,8 +206,24 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   void warmUpIfNeeded() {
     if (_warmedUp) return;
     _warmedUp = true;
-    if (ref.read(firebaseStatusProvider).appCheckActive) {
-      ref.read(assistantModelProvider).warmUp();
+    if (!ref.read(firebaseStatusProvider).appCheckActive) return;
+    final model = ref.read(assistantModelProvider);
+    debugWarmUpFuture = Future.microtask(() => _runWarmUp(model));
+  }
+
+  Future<void> _runWarmUp(AssistantModel model) async {
+    try {
+      await model.warmUp();
+    } catch (e, st) {
+      if (!_disposed && isAnonymousAuthDisabledError(e)) {
+        _latchAuthUnconfigured(e, st);
+      }
+      return;
+    }
+    if (_disposed) return;
+    final latched = model is AssistantAuthHealthAware ? (model as AssistantAuthHealthAware).latchedAuthError : null;
+    if (latched != null && isAnonymousAuthDisabledError(latched.$1)) {
+      _latchAuthUnconfigured(latched.$1, latched.$2);
     }
   }
 
@@ -184,7 +237,9 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   void resetConversation() {
     if (state.busy) return;
     conversation.clearHistory();
-    state = state.copyWith(messages: const []);
+    state = state.copyWith(
+      messages: state.authUnconfigured ? [_failureMsg(AssistantFailureKind.unconfigured, '')] : const [],
+    );
   }
 
   bool _isOnline() =>
@@ -411,26 +466,52 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     );
   }
 
+  bool _shortCircuitFailure(
+    AssistantFailureKind kind,
+    String q, {
+    int? replaceIndex,
+    VoidCallback? onAccepted,
+  }) {
+    final isRetry = replaceIndex != null && replaceIndex >= 0 && replaceIndex < state.messages.length;
+    final next = List<AssistantMessage>.of(state.messages);
+    if (isRetry) {
+      next[replaceIndex] = _failureMsg(kind, q);
+    } else {
+      onAccepted?.call();
+      next
+        ..add(AssistantMessage(true, q))
+        ..add(_failureMsg(kind, q));
+    }
+    state = state.copyWith(
+      messages: next,
+      authUnconfigured: _authDisabledLatched ? true : null,
+    );
+    return !isRetry;
+  }
+
   /// Sends [rawQuestion]. When [replaceIndex] is set (tapping Retry on a failed
   /// bubble), replaces that bubble in-place without adding a duplicate user
   /// message bubble. Calls [onAccepted] only once precheck passes.
   Future<bool> send(String rawQuestion, {int? replaceIndex, VoidCallback? onAccepted}) async {
     final q = rawQuestion.trim();
     if (q.isEmpty || state.busy) return false;
-    final isRetry = replaceIndex != null && replaceIndex >= 0 && replaceIndex < state.messages.length;
-    if (!_isOnline()) {
-      final next = List<AssistantMessage>.of(state.messages);
-      if (isRetry) {
-        next[replaceIndex] = _failureMsg(AssistantFailureKind.offline, q);
-      } else {
-        onAccepted?.call();
-        next
-          ..add(AssistantMessage(true, q))
-          ..add(_failureMsg(AssistantFailureKind.offline, q));
-      }
-      state = state.copyWith(messages: next);
-      return !isRetry;
+    if (_authDisabledLatched) {
+      return _shortCircuitFailure(
+        AssistantFailureKind.unconfigured,
+        q,
+        replaceIndex: replaceIndex,
+        onAccepted: onAccepted,
+      );
     }
+    if (!_isOnline()) {
+      return _shortCircuitFailure(
+        AssistantFailureKind.offline,
+        q,
+        replaceIndex: replaceIndex,
+        onAccepted: onAccepted,
+      );
+    }
+    final isRetry = replaceIndex != null && replaceIndex >= 0 && replaceIndex < state.messages.length;
 
     _backgroundedDuringAsk = _inBackground;
     if (isRetry) {
@@ -482,9 +563,14 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       );
     } catch (e, st) {
       debugPrint('Assistant error: ${stableErrorType(e)}');
-      final bgTimeout = isTimeoutAssistantError(e) && (_inBackground || _backgroundedDuringAsk);
-      if (!isUserFacingAssistantError(e) && !bgTimeout) {
-        ErrorReporting.capture(AssistantFailure.from(e, [q]), st, section: 'assistant');
+      if (isAnonymousAuthDisabledError(e)) {
+        _authDisabledLatched = true;
+        _reportAuthDisabledOnce(e, st, secrets: [q]);
+      } else {
+        final bgTimeout = isTimeoutAssistantError(e) && (_inBackground || _backgroundedDuringAsk);
+        if (!isUserFacingAssistantError(e) && !bgTimeout) {
+          ErrorReporting.capture(AssistantFailure.from(e, [q]), st, section: 'assistant');
+        }
       }
       final typed = classifyServerOutcome(e);
       final msg = typed != null
@@ -492,7 +578,13 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
           : _failureMsg(classifyAssistantFailure(e), q);
       _applyOutcomeMessage(msg, replaceIndex: isRetry ? replaceIndex : null, replyOutcome: typed);
     } finally {
-      state = state.copyWith(busy: false, usageVersion: state.usageVersion + 1);
+      if (!_disposed) {
+        state = state.copyWith(
+          busy: false,
+          usageVersion: state.usageVersion + 1,
+          authUnconfigured: _authDisabledLatched ? true : null,
+        );
+      }
     }
     return shouldClearInput;
   }

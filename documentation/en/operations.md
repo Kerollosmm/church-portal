@@ -186,6 +186,7 @@ The portal integrates Sentry for privacy-first technical error reporting on Web 
 | **AI Assistant `/ask` is not visible** | Either the section toggle is disabled, or App Check failed to initialize. | Verify that `/admin` → **AI Assistant** has both switches enabled, and verify that `RECAPTCHA_SITE_KEY` is configured in CI/CD variables. |
 | **Firestore `exclusive access` or `b815` assertion in browser / Sentry (`CHURCH-PORTAL-A/B/C/D/E/G/K`)** | Resolved by **ADR-078**: web bootstrap now configures `WebPersistentMultipleTabManager` (`kIsWeb` only; Sentry errors remain unfiltered). | During rollout, close or reload **all** pre-deploy tabs first, then reload the affected tab before escalating; investigate in Sentry if any occurrence persists with all tabs on the new release. |
 | **AI Assistant says "Unable to get an answer"** | Gemini free-tier quota exhausted, invalid model specified, or App Check token rejected. | Check Sentry for `AssistantFailure` logs. In `/admin` → **AI Assistant**, clear the **Model** field to revert to the default `gemini-3.1-flash-lite`. |
+| **Android `/ask` shows "The assistant is not configured in this build" (`[firebase_auth/admin-restricted-operation]` or `operation-not-allowed`)** | Firebase **Anonymous** sign-in provider is disabled in Firebase Console, so `WorkerAssistantModel` cannot mint an ID token for non-admin Android visitors (Sentry `CHURCH-PORTAL-18` / `CHURCH-PORTAL-19`). The client latches a session circuit breaker, hides Retry, and shows direct church contact actions. | Follow the **Android AI Assistant: Enabling Firebase Anonymous Sign-In** runbook below. No Worker deploy, `firestore.rules` edit, or APK rebuild is required. |
 | **Visitor reaches 3 questions limit** | Per-device daily question cap reached (resets at Cairo midnight). | The visitor must wait until midnight Africa/Cairo time, or an admin can raise the limit in `/admin` → **AI Assistant** → **Max questions per device per day**. |
 | **Custom section or page displays "Section Unavailable"** | Document `visible` flag is `false` or the custom slug does not match. | Verify in `/admin` that the custom section/page has visibility set to true and that the URL slug matches the link. |
 | **Icons appear blank or corrupted after a new deployment** | User browser cached an outdated web font version. | The CI pipeline's `tool/fingerprint_icon_fonts.py` step fingerprints font assets. Perform a hard refresh (Ctrl+F5) in the browser. |
@@ -194,6 +195,25 @@ The portal integrates Sentry for privacy-first technical error reporting on Web 
 | **Hero video does not play** | Visitor enabled reduced-motion or data-saver, or `heroMotion` is turned off. | This is expected accessibility behavior; the hero displays a static high-resolution poster or painting instead. (YouTube hero video was removed in PR #25). |
 | **Top utility bar live badge does not appear on Home page** | Intentional default behavior (`liveBadgeHideOnHome: true`). | The Home page displays the prominent red live stream banner instead. Other sub-pages display the compact live badge. To display both on Home, toggle off **Hide live badge on Home when banner is showing** in `/admin` → **Today & Live Stream**. |
 | **Android notifications delayed or missed** | OEM aggressive battery managers (MIUI/ColorOS/OneUI) killing background tasks. | Direct user to the in-app Battery Guidance screen (`/notifications/battery`) to whitelist the app from battery optimization and enable autostart. |
+
+### Android AI Assistant: Enabling Firebase Anonymous Sign-In (Owner Runbook)
+
+On sideloaded Android APKs, `/ask` calls the Cloudflare Worker (`POST /assistant`) with a Firebase Auth RS256 ID token. Signed-in administrators reuse their existing Firebase Auth session; non-admin visitors rely on `FirebaseAuth.instance.signInAnonymously()`. If Anonymous sign-in is disabled in Firebase Console, the Android client detects `[firebase_auth/admin-restricted-operation]` / `[firebase_auth/operation-not-allowed]` during warm-up or first send, latches an in-memory circuit breaker (zero automatic retries and at most one redacted Sentry alert per session), hides the **Retry** button, and displays direct **Contact**, **Call**, and **WhatsApp** actions.
+
+**Manual Firebase Console steps (owner only):**
+1. Open **Firebase Console** → select project **`asafra-church-portal`**.
+2. Go to **Build** → **Authentication** → **Sign-in method**.
+3. Select **Anonymous** (or click **Add new provider** → **Anonymous** if it is not yet listed).
+4. Toggle **Enable** to **ON** and click **Save**.
+5. Confirm **Anonymous** is listed as **Enabled** alongside **Email/Password** (keep **Email/Password** enabled for `/admin`).
+   - *Security note:* No `firestore.rules` change, Cloudflare Worker deployment, or APK rebuild is needed. Admin privileges in `firestore.rules` are gated on `admins/{uid}` documents, so anonymous accounts gain no admin or write privileges—only a valid Firebase Auth ID token for Worker rate-limiting.
+
+**Android APK recovery verification:**
+1. Open the sideloaded Android APK on a device where `/admin` is signed out (or after clearing app data).
+2. Navigate to **`/ask`** and verify the unconfigured notice does **not** appear.
+3. Submit a real church question (for example, Friday liturgy times) and verify a live answer returns from the Worker.
+4. Check Sentry (`kerollos-0e` / `church-portal`, `environment:production`) and confirm no new `[firebase_auth/admin-restricted-operation]` or `[firebase_auth/operation-not-allowed]` events are recorded.
+5. Confirm **`/admin`** still requires an administrator Email/Password account registered in `admins/{uid}`.
 
 ---
 
