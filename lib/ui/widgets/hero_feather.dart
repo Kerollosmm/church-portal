@@ -113,3 +113,17 @@ Color _sampleGradientColor(List<Color> colors, List<double> stops, double t) {
   ];
   return (colors: outColors, stops: merged);
 }
+
+/// Builds a vertical [LinearGradient] that overlays [canvasColor] using the
+/// inverse of [BottomFeather.alphas] (`1.0 - alpha`) across
+/// [BottomFeather.stops], so a `DecoratedBox` over a hero dissolves cleanly
+/// into the page canvas with zero `ShaderMask` `saveLayer`.
+LinearGradient bottomFadeScrimGradient(Color canvasColor) => LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        for (final a in BottomFeather.alphas)
+          canvasColor.withValues(alpha: (1.0 - a).clamp(0.0, 1.0)),
+      ],
+      stops: BottomFeather.stops,
+    );
