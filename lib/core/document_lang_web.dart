@@ -1,6 +1,17 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:web/web.dart' as web;
 
-import 'document_lang.dart' show DocumentHeadSpec;
+import 'document_lang.dart' show DocumentHeadSpec, documentHeadCacheGeneration;
+
+DocumentHeadSpec? _lastAppliedHeadSpec;
+int _lastAppliedGeneration = -1;
+
+/// Clears the web `<head>` deduplication cache between tests.
+@visibleForTesting
+void resetDocumentHeadCacheForTest() {
+  _lastAppliedHeadSpec = null;
+  _lastAppliedGeneration = -1;
+}
 
 void setDocumentLanguage(String languageCode) {
   final root = web.document.documentElement;
@@ -30,12 +41,16 @@ void _syncOptionalMeta(web.HTMLHeadElement head, String attrName, String attrVal
 /// `<meta name="robots" content="noindex">`, description, `og:*`, and
 /// `twitter:*` tags in `<head>` to match [spec].
 void applyDocumentHead(DocumentHeadSpec spec) {
+  final gen = documentHeadCacheGeneration;
+  if (_lastAppliedGeneration == gen && spec == _lastAppliedHeadSpec) return;
   final title = spec.title;
   if (title.isNotEmpty && web.document.title != title) {
     web.document.title = title;
   }
   final head = web.document.head;
   if (head == null) return;
+  _lastAppliedHeadSpec = spec;
+  _lastAppliedGeneration = gen;
   final canonical = head.querySelector('link[rel="canonical"]');
   final url = spec.canonicalUrl;
   if (url != null) {
