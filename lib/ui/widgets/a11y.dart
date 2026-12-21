@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/semantics.dart' show AttributedString, LocaleStringAttribute;
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +11,22 @@ final ValueNotifier<bool> userMotionPaused = ValueNotifier<bool>(false);
 
 /// Toggles [userMotionPaused] between paused and playing.
 void toggleUserMotionPaused() => userMotionPaused.value = !userMotionPaused.value;
+
+/// Effective pause state for user-togglable animations (`_PulseDot` and its
+/// banner toggle): auto-pauses when OS reduced-motion
+/// ([MediaQuery.disableAnimationsOf] or off-web [MediaQuery.accessibleNavigationOf])
+/// is active, while still allowing the visitor to toggle manually via
+/// [userMotionPaused].
+bool isMotionPausedFor(BuildContext context, bool userPaused, {bool isWeb = kIsWeb}) {
+  final osReduced =
+      MediaQuery.disableAnimationsOf(context) || (!isWeb && MediaQuery.accessibleNavigationOf(context));
+  return osReduced ? !userPaused : userPaused;
+}
+
+/// Localized Arabic / English action label for motion pause/play toggles.
+String motionToggleLabel(BuildContext context, {required bool paused}) => paused
+    ? context.pick('تشغيل الحركة', 'Play animation')
+    : context.pick('إيقاف الحركة', 'Pause animation');
 
 /// Returns the opposite app locale (`en` when currently Arabic, `ar` when English).
 Locale oppositeLocale(BuildContext context) =>
@@ -93,9 +110,7 @@ class HeroMotionToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
-    final label = paused
-        ? context.pick('تشغيل الحركة', 'Play animation')
-        : context.pick('إيقاف الحركة', 'Pause animation');
+    final label = motionToggleLabel(context, paused: paused);
     return IconButton(
       key: const Key('heroMotionToggle'),
       tooltip: label,
