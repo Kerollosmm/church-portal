@@ -63,21 +63,21 @@ class AppConfig {
     return k.isNotEmpty && !k.startsWith('PLACEHOLDER');
   }
 
-  /// Centralized origin for resolving site-hosted `/media/...` paths on non-web
+  /// Centralized origin for resolving site-hosted static assets and data
+  /// (`/media/...`, `/data/...`, `/app/android/version.json`) on non-web
   /// platforms (Android/iOS). Defaults to Cloudflare Pages; overridable with
   /// `--dart-define=SITE_ORIGIN=…`.
   static const String siteOrigin =
       String.fromEnvironment('SITE_ORIGIN', defaultValue: kDefaultMediaSiteOrigin);
 
-  /// Origin the Android app reads static Hosting files from (readings,
-  /// today.json). `--dart-define=SITE_ORIGIN=…` points a test APK at the dev
-  /// channel; the web build always reads its own origin.
-  static const String siteOriginDefine =
-      String.fromEnvironment('SITE_ORIGIN', defaultValue: 'https://maximos-domadios-church.web.app');
+  /// Alias of [siteOrigin] kept for callers expecting the build-time
+  /// `SITE_ORIGIN` constant. Defaults to [kDefaultMediaSiteOrigin]
+  /// (`https://maximos-domadios-church.pages.dev`).
+  static const String siteOriginDefine = siteOrigin;
 
   /// Base for static data files: the page's own origin on web (dev channel,
-  /// PR previews, production), [siteOriginDefine] on Android.
-  static String get dataOrigin => kIsWeb ? Uri.base.origin : siteOriginDefine;
+  /// PR previews, production), [siteOrigin] on Android/non-web.
+  static String get dataOrigin => kIsWeb ? Uri.base.origin : siteOrigin;
 
   /// Sentry error tracking (ADR-034). `--dart-define=SENTRY_DSN=…` overrides
   /// the DSN (an empty value switches reporting off); without it release

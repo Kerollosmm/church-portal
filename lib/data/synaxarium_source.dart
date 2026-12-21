@@ -59,10 +59,11 @@ class SynaxariumSource {
   static const int retentionPastDays = 1;
 
   /// The live site (Android has no relative origin).
-  static const liveUrl = 'https://maximos-domadios-church.web.app/data/today.json';
+  static const liveUrl = '${AppConfig.siteOrigin}/data/today.json';
 
-  static Uri get url =>
-      kIsWeb ? Uri.base.resolve('/data/today.json') : Uri.parse('${AppConfig.siteOriginDefine}/data/today.json');
+  static Uri get url => kIsWeb
+      ? Uri.base.resolve('/data/today.json')
+      : Uri.parse(AppConfig.dataOrigin).resolve('/data/today.json');
 
   bool get _currentlyOffline => isOffline?.call() ?? false;
 
