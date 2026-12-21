@@ -42,7 +42,9 @@ class HomePage extends ConsumerWidget {
 
     // The verse of the day lives in the hero ([HeroVerse]). The top event of
     // the day (church event > feast / commemoration, ADR-040) leads the page.
-    final children = <Widget>[const KeyedSubtree(key: ValueKey('home-topEvent'), child: TopEventCard())];
+    final children = <Widget>[
+      KeyedSubtree(key: const ValueKey('home-topEvent'), child: _DeferredTopEvent(enabled: features.today.topEvent)),
+    ];
     // The patrons teaser and featured custom pages (not admin-orderable yet:
     // a new home block needs a settings/features rules change) sit before the
     // first "discover" block.
@@ -74,12 +76,12 @@ class HomePage extends ConsumerWidget {
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Expanded(
                 flex: first ? 3 : 2,
-                child: first ? NextMassCard(wideLayout: pairedMassWide) : const _QuickContacts(),
+                child: first ? _DeferredNextMassCard(wideLayout: pairedMassWide) : const _QuickContacts(),
               ),
               const SizedBox(width: 16),
               Expanded(
                 flex: first ? 2 : 3,
-                child: first ? const _QuickContacts() : NextMassCard(wideLayout: pairedMassWide),
+                child: first ? const _QuickContacts() : _DeferredNextMassCard(wideLayout: pairedMassWide),
               ),
             ]),
           ),
@@ -104,11 +106,11 @@ class HomePage extends ConsumerWidget {
   Widget _block(BuildContext context, WidgetRef ref, String b, AsyncValue<ChurchSettings> settings, FeatureSettings f) {
     switch (b) {
       case HomeBlocks.banner:
-        return _AnnouncementBanner(features: f);
+        return _DeferredAnnouncementBanner(features: f);
       case HomeBlocks.alerts:
-        return const AlertBanner();
+        return const _DeferredAlertBanner();
       case HomeBlocks.nextMass:
-        return const Padding(padding: EdgeInsets.only(bottom: 12), child: NextMassCard());
+        return const Padding(padding: EdgeInsets.only(bottom: 12), child: _DeferredNextMassCard());
       case HomeBlocks.quickContacts:
         return const Padding(padding: EdgeInsets.only(bottom: 12), child: _QuickContacts());
       case HomeBlocks.milestones:
@@ -230,6 +232,68 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
 
   @override
   Widget build(BuildContext context) => _active ? widget.builder(context) : widget.placeholder;
+}
+
+class _DeferredTopEvent extends StatelessWidget {
+  final bool enabled;
+  const _DeferredTopEvent({required this.enabled});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) return const SizedBox.shrink();
+    return const _DeferredHomeSection(
+      storageKey: 'topEvent',
+      placeholder: SizedBox(height: 1),
+      builder: _buildContent,
+    );
+  }
+
+  static Widget _buildContent(BuildContext _) => const TopEventCard();
+}
+
+class _DeferredAlertBanner extends StatelessWidget {
+  const _DeferredAlertBanner();
+
+  @override
+  Widget build(BuildContext context) => const _DeferredHomeSection(
+        storageKey: 'alerts',
+        placeholder: SizedBox(height: 1),
+        builder: _buildContent,
+      );
+
+  static Widget _buildContent(BuildContext _) => const AlertBanner();
+}
+
+class _DeferredNextMassCard extends StatelessWidget {
+  final bool? wideLayout;
+  const _DeferredNextMassCard({this.wideLayout});
+
+  @override
+  Widget build(BuildContext context) => _DeferredHomeSection(
+        storageKey: 'nextMass',
+        placeholder: const SkeletonBox(height: 200, radius: kPanelRadius),
+        builder: (_) => NextMassCard(wideLayout: wideLayout),
+      );
+}
+
+class _DeferredAnnouncementBanner extends StatelessWidget {
+  final FeatureSettings features;
+  const _DeferredAnnouncementBanner({required this.features});
+
+  @override
+  Widget build(BuildContext context) {
+    final rawLink = features.bannerLink.trim();
+    final canonicalPath = isInternalAppLink(rawLink) ? canonicalRoute(rawLink) : null;
+    final needsCustomStream = canonicalPath != null &&
+        ((canonicalPath.startsWith('/page/') && features.enabled(Sections.customPages)) ||
+            (canonicalPath.startsWith('/section/') && features.enabled(Sections.customSections)));
+    if (!needsCustomStream) return _AnnouncementBanner(features: features);
+    return _DeferredHomeSection(
+      storageKey: 'banner',
+      placeholder: const SizedBox(height: 1),
+      builder: (_) => _AnnouncementBanner(features: features),
+    );
+  }
 }
 
 class _MilestonesBlock extends StatelessWidget {
