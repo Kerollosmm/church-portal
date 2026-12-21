@@ -334,7 +334,9 @@ void _shiftSeasonDuplicateDates(Map<String, dynamic> data) {
 /// appends « (نسخة)» / " (copy)" to the Arabic/English title or name, forces
 /// `visible: false` (where present) and `active: false` (`alerts`, `seasons`),
 /// keeps external URL images while dropping owned inline/storage references,
-/// and shifts `seasons` dates (`startsAt`, `endsAt`, `replaceDates`) by +1 year.
+/// shifts `seasons` dates (`startsAt`, `endsAt`, `replaceDates`) by +1 year,
+/// and clears stale `sample` and schedule (`startsAt`, `endsAt`) fields on
+/// `entries`.
 DuplicateDocResult buildDuplicateDocDefaults(
   String collection,
   Map<String, dynamic> source, {
@@ -356,6 +358,11 @@ DuplicateDocResult buildDuplicateDocDefaults(
   }
   if (collection == 'seasons') {
     _shiftSeasonDuplicateDates(data);
+  }
+  if (collection == 'entries') {
+    data['sample'] = false;
+    data.remove('startsAt');
+    data.remove('endsAt');
   }
 
   return (

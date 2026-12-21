@@ -1326,7 +1326,12 @@ class DocEditorState extends State<DocEditor> {
   String? _blockSubFieldError(FieldDef f, FieldDef sf, _Row row) {
     if (f.key != 'blocks') return null;
     final type = row.values['type'] as String? ?? '';
-    final rowMap = {for (final e in row.text.entries) e.key: e.value.text};
+    final rowMap = {
+      for (final e in row.text.entries)
+        e.key: (!widget.englishEnabled && (e.key == 'textEn' || e.key == 'warningEn'))
+            ? ''
+            : e.value.text,
+    };
     if (sf.key == 'textAr' && type == BlockTypes.heading) return validateHeadingBlock(rowMap, type);
     if (sf.key == 'textAr' && type == BlockTypes.paragraph) return validateParagraphBlock(rowMap, type);
     if (sf.key == 'imageUrl' && type == BlockTypes.image) return validateImageBlockUrl(row.text['imageUrl']?.text);
@@ -4141,10 +4146,9 @@ class DocEditorState extends State<DocEditor> {
       return blockSnippetSummary(
         type: type,
         textAr: [for (final it in row.listItems) it.arCtrl.text].join(PageBlock.listSeparator),
-        textEn: [
-          for (final it in row.listItems)
-            widget.englishEnabled ? it.enCtrl.text : it.initialEn,
-        ].join(PageBlock.listSeparator),
+        textEn: widget.englishEnabled
+            ? [for (final it in row.listItems) it.enCtrl.text].join(PageBlock.listSeparator)
+            : '',
         account: row.listStyle,
         isAr: context.isAr,
       );
@@ -4155,8 +4159,8 @@ class DocEditorState extends State<DocEditor> {
       final encoded = PageBlock.details(
         summaryAr: d.summaryArCtrl.text,
         bodyAr: d.bodyArCtrl.text,
-        summaryEn: widget.englishEnabled ? d.summaryEnCtrl.text : d.initialSummaryEn,
-        bodyEn: widget.englishEnabled ? d.bodyEnCtrl.text : d.initialBodyEn,
+        summaryEn: widget.englishEnabled ? d.summaryEnCtrl.text : '',
+        bodyEn: widget.englishEnabled ? d.bodyEnCtrl.text : '',
       );
       return blockSnippetSummary(
         type: type,
@@ -4168,7 +4172,9 @@ class DocEditorState extends State<DocEditor> {
     return blockSnippetSummary(
       type: type,
       textAr: row.text['textAr']?.text ?? (row.values['textAr']?.toString() ?? ''),
-      textEn: row.text['textEn']?.text ?? (row.values['textEn']?.toString() ?? ''),
+      textEn: widget.englishEnabled
+          ? (row.text['textEn']?.text ?? (row.values['textEn']?.toString() ?? ''))
+          : '',
       url: type == BlockTypes.image
           ? (row.text['imageUrl']?.text ?? '')
           : (row.text['url']?.text ?? (row.values['url']?.toString() ?? '')),
@@ -4616,18 +4622,23 @@ class DocEditorState extends State<DocEditor> {
                                 onChanged: lockEditorDonation
                                     ? null
                                     : (v) => setState(() {
+                                          final prevType = rows[i].values[sf.key]?.toString();
                                           rows[i].values[sf.key] = v;
-                                          if (f.key == 'blocks' &&
-                                              sf.key == 'type' &&
-                                              v == BlockTypes.list &&
-                                              rows[i].listItems.isEmpty) {
-                                            rows[i].listStyle = ListStyles.bullet;
-                                            rows[i].listItems.add(ListItemDraft.from());
-                                          }
-                                          if (f.key == 'blocks' &&
-                                              sf.key == 'type' &&
-                                              v == BlockTypes.details) {
-                                            rows[i].detailsDraft ??= DetailsDraft.from();
+                                          if (f.key == 'blocks' && sf.key == 'type' && v != prevType) {
+                                            if (!widget.englishEnabled &&
+                                                (prevType == BlockTypes.list ||
+                                                    prevType == BlockTypes.details ||
+                                                    prevType == BlockTypes.donation)) {
+                                              rows[i].text['textEn']?.text = '';
+                                              rows[i].text['warningEn']?.text = '';
+                                            }
+                                            if (v == BlockTypes.list && rows[i].listItems.isEmpty) {
+                                              rows[i].listStyle = ListStyles.bullet;
+                                              rows[i].listItems.add(ListItemDraft.from());
+                                            }
+                                            if (v == BlockTypes.details) {
+                                              rows[i].detailsDraft ??= DetailsDraft.from();
+                                            }
                                           }
                                           _dirty = _computeDirty;
                                           _syncErrorSummaryAfterChange();
@@ -5380,11 +5391,28 @@ class _Row {
     text['warningEn']?.text = d.warningEn;
   }
 
+  static bool _isPackedBlockText(String type, String raw) =>
+      type == BlockTypes.list ||
+      type == BlockTypes.details ||
+      raw.contains(PageBlock.listSeparator);
+
+  Object _hiddenInitialEn(String key, Object? currentBlockType) {
+    final raw = initial[key];
+    if (key != 'textEn' || raw is! String) return raw ?? '';
+    final initType = initial['type']?.toString() ?? '';
+    if (currentBlockType != initType && _isPackedBlockText(initType, raw)) {
+      return '';
+    }
+    return raw;
+  }
+
   Map<String, dynamic> _collectDonation(bool englishEnabled) {
     final initBlock = englishEnabled ? null : PageBlock.fromMap(initial);
+    final initType = initial['type']?.toString() ?? '';
+    final rawInitEn = initial['textEn']?.toString() ?? '';
     final initNotesEn = initBlock?.isDonation == true
         ? initBlock!.donation.notesEn
-        : (initial['textEn']?.toString() ?? '');
+        : (_isPackedBlockText(initType, rawInitEn) ? '' : rawInitEn);
     final initWarningEn = initBlock?.isDonation == true ? initBlock!.donation.warningEn : '';
     return PageBlock.donation((
       bank: text['bank']?.text ?? '',
@@ -5433,7 +5461,7 @@ class _Row {
         continue;
       }
       out[k] = (!englishEnabled && f.lang == 'en')
-          ? (initial[k] ?? '')
+          ? _hiddenInitialEn(k, blockType)
           : switch (f.type) {
               FieldType.boolean || FieldType.choice => values[f.key],
               FieldType.phone => normalizePhoneInput(text[f.key]!.text.trim()),

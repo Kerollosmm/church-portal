@@ -260,19 +260,29 @@ void main() {
       expect(d['replaceDates'], ['2025-02-28', '2025-04-19']);
     });
 
-    test('entries: appends suffix to titleAr/titleEn, forces visible:false, keeps categoryId', () {
+    test('entries: appends suffix to titleAr/titleEn, forces visible:false, clears sample and schedule, keeps categoryId/body/image', () {
       final res = buildDuplicateDocDefaults('entries', {
         'categoryId': 'cat-1',
         'titleAr': 'رحلة الدير',
         'titleEn': 'Monastery Trip',
         'descAr': 'تفاصيل الرحلة',
         'visible': true,
+        'sample': true,
+        'startsAt': DateTime.utc(2026, 1, 10, 8, 0),
+        'endsAt': DateTime.utc(2026, 1, 20, 20, 0),
+        'image': {'source': MediaSource.url, 'url': 'https://example.com/trip.jpg'},
         'order': 10,
       });
+      expect(res.droppedOwnedImage, isFalse);
       expect(res.defaults['categoryId'], 'cat-1');
       expect(res.defaults['titleAr'], 'رحلة الدير (نسخة)');
       expect(res.defaults['titleEn'], 'Monastery Trip (copy)');
+      expect(res.defaults['descAr'], 'تفاصيل الرحلة');
       expect(res.defaults['visible'], isFalse);
+      expect(res.defaults['sample'], isFalse);
+      expect(res.defaults.containsKey('startsAt'), isFalse);
+      expect(res.defaults.containsKey('endsAt'), isFalse);
+      expect(res.defaults['image'], {'source': MediaSource.url, 'url': 'https://example.com/trip.jpg'});
       expect(res.defaults['order'], 10);
     });
   });
@@ -407,13 +417,24 @@ void main() {
       await tester.tap(find.byType(CloseButton));
       await tester.pumpAndSettle();
 
-      // Entries inside categories: duplicateEntry-e1 creates a hidden entry in 'entries'.
+      // Entries inside categories: duplicateEntry-e1 creates a hidden entry in 'entries'
+      // with sample=false and cleared startsAt/endsAt while preserving title/body/image.
       final catBackend = _FakeDuplicateBackend({
         'categories': [
           AdminDoc('c1', {'nameAr': 'الرحلات', 'slug': 'trips', 'visible': true}),
         ],
         'entries': [
-          AdminDoc('e1', {'categoryId': 'c1', 'titleAr': 'رحلة', 'titleEn': 'Trip', 'visible': true}),
+          AdminDoc('e1', {
+            'categoryId': 'c1',
+            'titleAr': 'رحلة',
+            'titleEn': 'Trip',
+            'descAr': 'وصف الرحلة',
+            'image': {'source': MediaSource.url, 'url': 'https://example.com/trip.jpg'},
+            'visible': true,
+            'sample': true,
+            'startsAt': DateTime.utc(2026, 2, 1, 8, 0),
+            'endsAt': DateTime.utc(2026, 2, 15, 20, 0),
+          }),
         ],
         'pages': const [],
       });
@@ -430,7 +451,12 @@ void main() {
       expect(catBackend.saves.single.$2, isNull);
       expect(catBackend.saves.single.$3['categoryId'], 'c1');
       expect(catBackend.saves.single.$3['titleAr'], 'رحلة (نسخة)');
+      expect(catBackend.saves.single.$3['descAr'], 'وصف الرحلة');
+      expect(catBackend.saves.single.$3['image'], {'source': MediaSource.url, 'url': 'https://example.com/trip.jpg'});
       expect(catBackend.saves.single.$3['visible'], isFalse);
+      expect(catBackend.saves.single.$3['sample'], isFalse);
+      expect(catBackend.saves.single.$3['startsAt'], isNull);
+      expect(catBackend.saves.single.$3['endsAt'], isNull);
 
       // Non-duplicatable collections (e.g., saints) do not show Duplicate.
       final saintBackend = _FakeDuplicateBackend({
