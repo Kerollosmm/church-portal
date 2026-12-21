@@ -243,18 +243,26 @@ void main() {
       });
     });
 
-    test('Hosting 500 or timeout returns ReadingsNetworkError immediately without calling Katameros', () async {
+    test('Hosting 5xx falls back to Firestore and Katameros while timeout returns ReadingsNetworkError immediately',
+        () async {
       final hostsCalled = <String>[];
-      final store500 = ReadingsStore(
+      var firestoreCalls = 0;
+      final store502 = ReadingsStore(
         baseUrl: 'https://hosting.example',
         katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (_) async {
+          firestoreCalls++;
+          return null;
+        },
         client: MockClient((req) async {
           hostsCalled.add(req.url.host);
-          return http.Response('Bad Gateway', 502);
+          if (req.url.host == 'hosting.example') return http.Response('Bad Gateway', 502);
+          return http.Response('Upstream Error', 502);
         }),
       );
-      expect(await store500.fetchReadings('2026-12-24'), isA<ReadingsNetworkError>());
-      expect(hostsCalled, ['hosting.example']);
+      expect(await store502.fetchReadings('2026-12-24'), isA<ReadingsNetworkError>());
+      expect(hostsCalled, ['hosting.example', 'katameros.example']);
+      expect(firestoreCalls, 1);
 
       fakeAsync((async) {
         final never = Completer<http.Response>();

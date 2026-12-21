@@ -32,9 +32,9 @@ class ReadingsNetworkError extends ReadingsFetchResult {
 ///
 /// Stores daily readings JSON under `church_portal_readings_<date>`.
 /// Operates offline from the cache, fails fast when offline, fetches missing
-/// days from Firebase Hosting (falling back to Firestore `readings/<date>` and
-/// then live `api.katameros.app` on Hosting 404/410 within a single combined
-/// timeout), and prunes days older than yesterday.
+/// days from static hosting (falling back to Firestore `readings/<date>` and
+/// then live `api.katameros.app` on Hosting 404/410/5xx within a single
+/// combined timeout), and prunes days older than yesterday.
 class ReadingsStore {
   static const String prefix = 'church_portal_readings_';
 
@@ -146,6 +146,11 @@ class ReadingsStore {
     return ReadingsLoaded(readings, fromCache: false);
   }
 
+  static bool _shouldFallbackFromHosting(int statusCode) {
+    if (statusCode == 404 || statusCode == 410) return true;
+    return statusCode >= 500 && statusCode <= 599;
+  }
+
   Future<ReadingsFetchResult?> _fetchHostingTier(
     String dateIso,
     SharedPreferences prefs,
@@ -159,11 +164,11 @@ class ReadingsStore {
         final body = utf8.decode(res.bodyBytes);
         final map = _asJsonMap(jsonDecode(body));
         if (map != null) return await _storeAndReturn(prefs, dateIso, DayReadings.fromJson(map), body);
-      } else if (res.statusCode == 404 || res.statusCode == 410) {
-        return null; // Signal Firestore / Katameros fallback.
+      } else if (_shouldFallbackFromHosting(res.statusCode)) {
+        return null; // Signal Firestore / Katameros fallback (404, 410, or 5xx/509).
       }
     } catch (_) {
-      // Offline, timeout, 5xx, or corrupt JSON -> do NOT stall on fallback tiers.
+      // Offline, timeout, client exception, or corrupt JSON -> do NOT stall on fallback tiers.
     }
     return const ReadingsNetworkError();
   }
@@ -248,8 +253,8 @@ class ReadingsStore {
   /// dates (`ReadingsNotAvailable`) from connectivity failures (`ReadingsNetworkError`).
   ///
   /// Tier 1: Hosting `/data/readings/<date>.json`.
-  /// Tier 2 (only on Hosting 404/410): Firestore `readings/<date>`.
-  /// Tier 3 (only on Hosting 404/410 + Firestore miss/error): live Katameros API
+  /// Tier 2 (only on Hosting 404/410/5xx): Firestore `readings/<date>`.
+  /// Tier 3 (only on Hosting 404/410/5xx + Firestore miss/error): live Katameros API
   /// with CORS-safelisted `Accept: application/json` header. All tiers share a
   /// single [fetchTimeout] combined deadline.
   Future<ReadingsFetchResult> fetchReadings(

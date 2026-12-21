@@ -722,6 +722,7 @@ void main() {
         baseUrl: 'https://hosting.example',
         onCacheDecode: (_) => decodeCalls++,
         client: MockClient((req) async {
+          if (req.url.host != 'hosting.example') return http.Response('err', 500);
           final iso = req.url.pathSegments.last.replaceAll('.json', '');
           if (iso == '2026-12-11') return http.Response('err', 500);
           return http.Response.bytes(utf8.encode(jsonEncode(_readingJson(iso))), 200);

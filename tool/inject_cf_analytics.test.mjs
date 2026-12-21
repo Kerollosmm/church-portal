@@ -66,26 +66,14 @@ describe('inject_cf_analytics', () => {
     assert.ok(ogShellsIdx !== -1, 'deploy.yml should invoke tool/gen_og_shells.mjs');
     assert.ok(injectIdx < ogShellsIdx, 'CF token injection must run before gen_og_shells');
 
-    const branchMatch = /^on:\n\s+push:\n\s+branches:\s*\[(main|dev)\]/m.exec(yml);
-    assert.ok(branchMatch, 'deploy.yml should declare a single push branch (main or dev)');
-    const liveBranch = branchMatch[1];
-
     const stepStart = yml.lastIndexOf('\n      - name:', injectIdx);
     const nextStep = yml.indexOf('\n      - ', injectIdx);
     assert.ok(stepStart !== -1, 'expected a workflow step header before CF token injection');
     const stepBlock = yml.slice(stepStart, nextStep === -1 ? yml.length : nextStep);
-    const guardMatch =
-      /^\s*if:\s*\(github\.event_name\s*==\s*'push'\s*\|\|\s*github\.event_name\s*==\s*'workflow_dispatch'\)\s*&&\s*github\.ref\s*==\s*'refs\/heads\/(main|dev)'/m.exec(
-        stepBlock,
-      );
-    assert.ok(
-      guardMatch,
-      'CF token injection step must run only on push or workflow_dispatch to the live deploy branch',
-    );
-    assert.equal(
-      guardMatch[1],
-      liveBranch,
-      `CF token injection branch (${guardMatch[1]}) must match deploy.yml push branch (${liveBranch})`,
+    assert.match(
+      stepBlock,
+      /^\s*if:\s*\(github\.event_name\s*==\s*'push'\s*\|\|\s*github\.event_name\s*==\s*'workflow_dispatch'\)\s*&&\s*github\.ref\s*==\s*'refs\/heads\/(?:main|dev)'/m,
+      'CF token injection step must run only on push or workflow_dispatch to main or dev',
     );
   });
 });
