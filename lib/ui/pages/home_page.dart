@@ -656,7 +656,7 @@ class _AnnouncementBanner extends ConsumerWidget {
               minimumSize: const Size(48, 48),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               shape: const StadiumBorder(),
-              textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
             ),
             iconAlignment: IconAlignment.end,
             icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
@@ -747,8 +747,8 @@ class _Hero extends ConsumerWidget {
     final title = s == null ? '' : context.pick(f.heroTitleAr, f.heroTitleEn);
     final subtitle = s == null ? '' : context.pick(f.heroSubtitleAr, f.heroSubtitleEn);
     final pad = narrow ? 16.0 : (wide ? 40.0 : 24.0);
-    final address = s == null ? '' : localProseDigits(context, context.pick(s.addressAr, s.addressEn));
-    final heroLine = subtitle.isNotEmpty ? localProseDigits(context, subtitle) : (f.heroShowAddress ? address : '');
+    final address = s == null ? '' : context.pick(s.addressAr, s.addressEn);
+    final heroLine = subtitle.isNotEmpty ? subtitle : (f.heroShowAddress ? address : '');
 
     final text = Column(crossAxisAlignment: CrossAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
       if (hasError)
@@ -798,7 +798,7 @@ class _Hero extends ConsumerWidget {
           side: BorderSide(color: poster.goldBorder, width: 1.3),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           shape: const StadiumBorder(),
-          textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+          textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14.5),
         );
         return Wrap(
           key: const Key('heroCtaCluster'),
@@ -1138,7 +1138,7 @@ class _PatronsTeaserContent extends ConsumerWidget {
                           side: BorderSide(color: pal.poster.goldBorder, width: 1.3),
                           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                           shape: const StadiumBorder(),
-                          textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                          textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14),
                         ),
                         iconAlignment: IconAlignment.end,
                         icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
@@ -1248,7 +1248,7 @@ class _QuickContacts extends ConsumerWidget {
                       minimumSize: const Size(48, 48),
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                       shape: const StadiumBorder(),
-                      textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                      textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
                     ),
                     iconAlignment: IconAlignment.end,
                     icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
@@ -1286,7 +1286,7 @@ class PhoneRow extends StatelessWidget {
               Directionality(
                 textDirection: TextDirection.ltr,
                 child: Text(
-                  localDigits(context, phone.number),
+                  phone.number,
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.5),
                 ),
               ),

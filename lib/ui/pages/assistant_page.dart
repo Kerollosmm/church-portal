@@ -536,7 +536,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                       labelText: context.tr('askInputLabel'),
                       hintText: context.tr('askHint'),
                       filled: true,
-                      fillColor: pal.dark ? pal.surface : Colors.white.withValues(alpha: 0.78),
+                      fillColor: pal.surface,
                       enabledBorder: inputBorder,
                       focusedBorder: focusedBorder,
                       disabledBorder: inputBorder,

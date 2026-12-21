@@ -69,7 +69,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
       side: BorderSide(color: poster.goldBorder, width: 1.2),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       shape: const StadiumBorder(),
-      textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+      textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14),
     );
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -134,24 +134,24 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                     highlighted: highlightId == 'history',
                     child: Center(
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 740),
+                        constraints: const BoxConstraints(maxWidth: 820),
                         child: PosterSurfaceCard(
                           key: const Key('aboutHistoryCard'),
                           variant: PosterSurfaceVariant.parchment,
-                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 22),
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             if (bishop.isNotEmpty)
                               IconLine(Icons.workspace_premium_rounded, '${context.tr('bishop')}: $bishop',
-                                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: pal.primary)),
-                            if (bishop.isNotEmpty && history.isNotEmpty) const SizedBox(height: 12),
+                                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: pal.primary)),
+                            if (bishop.isNotEmpty && history.isNotEmpty) const SizedBox(height: 10),
                             if (history.isNotEmpty)
                               for (final (idx, para) in splitHistoryParagraphs(history).indexed) ...[
-                                if (idx > 0) const SizedBox(height: Space.m),
+                                if (idx > 0) const SizedBox(height: Space.s),
                                 Text(
                                   para,
                                   style: TextStyle(
-                                    height: 1.95,
-                                    fontSize: 16.5,
+                                    height: 1.8,
+                                    fontSize: 15.5,
                                     color: poster.parchmentInk,
                                   ),
                                 ),
@@ -340,7 +340,7 @@ class PriestCard extends StatelessWidget {
                     enlargeOnTap: detail == null,
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(Space.card, Space.card, Space.card, 0),
+                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
@@ -353,7 +353,7 @@ class PriestCard extends StatelessWidget {
                               collection: 'priests',
                               itemStyle: p.imageStyle,
                               image: p.displayImage,
-                              size: 84,
+                              size: 64,
                               label: name,
                               enlargeOnTap: detail == null,
                               placeholder: Container(
@@ -362,11 +362,11 @@ class PriestCard extends StatelessWidget {
                                   border: Border.all(color: poster.goldBorder, width: 1.5),
                                 ),
                                 child: CircleAvatar(
-                                  radius: 38,
+                                  radius: 30,
                                   backgroundColor: p.departed
                                       ? pal.surface
                                       : pal.ornament.withValues(alpha: pal.dark ? 0.22 : 0.16),
-                                  child: Icon(Icons.person, size: 38, color: pal.primary),
+                                  child: Icon(Icons.person, size: 30, color: pal.primary),
                                 ),
                               ),
                             ),
@@ -379,8 +379,8 @@ class PriestCard extends StatelessWidget {
                                     name,
                                     style: TextStyle(
                                       fontWeight: FontWeight.w800,
-                                      fontSize: 16,
-                                      height: 1.35,
+                                      fontSize: 15.5,
+                                      height: 1.3,
                                       color: poster.parchmentInk,
                                     ),
                                   ),
@@ -396,35 +396,53 @@ class PriestCard extends StatelessWidget {
                         ),
                         // Full-width metadata & bio underneath (no L-shaped void).
                         if (hasDates) ...[
-                          const SizedBox(height: Space.s),
-                          if (p.ordinationDate.isNotEmpty)
-                            IconLine(
-                              Icons.event_outlined,
-                              '${context.tr('ordained')}: ${formatLooseDate(p.ordinationDate, arabic: context.isAr)}',
-                              style: TextStyle(color: poster.parchmentMuted, fontSize: 13.5, height: 1.45),
-                              iconColor: pal.goldText,
-                            ),
-                          if (p.hegumenDate.isNotEmpty)
-                            IconLine(
-                              Icons.workspace_premium_outlined,
-                              '${context.tr('hegumenSince')}: ${formatLooseDate(p.hegumenDate, arabic: context.isAr)}',
-                              style: TextStyle(color: poster.parchmentMuted, fontSize: 13.5, height: 1.45),
-                              iconColor: pal.goldText,
-                            ),
-                          if (p.departed && p.departedDate.isNotEmpty)
-                            IconLine(
-                              Icons.local_florist_outlined,
-                              '${context.tr('departedOn')}: ${formatLooseDate(p.departedDate, arabic: context.isAr)}',
-                              style: TextStyle(color: poster.parchmentMuted, fontSize: 13.5, height: 1.45),
-                              iconColor: pal.goldText,
-                            ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 4,
+                            children: [
+                              if (p.ordinationDate.isNotEmpty)
+                                Row(mainAxisSize: MainAxisSize.min, children: [
+                                  Icon(Icons.event_outlined, size: 15, color: pal.goldText),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      '${context.tr('ordained')}: ${formatLooseDate(p.ordinationDate, arabic: context.isAr)}',
+                                      style: TextStyle(color: poster.parchmentMuted, fontSize: 13, height: 1.35),
+                                    ),
+                                  ),
+                                ]),
+                              if (p.hegumenDate.isNotEmpty)
+                                Row(mainAxisSize: MainAxisSize.min, children: [
+                                  Icon(Icons.workspace_premium_outlined, size: 15, color: pal.goldText),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      '${context.tr('hegumenSince')}: ${formatLooseDate(p.hegumenDate, arabic: context.isAr)}',
+                                      style: TextStyle(color: poster.parchmentMuted, fontSize: 13, height: 1.35),
+                                    ),
+                                  ),
+                                ]),
+                              if (p.departed && p.departedDate.isNotEmpty)
+                                Row(mainAxisSize: MainAxisSize.min, children: [
+                                  Icon(Icons.local_florist_outlined, size: 15, color: pal.goldText),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      '${context.tr('departedOn')}: ${formatLooseDate(p.departedDate, arabic: context.isAr)}',
+                                      style: TextStyle(color: poster.parchmentMuted, fontSize: 13, height: 1.35),
+                                    ),
+                                  ),
+                                ]),
+                            ],
+                          ),
                         ],
                         if (bio.isNotEmpty)
                           Padding(
-                            padding: const EdgeInsets.only(top: 8),
+                            padding: const EdgeInsets.only(top: 6),
                             child: Text(
                               bio,
-                              style: TextStyle(color: poster.parchmentMuted, fontSize: 14, height: 1.7),
+                              style: TextStyle(color: poster.parchmentMuted, fontSize: 13.5, height: 1.5),
                             ),
                           ),
                       ],
@@ -432,10 +450,13 @@ class PriestCard extends StatelessWidget {
                   ),
                 ],
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(Space.card, Space.s, Space.card, Space.card),
-                child: detail != null ? DetailsLink(path: detail, title: name, id: p.id) : const SizedBox.shrink(),
-              ),
+              if (detail != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+                  child: DetailsLink(path: detail, title: name, id: p.id),
+                )
+              else
+                const SizedBox(height: 14),
             ],
           ),
         ),
@@ -522,8 +543,8 @@ class SaintCard extends ConsumerWidget {
                 Text(
                   bio,
                   style: TextStyle(
-                    height: 1.85,
-                    fontSize: 15.5,
+                    height: 1.75,
+                    fontSize: 15,
                     color: poster.parchmentInk,
                   ),
                 ),

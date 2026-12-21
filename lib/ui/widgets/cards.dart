@@ -669,11 +669,11 @@ class NextMassCard extends ConsumerWidget {
     );
   }
 
-  /// [t] (a Cairo instant) as «٠٣:٣٠ ص» / "03:30 AM".
+  /// [t] (a Cairo instant) as «03:30 ص» / "03:30 AM".
   static String _hm(BuildContext context, DateTime t) {
     final c = CairoTime.fromInstant(t);
     final hm = '${c.hour.toString().padLeft(2, '0')}:${c.minute.toString().padLeft(2, '0')}';
-    return context.isAr ? localDigits(context, formatTimeArabic(hm)) : formatTimeLatin(hm);
+    return context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm);
   }
 
   Widget _espressoPill(
@@ -1087,7 +1087,7 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
         minimumSize: const Size(48, 48),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+        textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
       ),
       iconAlignment: IconAlignment.end,
       icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),

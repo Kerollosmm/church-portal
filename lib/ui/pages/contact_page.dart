@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
-import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../data/content_repository.dart';
 import '../../data/error_reporting.dart';
@@ -20,14 +19,14 @@ import '../../domain/schedule.dart' show activeSeasonsAt, seasonsScheduleStateKe
 import '../../domain/time_format.dart';
 import '../../state/contact_providers.dart';
 import '../../state/providers.dart';
-import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/deferred_date_localizations.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/map_embed.dart';
 import '../widgets/poster_system.dart';
+import 'contact_form_fields.dart';
+import 'contact_info_column.dart';
 import 'contact_wedding_pause_banner.dart';
-import 'home_page.dart' show PhoneRow;
 
 /// Shared across visits to the page within a session.
 var _rateLimiter = ContactRateLimiter();
@@ -40,7 +39,7 @@ void resetContactRateLimiterForTest({
     _rateLimiter = ContactRateLimiter(minInterval: minInterval, maxPerWindow: maxPerWindow);
 
 /// Mirrors `Icons.schedule_send_rounded` in RTL layouts (ADR-208).
-const IconData _kScheduleSendRtlIcon = IconData(0xf012c, fontFamily: 'MaterialIcons', matchTextDirection: true);
+const IconData _kScheduleSendRtlIcon = kContactScheduleSendRtlIcon;
 
 class ContactPage extends ConsumerWidget {
   final String? highlightId;
@@ -71,7 +70,7 @@ class ContactPage extends ConsumerWidget {
             final hasInfo = showInfo || showSocial;
             final info = HighlightTarget(
               highlighted: highlightId == 'contact',
-              child: _InfoColumn(s: s, showInfo: showInfo, showSocial: showSocial),
+              child: ContactInfoColumn(s: s, showInfo: showInfo, showSocial: showSocial),
             );
             final form = ContactForm(
               initialCategory: initialCategory,
@@ -104,205 +103,6 @@ class ContactPage extends ConsumerWidget {
       ],
     ),
     );
-  }
-}
-
-class _InfoColumn extends StatelessWidget {
-  final ChurchSettings s;
-  final bool showInfo, showSocial;
-  const _InfoColumn({required this.s, this.showInfo = true, this.showSocial = true});
-
-  bool get _hasSocials =>
-      [s.whatsappChannel, s.whatsapp, s.facebook, s.youtube, s.instagram].any((u) => u.isNotEmpty);
-
-  bool get _hasDestination {
-    if (s.mapsQuery.trim().isNotEmpty) return true;
-    if (s.lat != null && s.lng != null) return true;
-    return s.addressAr.trim().isNotEmpty;
-  }
-
-  Widget? _buildAddressActions(BuildContext context, String address) {
-    final hasDirections = _hasDestination;
-    final hasAddress = address.isNotEmpty;
-    if (!hasDirections && !hasAddress) return null;
-    final pal = context.pal;
-    final poster = pal.poster;
-    final secondaryBtnStyle = OutlinedButton.styleFrom(
-      minimumSize: const Size(48, 48),
-      backgroundColor: poster.parchmentSurface,
-      foregroundColor: poster.parchmentInk,
-      side: BorderSide(color: poster.goldBorder, width: 1.2),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      shape: const StadiumBorder(),
-      textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-    );
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        if (hasDirections) ...[
-          FilledButton.icon(
-            key: const Key('addressDirectionsBtn'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(48, 48),
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-              shape: const StadiumBorder(),
-            ),
-            onPressed: () => openUrl(mapsDirectionsUrl(s)),
-            icon: const Icon(Icons.directions),
-            label: Text(context.tr('directions')),
-          ),
-          OutlinedButton.icon(
-            key: const Key('addressOpenMapsBtn'),
-            style: secondaryBtnStyle,
-            onPressed: () => openUrl(mapsSearchUrl(s)),
-            icon: Icon(Icons.location_on_outlined, color: pal.primary),
-            label: Text(context.tr('openInMaps')),
-          ),
-        ],
-        if (hasAddress)
-          OutlinedButton.icon(
-            key: const Key('addressCopyBtn'),
-            style: secondaryBtnStyle,
-            onPressed: () => copyTextWithFeedback(
-              context,
-              text: address,
-              copiedMessage: context.tr('copied'),
-              copyFailedMessage: context.tr('addressCopyFailed', {'a': address}),
-            ),
-            icon: Icon(Icons.copy_rounded, size: 18, color: pal.primary),
-            label: Text(context.tr('copyAddress')),
-          ),
-      ],
-    );
-  }
-
-  Widget _posterSocialPill(
-    BuildContext context, {
-    required IconData icon,
-    required String label,
-    required Color brandColor,
-    required VoidCallback onTap,
-  }) {
-    final pal = context.pal;
-    final poster = pal.poster;
-    return OutlinedButton.icon(
-      onPressed: onTap,
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(48, 48),
-        backgroundColor: pal.dark ? pal.surface : poster.parchmentSurface,
-        foregroundColor: poster.parchmentInk,
-        side: BorderSide(color: poster.goldBorder, width: 1.2),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-      ),
-      icon: Container(
-        width: 28,
-        height: 28,
-        decoration: BoxDecoration(
-          color: brandColor.withValues(alpha: pal.dark ? 0.28 : 0.14),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(icon, size: 16, color: pal.dark ? Colors.white : brandColor),
-      ),
-      label: Text(label),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final address = localProseDigits(context, context.pick(s.addressAr, s.addressEn).trim());
-    final transport = formatTransportDisplay(context.pick(s.transportAr, s.transportEn), arabic: context.isAr);
-    final addressActions = _buildAddressActions(context, address);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (showInfo && s.phones.isNotEmpty) ...[
-      PosterSurfaceCard(
-        variant: PosterSurfaceVariant.parchment,
-        padding: const EdgeInsets.all(18),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          PosterSectionHeader(title: context.tr('phones'), titleSize: 20),
-          const SizedBox(height: 10),
-          for (final p in s.phones) PhoneRow(phone: p),
-        ]),
-      ),
-      const SizedBox(height: 14),
-      ],
-      if (showSocial && _hasSocials) ...[
-      PosterSurfaceCard(
-        variant: PosterSurfaceVariant.parchment,
-        padding: const EdgeInsets.all(18),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          PosterSectionHeader(title: context.tr('social'), titleSize: 20),
-          const SizedBox(height: 12),
-          Wrap(spacing: 8, runSpacing: 10, children: [
-            if (s.whatsappChannel.isNotEmpty)
-              _posterSocialPill(
-                context,
-                icon: Icons.chat_rounded,
-                label: context.tr('whatsappChannel'),
-                brandColor: whatsappGreen,
-                onTap: () => openUrl(s.whatsappChannel),
-              ),
-            if (s.whatsapp.isNotEmpty)
-              _posterSocialPill(
-                context,
-                icon: Icons.chat_rounded,
-                label: context.tr('whatsapp'),
-                brandColor: whatsappGreen,
-                onTap: () => openWhatsApp(s.whatsapp),
-              ),
-            if (s.facebook.isNotEmpty)
-              _posterSocialPill(
-                context,
-                icon: Icons.facebook,
-                label: context.tr('facebook'),
-                brandColor: facebookBlue,
-                onTap: () => openUrl(s.facebook),
-              ),
-            if (s.youtube.isNotEmpty)
-              _posterSocialPill(
-                context,
-                icon: Icons.play_circle_filled_rounded,
-                label: context.tr('youtube'),
-                brandColor: youtubeRed,
-                onTap: () => openUrl(s.youtube),
-              ),
-            if (s.instagram.isNotEmpty)
-              _posterSocialPill(
-                context,
-                icon: Icons.photo_camera_rounded,
-                label: context.tr('instagram'),
-                brandColor: instagramPink,
-                onTap: () => openUrl(s.instagram),
-              ),
-          ]),
-        ]),
-      ),
-      const SizedBox(height: 14),
-      ],
-      if (showInfo)
-      PosterSurfaceCard(
-        variant: PosterSurfaceVariant.parchment,
-        padding: const EdgeInsets.all(18),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          PosterSectionHeader(title: context.tr('address'), titleSize: 20),
-          const SizedBox(height: 10),
-          IconLine(Icons.location_on_outlined, address,
-              style: TextStyle(fontWeight: FontWeight.w700, height: 1.55, color: context.pal.poster.parchmentInk)),
-          const SizedBox(height: 12),
-          Text(context.tr('transport'),
-              style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.poster.parchmentInk)),
-          const SizedBox(height: 4),
-          IconLine(Icons.directions_bus_outlined, transport,
-              style: TextStyle(height: 1.6, color: context.pal.poster.parchmentMuted)),
-          if (addressActions != null) ...[
-            const SizedBox(height: 14),
-            addressActions,
-          ],
-        ]),
-      ),
-    ]);
   }
 }
 
@@ -1043,86 +843,25 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     });
   }
 
-  Widget _buildDateTimeFields(BuildContext context) {
-    final dateField = KeyedSubtree(
-      key: _dateKey,
-      child: TextField(
-        key: const Key('preferredDate'),
-        controller: _date,
-        focusNode: _dateFocus,
-        readOnly: true,
-        onTap: _pickDate,
-        textDirection: _date.text.isNotEmpty ? TextDirection.ltr : null,
-        decoration: InputDecoration(
-          labelText: '${context.tr('preferredDate')} *',
-          hintText: context.tr('preferredDateHint'),
-          errorText: _err(ContactField.date),
-          errorMaxLines: 3,
-          suffixIcon: IconButton(
-            tooltip: context.tr('pickDate'),
-            icon: Icon(Icons.calendar_today_rounded, color: context.pal.goldText),
-            onPressed: _pickDate,
-          ),
-        ),
-      ),
-    );
-    final timeField = KeyedSubtree(
-      key: _timeKey,
-      child: TextField(
-        key: const Key('preferredTime'),
-        controller: _time,
-        focusNode: _timeFocus,
-        readOnly: true,
-        onTap: _pickTime,
-        textDirection: TextDirection.ltr,
-        decoration: InputDecoration(
-          labelText: '${context.tr('preferredTime')} *',
-          hintText: 'HH:MM',
-          errorText: _err(ContactField.time),
-          suffixIcon: IconButton(
-            tooltip: context.tr('pickTime'),
-            icon: Icon(Icons.schedule_rounded, color: context.pal.goldText),
-            onPressed: _pickTime,
-          ),
-        ),
-      ),
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth >= 300) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: dateField),
-              const SizedBox(width: 8),
-              Expanded(child: timeField),
-            ],
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [dateField, const SizedBox(height: 8), timeField],
-        );
-      },
-    );
-  }
+  Widget _buildDateTimeFields(BuildContext context) => ContactBookingDateTimeFields(
+        dateKey: _dateKey,
+        timeKey: _timeKey,
+        dateController: _date,
+        timeController: _time,
+        dateFocus: _dateFocus,
+        timeFocus: _timeFocus,
+        dateError: _err(ContactField.date),
+        timeError: _err(ContactField.time),
+        onPickDate: _pickDate,
+        onPickTime: _pickTime,
+      );
 
-  Widget _buildDeceasedNameField(BuildContext context) => KeyedSubtree(
-        key: _deceasedNameKey,
-        child: TextField(
-          key: const Key('deceasedName'),
-          controller: _deceasedName,
-          focusNode: _deceasedNameFocus,
-          maxLength: contactNameMax,
-          textInputAction: TextInputAction.next,
-          onChanged: (_) => _clearFieldErrors(const [ContactField.deceasedName]),
-          decoration: InputDecoration(
-            labelText: '${context.tr('deceasedName')} *',
-            hintText: context.tr('deceasedNameHint'),
-            errorText: _err(ContactField.deceasedName),
-            prefixIcon: Icon(Icons.local_florist_outlined, color: context.pal.goldText),
-          ),
-        ),
+  Widget _buildDeceasedNameField(BuildContext context) => ContactDeceasedNameField(
+        fieldKey: _deceasedNameKey,
+        controller: _deceasedName,
+        focusNode: _deceasedNameFocus,
+        errorText: _err(ContactField.deceasedName),
+        onChanged: (_) => _clearFieldErrors(const [ContactField.deceasedName]),
       );
 
   @override
@@ -1250,14 +989,14 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               // Rebuilt when the admin-managed list (settings/contact,
               // ADR-028) arrives or changes: a form field keeps its first
               // value, so a default type must not stay selected (PR #23).
-              _fieldLabel(context, context.tr('contactCategory')),
+              contactFieldLabel(context, context.tr('contactCategory')),
               KeyedSubtree(
                 key: ValueKey('contactCats-$_resetCount-${[for (final c in cats) c.slot].join(',')}'),
                 child: DropdownButtonFormField<String>(
                   key: const Key('contactCategory'),
                   isExpanded: true,
                   initialValue: cat?.slot,
-                  decoration: _posterFieldDecoration(
+                  decoration: contactPosterFieldDecoration(
                     context,
                     prefixIcon: const Icon(Icons.forum_outlined),
                   ),
@@ -1272,7 +1011,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   }),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
             ],
             if (cat?.allowsAnonymous ?? false) ...[
               SwitchListTile(
@@ -1366,31 +1105,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               _buildDateTimeFields(context),
               const SizedBox(height: 8),
               if (effectiveSub == ContactSettings.weddingSubtype) ...[
-                Container(
-                  key: const Key('weddingDatePolicyNote'),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: context.pal.surfaceAlt,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: context.pal.hairline),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Icon(Icons.info_outline_rounded, size: 18, color: context.pal.goldText),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          context.tr('weddingDatePolicyNote'),
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.ink, height: 1.5),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                const ContactWeddingDatePolicyNote(),
                 const SizedBox(height: 8),
               ],
               if (effectiveSub == condolenceBookingType) ...[
@@ -1399,7 +1114,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               ],
             ],
             if (!anonymous) ...[
-            _fieldLabel(context, '${context.tr('name')} *'),
+            contactFieldLabel(context, '${context.tr('name')} *'),
             KeyedSubtree(
               key: _nameKey,
               child: TextField(
@@ -1409,8 +1124,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 autofillHints: const [AutofillHints.name],
                 textInputAction: TextInputAction.next,
                 onChanged: (_) => _clearFieldErrors(const [ContactField.name]),
-                buildCounter: _localizedCounter,
-                decoration: _posterFieldDecoration(
+                buildCounter: contactLocalizedCounter,
+                decoration: contactPosterFieldDecoration(
                   context,
                   hintText: '${context.tr('name')} *',
                   errorText: _err(ContactField.name),
@@ -1418,8 +1133,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            _fieldLabel(context, booking ? '${context.tr('phone')} *' : context.tr('phone')),
+            const SizedBox(height: 8),
+            contactFieldLabel(context, booking ? '${context.tr('phone')} *' : context.tr('phone')),
             KeyedSubtree(
               key: _phoneKey,
               child: Semantics(
@@ -1432,7 +1147,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   textInputAction: TextInputAction.next,
                   textDirection: TextDirection.ltr,
                   onChanged: (_) => _clearFieldErrors(const [ContactField.phone, ContactField.contact]),
-                  decoration: _posterFieldDecoration(
+                  decoration: contactPosterFieldDecoration(
                     context,
                     hintText: booking ? '${context.tr('phone')} *' : context.tr('phone'),
                     helperText: isolatePlus20Bidi(context.tr('phoneHelper'), arabic: context.isAr),
@@ -1442,8 +1157,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            _fieldLabel(context, context.tr(booking ? 'emailOptional' : 'email')),
+            const SizedBox(height: 8),
+            contactFieldLabel(context, context.tr(booking ? 'emailOptional' : 'email')),
             KeyedSubtree(
               key: _emailKey,
               child: Semantics(
@@ -1456,7 +1171,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   textInputAction: TextInputAction.next,
                   textDirection: TextDirection.ltr,
                   onChanged: (_) => _clearFieldErrors(const [ContactField.email, ContactField.contact]),
-                  decoration: _posterFieldDecoration(
+                  decoration: contactPosterFieldDecoration(
                     context,
                     hintText: context.tr(booking ? 'emailOptional' : 'email'),
                     errorText: _err(ContactField.email),
@@ -1486,20 +1201,20 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   style: TextStyle(color: context.pal.poster.parchmentMuted, fontSize: 13.5, height: 1.45),
                 ),
               ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 8),
             ],
-            _fieldLabel(context, '${context.tr('message')} *'),
+            contactFieldLabel(context, '${context.tr('message')} *'),
             KeyedSubtree(
               key: _messageKey,
               child: TextField(
                 controller: _message,
                 focusNode: _messageFocus,
-                minLines: 4,
+                minLines: 3,
                 maxLines: 8,
                 maxLength: contactMessageMax,
                 onChanged: (_) => _clearFieldErrors(const [ContactField.message]),
-                buildCounter: _localizedCounter,
-                decoration: _posterFieldDecoration(
+                buildCounter: contactLocalizedCounter,
+                decoration: contactPosterFieldDecoration(
                   context,
                   hintText: '${context.tr('message')} *',
                   helperText: localProseDigits(context, context.tr('messageHelper')),
@@ -1507,7 +1222,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 ),
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             // Egyptian PDPL privacy notice + explicit consent (FR-CT-06).
             // Anonymous messages store no identity: the notice says so (ADR-028).
             Text(
@@ -1515,15 +1230,16 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               key: const Key('privacyNotice'),
               style: TextStyle(
                 color: context.pal.poster.parchmentMuted,
-                fontSize: 13.5,
-                height: 1.55,
+                fontSize: 13,
+                height: 1.4,
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
             KeyedSubtree(
               key: _consentKey,
               child: CheckboxListTile(
                 focusNode: _consentFocus,
+                dense: true,
                 minTileHeight: 48,
                 value: _consented,
                 onChanged: (v) => setState(() {
@@ -1546,34 +1262,14 @@ class _ContactFormState extends ConsumerState<ContactForm> {
             ),
             if (_errors.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Semantics(
-                liveRegion: true,
-                child: Container(
-                  key: const Key('contactValidationSummary'),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: context.pal.alert.withValues(alpha: 0.08),
-                    border: Border.all(color: context.pal.alert),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(children: [
-                    Icon(Icons.warning_amber_rounded, color: context.pal.alert, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        context.tr('errFormSummary'),
-                        style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w600, fontSize: 13.5),
-                      ),
-                    ),
-                  ]),
-                ),
-              ),
+              const ContactValidationSummary(),
             ],
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             FilledButton.icon(
               key: const Key('contactSendButton'),
               style: FilledButton.styleFrom(
-                minimumSize: const Size(double.infinity, 50),
+                minimumSize: const Size(double.infinity, 48),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 shape: const StadiumBorder(),
               ),
               onPressed: (_sending || hasPendingWrites) ? null : _submit,
@@ -1585,59 +1281,11 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               label: Text(context.tr(_sending ? 'sending' : 'send')),
             ),
             if (visibleStatus != null)
-              Padding(
-                key: _statusBannerKey,
-                padding: const EdgeInsets.only(top: 12),
-                // Screen readers announce the send result.
-                child: Semantics(
-                  liveRegion: true,
-                  child: Container(
-                    key: Key(visibleTone == _ContactStatusTone.queued
-                        ? 'contactQueuedStatus'
-                        : (visibleTone == _ContactStatusTone.error && queue.phase == ContactQueuePhase.failed
-                            ? 'contactQueuedError'
-                            : 'contactStatusBanner')),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: switch (visibleTone) {
-                        _ContactStatusTone.success => context.pal.success.withValues(alpha: 0.1),
-                        _ContactStatusTone.queued || _ContactStatusTone.retrying => context.pal.notice,
-                        _ContactStatusTone.error => context.pal.alert.withValues(alpha: 0.1),
-                      },
-                      border: switch (visibleTone) {
-                        _ContactStatusTone.queued || _ContactStatusTone.retrying =>
-                          Border.all(color: context.pal.noticeEdge),
-                        _ContactStatusTone.error => Border.all(color: context.pal.errorBorder),
-                        _ContactStatusTone.success => null,
-                      },
-                      borderRadius: BorderRadius.circular(kBannerRadius),
-                    ),
-                    child: Row(children: [
-                      Icon(
-                        switch (visibleTone) {
-                          _ContactStatusTone.success => Icons.check_circle,
-                          _ContactStatusTone.queued => _kScheduleSendRtlIcon,
-                          _ContactStatusTone.retrying => Icons.schedule_rounded,
-                          _ContactStatusTone.error => Icons.error_outline,
-                        },
-                        color: switch (visibleTone) {
-                          _ContactStatusTone.success => context.pal.success,
-                          _ContactStatusTone.queued || _ContactStatusTone.retrying => context.pal.noticeInk,
-                          _ContactStatusTone.error => context.pal.alert,
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          visibleStatus,
-                          style: visibleTone == _ContactStatusTone.queued || visibleTone == _ContactStatusTone.retrying
-                              ? TextStyle(color: context.pal.noticeInk, fontWeight: FontWeight.w600)
-                              : null,
-                        ),
-                      ),
-                    ]),
-                  ),
-                ),
+              ContactStatusBanner(
+                bannerKey: _statusBannerKey,
+                statusText: visibleStatus,
+                tone: visibleTone,
+                isQueuedFailure: queue.phase == ContactQueuePhase.failed,
               ),
           ]),
             ),
@@ -1658,77 +1306,6 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       ),
     );
   }
-  Widget _fieldLabel(BuildContext context, String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontWeight: FontWeight.w700,
-          fontSize: 14,
-          color: context.pal.poster.parchmentInk,
-        ),
-      ),
-    );
-  }
-
-  InputDecoration _posterFieldDecoration(
-    BuildContext context, {
-    String? hintText,
-    String? helperText,
-    String? errorText,
-    Widget? prefixIcon,
-  }) {
-    final pal = context.pal;
-    final poster = pal.poster;
-    final enabledBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: BorderSide(color: poster.goldBorder, width: 1.3),
-    );
-    final focusedBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: BorderSide(color: pal.primary, width: 1.8),
-    );
-    final errorBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: BorderSide(color: pal.alert, width: 1.4),
-    );
-    return InputDecoration(
-      hintText: hintText,
-      hintStyle: TextStyle(color: poster.parchmentMuted.withValues(alpha: 0.72), fontSize: 14),
-      helperText: helperText,
-      helperMaxLines: 2,
-      helperStyle: TextStyle(color: poster.parchmentMuted, fontSize: 13.5, height: 1.45),
-      errorText: errorText,
-      errorMaxLines: 2,
-      errorStyle: TextStyle(color: pal.alert, fontSize: 13, fontWeight: FontWeight.w600),
-      prefixIcon: prefixIcon,
-      filled: true,
-      fillColor: pal.dark ? pal.surface : Colors.white.withValues(alpha: 0.78),
-      enabledBorder: enabledBorder,
-      focusedBorder: focusedBorder,
-      errorBorder: errorBorder,
-      focusedErrorBorder: errorBorder,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-    );
-  }
-
-  Widget _localizedCounter(
-    BuildContext context, {
-    required int currentLength,
-    required bool isFocused,
-    required int? maxLength,
-  }) {
-    if (maxLength == null) return const SizedBox.shrink();
-    return Text(
-      '${localDigits(context, '$currentLength')}/${localDigits(context, '$maxLength')}',
-      style: TextStyle(
-        color: context.pal.poster.parchmentMuted,
-        fontSize: 13,
-        fontWeight: FontWeight.w600,
-      ),
-    );
-  }
 }
 
-enum _ContactStatusTone { success, queued, retrying, error }
+typedef _ContactStatusTone = ContactStatusTone;
