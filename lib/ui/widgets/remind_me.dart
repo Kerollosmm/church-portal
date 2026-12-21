@@ -154,8 +154,10 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
     final semanticName = actionSemanticLabel(visibleLabel, titleText);
 
     final poster = pal.poster;
+    final goldInk = espressoGoldInk(pal);
+    final espressoFill = espressoTintSurface(pal, 0.14);
     final setFg = widget.onEspresso
-        ? (deliveryActive ? poster.gold : poster.espressoMuted)
+        ? (deliveryActive ? goldInk : poster.espressoMuted)
         : (deliveryActive ? pal.goldText : pal.muted);
     final setBorder = widget.onEspresso
         ? (deliveryActive ? poster.gold : poster.gold.withValues(alpha: 0.4))
@@ -187,7 +189,7 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
         ),
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(48, 48),
-          backgroundColor: widget.onEspresso ? poster.gold.withValues(alpha: 0.14) : null,
+          backgroundColor: widget.onEspresso ? espressoFill : null,
           side: BorderSide(color: setBorder),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         ),
@@ -198,8 +200,8 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
       return OutlinedButton.icon(
         icon: ExcludeSemantics(
           child: _loading
-              ? DeferredActionSpinner(color: poster.gold)
-              : Icon(Icons.notifications_none_outlined, size: 18, color: poster.gold),
+              ? DeferredActionSpinner(color: goldInk)
+              : Icon(Icons.notifications_none_outlined, size: 18, color: goldInk),
         ),
         label: Semantics(
           label: semanticName,
@@ -212,7 +214,7 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
         ),
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(48, 48),
-          backgroundColor: poster.gold.withValues(alpha: 0.14),
+          backgroundColor: espressoFill,
           foregroundColor: poster.espressoInk,
           side: BorderSide(color: poster.gold.withValues(alpha: 0.48)),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

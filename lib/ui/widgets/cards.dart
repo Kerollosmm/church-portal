@@ -541,6 +541,7 @@ class NextMassCard extends ConsumerWidget {
 
     if (posterEspresso) {
       final poster = pal.poster;
+      final goldInk = espressoGoldInk(pal);
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -553,7 +554,7 @@ class NextMassCard extends ConsumerWidget {
             runSpacing: 6,
             children: [
               Row(mainAxisSize: MainAxisSize.min, children: [
-                ExcludeSemantics(child: Icon(Icons.access_time_filled_rounded, color: poster.gold, size: 22)),
+                ExcludeSemantics(child: Icon(Icons.access_time_filled_rounded, color: goldInk, size: 22)),
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
@@ -567,7 +568,7 @@ class NextMassCard extends ConsumerWidget {
                   key: const Key('nextMassFullScheduleLink'),
                   onPressed: () => context.go('/mass-schedule'),
                   style: TextButton.styleFrom(
-                    foregroundColor: poster.gold,
+                    foregroundColor: goldInk,
                     minimumSize: const Size(48, 48),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14),
@@ -668,12 +669,14 @@ class NextMassCard extends ConsumerWidget {
     int? maxLines = 2,
     bool balanced = false,
   }) {
-    final poster = context.pal.poster;
+    final pal = context.pal;
+    final poster = pal.poster;
+    final goldInk = espressoGoldInk(pal);
     return Container(
       key: key,
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
       decoration: BoxDecoration(
-        color: poster.gold.withValues(alpha: 0.16),
+        color: espressoTintSurface(pal),
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: poster.gold.withValues(alpha: 0.42)),
       ),
@@ -681,7 +684,7 @@ class NextMassCard extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            ExcludeSemantics(child: Icon(icon, size: 14, color: poster.gold)),
+            ExcludeSemantics(child: Icon(icon, size: 14, color: goldInk)),
             const SizedBox(width: 5),
           ],
           Flexible(
@@ -711,7 +714,9 @@ class NextMassCard extends ConsumerWidget {
       List<Season> allSeasons = const [],
       ChurchSettings? contactSettings]) {
     if (r.isEmpty) return EmptyState(message: context.tr('noUpcoming'), icon: Icons.event_busy);
-    final poster = context.pal.poster;
+    final pal = context.pal;
+    final poster = pal.poster;
+    final goldInk = espressoGoldInk(pal);
     final children = <Widget>[];
     if (r.activeSeasons.isNotEmpty) {
       final seasonLabel = seasonModeCardLabel(r.activeSeasons, arabic: context.isAr);
@@ -747,7 +752,7 @@ class NextMassCard extends ConsumerWidget {
         margin: const EdgeInsets.only(bottom: 10),
         decoration: BoxDecoration(
           color: posterEspresso
-              ? poster.gold.withValues(alpha: 0.12)
+              ? espressoTintSurface(pal, 0.12)
               : context.pal.success.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(14),
           border: posterEspresso ? Border.all(color: poster.gold.withValues(alpha: 0.35)) : null,
@@ -776,7 +781,7 @@ class NextMassCard extends ConsumerWidget {
             child: Text(context.tr('untilTime', {'t': _hm(context, o.end)}),
                 key: const Key('happeningNowUntil'),
                 style: TextStyle(
-                  color: posterEspresso ? poster.gold : context.pal.goldText,
+                  color: posterEspresso ? goldInk : context.pal.goldText,
                   fontWeight: FontWeight.w700,
                 )),
           ),
@@ -806,7 +811,7 @@ class NextMassCard extends ConsumerWidget {
           ? '${n.dayOffset == 0 ? context.tr('tonight') : dayLabel} • ${context.tr('eveOf', {'d': weekdayLabel(context, CairoTime.at(n.start.year, n.start.month, n.start.day + 1).weekday)})}'
           : '$dayLabel • ${weekdayLabel(context, n.start.weekday)}';
       final iconLineStyle = posterEspresso ? TextStyle(color: poster.espressoMuted, height: 1.4) : null;
-      final iconLineColor = posterEspresso ? poster.gold : null;
+      final iconLineColor = posterEspresso ? goldInk : null;
       final infoColumn = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -835,7 +840,7 @@ class NextMassCard extends ConsumerWidget {
                   n.liturgy.start,
                   n.liturgy.end,
                   large: true,
-                  color: posterEspresso ? poster.gold : null,
+                  color: posterEspresso ? goldInk : null,
                 ),
                 const SizedBox(height: 6),
                 IconLine(Icons.place_outlined, context.pick(n.liturgy.placeAr, n.liturgy.placeEn),
@@ -963,18 +968,20 @@ class _NextMassCountdownPill extends ConsumerWidget {
         : '${localDigits(context, '$m')} ${context.tr('minutesShort')}';
     final label = context.tr('startsIn', {'t': t});
     if (onEspresso) {
-      final poster = context.pal.poster;
+      final pal = context.pal;
+      final poster = pal.poster;
+      final goldInk = espressoGoldInk(pal);
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
         decoration: BoxDecoration(
-          color: poster.gold.withValues(alpha: 0.16),
+          color: espressoTintSurface(pal),
           borderRadius: BorderRadius.circular(999),
           border: Border.all(color: poster.gold.withValues(alpha: 0.42)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ExcludeSemantics(child: Icon(Icons.timer_outlined, size: 14, color: poster.gold)),
+            ExcludeSemantics(child: Icon(Icons.timer_outlined, size: 14, color: goldInk)),
             const SizedBox(width: 5),
             Flexible(
               child: Text(

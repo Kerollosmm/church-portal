@@ -417,6 +417,23 @@ extension OccasionColorsContext on BuildContext {
 Color readableOn(Color fg, List<Color> grounds) =>
     Color(ensureContrast(fg.toARGB32() | 0xFF000000, [for (final g in grounds) g.toARGB32() | 0xFF000000]));
 
+/// Pre-composited opaque gold-tinted espresso surface for pills, callout boxes,
+/// and outlined buttons inside espresso poster cards, preserving exact visual
+/// warmth while keeping an opaque ground for WCAG contrast checks.
+Color espressoTintSurface(OccasionColors pal, [double goldAlpha = 0.16]) =>
+    Color.alphaBlend(pal.poster.gold.withValues(alpha: goldAlpha), pal.poster.espressoSurface);
+
+/// Antique-gold ink guaranteed ≥ 4.5:1 on every espresso surface (opaque,
+/// 92% translucent over the page background, and tinted espresso pills).
+Color espressoGoldInk(OccasionColors pal) {
+  final poster = pal.poster;
+  return readableOn(poster.gold, [
+    poster.espressoSurface,
+    Color.alphaBlend(poster.espressoTranslucent, pal.background),
+    espressoTintSurface(pal),
+  ]);
+}
+
 /// [child] through the active theme's art filter (dark scenes only).
 Widget sceneArt(BuildContext context, Widget child) {
   final f = context.pal.artFilter;
