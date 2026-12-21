@@ -95,10 +95,27 @@ class _PageOptions {
     this.online = true,
     this.locale = 'ar',
     this.size = const Size(400, 800),
+    this.withWhatsApp = false,
   });
   final bool online;
   final String locale;
   final Size size;
+  final bool withWhatsApp;
+}
+
+class _ContactChurchRepo extends SeedRepository {
+  _ContactChurchRepo(super.seed);
+  @override
+  Stream<ChurchSettings> settings() => Stream.value(
+        ChurchSettings(
+          nameAr: seed.settings.nameAr,
+          nameEn: seed.settings.nameEn,
+          addressAr: seed.settings.addressAr,
+          addressEn: seed.settings.addressEn,
+          phones: seed.settings.phones,
+          whatsapp: '201234567890',
+        ),
+      );
 }
 
 Future<GoRouter> _pumpAssistantPage(
@@ -117,10 +134,12 @@ Future<GoRouter> _pumpAssistantPage(
     ],
   );
   addTearDown(router.dispose);
+  final seed = _loadSeed();
+  final repo = options.withWhatsApp ? _ContactChurchRepo(seed) : SeedRepository(seed);
   await tester.pumpWidget(ProviderScope(
     key: ValueKey('ask-fail-${options.locale}-${options.size.width}-${options.online}-${identityHashCode(model)}'),
     overrides: [
-      repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
+      repositoryProvider.overrideWithValue(repo),
       assistantVisibleProvider.overrideWithValue(true),
       firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
       connectivityProvider.overrideWithValue(AsyncData(options.online)),
@@ -170,11 +189,27 @@ void _registerClassificationTests() {
         (Exception('403 Forbidden'), AssistantFailureKind.throttled),
         (StateError('ASSISTANT_WORKER_URL is not set'), AssistantFailureKind.unconfigured),
         (Exception('assistant worker 503 unconfigured'), AssistantFailureKind.unconfigured),
+        (
+          Exception('[firebase_auth/admin-restricted-operation] This operation is restricted to administrators only.'),
+          AssistantFailureKind.unconfigured,
+        ),
+        (
+          Exception('[firebase_auth/operation-not-allowed] Anonymous sign-in is disabled.'),
+          AssistantFailureKind.unconfigured,
+        ),
         (Exception('unexpected error'), AssistantFailureKind.generic),
       ];
       for (final (err, expected) in cases) {
         expect(classifyAssistantFailure(err), expected, reason: '$err');
       }
+      expect(
+        (
+          isAnonymousAuthDisabledError(Exception('[firebase_auth/admin-restricted-operation] restricted')),
+          isAnonymousAuthDisabledError(Exception('[firebase_auth/operation-not-allowed] disabled')),
+          isAnonymousAuthDisabledError(StateError('ASSISTANT_WORKER_URL is not set')),
+        ),
+        (true, true, false),
+      );
     });
 
     test('retryable flag suppresses retry only for throttled and unconfigured', () {
@@ -203,6 +238,8 @@ void _registerRetryTests() {
         Exception('403 App Check token is invalid'),
         StateError('ASSISTANT_WORKER_URL is not set'),
         Exception('assistant worker 503 unconfigured'),
+        Exception('[firebase_auth/admin-restricted-operation] This operation is restricted to administrators only.'),
+        Exception('[firebase_auth/operation-not-allowed] Anonymous sign-in is disabled.'),
       ];
       for (final err in nonRetryable) {
         expect(isRetryableAssistantError(err), isFalse, reason: '$err');
@@ -234,6 +271,35 @@ void _registerRetryTests() {
         expect(
           (reply.outcome, reply.failureKind, model.calls, model.refreshes),
           (AssistantOutcome.error, AssistantFailureKind.throttled, 1, 0),
+          reason: '$err',
+        );
+      }
+    });
+
+    test('admin-restricted-operation and operation-not-allowed trigger zero retries and zero backoff waits', () async {
+      final authErrors = [
+        Exception('[firebase_auth/admin-restricted-operation] This operation is restricted to administrators only.'),
+        Exception('[firebase_auth/operation-not-allowed] Anonymous sign-in is disabled.'),
+      ];
+      for (final err in authErrors) {
+        final delays = <Duration>[];
+        final model = _StubModel(error: err);
+        final conv = AssistantConversation(
+          model,
+          defaultModel: 'd',
+          retryDelay: const Duration(milliseconds: 700),
+          wait: (d) async => delays.add(d),
+        );
+        final reply = await conv.ask(
+          'متى القداس؟',
+          settings: AssistantSettings.defaults,
+          instruction: 'INSTR',
+          historyKey: 'k',
+          now: DateTime(2026, 12, 15, 12),
+        );
+        expect(
+          (reply.outcome, reply.failureKind, model.calls, delays.length, model.refreshes),
+          (AssistantOutcome.error, AssistantFailureKind.unconfigured, 1, 0, 0),
           reason: '$err',
         );
       }
@@ -473,6 +539,55 @@ void _registerFailureRenderingTests() {
             find.byKey(const Key('askFailureContactChip')).evaluate().length,
           ),
           (null, 1, 1),
+          reason: '$locale ${size.width}px',
+        );
+      }
+    });
+
+    testWidgets(
+        'renders unconfigured auth notice with Contact, Call, WhatsApp and no Retry across 320, 400, and 1400 px',
+        (tester) async {
+      const viewports = <(Size, String, String, String, String)>[
+        (
+          Size(320, 720),
+          'ar',
+          'إرسال',
+          '[firebase_auth/admin-restricted-operation] This operation is restricted to administrators only.',
+          'المساعد غير مُفعَّل في هذا الإصدار',
+        ),
+        (
+          Size(400, 800),
+          'ar',
+          'إرسال',
+          '[firebase_auth/operation-not-allowed] Anonymous sign-in is disabled.',
+          'المساعد غير مُفعَّل في هذا الإصدار',
+        ),
+        (
+          Size(1400, 900),
+          'en',
+          'Send',
+          '[firebase_auth/admin-restricted-operation] This operation is restricted to administrators only.',
+          'The assistant is not configured in this build.',
+        ),
+      ];
+      for (final (size, locale, sendTooltip, errorText, expectedCopy) in viewports) {
+        await _pumpAssistantPage(
+          tester,
+          _StubModel(error: Exception(errorText)),
+          options: _PageOptions(locale: locale, size: size, withWhatsApp: true),
+        );
+        await _submitQuestion(tester, 'When is mass?', tooltip: sendTooltip);
+
+        expect(
+          (
+            tester.takeException(),
+            find.textContaining(expectedCopy).evaluate().length,
+            find.byKey(const Key('askRetryButton')).evaluate().length,
+            find.byKey(const Key('askFailureContactChip')).evaluate().length,
+            find.byKey(const Key('askFailureCallButton')).evaluate().length,
+            find.byKey(const Key('askFailureWhatsAppButton')).evaluate().length,
+          ),
+          (null, 1, 0, 1, 1, 1),
           reason: '$locale ${size.width}px',
         );
       }

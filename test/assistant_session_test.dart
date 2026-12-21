@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:church_portal/data/assistant_model_io.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/assistant_conversation.dart';
@@ -299,6 +300,87 @@ void main() {
         createHttpClient: (ctx) => _AllowLocalHttpOverrides().createHttpClient(ctx),
       );
     });
+
+    test('warmUp latches admin-restricted-operation and operation-not-allowed with zero HTTP or repeat auth calls',
+        () async {
+      await HttpOverrides.runZoned(
+        () async {
+          var httpCalls = 0;
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          addTearDown(server.close);
+          server.listen((req) async {
+            httpCalls++;
+            req.response.statusCode = 200;
+            await req.response.close();
+          });
+          final endpoint = 'http://${server.address.address}:${server.port}/assistant';
+
+          for (final msg in const [
+            '[firebase_auth/admin-restricted-operation] This operation is restricted to administrators only.',
+            '[firebase_auth/operation-not-allowed] Anonymous sign-in is disabled.',
+          ]) {
+            var authCalls = 0;
+            final model = WorkerAssistantModel(
+              endpointUrl: endpoint,
+              tokenProvider: ({forceRefresh = false}) async {
+                authCalls++;
+                throw Exception(msg);
+              },
+            );
+            await model.warmUp();
+            await model.warmUp();
+            await model.refreshToken();
+
+            Object? genErr;
+            try {
+              await model.generate(model: 'm', instruction: '', history: const [], prompt: 'Hi');
+            } catch (e) {
+              genErr = e;
+            }
+            expect(
+              (authCalls, httpCalls, model.latchedAuthError != null, isAnonymousAuthDisabledError(genErr!)),
+              (1, 0, true, true),
+              reason: msg,
+            );
+          }
+        },
+        createHttpClient: (ctx) => _AllowLocalHttpOverrides().createHttpClient(ctx),
+      );
+    });
+
+    test('generate latches auth restriction on first send with zero HTTP connections and zero repeat auth calls',
+        () async {
+      await HttpOverrides.runZoned(
+        () async {
+          var httpCalls = 0;
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          addTearDown(server.close);
+          server.listen((req) async {
+            httpCalls++;
+            req.response.statusCode = 200;
+            await req.response.close();
+          });
+
+          var authCalls = 0;
+          final model = WorkerAssistantModel(
+            endpointUrl: 'http://${server.address.address}:${server.port}/assistant',
+            tokenProvider: ({forceRefresh = false}) async {
+              authCalls++;
+              throw Exception('[firebase_auth/admin-restricted-operation] restricted');
+            },
+          );
+
+          for (var i = 0; i < 2; i++) {
+            await expectLater(
+              model.generate(model: 'm', instruction: '', history: const [], prompt: 'Hi $i'),
+              throwsA(predicate<Object>(isAnonymousAuthDisabledError)),
+            );
+          }
+          expect((authCalls, httpCalls, model.latchedAuthError != null), (1, 0, true));
+        },
+        createHttpClient: (ctx) => _AllowLocalHttpOverrides().createHttpClient(ctx),
+      );
+    });
   });
 
   group('AssistantPage recovery cards, quota sync, and session persistence', () {
@@ -493,6 +575,96 @@ void main() {
       expect(model.calls, hasLength(2));
       expect(model.calls.last.history, isEmpty);
       expect(usage.read().count, 2);
+    });
+
+    testWidgets(
+        'warm-up auth restriction latches circuit breaker, shows unconfigured notice, and reports once to Sentry',
+        (tester) async {
+      final captured = <(Object, Map<String, String>)>[];
+      ErrorReporting.debugSink = (e, _, tags) => captured.add((e, Map.of(tags)));
+      addTearDown(() => ErrorReporting.debugSink = null);
+
+      var authCalls = 0;
+      final model = WorkerAssistantModel(
+        endpointUrl: 'http://127.0.0.1:9/assistant',
+        tokenProvider: ({forceRefresh = false}) async {
+          authCalls++;
+          throw Exception('[firebase_auth/admin-restricted-operation] This operation is restricted to administrators only.');
+        },
+      );
+
+      await _pumpRouterApp(tester, model: model);
+
+      expect(
+        (
+          authCalls,
+          captured.length,
+          captured.single.$1 is AssistantFailure ? (captured.single.$1 as AssistantFailure).stableType : '',
+          captured.single.$2['section'],
+          find.textContaining('The assistant is not configured in this build.').evaluate().length,
+          find.byKey(const Key('askRetryButton')).evaluate().length,
+          find.byKey(const Key('askFailureContactChip')).evaluate().length,
+          find.byKey(const Key('askFailureCallButton')).evaluate().length,
+          find.byKey(const Key('askFailureWhatsAppButton')).evaluate().length,
+        ),
+        (1, 1, 'AssistantFailure(FirebaseAuthException)', 'assistant', 1, 0, 1, 1, 1),
+      );
+
+      // Subsequent sends short-circuit locally with zero auth calls and zero extra Sentry events.
+      await tester.enterText(find.byKey(const Key('askInput')), 'When is Friday mass?');
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+
+      expect(
+        (authCalls, captured.length, find.byKey(const Key('askRetryButton')).evaluate().length),
+        (1, 1, 0),
+      );
+    });
+
+    testWidgets('send before warm-up completes latches circuit breaker and sends one redacted Sentry event',
+        (tester) async {
+      final captured = <Object>[];
+      ErrorReporting.debugSink = (e, _, _) => captured.add(e);
+      addTearDown(() => ErrorReporting.debugSink = null);
+
+      final pendingAuth = Completer<String?>();
+      var authCalls = 0;
+      final model = WorkerAssistantModel(
+        endpointUrl: 'http://127.0.0.1:9/assistant',
+        tokenProvider: ({forceRefresh = false}) {
+          authCalls++;
+          return pendingAuth.future;
+        },
+      );
+
+      await _pumpRouterApp(tester, model: model);
+
+      // Submit a question before warm-up completes.
+      await tester.enterText(find.byKey(const Key('askInput')), 'Private question about Friday liturgy');
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pump();
+
+      pendingAuth.completeError(Exception('[firebase_auth/operation-not-allowed] Anonymous sign-in is disabled.'));
+      await tester.pumpAndSettle();
+      final authCallsAfterFirst = authCalls;
+
+      // Second send must short-circuit locally without calling tokenProvider again or re-reporting to Sentry.
+      await tester.enterText(find.byKey(const Key('askInput')), 'Second question');
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+
+      final reportText = captured.single.toString();
+      expect(
+        (
+          authCalls == authCallsAfterFirst,
+          captured.length,
+          reportText.contains('Private question'),
+          reportText.contains('AssistantFailure(FirebaseAuthException)'),
+          find.byKey(const Key('askRetryButton')).evaluate().length,
+          find.byKey(const Key('askFailureContactChip')).evaluate().length,
+        ),
+        (true, 1, false, true, 0, 2),
+      );
     });
   });
 }
