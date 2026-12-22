@@ -1190,6 +1190,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     required OccasionColors pal,
     required VoidCallback onTap,
     bool compact = false,
+    bool narrowPadding = false,
   }) {
     return Semantics(
       role: SemanticsRole.tab,
@@ -1202,7 +1203,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           child: Container(
-            padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 10, vertical: 6),
+            padding: EdgeInsets.symmetric(horizontal: (compact || narrowPadding) ? 4 : 10, vertical: 6),
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
@@ -1220,9 +1221,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                   maxLines: 1,
                   softWrap: false,
                   style: TextStyle(
-                    fontSize: compact ? 12.5 : 13.5,
+                    fontSize: compact ? 13 : 14,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected ? pal.primary : pal.muted,
+                    color: selected ? pal.primary : (pal.dark ? pal.ink.withValues(alpha: 0.80) : pal.muted),
                     height: 1.2,
                   ),
                 ),
@@ -1297,6 +1298,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 370;
+        final narrowTabs = constraints.maxWidth < 460;
         final moveDarkToMenu = showDarkToggle && constraints.maxWidth < 332;
         final tabs = Semantics(
           role: SemanticsRole.tabBar,
@@ -1310,10 +1312,11 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                   selected: _selectedTab == 0,
                   pal: pal,
                   compact: compact,
+                  narrowPadding: narrowTabs,
                   onTap: () => _selectTab(0),
                 ),
               ),
-              if (!compact) const SizedBox(width: 2),
+              if (!narrowTabs) const SizedBox(width: 2),
               Flexible(
                 child: _buildQuietTab(
                   key: const Key('verseTabButton'),
@@ -1321,25 +1324,27 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                   selected: _selectedTab == 1,
                   pal: pal,
                   compact: compact,
+                  narrowPadding: narrowTabs,
                   onTap: () => _selectTab(1),
                 ),
               ),
             ],
           ),
         );
+        final controlGap = narrowTabs ? 4.0 : 6.0;
         final controls = Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             _buildFontSizeControl(pal, isAr, textScale, compact: compact),
             if (showDarkToggle && !moveDarkToMenu) ...[
-              SizedBox(width: compact ? 4 : 6),
+              SizedBox(width: controlGap),
               IconButton(
                 key: const Key('readingDarkModeToggle'),
                 tooltip: context.tr(darkMode ? 'readingsLightMode' : 'readingsDarkMode'),
                 style: IconButton.styleFrom(
                   foregroundColor: darkMode ? pal.primary : pal.muted,
                   backgroundColor: pal.surface,
-                  side: BorderSide(color: pal.controlBorder.withValues(alpha: 0.75)),
+                  side: BorderSide(color: pal.controlBorder.withValues(alpha: 0.72)),
                   minimumSize: const Size(48, 48),
                   tapTargetSize: MaterialTapTargetSize.padded,
                 ),
@@ -1347,14 +1352,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 onPressed: () => ref.read(readingDarkModeProvider.notifier).toggle(),
               ),
             ],
-            SizedBox(width: compact ? 4 : 6),
+            SizedBox(width: controlGap),
             IconButton(
               key: const Key('readingsMoreMenuButton'),
               tooltip: context.tr('readingsMoreOptions'),
               style: IconButton.styleFrom(
                 foregroundColor: pal.muted,
                 backgroundColor: pal.surface,
-                side: BorderSide(color: pal.controlBorder.withValues(alpha: 0.75)),
+                side: BorderSide(color: pal.controlBorder.withValues(alpha: 0.72)),
                 minimumSize: const Size(48, 48),
                 tapTargetSize: MaterialTapTargetSize.padded,
               ),
@@ -1366,7 +1371,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         return Row(
           children: [
             Expanded(child: tabs),
-            SizedBox(width: compact ? 2 : 4),
+            SizedBox(width: narrowTabs ? 2 : 4),
             controls,
           ],
         );
@@ -1420,7 +1425,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       decoration: BoxDecoration(
         color: pal.surface,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: pal.controlBorder.withValues(alpha: 0.75)),
+        border: Border.all(color: pal.controlBorder.withValues(alpha: 0.72)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1450,19 +1455,32 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               child: SizedBox(
                 width: compact ? 36 : 48,
                 height: 48,
-                child: Center(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      '$scalePercent%',
-                      maxLines: 1,
-                      softWrap: false,
-                      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.35),
-                      style: TextStyle(
-                        fontSize: compact ? 12 : 12.5,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                        color: canReset ? pal.primary : pal.muted,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border.symmetric(
+                        vertical: BorderSide(
+                          color: pal.controlBorder.withValues(alpha: 0.42),
+                          width: 1,
+                        ),
+                      ),
+                    ),
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '$scalePercent%',
+                          maxLines: 1,
+                          softWrap: false,
+                          textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.35),
+                          style: TextStyle(
+                            fontSize: compact ? 12 : 12.5,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: canReset ? pal.primary : pal.muted,
+                          ),
+                        ),
                       ),
                     ),
                   ),

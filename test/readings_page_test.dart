@@ -1015,7 +1015,7 @@ void main() {
       );
       expect(
         formatBidiScriptureRef('متى ١٠:٢٤-٣٣', isRtl: true),
-        'متى \u2066١٠:٢٤-٣٣\u2069',
+        'متى \u2066١٠:٢٤\u200E-\u200E٣٣\u2069',
       );
       expect(
         formatBidiScriptureRef('Matthew 10:24-33', isRtl: false),
@@ -1071,8 +1071,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('١ كورنثوس \u2066١٢: ١-١١\u2069'), findsOneWidget);
-      expect(find.text('متى \u2066١٠:٢٤-٣٣\u2069'), findsOneWidget);
+      expect(find.text('١ كورنثوس \u2066١٢: ١\u200E-\u200E١١\u2069'), findsOneWidget);
+      expect(find.text('متى \u2066١٠:٢٤\u200E-\u200E٣٣\u2069'), findsOneWidget);
     });
 
     testWidgets('passages are selectable and per-passage copy works cleanly across widths and locales (#121)',

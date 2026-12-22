@@ -24,7 +24,7 @@ import '../../domain/readings.dart';
 /// darkened in light themes and lightened in dark themes while staying quieter than body text.
 Color readingsNoteColor(OccasionColors pal) {
   final base = pal.dark ? pal.script : pal.goldText;
-  return Color.lerp(base, pal.ink, 0.30)!;
+  return Color.lerp(base, pal.ink, pal.dark ? 0.30 : 0.48)!;
 }
 
 /// High-contrast warm dark palette for local `/readings` dark mode (ADR-220; WCAG AA, zero violet).
@@ -85,7 +85,7 @@ Widget _buildHorizontalEdgeFade({
     end: isEnd ? 0 : null,
     top: 0,
     bottom: 0,
-    width: 48,
+    width: 38,
     child: IgnorePointer(
       child: DecoratedBox(
         key: key,
@@ -95,9 +95,10 @@ Widget _buildHorizontalEdgeFade({
             end: end,
             colors: [
               pal.background,
-              pal.background.withValues(alpha: 0.90),
+              pal.background,
               pal.background.withValues(alpha: 0.0),
             ],
+            stops: const [0.0, 0.65, 1.0],
           ),
         ),
         child: isEnd
@@ -107,12 +108,12 @@ Widget _buildHorizontalEdgeFade({
                   padding: const EdgeInsetsDirectional.only(end: 2),
                   child: ExcludeSemantics(
                     child: Container(
-                      width: 24,
-                      height: 24,
+                      width: 26,
+                      height: 26,
                       decoration: BoxDecoration(
                         color: pal.surface,
                         shape: BoxShape.circle,
-                        border: Border.all(color: pal.controlBorder, width: 1),
+                        border: Border.all(color: pal.controlBorder, width: 1.1),
                       ),
                       alignment: Alignment.center,
                       // Icons.chevron_right_rounded has matchTextDirection: true,
@@ -120,7 +121,7 @@ Widget _buildHorizontalEdgeFade({
                       child: Icon(
                         Icons.chevron_right_rounded,
                         size: 16,
-                        color: pal.muted,
+                        color: pal.ink.withValues(alpha: 0.78),
                       ),
                     ),
                   ),
@@ -340,7 +341,7 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
         key: _keyForChip(entry.id),
         child: Center(
           child: Material(
-            color: selected ? pal.primary : pal.surface,
+            color: selected ? (pal.barEdge ?? pal.bar) : pal.surface,
             shape: StadiumBorder(
               side: BorderSide(
                 color: selected ? pal.selectedChipBorder : pal.controlBorder,
@@ -364,7 +365,7 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                        color: selected ? pal.onPrimary : pal.ink,
+                        color: selected ? pal.onBar : pal.ink,
                       ),
                     ),
                   ),
@@ -608,7 +609,7 @@ class ReadingPassageCard extends StatelessWidget {
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
-              color: pal.goldText,
+              color: pal.dark ? pal.goldText : readingsNoteColor(pal),
             ),
           ),
       ],
@@ -633,31 +634,32 @@ class ReadingPassageCard extends StatelessWidget {
     );
   }
 
-  TextSpan _verseSpan(ReadingVerse v, TextStyle numStyle, {bool sep = false}) => TextSpan(children: [
+  TextSpan _verseSpan(ReadingVerse v, TextStyle numStyle, {bool sep = false, bool isRtl = false}) => TextSpan(children: [
         if (sep) const TextSpan(text: ' '),
         if (v.number != null && v.number!.isNotEmpty) TextSpan(text: '${formatVerseNumber(v.number!, arabic: isAr)} ', style: numStyle),
-        TextSpan(text: v.text),
+        TextSpan(text: isRtl ? v.text.replaceAll('?', '؟') : v.text),
       ]);
 
   Widget _buildPassageBody(String rawText) {
     final dir = item.isTextRtl(isAr) ? TextDirection.rtl : TextDirection.ltr;
+    final isRtl = dir == TextDirection.rtl;
     final verses = parseReadingVerses(item, isAr: isAr);
     final isLine = spacing == ReadingSpacing.line;
     final bodyStyle = TextStyle(fontSize: 16.5, height: isLine ? 2.1 : 1.9, color: pal.ink);
-    final numStyle = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.goldText);
+    final numStyle = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.dark ? pal.goldText : readingsNoteColor(pal));
     if (!verses.any((v) => v.number != null && v.number!.isNotEmpty) && verses.length <= 1) {
-      return Text(rawText, textDirection: dir, style: bodyStyle.copyWith(height: isLine ? 2.15 : 1.9));
+      return Text(isRtl ? rawText.replaceAll('?', '؟') : rawText, textDirection: dir, style: bodyStyle.copyWith(height: isLine ? 2.15 : 1.9));
     }
     if (isLine) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (var i = 0; i < verses.length; i++)
           Padding(
             padding: EdgeInsets.only(bottom: i + 1 < verses.length ? 12 : 0),
-            child: Text.rich(TextSpan(style: bodyStyle, children: [_verseSpan(verses[i], numStyle)]), textDirection: dir),
+            child: Text.rich(TextSpan(style: bodyStyle, children: [_verseSpan(verses[i], numStyle, isRtl: isRtl)]), textDirection: dir),
           ),
       ]);
     }
-    return Text.rich(TextSpan(style: bodyStyle, children: [for (var i = 0; i < verses.length; i++) _verseSpan(verses[i], numStyle, sep: i > 0)]), textDirection: dir);
+    return Text.rich(TextSpan(style: bodyStyle, children: [for (var i = 0; i < verses.length; i++) _verseSpan(verses[i], numStyle, sep: i > 0, isRtl: isRtl)]), textDirection: dir);
   }
 
   Widget _buildReadingSurface(Widget content, {bool focused = false}) {
