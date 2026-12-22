@@ -298,7 +298,7 @@ class PageHeader extends ConsumerWidget {
               constraints: const BoxConstraints(maxWidth: kMaxContentWidth),
               child: Padding(
                 // Top room for the seal tab hanging from the app bar.
-                padding: EdgeInsets.fromLTRB(pad, wide ? 48 : (phone ? 24 : 32), pad, wide ? 44 : (phone ? 16 : 24)),
+                padding: EdgeInsets.fromLTRB(pad, wide ? 48 : (phone ? 24 : 32), pad, wide ? 48 : (phone ? 16 : 24)),
                 child: SizedBox(
                   width: double.infinity,
                   child: Column(

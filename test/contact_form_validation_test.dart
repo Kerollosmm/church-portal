@@ -335,7 +335,7 @@ Future<void> _verifyBlurValidationAndHelperTexts(WidgetTester tester) async {
   await _pumpContactForm(tester, const _FormPumpConfig(size: Size(400, 2000)));
   final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
 
-  expect(find.text('مثال: ٠١٠١٢٣٤٥٦٧٨ أو رقم أرضي (يقبل \u2066+٢٠\u2069)'), findsOneWidget);
+  expect(find.text('مثال: ٠١٠١٢٣٤٥٦٧٨ أو رقم أرضي (يقبل \u2066\u200E+\u200E٢٠\u2069)'), findsOneWidget);
   expect(find.text('على الأقل ٥ أحرف'), findsOneWidget);
 
   // Blur name with 1 character -> nameTooShort only, no premature message/contact errors.
