@@ -1420,24 +1420,36 @@ class ShareLinkButton extends StatelessWidget {
   const ShareLinkButton({super.key, required this.url, required this.title});
 
   @override
-  Widget build(BuildContext context) => ActionChipButton(
-        icon: Icons.share_rounded,
-        label: context.tr('shareLink'),
-        semanticLabel: actionSemanticLabel(context.tr('shareLink'), title),
-        color: context.pal.muted,
-        onTap: () {
-          final cleanTitle = title.trim();
-          shareOrCopy(
-            context,
-            title: cleanTitle,
-            shareText: cleanTitle.isEmpty ? url : '$cleanTitle\n$url',
-            shareUrl: url,
-            copyText: url,
-            copiedMessage: context.tr('linkCopied'),
-            copyFailedMessage: context.tr('linkCopyFailed', {'u': url}),
-          );
-        },
-      );
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final label = context.tr('shareLink');
+    final sLabel = actionSemanticLabel(label, title);
+    return OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        backgroundColor: pal.poster.parchmentSurface,
+        foregroundColor: pal.poster.parchmentInk,
+        side: BorderSide(color: pal.poster.goldBorder, width: 1.2),
+        shape: const StadiumBorder(),
+        minimumSize: const Size(48, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
+      ),
+      onPressed: () {
+        final cleanTitle = title.trim();
+        shareOrCopy(
+          context,
+          title: cleanTitle,
+          shareText: cleanTitle.isEmpty ? url : '$cleanTitle\n$url',
+          shareUrl: url,
+          copyText: url,
+          copiedMessage: context.tr('linkCopied'),
+          copyFailedMessage: context.tr('linkCopyFailed', {'u': url}),
+        );
+      },
+      icon: const ExcludeSemantics(child: Icon(Icons.share_rounded, size: 18)),
+      label: Semantics(label: sLabel, child: ExcludeSemantics(child: Text(label))),
+    );
+  }
 }
 
 /// "Add to calendar" action chip: triggers deferred `.ics` download on web or

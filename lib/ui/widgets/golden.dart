@@ -344,27 +344,30 @@ class TitleRibbon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fill = context.pal.ribbon, textColor = context.pal.ribbonText;
+    final pal = context.pal;
+    final ink = pal.poster.parchmentInk;
     return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 7),
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: const BorderRadius.all(Radius.circular(999)),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+      decoration: BoxDecoration(
+        color: pal.poster.parchmentSurface.withValues(alpha: pal.dark ? 0.78 : 0.82),
+        border: Border.symmetric(
+          horizontal: BorderSide(color: pal.poster.goldBorder.withValues(alpha: 0.6), width: 1),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[ExcludeSemantics(child: Icon(icon, size: 16, color: textColor)), const SizedBox(width: 6)],
-            Flexible(
-              child: Text(
-                text,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: textColor, fontWeight: FontWeight.w700, fontSize: 14.5, height: 1.5),
-              ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[ExcludeSemantics(child: Icon(icon, size: 16, color: ink)), const SizedBox(width: 6)],
+          Flexible(
+            child: Text(
+              text,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: ink, fontWeight: FontWeight.w700, fontSize: 14.5, height: 1.5),
             ),
-          ],
-        ),
-      );
+          ),
+        ],
+      ),
+    );
   }
 }
 

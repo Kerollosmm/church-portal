@@ -884,9 +884,10 @@ void _registerPolishAndLayoutTests() {
         imageOnRightInRtl: imageRect.center.dx > cardRect.center.dx,
         imageHeightCapped: imageRect.height <= 160.1,
         method0VisibleAboveFold: method0Rect.top < 768.0,
-        ribbonPillSolid: ribbonDeco.color != null &&
+        ribbonTypographicBand: ribbonDeco.color != null &&
             ribbonDeco.gradient == null &&
-            ribbonDeco.borderRadius == const BorderRadius.all(Radius.circular(999)),
+            ribbonDeco.borderRadius == null &&
+            ribbonDeco.border != null,
       ),
       (
         shareInHeader: 0,
@@ -900,7 +901,7 @@ void _registerPolishAndLayoutTests() {
         imageOnRightInRtl: true,
         imageHeightCapped: true,
         method0VisibleAboveFold: true,
-        ribbonPillSolid: true,
+        ribbonTypographicBand: true,
       ),
     );
   });

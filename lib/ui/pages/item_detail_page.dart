@@ -678,7 +678,14 @@ class _DetailView extends ConsumerWidget {
         ],
         if (links.isNotEmpty) ...[
           SectionTitle(context.tr('itemLinks'), icon: Icons.link_rounded),
-          Wrap(spacing: 8, runSpacing: 8, children: links),
+          Center(
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: links,
+            ),
+          ),
         ],
         if (related.isNotEmpty) ...[
           SectionTitle(context.tr('relatedItems'), icon: Icons.grid_view_rounded),
@@ -747,7 +754,7 @@ class _DetailView extends ConsumerWidget {
           icon: Icons.directions_rounded,
           label: context.tr('directions'),
           semanticLabel: actionSemanticLabel(context.tr('directions'), e.title),
-          color: context.pal.goldText,
+          color: context.pal.barEdge ?? context.pal.bar,
           onTap: () => openUrl(mapsDirectionsUrl(settings)),
         ),
       ShareLinkButton(
@@ -788,14 +795,25 @@ class _DetailView extends ConsumerWidget {
 
   List<Widget> _linkButtons(BuildContext context, _Entry e) {
     final d = e.details;
-    Widget link(String key, IconData icon, String label, Color color, String url) => ActionChipButton(
-          key: Key(key),
-          icon: icon,
-          label: label,
-          semanticLabel: actionSemanticLabel(label, e.title),
-          color: color,
-          onTap: () => openUrl(url),
-        );
+    final pal = context.pal;
+    Widget link(String key, IconData icon, String label, Color color, String url) {
+      final sLabel = actionSemanticLabel(label, e.title);
+      return OutlinedButton.icon(
+        key: Key(key),
+        style: OutlinedButton.styleFrom(
+          backgroundColor: pal.poster.parchmentSurface,
+          foregroundColor: pal.poster.parchmentInk,
+          side: BorderSide(color: pal.poster.goldBorder, width: 1.2),
+          shape: const StadiumBorder(),
+          minimumSize: const Size(48, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
+        ),
+        onPressed: () => openUrl(url),
+        icon: ExcludeSemantics(child: Icon(icon, size: 18, color: pal.dark ? pal.primary : color)),
+        label: Semantics(label: sLabel, child: ExcludeSemantics(child: Text(label))),
+      );
+    }
     final external = d.externalUrl.trim().isNotEmpty ? d.externalUrl.trim() : e.fallbackExternalUrl.trim();
     final externalLabel = context.pick(d.externalLabelAr.trim(), d.externalLabelEn.trim());
     final isExtFb = _hostMatches(external, const ['facebook.com', 'fb.com', 'fb.me']);
@@ -1009,7 +1027,16 @@ class _DetailFactsCard extends StatelessWidget {
       children: [
         factsCol,
         const SizedBox(height: 12),
-        Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Wrap(
+            key: const Key('detailActions'),
+            alignment: WrapAlignment.start,
+            spacing: 8,
+            runSpacing: 8,
+            children: actions,
+          ),
+        ),
       ],
     );
   }
