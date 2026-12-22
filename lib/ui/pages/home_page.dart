@@ -1272,11 +1272,14 @@ class PhoneRow extends StatelessWidget {
     final target = semanticLabel ?? '${context.pick(phone.labelAr, phone.labelEn)} ${phone.number}'.trim();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(children: [
-        Expanded(
-          child: MergeSemantics(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final numberBlock = MergeSemantics(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(context.pick(phone.labelAr, phone.labelEn), style: TextStyle(color: context.pal.muted, fontSize: 12)),
+              Text(
+                context.pick(phone.labelAr, phone.labelEn),
+                style: TextStyle(color: context.pal.poster.parchmentMuted, fontSize: 13),
+              ),
               Directionality(
                 textDirection: TextDirection.ltr,
                 child: Text(
@@ -1285,20 +1288,39 @@ class PhoneRow extends StatelessWidget {
                 ),
               ),
             ]),
-          ),
-        ),
-        IconButton.filledTonal(
-          tooltip: actionSemanticLabel(context.tr('call'), target),
-          onPressed: () => callPhone(phone.number),
-          icon: Icon(Icons.call, color: context.pal.primary),
-        ),
-        if (phone.isMobile)
-          IconButton.filledTonal(
-            tooltip: actionSemanticLabel(context.tr('whatsapp'), target),
-            onPressed: () => openWhatsApp(phone.number),
-            icon: const Icon(Icons.chat_rounded, color: whatsappGreen),
-          ),
-      ]),
+          );
+          final callBtn = IconButton.filledTonal(
+            tooltip: actionSemanticLabel(context.tr('call'), target),
+            onPressed: () => callPhone(phone.number),
+            icon: Icon(Icons.call, color: context.pal.primary),
+          );
+          final waBtn = phone.isMobile
+              ? IconButton.filledTonal(
+                  tooltip: actionSemanticLabel(context.tr('whatsapp'), target),
+                  onPressed: () => openWhatsApp(phone.number),
+                  icon: const Icon(Icons.chat_rounded, color: whatsappGreen),
+                )
+              : null;
+          // On wider cards, keep the call action grouped closely beside the
+          // phone number instead of stranding it across an empty horizontal void.
+          if (constraints.maxWidth >= 340) {
+            return Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Flexible(child: numberBlock),
+                const SizedBox(width: 20),
+                callBtn,
+                if (waBtn != null) ...[const SizedBox(width: 4), waBtn],
+              ]),
+            );
+          }
+          return Row(children: [
+            Expanded(child: numberBlock),
+            callBtn,
+            ?waBtn,
+          ]);
+        },
+      ),
     );
   }
 }

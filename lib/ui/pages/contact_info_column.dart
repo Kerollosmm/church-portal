@@ -49,45 +49,49 @@ class ContactInfoColumn extends StatelessWidget {
       shape: const StadiumBorder(),
       textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
     );
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        if (hasDirections) ...[
-          FilledButton.icon(
-            key: const Key('addressDirectionsBtn'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(48, 48),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              shape: const StadiumBorder(),
+    return SizedBox(
+      width: double.infinity,
+      child: Wrap(
+        alignment: WrapAlignment.start,
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          if (hasDirections) ...[
+            FilledButton.icon(
+              key: const Key('addressDirectionsBtn'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                shape: const StadiumBorder(),
+              ),
+              onPressed: () => openUrl(mapsDirectionsUrl(s)),
+              icon: const Icon(Icons.directions),
+              label: Text(context.tr('directions')),
             ),
-            onPressed: () => openUrl(mapsDirectionsUrl(s)),
-            icon: const Icon(Icons.directions),
-            label: Text(context.tr('directions')),
-          ),
-          OutlinedButton.icon(
-            key: const Key('addressOpenMapsBtn'),
-            style: secondaryBtnStyle,
-            onPressed: () => openUrl(mapsSearchUrl(s)),
-            icon: Icon(Icons.location_on_outlined, color: pal.primary),
-            label: Text(context.tr('openInMaps')),
-          ),
+            OutlinedButton.icon(
+              key: const Key('addressOpenMapsBtn'),
+              style: secondaryBtnStyle,
+              onPressed: () => openUrl(mapsSearchUrl(s)),
+              icon: Icon(Icons.location_on_outlined, color: pal.primary),
+              label: Text(context.tr('openInMaps')),
+            ),
+          ],
+          if (hasAddress)
+            OutlinedButton.icon(
+              key: const Key('addressCopyBtn'),
+              style: secondaryBtnStyle,
+              onPressed: () => copyTextWithFeedback(
+                context,
+                text: address,
+                copiedMessage: context.tr('copied'),
+                copyFailedMessage: context.tr('addressCopyFailed', {'a': address}),
+              ),
+              icon: Icon(Icons.copy_rounded, size: 18, color: pal.primary),
+              label: Text(context.tr('copyAddress')),
+            ),
         ],
-        if (hasAddress)
-          OutlinedButton.icon(
-            key: const Key('addressCopyBtn'),
-            style: secondaryBtnStyle,
-            onPressed: () => copyTextWithFeedback(
-              context,
-              text: address,
-              copiedMessage: context.tr('copied'),
-              copyFailedMessage: context.tr('addressCopyFailed', {'a': address}),
-            ),
-            icon: Icon(Icons.copy_rounded, size: 18, color: pal.primary),
-            label: Text(context.tr('copyAddress')),
-          ),
-      ],
+      ),
     );
   }
 
@@ -137,6 +141,7 @@ class ContactInfoColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final address = context.pick(s.addressAr, s.addressEn).trim();
+    final displayAddress = context.isAr ? localizeArabicDisplayDigits(address) : address;
     final transport = formatTransportDisplay(context.pick(s.transportAr, s.transportEn), arabic: context.isAr);
     final addressActions = _buildAddressActions(context, address);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -159,45 +164,48 @@ class ContactInfoColumn extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             PosterSectionHeader(title: context.tr('social'), titleSize: 20),
             const SizedBox(height: 8),
-            Wrap(spacing: 6, runSpacing: 6, children: [
-              if (s.whatsappChannel.isNotEmpty)
-                _posterSocialPill(
-                  context,
-                  icon: Icons.forum_rounded,
-                  label: context.tr('whatsappChannel'),
-                  accentColor: whatsappGreen,
-                  onTap: () => openUrl(s.whatsappChannel),
-                ),
-              if (s.whatsapp.isNotEmpty)
-                _posterSocialPill(
-                  context,
-                  icon: Icons.chat_bubble_rounded,
-                  label: context.tr('whatsapp'),
-                  accentColor: whatsappGreen,
-                  onTap: () => openWhatsApp(s.whatsapp),
-                ),
-              if (s.facebook.isNotEmpty)
-                _posterSocialPill(
-                  context,
-                  icon: Icons.facebook,
-                  label: context.tr('facebook'),
-                  onTap: () => openUrl(s.facebook),
-                ),
-              if (s.youtube.isNotEmpty)
-                _posterSocialPill(
-                  context,
-                  icon: Icons.play_circle_filled_rounded,
-                  label: context.tr('youtube'),
-                  onTap: () => openUrl(s.youtube),
-                ),
-              if (s.instagram.isNotEmpty)
-                _posterSocialPill(
-                  context,
-                  icon: Icons.photo_camera_rounded,
-                  label: context.tr('instagram'),
-                  onTap: () => openUrl(s.instagram),
-                ),
-            ]),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(alignment: WrapAlignment.start, spacing: 6, runSpacing: 6, children: [
+                if (s.whatsappChannel.isNotEmpty)
+                  _posterSocialPill(
+                    context,
+                    icon: Icons.forum_rounded,
+                    label: context.tr('whatsappChannel'),
+                    accentColor: whatsappGreen,
+                    onTap: () => openUrl(s.whatsappChannel),
+                  ),
+                if (s.whatsapp.isNotEmpty)
+                  _posterSocialPill(
+                    context,
+                    icon: Icons.chat_bubble_rounded,
+                    label: context.tr('whatsapp'),
+                    accentColor: whatsappGreen,
+                    onTap: () => openWhatsApp(s.whatsapp),
+                  ),
+                if (s.facebook.isNotEmpty)
+                  _posterSocialPill(
+                    context,
+                    icon: Icons.facebook,
+                    label: context.tr('facebook'),
+                    onTap: () => openUrl(s.facebook),
+                  ),
+                if (s.youtube.isNotEmpty)
+                  _posterSocialPill(
+                    context,
+                    icon: Icons.play_circle_filled_rounded,
+                    label: context.tr('youtube'),
+                    onTap: () => openUrl(s.youtube),
+                  ),
+                if (s.instagram.isNotEmpty)
+                  _posterSocialPill(
+                    context,
+                    icon: Icons.photo_camera_rounded,
+                    label: context.tr('instagram'),
+                    onTap: () => openUrl(s.instagram),
+                  ),
+              ]),
+            ),
           ]),
         ),
         const SizedBox(height: 10),
@@ -209,7 +217,7 @@ class ContactInfoColumn extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             PosterSectionHeader(title: context.tr('address'), titleSize: 20),
             const SizedBox(height: 8),
-            IconLine(Icons.location_on_outlined, address,
+            IconLine(Icons.location_on_outlined, displayAddress,
                 style: TextStyle(fontWeight: FontWeight.w700, height: 1.5, color: context.pal.poster.parchmentInk)),
             const SizedBox(height: 8),
             Text(context.tr('transport'),
