@@ -119,7 +119,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   Widget _scheduleModeToggle(BuildContext context) {
     final pal = context.pal;
-    return SizedBox(
+    final button = SizedBox(
       width: double.infinity,
       child: SegmentedButton<bool>(
         key: const Key('scheduleModeToggle'),
@@ -138,24 +138,34 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                 : BorderSide(color: pal.poster.goldBorder, width: 1.2),
           ),
           textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w800)),
-          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12, vertical: 12)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6, vertical: 10)),
           minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
         ),
         segments: [
           ButtonSegment<bool>(
             value: false,
-            label: Text(
-              context.tr('regularSchedule'),
-              key: const Key('scheduleModeWeekly'),
-              textAlign: TextAlign.center,
+            label: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                context.tr('regularSchedule'),
+                key: const Key('scheduleModeWeekly'),
+                maxLines: 1,
+                softWrap: false,
+                textAlign: TextAlign.center,
+              ),
             ),
           ),
           ButtonSegment<bool>(
             value: true,
-            label: Text(
-              context.tr('churchSeasons'),
-              key: const Key('scheduleModeSeasons'),
-              textAlign: TextAlign.center,
+            label: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                context.tr('churchSeasons'),
+                key: const Key('scheduleModeSeasons'),
+                maxLines: 1,
+                softWrap: false,
+                textAlign: TextAlign.center,
+              ),
             ),
           ),
         ],
@@ -163,6 +173,15 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         onSelectionChanged: (selection) => _selectMode(selection.first),
       ),
     );
+    if (MediaQuery.sizeOf(context).width >= 600) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: button,
+        ),
+      );
+    }
+    return button;
   }
 
   ScheduleIndex? _heldOnIndex;
@@ -198,6 +217,15 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         highlighted: widget.highlightId != null && widget.highlightId == l.id,
         child: card,
       );
+
+  static const _displayScheduleTabs = [
+    ScheduleTab.all,
+    ScheduleTab.saturday,
+    ScheduleTab.sunday,
+    ScheduleTab.wednesday,
+    ScheduleTab.friday,
+    ScheduleTab.other,
+  ];
 
   String _tabLabel(ScheduleTab t) => switch (t) {
         ScheduleTab.all => context.tr('allCategories'),
@@ -442,7 +470,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         spacing: 8,
         runSpacing: 8,
         children: [
-          for (final t in ScheduleTab.values)
+          for (final t in _displayScheduleTabs)
             ChoiceChip(
               label: Text(_tabLabel(t)),
               selected: _tab == t,

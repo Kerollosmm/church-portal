@@ -656,7 +656,7 @@ ThemeData buildTheme(Locale locale,
           (states) => states.contains(WidgetState.selected) ? Colors.transparent : oc.switchOffThumb),
     ),
     chipTheme: base.chipTheme.copyWith(
-      selectedColor: oc.bar,
+      selectedColor: oc.barEdge ?? oc.bar,
       backgroundColor: oc.surface.withValues(alpha: 0.92),
       labelStyle: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, color: oc.ink),
       checkmarkColor: oc.onBar,

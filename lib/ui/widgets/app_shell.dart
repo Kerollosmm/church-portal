@@ -1438,10 +1438,15 @@ class _HighlightButton extends StatelessWidget {
         icon: Icon(icon, size: 20),
       );
     }
+    final pal = context.pal;
     return FilledButton.icon(
       style: FilledButton.styleFrom(
+        backgroundColor: active ? pal.surface : null,
+        foregroundColor: active ? (pal.dark ? pal.ink : pal.primary) : null,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        side: active ? BorderSide(color: context.pal.selectedChipBorder, width: 2.0) : null,
+        side: active
+            ? BorderSide(color: pal.dark ? (pal.barEdge ?? pal.primary) : pal.primary, width: 2.0)
+            : null,
       ),
       onPressed: onTap,
       icon: Icon(icon, size: 18),

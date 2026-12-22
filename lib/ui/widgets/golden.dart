@@ -263,9 +263,9 @@ class SealTab extends StatelessWidget {
         border: pal.barEdge == null
             ? null
             : Border(
-                left: BorderSide(color: pal.barEdge!, width: 1.5),
-                right: BorderSide(color: pal.barEdge!, width: 1.5),
-                bottom: BorderSide(color: pal.barEdge!, width: 1.5)),
+                left: BorderSide(color: pal.barEdge!.withValues(alpha: 0.45), width: 1.0),
+                right: BorderSide(color: pal.barEdge!.withValues(alpha: 0.45), width: 1.0),
+                bottom: BorderSide(color: pal.barEdge!.withValues(alpha: 0.45), width: 1.0)),
         borderRadius: BorderRadius.vertical(bottom: Radius.circular(width * 0.24)),
         boxShadow: [BoxShadow(color: pal.shadow(0.5), blurRadius: 18, offset: const Offset(0, 10), spreadRadius: -8)],
       ),
