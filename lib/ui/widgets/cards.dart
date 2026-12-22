@@ -707,12 +707,33 @@ class NextMassCard extends ConsumerWidget {
         child: seasonChip,
       ));
     }
+    final useWideRow = wideLayout ?? (MediaQuery.sizeOf(context).width >= 600);
     if (r.happeningNow != null) {
       final o = r.happeningNow!;
       // Without a free-text place the line already names the venue: no pill.
       final lineHasVenue = context.pick(o.liturgy.placeAr, o.liturgy.placeEn).trim().isEmpty;
+      final nowPill = _espressoPill(
+        context,
+        context.tr('happeningNow'),
+        key: const Key('happeningNowPill'),
+        icon: Icons.circle,
+      );
+      final nowLine = Text(
+        toWesternDigits(serviceWithPlace(context, opts, o.liturgy)),
+        key: const Key('happeningNowLine'),
+        style: TextStyle(fontWeight: FontWeight.w700, color: poster.espressoInk),
+      );
+      // When it ends («حتى 03:30 ص»), in the app's 12-hour ص/م format
+      // with Western digits (0–9); a service without an end time runs its
+      // default 120 minutes, as the card counts it.
+      final nowUntil = Text(
+        toWesternDigits(context.tr('untilTime', {'t': _hm(context, o.end)})),
+        key: const Key('happeningNowUntil'),
+        style: TextStyle(color: goldInk, fontWeight: FontWeight.w700),
+      );
       children.add(Container(
         key: const Key('happeningNowBox'),
+        width: double.infinity,
         padding: const EdgeInsets.all(10),
         margin: const EdgeInsets.only(bottom: 10),
         decoration: BoxDecoration(
@@ -721,35 +742,25 @@ class NextMassCard extends ConsumerWidget {
           border: Border.all(color: goldInk.withValues(alpha: 0.45)),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _espressoPill(
-                context,
-                context.tr('happeningNow'),
-                key: const Key('happeningNowPill'),
-                icon: Icons.circle,
-              ),
-              Text(
-                toWesternDigits(serviceWithPlace(context, opts, o.liturgy)),
-                key: const Key('happeningNowLine'),
-                style: TextStyle(fontWeight: FontWeight.w700, color: poster.espressoInk),
-              ),
-            ],
-          ),
-          // When it ends («حتى 03:30 ص»), in the app's 12-hour ص/م format
-          // with Western digits (0–9); a service without an end time runs its
-          // default 120 minutes, as the card counts it.
-          Padding(
-            padding: const EdgeInsetsDirectional.only(top: 6),
-            child: Text(
-              toWesternDigits(context.tr('untilTime', {'t': _hm(context, o.end)})),
-              key: const Key('happeningNowUntil'),
-              style: TextStyle(color: goldInk, fontWeight: FontWeight.w700),
+          if (useWideRow)
+            Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [nowPill, nowLine, nowUntil],
+            )
+          else ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [nowPill, nowLine],
             ),
-          ),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(top: 6),
+              child: nowUntil,
+            ),
+          ],
           // While it runs (18:30–21:30 on a revival night, exactly when
           // visitors open the site) the programme stays: speaker, topic,
           // choir, audience and the PDF button (ADR-045, revival sim B2).
@@ -853,20 +864,39 @@ class NextMassCard extends ConsumerWidget {
           recurUntil: recurUntil,
           onEspresso: true,
         ),
-        ActionChipButton(
+        OutlinedButton.icon(
           key: const Key('nextMassWhatsappShare'),
-          icon: Icons.chat_rounded,
-          label: context.tr('shareWhatsapp'),
-          color: whatsappGreen,
-          onTap: () => openUrl(
+          onPressed: () => openUrl(
             whatsappShareUri(title: shareTitle, text: shareText, path: sharePath, english: !context.isAr).toString(),
           ),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            backgroundColor: espressoTintSurface(pal, 0.16),
+            foregroundColor: poster.espressoInk,
+            side: BorderSide(color: goldInk.withValues(alpha: 0.65), width: 1.2),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            shape: const StadiumBorder(),
+            textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
+          ),
+          icon: ExcludeSemantics(
+            child: Container(
+              width: 24,
+              height: 24,
+              decoration: const BoxDecoration(color: whatsappGreen, shape: BoxShape.circle),
+              alignment: Alignment.center,
+              child: const Icon(
+                Icons.chat_rounded,
+                size: 14,
+                color: Colors.white, // palette-exempt: white icon on darkened WhatsApp brand badge
+              ),
+            ),
+          ),
+          label: Text(context.tr('shareWhatsapp')),
         ),
       ];
       // Avoid LayoutBuilder here so NextMassCard works inside HomePage's
       // IntrinsicHeight row on desktop while still laying out side-by-side
       // when wide.
-      final useWideRow = wideLayout ?? (MediaQuery.sizeOf(context).width >= 600);
       if (useWideRow) {
         children.add(Row(
           key: const Key('nextMassWideRow'),
@@ -1366,6 +1396,7 @@ class ActionChipButton extends StatelessWidget {
         // Brand fills are dark (white text); a light fill (Holy Week's
         // silver primary) gets the theme's dark text.
         foregroundColor: fg,
+        minimumSize: const Size(48, 48),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         shape: const StadiumBorder(),
         textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
@@ -1430,7 +1461,7 @@ class ShareLinkButton extends StatelessWidget {
         foregroundColor: pal.poster.parchmentInk,
         side: BorderSide(color: pal.poster.goldBorder, width: 1.2),
         shape: const StadiumBorder(),
-        minimumSize: const Size(48, 44),
+        minimumSize: const Size(48, 48),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
       ),

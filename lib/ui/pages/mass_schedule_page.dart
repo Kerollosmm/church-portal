@@ -252,28 +252,38 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       children: [
         const PageIntro(pageKey: CustomizablePages.schedule),
         if (!suppressEmpty && !waitingForPages) ...[
-          const NextMassCard(showFullScheduleLink: false),
-          if (showScheduleShareFallback) ...[
-            const SizedBox(height: 10),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: ActionChipButton(
-                key: const Key('scheduleWhatsappShare'),
-                icon: Icons.chat_rounded,
-                label: context.tr('shareWhatsapp'),
-                color: whatsappGreen,
-                onTap: () => openUrl(
-                  whatsappShareUri(
-                    title: context.tr('massSchedule'),
-                    path: '/mass-schedule',
-                    english: !context.isAr,
-                  ).toString(),
-                ),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 880),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const NextMassCard(showFullScheduleLink: false),
+                  if (showScheduleShareFallback) ...[
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: ActionChipButton(
+                        key: const Key('scheduleWhatsappShare'),
+                        icon: Icons.chat_rounded,
+                        label: context.tr('shareWhatsapp'),
+                        color: whatsappGreen,
+                        onTap: () => openUrl(
+                          whatsappShareUri(
+                            title: context.tr('massSchedule'),
+                            path: '/mass-schedule',
+                            english: !context.isAr,
+                          ).toString(),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  _scheduleModeToggle(context),
+                ],
               ),
             ),
-          ],
-          const SizedBox(height: 12),
-          _scheduleModeToggle(context),
+          ),
         ],
         // Check error before isLoading: Riverpod 3 keeps isLoading true during
         // automatic retry backoff on AsyncError.
@@ -424,7 +434,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
             ),
         ]),
       ],
-      SectionTitle(context.tr('regularSchedule'), icon: Icons.calendar_month_rounded),
+      if (revivals.isNotEmpty || special.isNotEmpty)
+        SectionTitle(context.tr('regularSchedule'), icon: Icons.calendar_month_rounded)
+      else
+        const SizedBox(height: 14),
       Wrap(
         spacing: 8,
         runSpacing: 8,
