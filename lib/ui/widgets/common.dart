@@ -278,7 +278,6 @@ class PageHeader extends ConsumerWidget {
         ),
       );
     }
-    final motion = ref.watch(featuresProvider.select((f) => f.heroMotion)) && context.pal.allowsHeroMotion;
     final tint = ref.watch(featuresProvider.select((f) => f.heroSeasonTint));
     return Stack(
       children: [
@@ -286,19 +285,20 @@ class PageHeader extends ConsumerWidget {
           child: HeroStage(
             image: backdrop == ArtAssets.heroWide && phone ? ArtAssets.heroWideSmall : backdrop,
             alignment: backdrop == ArtAssets.heroWide ? const Alignment(0, -0.15) : Alignment.center,
-            motion: motion,
+            // Keep ambient motion & the labeled pause toggle strictly on the Home hero.
+            motion: false,
             tint: tint,
             rays: backdrop == ArtAssets.heroWide ? 1 : 0.6,
           ),
         ),
         ConstrainedBox(
-          constraints: BoxConstraints(minHeight: wide ? 268 : (phone ? 196 : 0)),
+          constraints: BoxConstraints(minHeight: wide ? 268 : (phone ? 156 : 0)),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: kMaxContentWidth),
               child: Padding(
                 // Top room for the seal tab hanging from the app bar.
-                padding: EdgeInsets.fromLTRB(pad, wide ? 48 : 32, pad, wide ? 44 : 24),
+                padding: EdgeInsets.fromLTRB(pad, wide ? 48 : (phone ? 24 : 32), pad, wide ? 44 : (phone ? 16 : 24)),
                 child: SizedBox(
                   width: double.infinity,
                   child: Column(

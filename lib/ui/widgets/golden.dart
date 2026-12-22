@@ -346,25 +346,24 @@ class TitleRibbon extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.pal;
     final ink = pal.poster.parchmentInk;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-      decoration: BoxDecoration(
-        color: pal.poster.parchmentSurface.withValues(alpha: pal.dark ? 0.78 : 0.84),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: pal.poster.goldBorder.withValues(alpha: 0.48), width: 1),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[ExcludeSemantics(child: Icon(icon, size: 16, color: ink)), const SizedBox(width: 6)],
-          Flexible(
-            child: Text(
-              text,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: ink, fontWeight: FontWeight.w700, fontSize: 14.5, height: 1.5),
+    return TextScrim(
+      opacity: pal.dark ? 0.68 : 0.80,
+      bleed: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[ExcludeSemantics(child: Icon(icon, size: 16, color: ink)), const SizedBox(width: 6)],
+            Flexible(
+              child: Text(
+                text,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: ink, fontWeight: FontWeight.w700, fontSize: 15, height: 1.5),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
