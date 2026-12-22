@@ -1080,42 +1080,54 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
                   child: Padding(
                     padding: const EdgeInsets.all(14),
                     child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                      CardLead(
-                        collection: 'alerts',
-                        itemStyle: a.imageStyle,
-                        image: a.image,
-                        size: 56,
-                        label: title,
-                        placeholder: Icon(Icons.campaign_rounded, color: pal.alert),
-                      ),
+                      if (!compact || a.image != null)
+                        CardLead(
+                          collection: 'alerts',
+                          itemStyle: a.imageStyle,
+                          image: a.image,
+                          size: 56,
+                          label: title,
+                          placeholder: Icon(Icons.campaign_rounded, color: pal.alert),
+                        ),
                       Expanded(
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: pal.alert)),
+                            if (compact && a.image == null)
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: ExcludeSemantics(
+                                      child: Icon(Icons.campaign_rounded, size: 18, color: pal.alert),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: pal.alert)),
+                                  ),
+                                ],
+                              )
+                            else
+                              Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: pal.alert)),
                             if (body.isNotEmpty)
                               Padding(
-                                padding: const EdgeInsets.only(top: 2),
+                                padding: const EdgeInsets.only(top: 4),
                                 child: Text(body, style: TextStyle(height: 1.5, color: pal.ink)),
                               ),
-                            // Phones / large text: the button goes under the text so the
-                            // row never overflows.
-                            if (compact && resolvedLink != null)
+                            if (resolvedLink != null)
                               Padding(
-                                padding: const EdgeInsets.only(top: 8),
+                                padding: const EdgeInsets.only(top: 10),
                                 child: Align(
-                                  alignment: AlignmentDirectional.centerEnd,
+                                  alignment: compact ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
                                   child: _learnMore(context, resolvedLink, title),
                                 ),
                               ),
                           ],
                         ),
                       ),
-                      if (!compact && resolvedLink != null) ...[
-                        const SizedBox(width: 12),
-                        _learnMore(context, resolvedLink, title),
-                      ],
                     ]),
                   ),
                 ),

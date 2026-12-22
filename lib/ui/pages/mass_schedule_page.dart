@@ -251,7 +251,6 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       ),
       children: [
         const PageIntro(pageKey: CustomizablePages.schedule),
-        const AlertBanner(),
         if (!suppressEmpty && !waitingForPages) ...[
           const NextMassCard(showFullScheduleLink: false),
           if (showScheduleShareFallback) ...[
@@ -293,6 +292,8 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
           if (!seasons.hasValue && seasons.hasError) _seasonsErrorNotice(context),
           ..._weekly(context, allLits, allSeasons, now, scheduleIndex),
         ],
+        const SizedBox(height: 16),
+        const AlertBanner(),
       ],
     );
   }
