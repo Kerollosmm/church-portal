@@ -100,16 +100,20 @@ class ContactInfoColumn extends StatelessWidget {
   }) {
     final pal = context.pal;
     final poster = pal.poster;
+    final pillBg = pal.dark ? pal.surface : poster.parchmentSurface;
     final medallionBg = accentColor != null
         ? accentColor.withValues(alpha: pal.dark ? 0.28 : 0.14)
         : poster.gold.withValues(alpha: pal.dark ? 0.24 : 0.16);
-    final iconColor = accentColor ?? pal.primary;
+    final effectiveMedallionBg = Color.alphaBlend(medallionBg, pillBg);
+    final iconColor = pal.dark
+        ? poster.parchmentInk
+        : readableOn(accentColor ?? pal.primary, [effectiveMedallionBg, pillBg]);
     return OutlinedButton.icon(
       onPressed: onTap,
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(48, 48),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        backgroundColor: pal.dark ? pal.surface : poster.parchmentSurface,
+        backgroundColor: pillBg,
         foregroundColor: poster.parchmentInk,
         side: BorderSide(color: poster.goldBorder, width: 1.2),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -120,11 +124,11 @@ class ContactInfoColumn extends StatelessWidget {
         width: 26,
         height: 26,
         decoration: BoxDecoration(
-          color: medallionBg,
+          color: effectiveMedallionBg,
           shape: BoxShape.circle,
           border: Border.all(color: poster.gold.withValues(alpha: 0.35), width: 0.8),
         ),
-        child: Icon(icon, size: 15, color: pal.dark ? poster.parchmentInk : iconColor),
+        child: Icon(icon, size: 15, color: iconColor),
       ),
       label: Text(label),
     );

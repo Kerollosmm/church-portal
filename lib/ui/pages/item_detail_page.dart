@@ -1107,27 +1107,30 @@ class _RelatedLink extends StatelessWidget {
       elevated: false,
       margin: const EdgeInsets.only(bottom: 8),
       padding: EdgeInsets.zero,
-      child: Semantics(
-        container: true,
-        link: true,
-        linkUrl: Uri.parse(route),
-        label: actionSemanticLabel(context.tr('details'), title),
-        child: InkWell(
-          key: ValueKey('relatedLink-$id'),
-          borderRadius: BorderRadius.circular(kPosterRadius),
-          onTap: open,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: ExcludeSemantics(
-                child: Row(children: [
-                  Icon(icon, color: primary),
-                  const SizedBox(width: 12),
-                  Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, height: 1.4))),
-                  const SizedBox(width: 8),
-                  Icon(Icons.chevron_right_rounded, color: primary),
-                ]),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Semantics(
+          container: true,
+          link: true,
+          linkUrl: Uri.parse(route),
+          label: actionSemanticLabel(context.tr('details'), title),
+          child: InkWell(
+            key: ValueKey('relatedLink-$id'),
+            borderRadius: BorderRadius.circular(kPosterRadius),
+            onTap: open,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: ExcludeSemantics(
+                  child: Row(children: [
+                    Icon(icon, color: primary),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, height: 1.4))),
+                    const SizedBox(width: 8),
+                    Icon(Icons.chevron_right_rounded, color: primary),
+                  ]),
+                ),
               ),
             ),
           ),
