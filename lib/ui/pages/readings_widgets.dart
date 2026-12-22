@@ -77,6 +77,7 @@ Widget _buildHorizontalEdgeFade({
   required bool isEnd,
   required OccasionColors pal,
   required Key key,
+  bool isRtl = true,
 }) {
   final begin = isEnd ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart;
   final end = isEnd ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd;
@@ -85,7 +86,7 @@ Widget _buildHorizontalEdgeFade({
     end: isEnd ? 0 : null,
     top: 0,
     bottom: 0,
-    width: 36,
+    width: 48,
     child: IgnorePointer(
       child: DecoratedBox(
         key: key,
@@ -95,11 +96,26 @@ Widget _buildHorizontalEdgeFade({
             end: end,
             colors: [
               pal.background,
-              pal.background.withValues(alpha: 0.75),
+              pal.background.withValues(alpha: 0.88),
               pal.background.withValues(alpha: 0.0),
             ],
           ),
         ),
+        child: isEnd
+            ? Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 2),
+                  child: ExcludeSemantics(
+                    child: Icon(
+                      isRtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+                      size: 18,
+                      color: pal.muted,
+                    ),
+                  ),
+                ),
+              )
+            : null,
       ),
     ),
   );
@@ -354,6 +370,7 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
         isEnd: isEnd,
         pal: pal,
         key: Key(isEnd ? 'readingsJumpBarEndFade' : 'readingsJumpBarStartFade'),
+        isRtl: Directionality.of(context) == TextDirection.rtl,
       );
 
   @override
@@ -589,16 +606,17 @@ class ReadingPassageCard extends StatelessWidget {
   }
 
   Widget _buildItalicNote(String note, {required bool isRtl}) {
+    final cleaned = isRtl ? note.replaceAll(' ،', '،') : note;
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Text(
-        note,
+        cleaned,
         textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
         style: TextStyle(
           fontSize: 13.5,
           fontWeight: FontWeight.w500,
-          fontStyle: FontStyle.italic,
-          color: readingsNoteColor(pal),
+          fontStyle: isRtl ? FontStyle.normal : FontStyle.italic,
+          color: pal.dark ? pal.goldText : readingsNoteColor(pal),
           height: 1.55,
         ),
       ),
