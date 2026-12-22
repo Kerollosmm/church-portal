@@ -862,7 +862,7 @@ class _Hero extends ConsumerWidget {
     return ConstrainedBox(
       key: const Key('homeHero'),
       // Room under the content for the church rising from the mist.
-      constraints: BoxConstraints(minHeight: wide ? 640 : (narrow ? 580 : 660)),
+      constraints: BoxConstraints(minHeight: wide ? 780 : (narrow ? 700 : 760)),
       child: Stack(children: [
         Positioned.fill(
           child: HeroStage(
