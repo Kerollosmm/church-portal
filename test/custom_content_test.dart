@@ -906,10 +906,10 @@ void main() {
       await tester.tap(find.byKey(const Key('anonSwitch')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('anonHint')), findsOneWidget);
-      expect(find.widgetWithText(TextField, 'Name *'), findsNothing);
-      expect(find.widgetWithText(TextField, 'Email'), findsNothing);
+      expect(find.byKey(const Key('contactNameField')), findsNothing);
+      expect(find.byKey(const Key('contactEmailField')), findsNothing);
       expect(find.textContaining('this message is sent without any personal details'), findsOneWidget);
-      await tester.enterText(find.widgetWithText(TextField, 'Your message *'), 'The hall was cold');
+      await tester.enterText(find.byKey(const Key('contactMessageField')), 'The hall was cold');
       await tester.tap(find.byType(CheckboxListTile));
       await tester.pump();
       await tester.tap(find.text('Send'));
@@ -925,8 +925,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('preferredDate')), findsOneWidget);
       expect(find.byKey(const ValueKey('subtype-wedding')), findsOneWidget);
-      await tester.enterText(find.widgetWithText(TextField, 'Name *'), 'Mina');
-      await tester.enterText(find.widgetWithText(TextField, 'Your message *'), 'We would like the hall');
+      await tester.enterText(find.byKey(const Key('contactNameField')), 'Mina');
+      await tester.enterText(find.byKey(const Key('contactMessageField')), 'We would like the hall');
       await tester.tap(find.byType(CheckboxListTile));
       await tester.pump();
       await tester.tap(find.text('Send'));
@@ -976,9 +976,9 @@ void main() {
       );
 
       await tester.tap(find.byKey(const ValueKey('subtype-wedding')));
-      await tester.enterText(find.widgetWithText(TextField, 'Name *'), 'Mina');
-      await tester.enterText(find.widgetWithText(TextField, 'Mobile number *'), '01012345678');
-      await tester.enterText(find.widgetWithText(TextField, 'Your message *'), 'Booking on Cairo today');
+      await tester.enterText(find.byKey(const Key('contactNameField')), 'Mina');
+      await tester.enterText(find.byKey(const Key('contactPhoneField')), '01012345678');
+      await tester.enterText(find.byKey(const Key('contactMessageField')), 'Booking on Cairo today');
       await tester.tap(find.byType(CheckboxListTile));
       await tester.pump();
       await tester.tap(find.text('Send'));

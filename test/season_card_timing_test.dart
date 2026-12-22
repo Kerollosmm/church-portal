@@ -520,11 +520,12 @@ void main() {
       final oc = OccasionColors(ThemePresets.palettes[ThemePresets.holyWeek]!.normalized(), key: ThemePresets.holyWeek);
       final toggle = tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle')));
       expect(toggle.selected, const {true}, reason: 'Holy Week opens the seasonal view');
-      expect(toggle.style?.backgroundColor?.resolve({WidgetState.selected}), oc.bar);
+      final selectedBg = oc.barEdge ?? oc.bar;
+      expect(toggle.style?.backgroundColor?.resolve({WidgetState.selected}), selectedBg);
       expect(toggle.style?.foregroundColor?.resolve({WidgetState.selected}), oc.onBar);
       expect(toggle.style?.backgroundColor?.resolve({}), oc.surface);
       expect(toggle.style?.foregroundColor?.resolve({}), oc.primary);
-      expect(contrastRatio(oc.onBar.toARGB32(), oc.bar.toARGB32()), greaterThanOrEqualTo(4.5));
+      expect(contrastRatio(oc.onBar.toARGB32(), selectedBg.toARGB32()), greaterThanOrEqualTo(4.5));
       expect(contrastRatio(oc.primary.toARGB32(), oc.surface.toARGB32()), greaterThanOrEqualTo(4.5));
       await tester.tap(find.byKey(const Key('scheduleModeWeekly')));
       await tester.pumpAndSettle();
