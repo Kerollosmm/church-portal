@@ -328,7 +328,7 @@ class PageHeader extends ConsumerWidget {
                             border: Border.all(color: context.pal.poster.goldBorder),
                           ),
                           child: Text(
-                            '${context.tr('lastUpdated')}: ${formatDateTime(lastUpdated!, arabic: context.isAr)}',
+                            '${context.tr('lastUpdated')}: ${toWesternDigits(formatDateTime(lastUpdated!, arabic: context.isAr))}',
                             key: const Key('pageHeaderLastUpdated'),
                             textAlign: TextAlign.center,
                             style: TextStyle(

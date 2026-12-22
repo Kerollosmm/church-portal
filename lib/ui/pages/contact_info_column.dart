@@ -137,7 +137,10 @@ class ContactInfoColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final address = context.pick(s.addressAr, s.addressEn).trim();
-    final transport = formatTransportDisplay(context.pick(s.transportAr, s.transportEn), arabic: context.isAr);
+    final displayAddress = toWesternDigits(address);
+    final transport = toWesternDigits(
+      formatTransportDisplay(context.pick(s.transportAr, s.transportEn), arabic: context.isAr),
+    );
     final addressActions = _buildAddressActions(context, address);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (showInfo && s.phones.isNotEmpty) ...[
@@ -209,7 +212,7 @@ class ContactInfoColumn extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             PosterSectionHeader(title: context.tr('address'), titleSize: 20),
             const SizedBox(height: 8),
-            IconLine(Icons.location_on_outlined, address,
+            IconLine(Icons.location_on_outlined, displayAddress,
                 style: TextStyle(fontWeight: FontWeight.w700, height: 1.5, color: context.pal.poster.parchmentInk)),
             const SizedBox(height: 8),
             Text(context.tr('transport'),

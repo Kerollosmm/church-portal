@@ -1,14 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
-import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../data/content_repository.dart';
 import '../../data/error_reporting.dart';
 import '../../domain/bidi.dart';
-import '../../domain/custom_content.dart' show isInternalAppLink, resolvePublicLink;
+import '../../domain/custom_content.dart' show resolvePublicLink;
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/time_format.dart';
@@ -313,59 +311,87 @@ class _NewsCard extends StatelessWidget {
     final isPast = status == NewsItemStatus.past;
     final link = resolvedLink;
 
+    final size = MediaQuery.sizeOf(context);
+    final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final compact = size.width < 600 || textScale >= 1.5;
+
     return PosterSurfaceCard(
       key: Key('newsCard-${alert.id}'),
       variant: PosterSurfaceVariant.parchment,
       margin: const EdgeInsets.only(bottom: Space.m),
       padding: EdgeInsets.zero,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: isPast ? Colors.transparent : pal.alertGround.withValues(alpha: 0.45),
-          border: BorderDirectional(start: BorderSide(color: isPast ? pal.poster.goldBorder : pal.alert, width: 4)),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 220),
-            child: CardCover(collection: 'alerts', itemStyle: alert.imageStyle, image: alert.image, label: title),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              CardLead(
-                collection: 'alerts',
-                itemStyle: alert.imageStyle,
-                image: alert.image,
-                size: 48,
-                label: title,
-                placeholder: Icon(Icons.campaign_rounded, color: badgeColor),
-              ),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    PosterStatusBadge(label: badgeText, tone: badgeTone),
-                    if (date != null)
-                      Text(
-                        posterIsolateBidi(formatDate(date, arabic: context.isAr)),
-                        style: TextStyle(fontSize: 12, color: pal.muted),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              key: Key('newsAccentBar-${alert.id}'),
+              width: 5,
+              color: isPast ? pal.poster.goldBorder : pal.alert,
+            ),
+            Expanded(
+              child: ColoredBox(
+                color: isPast ? Colors.transparent : pal.alertGround.withValues(alpha: 0.45),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 220),
+                    child: CardCover(collection: 'alerts', itemStyle: alert.imageStyle, image: alert.image, label: title),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                      CardLead(
+                        collection: 'alerts',
+                        itemStyle: alert.imageStyle,
+                        image: alert.image,
+                        size: 48,
+                        label: title,
+                        placeholder: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: badgeColor.withValues(alpha: 0.12),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: pal.poster.goldBorder, width: 0.9),
+                          ),
+                          child: Icon(Icons.campaign_rounded, color: badgeColor, size: 20),
+                        ),
                       ),
-                  ]),
-                  const SizedBox(height: 6),
-                  Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: isPast ? pal.ink : pal.alert)),
-                  if (body.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(body, style: TextStyle(height: 1.5, color: pal.ink))),
-                  if (link != null)
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: TextButton(
-                        style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.dark && !isPast ? pal.alert : null),
-                        onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
-                        child: Semantics(label: actionSemanticLabel(context.tr('learnMore'), title), child: ExcludeSemantics(child: Text(context.tr('learnMore')))),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                            PosterStatusBadge(label: badgeText, tone: badgeTone),
+                            if (date != null)
+                              Text(
+                                posterIsolateBidi(formatDate(date, arabic: context.isAr)),
+                                style: TextStyle(fontSize: 12, color: pal.muted),
+                              ),
+                          ]),
+                          const SizedBox(height: 6),
+                          Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: isPast ? pal.ink : pal.alert)),
+                          if (body.isNotEmpty)
+                            Padding(padding: const EdgeInsets.only(top: 4), child: Text(body, style: TextStyle(height: 1.5, color: pal.ink))),
+                          if (compact && link != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Align(
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: AlertLearnMoreButton(link: link, title: title),
+                              ),
+                            ),
+                        ]),
                       ),
-                    ),
+                      if (!compact && link != null) ...[
+                        const SizedBox(width: 12),
+                        AlertLearnMoreButton(link: link, title: title),
+                      ],
+                    ]),
+                  ),
                 ]),
               ),
-            ]),
-          ),
-        ]),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -707,14 +707,15 @@ class NextMassCard extends ConsumerWidget {
         child: seasonChip,
       ));
     }
+    Widget? happeningNowBox;
     if (r.happeningNow != null) {
       final o = r.happeningNow!;
       // Without a free-text place the line already names the venue: no pill.
       final lineHasVenue = context.pick(o.liturgy.placeAr, o.liturgy.placeEn).trim().isEmpty;
-      children.add(Container(
+      happeningNowBox = Container(
         key: const Key('happeningNowBox'),
+        width: double.infinity,
         padding: const EdgeInsets.all(10),
-        margin: const EdgeInsets.only(bottom: 10),
         decoration: BoxDecoration(
           color: espressoTintSurface(pal, 0.12),
           borderRadius: BorderRadius.circular(14),
@@ -761,7 +762,7 @@ class NextMassCard extends ConsumerWidget {
             westernDigits: true,
           ),
         ]),
-      ));
+      );
     }
     final n = r.next;
     if (n != null) {
@@ -868,25 +869,40 @@ class NextMassCard extends ConsumerWidget {
       // when wide.
       final useWideRow = wideLayout ?? (MediaQuery.sizeOf(context).width >= 600);
       if (useWideRow) {
+        final trailingColumn = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (happeningNowBox != null) ...[
+              happeningNowBox,
+              const SizedBox(height: 12),
+            ],
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: actionItems,
+            ),
+          ],
+        );
         children.add(Row(
           key: const Key('nextMassWideRow'),
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(flex: 3, child: infoColumn),
             const SizedBox(width: 20),
-            Expanded(
-              flex: 2,
-              child: Wrap(
-                alignment: WrapAlignment.end,
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: actionItems,
-              ),
-            ),
+            Expanded(flex: 2, child: trailingColumn),
           ],
         ));
       } else {
+        if (happeningNowBox != null) {
+          children.add(Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: happeningNowBox,
+          ));
+        }
         children.add(Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -910,10 +926,13 @@ class NextMassCard extends ConsumerWidget {
           calendar: calendarData,
           onShare: () => shareCardText(context, title: shareTitle, text: shareText),
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
       );
     }
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);
+    if (happeningNowBox != null) {
+      children.add(happeningNowBox);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
   }
 }
 
@@ -987,6 +1006,42 @@ class _NextMassCountdownPill extends ConsumerWidget {
   );
 }
 
+/// Unified announcement "Learn more" pill button shared by [AlertBanner]
+/// (`/mass-schedule`, Home, etc.) and `/news` cards.
+class AlertLearnMoreButton extends StatelessWidget {
+  final String link;
+  final String title;
+
+  const AlertLearnMoreButton({super.key, required this.link, required this.title});
+
+  @override
+  Widget build(BuildContext context) {
+    final label = context.tr('learnMore');
+    final pal = context.pal;
+    final fg = pal.dark ? pal.alert : pal.primary;
+    return OutlinedButton.icon(
+      onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
+      // The notice box stays light on every theme: a light (dark-theme)
+      // primary would vanish on it.
+      style: OutlinedButton.styleFrom(
+        foregroundColor: fg,
+        backgroundColor: pal.alert.withValues(alpha: 0.08),
+        side: BorderSide(color: pal.poster.goldBorder, width: 1.2),
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+      ),
+      iconAlignment: IconAlignment.end,
+      icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
+      label: Semantics(
+        label: actionSemanticLabel(label, title),
+        child: ExcludeSemantics(child: Text(label)),
+      ),
+    );
+  }
+}
+
 /// Urgent alert banner — renders nothing unless an alert is visible now.
 /// Shows the two highest-priority alerts, with a toggle for the rest.
 class AlertBanner extends ConsumerStatefulWidget {
@@ -1019,31 +1074,8 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
 
   // In-app routes start with a single '/'; '//host/...' is an external
   // protocol-relative link.
-  Widget _learnMore(BuildContext context, String link, String title) {
-    final label = context.tr('learnMore');
-    final pal = context.pal;
-    final fg = pal.dark ? pal.alert : pal.primary;
-    return OutlinedButton.icon(
-      onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
-      // The notice box stays light on every theme: a light (dark-theme)
-      // primary would vanish on it.
-      style: OutlinedButton.styleFrom(
-        foregroundColor: fg,
-        backgroundColor: pal.alert.withValues(alpha: 0.08),
-        side: BorderSide(color: pal.alert.withValues(alpha: 0.45), width: 1.2),
-        minimumSize: const Size(48, 48),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
-      ),
-      iconAlignment: IconAlignment.end,
-      icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
-      label: Semantics(
-        label: actionSemanticLabel(label, title),
-        child: ExcludeSemantics(child: Text(label)),
-      ),
-    );
-  }
+  Widget _learnMore(BuildContext context, String link, String title) =>
+      AlertLearnMoreButton(link: link, title: title);
 
   bool _hasTopCover(Alert a, FeatureSettings f) =>
       f.showImages && a.image != null && f.imageStyleFor('alerts', a.imageStyle) != ImageStyles.avatar;
@@ -1068,7 +1100,7 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
           children: [
             // Inner accent stripe clipped cleanly to the rounded container
             // corners instead of BorderDirectional+borderRadius (P1.2).
-            Container(width: 5, color: pal.alert),
+            Container(key: Key('alertAccentBar-${a.id}'), width: 5, color: pal.alert),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 // Card / banner style: the picture across the top (ADR-023).
@@ -1086,7 +1118,16 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
                         image: a.image,
                         size: 56,
                         label: title,
-                        placeholder: Icon(Icons.campaign_rounded, color: pal.alert),
+                        placeholder: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: pal.alert.withValues(alpha: 0.12),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: poster.goldBorder, width: 0.9),
+                          ),
+                          child: Icon(Icons.campaign_rounded, color: pal.alert, size: 20),
+                        ),
                       ),
                       Expanded(
                         child: Column(
