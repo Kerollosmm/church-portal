@@ -1270,41 +1270,40 @@ class PhoneRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final target = semanticLabel ?? '${context.pick(phone.labelAr, phone.labelEn)} ${phone.number}'.trim();
+    // Avoid LayoutBuilder here so PhoneRow works inside HomePage's
+    // IntrinsicHeight row on desktop.
+    final isWide = MediaQuery.sizeOf(context).width >= 900;
+    final numberBlock = MergeSemantics(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+          context.pick(phone.labelAr, phone.labelEn),
+          style: TextStyle(color: context.pal.poster.parchmentMuted, fontSize: 13),
+        ),
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Text(
+            phone.number,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.5),
+          ),
+        ),
+      ]),
+    );
+    final callBtn = IconButton.filledTonal(
+      tooltip: actionSemanticLabel(context.tr('call'), target),
+      onPressed: () => callPhone(phone.number),
+      icon: Icon(Icons.call, color: context.pal.primary),
+    );
+    final waBtn = phone.isMobile
+        ? IconButton.filledTonal(
+            tooltip: actionSemanticLabel(context.tr('whatsapp'), target),
+            onPressed: () => openWhatsApp(phone.number),
+            icon: const Icon(Icons.chat_rounded, color: whatsappGreen),
+          )
+        : null;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final numberBlock = MergeSemantics(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(
-                context.pick(phone.labelAr, phone.labelEn),
-                style: TextStyle(color: context.pal.poster.parchmentMuted, fontSize: 13),
-              ),
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: Text(
-                  phone.number,
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.5),
-                ),
-              ),
-            ]),
-          );
-          final callBtn = IconButton.filledTonal(
-            tooltip: actionSemanticLabel(context.tr('call'), target),
-            onPressed: () => callPhone(phone.number),
-            icon: Icon(Icons.call, color: context.pal.primary),
-          );
-          final waBtn = phone.isMobile
-              ? IconButton.filledTonal(
-                  tooltip: actionSemanticLabel(context.tr('whatsapp'), target),
-                  onPressed: () => openWhatsApp(phone.number),
-                  icon: const Icon(Icons.chat_rounded, color: whatsappGreen),
-                )
-              : null;
-          // On wider cards, keep the call action grouped closely beside the
-          // phone number instead of stranding it across an empty horizontal void.
-          if (constraints.maxWidth >= 340) {
-            return Align(
+      child: isWide
+          ? Align(
               alignment: AlignmentDirectional.centerStart,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Flexible(child: numberBlock),
@@ -1312,15 +1311,12 @@ class PhoneRow extends StatelessWidget {
                 callBtn,
                 if (waBtn != null) ...[const SizedBox(width: 4), waBtn],
               ]),
-            );
-          }
-          return Row(children: [
-            Expanded(child: numberBlock),
-            callBtn,
-            ?waBtn,
-          ]);
-        },
-      ),
+            )
+          : Row(children: [
+              Expanded(child: numberBlock),
+              callBtn,
+              ?waBtn,
+            ]),
     );
   }
 }
