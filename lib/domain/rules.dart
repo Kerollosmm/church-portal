@@ -123,6 +123,8 @@ String formatArabicProse(String raw, {required bool arabic}) {
   return s;
 }
 
+String _isolatePlus20Match(Match m) => '\u2066\u200E+\u200E${m[0]!.substring(1)}\u2069';
+
 /// Formats transport/directions prose cleanly: fixes cramped `بالـGPS`
 /// attachment, BiDi-isolates `GPS` and `+20`/`+٢٠`, and applies consistent
 /// Arabic-Indic digits when [arabic] is true.
@@ -132,7 +134,7 @@ String formatTransportDisplay(String raw, {required bool arabic}) {
   var s = raw.replaceAll(_attachedGpsRe, 'بنظام GPS');
   s = localizeArabicDisplayDigits(s);
   s = s.replaceAll(_latinGpsRe, '\u2066GPS\u2069');
-  s = s.replaceAllMapped(_plus20Re, (m) => '\u2066${m[0]}\u2069');
+  s = s.replaceAllMapped(_plus20Re, _isolatePlus20Match);
   return s;
 }
 
@@ -140,7 +142,7 @@ String formatTransportDisplay(String raw, {required bool arabic}) {
 /// never flips the plus sign to the wrong side.
 String isolatePlus20Bidi(String raw, {required bool arabic}) {
   if (!arabic || raw.isEmpty) return raw;
-  return localizeArabicDisplayDigits(raw).replaceAllMapped(_plus20Re, (m) => '\u2066${m[0]}\u2069');
+  return localizeArabicDisplayDigits(raw).replaceAllMapped(_plus20Re, _isolatePlus20Match);
 }
 
 final _phoneStripRe = RegExp(r'[\s\-().\u2013\u2014\u200E\u200F\u202A-\u202E\u061C]');

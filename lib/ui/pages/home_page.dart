@@ -1288,14 +1288,19 @@ class PhoneRow extends StatelessWidget {
         ),
       ]),
     );
+    final btnStyle = IconButton.styleFrom(
+      side: BorderSide(color: context.pal.poster.goldBorder, width: 1.0),
+    );
     final callBtn = IconButton.filledTonal(
       tooltip: actionSemanticLabel(context.tr('call'), target),
+      style: btnStyle,
       onPressed: () => callPhone(phone.number),
       icon: Icon(Icons.call, color: context.pal.primary),
     );
     final waBtn = phone.isMobile
         ? IconButton.filledTonal(
             tooltip: actionSemanticLabel(context.tr('whatsapp'), target),
+            style: btnStyle,
             onPressed: () => openWhatsApp(phone.number),
             icon: const Icon(Icons.chat_rounded, color: whatsappGreen),
           )

@@ -157,7 +157,30 @@ class ContactInfoColumn extends StatelessWidget {
         ),
         const SizedBox(height: 10),
       ],
-      if (showSocial && _hasSocials) ...[
+      if (showInfo) ...[
+        PosterSurfaceCard(
+          variant: PosterSurfaceVariant.parchment,
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            PosterSectionHeader(title: context.tr('address'), titleSize: 20),
+            const SizedBox(height: 8),
+            IconLine(Icons.location_on_outlined, displayAddress,
+                style: TextStyle(fontWeight: FontWeight.w700, height: 1.5, color: context.pal.poster.parchmentInk)),
+            Divider(height: 20, color: context.pal.poster.goldBorder.withValues(alpha: 0.35)),
+            Text(context.tr('transport'),
+                style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.poster.parchmentInk)),
+            const SizedBox(height: 4),
+            IconLine(Icons.directions_bus_outlined, transport,
+                style: TextStyle(height: 1.5, color: context.pal.poster.parchmentMuted)),
+            if (addressActions != null) ...[
+              const SizedBox(height: 10),
+              addressActions,
+            ],
+          ]),
+        ),
+        if (showSocial && _hasSocials) const SizedBox(height: 10),
+      ],
+      if (showSocial && _hasSocials)
         PosterSurfaceCard(
           variant: PosterSurfaceVariant.parchment,
           padding: const EdgeInsets.all(14),
@@ -206,29 +229,6 @@ class ContactInfoColumn extends StatelessWidget {
                   ),
               ]),
             ),
-          ]),
-        ),
-        const SizedBox(height: 10),
-      ],
-      if (showInfo)
-        PosterSurfaceCard(
-          variant: PosterSurfaceVariant.parchment,
-          padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            PosterSectionHeader(title: context.tr('address'), titleSize: 20),
-            const SizedBox(height: 8),
-            IconLine(Icons.location_on_outlined, displayAddress,
-                style: TextStyle(fontWeight: FontWeight.w700, height: 1.5, color: context.pal.poster.parchmentInk)),
-            const SizedBox(height: 8),
-            Text(context.tr('transport'),
-                style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.poster.parchmentInk)),
-            const SizedBox(height: 4),
-            IconLine(Icons.directions_bus_outlined, transport,
-                style: TextStyle(height: 1.5, color: context.pal.poster.parchmentMuted)),
-            if (addressActions != null) ...[
-              const SizedBox(height: 10),
-              addressActions,
-            ],
           ]),
         ),
     ]);

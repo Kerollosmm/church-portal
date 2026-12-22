@@ -678,18 +678,33 @@ class _DetailView extends ConsumerWidget {
             ),
         ],
         if (links.isNotEmpty) ...[
-          SectionTitle(context.tr('itemLinks'), icon: Icons.link_rounded),
-          Center(
-            child: Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 8,
-              runSpacing: 8,
-              children: links,
+          SectionTitle(context.tr('itemLinks'), icon: Icons.link_rounded, compact: true),
+          if (links.length == 1)
+            Center(
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: links,
+              ),
+            )
+          else
+            PosterSurfaceCard(
+              variant: PosterSurfaceVariant.parchment,
+              elevated: false,
+              padding: const EdgeInsets.all(14),
+              child: Center(
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: links,
+                ),
+              ),
             ),
-          ),
         ],
         if (related.isNotEmpty) ...[
-          SectionTitle(context.tr('relatedItems'), icon: Icons.grid_view_rounded),
+          SectionTitle(context.tr('relatedItems'), icon: Icons.grid_view_rounded, compact: true),
           Column(key: const Key('detailRelated'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             for (final o in related) _RelatedLink(kind: kind, id: _idOf(o), title: _titleOf(context, o), icon: e.icon),
           ]),
