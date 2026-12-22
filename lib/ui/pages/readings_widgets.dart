@@ -77,7 +77,6 @@ Widget _buildHorizontalEdgeFade({
   required bool isEnd,
   required OccasionColors pal,
   required Key key,
-  bool isRtl = true,
 }) {
   final begin = isEnd ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart;
   final end = isEnd ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd;
@@ -96,7 +95,7 @@ Widget _buildHorizontalEdgeFade({
             end: end,
             colors: [
               pal.background,
-              pal.background.withValues(alpha: 0.88),
+              pal.background.withValues(alpha: 0.90),
               pal.background.withValues(alpha: 0.0),
             ],
           ),
@@ -107,10 +106,22 @@ Widget _buildHorizontalEdgeFade({
                 child: Padding(
                   padding: const EdgeInsetsDirectional.only(end: 2),
                   child: ExcludeSemantics(
-                    child: Icon(
-                      isRtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
-                      size: 18,
-                      color: pal.muted,
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: pal.surface,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: pal.controlBorder, width: 1),
+                      ),
+                      alignment: Alignment.center,
+                      // Icons.chevron_right_rounded has matchTextDirection: true,
+                      // so it points '<' in RTL and '>' in LTR automatically.
+                      child: Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: pal.muted,
+                      ),
                     ),
                   ),
                 ),
@@ -370,7 +381,6 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
         isEnd: isEnd,
         pal: pal,
         key: Key(isEnd ? 'readingsJumpBarEndFade' : 'readingsJumpBarStartFade'),
-        isRtl: Directionality.of(context) == TextDirection.rtl,
       );
 
   @override
@@ -388,7 +398,7 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
             key: const Key('readingsJumpBarScroll'),
             controller: _chipScrollController,
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsetsDirectional.only(end: 12),
+            padding: const EdgeInsetsDirectional.only(end: 36),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
