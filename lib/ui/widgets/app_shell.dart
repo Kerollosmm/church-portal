@@ -687,11 +687,10 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
         ? (ref.watch(categoriesProvider).value ?? const <CustomCategory>[])
         : customCats;
     final toParent = !isReadingRoute && (parent != '/' || parseDetailPath(location) != null);
-    // Ultra-narrow phones (< 360 px), very large text, or a subpage below
-    // 400 px (the Back arrow takes another 48 dp): the highlighted Mass
-    // button moves to the drawer (it is already listed there) so the church
-    // title keeps a readable width.
-    final collapseHighlights = !wide && (width < 360 || textScale >= 1.5 || (showBack && width < 400));
+    // Phone widths (< 600 px) or very large text: omit the unlabeled circular
+    // Mass shortcut so 320px and 400px share one consistent header (it lives
+    // in the drawer and as the primary Home CTA).
+    final collapseHighlights = !wide && (width < 600 || textScale >= 1.5);
     final showAsk = ref.watch(assistantVisibleProvider);
     // Until settings/features arrives the defaults are "everything on": wait
     // before showing highlight buttons for sections an admin may have off.
@@ -876,6 +875,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
             onTap: () => context.go('/mass-schedule'),
             compact: !wide,
             filled: true,
+            active: _isNavSelected(location, '/mass-schedule'),
           ),
           const SizedBox(width: 6),
         ],
@@ -1228,7 +1228,8 @@ class _ServicesMenu extends ConsumerWidget {
     final eagerCustom =
         customSectionsEnabled && onSectionRoute ? _customNavCategories(ref) : const <NavItem>[];
     final selected =
-        builtIn.any((i) => _isNavSelected(location, i.path)) || (customSectionsEnabled && onSectionRoute);
+        builtIn.any((i) => i.path != '/mass-schedule' && _isNavSelected(location, i.path)) ||
+            (customSectionsEnabled && onSectionRoute);
     final primary = context.pal.primary;
     return AccessibleServicesMenu(
       label: context.tr('churchServices'),
@@ -1405,8 +1406,15 @@ class _HighlightButton extends StatelessWidget {
   final VoidCallback onTap;
   final bool compact;
   final bool filled;
-  const _HighlightButton(
-      {required this.label, required this.icon, required this.onTap, this.compact = false, this.filled = false});
+  final bool active;
+  const _HighlightButton({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.compact = false,
+    this.filled = false,
+    this.active = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1426,7 +1434,10 @@ class _HighlightButton extends StatelessWidget {
       );
     }
     return FilledButton.icon(
-      style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
+      style: FilledButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        side: active ? BorderSide(color: context.pal.selectedChipBorder, width: 2.0) : null,
+      ),
       onPressed: onTap,
       icon: Icon(icon, size: 18),
       label: Text(label),

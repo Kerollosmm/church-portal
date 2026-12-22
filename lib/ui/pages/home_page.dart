@@ -767,7 +767,7 @@ class _Hero extends ConsumerWidget {
               title.isNotEmpty ? title : context.pick(s.nameAr, s.nameEn),
               key: const Key('heroTitle'),
               accent: context.tr('heroAccent'),
-              size: wide ? 56 : (narrow ? 34 : 44),
+              size: wide ? 56 : (narrow ? (w < 360 ? 30 : 34) : 44),
               glow: true,
             ),
           ),
@@ -780,7 +780,7 @@ class _Hero extends ConsumerWidget {
           TitleRibbon(heroLine, key: const Key('heroRibbon'), icon: subtitle.isNotEmpty ? null : Icons.place_outlined),
         ],
       ],
-      const SizedBox(height: 20),
+      SizedBox(height: narrow ? 14 : 20),
       () {
         final pal = context.pal;
         final poster = pal.poster;
@@ -847,7 +847,7 @@ class _Hero extends ConsumerWidget {
         );
       }(),
       if (s != null) ...[
-        const SizedBox(height: 18),
+        SizedBox(height: narrow ? 14 : 18),
         // Verse of the day (settings/features.dailyVerse, ADR-024 / ADR-172):
         // placed below the primary CTAs so post-idle hydration fades in
         // smoothly without shifting any interactive button above it.
@@ -862,7 +862,7 @@ class _Hero extends ConsumerWidget {
     return ConstrainedBox(
       key: const Key('homeHero'),
       // Room under the content for the church rising from the mist.
-      constraints: BoxConstraints(minHeight: wide ? 780 : (narrow ? 700 : 760)),
+      constraints: BoxConstraints(minHeight: wide ? 640 : (narrow ? 580 : 660)),
       child: Stack(children: [
         Positioned.fill(
           child: HeroStage(
@@ -891,7 +891,7 @@ class _Hero extends ConsumerWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(pad, wide ? 44 : 44, pad, wide ? 210 : 170),
+              padding: EdgeInsets.fromLTRB(pad, wide ? 32 : (narrow ? 20 : 36), pad, wide ? 120 : (narrow ? 76 : 120)),
               child: SizedBox(width: double.infinity, child: text),
             ),
           ),
@@ -1431,8 +1431,10 @@ class HeroVerse extends ConsumerWidget {
                   outline: 1.0,
                   textAlign: TextAlign.center,
                   textDirection: shown.rtl ? TextDirection.rtl : TextDirection.ltr,
-                  style: AppFonts.script(
-                      size: shown.rtl ? (narrow ? 20 : 24) : (narrow ? 18 : 22),
+                  style: TextStyle(
+                      fontFamily: AppFonts.body,
+                      fontWeight: FontWeight.w600,
+                      fontSize: shown.rtl ? (narrow ? 19 : 24) : (narrow ? 18 : 22),
                       color: context.pal.poster.parchmentInk,
                       height: shown.rtl ? 1.8 : 1.5)),
             ),
@@ -1468,6 +1470,7 @@ class HeroVerse extends ConsumerWidget {
                     label: Text(context.tr('readReadings'), maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ),
+              const SizedBox(width: 8),
               CompactShareButton(
                 key: const Key('heroVerseShareButton'),
                 title: context.tr('dailyVerse'),
