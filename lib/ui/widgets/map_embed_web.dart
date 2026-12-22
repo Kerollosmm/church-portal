@@ -17,11 +17,27 @@ final Map<String, web.HTMLIFrameElement> _iframes = {};
 /// facade is mounted so CanvasKit does not allocate an overlay canvas or load
 /// third-party Google Maps scripts during page scroll.
 Widget buildMapView(BuildContext context, String embedUrl, Widget fallback) {
+  final poster = context.pal.poster;
   return MapInteractionGuard(
     resetToken: embedUrl,
     onActiveChanged: (active) => _syncIframeInteraction(embedUrl, active),
     activeChildBuilder: (activeContext) => _buildActiveMapView(activeContext, embedUrl, fallback),
-    child: ColoredBox(key: const Key('mapLazyBackdrop'), color: context.pal.poster.parchmentSurface),
+    child: DecoratedBox(
+      key: const Key('mapLazyBackdrop'),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            poster.parchmentSurface,
+            Color.alphaBlend(poster.gold.withValues(alpha: 0.14), poster.parchmentSurface),
+            Color.alphaBlend(poster.gold.withValues(alpha: 0.24), poster.parchmentSurface),
+          ],
+          stops: const [0.0, 0.58, 1.0],
+        ),
+        border: Border(bottom: BorderSide(color: poster.goldBorder.withValues(alpha: 0.55), width: kPosterBorderWidth)),
+      ),
+    ),
   );
 }
 

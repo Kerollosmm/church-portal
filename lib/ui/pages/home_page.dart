@@ -404,6 +404,7 @@ class _HomeServiceTile extends StatelessWidget {
     return MergeSemantics(
       child: PosterSurfaceCard(
         variant: PosterSurfaceVariant.parchment,
+        elevated: false,
         padding: const EdgeInsets.all(Space.posterCard),
         onTap: onTap,
         child: Row(
@@ -417,9 +418,6 @@ class _HomeServiceTile extends StatelessWidget {
                   gradient: pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: poster.gold.withValues(alpha: 0.28), width: kPosterBorderWidth),
-                  boxShadow: [
-                    BoxShadow(color: pal.shadow(0.16), blurRadius: 10, offset: const Offset(0, 3)),
-                  ],
                 ),
                 child: Icon(icon, color: pal.onBarAccent, size: 24),
               ),
@@ -893,7 +891,7 @@ class _Hero extends ConsumerWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(pad, wide ? 44 : 44, pad, wide ? 280 : 220),
+              padding: EdgeInsets.fromLTRB(pad, wide ? 44 : 44, pad, wide ? 210 : 170),
               child: SizedBox(width: double.infinity, child: text),
             ),
           ),
@@ -1009,6 +1007,7 @@ class _PatronsTeaserContent extends ConsumerWidget {
       return PosterSurfaceCard(
         key: ValueKey('homePatron-${saint.id}'),
         variant: PosterSurfaceVariant.parchment,
+        elevated: false,
         padding: EdgeInsets.zero,
         child: DetailTapArea(
           path: path,
@@ -1032,7 +1031,6 @@ class _PatronsTeaserContent extends ConsumerWidget {
     final showPaintedMaximus = !saints.any((s) => s.id == 'maximus-domadius' && f.showImages && s.image != null);
     final panels = ResponsiveGrid(maxColumns: 2, minItemWidth: 380, spacing: 18, children: [for (final s in saints.take(2)) saintPanel(s)]);
     final pal = context.pal;
-    final poster = pal.poster;
 
     return Padding(
       padding: const EdgeInsets.only(top: 28),
@@ -1040,8 +1038,7 @@ class _PatronsTeaserContent extends ConsumerWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(28),
           boxShadow: [
-            BoxShadow(color: poster.gold.withValues(alpha: 0.12), blurRadius: 22, spreadRadius: 1),
-            BoxShadow(color: pal.shadow(0.16), blurRadius: 28, offset: const Offset(0, 10), spreadRadius: -8),
+            BoxShadow(color: pal.shadow(0.14), blurRadius: 24, offset: const Offset(0, 8), spreadRadius: -8),
           ],
         ),
         child: ClipRRect(

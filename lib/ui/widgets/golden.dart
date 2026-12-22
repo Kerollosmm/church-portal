@@ -1060,7 +1060,7 @@ class _HeroStageState extends State<HeroStage>
                 key: const Key('heroBottomFade'),
                 decoration: BoxDecoration(
                   gradient: goldenHourHeroOverlayGradient(
-                    canvasColor: art.background,
+                    canvasColor: art.canvas,
                     warmthColor: art.poster.glow,
                     espressoColor: art.poster.espressoSurface,
                     dark: art.dark,
@@ -1070,7 +1070,7 @@ class _HeroStageState extends State<HeroStage>
               ),
             ),
           // Tiny static cached bezier mist arc dissolving the lower horizon
-          // into the page parchment (`shouldRepaint => false`, zero bitmaps).
+          // into the page canvas (`shouldRepaint => false`, zero bitmaps).
           if (widget.fadeBottom)
             Positioned(
               left: 0,
@@ -1078,11 +1078,11 @@ class _HeroStageState extends State<HeroStage>
               bottom: 0,
               height: 44,
               child: RepaintBoundary(
-                key: ValueKey<int>(art.background.toARGB32()),
+                key: ValueKey<int>(art.canvas.toARGB32()),
                 child: IgnorePointer(
                   child: CustomPaint(
                     key: const Key('heroMistArc'),
-                    painter: _HeroMistArcPainter(art.background),
+                    painter: _HeroMistArcPainter(art.canvas),
                   ),
                 ),
               ),

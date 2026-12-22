@@ -74,6 +74,11 @@ void main() {
       expect((parchmentBox.border! as Border).top.width, kPosterBorderWidth);
       expect((espressoBox.border! as Border).top.width, kPosterBorderWidth);
       expect(espressoBox.color!.a, closeTo(0.92, 0.01));
+      final espressoGradient = espressoBox.gradient! as LinearGradient;
+      expect(espressoGradient.colors.length, 2);
+      expect(espressoGradient.stops, const [0.0, 1.0]);
+      expect(parchmentBox.boxShadow?.length ?? 0, lessThanOrEqualTo(1));
+      expect(espressoBox.boxShadow?.length ?? 0, lessThanOrEqualTo(1));
 
       final espressoTextStyle = tester
           .widget<DefaultTextStyle>(
@@ -85,6 +90,38 @@ void main() {
       expect(find.byType(BackdropFilter), findsNothing);
       expect(find.byType(ShaderMask), findsNothing);
       expect(find.byType(Opacity), findsNothing);
+    });
+
+    testWidgets('elevated: false removes boxShadow on grid tiles', (tester) async {
+      await tester.pumpWidget(_wrapPoster(
+        const PosterSurfaceCard(
+          key: Key('gridTileCard'),
+          elevated: false,
+          child: Text('بطاقة شبكة'),
+        ),
+      ));
+
+      final box = tester
+          .widget<Container>(find.descendant(of: find.byKey(const Key('gridTileCard')), matching: find.byType(Container)))
+          .decoration! as BoxDecoration;
+      expect(box.boxShadow, isNull);
+    });
+
+    test('espressoGoldInk keeps >= 7.0:1 AAA contrast across all seasonal themes and canvas matches WarmBackdrop', () {
+      for (final key in ThemePresets.occasions) {
+        final palette = ThemePresets.palettes[key]!;
+        final oc = OccasionColors(palette, key: key);
+        final goldInk = espressoGoldInk(oc);
+        expect(contrastRatio(goldInk.toARGB32(), oc.poster.espressoSurface.toARGB32()), greaterThanOrEqualTo(kAaaContrast),
+            reason: '$key espressoSurface');
+        expect(contrastRatio(goldInk.toARGB32(), oc.poster.maroonSurface.toARGB32()), greaterThanOrEqualTo(kAaaContrast),
+            reason: '$key maroonSurface');
+        if (oc.dark) {
+          expect(oc.canvas, oc.background);
+        } else {
+          expect(oc.canvas.toARGB32(), isNot(oc.background.toARGB32()));
+        }
+      }
     });
 
     testWidgets('interactive PosterSurfaceCard enforces >= 48x48 touch target', (tester) async {

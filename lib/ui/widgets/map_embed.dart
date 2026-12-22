@@ -239,11 +239,24 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(
-                                    Icons.map_rounded,
-                                    key: const Key('mapFacadeIcon'),
-                                    size: 48,
-                                    color: context.pal.primary.withValues(alpha: 0.72),
+                                  Container(
+                                    width: 72,
+                                    height: 72,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: poster.parchmentSurface.withValues(alpha: 0.92),
+                                      border: Border.all(
+                                        color: poster.gold.withValues(alpha: 0.62),
+                                        width: kPosterBorderWidth,
+                                      ),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      Icons.map_rounded,
+                                      key: const Key('mapFacadeIcon'),
+                                      size: 38,
+                                      color: context.pal.primary,
+                                    ),
                                   ),
                                   const SizedBox(height: 14),
                                   pill,
