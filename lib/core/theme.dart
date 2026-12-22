@@ -591,28 +591,33 @@ ThemeData buildTheme(Locale locale,
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        // The title-band colours: the primary on light scenes, charcoal with
-        // ash-white text on Holy Week (ADR-043).
-        backgroundColor: oc.bar,
+        // Title-band colours on light scenes; deep liturgical crimson on dark
+        // scenes with a crimson bar edge (Holy Week) so primary CTAs stand out
+        // cleanly from dark secondary pills and charcoal cards.
+        backgroundColor: oc.barEdge ?? oc.bar,
         foregroundColor: oc.onBar,
         minimumSize: const Size(48, 48),
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
         textStyle: buttonText,
         elevation: 2,
         shadowColor: oc.shadow(0.6),
-        shape: oc.barEdge == null ? stadium : StadiumBorder(side: BorderSide(color: oc.barEdge!)),
+        shape: oc.barEdge == null
+            ? stadium
+            : StadiumBorder(side: BorderSide(color: oc.selectedChipBorder, width: 1.2)),
       ),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        backgroundColor: oc.bar,
+        backgroundColor: oc.barEdge ?? oc.bar,
         foregroundColor: oc.onBar,
         minimumSize: const Size(48, 48),
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
         textStyle: buttonText,
         elevation: 2,
         shadowColor: oc.shadow(0.6),
-        shape: oc.barEdge == null ? stadium : StadiumBorder(side: BorderSide(color: oc.barEdge!)),
+        shape: oc.barEdge == null
+            ? stadium
+            : StadiumBorder(side: BorderSide(color: oc.selectedChipBorder, width: 1.2)),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(

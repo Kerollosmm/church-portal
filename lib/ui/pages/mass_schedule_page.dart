@@ -127,7 +127,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         selectedIcon: const Icon(Icons.check_rounded, size: 18),
         style: ButtonStyle(
           backgroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected) ? pal.bar : pal.surface,
+            (states) => states.contains(WidgetState.selected) ? (pal.barEdge ?? pal.bar) : pal.surface,
           ),
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected) ? pal.onBar : pal.primary,

@@ -1367,6 +1367,7 @@ class ActionChipButton extends StatelessWidget {
         // silver primary) gets the theme's dark text.
         foregroundColor: fg,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        shape: const StadiumBorder(),
         textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
       ),
       onPressed: loading ? () {} : onTap,
