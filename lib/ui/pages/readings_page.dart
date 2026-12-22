@@ -25,7 +25,7 @@ import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../../state/readings_providers.dart';
 import '../widgets/cards.dart' show EdgeAccent, whatsappGreen;
-import '../widgets/common.dart' show BootSafeSpinner, EmptyState, SkeletonList;
+import '../widgets/common.dart' show BootSafeSpinner, EmptyState, SkeletonList, localProseDigits;
 import 'readings_date_picker.dart' deferred as date_picker;
 import 'readings_widgets.dart';
 
