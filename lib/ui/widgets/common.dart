@@ -292,13 +292,13 @@ class PageHeader extends ConsumerWidget {
           ),
         ),
         ConstrainedBox(
-          constraints: BoxConstraints(minHeight: wide ? 290 : (phone ? 236 : 0)),
+          constraints: BoxConstraints(minHeight: wide ? 268 : (phone ? 196 : 0)),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: kMaxContentWidth),
               child: Padding(
                 // Top room for the seal tab hanging from the app bar.
-                padding: EdgeInsets.fromLTRB(pad, wide ? 56 : 44, pad, wide ? 52 : 34),
+                padding: EdgeInsets.fromLTRB(pad, wide ? 48 : 32, pad, wide ? 44 : 24),
                 child: SizedBox(
                   width: double.infinity,
                   child: Column(
@@ -306,6 +306,8 @@ class PageHeader extends ConsumerWidget {
                     children: [
                       if (portrait != null) ...[portrait!, const SizedBox(height: 14)],
                       TextScrim(
+                        opacity: 0.90,
+                        bleed: const EdgeInsets.symmetric(horizontal: 64, vertical: 44),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
                           child: PosterHeading(title, accent: accent, size: wide ? 54 : (phone ? 34 : 44), glow: true),

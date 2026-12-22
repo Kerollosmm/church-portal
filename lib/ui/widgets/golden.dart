@@ -349,10 +349,9 @@ class TitleRibbon extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
       decoration: BoxDecoration(
-        color: pal.poster.parchmentSurface.withValues(alpha: pal.dark ? 0.78 : 0.82),
-        border: Border.symmetric(
-          horizontal: BorderSide(color: pal.poster.goldBorder.withValues(alpha: 0.6), width: 1),
-        ),
+        color: pal.poster.parchmentSurface.withValues(alpha: pal.dark ? 0.78 : 0.84),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: pal.poster.goldBorder.withValues(alpha: 0.48), width: 1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1098,10 +1097,19 @@ class _HeroStageState extends State<HeroStage>
       fit: StackFit.expand,
       children: [
         stage,
-        PositionedDirectional(
-          bottom: 12,
-          end: 12,
-          child: HeroMotionToggle(paused: paused, onToggle: toggleUserMotionPaused),
+        Positioned.fill(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1200),
+              child: Align(
+                alignment: AlignmentDirectional.bottomEnd,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 20, bottom: 14),
+                  child: HeroMotionToggle(paused: paused, onToggle: toggleUserMotionPaused),
+                ),
+              ),
+            ),
+          ),
         ),
       ],
     );

@@ -82,9 +82,11 @@ class AccessibleNavLabel extends StatelessWidget {
     ]);
     final borderWidth = focused ? 2.0 : (selected ? 1.5 : 0.0);
     final decorated = Container(
-      padding: EdgeInsets.symmetric(horizontal: 7 - borderWidth, vertical: 6 - borderWidth),
+      padding: EdgeInsets.symmetric(horizontal: 10 - borderWidth, vertical: 6 - borderWidth),
       decoration: BoxDecoration(
-        color: selected ? pal.primary.withValues(alpha: pal.dark ? 0.22 : 0.14) : null,
+        color: selected
+            ? (pal.dark ? (pal.barEdge ?? pal.primary).withValues(alpha: 0.34) : pal.primary.withValues(alpha: 0.14))
+            : null,
         borderRadius: BorderRadius.circular(999),
         border: focused
             ? Border.all(color: pal.primary, width: 2)

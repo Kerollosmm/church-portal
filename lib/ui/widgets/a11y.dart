@@ -117,9 +117,9 @@ class HeroMotionToggle extends StatelessWidget {
       onPressed: onToggle,
       style: IconButton.styleFrom(
         minimumSize: const Size(48, 48),
-        backgroundColor: pal.bar.withValues(alpha: 0.85),
-        foregroundColor: pal.onBar,
-        side: BorderSide(color: pal.onBar.withValues(alpha: 0.45), width: 1.5),
+        backgroundColor: pal.poster.parchmentSurface.withValues(alpha: pal.dark ? 0.84 : 0.88),
+        foregroundColor: pal.poster.parchmentInk,
+        side: BorderSide(color: pal.poster.goldBorder.withValues(alpha: 0.7), width: 1.2),
       ),
       icon: Icon(paused ? Icons.play_arrow_rounded : Icons.pause_rounded, size: 22),
     );

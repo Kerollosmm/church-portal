@@ -803,7 +803,12 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                           maxLines: 1,
                           softWrap: false,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, height: 1.2, color: context.pal.muted, fontWeight: FontWeight.w500)),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.2,
+                            color: context.pal.dark ? context.pal.ink.withValues(alpha: 0.82) : context.pal.muted,
+                            fontWeight: FontWeight.w500,
+                          )),
                   ]),
                 ),
               ]);

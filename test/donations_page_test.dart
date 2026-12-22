@@ -886,7 +886,7 @@ void _registerPolishAndLayoutTests() {
         method0VisibleAboveFold: method0Rect.top < 768.0,
         ribbonTypographicBand: ribbonDeco.color != null &&
             ribbonDeco.gradient == null &&
-            ribbonDeco.borderRadius == null &&
+            ribbonDeco.borderRadius != const BorderRadius.all(Radius.circular(999)) &&
             ribbonDeco.border != null,
       ),
       (
