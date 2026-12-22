@@ -3,6 +3,8 @@
 // or any https page — no upload, owner 4 Nov 2026). Venues and audiences
 // are admin-defined lists in settings/features (defaults below). Pure Dart.
 
+import 'media.dart' show isRelativeMediaPath;
+
 String _str(Object? v) => v is String ? v.trim() : '';
 
 /// One admin-defined choice (a venue or an audience).
@@ -120,6 +122,14 @@ class ProgramOptions {
 
 final _httpsRe = RegExp(r'^https://[^/\s]+\.[^/\s]+(\S*)$', caseSensitive: false);
 
+/// True when [url] is a usable programme PDF attachment: either an `https://`
+/// URL with a host or a safe site-relative `/media/...` path (#476).
+bool isValidAttachmentUrl(String url) {
+  final s = url.trim();
+  if (s.isEmpty) return false;
+  return isRelativeMediaPath(s) || _httpsRe.hasMatch(s);
+}
+
 /// The optional programme details of a liturgy, meeting or season. All keys
 /// are optional; missing = '' (nothing shown, exactly as before).
 class ProgramInfo {
@@ -164,7 +174,7 @@ class ProgramInfo {
       choirEn: _str(m['choirEn']),
       venue: ProgramOption.keyRe.hasMatch(_str(m['venue'])) ? _str(m['venue']) : '',
       audience: ProgramOption.keyRe.hasMatch(_str(m['audience'])) ? _str(m['audience']) : '',
-      attachmentUrl: _httpsRe.hasMatch(url) ? url : '',
+      attachmentUrl: isValidAttachmentUrl(url) ? url : '',
       attachmentLabelAr: _str(m['attachmentLabelAr']),
       attachmentLabelEn: _str(m['attachmentLabelEn']),
     );

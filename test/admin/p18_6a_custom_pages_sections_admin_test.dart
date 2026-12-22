@@ -85,8 +85,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect({
@@ -688,8 +687,7 @@ void main() {
 
       await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'صفحة صالحة محدثة');
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect({
@@ -750,6 +748,149 @@ void main() {
         'cappedAt20': true,
       });
     });
+  });
+
+  group('allowMediaPath — DocEditor media URLs', () {
+    testWidgets('DocEditor saves churchInfoDoc edits when heroImageUrl is /media/... with FieldGroup.hero collapsed',
+        (tester) async {
+      tester.view.physicalSize = const Size(1366, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? saved;
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: churchInfoDoc.labelAr,
+          fields: churchInfoDoc.fields,
+          popOnSave: false,
+          data: const {
+            'nameAr': 'كنيسة تجريبية',
+            'nameEn': 'Test Church',
+            'addressAr': 'العصافرة',
+            'heroImageUrl': '/media/hero/banner.webp',
+          },
+          onSave: (d) async => saved = d,
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('field-addressAr')), 'العصافرة قبلي');
+      await tester.pumpAndSettle();
+      await triggerDocEditorSave(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      expect({
+        'savedAddress': saved?['addressAr'],
+        'hasErrorSummary': find.byKey(const Key('editor-error-summary')).evaluate().isNotEmpty,
+      }, {
+        'savedAddress': 'العصافرة قبلي',
+        'hasErrorSummary': false,
+      });
+    });
+
+    testWidgets('DocEditor normalizes first-party heroImageUrl on save and shows media URL hint', (tester) async {
+      tester.view.physicalSize = const Size(1366, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? saved;
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: churchInfoDoc.labelAr,
+          fields: churchInfoDoc.fields,
+          popOnSave: false,
+          data: const {
+            'nameAr': 'كنيسة تجريبية',
+            'nameEn': 'Test Church',
+            'addressAr': 'العصافرة',
+            'heroImageUrl': '',
+          },
+          onSave: (d) async => saved = d,
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      final heroHeader = find.text(adminStrings['groupHero']![0]);
+      await tester.ensureVisible(heroHeader);
+      await tester.tap(heroHeader);
+      await tester.pumpAndSettle();
+
+      final heroFieldFinder = find.byKey(const ValueKey('field-heroImageUrl'));
+      final field = tester.widget<TextField>(
+        find.descendant(of: heroFieldFinder, matching: find.byType(TextField)),
+      );
+      await tester.enterText(heroFieldFinder, 'https://maximos-domadios-church.web.app/media/hero/banner.webp');
+      await tester.pumpAndSettle();
+      await triggerDocEditorSave(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      expect({
+        'hintText': field.decoration?.hintText,
+        'savedHero': saved?['heroImageUrl'],
+      }, {
+        'hintText': '/media/… · https://…',
+        'savedHero': '/media/hero/banner.webp',
+      });
+    });
+
+    for (final width in [390.0, 1366.0]) {
+      testWidgets('DocEditor saves custom page with /media image block in Arabic RTL at ${width.toInt()}px',
+          (tester) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        Map<String, dynamic>? saved;
+        final pagesDef = _col('pages');
+        await tester.pumpWidget(adminTestApp(
+          DocEditor(
+            title: 'تعديل الصفحة',
+            fields: pagesDef.fields,
+            def: pagesDef,
+            popOnSave: false,
+            data: {
+              'slug': 'media-image-page',
+              'titleAr': 'صفحة بصورة داخلية',
+              'blocks': [
+                const PageBlock(
+                  type: BlockTypes.image,
+                  url: '/media/pages/old.webp',
+                  textAr: 'صورة الكنيسة',
+                ).toMap(),
+              ],
+            },
+            onSave: (d) async => saved = d,
+          ),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+
+        final imgUrlField = find.byKey(const ValueKey('field-imageUrl'));
+        await tester.ensureVisible(imgUrlField);
+        await tester.enterText(imgUrlField, '/media/pages/photo.webp');
+        await tester.pumpAndSettle();
+        await triggerDocEditorSave(tester);
+        await tester.pumpAndSettle();
+
+        final blocks = saved?['blocks'] as List?;
+        final decoded = blocks != null && blocks.isNotEmpty ? PageBlock.fromStored(blocks.first) : null;
+        expect({
+          'exception': tester.takeException(),
+          'hasErrorSummary': find.byKey(const Key('editor-error-summary')).evaluate().isNotEmpty,
+          'savedUrl': decoded?.url,
+        }, {
+          'exception': null,
+          'hasErrorSummary': false,
+          'savedUrl': '/media/pages/photo.webp',
+        });
+      });
+    }
   });
 }
 

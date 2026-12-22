@@ -5,6 +5,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/models.dart';
+import '../../domain/rules.dart' show toWesternDigits;
 import '../../state/providers.dart';
 import 'common.dart';
 
@@ -49,43 +50,106 @@ class ProgramDetails extends ConsumerWidget {
   /// «وبعدها ٠٧:٠٠ ص: …» lines for parallel services that start later, while
   /// this one runs (ADR-053), already worded ([parallelThenLine]).
   final List<String> parallelThen;
+
+  /// When true, renders high-contrast cream & antique-gold text/icons for dark
+  /// espresso poster surfaces.
+  final bool onEspresso;
+
+  /// When true, normalizes all displayed numerals to Western ASCII `0–9`.
+  final bool westernDigits;
   const ProgramDetails(this.program,
-      {super.key, this.showVenue = true, this.parallelText = '', this.parallelThen = const []});
+      {super.key,
+      this.showVenue = true,
+      this.parallelText = '',
+      this.parallelThen = const [],
+      this.onEspresso = false,
+      this.westernDigits = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = program;
     if (p.isEmpty && parallelText.isEmpty && parallelThen.isEmpty) return const SizedBox.shrink();
+    String fmt(String s) => westernDigits ? toWesternDigits(s) : s;
     final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
-    final speaker = context.pick(p.speakerAr, p.speakerEn);
-    final topic = context.pick(p.topicAr, p.topicEn);
-    final choir = context.pick(p.choirAr, p.choirEn);
-    final venue = showVenue ? venueLabel(context, opts, p.venue) : '';
-    final audience = audienceLabel(context, opts, p.audience);
-    final label = context.pick(p.attachmentLabelAr, p.attachmentLabelEn);
-    final primary = context.pal.primary;
+    final speaker = fmt(context.pick(p.speakerAr, p.speakerEn));
+    final topic = fmt(context.pick(p.topicAr, p.topicEn));
+    final choir = fmt(context.pick(p.choirAr, p.choirEn));
+    final venue = showVenue ? fmt(venueLabel(context, opts, p.venue)) : '';
+    final audience = fmt(audienceLabel(context, opts, p.audience));
+    final parallel = fmt(parallelText);
+    final label = fmt(context.pick(p.attachmentLabelAr, p.attachmentLabelEn));
+    final pal = context.pal;
+    final primary = pal.primary;
+    final poster = pal.poster;
+    final goldInk = espressoGoldInk(pal);
+    final lineStyle = onEspresso ? TextStyle(color: poster.espressoMuted, height: 1.4) : null;
+    final iconColor = onEspresso ? goldInk : null;
+    Widget espressoMetaPill(String text, IconData icon) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: espressoTintSurface(pal),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: poster.gold.withValues(alpha: 0.42)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExcludeSemantics(child: Icon(icon, size: 14, color: goldInk)),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: poster.espressoInk, fontWeight: FontWeight.w700, fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        );
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (venue.isNotEmpty || audience.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 2),
           child: Wrap(spacing: 6, runSpacing: 4, children: [
-            if (venue.isNotEmpty) Pill(venue, icon: Icons.place_outlined, color: primary),
-            if (audience.isNotEmpty) Pill(audience, icon: Icons.groups_outlined, color: context.pal.goldText),
+            if (venue.isNotEmpty)
+              onEspresso
+                  ? espressoMetaPill(venue, Icons.place_outlined)
+                  : Pill(venue, icon: Icons.place_outlined, color: primary),
+            if (audience.isNotEmpty)
+              onEspresso
+                  ? espressoMetaPill(audience, Icons.groups_outlined)
+                  : Pill(audience, icon: Icons.groups_outlined, color: pal.goldText),
           ]),
         ),
       if (speaker.isNotEmpty)
-        IconLine(Icons.record_voice_over_outlined, '${context.tr('speakerLabel')}: $speaker'),
-      if (topic.isNotEmpty) IconLine(Icons.menu_book_outlined, '${context.tr('topicLabel')}: $topic'),
-      if (choir.isNotEmpty) IconLine(Icons.music_note_outlined, '${context.tr('choirLabel')}: $choir'),
-      if (parallelText.isNotEmpty) IconLine(Icons.call_split_rounded, context.tr('parallelAt', {'v': parallelText})),
-      for (final (i, t) in parallelThen.indexed) IconLine(Icons.call_split_rounded, t, key: Key('parallelThen$i')),
+        IconLine(Icons.record_voice_over_outlined, '${context.tr('speakerLabel')}: $speaker',
+            style: lineStyle, iconColor: iconColor),
+      if (topic.isNotEmpty)
+        IconLine(Icons.menu_book_outlined, '${context.tr('topicLabel')}: $topic',
+            style: lineStyle, iconColor: iconColor),
+      if (choir.isNotEmpty)
+        IconLine(Icons.music_note_outlined, '${context.tr('choirLabel')}: $choir',
+            style: lineStyle, iconColor: iconColor),
+      if (parallel.isNotEmpty)
+        IconLine(Icons.call_split_rounded, context.tr('parallelAt', {'v': parallel}),
+            style: lineStyle, iconColor: iconColor),
+      for (final (i, t) in parallelThen.indexed)
+        IconLine(Icons.call_split_rounded, fmt(t), key: Key('parallelThen$i'), style: lineStyle, iconColor: iconColor),
       if (p.hasAttachment)
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: OutlinedButton.icon(
             key: const Key('programPdf'),
             onPressed: () => openUrl(p.attachmentUrl),
-            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+            style: onEspresso
+                ? OutlinedButton.styleFrom(
+                    backgroundColor: espressoTintSurface(pal, 0.14),
+                    foregroundColor: poster.espressoInk,
+                    side: BorderSide(color: poster.gold.withValues(alpha: 0.5)),
+                  )
+                : null,
+            icon: Icon(Icons.picture_as_pdf_outlined, size: 18, color: onEspresso ? goldInk : null),
             label: Text(label.isNotEmpty ? label : context.tr('programPdf')),
           ),
         ),

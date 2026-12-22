@@ -73,6 +73,14 @@ class AppColors {
 
   static const success = Color(0xFF2E6B45);
   static const alert = Color(0xFFB3261E);
+
+  /// Unified church poster identity tokens (UI-1).
+  static const posterBrown = Color(PosterPalette.canonicalEspresso);
+  static const posterMaroon = Color(PosterPalette.canonicalMaroon);
+  static const posterGold = Color(PosterPalette.canonicalGold);
+  static const posterGoldDeep = Color(PosterPalette.canonicalGoldDeep);
+  static const posterParchment = Color(PosterPalette.canonicalParchment);
+  static const posterCreamInk = Color(PosterPalette.canonicalCreamInk);
 }
 
 /// Bundled font families (pubspec `fonts:`; SIL OFL 1.1).
@@ -92,7 +100,7 @@ class AppFonts {
         fontWeight: FontWeight.w400,
         fontSize: size,
         color: color,
-        height: height ?? 1.3,
+        height: height ?? 1.32,
       );
 
   /// Calligraphic accent (Ruqaa) — a word above a title, or a verse.
@@ -102,13 +110,22 @@ class AppFonts {
         fontWeight: FontWeight.w700,
         fontSize: size,
         color: color ?? AppColors.script,
-        height: height ?? 1.35,
+        height: height ?? 1.45,
       );
 
 }
 
 /// Panel / card radius (soft rounded, like the posters' boxes).
 const double kPanelRadius = 20;
+
+/// Unified poster card corner radius (UI-1).
+const double kPosterRadius = 18;
+
+/// Hairline antique-gold border width for poster cards and badges.
+const double kPosterBorderWidth = 1.0;
+
+/// Translucent alpha for espresso deep-brown poster cards (~92%).
+const double kPosterEspressoAlpha = PosterPalette.espressoAlpha;
 
 /// Standard corner radius for notice, alert, and status banners.
 const double kBannerRadius = 14;
@@ -136,6 +153,11 @@ class Space {
 
   /// Inner padding of a content card.
   static const double card = 16;
+
+  /// Unified poster spacing tokens (UI-1).
+  static const double posterCard = 16;
+  static const double posterGap = 12;
+  static const double posterSection = 20;
 }
 
 /// Deeper end of the active primary (tab gradients, pressed states): darker
@@ -184,6 +206,10 @@ class OccasionColors extends ThemeExtension<OccasionColors> {
   /// these, never a fixed colour.
   SceneAccents get accents => _accentCache.putIfAbsent((key, palette), () => SceneAccents.of(key, palette));
   static final _accentCache = <(String, ThemePalette), SceneAccents>{};
+
+  /// Unified poster identity colors resolved for the active seasonal theme (UI-1).
+  PosterColors get poster => _posterCache.putIfAbsent((key, palette), () => PosterColors(PosterPalette.of(key, palette)));
+  static final _posterCache = <(String, ThemePalette), PosterColors>{};
 
   /// Decorative metal (gold; ash on Holy Week): rings, rules. Never text.
   Color get ornament => Color(accents.ornament);
@@ -290,6 +316,13 @@ class OccasionColors extends ThemeExtension<OccasionColors> {
   /// Opacity of the cloud texture on the page backdrop.
   double get textureOpacity => palette.textureAlpha;
 
+  /// Effective rendered canvas tone of [WarmBackdrop] (page wash blended with
+  /// the average warm tone of `assets/art/clouds.webp` at [textureOpacity]) so
+  /// hero bottom dissolves meet the backdrop with zero horizontal tone step.
+  Color get canvas => dark
+      ? background
+      : Color.alphaBlend(const Color(0xFFD0AE8C).withValues(alpha: textureOpacity), background);
+
   /// Dark scenes dim the golden art to a sombre grey (null = unchanged).
   ColorFilter? get artFilter => dark ? kSombreArtFilter : null;
 
@@ -351,15 +384,78 @@ const kSombreArtFilter = ColorFilter.matrix(<double>[
   0, 0, 0, 1, 0,
 ]);
 
+/// Flutter [Color] view of [PosterPalette] exposed via `context.pal.poster`.
+@immutable
+class PosterColors {
+  final PosterPalette palette;
+  const PosterColors(this.palette);
+
+  Color get espressoSurface => Color(palette.espressoSurface);
+  Color get espressoTranslucent => espressoSurface.withValues(alpha: PosterPalette.espressoAlpha);
+  Color get maroonSurface => Color(palette.maroonSurface);
+  Color get maroonTranslucent => maroonSurface.withValues(alpha: PosterPalette.espressoAlpha);
+  Color get espressoInk => Color(palette.espressoInk);
+  Color get espressoMuted => Color(palette.espressoMuted);
+
+  Color get parchmentSurface => Color(palette.parchmentSurface);
+  Color get parchmentTranslucent => parchmentSurface.withValues(alpha: PosterPalette.parchmentAlpha);
+  Color get parchmentInk => Color(palette.parchmentInk);
+  Color get parchmentMuted => Color(palette.parchmentMuted);
+
+  Color get gold => Color(palette.gold);
+  Color get goldDeep => Color(palette.goldDeep);
+  Color get goldBorder => Color(palette.goldBorder);
+  Color get activeTabBorder => Color(palette.activeTabBorder);
+  Color get mist => Color(palette.mist);
+  Color mistWash([double alpha = 0.85]) => mist.withValues(alpha: alpha);
+  Color get glow => Color(palette.glow);
+  Color glowWash([double alpha = 0.28]) => glow.withValues(alpha: alpha);
+  Color get skeletonFill => Color(palette.skeletonFill);
+  Color get sealGround => Color(palette.sealGround);
+}
+
 extension OccasionColorsContext on BuildContext {
   /// The active theme's colours.
   OccasionColors get pal => Theme.of(this).extension<OccasionColors>() ?? OccasionColors.golden;
 }
 
-/// [fg] made readable (≥ 4.5:1) on the opaque [grounds]: status colours
-/// (success green, alert red) on a dark theme's panels.
-Color readableOn(Color fg, List<Color> grounds) =>
-    Color(ensureContrast(fg.toARGB32() | 0xFF000000, [for (final g in grounds) g.toARGB32() | 0xFF000000]));
+/// [fg] made readable (≥ [minContrast], default 4.5:1) on the opaque [grounds]:
+/// status colours (success green, alert red) on a dark theme's panels.
+Color readableOn(Color fg, List<Color> grounds, {double minContrast = kBodyContrast}) => Color(
+      ensureContrast(
+        fg.toARGB32() | 0xFF000000,
+        [for (final g in grounds) g.toARGB32() | 0xFF000000],
+        minContrast,
+      ),
+    );
+
+/// Pre-composited opaque gold-tinted espresso surface for pills, callout boxes,
+/// and outlined buttons inside espresso poster cards, preserving exact visual
+/// warmth while keeping an opaque ground for WCAG contrast checks.
+Color espressoTintSurface(OccasionColors pal, [double goldAlpha = 0.16]) =>
+    Color.alphaBlend(pal.poster.gold.withValues(alpha: goldAlpha), pal.poster.espressoSurface);
+
+/// Luminous warm-gold ink (`#E8C97A` on Golden Hour, harmonized per season)
+/// guaranteed ≥ 7.0:1 (WCAG AAA) on every espresso surface (opaque espresso,
+/// maroon-brown top stop, 92% translucent over the page canvas, and tinted
+/// espresso pills).
+Color espressoGoldInk(OccasionColors pal) {
+  final poster = pal.poster;
+  const canonicalGoldInk = 0xFFE8C97A;
+  final base = pal.key == ThemePresets.goldenHour
+      ? const Color(canonicalGoldInk)
+      : Color(mixColor(canonicalGoldInk, poster.gold.toARGB32(), 0.22));
+  return readableOn(
+    base,
+    [
+      poster.espressoSurface,
+      poster.maroonSurface,
+      Color.alphaBlend(poster.espressoTranslucent, pal.background),
+      espressoTintSurface(pal),
+    ],
+    minContrast: kAaaContrast,
+  );
+}
 
 /// [child] through the active theme's art filter (dark scenes only).
 Widget sceneArt(BuildContext context, Widget child) {

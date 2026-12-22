@@ -341,6 +341,48 @@ void _registerScalarParserTests() {
     }
   });
 
+  test('validateFieldValue allowMediaPath accepts /media paths and rejects non-media paths', () {
+    final heroField = churchInfoDoc.fields.firstWhere((f) => f.key == 'heroImageUrl');
+    final blocksField = collectionById('pages')!.fields.firstWhere((f) => f.key == 'blocks');
+    final imageUrlField = blocksField.subFields.firstWhere((f) => f.key == 'imageUrl');
+    final facebookField = churchInfoDoc.fields.firstWhere((f) => f.key == 'facebook');
+    const firstParty = 'https://maximos-domadios-church.web.app/media/hero/banner.webp';
+
+    expect({
+      'heroRel': validateFieldValue(heroField, '/media/hero/banner.webp'),
+      'heroNoSlash': validateFieldValue(heroField, 'media/hero/banner.webp'),
+      'heroFirstParty': validateFieldValue(heroField, firstParty),
+      'heroExtHttps': validateFieldValue(heroField, 'https://cdn.example.com/banner.webp'),
+      'heroExtHttp': validateFieldValue(heroField, 'http://cdn.example.com/banner.webp'),
+      'heroEmpty': validateFieldValue(heroField, ''),
+      'heroAbout': validateFieldValue(heroField, '/about'),
+      'heroTraversal': validateFieldValue(heroField, '/media/../secret'),
+      'heroJs': validateFieldValue(heroField, 'javascript:alert(1)'),
+      'blockRel': validateFieldValue(imageUrlField, '/media/pages/p.webp'),
+      'blockNoSlash': validateFieldValue(imageUrlField, 'media/pages/p.webp'),
+      'blockFirstParty': validateFieldValue(imageUrlField, firstParty),
+      'blockEmpty': validateFieldValue(imageUrlField, ''),
+      'blockAbout': validateFieldValue(imageUrlField, '/about'),
+      'stdUrlMedia': validateFieldValue(facebookField, '/media/hero/banner.webp'),
+    }, {
+      'heroRel': null,
+      'heroNoSlash': null,
+      'heroFirstParty': null,
+      'heroExtHttps': null,
+      'heroExtHttp': null,
+      'heroEmpty': null,
+      'heroAbout': 'invalidUrl',
+      'heroTraversal': 'invalidUrl',
+      'heroJs': 'invalidUrl',
+      'blockRel': null,
+      'blockNoSlash': null,
+      'blockFirstParty': null,
+      'blockEmpty': 'required',
+      'blockAbout': 'invalidUrl',
+      'stdUrlMedia': 'invalidUrl',
+    });
+  });
+
   test('parseFieldValue converts every FieldType including Cairo UTC instants', () {
     final cases = [
       (FieldType.time, '9:05', '09:05'),
@@ -377,6 +419,28 @@ void _registerRowAndBlockTests() {
     expect((invalidImageUrl({'source': MediaSource.inline, 'url': 'http://bad'}), invalidImageUrl({'source': MediaSource.storage, 'url': 'https://ok.com/a.jpg'})),
         (null, null));
     expect(invalidImageUrl({'source': MediaSource.url, 'url': 'http://not-https.com/a.jpg'}), 'http://not-https.com/a.jpg');
+  });
+
+  test('validateImageBlockUrl normalizes first-party/relative media paths and rejects external http', () {
+    expect({
+      'rel': validateImageBlockUrl('/media/pages/p.webp'),
+      'noSlash': validateImageBlockUrl('media/pages/p.webp'),
+      'firstParty': validateImageBlockUrl('https://maximos-domadios-church.web.app/media/pages/p.webp'),
+      'extHttps': validateImageBlockUrl('https://cdn.example.com/p.webp'),
+      'extHttp': validateImageBlockUrl('http://cdn.example.com/p.webp'),
+      'about': validateImageBlockUrl('/about'),
+      'traversal': validateImageBlockUrl('/media/../secret'),
+      'empty': validateImageBlockUrl(''),
+    }, {
+      'rel': null,
+      'noSlash': null,
+      'firstParty': null,
+      'extHttps': null,
+      'extHttp': 'blockImageUrl',
+      'about': 'blockImageUrl',
+      'traversal': 'blockImageUrl',
+      'empty': 'blockImageUrl',
+    });
   });
 
   test('validateListBlock enforces empty, maxItems, item limits, and valid style', () {

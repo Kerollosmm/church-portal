@@ -15,6 +15,7 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/pages/search_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -128,9 +129,9 @@ Future<void> _testSearchPageRetryBackoffError(WidgetTester tester) async {
   expect(container.read(searchIndexProvider).sources.activities, SearchSourcePhase.error);
   _checkSearchErrorRendered();
 
-  // Manual retry via ErrorState immediately invalidates and recovers.
+  // Manual retry via PosterStateCard immediately invalidates and recovers.
   failActivities = false;
-  await tester.tap(find.descendant(of: find.byType(ErrorState), matching: find.byType(TextButton)));
+  await tester.tap(find.descendant(of: find.byKey(const Key('site-search-error')), matching: find.byType(FilledButton)));
   await _pumpFrames(tester, count: 10);
 
   expect(attempts, greaterThanOrEqualTo(2));
@@ -258,12 +259,13 @@ Future<void> _testAdminPageAuthRetryBackoff(WidgetTester tester) async {
   );
   await _pumpFrames(tester);
 
-  expect(find.byType(ErrorState), findsOneWidget);
+  expect(find.byType(PosterStateCard), findsOneWidget);
   expect(find.byType(CircularProgressIndicator), findsNothing);
-  expect(find.byIcon(Icons.refresh), findsOneWidget);
+  final retryBtn = find.descendant(of: find.byType(PosterStateCard), matching: find.byType(FilledButton));
+  expect(retryBtn, findsOneWidget);
 
   // Tapping Retry invalidates adminAuthLoadedProvider.
-  await tester.tap(find.byIcon(Icons.refresh));
+  await tester.tap(retryBtn);
   await _pumpFrames(tester);
   expect(observer.disposedProviders, contains(adminAuthLoadedProvider));
 }

@@ -15,7 +15,7 @@ import '../../domain/rules.dart' show toArabicDigits;
 import '../../state/providers.dart';
 import '../widgets/cards.dart' show ShareLinkButton;
 import '../widgets/common.dart';
-import '../widgets/golden.dart';
+import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 import '../widgets/styled_image.dart';
 import 'category_page.dart' show ContentUnavailable, openLink;
 
@@ -232,10 +232,11 @@ class _DetailsBlockViewState extends State<_DetailsBlockView> {
 
     final animDuration =
         MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 180);
-    return WarmPanel(
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
       padding: EdgeInsets.zero,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(kPanelRadius),
+        borderRadius: BorderRadius.circular(kPosterRadius),
         child: Material(
           type: MaterialType.transparency,
           child: Column(
@@ -446,8 +447,9 @@ class _DonationInfoCardState extends State<DonationInfoCard> {
     final notes = context.pick(d.notesAr, d.notesEn);
     final warning = context.pick(d.warningAr, d.warningEn);
     final fields = _buildFields(d);
-    return WarmPanel(
+    return PosterSurfaceCard(
       key: const Key('donationBlock'),
+      variant: PosterSurfaceVariant.parchment,
       padding: const EdgeInsets.all(18),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [

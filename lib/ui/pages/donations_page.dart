@@ -16,8 +16,8 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart' show actionSemanticLabel;
 import '../widgets/common.dart';
 import '../widgets/feature_gate.dart';
-import '../widgets/golden.dart';
 import '../widgets/item_image.dart';
+import '../widgets/poster_system.dart';
 
 // Third-party payment brand colours, not theme colours (palette-exempt).
 const _kInstapayTint = Color(0xFF6D28D9); // palette-exempt: InstaPay brand
@@ -146,7 +146,9 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
                 },
                 error: (_, _) {
                   _syncDisplayedCategory(null);
-                  return ErrorState(
+                  return PosterStateCard.error(
+                    message: context.tr('loadError'),
+                    retryLabel: context.tr('retry'),
                     onRetry: () => ref.invalidate(donationsProvider),
                   );
                 },
@@ -167,7 +169,7 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
     final visible = publicDonationCategories(cats);
     if (visible.isEmpty) {
       _syncDisplayedCategory(null);
-      return EmptyState(
+      return PosterStateCard.empty(
         key: const ValueKey('donationsEmpty'),
         icon: Icons.card_giftcard_rounded,
         message: context.tr('donationsEmpty'),
@@ -277,24 +279,10 @@ class _MethodCountBadge extends StatelessWidget {
   const _MethodCountBadge({super.key, required this.count});
 
   @override
-  Widget build(BuildContext context) {
-    final pal = context.pal;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: pal.surfaceAlt,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: pal.ornamentLine),
-      ),
-      child: Text(
-        _formatMethodCount(context, count),
-        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: pal.ink,
-              fontWeight: FontWeight.w600,
-            ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => PosterStatusBadge(
+        label: _formatMethodCount(context, count),
+        tone: PosterBadgeTone.parchment,
+      );
 }
 
 class _DonationCampaignImage extends ConsumerWidget {
@@ -401,9 +389,9 @@ class _DonationDetailHeaderCard extends StatelessWidget {
     final hasImage = img != null && showImages;
     final wide = MediaQuery.sizeOf(context).width >= 900;
 
-    return WarmPanel(
+    return PosterSurfaceCard(
       key: const ValueKey('donationCampaignCard'),
-      radius: 20,
+      variant: PosterSurfaceVariant.parchment,
       padding: EdgeInsets.all(wide ? 18 : 16),
       child: hasImage && wide
           ? Row(
@@ -442,14 +430,10 @@ class _DonationWarningBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
-    return Container(
+    return PosterSurfaceCard(
       key: const ValueKey('donationWarningBanner'),
+      variant: PosterSurfaceVariant.parchment,
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: pal.notice,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: pal.noticeEdge),
-      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -590,17 +574,10 @@ class _MethodCard extends StatelessWidget {
     final valueCopied = copiedKey == valueKey;
     final ibanCopied = copiedKey == ibanKey;
 
-    return Container(
+    return PosterSurfaceCard(
       key: ValueKey('donationMethod-$index'),
+      variant: PosterSurfaceVariant.parchment,
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: pal.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: (valueCopied || ibanCopied) ? pal.success : pal.ornamentLine,
-          width: (valueCopied || ibanCopied) ? 1.5 : 1,
-        ),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -710,7 +687,7 @@ class _DonationsLoadingState extends StatelessWidget {
               ),
             ),
           ),
-          const SkeletonList(count: 3),
+          const ExcludeSemantics(child: PosterStateCard.loading(lineCount: 3)),
         ],
       ),
     );
@@ -869,13 +846,9 @@ class _DisplayOnlyDisclaimer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
-    return Container(
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: pal.surfaceAlt,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: pal.ornamentLine),
-      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

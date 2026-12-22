@@ -426,7 +426,7 @@ Future<void> _testPushedDocEditorDirtyRegistration(WidgetTester tester) async {
   expect(unsaved.isDirty, isTrue);
   expect(debugDirtyTokenCount, greaterThan(0));
 
-  await tester.tap(find.byKey(const Key('editor-save-top')));
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
   await tester.pumpAndSettle();
   expect(find.byType(DocEditor), findsNothing);
   expect(unsaved.isDirty, isFalse);

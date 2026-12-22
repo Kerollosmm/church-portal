@@ -212,6 +212,11 @@ class DocEditor extends StatefulWidget {
   /// immediately reconcile any deferred remote snapshot.
   final VoidCallback? onClean;
 
+  /// Optional header widget rendered inside the page-level [SingleChildScrollView]
+  /// above the form fields (so embedded screens like Admin Assistant scroll as
+  /// one unified page instead of pinning large cards above the form).
+  final Widget? header;
+
   const DocEditor({
     super.key,
     required this.title,
@@ -251,6 +256,7 @@ class DocEditor extends StatefulWidget {
     this.previewCategorySlugs,
     this.now,
     this.onClean,
+    this.header,
   });
 
   @override
@@ -720,7 +726,12 @@ class DocEditorState extends State<DocEditor> {
       _values['replacesRegular'] = _wsOptions.contains(PresetOption.replaceRegular);
       _wsInitialLiveUrl = '';
     } else {
+      final isInactiveDraft = _values['active'] != true && own == null;
+      final defaults = isInactiveDraft
+          ? PresetRequest.workspaceDefaultsFor(key, seasonTheme: _liveFeatures.occasions.themeForSeason(key))
+          : const <String>{};
       _wsOptions = {
+        ...defaults,
         if (own != null) ...own.options,
         if (_values['replacesRegular'] != false) PresetOption.replaceRegular,
       };
@@ -1051,6 +1062,9 @@ class DocEditorState extends State<DocEditor> {
         nextCanCopy != _lastCanCopyWhatsApp ||
         _showErrorSummary ||
         _saveError != null) {
+      if (_saveError != null) {
+        ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+      }
       final becameClean = _dirty && !nextDirty;
       setState(() {
         _dirty = nextDirty;
@@ -1181,8 +1195,10 @@ class DocEditorState extends State<DocEditor> {
           out[f.key] = [for (final g in _gallery[f.key]!) g.collect()];
         case FieldType.text:
         case FieldType.multiline:
-        case FieldType.url:
           out[f.key] = _text[f.key]!.text.trim();
+        case FieldType.url:
+          final rawUrl = _text[f.key]!.text.trim();
+          out[f.key] = f.allowMediaPath ? normalizeMediaUrlForStorage(rawUrl) : rawUrl;
         case FieldType.time:
           final cur = _text[f.key]!.text.trim();
           final rawInitial = _rawInitialTimeText[f.key];
@@ -1266,7 +1282,39 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  void _normalizeMediaCtrl(TextEditingController? ctrl) {
+    if (ctrl == null) return;
+    final norm = normalizeMediaUrlForStorage(ctrl.text);
+    if (ctrl.text != norm) ctrl.text = norm;
+  }
+
+  void _normalizeMediaSubFields(FieldDef f) {
+    final rows = _rows[f.key];
+    if (rows == null) return;
+    final mediaSubKeys = [
+      for (final sf in f.subFields)
+        if (sf.type == FieldType.url && sf.allowMediaPath) sf.key,
+    ];
+    if (mediaSubKeys.isEmpty) return;
+    for (final row in rows) {
+      for (final k in mediaSubKeys) {
+        _normalizeMediaCtrl(row.text[k]);
+      }
+    }
+  }
+
+  void _normalizeMediaUrlFields() {
+    for (final f in widget.fields) {
+      if (f.type == FieldType.url && f.allowMediaPath) {
+        _normalizeMediaCtrl(_text[f.key]);
+      } else if (f.type == FieldType.objectList) {
+        _normalizeMediaSubFields(f);
+      }
+    }
+  }
+
   void _normalizeFormBeforeSave() {
+    _normalizeMediaUrlFields();
     final methodRows = _rows['methods'];
     if (methodRows == null) return;
     for (final row in methodRows) {
@@ -1287,7 +1335,12 @@ class DocEditorState extends State<DocEditor> {
   String? _blockSubFieldError(FieldDef f, FieldDef sf, _Row row) {
     if (f.key != 'blocks') return null;
     final type = row.values['type'] as String? ?? '';
-    final rowMap = {for (final e in row.text.entries) e.key: e.value.text};
+    final rowMap = {
+      for (final e in row.text.entries)
+        e.key: (!widget.englishEnabled && (e.key == 'textEn' || e.key == 'warningEn'))
+            ? ''
+            : e.value.text,
+    };
     if (sf.key == 'textAr' && type == BlockTypes.heading) return validateHeadingBlock(rowMap, type);
     if (sf.key == 'textAr' && type == BlockTypes.paragraph) return validateParagraphBlock(rowMap, type);
     if (sf.key == 'imageUrl' && type == BlockTypes.image) return validateImageBlockUrl(row.text['imageUrl']?.text);
@@ -2311,11 +2364,11 @@ class DocEditorState extends State<DocEditor> {
           widget.repo!,
           draft,
           _workspaceRequest(data),
-          seasonPayload: isNew ? withPresenceKeys('seasons', payload) : payload,
+          seasonPayload: !_persisted ? withPresenceKeys('seasons', payload) : payload,
           liveEnd: _workspaceLiveEnd(draft),
           now: _wsNow(),
         );
-        if (isNew) _createdDocId = targetId;
+        if (!_persisted) _createdDocId = targetId;
         _persisted = true;
         _initialValues = {..._initialValues, ...payload};
         _wsInitialOptions = Set.of(_wsOptions);
@@ -2896,6 +2949,11 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  static String _urlHintText(FieldDef f) {
+    if (f.allowMediaPath) return '/media/… · https://…';
+    return f.allowPath ? '/mass-schedule  /  https://…' : 'https://…';
+  }
+
   Widget _textFieldBody(
       FieldDef f, TextEditingController c, String? Function()? rowError, String? reading, FocusNode? focusNode) {
     final ltr = f.ltr ||
@@ -2961,7 +3019,7 @@ class DocEditorState extends State<DocEditor> {
           FieldType.dateTime => context.tr('dateTimeFormatHint'),
           FieldType.date => '2027-01-06',
           FieldType.looseDate => '2009-03-08',
-          FieldType.url => f.allowPath ? '/mass-schedule  /  https://…' : 'https://…',
+          FieldType.url => _urlHintText(f),
           FieldType.phone => '01012345678',
           _ => null,
         },
@@ -3380,6 +3438,17 @@ class DocEditorState extends State<DocEditor> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              AlertExpiryPresets(
+                controller: _text[f.key]!,
+                now: _wsNow,
+                onSelect: (formatted) {
+                  _text[f.key]!.text = formatted;
+                  setState(() {
+                    _dirty = _computeDirty;
+                    _saveError = null;
+                  });
+                },
+              ),
               input,
               ListenableBuilder(
                 listenable: _text[f.key]!,
@@ -4086,10 +4155,9 @@ class DocEditorState extends State<DocEditor> {
       return blockSnippetSummary(
         type: type,
         textAr: [for (final it in row.listItems) it.arCtrl.text].join(PageBlock.listSeparator),
-        textEn: [
-          for (final it in row.listItems)
-            widget.englishEnabled ? it.enCtrl.text : it.initialEn,
-        ].join(PageBlock.listSeparator),
+        textEn: widget.englishEnabled
+            ? [for (final it in row.listItems) it.enCtrl.text].join(PageBlock.listSeparator)
+            : '',
         account: row.listStyle,
         isAr: context.isAr,
       );
@@ -4100,8 +4168,8 @@ class DocEditorState extends State<DocEditor> {
       final encoded = PageBlock.details(
         summaryAr: d.summaryArCtrl.text,
         bodyAr: d.bodyArCtrl.text,
-        summaryEn: widget.englishEnabled ? d.summaryEnCtrl.text : d.initialSummaryEn,
-        bodyEn: widget.englishEnabled ? d.bodyEnCtrl.text : d.initialBodyEn,
+        summaryEn: widget.englishEnabled ? d.summaryEnCtrl.text : '',
+        bodyEn: widget.englishEnabled ? d.bodyEnCtrl.text : '',
       );
       return blockSnippetSummary(
         type: type,
@@ -4113,7 +4181,9 @@ class DocEditorState extends State<DocEditor> {
     return blockSnippetSummary(
       type: type,
       textAr: row.text['textAr']?.text ?? (row.values['textAr']?.toString() ?? ''),
-      textEn: row.text['textEn']?.text ?? (row.values['textEn']?.toString() ?? ''),
+      textEn: widget.englishEnabled
+          ? (row.text['textEn']?.text ?? (row.values['textEn']?.toString() ?? ''))
+          : '',
       url: type == BlockTypes.image
           ? (row.text['imageUrl']?.text ?? '')
           : (row.text['url']?.text ?? (row.values['url']?.toString() ?? '')),
@@ -4561,18 +4631,23 @@ class DocEditorState extends State<DocEditor> {
                                 onChanged: lockEditorDonation
                                     ? null
                                     : (v) => setState(() {
+                                          final prevType = rows[i].values[sf.key]?.toString();
                                           rows[i].values[sf.key] = v;
-                                          if (f.key == 'blocks' &&
-                                              sf.key == 'type' &&
-                                              v == BlockTypes.list &&
-                                              rows[i].listItems.isEmpty) {
-                                            rows[i].listStyle = ListStyles.bullet;
-                                            rows[i].listItems.add(ListItemDraft.from());
-                                          }
-                                          if (f.key == 'blocks' &&
-                                              sf.key == 'type' &&
-                                              v == BlockTypes.details) {
-                                            rows[i].detailsDraft ??= DetailsDraft.from();
+                                          if (f.key == 'blocks' && sf.key == 'type' && v != prevType) {
+                                            if (!widget.englishEnabled &&
+                                                (prevType == BlockTypes.list ||
+                                                    prevType == BlockTypes.details ||
+                                                    prevType == BlockTypes.donation)) {
+                                              rows[i].text['textEn']?.text = '';
+                                              rows[i].text['warningEn']?.text = '';
+                                            }
+                                            if (v == BlockTypes.list && rows[i].listItems.isEmpty) {
+                                              rows[i].listStyle = ListStyles.bullet;
+                                              rows[i].listItems.add(ListItemDraft.from());
+                                            }
+                                            if (v == BlockTypes.details) {
+                                              rows[i].detailsDraft ??= DetailsDraft.from();
+                                            }
                                           }
                                           _dirty = _computeDirty;
                                           _syncErrorSummaryAfterChange();
@@ -4859,15 +4934,6 @@ class DocEditorState extends State<DocEditor> {
     final summaryErrors = _showErrorSummary ? _collectErrors() : const <_FieldErrorEntry>[];
     final busy = _saving || _reverting;
     final actionLocked = busy || _actionGuard.isBusy;
-    final saveButton = FilledButton.icon(
-      key: const Key('editor-save'),
-      onPressed: actionLocked ? null : save,
-      icon: _saving
-          ? SizedBox.square(
-              dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor()))
-          : const Icon(Icons.save),
-      label: Text(context.tr(_saving ? 'saving' : 'save')),
-    );
     return UnsavedGuard(
       dirty: _dirty,
       handlePop: widget.popOnSave,
@@ -4896,16 +4962,10 @@ class DocEditorState extends State<DocEditor> {
                               style: TextStyle(color: context.pal.ink, fontWeight: FontWeight.w700),
                             ),
                           ),
-                  TextButton(
-                    key: const Key('editor-save-top'),
-                    onPressed: actionLocked ? null : save,
-                    child: Text(context.tr(_saving ? 'saving' : 'save'),
-                        style: TextStyle(color: context.pal.primary, fontWeight: FontWeight.w800)),
-                  ),
                 ],
               ),
         bottomNavigationBar: UnsavedBar(
-          dirty: _dirty,
+          dirty: _dirty || (isNew && widget.newDefaults.isNotEmpty),
           saving: busy,
           disabled: _actionGuard.isBusy,
           onSave: save,
@@ -4946,6 +5006,11 @@ class DocEditorState extends State<DocEditor> {
                           help: widget.help,
                           padding: const EdgeInsets.only(bottom: 12),
                         ),
+                      if (widget.header != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: widget.header!,
+                        ),
                       if (_remoteStale)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 12),
@@ -4979,28 +5044,61 @@ class DocEditorState extends State<DocEditor> {
                       if (_isSeasonWorkspace && _hasInitialValues) _buildSeasonBehaviorPanel(context),
                       if (widget.def?.name == 'facilities' && _hasInitialValues)
                         _facilityEmptyDetailHintBanner(context),
-                      if (widget.def?.name == 'alerts' && _hasInitialValues) ...[
-                        AlertPublishStatusNotice(
-                          active: _values['active'] == true,
-                          visible: _values['visible'] == true,
-                        ),
+                      if (widget.def?.name == 'alerts' && _hasInitialValues)
                         ListenableBuilder(
                           listenable: Listenable.merge([
-                            for (final k in const ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'link'])
+                            for (final k in const ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'link', 'startsAt', 'endsAt'])
                               if (_text[k] != null) _text[k]!,
                           ]),
-                          builder: (context, _) => AlertMobilePreviewCard(
-                            draft: AlertPreviewDraft(
-                              titleAr: _text['titleAr']?.text ?? '',
-                              titleEn: _text['titleEn']?.text ?? '',
-                              bodyAr: _text['bodyAr']?.text ?? '',
-                              bodyEn: _text['bodyEn']?.text ?? '',
-                              link: _text['link']?.text ?? '',
-                              published: _values['active'] == true && _values['visible'] == true,
-                            ),
-                          ),
+                          builder: (context, _) {
+                            final active = _values['active'] == true;
+                            final visible = _values['visible'] == true;
+                            final startsAtRaw = _text['startsAt']?.text ?? '';
+                            final endsAtRaw = _text['endsAt']?.text ?? '';
+                            final now = _wsNow();
+                            final status = resolveAlertScheduleStatus(
+                              active: active,
+                              visible: visible,
+                              startsAt: startsAtRaw,
+                              endsAt: endsAtRaw,
+                              now: now,
+                            );
+                            final link = _text['link']?.text ?? '';
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                AlertPublishStatusNotice(
+                                  active: active,
+                                  visible: visible,
+                                  startsAt: startsAtRaw,
+                                  endsAt: endsAtRaw,
+                                  now: now,
+                                ),
+                                AlertMobilePreviewCard(
+                                  draft: AlertPreviewDraft(
+                                    titleAr: _text['titleAr']?.text ?? '',
+                                    titleEn: _text['titleEn']?.text ?? '',
+                                    bodyAr: _text['bodyAr']?.text ?? '',
+                                    bodyEn: _text['bodyEn']?.text ?? '',
+                                    link: link,
+                                    published: status == AlertScheduleStatus.live,
+                                    status: status,
+                                    image: MediaImage.fromMap(_values['image']),
+                                    pendingImageBytes: _pending['image']?.bytes,
+                                    imageLoader: widget.media?.load,
+                                    linkStatus: evaluateAlertPreviewLink(
+                                      link,
+                                      features: _liveFeatures,
+                                      pageSlugs: widget.previewPageSlugs,
+                                      categorySlugs: widget.previewCategorySlugs,
+                                    ),
+                                    englishEnabled: widget.englishEnabled,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
                         ),
-                      ],
                       if (advancedFields.isNotEmpty) _advancedCard(advancedFields),
                       for (final g in FieldGroup.values)
                         if (g != FieldGroup.basic && widget.fields.any((f) => f.group == g && _isShown(f, _values)))
@@ -5071,11 +5169,8 @@ class DocEditorState extends State<DocEditor> {
                                 icon: const Icon(Icons.visibility_outlined),
                                 label: Text(context.tr('previewPage')),
                               ),
-                            saveButton,
                           ],
-                        )
-                      else
-                        saveButton,
+                        ),
                       const SizedBox(height: 40),
                     ],
                   ),
@@ -5292,11 +5387,28 @@ class _Row {
     text['warningEn']?.text = d.warningEn;
   }
 
+  static bool _isPackedBlockText(String type, String raw) =>
+      type == BlockTypes.list ||
+      type == BlockTypes.details ||
+      raw.contains(PageBlock.listSeparator);
+
+  Object _hiddenInitialEn(String key, Object? currentBlockType) {
+    final raw = initial[key];
+    if (key != 'textEn' || raw is! String) return raw ?? '';
+    final initType = initial['type']?.toString() ?? '';
+    if (currentBlockType != initType && _isPackedBlockText(initType, raw)) {
+      return '';
+    }
+    return raw;
+  }
+
   Map<String, dynamic> _collectDonation(bool englishEnabled) {
     final initBlock = englishEnabled ? null : PageBlock.fromMap(initial);
+    final initType = initial['type']?.toString() ?? '';
+    final rawInitEn = initial['textEn']?.toString() ?? '';
     final initNotesEn = initBlock?.isDonation == true
         ? initBlock!.donation.notesEn
-        : (initial['textEn']?.toString() ?? '');
+        : (_isPackedBlockText(initType, rawInitEn) ? '' : rawInitEn);
     final initWarningEn = initBlock?.isDonation == true ? initBlock!.donation.warningEn : '';
     return PageBlock.donation((
       bank: text['bank']?.text ?? '',
@@ -5345,7 +5457,7 @@ class _Row {
         continue;
       }
       out[k] = (!englishEnabled && f.lang == 'en')
-          ? (initial[k] ?? '')
+          ? _hiddenInitialEn(k, blockType)
           : switch (f.type) {
               FieldType.boolean || FieldType.choice => values[f.key],
               FieldType.phone => normalizePhoneInput(text[f.key]!.text.trim()),

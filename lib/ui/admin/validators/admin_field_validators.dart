@@ -1,11 +1,12 @@
 // Field-level schema validation, parsing, row checks, and cover-image URL checks.
+import '../../../core/media_url.dart' show normalizeMediaUrlForStorage;
 import '../../../domain/assistant_quota.dart' show isValidSourceDomains;
 import '../../../domain/assistant_settings.dart' show countNonEmptyLines, isUsableModelName;
 import '../../../domain/bidi.dart' show stripBidiMarks;
 import '../../../domain/cairo_time.dart';
 import '../../../domain/custom_content.dart' show isValidSlug;
 import '../../../domain/date_input.dart' show parseArabicFlexibleDate;
-import '../../../domain/media.dart' show MediaSource, isValidImageUrl;
+import '../../../domain/media.dart' show MediaSource, isRelativeMediaPath, isValidImageUrl;
 import '../../../domain/rules.dart' show normalizeDigits;
 import '../admin_schema.dart';
 import 'admin_input_parsers.dart';
@@ -14,17 +15,24 @@ import 'admin_input_parsers.dart';
 /// `invalidTime`, `invalidDate`, `invalidSlug`, `outOfRange`, `tooLong`,
 /// `tooManyLines`, `retiredAssistantModel`, `invalidSourceDomains`) or
 /// null when valid.
+String _storedFieldValue(FieldDef f, String v) {
+  if (f.type == FieldType.phone) return normalizePhoneInput(v);
+  if (f.type == FieldType.url && f.allowMediaPath) return normalizeMediaUrlForStorage(v);
+  return v;
+}
+
 String? validateFieldValue(FieldDef f, String? raw) {
   final v = (raw ?? '').trim();
   if (v.isEmpty) return f.required ? 'required' : null;
-  // Phones are stored without separators: measure what will be stored.
-  final stored = f.type == FieldType.phone ? normalizePhoneInput(v) : v;
+  // Phones are stored without separators and media URLs without first-party
+  // origins: measure what will be stored.
+  final stored = _storedFieldValue(f, v);
   if (stored.length > f.effectiveMaxLength) return 'tooLong';
   if (f.slug && !isValidSlug(v)) return 'invalidSlug';
   if (f.pattern.isNotEmpty && !RegExp('^(?:${f.pattern})\$').hasMatch(v)) return 'invalid';
   final assistantErr = _validateAssistantField(f, v);
   if (assistantErr != null) return assistantErr;
-  return _validateTypedField(f, v);
+  return _validateTypedField(f, stored);
 }
 
 String? _validateAssistantField(FieldDef f, String v) {
@@ -38,10 +46,15 @@ String? _validateTypedField(FieldDef f, String v) => switch (f.type) {
       FieldType.integer || FieldType.decimal => _validateNumericField(f, v),
       FieldType.time || FieldType.date || FieldType.dateTime || FieldType.looseDate =>
         _validateTemporalField(f.type, v),
-      FieldType.url => isValidUrl(v, allowPath: f.allowPath) ? null : 'invalidUrl',
+      FieldType.url => _validateUrlField(f, v),
       FieldType.phone => isValidPhone(v) ? null : 'invalidPhone',
       _ => null,
     };
+
+String? _validateUrlField(FieldDef f, String v) {
+  if (f.allowMediaPath && isRelativeMediaPath(v)) return null;
+  return isValidUrl(v, allowPath: f.allowPath) ? null : 'invalidUrl';
+}
 
 String? _validateNumericField(FieldDef f, String v) {
   final norm = normalizeDigits(v);

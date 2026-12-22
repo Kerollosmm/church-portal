@@ -5,6 +5,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:church_portal/core/content_ready.dart';
+import 'package:church_portal/core/date_localizations.dart';
+import 'package:church_portal/core/motion_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
@@ -17,6 +20,7 @@ import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:church_portal/ui/pages/home_page.dart' show HaloText, HeroVerse, HomePage;
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -456,12 +460,10 @@ void main() {
     expect(heroRect.width, 1600, reason: 'full width, outside the content cap');
     final stage = find.descendant(of: hero, matching: find.byType(HeroStage));
     expect(tester.getRect(stage), heroRect);
-    // Still + rays dissolve into the page (no line where the hero ends).
-    final feathers = find.descendant(of: stage, matching: find.byKey(const Key('heroFeather')));
-    expect(feathers, findsAtLeastNWidgets(2));
-    for (final e in feathers.evaluate()) {
-      expect(tester.getRect(find.byWidget(e.widget)), heroRect);
-    }
+    // Still + rays dissolve into the page via a full-bleed canvas scrim (no line where the hero ends).
+    final bottomFade = find.descendant(of: stage, matching: find.byKey(const Key('heroBottomFade')));
+    expect(bottomFade, findsOneWidget);
+    expect(tester.getRect(bottomFade), heroRect);
     expect(tester.getRect(find.descendant(of: stage, matching: find.byKey(const Key('heroStill')))), heroRect);
     // The title glow is a radial bleed bigger than the text, not a box.
     final scrim = find.ancestor(
@@ -471,13 +473,14 @@ void main() {
     expect(glow.left, lessThan(text.left - 40));
     expect(glow.top, lessThan(text.top - 30));
     expect(glow.bottom, greaterThan(text.bottom + 30));
-    // The verse of the day sits on the same kind of soft glow (no panel).
+    // The verse of the day sits on a warm parchment PosterSurfaceCard (UI-2).
     final verse = find.descendant(of: hero, matching: find.byKey(const Key('heroVerse')));
     if (verse.evaluate().isNotEmpty) {
-      final vGlow = tester.getRect(find.descendant(of: verse, matching: find.byKey(const Key('textScrimGlow'))));
+      expect(tester.widget(verse), isA<PosterSurfaceCard>());
+      final vRect = tester.getRect(verse);
       final vText = tester.getRect(find.descendant(of: verse, matching: find.byKey(const Key('dailyVerseText'))));
-      expect(vGlow.left, lessThan(vText.left - 40));
-      expect(vGlow.top, lessThan(vText.top - 20));
+      expect(vRect.left, lessThanOrEqualTo(vText.left));
+      expect(vRect.top, lessThanOrEqualTo(vText.top));
     }
   });
 
@@ -618,52 +621,99 @@ void main() {
       expect(folded.colors[midIdx].a, closeTo(baseColors[1].a, 0.002));
     });
 
-    testWidgets('HeroStage uses zero AnimatedOpacity, avoids RepaintBoundary around ShaderMask, and renders heroSeasonTint and footerTopFade without ShaderMask', (tester) async {
-      await _pumpWithOptions(
-        tester,
-        _seedWith(const {}),
-        options: (size: const Size(1400, 3000), reduceMotion: false, themePreset: ThemePresets.resurrection),
-      );
-      final stage = find.byType(HeroStage);
-      expect(stage, findsWidgets);
-      final firstStage = stage.first;
-      expect(find.descendant(of: firstStage, matching: find.byType(AnimatedOpacity)), findsNothing);
+    test('bottomFadeScrimGradient is monotonic from transparent at 0.0 to opaque canvas at 1.0', () {
+      const canvas = Color(0xFFFBF3E4);
+      final gradient = bottomFadeScrimGradient(canvas);
+      final stops = gradient.stops!;
+      expect(gradient.colors.length, stops.length);
+      expect(stops.first, 0.0);
+      expect(stops.last, 1.0);
+      expect(gradient.colors.first.a, 0.0);
+      expect(gradient.colors.last.a, 1.0);
+      expect(gradient.colors.last.toARGB32(), canvas.toARGB32());
+      for (var i = 1; i < stops.length; i++) {
+        expect(stops[i], greaterThan(stops[i - 1]));
+        expect(gradient.colors[i].a, greaterThanOrEqualTo(gradient.colors[i - 1].a));
+      }
+    });
 
-      final stillFeather = find.descendant(of: firstStage, matching: find.byKey(const Key('heroFeather'))).first;
+    testWidgets(
+      'HeroStage, patronsBand, and footerStage use zero ShaderMask and render heroBottomFade, paintedPatronFade, heroSeasonTint, and footerTopFade',
+      (tester) async {
+        await _pumpWithOptions(
+          tester,
+          _seedWith(const {}),
+          options: (size: const Size(1400, 3000), reduceMotion: false, themePreset: ThemePresets.resurrection),
+        );
+        final stage = find.byType(HeroStage);
+        expect(stage, findsWidgets);
+        final firstStage = stage.first;
+        expect(find.descendant(of: firstStage, matching: find.byType(AnimatedOpacity)), findsNothing);
+        expect(find.descendant(of: firstStage, matching: find.byType(ShaderMask)), findsNothing);
+        expect(find.descendant(of: firstStage, matching: find.byKey(const Key('heroBottomFade'))), findsOneWidget);
+        expect(find.descendant(of: firstStage, matching: find.byKey(const Key('heroSeasonTint'))), findsOneWidget);
+
+        final patronsBand = find.byKey(const Key('patronsBand'));
+        expect(patronsBand, findsOneWidget);
+        expect(find.descendant(of: patronsBand, matching: find.byType(ShaderMask)), findsNothing);
+        expect(find.descendant(of: patronsBand, matching: find.byKey(const Key('paintedPatronFade'))), findsWidgets);
+
+        final footerStage = find.byKey(const Key('footerStage'));
+        final scrollable = find.byType(Scrollable).first;
+        await tester.scrollUntilVisible(footerStage, 600, scrollable: scrollable);
+        await tester.pumpAndSettle();
+        expect(footerStage, findsOneWidget);
+        expect(find.descendant(of: footerStage, matching: find.byType(ShaderMask)), findsNothing);
+        expect(find.descendant(of: footerStage, matching: find.byKey(const Key('footerTopFade'))), findsOneWidget);
+      },
+    );
+
+    testWidgets('HeroStage with active Ken Burns renders zero ShaderMask and overlays heroBottomFade', (tester) async {
+      ContentReady.resetForTest();
+      ContentReady.debugIsWebOverride = true;
+      MotionEnv.debugIsTestOverride = false;
+      MotionEnv.debugSaveDataOverride = false;
+      HeroStage.debugHeroAmbientInDomOverride = true;
+      addTearDown(() {
+        HeroStage.debugHeroAmbientInDomOverride = null;
+        MotionEnv.debugIsTestOverride = null;
+        MotionEnv.debugSaveDataOverride = null;
+        ContentReady.resetForTest();
+      });
+
+      ContentReady.signal();
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(size: Size(1400, 900)),
+          child: MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: appLocalizationsDelegates,
+            theme: ThemeData(platform: TargetPlatform.windows),
+            home: const Scaffold(
+              body: SizedBox(
+                width: 1400,
+                height: 600,
+                child: HeroStage(image: ArtAssets.heroWide, motion: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final stage = find.byType(HeroStage);
+      expect(stage, findsOneWidget);
       expect(
         find.descendant(
-          of: firstStage,
-          matching: find.ancestor(of: stillFeather, matching: find.byType(RepaintBoundary)),
+          of: stage,
+          matching: find.ancestor(of: find.byKey(const Key('heroStill')), matching: find.byType(Transform)),
         ),
-        findsNothing,
+        findsOneWidget,
       );
-
-      final tint = find.descendant(of: firstStage, matching: find.byKey(const Key('heroSeasonTint')));
-      expect(tint, findsOneWidget);
-      expect(find.ancestor(of: tint.first, matching: find.byKey(const Key('heroFeather'))), findsNothing);
-      expect(find.ancestor(of: tint.first, matching: find.byType(ShaderMask)), findsNothing);
-
-      final patronsBand = find.byKey(const Key('patronsBand'));
-      expect(patronsBand, findsOneWidget);
-      final patronMasks = find.descendant(of: patronsBand, matching: find.byType(ShaderMask));
-      expect(patronMasks, findsWidgets);
-      for (final mask in patronMasks.evaluate()) {
-        expect(
-          find.descendant(
-            of: patronsBand,
-            matching: find.ancestor(of: find.byWidget(mask.widget), matching: find.byType(RepaintBoundary)),
-          ),
-          findsNothing,
-        );
-      }
-
-      final footerStage = find.byKey(const Key('footerStage'));
-      final scrollable = find.byType(Scrollable).first;
-      await tester.scrollUntilVisible(footerStage, 600, scrollable: scrollable);
-      await tester.pumpAndSettle();
-      expect(footerStage, findsOneWidget);
-      expect(find.descendant(of: footerStage, matching: find.byType(ShaderMask)), findsNothing);
-      expect(find.descendant(of: footerStage, matching: find.byKey(const Key('footerTopFade'))), findsOneWidget);
+      expect(find.descendant(of: stage, matching: find.byType(ShaderMask)), findsNothing);
+      expect(find.descendant(of: stage, matching: find.byKey(const Key('heroBottomFade'))), findsOneWidget);
     });
   });
 

@@ -18,6 +18,7 @@ import 'package:church_portal/ui/widgets/accessible_nav.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/item_image.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -108,7 +109,7 @@ void main() {
       // Pill is stacked above happeningNowLine (smaller Y coordinate).
       final pillRect = tester.getRect(find.descendant(
         of: find.byKey(const Key('happeningNowBox')),
-        matching: find.byType(Pill),
+        matching: find.byKey(const Key('happeningNowPill')),
       ));
       final lineRect = tester.getRect(find.byKey(const Key('happeningNowLine')));
       expect(pillRect.bottom, lessThanOrEqualTo(lineRect.top + 1));
@@ -327,6 +328,12 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('scheduleModeToggle')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         final segmented = tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle')));
         expect(segmented.showSelectedIcon, isTrue);
         expect(find.byIcon(Icons.check_rounded), findsOneWidget);
@@ -373,7 +380,7 @@ void main() {
         ],
       ));
       await tester.pumpAndSettle();
-      expect(find.byType(EmptyState), findsOneWidget);
+      expect(find.byType(PosterStateCard), findsOneWidget);
     });
 
     test('buildTheme defines elevatedButtonTheme and OccasionColors pill/error tokens', () {

@@ -285,8 +285,8 @@ void main() {
         findsOneWidget,
       );
       final seal = tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink));
-      expect(seal.width, closeTo(88.0, 0.1));
-      expect(seal.height, closeTo(108.0, 0.1));
+      expect(seal.width, closeTo(68.0, 0.1));
+      expect(seal.height, closeTo(72.0, 0.1));
     });
   });
 

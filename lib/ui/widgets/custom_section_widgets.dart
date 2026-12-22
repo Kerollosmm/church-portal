@@ -14,6 +14,7 @@ import '../../state/providers.dart';
 import 'cards.dart';
 import 'common.dart';
 import 'golden.dart';
+import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 
 /// Material icon for a category's admin-chosen icon key ([CategoryIcons]).
 IconData categoryIcon(String key) => switch (key) {
@@ -75,8 +76,9 @@ class CustomPageCard extends StatelessWidget {
     final p = page;
     final title = context.pick(p.titleAr, p.titleEn);
     final sub = context.pick(p.subtitleAr, p.subtitleEn);
-    return Card(
-      clipBehavior: Clip.antiAlias,
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      padding: EdgeInsets.zero,
       child: InkWell(
         excludeFromSemantics: true,
         canRequestFocus: false,

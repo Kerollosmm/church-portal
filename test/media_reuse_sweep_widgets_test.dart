@@ -1,3 +1,4 @@
+import 'admin/admin_test_helpers.dart' show triggerDocEditorSave;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -336,8 +337,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Save document -> addRef called for both, zero duplicate uploads
-        await tester.ensureVisible(find.byKey(const Key('editor-save')));
-        await tester.tap(find.byKey(const Key('editor-save')));
+        await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
 
         expect(media.uploads, isEmpty);
@@ -408,8 +408,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('galleryRemove-0')));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(
@@ -481,8 +480,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('mediaPickerItem-legacy-1')));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(media.uploads, isEmpty);
@@ -491,8 +489,7 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('imageRemoveBtn')));
       await tester.tap(find.byKey(const Key('imageRemoveBtn')));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(media.releaseCalls, contains((mediaId: 'legacy-1', docPath: 'saints/doc-b')));
@@ -538,8 +535,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mediaPickerItem-lib-new')));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(media.uploads, isEmpty);
@@ -924,8 +920,7 @@ void main() {
       // Another admin claims the 20th slot before this editor clicks Save.
       media.refsById['nearly-full']!.add('alerts/a-20');
 
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saveCalls, 0, reason: 'must reject 21st reuse before writing document content');
@@ -971,8 +966,7 @@ void main() {
       await tester.tap(find.byKey(const Key('galleryUploadBtn')));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       // Cover up-1 committed in chunk 0 -> must already have ref ['saints/new-99']!
@@ -1020,8 +1014,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mediaPickerItem-shared-lib')));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.byKey(const Key('editor-save')));
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       // Pre-attached ref was rolled back, leaving only meetings/m1 and keeping media alive.

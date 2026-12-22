@@ -77,7 +77,7 @@ Future<void> _testAlertEditorErgonomics(WidgetTester tester) async {
   await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'تعديل موعد القداس');
   await tester.enterText(find.byKey(const ValueKey('field-bodyAr')), 'يبدأ القداس الساعة ٧ صباحًا');
   await _tapKey(tester, const ValueKey('alert-priority-preset-100'));
-  await _tapKey(tester, const Key('editor-save'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
 
   expect(
     {

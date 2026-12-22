@@ -701,7 +701,7 @@ const Map<String, List<String>> adminStrings = {
   'mediaBytesKb': ['{kb} ك.ب', '{kb} KB'],
   'mediaPickerLoadError': ['تعذر تحميل مكتبة الصور', 'Could not load photo library'],
   'imageRemove': ['إزالة الصورة', 'Remove image'],
-  'imageUrlLabel': ['رابط الصورة (https://…)', 'Image URL (https://…)'],
+  'imageUrlLabel': ['رابط الصورة (\u2066/media/…\u2069 أو \u2066https://…\u2069)', 'Image URL (/media/… or https://…)'],
   'imageAlt': ['وصف الصورة (لقارئات الشاشة)', 'Image description (for screen readers)'],
   'imageProcessing': ['جارٍ تجهيز الصورة…', 'Preparing image…'],
   'imagePending': ['ستُرفع الصورة عند الحفظ', 'The image is uploaded when you save'],
@@ -1285,6 +1285,24 @@ const Map<String, List<String>> adminStrings = {
   'previewFeatureHeroMotionOff': ['حركة الهيرو متوقفة', 'Hero motion off'],
   'previewFeatureWeddingOff': ['حجز القاعات للزواج مخفي', 'Wedding booking hidden'],
   'previewFeatureEnglishOff': ['النسخة الإنجليزية مخفية', 'English version hidden'],
+  // Visitor visual summary card inside ScheduleDatePreviewSheet
+  'previewVisualSummaryTitle': ['ملخص ما يراه الزائر', 'Visitor visual summary'],
+  'previewSummaryTheme': ['الثيم النشط', 'Active theme'],
+  'previewSummaryHeroMotion': ['حركة الهيرو', 'Hero motion'],
+  'previewSummaryLive': ['شريط البث المباشر', 'Live stream banner'],
+  'previewSummaryTopEvent': ['الحدث الأبرز بالرئيسية', 'Top home highlight'],
+  'previewSummaryProgramPdfs': ['ملف برنامج الموسم (PDF)', 'Season program PDF'],
+  'previewThemeSourceSeason': ['من الموسم النشط', 'From active season'],
+  'previewThemeSourceSchedule': ['من نطاق مجدول', 'From scheduled range'],
+  'previewThemeSourceEaster': ['من تقويم عيد القيامة', 'From Coptic Easter'],
+  'previewThemeSourceManual': ['يدوي / افتراضي', 'Manual / default'],
+  'previewHeroMotionAnimated': ['متحرك (افتراضي)', 'Animated (default)'],
+  'previewHeroMotionCalm': ['هادئ / ثابت', 'Calm / static'],
+  'previewLiveActive': ['البث المباشر مفعّل', 'Live stream active'],
+  'previewLiveOff': ['البث المباشر متوقف', 'Live stream off'],
+  'previewLiveUntil': ['الإيقاف التلقائي: {t}', 'Auto-off: {t}'],
+  'previewTopEventOff': ['بطاقة الحدث الأبرز متوقفة في الإعدادات.', 'Top highlight card is turned off in settings.'],
+  'previewTopEventNone': ['لا يوجد حدث أو برنامج مميز في هذا الوقت.', 'No highlight applies at this time.'],
   // #160: Revert Last Save (one previous snapshot per doc)
   'revertLastSave': ['رجّع آخر حفظ', 'Revert last save'],
   'reverting': ['جارٍ الرجوع…', 'Reverting…'],
@@ -1385,6 +1403,76 @@ const Map<String, List<String>> adminStrings = {
   'homeAnchorOpenPages': ['فتح الصفحات', 'Open pages'],
   'homeAnchorPatrons': ['شفعاء الكنيسة', 'Patron saints'],
   'homeAnchorPatronsOff': ['قسم شفعاء الكنيسة مقفول حاليًا', 'Patron saints section is currently off'],
+  // Wave 3 PR 3C: banner WhatsApp share sheet warnings & preview AR/EN toggle
+  'bannerWaShare': ['مشاركة على واتساب', 'Share on WhatsApp'],
+  'bannerWaWarnUnsaved': [
+    'التعديلات غير محفوظة بعد — احفظ الشريط أولًا ليظهر للزوار على الموقع.',
+    'Unsaved changes — save the banner first so visitors see it on the site.',
+  ],
+  'bannerWaWarnDisabled': [
+    'شريط الإعلان مقفول حاليًا — لن يظهر للزوار على الموقع حتى تفعّله.',
+    'Banner is currently turned off — visitors will not see it on the site until enabled.',
+  ],
+  'bannerWaWarnHiddenInHome': [
+    'شريط الإعلان مخفي في ترتيب الصفحة الرئيسية ولن يظهر للزوار على الموقع.',
+    'Banner is hidden in Home Layout and will not appear to visitors on the site.',
+  ],
+  'bannerWaWarnDisabledRoute': [
+    'الرابط الداخلي يشير إلى قسم مقفول حاليًا — سيتم استخدام رابط الصفحة الرئيسية في رسالة واتساب.',
+    'The internal link points to a disabled section — the home page link will be used in WhatsApp.',
+  ],
+  'bannerWaWarnInlineHint': [
+    'تنبيه قبل المشاركة: الشريط غير محفوظ أو غير ظاهر بالكامل للزوار.',
+    'Heads-up before sharing: this banner is unsaved or not fully visible to visitors.',
+  ],
+  'bannerPreviewHiddenInHomeTag': ['مخفي في الرئيسية', 'Hidden in Home Layout'],
+  'bannerPreviewLangAr': ['عربي', 'Arabic'],
+  'bannerPreviewLangEn': ['English', 'English'],
+  // Wave 3 (PR 3A): Overview quick-task read-only status badges
+  'overviewTaskLiveOn': ['مباشر', 'Live'],
+  'overviewTaskBannerOn': ['مفعّل', 'On'],
+  'overviewTaskAlertsActive': ['{n} نشط', '{n} active'],
+  'overviewTaskInboxUnread': ['{n} غير مقروءة', '{n} unread'],
+  // End Wave 3 (PR 3A)
+  // Wave 3 (PR 3B): alert schedule-aware preview, quick expiry presets & link/media indicators
+  'alertPreviewStatusLive': ['مباشر الآن', 'Live now'],
+  'alertPreviewStatusScheduled': ['مجدول', 'Scheduled'],
+  'alertPreviewStatusExpired': ['منتهي', 'Expired'],
+  'alertPreviewStatusHidden': ['مخفي', 'Hidden'],
+  'alertPreviewScheduledDetail': [
+    'سيظهر للزوار بتوقيت القاهرة بدءًا من {t}.',
+    'Will show to visitors starting {t} (Cairo time).',
+  ],
+  'alertPreviewExpiredDetail': [
+    'انتهى وقت العرض في {t} بتوقيت القاهرة — لن يظهر للزوار.',
+    'Ended at {t} (Cairo time) — no longer shown to visitors.',
+  ],
+  'alertPreviewLangAr': ['عربي', 'AR'],
+  'alertPreviewLangEn': ['EN', 'EN'],
+  'alertPreviewMediaPath': ['صورة /media/', '/media/ image'],
+  'alertPreviewMediaInline': ['صورة مرفقة', 'Attached image'],
+  'alertPreviewMediaUrl': ['صورة خارجية', 'External image'],
+  'alertPreviewLinkDisabled': [
+    'الرابط يشير إلى صفحة أو قسم معطّل حاليًا — لن يظهر زر «اعرف المزيد» للزوار حتى يُفعّل.',
+    'Link points to a disabled page or section — "Learn more" stays hidden until enabled.',
+  ],
+  'alertPreviewLinkInvalid': [
+    'الرابط غير صالح — لن يظهر زر «اعرف المزيد» للزوار حتى يتم تصحيحه.',
+    'Invalid link — "Learn more" will not appear to visitors until fixed.',
+  ],
+  'alertExpiryLabel': ['انتهاء سريع', 'Quick expiry'],
+  'alertExpiryPlus2h': ['+٢ ساعة', '+2h'],
+  'alertExpiryEndOfToday': ['نهاية اليوم', 'End of today'],
+  'alertExpiryPlus48h': ['+٤٨ ساعة', '+48h'],
+  'alertExpiryPlus7d': ['+٧ أيام', '+7d'],
+  'alertExpiryClear': ['مسح', 'Clear'],
+  // Wave 4A: alert expiry Cairo-time validation message
+  'alertPreviewInvalidEndsAt': [
+    'تاريخ الانتهاء غير صالح — لن يظهر التنبيه للزوار حتى يتم تصحيحه.',
+    'Invalid end date — alert will not show to visitors until fixed.',
+  ],
+  // Wave 4C: OverviewScreen post-login loading skeleton
+  'overviewLoading': ['جارٍ تحميل لوحة التحكم…', 'Loading dashboard overview…'],
 };
 
 

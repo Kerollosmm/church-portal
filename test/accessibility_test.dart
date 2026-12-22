@@ -681,7 +681,7 @@ void main() {
       expect(spinner, findsOneWidget);
       final live = find.ancestor(of: spinner, matching: find.byWidgetPredicate(isLiveRegion));
       expect(live, findsOneWidget);
-      expect(tester.widget<Semantics>(live).properties.label, 'Sending…');
+      expect(tester.widget<Semantics>(live).properties.label, 'Searching parish information…');
       pending.complete('Friday at 7:00 AM');
       await tester.pumpAndSettle();
     });
@@ -1362,7 +1362,7 @@ void main() {
       await tester.enterText(find.byKey(const Key('imageUrlInput')), 'https://img.example.org/a.jpg');
       await tester.tap(find.byKey(const Key('imageUrlOk')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       expect(repo.saves.map((s) => s.$1), [null, 'new-1']);
       expect(repo.saves.last.$2.keys, ['gallery']);
@@ -2346,10 +2346,12 @@ void main() {
           await tester.pumpAndSettle();
           final badgeFinder = find.byKey(const ValueKey('nav-messages-badge'));
           expect(badgeFinder, findsOneWidget);
-          final badgeBox = tester.widget<Container>(badgeFinder);
+          final badgeBox = tester.widget<DecoratedBox>(
+            find.descendant(of: badgeFinder, matching: find.byType(DecoratedBox)).first,
+          );
           final badgeText = tester.widget<Text>(find.descendant(of: badgeFinder, matching: find.byType(Text)));
           expect(
-            contrast(badgeText.style!.color!, (badgeBox.decoration! as BoxDecoration).color!),
+            contrast(badgeText.style!.color!, (badgeBox.decoration as BoxDecoration).color!),
             greaterThanOrEqualTo(4.5),
             reason: 'nav-messages-badge in $key',
           );
@@ -2404,11 +2406,7 @@ void main() {
             final barRaw = Theme.of(appBarEl).appBarTheme.backgroundColor!;
             for (final under in [pal.background, pal.surface]) {
               final barGround = over(barRaw, under);
-              final saveText = tester.widget<Text>(
-                  find.descendant(of: find.byKey(const Key('editor-save-top')), matching: find.byType(Text)));
-              expect(saveText.style?.color, pal.primary, reason: 'editor-save-top color in $key @ $width');
-              expect(contrast(saveText.style!.color!, barGround), greaterThanOrEqualTo(4.5),
-                  reason: 'editor-save-top contrast in $key @ $width');
+              expect(find.byKey(const Key('editor-save-top')), findsNothing);
 
               final previewFinder = find.byKey(const Key('editor-preview-top'));
               final previewIcon = tester.widget<Icon>(find.descendant(of: previewFinder, matching: find.byType(Icon)));
@@ -2586,9 +2584,10 @@ void main() {
             ),
           ));
           await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'Test');
-          await tester.tap(find.byKey(const Key('editor-save')));
           await tester.pump();
-          final docBtn = find.byKey(const Key('editor-save'));
+          await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+          await tester.pump();
+          final docBtn = find.byKey(const ValueKey('unsaved-bar-save'));
           final docSpinner = tester.widget<CircularProgressIndicator>(
               find.descendant(of: docBtn, matching: find.byType(CircularProgressIndicator)));
           expect(

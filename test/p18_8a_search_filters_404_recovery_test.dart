@@ -182,6 +182,11 @@ void _registerSearchFilterAndSyncTests() {
       await tester.enterText(find.byKey(const Key('site-search-field')), 'قداس');
       await tester.pump(const Duration(milliseconds: 300));
       await _pumpFrames(tester, count: 6);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('search-group-liturgy')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.byKey(const ValueKey('search-group-liturgy')), findsOneWidget);
     });
 

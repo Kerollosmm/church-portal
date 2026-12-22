@@ -75,6 +75,10 @@ class RemindMeButton extends ConsumerStatefulWidget {
   /// Inclusive Cairo-day upper bound for weekly recurring calendar exports.
   final DateTime? recurUntil;
 
+  /// When true, renders cream & antique-gold button styling for dark espresso
+  /// poster cards.
+  final bool onEspresso;
+
   const RemindMeButton({
     super.key,
     required this.eventKey,
@@ -84,6 +88,7 @@ class RemindMeButton extends ConsumerStatefulWidget {
     this.endsAt,
     this.recurring = false,
     this.recurUntil,
+    this.onEspresso = false,
   });
 
   @override
@@ -148,56 +153,82 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
         : context.tr('remindMe');
     final semanticName = actionSemanticLabel(visibleLabel, titleText);
 
-    if (isSet) {
-      return OutlinedButton.icon(
-        icon: ExcludeSemantics(
-          child: _loading
-              ? DeferredActionSpinner(color: deliveryActive ? pal.goldText : pal.muted)
-              : Icon(
-                  deliveryActive ? Icons.notifications_active : Icons.notifications_off_outlined,
-                  size: 18,
-                  color: deliveryActive ? pal.goldText : pal.muted,
-                ),
-        ),
-        label: Semantics(
-          label: semanticName,
-          child: ExcludeSemantics(
-            child: Text(
-              visibleLabel,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.bold,
-                color: deliveryActive ? pal.goldText : pal.muted,
-              ),
-            ),
-          ),
-        ),
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          side: BorderSide(color: deliveryActive ? pal.goldText : pal.controlBorder),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        ),
-        onPressed: handleTap,
-      );
+    final poster = pal.poster;
+    final goldInk = espressoGoldInk(pal);
+    final espressoFill = espressoTintSurface(pal, 0.14);
+    final setFg = widget.onEspresso
+        ? (deliveryActive ? goldInk : poster.espressoMuted)
+        : (deliveryActive ? pal.goldText : pal.muted);
+    final setBorder = widget.onEspresso
+        ? (deliveryActive ? goldInk : poster.gold.withValues(alpha: 0.55))
+        : (deliveryActive ? pal.goldText : pal.controlBorder);
+
+    final Color? bgColor;
+    final Color fgColor;
+    final Color iconColor;
+    final BorderSide side;
+    final EdgeInsetsGeometry padding;
+    final IconData iconData;
+    if (widget.onEspresso) {
+      padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 10);
+      if (isSet) {
+        bgColor = espressoFill;
+        fgColor = setFg;
+        iconColor = setFg;
+        side = BorderSide(color: setBorder, width: 1.4);
+        iconData = deliveryActive ? Icons.notifications_active : Icons.notifications_off_outlined;
+      } else {
+        bgColor = espressoTintSurface(pal, 0.16);
+        fgColor = poster.espressoInk;
+        iconColor = goldInk;
+        side = BorderSide(color: goldInk.withValues(alpha: 0.85), width: 1.5);
+        iconData = Icons.notifications_none_outlined;
+      }
+    } else {
+      padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 10);
+      if (isSet) {
+        bgColor = null;
+        fgColor = setFg;
+        iconColor = setFg;
+        side = BorderSide(color: setBorder, width: 1.3);
+        iconData = deliveryActive ? Icons.notifications_active : Icons.notifications_off_outlined;
+      } else {
+        bgColor = poster.parchmentSurface;
+        fgColor = pal.primary;
+        iconColor = pal.primary;
+        side = BorderSide(color: poster.goldBorder, width: 1.3);
+        iconData = Icons.notifications_none_outlined;
+      }
     }
-    return TextButton.icon(
+
+    return OutlinedButton.icon(
       icon: ExcludeSemantics(
         child: _loading
-            ? DeferredActionSpinner(color: pal.primary)
-            : Icon(Icons.notifications_none_outlined, size: 18, color: pal.primary),
+            ? DeferredActionSpinner(color: iconColor)
+            : Icon(iconData, size: 18, color: iconColor),
       ),
       label: Semantics(
         label: semanticName,
         child: ExcludeSemantics(
           child: Text(
             visibleLabel,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: fgColor,
+            ),
           ),
         ),
       ),
-      style: TextButton.styleFrom(
+      style: OutlinedButton.styleFrom(
+        backgroundColor: bgColor,
+        foregroundColor: fgColor,
+        side: side,
+        shape: const StadiumBorder(),
         minimumSize: const Size(48, 48),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        padding: padding,
+        textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
       ),
       onPressed: handleTap,
     );

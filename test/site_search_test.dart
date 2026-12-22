@@ -13,7 +13,7 @@ import 'package:church_portal/domain/site_search.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/search_page.dart';
-import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -648,7 +648,7 @@ void main() {
       await pumpSearchApp(tester, repo: repo, route: '/search?q=ZZYouthUnique');
 
       expect(find.byKey(const Key('site-search-loading')), findsOneWidget);
-      expect(find.byType(SkeletonList), findsOneWidget);
+      expect(find.byType(PosterStateCard), findsOneWidget);
       expect(find.byKey(const Key('site-search-empty')), findsNothing);
 
       // Emit matching meeting while activities is still pending -> progressive hit + loading-more notice.
@@ -727,14 +727,14 @@ void main() {
       await pumpSearchApp(tester, repo: repo, route: '/search?q=ZZRecover');
 
       expect(find.byKey(const Key('site-search-error')), findsOneWidget);
-      expect(find.byType(ErrorState), findsOneWidget);
+      expect(find.byType(PosterStateCard), findsOneWidget);
       expect(find.byKey(const Key('site-search-empty')), findsNothing);
       expect(meetingsSubCount, 1);
       expect(activitiesSubCount, 1);
       expect(categoriesSubCount, 1);
       expect(pagesSubCount, 1);
 
-      final retryBtn = find.descendant(of: find.byType(ErrorState), matching: find.byType(TextButton));
+      final retryBtn = find.descendant(of: find.byType(PosterStateCard), matching: find.byType(FilledButton));
       expect(retryBtn, findsOneWidget);
       final retrySize = tester.getSize(retryBtn);
       expect(retrySize.width, greaterThanOrEqualTo(48));
@@ -756,7 +756,7 @@ void main() {
       expect(pagesSubCount, 2);
       expect(find.byKey(const Key('site-search-error')), findsNothing);
       expect(find.byKey(const Key('site-search-loading')), findsOneWidget);
-      expect(find.byType(SkeletonList), findsOneWidget);
+      expect(find.byType(PosterStateCard), findsOneWidget);
 
       // Resolving the direct StreamProvider first must keep SkeletonList visible
       // while derived providers (categoriesProvider / customPagesProvider) are still reloading.

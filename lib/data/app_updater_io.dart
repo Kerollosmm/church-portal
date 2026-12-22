@@ -9,11 +9,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../config/app_config.dart';
 import '../domain/app_update.dart';
 import 'error_reporting.dart';
 
 export '../domain/app_update.dart'
     show UpdateDownloadProgress, UpdateIntegrityException, UpdateSignatureException;
+
+String _manifestUrlForOrigin(String origin) {
+  final trimmed = origin.endsWith('/') ? origin.substring(0, origin.length - 1) : origin;
+  return '$trimmed/app/android/version.json';
+}
 
 PlatformAppUpdater createPlatformAppUpdater({
   MethodChannel? channel,
@@ -27,7 +33,7 @@ PlatformAppUpdater createPlatformAppUpdater({
       channel: channel,
       clientFactory: clientFactory as HttpClient Function()?,
       cacheDirectory: cacheDirectory as Directory?,
-      defaultManifestUrl: defaultManifestUrl ?? 'https://maximos-domadios-church.web.app/app/android/version.json',
+      defaultManifestUrl: defaultManifestUrl,
       timeout: timeout ?? PlatformAppUpdater.manifestTimeout,
       downloadTimeout: downloadTimeout ?? PlatformAppUpdater.downloadIdleTimeout,
     );
@@ -39,10 +45,21 @@ class PlatformAppUpdater {
   static const Duration manifestTimeout = Duration(seconds: 8);
   static const Duration downloadIdleTimeout = Duration(seconds: 30);
 
+  /// Primary manifest URL derived from the unified `SITE_ORIGIN` default.
+  static String get defaultPrimaryManifestUrl => _manifestUrlForOrigin(AppConfig.siteOrigin);
+
+  /// Bounded fallback manifest host chain mirroring `.github/workflows/deploy.yml`.
+  static const List<String> fallbackManifestUrls = <String>[
+    'https://maximos-domadios-church.pages.dev/app/android/version.json',
+    'https://maximos-domadios-church.web.app/app/android/version.json',
+    'https://github.com/Kerollosmm/church-portal/releases/latest/download/version.json',
+  ];
+
   final MethodChannel channel;
   final HttpClient Function()? clientFactory;
   final Directory? cacheDirectory;
   final String defaultManifestUrl;
+  final bool _usesDefaultManifestUrl;
   final Duration timeout;
   final Duration downloadTimeout;
 
@@ -50,10 +67,12 @@ class PlatformAppUpdater {
     MethodChannel? channel,
     this.clientFactory,
     this.cacheDirectory,
-    this.defaultManifestUrl = 'https://maximos-domadios-church.web.app/app/android/version.json',
+    String? defaultManifestUrl,
     this.timeout = manifestTimeout,
     this.downloadTimeout = downloadIdleTimeout,
-  }) : channel = channel ?? _defaultChannel;
+  })  : channel = channel ?? _defaultChannel,
+        defaultManifestUrl = defaultManifestUrl ?? defaultPrimaryManifestUrl,
+        _usesDefaultManifestUrl = defaultManifestUrl == null;
 
   /// True when running on native Android.
   bool get isSupported => !kIsWeb && Platform.isAndroid;
@@ -134,40 +153,83 @@ class PlatformAppUpdater {
     return dir;
   }
 
+  /// Ordered manifest URLs tried by [checkForUpdate].
+  ///
+  /// When an explicit [manifestUrl] or custom constructor [defaultManifestUrl]
+  /// is supplied, only that URL is queried. Otherwise the unified primary
+  /// `SITE_ORIGIN` URL is tried first, followed by [fallbackManifestUrls].
+  @visibleForTesting
+  List<String> manifestCandidateUrls({String? manifestUrl}) {
+    if (manifestUrl != null) return <String>[manifestUrl];
+    if (!_usesDefaultManifestUrl) return <String>[defaultManifestUrl];
+    final seen = <String>{defaultManifestUrl};
+    return <String>[
+      defaultManifestUrl,
+      for (final url in fallbackManifestUrls)
+        if (seen.add(url)) url,
+    ];
+  }
+
+  Future<UpdateManifest?> _fetchSingleManifest(
+    HttpClient client,
+    String targetUrl,
+    Duration attemptTimeout,
+  ) async {
+    try {
+      return await () async {
+        final uri = Uri.parse(targetUrl);
+        final request = await client.getUrl(uri);
+        request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+        final response = await request.close();
+        if (response.statusCode != HttpStatus.ok) {
+          await response.drain<void>();
+          return null;
+        }
+        final body = await response.transform(utf8.decoder).join();
+        final decoded = jsonDecode(body);
+        if (decoded is! Map<String, dynamic>) return null;
+        return UpdateManifest.fromJson(decoded);
+      }().timeout(attemptTimeout);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<UpdateManifest?> _fetchManifestWithFallback(List<String> urls) async {
+    final stopwatch = Stopwatch()..start();
+    final HttpClient client;
+    try {
+      client = clientFactory != null ? clientFactory!() : HttpClient();
+      client.connectionTimeout = timeout;
+    } catch (_) {
+      return null;
+    }
+    try {
+      for (var i = 0; i < urls.length; i++) {
+        final remaining = timeout - stopwatch.elapsed;
+        if (remaining <= Duration.zero) return null;
+        final remainingAttempts = urls.length - i;
+        final attemptTimeout =
+            remainingAttempts > 1 ? Duration(milliseconds: (remaining.inMilliseconds / remainingAttempts).ceil()) : remaining;
+        final manifest = await _fetchSingleManifest(client, urls[i], attemptTimeout);
+        if (manifest != null) return manifest;
+      }
+      return null;
+    } finally {
+      if (clientFactory == null) {
+        client.close(force: true);
+      }
+    }
+  }
+
   /// Checks whether an in-app update should be offered.
   Future<UpdateDecision?> checkForUpdate({
     required int currentBuild,
     int? installApkBuild,
     String? manifestUrl,
   }) async {
-    final targetUrl = manifestUrl ?? defaultManifestUrl;
-    UpdateManifest? manifest;
-
-    try {
-      final client = clientFactory != null ? clientFactory!() : HttpClient();
-      client.connectionTimeout = timeout;
-      try {
-        manifest = await () async {
-          final uri = Uri.parse(targetUrl);
-          final request = await client.getUrl(uri);
-          request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-          final response = await request.close();
-          if (response.statusCode == HttpStatus.ok) {
-            final body = await response.transform(utf8.decoder).join();
-            final json = jsonDecode(body) as Map<String, dynamic>;
-            return UpdateManifest.fromJson(json);
-          }
-          return null;
-        }().timeout(timeout);
-      } finally {
-        if (clientFactory == null) {
-          client.close(force: true);
-        }
-      }
-    } catch (_) {
-      return UpdateDecision.none;
-    }
-
+    final urls = manifestCandidateUrls(manifestUrl: manifestUrl);
+    final manifest = await _fetchManifestWithFallback(urls);
     if (manifest == null) {
       return UpdateDecision.none;
     }

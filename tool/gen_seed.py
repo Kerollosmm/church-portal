@@ -28,7 +28,7 @@ settings = {
     "nameEn": "Church of Saints Maximus & Domadius and the Strong Anba Moussa the Black",
     "addressAr": "آخر شارع 45، العصافرة قبلي، قطاع المنتزه، الإسكندرية",
     "addressEn": "End of Street 45, El-Asafra Qebly, Montaza district, Alexandria, Egypt",
-    "transportAr": "الكنيسة في آخر شارع 45 بالعصافرة قبلي، وشارع 45 هو الشارع الرئيسي العريض الذي يربط الطريق الصحراوي بكورنيش شرق الإسكندرية. استخدم زر «الاتجاهات» للوصول بالـGPS.",
+    "transportAr": "الكنيسة في آخر شارع 45 بالعصافرة قبلي، وشارع 45 هو الشارع الرئيسي العريض الذي يربط الطريق الصحراوي بكورنيش شرق الإسكندرية. استخدم زر «الاتجاهات» للوصول بنظام GPS.",
     "transportEn": "The church stands at the end of Street 45 in El-Asafra Qebly; Street 45 is the wide main road linking the Cairo–Alexandria desert road to the East Alexandria Corniche. Use the Directions button for GPS navigation.",
     "lat": LAT, "lng": LNG, "coordinatesApproximate": False,
     "mapsQuery": COORDS,
@@ -300,7 +300,7 @@ saints = {
      "bioEn": "Brothers, sons of the Roman emperor Valentinian. Longing for monastic life, they became disciples of Abba Agabius in Syria and then came to St Macarius the Great in Scetis, living in silence and prayer and leaving their cell only for Communion. Maximus departed on 14 Tuba and Domadius on 17 Tuba — the first monks to repose in Scetis. Macarius built a church on their cell; the site is today's Baramous (\"of the Romans\") Monastery.",
      "feastCopticAr": "14 طوبة (مكسيموس) و17 طوبة (دوماديوس)", "feastCopticEn": "14 Tuba (Maximus) and 17 Tuba (Domadius)", "feastGregorian": "22 & 25 January", "feastGregorianAr": "22 و25 يناير", "order": 1},
   "moses-black": {"nameAr": "القوي الأنبا موسى الأسود", "nameEn": "The Strong Saint Moses the Black",
-     "bioAr": "كان عبدًا ثم رئيس عصابة قوي البنية، فتاب على يد القديس إيسيذوروس والقديس مقاريوس الكبير الذي عمّده. ترهب في الإسقيط وجاهد جهادًا عظيمًا وسيم قسًا، واستشهد على يد البربر مع سبعة إخوة في 24 بؤونة سنة 408م، وهو أول شهيد في الإسقيط. جسده في دير البراموس. من أقواله: «اذهب واجلس في قلايتك، وهي تعلّمك كل شيء».",
+     "bioAr": "كان عبدًا ثم رئيس عصابة قوي البنية، فتاب على يد القديس إيسيذوروس والقديس مقاريوس الكبير الذي عمّده. ترهب في الإسقيط وجاهد جهادًا عظيمًا وسيم قسًا، واستشهد على يد البربر مع سبعة إخوة في 24 بؤونة سنة 408 م، وهو أول شهيد في الإسقيط. جسده في دير البراموس. من أقواله: «اذهب واجلس في قلايتك، وهي تعلّمك كل شيء».",
      "bioEn": "A slave who became a strong robber-chief, he repented through Abba Isidore and St Macarius the Great, who baptized him. He became a monk in Scetis, known for fierce ascetic struggle, and was ordained priest. He was martyred by Berber raiders with seven brothers on 24 Paona 408 AD — the first martyr of Scetis. His relics are at Baramous Monastery. He said: \"Go, sit in your cell, and your cell will teach you everything.\"",
      "feastCopticAr": "24 بؤونة (استشهاده)", "feastCopticEn": "24 Paona (martyrdom)", "feastGregorian": "1 July", "feastGregorianAr": "1 يوليو", "order": 2}
 }

@@ -19,6 +19,7 @@ import 'package:church_portal/domain/occasion_theme.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -366,47 +367,57 @@ void main() {
       expect(bad, isEmpty);
     });
 
-    testWidgets('next-service band: charcoal with a crimson edge on Holy Week, maroon on Golden hour', (tester) async {
-      Future<BoxDecoration> band(String key) async {
+    testWidgets('next-service card uses unified espresso PosterSurfaceCard across Holy Week, Golden hour, and default fallback',
+        (tester) async {
+      Future<(PosterSurfaceCard, BoxDecoration, Color)> inspect(String? key) async {
         await tester.pumpWidget(ProviderScope(
           overrides: [
             repositoryProvider.overrideWithValue(SeedRepository(_seed())),
             nowProvider.overrideWith((ref) => Stream.value(DateTime.utc(2026, 11, 4, 8))),
           ],
           child: MaterialApp(
-            theme: buildTheme(const Locale('ar'), palette: ThemePresets.palettes[key]!, key: key),
+            theme: key == null ? null : buildTheme(const Locale('ar'), palette: ThemePresets.palettes[key]!, key: key),
             home: const Scaffold(body: SingleChildScrollView(child: NextMassCard())),
           ),
         ));
         await tester.pumpAndSettle();
-        return tester.widget<Container>(find.byKey(const Key('nextMassBand'))).decoration! as BoxDecoration;
+        expect(find.byKey(const Key('nextMassBand')), findsNothing);
+        expect(find.byKey(const Key('nextMassPosterHeader')), findsOneWidget);
+        final cardFinder = find.descendant(
+          of: find.byType(NextMassCard),
+          matching: find.byType(PosterSurfaceCard),
+        );
+        final card = tester.widget<PosterSurfaceCard>(cardFinder);
+        final box = tester.widget<Container>(
+          find.descendant(of: cardFinder, matching: find.byType(Container)).first,
+        ).decoration! as BoxDecoration;
+        final headerIcon = tester.widget<Icon>(
+          find.descendant(of: find.byKey(const Key('nextMassPosterHeader')), matching: find.byType(Icon)).first,
+        );
+        return (card, box, headerIcon.color!);
       }
 
-      final hw = await band(ThemePresets.holyWeek);
-      final hwA = SceneAccents.of(ThemePresets.holyWeek, ThemePresets.palettes[ThemePresets.holyWeek]!);
-      expect((hw.gradient! as LinearGradient).colors, [Color(hwA.bar), Color(hwA.barDeep)]);
-      expect((hw.border! as Border).bottom.color, const Color(SceneAccents.crimson));
-      final gh = await band(ThemePresets.goldenHour);
-      expect((gh.gradient! as LinearGradient).colors.first, const Color(0xFF6E1C1C));
-      expect(gh.border, isNull);
-    });
+      final (hwCard, hwBox, hwIcon) = await inspect(ThemePresets.holyWeek);
+      final hwPal = OccasionColors(ThemePresets.palettes[ThemePresets.holyWeek]!, key: ThemePresets.holyWeek);
+      expect(hwCard.variant, PosterSurfaceVariant.espresso);
+      expect(hwBox.color, hwPal.poster.espressoTranslucent);
+      expect(hwIcon, espressoGoldInk(hwPal));
 
-    testWidgets('a host without the site theme still gets the Golden hour palette, never Material violet',
-        (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        overrides: [
-          repositoryProvider.overrideWithValue(SeedRepository(_seed())),
-          nowProvider.overrideWith((ref) => Stream.value(DateTime.utc(2026, 11, 4, 8))),
-        ],
-        child: const MaterialApp(home: Scaffold(body: SingleChildScrollView(child: NextMassCard()))),
-      ));
-      await tester.pumpAndSettle();
-      final d = tester.widget<Container>(find.byKey(const Key('nextMassBand'))).decoration! as BoxDecoration;
-      final colors = (d.gradient! as LinearGradient).colors;
-      expect(colors.first, const Color(0xFF6E1C1C));
-      for (final c in colors) {
+      final (ghCard, ghBox, ghIcon) = await inspect(ThemePresets.goldenHour);
+      final ghPal = OccasionColors(ThemePresets.palettes[ThemePresets.goldenHour]!, key: ThemePresets.goldenHour);
+      expect(ghCard.variant, PosterSurfaceVariant.espresso);
+      expect(ghBox.color, ghPal.poster.espressoTranslucent);
+      expect(ghIcon, espressoGoldInk(ghPal));
+
+      // A host without the site theme still gets the Golden hour espresso palette, never Material violet.
+      final (fbCard, fbBox, fbIcon) = await inspect(null);
+      expect(fbCard.variant, PosterSurfaceVariant.espresso);
+      expect(fbBox.color, OccasionColors.golden.poster.espressoTranslucent);
+      expect(isVioletPurple(fbIcon.toARGB32()), isFalse);
+      for (final c in (fbBox.gradient! as LinearGradient).colors) {
         expect(isVioletPurple(c.toARGB32()), isFalse);
       }
+      expect(isVioletPurple(fbBox.color!.toARGB32()), isFalse);
     });
   });
 }

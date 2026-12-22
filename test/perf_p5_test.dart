@@ -14,7 +14,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
-import 'package:church_portal/ui/widgets/common.dart' show ErrorState;
+import 'package:church_portal/ui/widgets/poster_system.dart' show PosterStateCard;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -248,7 +248,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(PosterStateCard), findsOneWidget);
       expect(find.text('لوحة التحكم تتطلب إعداد Firebase.'), findsNothing);
     });
 
@@ -320,18 +320,19 @@ void main() {
       expect(capturedError, isA<TimeoutException>());
       expect(capturedTags?['section'], 'deferred_chunk');
       expect(capturedTags?['source'], 'firebase_auth');
-      expect(find.byType(ErrorState), findsOneWidget);
+      expect(find.byType(PosterStateCard), findsOneWidget);
       expect(find.text('لوحة التحكم تتطلب إعداد Firebase.'), findsNothing);
-      expect(find.byIcon(Icons.refresh), findsOneWidget);
+      final retryBtn = find.descendant(of: find.byType(PosterStateCard), matching: find.byType(FilledButton));
+      expect(retryBtn, findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.tap(retryBtn);
       await tester.pump();
       expect(attempts, 2);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(PosterStateCard), findsOneWidget);
 
       retryGate.complete();
       await tester.pumpAndSettle();
-      expect(find.byType(ErrorState), findsNothing);
+      expect(find.byType(PosterStateCard), findsNothing);
       expect(find.byType(AdminLoginForm), findsOneWidget);
     });
 

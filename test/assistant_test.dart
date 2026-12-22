@@ -28,6 +28,7 @@ import 'package:church_portal/ui/admin/admin_validators.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
 import 'package:church_portal/ui/widgets/assistant_gate.dart';
 import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:church_portal/ui/widgets/safe_markdown.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -971,6 +972,7 @@ void main() {
         String reply = outOfScopeToken,
         AssistantUsageStore? usage,
         String locale = 'en',
+        DateTime? now,
         ContentRepository Function(SeedData, AssistantSettings)? repo}) async {
       tester.view.physicalSize = const Size(900, 1600);
       tester.view.devicePixelRatio = 1;
@@ -983,6 +985,7 @@ void main() {
           firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
           assistantModelProvider.overrideWithValue(model),
           assistantUsageStoreProvider.overrideWith((ref) async => usage ?? MemoryUsageStore()),
+          if (now != null) nowProvider.overrideWithValue(AsyncData(now)),
         ],
         child: MaterialApp(
           locale: Locale(locale),
@@ -1141,7 +1144,11 @@ void main() {
 
     testWidgets('shows built-in default suggested-question chips under welcome message when admin suggestions are off',
         (tester) async {
-      await pump(tester, settings: AssistantSettings.fromMap({'suggestionsEn': 'When is mass?'}));
+      await pump(
+        tester,
+        settings: AssistantSettings.fromMap({'suggestionsEn': 'When is mass?'}),
+        now: CairoTime.at(2026, 10, 8, 10 * 60),
+      );
       expect(find.byType(ActionChip), findsNWidgets(4));
       expect(find.widgetWithText(ActionChip, "What are tomorrow's liturgy times?"), findsOneWidget);
       expect(find.widgetWithText(ActionChip, 'When is mass?'), findsNothing);
@@ -1364,8 +1371,8 @@ void main() {
     testWidgets('busy state shows visible localized progress text with spinner inside liveRegion in EN and AR',
         (tester) async {
       for (final (locale, expectedLabel, sendTooltip) in [
-        ('en', 'Sending…', 'Send'),
-        ('ar', 'جارٍ الإرسال…', 'إرسال'),
+        ('en', 'Searching parish information…', 'Send'),
+        ('ar', 'جارٍ البحث في بيانات الكنيسة…', 'إرسال'),
       ]) {
         tester.view.physicalSize = const Size(900, 1600);
         tester.view.devicePixelRatio = 1;
@@ -1595,7 +1602,7 @@ void main() {
       expect(errState.hasError, isTrue);
       expect(errState.hasValue, isFalse);
       expect(errState.isLoading, isTrue);
-      expect(find.byType(ErrorState), findsOneWidget);
+      expect(find.byType(PosterStateCard), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('Retry'), findsOneWidget);
 
@@ -1603,7 +1610,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.settingsCalls, greaterThanOrEqualTo(2));
-      expect(find.byType(ErrorState), findsNothing);
+      expect(find.byType(PosterStateCard), findsNothing);
       expect(find.byKey(const Key('askInput')), findsOneWidget);
     });
 
@@ -1638,7 +1645,7 @@ void main() {
         expect(find.byType(CustomizablePageHeader), findsOneWidget, reason: label);
         expect(find.text('Ask the church'), findsOneWidget, reason: label);
         expect(
-          find.byType(label == 'page' ? SkeletonList : CircularProgressIndicator),
+          find.byType(label == 'page' ? PosterStateCard : CircularProgressIndicator),
           findsOneWidget,
           reason: label,
         );

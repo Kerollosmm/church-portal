@@ -284,10 +284,10 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Title and subtitle are both visible with multi-line subtitle support (no single-line cutoff).
+      // Title and subtitle are both visible with single-line subtitle (no awkward 2-line wrap, P0.3).
       expect(find.byKey(const Key('appBarShortTitle')), findsOneWidget);
       final subtitle = tester.widget<Text>(find.byKey(const Key('appBarSubtitle')));
-      expect(subtitle.maxLines, 2);
+      expect(subtitle.maxLines, 1);
 
       // Below 1280px: More dropdown is shown, direct Ask & Notifications links are hidden from top-level bar.
       final moreBtn = find.byKey(const Key('moreMenuButton'));
@@ -325,22 +325,22 @@ void main() {
       await tester.pumpAndSettle();
 
       final initialSeal = tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink));
-      expect(initialSeal.width, closeTo(88.0, 0.1));
-      expect(initialSeal.height, closeTo(108.0, 0.1));
+      expect(initialSeal.width, closeTo(68.0, 0.1));
+      expect(initialSeal.height, closeTo(72.0, 0.1));
 
       await tester.drag(find.byType(ListView), const Offset(0, -300));
       await tester.pumpAndSettle();
 
       final scrolledSeal = tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink));
-      expect(scrolledSeal.width, closeTo(60.0, 0.1));
-      expect(scrolledSeal.height, closeTo(72.0, 0.1));
+      expect(scrolledSeal.width, closeTo(58.0, 0.1));
+      expect(scrolledSeal.height, closeTo(68.0, 0.1));
 
       await tester.drag(find.byType(ListView), const Offset(0, 300));
       await tester.pumpAndSettle();
 
       final restoredSeal = tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink));
-      expect(restoredSeal.width, closeTo(88.0, 0.1));
-      expect(restoredSeal.height, closeTo(108.0, 0.1));
+      expect(restoredSeal.width, closeTo(68.0, 0.1));
+      expect(restoredSeal.height, closeTo(72.0, 0.1));
       expect(tester.takeException(), isNull);
     });
 
@@ -363,11 +363,11 @@ void main() {
 
       await tester.drag(find.byType(ListView), const Offset(0, -300));
       await tester.pumpAndSettle();
-      expect(tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink)).width, closeTo(60.0, 0.1));
+      expect(tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink)).width, closeTo(58.0, 0.1));
 
       await tester.drag(find.byType(ListView), const Offset(0, 300));
       await tester.pumpAndSettle();
-      expect(tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink)).width, closeTo(88.0, 0.1));
+      expect(tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink)).width, closeTo(68.0, 0.1));
 
       expect(shellRebuilds, 0, reason: '_AppShellState must not rebuild when crossing 24px vertical scroll');
     });

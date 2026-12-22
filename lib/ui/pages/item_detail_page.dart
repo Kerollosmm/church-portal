@@ -26,6 +26,7 @@ import '../widgets/common.dart';
 import '../widgets/feature_gate.dart';
 import '../widgets/golden.dart';
 import '../widgets/item_image.dart';
+import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 import '../widgets/program_details.dart';
 import '../widgets/remind_me.dart';
 import 'activities_page.dart' show activityIcon;
@@ -892,11 +893,11 @@ class _PriestHeaderCard extends StatelessWidget {
       ],
     );
 
-    return Card(
+    return PosterSurfaceCard(
       key: const Key('priestHeroCard'),
-      child: Padding(
-        padding: const EdgeInsets.all(Space.card),
-        child: LayoutBuilder(
+      variant: PosterSurfaceVariant.parchment,
+      padding: const EdgeInsets.all(Space.card),
+      child: LayoutBuilder(
           builder: (context, c) {
             if (c.maxWidth < 520) {
               return Column(
@@ -917,7 +918,6 @@ class _PriestHeaderCard extends StatelessWidget {
               ],
             );
           },
-        ),
       ),
     );
   }
@@ -1018,12 +1018,11 @@ class _DetailFactsCard extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
         container: true,
         label: context.tr('keyFacts'),
-        child: Card(
+        child: PosterSurfaceCard(
           key: const Key('detailFacts'),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: LayoutBuilder(builder: (context, constraints) => _buildContent(constraints)),
-          ),
+          variant: PosterSurfaceVariant.parchment,
+          padding: const EdgeInsets.all(16),
+          child: LayoutBuilder(builder: (context, constraints) => _buildContent(constraints)),
         ),
       );
 }
@@ -1038,16 +1037,11 @@ class _DetailBioCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
-    final bg = pal.surface.withValues(alpha: pal.dark ? 0.92 : 0.85);
-    return Container(
+    return PosterSurfaceCard(
       key: const Key('detailBioCard'),
+      variant: PosterSurfaceVariant.parchment,
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(kPanelRadius),
-        border: Border.all(color: pal.hairline),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1108,29 +1102,35 @@ class _RelatedLink extends StatelessWidget {
     final primary = context.pal.primary;
     final route = detailPathFor(kind, id);
     void open() => context.go(route);
-    return Card(
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
+      elevated: false,
       margin: const EdgeInsets.only(bottom: 8),
-      child: Semantics(
-        container: true,
-        link: true,
-        linkUrl: Uri.parse(route),
-        label: actionSemanticLabel(context.tr('details'), title),
-        child: InkWell(
-          key: ValueKey('relatedLink-$id'),
-          borderRadius: BorderRadius.circular(kPanelRadius),
-          onTap: open,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: ExcludeSemantics(
-                child: Row(children: [
-                  Icon(icon, color: primary),
-                  const SizedBox(width: 12),
-                  Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, height: 1.4))),
-                  const SizedBox(width: 8),
-                  Icon(Icons.chevron_right_rounded, color: primary),
-                ]),
+      padding: EdgeInsets.zero,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Semantics(
+          container: true,
+          link: true,
+          linkUrl: Uri.parse(route),
+          label: actionSemanticLabel(context.tr('details'), title),
+          child: InkWell(
+            key: ValueKey('relatedLink-$id'),
+            borderRadius: BorderRadius.circular(kPosterRadius),
+            onTap: open,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: ExcludeSemantics(
+                  child: Row(children: [
+                    Icon(icon, color: primary),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, height: 1.4))),
+                    const SizedBox(width: 8),
+                    Icon(Icons.chevron_right_rounded, color: primary),
+                  ]),
+                ),
               ),
             ),
           ),

@@ -94,6 +94,13 @@ abstract class AssistantQuotaAware {
 /// live grounding Firestore streams and building client instructions (ADR-202).
 abstract class AssistantServerGrounded {}
 
+/// Optional interface implemented by backends (such as [WorkerAssistantModel])
+/// that latch a terminal anonymous-auth configuration failure during warm-up
+/// or send so the session can short-circuit further attempts without `dart:io`.
+abstract class AssistantAuthHealthAware {
+  (Object, StackTrace)? get latchedAuthError;
+}
+
 /// The generative model behind the assistant. The app uses Firebase AI
 /// Logic (`lib/data/assistant_model.dart`); tests use a fake.
 abstract class AssistantModel {
@@ -272,7 +279,15 @@ bool isTransientServerError(Object e) {
 Duration retryDelayFor(Object? lastError, Duration baseDelay) =>
     lastError != null && isTransientServerError(lastError) ? baseDelay * 2 : baseDelay;
 
-const _unconfiguredTokens = ['assistant_worker_url', 'unconfigured'];
+const _authDisabledTokens = ['admin-restricted-operation', 'operation-not-allowed'];
+const _unconfiguredTokens = ['assistant_worker_url', 'unconfigured', ..._authDisabledTokens];
+
+/// Whether [e] indicates Firebase Anonymous Auth is disabled in the project
+/// (`admin-restricted-operation` or `operation-not-allowed`).
+bool isAnonymousAuthDisabledError(Object e) {
+  final t = e.toString().toLowerCase();
+  return _authDisabledTokens.any(t.contains);
+}
 const _throttledTokens = ['app-check/throttled', 'throttled', '403', 'forbidden'];
 const _offlineTokens = [
   'socketexception',
@@ -294,6 +309,7 @@ const _nonRetryableTokens = [
   'forbidden',
   'unconfigured',
   'assistant_worker_url',
+  ..._authDisabledTokens,
   '413',
   'too_large',
   'response_too_large',
@@ -348,7 +364,7 @@ AssistantOutcome? classifyServerOutcome(Object error) {
       'ip_cap_minute' => AssistantOutcome.serverRateLimitedMinute,
       'ip_cap_day' || 'ip_cap' => AssistantOutcome.serverRateLimitedDay,
       'device_cap' => AssistantOutcome.rateLimitedDay,
-      'global_cap' || 'upstream_billing' || 'upstream_rate_limit' => AssistantOutcome.serverBusyOrQuota,
+      'global_cap' || 'upstream_billing' => AssistantOutcome.serverBusyOrQuota,
       'safety_blocked' => AssistantOutcome.safetyBlocked,
       _ => null,
     };
@@ -544,6 +560,7 @@ class AssistantConversation {
   String? _historyKey;
   int _inFlight = 0;
   ServerQuotaSnapshot? _lastServerQuota;
+  String? _lastServerQuotaDay;
 
   /// Models that failed as unavailable this session (not retried).
   final Set<String> _badModels = {};
@@ -555,6 +572,18 @@ class AssistantConversation {
 
   /// Latest non-PII server quota snapshot observed from the backend (null on web).
   ServerQuotaSnapshot? get lastServerQuota => _lastServerQuota ?? _backendQuota;
+
+  /// Cairo calendar day (`yyyymmdd`) when [lastServerQuota] was observed, if known.
+  String? get lastServerQuotaDay => _lastServerQuotaDay;
+
+  /// Returns [lastServerQuota] only if it was observed on [cairoDay] (or has no
+  /// recorded day yet, e.g. an injected initial quota in tests).
+  ServerQuotaSnapshot? serverQuotaForDay(String cairoDay) {
+    final q = lastServerQuota;
+    if (q == null) return null;
+    if (_lastServerQuotaDay != null && _lastServerQuotaDay != cairoDay) return null;
+    return q;
+  }
 
   /// Clears replayed multi-turn history without resetting daily or per-minute limits.
   void clearHistory() {
@@ -596,10 +625,11 @@ class AssistantConversation {
       prompt: prompt,
     ));
     final dayBefore = limiter.currentDay;
+    final todayKey = cairoDayKey(now);
     _inFlight++;
     final ({String text, AssistantOutcome? outcome, AssistantFailureKind? failureKind}) result;
     try {
-      result = await _runWithRetry(settings, payload, [q, prompt]);
+      result = await _runWithRetry(settings, payload, [q, prompt], cairoDay: todayKey);
     } finally {
       _inFlight--;
     }
@@ -609,7 +639,11 @@ class AssistantConversation {
     if (result.text.isEmpty) {
       return AssistantReply.error(result.failureKind ?? AssistantFailureKind.generic);
     }
-    _lastServerQuota = _backendQuota ?? _lastServerQuota;
+    final backendQuota = _backendQuota;
+    if (backendQuota != null) {
+      _lastServerQuota = backendQuota;
+      _lastServerQuotaDay = todayKey;
+    }
     // Count only usable responses; guard newer days written while in flight without blocking clock corrections.
     limiter.record(now, preserveNewer: limiter.currentDay != dayBefore);
     return _buildSuccessfulReply(result.text, prompt, settings, arabic, enabled: enabled);
@@ -618,8 +652,9 @@ class AssistantConversation {
   Future<({String text, AssistantOutcome? outcome, AssistantFailureKind? failureKind})> _runWithRetry(
     AssistantSettings settings,
     AssistantRequest payload,
-    List<String> secrets,
-  ) async {
+    List<String> secrets, {
+    required String cairoDay,
+  }) async {
     var text = '';
     var wasBackgrounded = isBackgrounded?.call() ?? false;
     (Object, StackTrace)? lastError;
@@ -642,6 +677,7 @@ class AssistantConversation {
       } catch (e, st) {
         if (e is AssistantStructuredError && e.quota != null) {
           _lastServerQuota = e.quota;
+          _lastServerQuotaDay = cairoDay;
         }
         wasBackgrounded = wasBackgrounded || (isBackgrounded?.call() ?? false);
         if (isTimeoutAssistantError(e) && wasBackgrounded) {

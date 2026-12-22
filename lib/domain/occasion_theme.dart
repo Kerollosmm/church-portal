@@ -88,11 +88,231 @@ int? parseHexColor(String? s) {
 /// Minimum contrast for body text (WCAG 1.4.3 AA).
 const double kBodyContrast = 4.5;
 
+/// Minimum contrast for enhanced body text (WCAG 1.4.6 AAA), required for
+/// espresso cream-on-brown poster surfaces across all seasonal themes.
+const double kAaaContrast = 7.0;
+
 /// WCAG 2.1 non-text contrast (1.4.11) of controls: switch tracks, thumbs.
 const double kNonTextContrast = 3.0;
 
 /// Minimum contrast for large text (≥ 24 px, or ≥ 18.66 px bold).
 const double kLargeContrast = 3.0;
+
+// ---------------------------------------------------------------------------
+// Unified poster identity palette (UI-1).
+// ---------------------------------------------------------------------------
+
+/// Poster identity tokens for every occasion theme (pure Dart ARGB ints).
+///
+/// Defines the parish's canonical poster palette once:
+/// - Deep brown / maroon espresso: `#3B2416`
+/// - Antique gold: `#C59B43` / `#B58932`
+/// - Warm parchment: `#F7F1E5`
+/// - Cream ink: `#FDF8EE`
+///
+/// Seasonal themes keep their distinct character while guaranteeing WCAG AA
+/// everywhere and espresso cream-on-brown AAA (`>= 7.0:1`) on both opaque and
+/// translucent (`92%` alpha) espresso grounds.
+class PosterPalette {
+  static const int canonicalEspresso = 0xFF3B2416;
+  static const int canonicalMaroon = 0xFF4B261C;
+  static const int canonicalGold = 0xFFC59B43;
+  static const int canonicalGoldDeep = 0xFFB58932;
+  static const int canonicalParchment = 0xFFF7F1E5;
+  static const int canonicalCreamInk = 0xFFFDF8EE;
+
+  static const double espressoAlpha = 0.92;
+  static const double parchmentAlpha = 0.95;
+
+  final int espressoSurface;
+  final int maroonSurface;
+  final int espressoInk;
+  final int espressoMuted;
+  final int parchmentSurface;
+  final int parchmentInk;
+  final int parchmentMuted;
+  final int gold;
+  final int goldDeep;
+  final int goldBorder;
+  final int activeTabBorder;
+  final int mist;
+  final int glow;
+  final int skeletonFill;
+  final int sealGround;
+
+  const PosterPalette({
+    required this.espressoSurface,
+    required this.maroonSurface,
+    required this.espressoInk,
+    required this.espressoMuted,
+    required this.parchmentSurface,
+    required this.parchmentInk,
+    required this.parchmentMuted,
+    required this.gold,
+    required this.goldDeep,
+    required this.goldBorder,
+    required this.activeTabBorder,
+    required this.mist,
+    required this.glow,
+    required this.skeletonFill,
+    required this.sealGround,
+  });
+
+  /// Translucent and opaque worst-case grounds for espresso cards.
+  List<int> get espressoGrounds => [
+        espressoSurface,
+        blendOver(espressoSurface, espressoAlpha, kBlack),
+        blendOver(espressoSurface, espressoAlpha, kWhite),
+      ];
+
+  /// Translucent and opaque worst-case grounds for parchment cards.
+  List<int> get parchmentGrounds => [
+        parchmentSurface,
+        blendOver(parchmentSurface, parchmentAlpha, kBlack),
+        blendOver(parchmentSurface, parchmentAlpha, kWhite),
+      ];
+
+  /// Every contrast check required for poster surfaces.
+  List<ContrastCheck> get checks => [
+        for (var i = 0; i < espressoGrounds.length; i++) ...[
+          ContrastCheck('espressoInk', espressoInk, espressoGrounds[i], kAaaContrast, 'espresso#$i'),
+          ContrastCheck('espressoMuted', espressoMuted, espressoGrounds[i], kBodyContrast, 'espresso#$i'),
+        ],
+        for (var i = 0; i < parchmentGrounds.length; i++) ...[
+          ContrastCheck('parchmentInk', parchmentInk, parchmentGrounds[i], kBodyContrast, 'parchment#$i'),
+          ContrastCheck('parchmentMuted', parchmentMuted, parchmentGrounds[i], kBodyContrast, 'parchment#$i'),
+        ],
+      ];
+
+  List<ContrastCheck> get failures => [for (final c in checks) if (!c.passes) c];
+
+  List<int> get all => [
+        espressoSurface,
+        maroonSurface,
+        espressoInk,
+        espressoMuted,
+        parchmentSurface,
+        parchmentInk,
+        parchmentMuted,
+        gold,
+        goldDeep,
+        goldBorder,
+        activeTabBorder,
+        mist,
+        glow,
+        skeletonFill,
+        sealGround,
+      ];
+
+  static int _espressoForKey(String key, ThemePalette palette) => switch (key) {
+        ThemePresets.goldenHour => canonicalEspresso,
+        ThemePresets.resurrection => 0xFF3E1818, // festive mahogany-brown
+        ThemePresets.kiahk => 0xFF14223B, // midnight vigil indigo-espresso
+        ThemePresets.fasting => 0xFF321E1A, // penitential dark umber
+        ThemePresets.holyWeek => 0xFF161413, // deep Pascha charcoal
+        ThemePresets.nativity => 0xFF1A2844, // night-star deep navy
+        ThemePresets.epiphany => 0xFF11353E, // deep Jordan teal
+        ThemePresets.marian => 0xFF193052, // deep Marian navy
+        _ => _darkenForEspresso(mixColor(canonicalEspresso, palette.primary, 0.25)),
+      };
+
+  static int _maroonForKey(String key, int espresso, ThemePalette palette) =>
+      key == ThemePresets.goldenHour ? canonicalMaroon : mixColor(espresso, palette.primary, 0.28);
+
+  static int _darkenForEspresso(int color) {
+    var c = color;
+    for (var t = 0.0; t <= 1.0001; t += 0.05) {
+      final candidate = mixColor(color, kBlack, t);
+      final overWhite = blendOver(candidate, espressoAlpha, kWhite);
+      if (contrastRatio(canonicalCreamInk, overWhite) >= kAaaContrast) {
+        c = candidate;
+        break;
+      }
+    }
+    return c;
+  }
+
+  static (int gold, int goldDeep) _metalsForKey(String key, ThemePalette palette) {
+    if (key == ThemePresets.goldenHour) return (canonicalGold, canonicalGoldDeep);
+    if (key == ThemePresets.holyWeek || palette.dark) {
+      final accents = SceneAccents.of(key, palette);
+      return (accents.ornament, mixColor(accents.ornament, palette.background, 0.22));
+    }
+    if (key == ThemePresets.fasting) return (0xFFB89758, 0xFF9F7E3F);
+    final accents = SceneAccents.of(key, palette);
+    return (mixColor(canonicalGold, accents.ornament, 0.35), mixColor(canonicalGoldDeep, palette.goldText, 0.2));
+  }
+
+  /// Resolves the poster palette for [key] and [palette], preserving seasonal
+  /// distinction while enforcing WCAG AA everywhere and AAA on espresso.
+  factory PosterPalette.of(String key, ThemePalette palette) {
+    final espresso = _espressoForKey(key, palette);
+    final maroon = _maroonForKey(key, espresso, palette);
+    final parchment = key == ThemePresets.goldenHour ? canonicalParchment : palette.surface;
+    final (gold, goldDeep) = _metalsForKey(key, palette);
+    final accents = SceneAccents.of(key, palette);
+
+    final espressoGrounds = [
+      espresso,
+      blendOver(espresso, espressoAlpha, kBlack),
+      blendOver(espresso, espressoAlpha, kWhite),
+    ];
+    final parchmentGrounds = [
+      parchment,
+      blendOver(parchment, parchmentAlpha, kBlack),
+      blendOver(parchment, parchmentAlpha, kWhite),
+    ];
+
+    final espressoInk = ensureContrast(canonicalCreamInk, espressoGrounds, kAaaContrast);
+    final espressoMuted = ensureContrast(mixColor(canonicalCreamInk, gold, 0.22), espressoGrounds, kBodyContrast);
+    final parchmentInk = ensureContrast(palette.ink, parchmentGrounds, kBodyContrast);
+    final parchmentMuted = ensureContrast(palette.muted, parchmentGrounds, kBodyContrast);
+    final activeBorder = key == ThemePresets.holyWeek ? SceneAccents.crimson : gold;
+    final mist = mixColor(parchment, palette.background, 0.35);
+    final glow = accents.glow;
+    final skeletonFill = mixColor(parchment, palette.dark ? kWhite : goldDeep, palette.dark ? 0.14 : 0.16);
+
+    return PosterPalette(
+      espressoSurface: espresso,
+      maroonSurface: maroon,
+      espressoInk: espressoInk,
+      espressoMuted: espressoMuted,
+      parchmentSurface: parchment,
+      parchmentInk: parchmentInk,
+      parchmentMuted: parchmentMuted,
+      gold: gold,
+      goldDeep: goldDeep,
+      goldBorder: goldDeep,
+      activeTabBorder: activeBorder,
+      mist: mist,
+      glow: glow,
+      skeletonFill: skeletonFill,
+      sealGround: kWhite,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PosterPalette &&
+      other.espressoSurface == espressoSurface &&
+      other.maroonSurface == maroonSurface &&
+      other.espressoInk == espressoInk &&
+      other.espressoMuted == espressoMuted &&
+      other.parchmentSurface == parchmentSurface &&
+      other.parchmentInk == parchmentInk &&
+      other.parchmentMuted == parchmentMuted &&
+      other.gold == gold &&
+      other.goldDeep == goldDeep &&
+      other.goldBorder == goldBorder &&
+      other.activeTabBorder == activeTabBorder &&
+      other.mist == mist &&
+      other.glow == glow &&
+      other.skeletonFill == skeletonFill &&
+      other.sealGround == sealGround;
+
+  @override
+  int get hashCode => Object.hashAll(all);
+}
 
 // ---------------------------------------------------------------------------
 // Palette.

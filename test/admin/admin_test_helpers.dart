@@ -6,6 +6,7 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -39,6 +40,25 @@ Future<void> confirmDeleteTap(WidgetTester tester, Finder finder) async {
   await tester.tap(finder);
   await tester.pump();
   await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+}
+
+/// Triggers save on a [DocEditor]: taps the sticky bottom [UnsavedBar] save
+/// button when visible (dirty form or prefilled new template), or invokes
+/// [DocEditorState.save] directly when testing validation / no-op save on a
+/// clean form where [UnsavedBar] is intentionally hidden.
+Future<void> triggerDocEditorSave(WidgetTester tester) async {
+  final btn = find.byKey(const ValueKey('unsaved-bar-save'));
+  if (btn.evaluate().isNotEmpty) {
+    if (find.byType(SnackBar).evaluate().isNotEmpty) {
+      ScaffoldMessenger.maybeOf(tester.element(btn))?.removeCurrentSnackBar();
+      await tester.pump();
+    }
+    await tester.tap(btn);
+  } else {
+    final state = tester.state<DocEditorState>(find.byType(DocEditor));
+    unawaited(state.save());
+    await tester.pump();
+  }
 }
 
 class MediaTestAdminBackend extends TestAdminBackend {

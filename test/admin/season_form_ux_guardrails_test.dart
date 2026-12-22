@@ -73,7 +73,7 @@ Future<void> _testNewSeasonRequiresTypeSelection(WidgetTester tester) async {
   await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'عيد القيامة ٢٠٢٦');
   await tester.pumpAndSettle();
 
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
   await tester.pumpAndSettle();
   expect(saved, isNull);
   expect(find.text('يرجى اختيار نوع الموسم'), findsOneWidget);
@@ -94,7 +94,7 @@ Future<void> _testNewSeasonRequiresTypeSelection(WidgetTester tester) async {
     await tester.pumpAndSettle();
   }
 
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
   await tester.pumpAndSettle();
   expect(saved, isNotNull);
   expect(saved!['key'], SeasonKeys.pascha);
@@ -183,7 +183,7 @@ Future<void> _testDocEditorReplaceGuardrails(WidgetTester tester) async {
   await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'عيد القيامة المجيد');
   await tester.pumpAndSettle();
 
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
   await tester.pumpAndSettle();
 
   // 0 prayers + replacesRegular is hard-blocked with no confirmation bypass.
@@ -228,7 +228,7 @@ Future<void> _testDocEditorReplaceGuardrails(WidgetTester tester) async {
   await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'عيد القيامة المجيد');
   await tester.pumpAndSettle();
 
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
   await tester.pumpAndSettle();
   expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsOneWidget);
   expect(find.byKey(const Key('presetReplaceLongWarn')), findsOneWidget);

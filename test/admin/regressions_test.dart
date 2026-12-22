@@ -71,7 +71,7 @@ Future<void> _testCreateCategoryFromScratch(WidgetTester tester) async {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'رحلات الشباب');
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('editor-save-top')));
+    await triggerDocEditorSave(tester);
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
@@ -109,7 +109,7 @@ Future<void> _testDocEditorSurfacesFirebaseError(WidgetTester tester) async {
   ));
   await tester.pumpAndSettle();
 
-  await tester.tap(find.byKey(const Key('editor-save-top')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
 
   final errorBanner = find.byKey(const Key('editor-save-error'));
@@ -177,7 +177,7 @@ Future<void> _testEmptyHeadingSummaryExpandsAndSaves(WidgetTester tester) async 
   ));
   await tester.pumpAndSettle();
 
-  await tester.tap(find.byKey(const Key('editor-save-top')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
 
   expect(saved, isNull);
@@ -192,7 +192,7 @@ Future<void> _testEmptyHeadingSummaryExpandsAndSaves(WidgetTester tester) async 
   await tester.enterText(textArFields.first, 'عنوان رئيسي');
   await tester.pumpAndSettle();
 
-  await tester.tap(find.byKey(const Key('editor-save-top')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
 
   expect(saved, isNotNull);

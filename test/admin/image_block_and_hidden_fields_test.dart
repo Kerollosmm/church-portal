@@ -30,6 +30,7 @@ void main() {
       expect(urlField.effectiveStorageKey, 'url');
 
       expect(imageUrlField.allowPath, isFalse);
+      expect(imageUrlField.allowMediaPath, isTrue);
       expect(imageUrlField.linkPicker, isFalse);
       expect(imageUrlField.required, isTrue);
       expect(imageUrlField.showWhen?.key, 'type');
@@ -143,7 +144,7 @@ void main() {
           matching: find.byType(TextField),
         ),
       );
-      expect(imageUrlField.decoration?.hintText, 'https://…');
+      expect(imageUrlField.decoration?.hintText, '/media/… · https://…');
       expect(imageUrlField.decoration?.helperText, contains('https://'));
 
       // Switch to button: linkPick-url and path placeholder must appear.
@@ -192,15 +193,13 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      final saveBtn = find.byKey(const Key('editor-save'));
       final urlInput = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.hintText == 'https://…',
+        (w) => w is TextField && w.decoration?.hintText == '/media/… · https://…',
       );
       expect(urlInput, findsOneWidget);
 
       // 1) Blank image URL
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, isNull);
       expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
@@ -209,8 +208,7 @@ void main() {
       // 2) Relative path /mass-schedule
       await tester.enterText(urlInput, '/mass-schedule');
       await tester.pumpAndSettle();
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, isNull);
       expect(find.byKey(const ValueKey('error-summary-blocks-0-imageUrl')), findsOneWidget);
@@ -219,8 +217,7 @@ void main() {
       await tester.enterText(urlInput, 'http://example.com/a.jpg');
       await tester.pumpAndSettle();
       expect(find.text(adminStrings['blockImageUrl']![1]), findsOneWidget);
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, isNull);
       expect(find.byKey(const ValueKey('error-summary-blocks-0-imageUrl')), findsOneWidget);
@@ -228,8 +225,7 @@ void main() {
       // 4) Valid HTTPS URL unblocks save
       await tester.enterText(urlInput, 'https://example.com/a.jpg');
       await tester.pumpAndSettle();
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, isNotNull);
       expect(
@@ -264,15 +260,13 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Row 0 (paragraph) is expanded; row 1 (image) starts collapsed so https://… input is not built.
+      // Row 0 (paragraph) is expanded; row 1 (image) starts collapsed so media/https input is not built.
       final urlInput = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.hintText == 'https://…',
+        (w) => w is TextField && w.decoration?.hintText == '/media/… · https://…',
       );
       expect(urlInput, findsNothing);
 
-      final saveBtn = find.byKey(const Key('editor-save'));
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saved, isNull);
@@ -330,9 +324,7 @@ void main() {
       await tester.tap(find.text('Paragraph').last);
       await tester.pumpAndSettle();
 
-      final saveBtn = find.byKey(const Key('editor-save'));
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saved, isNotNull);
@@ -354,7 +346,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final imageUrlInput = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.hintText == 'https://…',
+        (w) => w is TextField && w.decoration?.hintText == '/media/… · https://…',
       );
       await tester.enterText(imageUrlInput, 'http://bad.example/pic.jpg');
       await tester.pumpAndSettle();
@@ -365,8 +357,7 @@ void main() {
       await tester.tap(find.text('Donation info').last);
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saved, isNotNull);
@@ -409,16 +400,14 @@ void main() {
       await tester.pumpAndSettle();
 
       final urlInput = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.hintText == 'https://…',
+        (w) => w is TextField && w.decoration?.hintText == '/media/… · https://…',
       );
       expect(tester.widget<TextField>(urlInput).controller?.text, 'https://example.com/old.jpg');
 
       await tester.enterText(urlInput, 'https://example.com/new.jpg');
       await tester.pumpAndSettle();
 
-      final saveBtn = find.byKey(const Key('editor-save'));
-      await tester.ensureVisible(saveBtn);
-      await tester.tap(saveBtn);
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(saved, isNotNull);
@@ -432,6 +421,208 @@ void main() {
           url: 'https://example.com/new.jpg',
         ).encode(),
       );
+    });
+
+    testWidgets(
+        'switching list/details/donation with packed textEn to paragraph or donation in Arabic-only mode masks textEn and never writes it into Arabic fields',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? saved;
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'Edit page',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          popOnSave: false,
+          englishEnabled: false,
+          data: {
+            'slug': 'arabic-only-packed-switch',
+            'titleAr': 'صفحة عربية فقط',
+            'blocks': [
+              PageBlock.list(items: const [
+                (ar: 'بند أول', en: 'Secret List Item 1'),
+                (ar: 'بند ثانٍ', en: 'Secret List Item 2'),
+              ]).encode(),
+              PageBlock.details(
+                summaryAr: 'ملخص عربي',
+                bodyAr: 'تفاصيل عربية',
+                summaryEn: 'Secret Details Summary',
+                bodyEn: 'Secret Details Body',
+              ).encode(),
+              PageBlock.donation((
+                bank: 'NBE',
+                account: '123456',
+                iban: '',
+                instapay: '',
+                wallet: '',
+                notesAr: 'ملاحظات عربية',
+                notesEn: 'Secret Donation Notes',
+                warningAr: 'تنبيه عربي',
+                warningEn: 'Secret Donation Warning',
+              )).encode(),
+            ],
+          },
+          onSave: (d) async => saved = d,
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Expand block 0 (list) — DocEditor auto-expands donation blocks when present.
+      await tester.tap(find.textContaining('بند أول').first);
+      await tester.pumpAndSettle();
+
+      // Switch block 0: list -> paragraph.
+      final typeDropdown = find.byType(DropdownButtonFormField<String>).first;
+      await tester.ensureVisible(typeDropdown);
+      await tester.tap(typeDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('فقرة').last);
+      await tester.pumpAndSettle();
+
+      // Packed English text must not surface anywhere in visible fields.
+      expect(find.textContaining('Secret List Item'), findsNothing);
+      expect(find.textContaining(PageBlock.listSeparator), findsNothing);
+
+      // Trying to save with empty Arabic text must be blocked (hidden textEn must not satisfy paragraph validation).
+      await triggerDocEditorSave(tester);
+      await tester.pumpAndSettle();
+      expect(saved, isNull);
+
+      // Enter Arabic text for block 0.
+      final textArField0 = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'النص (عربي)',
+      );
+      expect(textArField0, findsOneWidget);
+      expect(tester.widget<TextField>(textArField0).controller?.text, isEmpty);
+      await tester.enterText(textArField0, 'فقرة عربية جديدة');
+      await tester.pumpAndSettle();
+
+      // Expand block 1 (details) and switch details -> paragraph.
+      await tester.tap(find.textContaining('ملخص عربي').first);
+      await tester.pumpAndSettle();
+      final typeDropdown1 = find.byType(DropdownButtonFormField<String>).first;
+      await tester.ensureVisible(typeDropdown1);
+      await tester.tap(typeDropdown1);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('فقرة').last);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Secret Details'), findsNothing);
+      final textArField1 = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'النص (عربي)',
+      );
+      expect(tester.widget<TextField>(textArField1).controller?.text, isEmpty);
+      await tester.enterText(textArField1, 'نص بديل للتفاصيل');
+      await tester.pumpAndSettle();
+
+      // Expand block 2 (donation) and switch donation -> paragraph.
+      await tester.tap(find.textContaining('ملاحظات عربية').first);
+      await tester.pumpAndSettle();
+      final typeDropdown2 = find.byType(DropdownButtonFormField<String>).first;
+      await tester.ensureVisible(typeDropdown2);
+      await tester.tap(typeDropdown2);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('فقرة').last);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Secret Donation'), findsNothing);
+      expect(find.textContaining(PageBlock.listSeparator), findsNothing);
+
+      // Collapse block 2 with empty textAr to verify collapsed snippet does not surface hidden English.
+      final textArField2 = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'النص (عربي)',
+      );
+      await tester.enterText(textArField2, '');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('طي الفقرة'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Secret Donation'), findsNothing);
+
+      // Re-expand block 2, enter Arabic text, and save.
+      await tester.tap(find.byTooltip('توسيع الفقرة').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == 'النص (عربي)'),
+        'نص عربي بعد التبرع',
+      );
+      await tester.pumpAndSettle();
+
+      await triggerDocEditorSave(tester);
+      await tester.pumpAndSettle();
+
+      expect(saved, isNotNull);
+      final blocks = [
+        for (final raw in (saved!['blocks'] as List).cast<String>()) PageBlock.fromStored(raw)!,
+      ];
+      expect(blocks, hasLength(3));
+      for (final b in blocks) {
+        expect(b.type, BlockTypes.paragraph);
+        expect(b.textEn, isEmpty);
+        expect(b.textAr, isNot(contains(PageBlock.listSeparator)));
+        expect(b.textAr, isNot(contains('Secret')));
+      }
+      expect(blocks[0].textAr, 'فقرة عربية جديدة');
+      expect(blocks[1].textAr, 'نص بديل للتفاصيل');
+      expect(blocks[2].textAr, 'نص عربي بعد التبرع');
+    });
+
+    testWidgets('switching list block with packed textEn to donation in Arabic-only mode does not leak packed textEn',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? saved;
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'Edit page',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          popOnSave: false,
+          englishEnabled: false,
+          data: {
+            'slug': 'list-to-donation-ar',
+            'titleAr': 'صفحة قائمة لتبرع',
+            'blocks': [
+              PageBlock.list(items: const [
+                (ar: 'عنصر ١', en: 'Hidden En 1'),
+                (ar: 'عنصر ٢', en: 'Hidden En 2'),
+              ]).encode(),
+            ],
+          },
+          onSave: (d) async => saved = d,
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      final typeDropdown = find.byType(DropdownButtonFormField<String>).first;
+      await tester.ensureVisible(typeDropdown);
+      await tester.tap(typeDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('بيانات تبرع').last);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Hidden En'), findsNothing);
+      final instapayField = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'عنوان/رقم إنستاباي',
+      );
+      await tester.enterText(instapayField, 'church@instapay');
+      await tester.pumpAndSettle();
+
+      await triggerDocEditorSave(tester);
+      await tester.pumpAndSettle();
+
+      expect(saved, isNotNull);
+      final decoded = PageBlock.fromStored((saved!['blocks'] as List).cast<String>().single)!;
+      expect(decoded.type, BlockTypes.donation);
+      expect(decoded.instapay, 'church@instapay');
+      expect(decoded.textEn, isEmpty);
+      expect(decoded.textAr, isEmpty);
     });
   });
 }

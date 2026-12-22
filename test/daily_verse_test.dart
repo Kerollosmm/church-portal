@@ -13,6 +13,7 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:church_portal/ui/pages/home_page.dart' show HaloText;
 import 'package:church_portal/ui/widgets/golden.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -225,16 +226,13 @@ void main() {
       expect(saved!.dailyVerse, DailyVerseConfig.defaults);
     });
 
-    testWidgets('set straight on the hero (no panel), old fixed-verse typography', (tester) async {
+    testWidgets('framed on parchment PosterSurfaceCard with fixed-verse typography', (tester) async {
       await _pumpHome(tester, now: DateTime.utc(2026, 1, 1, 23, 30));
       final verse = find.byKey(const Key('heroVerse'));
-      // The soft text scrim like the title's, not a cream/white card.
-      expect(tester.widget(verse), isA<TextScrim>());
+      // UI-2 frames the daily verse on a warm parchment PosterSurfaceCard.
+      expect(tester.widget(verse), isA<PosterSurfaceCard>());
       expect(find.ancestor(of: verse, matching: find.byType(WarmPanel)), findsNothing);
       expect(find.descendant(of: verse, matching: find.byType(WarmPanel)), findsNothing);
-      for (final w in tester.widgetList<Container>(find.descendant(of: verse, matching: find.byType(Container)))) {
-        expect(w.decoration, isNull, reason: 'no box behind the verse');
-      }
       final text = tester.widget<HaloText>(find.byKey(const Key('dailyVerseText')));
       expect(text.textAlign, TextAlign.center);
       expect(text.style.fontSize, 24); // Ruqaa 24 / 20 on phones, height 1.8 (pre-PR #17)

@@ -1,12 +1,12 @@
 name: Deploy to Firebase and Cloudflare
 
-# push to main or workflow_dispatch on main -> live Hosting + Cloudflare Pages + Firestore rules/indexes. Hosting has two targets (.firebaserc):
+# push to dev or workflow_dispatch on dev -> live Hosting + Cloudflare Pages + Firestore rules/indexes. Hosting has two targets (.firebaserc):
 #   app             -> site maximos-domadios-church (the Flutter web app, https://maximos-domadios-church.web.app)
 #   legacy-redirect -> site asafra-church-portal (old domain: 301 of every path to the new domain)
 # pull request -> preview channel pr-<number> of the app target only (URL commented on the PR, expires in 7 days)
 on:
   push:
-    branches: [main]
+    branches: [dev]
   pull_request:
   workflow_dispatch:
 
@@ -34,13 +34,13 @@ jobs:
           # registered for the live domains only, so preview builds are made
           # without it: App Check stays off there and the App Check-enforced
           # assistant is hidden instead of failing (ADR-014 / ADR-029).
-          RECAPTCHA_SITE_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.RECAPTCHA_SITE_KEY || '' }}
+          RECAPTCHA_SITE_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/dev' && vars.RECAPTCHA_SITE_KEY || '' }}
           # Sentry error tracking (ADR-034). The DSN is public: an optional
           # repository variable SENTRY_DSN overrides it, otherwise the release
           # build uses the project DSN in lib/config/app_config.dart.
           SENTRY_DSN: ${{ vars.SENTRY_DSN || '' }}
           PUSH_QUEUE_WORKER_URL: ${{ vars.PUSH_QUEUE_WORKER_URL || '' }}
-          SENTRY_ENVIRONMENT: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && 'production' || 'preview' }}
+          SENTRY_ENVIRONMENT: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/dev' && 'production' || 'preview' }}
           GIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           APP_VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
@@ -52,7 +52,7 @@ jobs:
             echo "::notice::App Check: building with RECAPTCHA_SITE_KEY (reCAPTCHA Enterprise)"
             flutter build web --release --wasm --no-web-resources-cdn "${DEFINES[@]}" --dart-define=RECAPTCHA_SITE_KEY="$RECAPTCHA_SITE_KEY"
           else
-            if { [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; } && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            if { [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; } && [ "${{ github.ref }}" = "refs/heads/dev" ]; then
               echo "::warning::RECAPTCHA_SITE_KEY repository variable is empty: App Check is off and the assistant is hidden on the live site"
             fi
             flutter build web --release --wasm --no-web-resources-cdn "${DEFINES[@]}"
@@ -120,7 +120,7 @@ jobs:
             || node tool/fetch_readings.js build/web/data/readings --days=9 --previous-url https://maximos-domadios-church.web.app/data/readings/ \
             || echo "::warning::no readings in this build"
       - name: Inject Cloudflare Web Analytics token (production only, ADR-130)
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/dev'
         env:
           CF_WEB_ANALYTICS_TOKEN: ${{ vars.CF_WEB_ANALYTICS_TOKEN || '' }}
         run: |
@@ -151,7 +151,7 @@ jobs:
         # Try Cloudflare Pages, then Firebase Hosting, then the public GitHub Release for version.json
         # only. Reject HTML SPA fallbacks by validating schema/build/apks. If none serves a valid
         # manifest, warn and continue without fabricating version data.
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/dev'
         run: |
           mkdir -p build/web/app/android
           dest=build/web/app/android/version.json
@@ -271,7 +271,7 @@ jobs:
           retention-days: 3
 
   deploy-live:
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/dev'
     # After the rules (PR #24, CodeRabbit): a new app may write a field the
     # old rules reject (e.g. settings/features.errorReporting).
     needs: [build, deploy-rules]
@@ -304,7 +304,7 @@ jobs:
   # Same Firestore rules emulator tests as ci.yml's firestore-rules job, so a
   # rules change that fails them can never be deployed (CI is a separate workflow).
   rules-test:
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -329,7 +329,7 @@ jobs:
     # Rules / indexes deploy only after build (test + release build) and the
     # rules emulator tests pass. (flutter analyze runs in ci.yml, not here.)
     needs: [build, rules-test]
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/dev'
     # Rules deploys use the `production` environment. Its required reviewers
     # gate them only once they are configured on that environment.
     environment: production
@@ -455,7 +455,7 @@ jobs:
 
 
   deploy-cloudflare:
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/dev'
     needs: [build]
     runs-on: ubuntu-latest
     timeout-minutes: 15

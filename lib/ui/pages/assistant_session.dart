@@ -81,44 +81,69 @@ class AssistantSessionState {
   final List<AssistantMessage> messages;
   final bool busy;
   final ServerQuotaSnapshot? serverQuota;
+  final String? serverQuotaDay;
   final AssistantOutcome? serverLimitOutcome;
   final int usageVersion;
+  final bool authUnconfigured;
 
   const AssistantSessionState({
     this.messages = const [],
     this.busy = false,
     this.serverQuota,
+    this.serverQuotaDay,
     this.serverLimitOutcome,
     this.usageVersion = 0,
+    this.authUnconfigured = false,
   });
 
   bool get hasInPlaceRetry => messages.any((m) => m.retrying);
+
+  bool _isServerStateValidForDay(String cairoDay) => serverQuotaDay == null || serverQuotaDay == cairoDay;
+
+  ServerQuotaSnapshot? serverQuotaForDay(String cairoDay) =>
+      _isServerStateValidForDay(cairoDay) ? serverQuota : null;
+
+  AssistantOutcome? serverLimitOutcomeForDay(String cairoDay) =>
+      _isServerStateValidForDay(cairoDay) ? serverLimitOutcome : null;
 
   AssistantSessionState copyWith({
     List<AssistantMessage>? messages,
     bool? busy,
     ServerQuotaSnapshot? serverQuota,
+    bool clearServerQuota = false,
+    String? serverQuotaDay,
+    bool clearServerQuotaDay = false,
     AssistantOutcome? serverLimitOutcome,
     bool clearServerLimit = false,
     int? usageVersion,
+    bool? authUnconfigured,
   }) =>
       AssistantSessionState(
         messages: messages ?? this.messages,
         busy: busy ?? this.busy,
-        serverQuota: serverQuota ?? this.serverQuota,
+        serverQuota: clearServerQuota ? null : (serverQuota ?? this.serverQuota),
+        serverQuotaDay: clearServerQuotaDay ? null : (serverQuotaDay ?? this.serverQuotaDay),
         serverLimitOutcome: clearServerLimit ? null : (serverLimitOutcome ?? this.serverLimitOutcome),
         usageVersion: usageVersion ?? this.usageVersion,
+        authUnconfigured: authUnconfigured ?? this.authUnconfigured,
       );
 }
 
 /// Reconciles local device remaining quota with server quota headers so
 /// `askQuotaCaption` never shows a higher count than the binding server cap.
+/// Daily server locks and snapshots expire once [todayCairoDay] advances past
+/// [serverQuotaDay].
 int? computeEffectiveRemaining({
   required int? localRemaining,
   required ServerQuotaSnapshot? serverQuota,
   AssistantOutcome? serverLimitOutcome,
+  String? serverQuotaDay,
+  String? todayCairoDay,
 }) {
   if (localRemaining == null) return null;
+  if (todayCairoDay != null && serverQuotaDay != null && serverQuotaDay != todayCairoDay) {
+    return localRemaining;
+  }
   if (serverLimitOutcome == AssistantOutcome.serverRateLimitedDay ||
       serverLimitOutcome == AssistantOutcome.serverBusyOrQuota) {
     return 0;
@@ -137,29 +162,62 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   bool _inBackground = false;
   bool _backgroundedDuringAsk = false;
   bool _warmedUp = false;
+  bool _disposed = false;
+  bool _authDisabledLatched = false;
+  bool _authDisabledReported = false;
+
+  @visibleForTesting
+  Future<void>? debugWarmUpFuture;
 
   @override
   AssistantSessionState build() {
+    ref.onDispose(() => _disposed = true);
     conversation = AssistantConversation(
       ref.read(assistantModelProvider),
       defaultModel: AppConfig.geminiModel,
       isBackgrounded: () => _inBackground,
-      onError: (failure, st) {
-        if (failure.isTimeout && (_inBackground || _backgroundedDuringAsk)) return;
-        ErrorReporting.capture(failure, st, section: 'assistant');
-      },
+      onError: _onConversationError,
     );
     _attachUsageStore();
     return const AssistantSessionState();
   }
 
+  void _onConversationError(AssistantFailure failure, StackTrace st) {
+    if (failure.isTimeout && (_inBackground || _backgroundedDuringAsk)) return;
+    if (isAnonymousAuthDisabledError(failure)) {
+      _authDisabledLatched = true;
+      if (_authDisabledReported) return;
+      _authDisabledReported = true;
+    }
+    ErrorReporting.capture(failure, st, section: 'assistant');
+  }
+
+  void _reportAuthDisabledOnce(Object error, StackTrace st, {Iterable<String> secrets = const []}) {
+    if (_authDisabledReported) return;
+    _authDisabledReported = true;
+    ErrorReporting.capture(AssistantFailure.from(error, secrets), st, section: 'assistant');
+  }
+
+  void _latchAuthUnconfigured(Object error, StackTrace st, {Iterable<String> secrets = const []}) {
+    _authDisabledLatched = true;
+    _reportAuthDisabledOnce(error, st, secrets: secrets);
+    if (_disposed) return;
+    final hasNotice = state.messages.any((m) => m.failureKind == AssistantFailureKind.unconfigured);
+    state = state.copyWith(
+      authUnconfigured: true,
+      messages: hasNotice || state.busy ? null : [...state.messages, _failureMsg(AssistantFailureKind.unconfigured, '')],
+    );
+  }
+
   void _attachUsageStore() {
     ref.read(assistantUsageStoreProvider.future).then(
       (u) {
+        if (_disposed) return;
         conversation.limiter.usage ??= u;
         state = state.copyWith(usageVersion: state.usageVersion + 1);
       },
       onError: (Object _) {
+        if (_disposed) return;
         conversation.limiter.usage ??= MemoryUsageStore();
         state = state.copyWith(usageVersion: state.usageVersion + 1);
       },
@@ -169,8 +227,24 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   void warmUpIfNeeded() {
     if (_warmedUp) return;
     _warmedUp = true;
-    if (ref.read(firebaseStatusProvider).appCheckActive) {
-      ref.read(assistantModelProvider).warmUp();
+    if (!ref.read(firebaseStatusProvider).appCheckActive) return;
+    final model = ref.read(assistantModelProvider);
+    debugWarmUpFuture = Future.microtask(() => _runWarmUp(model));
+  }
+
+  Future<void> _runWarmUp(AssistantModel model) async {
+    try {
+      await model.warmUp();
+    } catch (e, st) {
+      if (!_disposed && isAnonymousAuthDisabledError(e)) {
+        _latchAuthUnconfigured(e, st);
+      }
+      return;
+    }
+    if (_disposed) return;
+    final latched = model is AssistantAuthHealthAware ? (model as AssistantAuthHealthAware).latchedAuthError : null;
+    if (latched != null && isAnonymousAuthDisabledError(latched.$1)) {
+      _latchAuthUnconfigured(latched.$1, latched.$2);
     }
   }
 
@@ -184,7 +258,9 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   void resetConversation() {
     if (state.busy) return;
     conversation.clearHistory();
-    state = state.copyWith(messages: const []);
+    state = state.copyWith(
+      messages: state.authUnconfigured ? [_failureMsg(AssistantFailureKind.unconfigured, '')] : const [],
+    );
   }
 
   bool _isOnline() =>
@@ -388,27 +464,76 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         AssistantOutcome.answer || AssistantOutcome.refused => AssistantMessage(false, r.text, outcome: r.outcome),
         AssistantOutcome.sourceSearch => AssistantMessage(false, _sourceSearchText(q, s), outcome: r.outcome),
         AssistantOutcome.error => _failureMsg(r.failureKind ?? AssistantFailureKind.generic, q),
+        AssistantOutcome.serverRateLimitedMinute => AssistantMessage(
+            false,
+            '',
+            localizedText: _blockedMessage(AssistantOutcome.serverRateLimitedMinute, s),
+            error: true,
+            retryQuestion: q,
+            outcome: AssistantOutcome.serverRateLimitedMinute,
+          ),
         final o => AssistantMessage(false, '', localizedText: _blockedMessage(o, s), error: true, outcome: o),
       };
 
-  void _applyOutcomeMessage(AssistantMessage msg, {int? replaceIndex, AssistantOutcome? replyOutcome}) {
+  void _applyOutcomeMessage(
+    AssistantMessage msg, {
+    required String cairoDay,
+    int? replaceIndex,
+    AssistantOutcome? replyOutcome,
+  }) {
     final next = List<AssistantMessage>.of(state.messages);
     if (replaceIndex != null && replaceIndex >= 0 && replaceIndex < next.length) {
       next[replaceIndex] = msg;
     } else {
       next.add(msg);
     }
+    final dayChanged = state.serverQuotaDay != null && state.serverQuotaDay != cairoDay;
     final isServerLimit = replyOutcome == AssistantOutcome.serverRateLimitedDay ||
         replyOutcome == AssistantOutcome.serverBusyOrQuota;
+    final freshQuota = conversation.serverQuotaForDay(cairoDay);
+    final clearLimit = dayChanged ||
+        replyOutcome == AssistantOutcome.answer ||
+        replyOutcome == AssistantOutcome.refused ||
+        replyOutcome == AssistantOutcome.sourceSearch;
+    final nextQuota = freshQuota ?? (dayChanged ? null : state.serverQuota);
+    final nextLimitOutcome = isServerLimit ? replyOutcome : (clearLimit ? null : state.serverLimitOutcome);
+    final hasServerState = nextQuota != null || nextLimitOutcome != null;
+    final nextServerDay = isServerLimit || freshQuota != null
+        ? cairoDay
+        : (hasServerState ? state.serverQuotaDay : null);
     state = state.copyWith(
       messages: next,
-      serverQuota: conversation.lastServerQuota,
-      serverLimitOutcome: isServerLimit ? replyOutcome : null,
-      clearServerLimit: replyOutcome == AssistantOutcome.answer ||
-          replyOutcome == AssistantOutcome.refused ||
-          replyOutcome == AssistantOutcome.sourceSearch,
+      serverQuota: nextQuota,
+      clearServerQuota: nextQuota == null,
+      serverQuotaDay: nextServerDay,
+      clearServerQuotaDay: nextServerDay == null,
+      serverLimitOutcome: nextLimitOutcome,
+      clearServerLimit: nextLimitOutcome == null,
       usageVersion: state.usageVersion + 1,
     );
+  }
+
+  bool _shortCircuitFailure(
+    AssistantFailureKind kind,
+    String q, {
+    int? replaceIndex,
+    VoidCallback? onAccepted,
+  }) {
+    final isRetry = replaceIndex != null && replaceIndex >= 0 && replaceIndex < state.messages.length;
+    final next = List<AssistantMessage>.of(state.messages);
+    if (isRetry) {
+      next[replaceIndex] = _failureMsg(kind, q);
+    } else {
+      onAccepted?.call();
+      next
+        ..add(AssistantMessage(true, q))
+        ..add(_failureMsg(kind, q));
+    }
+    state = state.copyWith(
+      messages: next,
+      authUnconfigured: _authDisabledLatched ? true : null,
+    );
+    return !isRetry;
   }
 
   /// Sends [rawQuestion]. When [replaceIndex] is set (tapping Retry on a failed
@@ -417,20 +542,23 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   Future<bool> send(String rawQuestion, {int? replaceIndex, VoidCallback? onAccepted}) async {
     final q = rawQuestion.trim();
     if (q.isEmpty || state.busy) return false;
-    final isRetry = replaceIndex != null && replaceIndex >= 0 && replaceIndex < state.messages.length;
-    if (!_isOnline()) {
-      final next = List<AssistantMessage>.of(state.messages);
-      if (isRetry) {
-        next[replaceIndex] = _failureMsg(AssistantFailureKind.offline, q);
-      } else {
-        onAccepted?.call();
-        next
-          ..add(AssistantMessage(true, q))
-          ..add(_failureMsg(AssistantFailureKind.offline, q));
-      }
-      state = state.copyWith(messages: next);
-      return !isRetry;
+    if (_authDisabledLatched) {
+      return _shortCircuitFailure(
+        AssistantFailureKind.unconfigured,
+        q,
+        replaceIndex: replaceIndex,
+        onAccepted: onAccepted,
+      );
     }
+    if (!_isOnline()) {
+      return _shortCircuitFailure(
+        AssistantFailureKind.offline,
+        q,
+        replaceIndex: replaceIndex,
+        onAccepted: onAccepted,
+      );
+    }
+    final isRetry = replaceIndex != null && replaceIndex >= 0 && replaceIndex < state.messages.length;
 
     _backgroundedDuringAsk = _inBackground;
     if (isRetry) {
@@ -442,14 +570,17 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     }
 
     var shouldClearInput = false;
+    var activeNow = ref.read(nowProvider).value ?? DateTime.now();
     try {
       await _ensurePrecheckReady();
       final s = _settings;
       final now = ref.read(nowProvider).value ?? DateTime.now();
+      activeNow = now;
       final blocked = conversation.precheck(q, s, now);
       if (blocked != null) {
         _applyOutcomeMessage(
           AssistantMessage(false, '', localizedText: _blockedMessage(blocked, s), error: true, outcome: blocked),
+          cairoDay: cairoDayKey(now),
           replaceIndex: isRetry ? replaceIndex : null,
           replyOutcome: blocked,
         );
@@ -463,6 +594,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       final clientGrounding = ref.read(assistantClientGroundingProvider);
       if (clientGrounding) await _awaitContent();
       final askNow = ref.read(nowProvider).value ?? DateTime.now();
+      activeNow = askNow;
       final f = ref.read(featuresProvider);
       final instruction = clientGrounding ? _buildInstruction(askNow) : '';
       final historyKey = clientGrounding ? _historyKey(instruction) : _serverGroundedHistoryKey(f, askNow);
@@ -477,22 +609,46 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       );
       _applyOutcomeMessage(
         _replyToMsg(r, q, s),
+        cairoDay: cairoDayKey(askNow),
         replaceIndex: isRetry ? replaceIndex : null,
         replyOutcome: r.outcome,
       );
     } catch (e, st) {
       debugPrint('Assistant error: ${stableErrorType(e)}');
-      final bgTimeout = isTimeoutAssistantError(e) && (_inBackground || _backgroundedDuringAsk);
-      if (!isUserFacingAssistantError(e) && !bgTimeout) {
-        ErrorReporting.capture(AssistantFailure.from(e, [q]), st, section: 'assistant');
+      if (isAnonymousAuthDisabledError(e)) {
+        _authDisabledLatched = true;
+        _reportAuthDisabledOnce(e, st, secrets: [q]);
+      } else {
+        final bgTimeout = isTimeoutAssistantError(e) && (_inBackground || _backgroundedDuringAsk);
+        if (!isUserFacingAssistantError(e) && !bgTimeout) {
+          ErrorReporting.capture(AssistantFailure.from(e, [q]), st, section: 'assistant');
+        }
       }
       final typed = classifyServerOutcome(e);
       final msg = typed != null
-          ? AssistantMessage(false, '', localizedText: _blockedMessage(typed, _settings), error: true, outcome: typed)
+          ? AssistantMessage(
+              false,
+              '',
+              localizedText: _blockedMessage(typed, _settings),
+              error: true,
+              retryQuestion: typed == AssistantOutcome.serverRateLimitedMinute ? q : null,
+              outcome: typed,
+            )
           : _failureMsg(classifyAssistantFailure(e), q);
-      _applyOutcomeMessage(msg, replaceIndex: isRetry ? replaceIndex : null, replyOutcome: typed);
+      _applyOutcomeMessage(
+        msg,
+        cairoDay: cairoDayKey(activeNow),
+        replaceIndex: isRetry ? replaceIndex : null,
+        replyOutcome: typed,
+      );
     } finally {
-      state = state.copyWith(busy: false, usageVersion: state.usageVersion + 1);
+      if (!_disposed) {
+        state = state.copyWith(
+          busy: false,
+          usageVersion: state.usageVersion + 1,
+          authUnconfigured: _authDisabledLatched ? true : null,
+        );
+      }
     }
     return shouldClearInput;
   }

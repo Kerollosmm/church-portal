@@ -151,7 +151,7 @@ Future<void> _testZeroPrayersHardBlockAndRecovery(WidgetTester tester) async {
   await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'أسبوع الآلام المقدس');
   await tester.pumpAndSettle();
 
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
   await tester.pumpAndSettle();
 
   expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
@@ -165,7 +165,7 @@ Future<void> _testZeroPrayersHardBlockAndRecovery(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(find.text('الجناز العام'), findsOneWidget);
 
-  final saveBtn = find.byKey(const Key('editor-save'));
+  final saveBtn = find.byKey(const ValueKey('unsaved-bar-save'));
   await tester.ensureVisible(saveBtn);
   await tester.tap(saveBtn);
   await tester.pumpAndSettle();

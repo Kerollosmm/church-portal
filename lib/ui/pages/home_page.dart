@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,10 +20,12 @@ import '../../state/providers.dart';
 import '../widgets/a11y.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
+import '../widgets/coptic_cross.dart' show ChurchSeal;
 import '../widgets/item_image.dart';
 import '../widgets/map_embed.dart';
 import '../widgets/milestone_card.dart';
 import '../widgets/golden.dart';
+import '../widgets/poster_system.dart';
 import '../widgets/today_widgets.dart';
 import '../widgets/custom_section_widgets.dart' show CustomPageCard, categoryIcon;
 
@@ -42,7 +46,9 @@ class HomePage extends ConsumerWidget {
 
     // The verse of the day lives in the hero ([HeroVerse]). The top event of
     // the day (church event > feast / commemoration, ADR-040) leads the page.
-    final children = <Widget>[const KeyedSubtree(key: ValueKey('home-topEvent'), child: TopEventCard())];
+    final children = <Widget>[
+      KeyedSubtree(key: const ValueKey('home-topEvent'), child: _DeferredTopEvent(enabled: features.today.topEvent)),
+    ];
     // The patrons teaser and featured custom pages (not admin-orderable yet:
     // a new home block needs a settings/features rules change) sit before the
     // first "discover" block.
@@ -74,12 +80,12 @@ class HomePage extends ConsumerWidget {
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Expanded(
                 flex: first ? 3 : 2,
-                child: first ? NextMassCard(wideLayout: pairedMassWide) : const _QuickContacts(),
+                child: first ? _DeferredNextMassCard(wideLayout: pairedMassWide) : const _QuickContacts(),
               ),
               const SizedBox(width: 16),
               Expanded(
                 flex: first ? 2 : 3,
-                child: first ? const _QuickContacts() : NextMassCard(wideLayout: pairedMassWide),
+                child: first ? const _QuickContacts() : _DeferredNextMassCard(wideLayout: pairedMassWide),
               ),
             ]),
           ),
@@ -104,11 +110,11 @@ class HomePage extends ConsumerWidget {
   Widget _block(BuildContext context, WidgetRef ref, String b, AsyncValue<ChurchSettings> settings, FeatureSettings f) {
     switch (b) {
       case HomeBlocks.banner:
-        return _AnnouncementBanner(features: f);
+        return _DeferredAnnouncementBanner(features: f);
       case HomeBlocks.alerts:
-        return const AlertBanner();
+        return const _DeferredAlertBanner();
       case HomeBlocks.nextMass:
-        return const Padding(padding: EdgeInsets.only(bottom: 12), child: NextMassCard());
+        return const Padding(padding: EdgeInsets.only(bottom: 12), child: _DeferredNextMassCard());
       case HomeBlocks.quickContacts:
         return const Padding(padding: EdgeInsets.only(bottom: 12), child: _QuickContacts());
       case HomeBlocks.milestones:
@@ -118,16 +124,16 @@ class HomePage extends ConsumerWidget {
       case HomeBlocks.map:
         final s = settings.value;
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SectionTitle(context.tr('location'), accent: context.tr('accentLocation')),
+          _HomeSectionHeader(title: context.tr('location'), accent: context.tr('accentLocation')),
           if (s != null)
             ChurchMap(settings: s)
           else if (settings.hasError)
-            ErrorState(
+            _HomeErrorCard(
               key: const Key('homeMapError'),
               onRetry: () => ref.invalidate(settingsProvider),
             )
           else
-            const SkeletonBox(height: 360, radius: 16),
+            const PosterStateCard.loading(skeletonHeight: 300),
         ]);
     }
     return const SizedBox.shrink();
@@ -232,6 +238,125 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
   Widget build(BuildContext context) => _active ? widget.builder(context) : widget.placeholder;
 }
 
+class _DeferredTopEvent extends StatelessWidget {
+  final bool enabled;
+  const _DeferredTopEvent({required this.enabled});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) return const SizedBox.shrink();
+    return const _DeferredHomeSection(
+      storageKey: 'topEvent',
+      placeholder: SizedBox(height: 1),
+      builder: _buildContent,
+    );
+  }
+
+  static Widget _buildContent(BuildContext _) => const TopEventCard();
+}
+
+class _DeferredAlertBanner extends StatelessWidget {
+  const _DeferredAlertBanner();
+
+  @override
+  Widget build(BuildContext context) => const _DeferredHomeSection(
+        storageKey: 'alerts',
+        placeholder: SizedBox(height: 1),
+        builder: _buildContent,
+      );
+
+  static Widget _buildContent(BuildContext _) => const AlertBanner();
+}
+
+class _HomeSectionHeader extends StatelessWidget {
+  final String title;
+  final String? accent;
+  final Widget? trailing;
+  const _HomeSectionHeader({required this.title, this.accent, this.trailing});
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    return Padding(
+      padding: EdgeInsets.only(top: wide ? 40 : 28, bottom: Space.l),
+      child: PosterSectionHeader(
+        title: title,
+        accent: accent,
+        trailing: trailing,
+        titleSize: wide ? 36 : 26,
+        textAlign: TextAlign.center,
+      ),
+    );
+  }
+}
+
+class _HomeErrorCard extends StatelessWidget {
+  final VoidCallback onRetry;
+  const _HomeErrorCard({super.key, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: onRetry,
+        child: PosterStateCard.error(
+          icon: Icons.refresh,
+          message: context.tr('loadError'),
+          retryLabel: context.tr('retry'),
+          onRetry: onRetry,
+        ),
+      );
+}
+
+class _DeferredNextMassCard extends StatelessWidget {
+  final bool? wideLayout;
+  const _DeferredNextMassCard({this.wideLayout});
+
+  @override
+  Widget build(BuildContext context) => _DeferredHomeSection(
+        storageKey: 'nextMass',
+        placeholder: const PosterStateCard.loading(
+          variant: PosterSurfaceVariant.espresso,
+          skeletonHeight: 168,
+        ),
+        builder: (_) => _HomeNextServiceCard(wideLayout: wideLayout),
+      );
+}
+
+class _HomeNextServiceCard extends ConsumerWidget {
+  final bool? wideLayout;
+  const _HomeNextServiceCard({this.wideLayout});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final showSchedule = ref.watch(featuresProvider.select((f) => f.routeEnabled('/mass-schedule')));
+    return NextMassCard(
+      cardKey: const Key('homeNextServiceCard'),
+      wideLayout: wideLayout,
+      showFullScheduleLink: showSchedule,
+    );
+  }
+}
+
+class _DeferredAnnouncementBanner extends StatelessWidget {
+  final FeatureSettings features;
+  const _DeferredAnnouncementBanner({required this.features});
+
+  @override
+  Widget build(BuildContext context) {
+    final rawLink = features.bannerLink.trim();
+    final canonicalPath = isInternalAppLink(rawLink) ? canonicalRoute(rawLink) : null;
+    final needsCustomStream = canonicalPath != null &&
+        ((canonicalPath.startsWith('/page/') && features.enabled(Sections.customPages)) ||
+            (canonicalPath.startsWith('/section/') && features.enabled(Sections.customSections)));
+    if (!needsCustomStream) return _AnnouncementBanner(features: features);
+    return _DeferredHomeSection(
+      storageKey: 'banner',
+      placeholder: const SizedBox(height: 1),
+      builder: (_) => _AnnouncementBanner(features: features),
+    );
+  }
+}
+
 class _MilestonesBlock extends StatelessWidget {
   const _MilestonesBlock();
 
@@ -239,15 +364,15 @@ class _MilestonesBlock extends StatelessWidget {
   Widget build(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionTitle(context.tr('ourStory'), accent: context.tr('accentStory')),
+          _HomeSectionHeader(title: context.tr('ourStory'), accent: context.tr('accentStory')),
           _DeferredHomeSection(
             storageKey: 'milestones',
-            placeholder: const SkeletonList(count: 4, itemHeight: 120),
+            placeholder: const PosterStateCard.loading(lineCount: 3, skeletonHeight: 120),
             builder: (_) => AsyncSection<List<Milestone>>(
               provider: milestonesProvider,
               retry: milestonesProvider,
               isEmpty: (d) => d.isEmpty,
-              loading: const SkeletonList(count: 4, itemHeight: 120),
+              loading: const PosterStateCard.loading(lineCount: 3, skeletonHeight: 120),
               builder: (context, items) => ResponsiveGrid(
                 children: [for (final m in items) MilestoneCard(m, key: ValueKey('homeMilestone-${m.id}'))],
               ),
@@ -255,6 +380,84 @@ class _MilestonesBlock extends StatelessWidget {
           ),
         ],
       );
+}
+
+class _HomeServiceTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final int? subtitleMaxLines;
+  final VoidCallback onTap;
+  const _HomeServiceTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.subtitleMaxLines,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    return MergeSemantics(
+      child: PosterSurfaceCard(
+        variant: PosterSurfaceVariant.parchment,
+        elevated: false,
+        padding: const EdgeInsets.all(Space.posterCard),
+        onTap: onTap,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ExcludeSemantics(
+              child: Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  gradient: pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: poster.gold.withValues(alpha: 0.28), width: kPosterBorderWidth),
+                ),
+                child: Icon(icon, color: pal.onBarAccent, size: 24),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: displayStyle(context, size: 21, color: pal.primary, height: 1.35)),
+                  if (subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: subtitleMaxLines,
+                      overflow: subtitleMaxLines != null ? TextOverflow.ellipsis : null,
+                      style: TextStyle(color: poster.parchmentMuted, fontSize: 13.5, height: 1.55),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          context.tr('learnMore'),
+                          style: TextStyle(color: pal.primary, fontWeight: FontWeight.w700, fontSize: 13),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 16, color: pal.primary)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _DirectoryBlock extends ConsumerWidget {
@@ -268,7 +471,7 @@ class _DirectoryBlock extends ConsumerWidget {
     final builtIn = [
       for (final d in _directory)
         if (features.routeEnabled(d.path))
-          DirectoryCard(
+          _HomeServiceTile(
             key: d.path == '/donations' ? const Key('homeDirectoryDonationsCard') : null,
             icon: d.icon,
             title: context.tr(d.title),
@@ -277,7 +480,7 @@ class _DirectoryBlock extends ConsumerWidget {
           ),
     ];
     final askCard = showAsk
-        ? DirectoryCard(
+        ? _HomeServiceTile(
             icon: Icons.auto_awesome_rounded,
             title: context.tr('ask'),
             subtitle: context.tr('dir_ask'),
@@ -300,7 +503,7 @@ class _DirectoryBlock extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionTitle(context.tr('directory'), accent: context.tr('accentServices')),
+        _HomeSectionHeader(title: context.tr('directory'), accent: context.tr('accentServices')),
         ResponsiveGrid(alignment: WrapAlignment.center, children: cards),
       ],
     );
@@ -325,7 +528,7 @@ class _DirectoryWithCustom extends ConsumerWidget {
     final cards = [
       ...builtIn,
       for (final c in customCats)
-        DirectoryCard(
+        _HomeServiceTile(
           key: ValueKey('dir-cat-${c.slug}'),
           icon: categoryIcon(c.icon),
           title: context.pick(c.nameAr, c.nameEn),
@@ -368,7 +571,7 @@ class _FeaturedPagesContent extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionTitle(context.tr('featuredPagesTitle')),
+          _HomeSectionHeader(title: context.tr('featuredPagesTitle')),
           if (pages.length == 1)
             Center(
               child: ConstrainedBox(
@@ -413,7 +616,7 @@ class _AnnouncementBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final text = context.pick(features.bannerAr, features.bannerEn);
+    final text = localProseDigits(context, context.pick(features.bannerAr, features.bannerEn));
     final rawLink = features.bannerLink.trim();
     final canonicalPath = isInternalAppLink(rawLink) ? canonicalRoute(rawLink) : null;
     final pages = canonicalPath != null &&
@@ -433,51 +636,82 @@ class _AnnouncementBanner extends ConsumerWidget {
           categories: categories,
         ) ??
         '';
-    final primary = context.pal.primary;
+    final pal = context.pal;
+    final poster = pal.poster;
+    final primary = pal.primary;
     final action = link.isEmpty
         ? null
-        : TextButton(
+        : OutlinedButton.icon(
             onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
-            child: Semantics(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: primary,
+              backgroundColor: poster.parchmentSurface,
+              side: BorderSide(color: poster.goldBorder, width: 1.2),
+              minimumSize: const Size(48, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: const StadiumBorder(),
+              textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+            ),
+            iconAlignment: IconAlignment.end,
+            icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
+            label: Semantics(
               label: actionSemanticLabel(context.tr('learnMore'), text),
               child: ExcludeSemantics(child: Text(context.tr('learnMore'))),
             ),
           );
     final headerRow = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        ExcludeSemantics(child: Padding(padding: const EdgeInsets.only(top: 2), child: Icon(Icons.campaign_outlined, color: primary))),
+        ExcludeSemantics(child: Icon(Icons.campaign_outlined, color: primary)),
         const SizedBox(width: 10),
-        Expanded(child: Text(text, style: const TextStyle(fontWeight: FontWeight.w700, height: 1.6))),
+        Expanded(child: Text(text, style: TextStyle(fontWeight: FontWeight.w700, height: 1.6, color: poster.parchmentInk))),
       ],
     );
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: context.pal.ornament.withValues(alpha: 0.16),
+        color: poster.parchmentSurface,
         borderRadius: BorderRadius.circular(kBannerRadius),
-        border: Border.all(color: context.pal.ornament.withValues(alpha: 0.6)),
+        border: Border.all(color: poster.goldBorder),
+        boxShadow: pal.panelShadow,
       ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final stack = action != null &&
-              (constraints.maxWidth < 420 || MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.4);
-          if (stack) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                headerRow,
-                const SizedBox(height: 4),
-                Align(alignment: AlignmentDirectional.centerEnd, child: action),
-              ],
-            );
-          }
-          return Row(children: [
-            Expanded(child: headerRow),
-            if (action != null) ...[const SizedBox(width: 8), action],
-          ]);
-        },
+      child: Stack(
+        children: [
+          PositionedDirectional(
+            top: 0,
+            bottom: 0,
+            start: 0,
+            width: 5,
+            child: ColoredBox(color: primary),
+          ),
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(21, 12, 16, 12),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final stack = action != null &&
+                    (constraints.maxWidth < 420 || MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.4);
+                if (stack) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      headerRow,
+                      const SizedBox(height: 8),
+                      Align(alignment: AlignmentDirectional.centerEnd, child: action),
+                    ],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(child: headerRow),
+                    if (action != null) ...[const SizedBox(width: 14), action],
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -512,18 +746,19 @@ class _Hero extends ConsumerWidget {
 
     final text = Column(crossAxisAlignment: CrossAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
       if (hasError)
-        TextScrim(
-          opacity: 0.84,
-          child: ErrorState(
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: _HomeErrorCard(
             key: const Key('heroError'),
             onRetry: () => ref.invalidate(settingsProvider),
           ),
         )
-      else if (s == null) ...[
-        const SkeletonBox(height: 34, width: 300),
-        const SizedBox(height: 12),
-        const SkeletonBox(height: 20, width: 220),
-      ] else ...[
+      else if (s == null)
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: const PosterStateCard.loading(lineCount: 2),
+        )
+      else ...[
         TextScrim(
           opacity: 0.84,
           child: Padding(
@@ -546,54 +781,83 @@ class _Hero extends ConsumerWidget {
         ],
       ],
       const SizedBox(height: 20),
-      Wrap(
-        key: const Key('heroCtaCluster'),
-        alignment: WrapAlignment.center,
-        spacing: 12,
-        runSpacing: 10,
-        children: [
-          if (f.routeEnabled('/mass-schedule'))
-            FilledButton.icon(
-              onPressed: () => context.go('/mass-schedule'),
-              icon: const Icon(Icons.access_time_filled_rounded, size: 20),
-              label: Text(context.tr('massSchedule')),
-            ),
-          if (f.routeEnabled('/readings'))
-            OutlinedButton.icon(
-              key: const Key('heroReadingsButton'),
-              onPressed: () => context.go('/readings/$readingsIso'),
-              icon: const Icon(Icons.menu_book_rounded, size: 20),
-              label: Text(context.tr('readings')),
-            ),
-          if (f.routeEnabled('/donations'))
-            OutlinedButton.icon(
-              key: const Key('heroDonationsButton'),
-              onPressed: () => context.go('/donations'),
-              icon: const Icon(Icons.card_giftcard_rounded, size: 20),
-              label: Text(context.tr('donations')),
-            ),
-          if (f.routeEnabled('/about'))
-            OutlinedButton.icon(
-              onPressed: () => context.go('/about'),
-              icon: const Icon(Icons.church_outlined, size: 20),
-              label: Text(context.tr('aboutChurchCta')),
-            )
-          else if (f.routeEnabled('/contact'))
-            OutlinedButton.icon(
-              onPressed: () => context.go('/contact'),
-              icon: const Icon(Icons.call_rounded, size: 20),
-              label: Text(context.tr('contact')),
-            ),
-        ],
-      ),
+      () {
+        final pal = context.pal;
+        final poster = pal.poster;
+        final hasNavbar = Scaffold.maybeOf(context)?.hasAppBar ?? false;
+        final secondaryStyle = OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          backgroundColor: poster.parchmentSurface.withValues(alpha: pal.dark ? 0.92 : 0.94),
+          foregroundColor: poster.parchmentInk,
+          side: BorderSide(color: poster.goldBorder, width: 1.3),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14.5),
+        );
+        return Wrap(
+          key: const Key('heroCtaCluster'),
+          alignment: WrapAlignment.center,
+          spacing: 12,
+          runSpacing: 10,
+          children: [
+            if (f.routeEnabled('/mass-schedule'))
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: () => context.go('/mass-schedule'),
+                icon: const Icon(Icons.access_time_filled_rounded, size: 20),
+                label: Text(hasNavbar
+                    ? context.pick('جدول الصلوات اليوم', "Today's prayer schedule")
+                    : context.tr('massSchedule')),
+              ),
+            if (f.routeEnabled('/readings'))
+              OutlinedButton.icon(
+                key: const Key('heroReadingsButton'),
+                style: secondaryStyle,
+                onPressed: () => context.go('/readings/$readingsIso'),
+                icon: Icon(Icons.menu_book_rounded, size: 20, color: pal.primary),
+                label: Text(context.tr('readings')),
+              ),
+            if (f.routeEnabled('/donations'))
+              OutlinedButton.icon(
+                key: const Key('heroDonationsButton'),
+                style: secondaryStyle,
+                onPressed: () => context.go('/donations'),
+                icon: Icon(Icons.card_giftcard_rounded, size: 20, color: pal.primary),
+                label: Text(context.tr('donations')),
+              ),
+            if (f.routeEnabled('/about'))
+              OutlinedButton.icon(
+                style: secondaryStyle,
+                onPressed: () => context.go('/about'),
+                icon: Icon(Icons.church_outlined, size: 20, color: pal.primary),
+                label: Text(context.tr('aboutChurchCta')),
+              )
+            else if (f.routeEnabled('/contact'))
+              OutlinedButton.icon(
+                style: secondaryStyle,
+                onPressed: () => context.go('/contact'),
+                icon: Icon(Icons.call_rounded, size: 20, color: pal.primary),
+                label: Text(context.tr('contact')),
+              ),
+          ],
+        );
+      }(),
       if (s != null) ...[
-        const SizedBox(height: 24),
+        const SizedBox(height: 18),
         // Verse of the day (settings/features.dailyVerse, ADR-024 / ADR-172):
         // placed below the primary CTAs so post-idle hydration fades in
         // smoothly without shifting any interactive button above it.
         const HeroVerse(),
       ],
     ]);
+
+    final sealDpr = math.min(MediaQuery.devicePixelRatioOf(context), kHeroMaxDpr);
+    final heroSealCacheW = (72 * sealDpr).round().clamp(1, ChurchSeal.pixelWidth);
+    final hasNavbarSeal = Scaffold.maybeOf(context)?.hasAppBar ?? false;
 
     return ConstrainedBox(
       key: const Key('homeHero'),
@@ -602,7 +866,7 @@ class _Hero extends ConsumerWidget {
       child: Stack(children: [
         Positioned.fill(
           child: HeroStage(
-            image: narrow ? ArtAssets.heroTall : ArtAssets.heroWide,
+            image: ArtAssets.heroForWidth(w),
             alignment: Alignment.bottomCenter,
             motion: ref.watch(effectiveHeroMotionProvider),
             tint: f.heroSeasonTint,
@@ -610,12 +874,24 @@ class _Hero extends ConsumerWidget {
             poster: narrow ? ArtAssets.heroPosterTall : ArtAssets.heroPoster,
           ),
         ),
+        if (wide && !hasNavbarSeal)
+          PositionedDirectional(
+            top: 20,
+            end: 24,
+            child: PosterSealMedallion(
+              key: const Key('homeHeroSeal'),
+              size: 72,
+              image: const AssetImage(ChurchSeal.asset),
+              slotCacheWidth: heroSealCacheW,
+              decorative: true,
+            ),
+          ),
         Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(pad, wide ? 56 : 52, pad, wide ? 260 : 220),
+              padding: EdgeInsets.fromLTRB(pad, wide ? 44 : 44, pad, wide ? 210 : 170),
               child: SizedBox(width: double.infinity, child: text),
             ),
           ),
@@ -636,7 +912,7 @@ class _PatronsTeaser extends ConsumerWidget {
   static const _skeleton = Padding(
     key: Key('patronsBandSkeleton'),
     padding: EdgeInsets.only(top: 28),
-    child: SkeletonBox(height: 240, radius: 28),
+    child: PosterStateCard.loading(lineCount: 3, skeletonHeight: 200),
   );
 
   @override
@@ -728,8 +1004,10 @@ class _PatronsTeaserContent extends ConsumerWidget {
           if (path != null) DetailsLink(path: path, title: name, id: saint.id),
         ],
       );
-      return WarmPanel(
+      return PosterSurfaceCard(
         key: ValueKey('homePatron-${saint.id}'),
+        variant: PosterSurfaceVariant.parchment,
+        elevated: false,
         padding: EdgeInsets.zero,
         child: DetailTapArea(
           path: path,
@@ -752,72 +1030,121 @@ class _PatronsTeaserContent extends ConsumerWidget {
     final showPaintedMoses = !saints.any((s) => s.id == 'moses-black' && f.showImages && s.image != null);
     final showPaintedMaximus = !saints.any((s) => s.id == 'maximus-domadius' && f.showImages && s.image != null);
     final panels = ResponsiveGrid(maxColumns: 2, minItemWidth: 380, spacing: 18, children: [for (final s in saints.take(2)) saintPanel(s)]);
+    final pal = context.pal;
 
     return Padding(
       padding: const EdgeInsets.only(top: 28),
-      child: ClipRRect(
-        key: const Key('patronsBand'),
-        borderRadius: BorderRadius.circular(28),
-        child: Stack(children: [
-          // Lazy: the band is below the fold on every screen.
-          Positioned.fill(
-            child: LazyArt(
-              placeholder: ColoredBox(color: context.pal.surfaceAlt),
-              builder: (_) => ExcludeSemantics(
-                child: sceneArt(
-                  context,
-                  Image.asset(
-                    ArtAssets.nile,
-                    fit: BoxFit.cover,
-                    alignment: const Alignment(0, 0.2),
-                    cacheWidth: heroCacheWidth(context, ArtAssets.nile),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(28),
+          boxShadow: [
+            BoxShadow(color: pal.shadow(0.14), blurRadius: 24, offset: const Offset(0, 8), spreadRadius: -8),
+          ],
+        ),
+        child: ClipRRect(
+          key: const Key('patronsBand'),
+          borderRadius: BorderRadius.circular(28),
+          child: Stack(children: [
+            // Lazy: the band is below the fold on every screen.
+            Positioned.fill(
+              child: LazyArt(
+                placeholder: ColoredBox(color: pal.surfaceAlt),
+                builder: (_) => ExcludeSemantics(
+                  child: sceneArt(
+                    context,
+                    Image.asset(
+                      ArtAssets.nile,
+                      fit: BoxFit.cover,
+                      alignment: const Alignment(0, 0.2),
+                      cacheWidth: heroCacheWidth(context, ArtAssets.nile),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          if (wide && showPaintedMoses)
-            PositionedDirectional(
-              start: -10,
-              bottom: 0,
-              width: 230,
-              child: LazyArt(
-                placeholder: const SizedBox(height: 280),
-                builder: (_) => _PaintedPatron(ArtAssets.saintMoses),
-              ),
-            ),
-          if (wide && showPaintedMaximus)
-            PositionedDirectional(
-              end: -10,
-              bottom: 0,
-              width: 230,
-              child: LazyArt(
-                placeholder: const SizedBox(height: 280),
-                builder: (_) => _PaintedPatron(ArtAssets.saintMaximusDomadius),
-              ),
-            ),
-          Padding(
-            // Top room so the title glow fades out before the band's edge.
-            padding: EdgeInsetsDirectional.fromSTEB(
-              wide && showPaintedMoses ? 190 : (narrow ? 12 : 24),
-              36,
-              wide && showPaintedMaximus ? 190 : (narrow ? 12 : 24),
-              28,
-            ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              TextScrim(
-                opacity: 0.8,
-                bleed: const EdgeInsets.symmetric(horizontal: 56, vertical: 28),
-                child: SectionTitle(
-                  context.tr('patronsOfOurChurch'),
-                  accent: context.tr('accentPatrons'),
-                  trailing: TextButton(onPressed: () => context.go('/about'), child: Text(context.tr('aboutChurchCta'))),
+            // Soft top/bottom mist fade so the Nile band dissolves gently into the page canvas.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ExcludeSemantics(
+                  child: DecoratedBox(
+                    key: const Key('patronsBandEdgeFade'),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          pal.background.withValues(alpha: 0.72),
+                          pal.background.withValues(alpha: 0.0),
+                          pal.background.withValues(alpha: 0.0),
+                          pal.background.withValues(alpha: 0.62),
+                        ],
+                        stops: const [0.0, 0.16, 0.84, 1.0],
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              panels,
-            ]),
-          ),
-        ]),
+            ),
+            if (wide && showPaintedMoses)
+              PositionedDirectional(
+                start: -10,
+                bottom: 0,
+                width: 230,
+                child: LazyArt(
+                  placeholder: const SizedBox(height: 280),
+                  builder: (_) => _PaintedPatron(ArtAssets.saintMoses),
+                ),
+              ),
+            if (wide && showPaintedMaximus)
+              PositionedDirectional(
+                end: -10,
+                bottom: 0,
+                width: 230,
+                child: LazyArt(
+                  placeholder: const SizedBox(height: 280),
+                  builder: (_) => _PaintedPatron(ArtAssets.saintMaximusDomadius),
+                ),
+              ),
+            Padding(
+              // Top room so the title glow fades out before the band's edge.
+              padding: EdgeInsetsDirectional.fromSTEB(
+                wide && showPaintedMoses ? 190 : (narrow ? 12 : 24),
+                36,
+                wide && showPaintedMaximus ? 190 : (narrow ? 12 : 24),
+                28,
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                TextScrim(
+                  opacity: 0.8,
+                  bleed: const EdgeInsets.symmetric(horizontal: 56, vertical: 28),
+                  child: _HomeSectionHeader(
+                    title: context.tr('patronsOfOurChurch'),
+                    accent: context.tr('accentPatrons'),
+                    trailing: Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: OutlinedButton.icon(
+                        onPressed: () => context.go('/about'),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          backgroundColor: pal.poster.parchmentSurface,
+                          foregroundColor: pal.primary,
+                          side: BorderSide(color: pal.poster.goldBorder, width: 1.3),
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                          shape: const StadiumBorder(),
+                          textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14),
+                        ),
+                        iconAlignment: IconAlignment.end,
+                        icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
+                        label: Text(context.tr('aboutChurchCta')),
+                      ),
+                    ),
+                  ),
+                ),
+                panels,
+              ]),
+            ),
+          ]),
+        ),
       ),
     );
   }
@@ -830,24 +1157,40 @@ class _PaintedPatron extends StatelessWidget {
   const _PaintedPatron(this.asset);
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-        child: ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (r) => const RadialGradient(
-            radius: 0.62,
-            colors: [Color(0xFF000000), Color(0xFF000000), Color(0x00000000)], // palette-exempt: alpha mask
-            stops: [0, 0.6, 1],
-          ).createShader(r),
-          child: AspectRatio(
-            aspectRatio: 4 / 5,
-            child: Image.asset(
+  Widget build(BuildContext context) {
+    final scrim = context.pal.surfaceAlt;
+    return ExcludeSemantics(
+      child: AspectRatio(
+        aspectRatio: 4 / 5,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.asset(
               asset,
               fit: BoxFit.cover,
               cacheWidth: slotCacheWidth(context, asset, 230),
             ),
-          ),
+            IgnorePointer(
+              child: DecoratedBox(
+                key: const Key('paintedPatronFade'),
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    radius: 0.62,
+                    colors: [
+                      scrim.withValues(alpha: 0),
+                      scrim.withValues(alpha: 0),
+                      scrim,
+                    ],
+                    stops: const [0, 0.6, 1],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
-      );
+      ),
+    );
+  }
 }
 
 class _QuickContacts extends ConsumerWidget {
@@ -858,30 +1201,59 @@ class _QuickContacts extends ConsumerWidget {
     return AsyncSection<ChurchSettings>(
       provider: settingsProvider,
       retry: settingsProvider,
-      loading: const SkeletonBox(height: 200, radius: 20),
-      builder: (context, s) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              ExcludeSemantics(child: Icon(Icons.call_rounded, color: context.pal.primary)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(context.tr('phones'),
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: context.pal.primary)),
+      loading: const PosterStateCard.loading(skeletonHeight: 168),
+      builder: (context, s) {
+        final pal = context.pal;
+        final poster = pal.poster;
+        return PosterSurfaceCard(
+          key: const Key('homeQuickContactsCard'),
+          variant: PosterSurfaceVariant.parchment,
+          padding: const EdgeInsets.all(Space.m),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(children: [
+                    ExcludeSemantics(child: Icon(Icons.call_rounded, color: pal.primary)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(context.tr('phones'),
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: pal.primary)),
+                    ),
+                  ]),
+                  const SizedBox(height: 10),
+                  for (final p in s.phones.take(3)) PhoneRow(phone: p),
+                ],
               ),
-            ]),
-            const SizedBox(height: 8),
-            for (final p in s.phones.take(3)) PhoneRow(phone: p),
-            const SizedBox(height: 6),
-            TextButton.icon(
-              onPressed: () => context.go('/contact'),
-              icon: const Icon(Icons.more_horiz),
-              label: Text(context.tr('contact')),
-            ),
-          ]),
-        ),
-      ),
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: OutlinedButton.icon(
+                    onPressed: () => context.go('/contact'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: pal.primary,
+                      backgroundColor: pal.dark ? pal.primary.withValues(alpha: 0.14) : poster.parchmentSurface,
+                      side: BorderSide(color: poster.goldBorder, width: 1.2),
+                      minimumSize: const Size(48, 48),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      shape: const StadiumBorder(),
+                      textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                    iconAlignment: IconAlignment.end,
+                    icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
+                    label: Text(context.tr('contact')),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -907,7 +1279,10 @@ class PhoneRow extends StatelessWidget {
               Text(context.pick(phone.labelAr, phone.labelEn), style: TextStyle(color: context.pal.muted, fontSize: 12)),
               Directionality(
                 textDirection: TextDirection.ltr,
-                child: Text(phone.number, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.5)),
+                child: Text(
+                  phone.number,
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.5),
+                ),
               ),
             ]),
           ),
@@ -990,7 +1365,7 @@ class HeroVerse extends ConsumerWidget {
   const HeroVerse({super.key});
 
   static Widget _loadingSlot(BuildContext context) =>
-      SizedBox(key: const Key('heroVerseLoading'), height: MediaQuery.sizeOf(context).width < 600 ? 148 : 124);
+      SizedBox(key: const Key('heroVerseLoading'), height: MediaQuery.sizeOf(context).width < 600 ? 148 : 152);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1031,77 +1406,80 @@ class HeroVerse extends ConsumerWidget {
     // the Arabic text with its Arabic reference (never mixed).
     final shown = verse.display(english: !context.isAr);
     final reference = shown.ref;
-    final ground = context.pal.background;
+    final ground = context.pal.poster.parchmentSurface;
     final readingsEnabled = features.routeEnabled('/readings');
     final readingsPath = '/readings/${isoDate(liturgicalDate)}?tab=verse';
 
     final verseContent = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
-      child: TextScrim(
+      child: PosterSurfaceCard(
         key: const Key('heroVerse'),
-        opacity: ThemePalette.verseScrimAlpha,
-        bleed: const EdgeInsets.symmetric(horizontal: 64, vertical: 40),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: narrow ? 8 : 26, vertical: 6),
-          child: Semantics(
-            container: true,
-            label: context.tr('dailyVerse'),
-            child: Column(children: [
-              Semantics(
-                attributedLabel: !context.isAr && shown.rtl
-                    ? localizedAttributedString('«${shown.text}»', locale: const Locale('ar'))
-                    : null,
-                child: HaloText(shown.rtl ? '«${shown.text}»' : '“${shown.text}”',
-                    key: const Key('dailyVerseText'),
-                    ground: ground,
-                    textAlign: TextAlign.center,
-                    textDirection: shown.rtl ? TextDirection.rtl : TextDirection.ltr,
-                    style: AppFonts.script(
-                        size: shown.rtl ? (narrow ? 20 : 24) : (narrow ? 18 : 22),
-                        color: context.pal.ink,
-                        height: shown.rtl ? 1.8 : 1.5)),
-              ),
-              if (reference.isNotEmpty) ...[
-                () {
-                  final refRtl = shown.rtl || reference != verse.refEn.trim();
-                  final displayRef = formatBidiScriptureRef(reference, isRtl: refRtl);
-                  return Semantics(
-                    attributedLabel: !context.isAr && refRtl
-                        ? localizedAttributedString(reference, locale: const Locale('ar'))
-                        : null,
-                    child: HaloText(displayRef,
-                        key: const Key('dailyVerseRef'),
-                        ground: ground,
-                        textDirection: refRtl ? TextDirection.rtl : TextDirection.ltr,
-                        style: TextStyle(color: context.pal.goldText, fontSize: 13, fontWeight: FontWeight.w700)),
-                  );
-                }(),
-              ],
-              const SizedBox(height: 4),
-              Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
-                if (readingsEnabled)
-                  Flexible(
-                    child: TextButton.icon(
-                      key: const Key('heroVerseReadingsLink'),
-                      onPressed: () => context.go(readingsPath),
-                      style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: context.pal.primary),
-                      icon: const Icon(Icons.menu_book_rounded, size: 16),
-                      label: Text(context.tr('readReadings'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ),
-                  ),
-                CompactShareButton(
-                  key: const Key('heroVerseShareButton'),
-                  title: context.tr('dailyVerse'),
-                  color: context.pal.primary,
-                  onTap: () => shareCardText(
-                    context,
-                    title: context.tr('dailyVerse'),
-                    text: formatVerseShareText(verse: shown.text, ref: reference, path: readingsEnabled ? readingsPath : '/', english: !context.isAr),
+        variant: PosterSurfaceVariant.parchment,
+        radius: 24,
+        padding: EdgeInsets.symmetric(horizontal: narrow ? 14 : 28, vertical: narrow ? 12 : 16),
+        child: Semantics(
+          container: true,
+          label: context.tr('dailyVerse'),
+          child: Column(children: [
+            Semantics(
+              attributedLabel: !context.isAr && shown.rtl
+                  ? localizedAttributedString('«${shown.text}»', locale: const Locale('ar'))
+                  : null,
+              child: HaloText(shown.rtl ? '«${shown.text}»' : '“${shown.text}”',
+                  key: const Key('dailyVerseText'),
+                  ground: ground,
+                  outline: 1.0,
+                  textAlign: TextAlign.center,
+                  textDirection: shown.rtl ? TextDirection.rtl : TextDirection.ltr,
+                  style: AppFonts.script(
+                      size: shown.rtl ? (narrow ? 20 : 24) : (narrow ? 18 : 22),
+                      color: context.pal.poster.parchmentInk,
+                      height: shown.rtl ? 1.8 : 1.5)),
+            ),
+            if (reference.isNotEmpty) ...[
+              () {
+                final refRtl = shown.rtl || reference != verse.refEn.trim();
+                final displayRef = formatBidiScriptureRef(
+                  refRtl ? localProseDigits(context, reference) : reference,
+                  isRtl: refRtl,
+                );
+                return Semantics(
+                  attributedLabel: !context.isAr && refRtl
+                      ? localizedAttributedString(reference, locale: const Locale('ar'))
+                      : null,
+                  child: HaloText(displayRef,
+                      key: const Key('dailyVerseRef'),
+                      ground: ground,
+                      outline: 0.5,
+                      textDirection: refRtl ? TextDirection.rtl : TextDirection.ltr,
+                      style: TextStyle(color: context.pal.goldText, fontSize: 13, fontWeight: FontWeight.w700)),
+                );
+              }(),
+            ],
+            const SizedBox(height: 4),
+            Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
+              if (readingsEnabled)
+                Flexible(
+                  child: TextButton.icon(
+                    key: const Key('heroVerseReadingsLink'),
+                    onPressed: () => context.go(readingsPath),
+                    style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: context.pal.primary),
+                    icon: const Icon(Icons.menu_book_rounded, size: 16),
+                    label: Text(context.tr('readReadings'), maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ),
-              ]),
+              CompactShareButton(
+                key: const Key('heroVerseShareButton'),
+                title: context.tr('dailyVerse'),
+                color: context.pal.primary,
+                onTap: () => shareCardText(
+                  context,
+                  title: context.tr('dailyVerse'),
+                  text: formatVerseShareText(verse: shown.text, ref: reference, path: readingsEnabled ? readingsPath : '/', english: !context.isAr),
+                ),
+              ),
             ]),
-          ),
+          ]),
         ),
       ),
     );

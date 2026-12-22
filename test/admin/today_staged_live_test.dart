@@ -100,7 +100,7 @@ Future<void> _saveLiveUrl(WidgetTester tester, String url) async {
   await tester.pump();
   await tester.enterText(field, url);
   await tester.pump();
-  final save = find.byKey(const Key('editor-save'));
+  final save = find.byKey(const ValueKey('unsaved-bar-save'));
   await tester.ensureVisible(save);
   await tester.pump();
   await tester.tap(save);

@@ -1,3 +1,4 @@
+import 'admin/admin_test_helpers.dart' show triggerDocEditorSave;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -943,7 +944,7 @@ void main() {
       Map<String, dynamic>? saved;
       await tester.pumpWidget(editor(media: media, onSaved: (d) => saved = d));
       await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'القديس');
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved!['image'], isNull); // no image is fine
       expect(media.docs, isEmpty);
@@ -956,7 +957,7 @@ void main() {
       expect(find.byKey(const Key('imagePreviewPending')), findsOneWidget);
       expect(media.docs, isEmpty); // nothing stored before save
       await tester.enterText(find.byKey(const Key('imageAltInput')), 'Icon of the saint');
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved!['image'], {'source': 'inline', 'mediaId': 'm0', 'alt': 'Icon of the saint', 'w': 800, 'h': 600});
       expect(media.docs.keys, ['m0']);
@@ -988,7 +989,7 @@ void main() {
       await tester.enterText(find.byKey(const Key('imageUrlInput')), 'https://img.example.org/a.jpg');
       await tester.tap(find.byKey(const Key('imageUrlOk')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, {
         'image': {'source': 'url', 'url': 'https://img.example.org/a.jpg'}
@@ -1016,7 +1017,7 @@ void main() {
       await tester.tap(find.byKey(const Key('imageRemoveBtn')));
       await tester.pumpAndSettle();
       expect(find.text('No image (optional)'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(saved, {'image': null});
       expect(media.deleted, ['old']);
@@ -1037,7 +1038,7 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'القديس');
       await tester.tap(find.byKey(const Key('imageUploadBtn')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(media2.deleted, ['m0']);
       expect(find.byKey(const Key('imagePreviewPending')), findsOneWidget); // can retry
@@ -1081,7 +1082,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('imageUploadBtn')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(media.deleted, isEmpty);
@@ -1202,7 +1203,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('field-youtubeUrl')), findsNothing);
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(calls, isEmpty);
       expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
@@ -1235,7 +1236,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<IconButton>(find.byKey(const ValueKey('galleryUp-0'))).onPressed, isNull);
       expect(tester.widget<IconButton>(find.byKey(const ValueKey('galleryDown-1'))).onPressed, isNull);
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(calls, [
         {
@@ -1258,7 +1259,7 @@ void main() {
       expect(find.text('8 of 8'), findsOneWidget);
       expect(tester.widget<OutlinedButton>(find.byKey(const Key('galleryUploadBtn'))).onPressed, isNull);
       expect(tester.widget<OutlinedButton>(find.byKey(const Key('galleryUrlBtn'))).onPressed, isNull);
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect((calls.single['gallery'] as List).length, 8);
       expect(media.deleted, isEmpty);
@@ -1279,7 +1280,7 @@ void main() {
       await expand(tester, 'media');
       await tester.tap(find.byKey(const Key('galleryUploadBtn')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(calls, hasLength(3));
       expect(calls[0]['nameAr'], 'القديس');
@@ -1319,7 +1320,7 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'ب');
       await expand(tester, 'media');
       await tester.enterText(find.byKey(const ValueKey('galleryAlt-0')), 'Icon');
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(calls, [
         {'nameEn': 'St Moses', 'detailsAr': 'جديد'},
@@ -1359,7 +1360,7 @@ void main() {
       await expand(tester, 'media');
       await tester.tap(find.byKey(const ValueKey('galleryRemove-0')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(calls.single, {
         'gallery': [
@@ -1389,7 +1390,7 @@ void main() {
       await expand(tester, 'media');
       await tester.tap(find.byKey(const Key('galleryUploadBtn')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(calls, [
         {'nameEn': 'St Moses'}
@@ -1398,7 +1399,7 @@ void main() {
       expect(find.byKey(const Key('galleryPreviewPending')), findsOneWidget, reason: 'can retry');
       failGallery = false;
       calls.clear();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(calls, [
         {
@@ -1433,13 +1434,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('galleryUploadBtn')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       // The new cover (m0) is stored by the first write; the gallery write failed.
       expect(calls.single['image'], containsPair('mediaId', 'm0'));
       expect(media.deleted, ['m1'], reason: 'only the unsaved gallery upload is rolled back');
       failGallery = false;
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(calls.last.keys, ['gallery']);
       expect(media.deleted, ['m1', 'c1'], reason: 'the replaced cover is cleaned up after the retry');
@@ -1457,7 +1458,7 @@ void main() {
       await tester.pumpAndSettle();
       await expand(tester, 'details');
       await tester.enterText(find.byKey(const ValueKey('field-valueEn')), 'July 3');
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(calls, [
         {
@@ -1469,7 +1470,7 @@ void main() {
       expect(find.text('Enter a title in Arabic or English'), findsNothing);
       calls.clear();
       await tester.enterText(find.byKey(const ValueKey('field-titleEn')), ' ');
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
       expect(calls, isEmpty);
       expect(find.text('Enter a title in Arabic or English'), findsOneWidget);

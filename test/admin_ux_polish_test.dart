@@ -1,3 +1,4 @@
+import 'admin/admin_test_helpers.dart' show triggerDocEditorSave;
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -466,7 +467,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('imageUploadBtn')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(mediaStale.docs.containsKey('m0'), isTrue);
@@ -493,7 +494,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('imageUploadBtn')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pumpAndSettle();
 
       expect(mediaOther.released, [('m0', 'saints/s1')]);
@@ -566,7 +567,7 @@ void main() {
 
       await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'القديس المحدّث');
       await tester.pump();
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pump();
 
       expect(find.text('جارٍ الحفظ…'), findsWidgets);
@@ -621,7 +622,7 @@ void main() {
       await tester.enterText(find.widgetWithText(TextField, 'فقرة أولى'), 'فقرة محدثة');
       await tester.pump();
 
-      await tester.tap(find.byKey(const Key('editor-save')));
+      await triggerDocEditorSave(tester);
       await tester.pump();
       expect(find.text('جارٍ الحفظ…'), findsWidgets);
 

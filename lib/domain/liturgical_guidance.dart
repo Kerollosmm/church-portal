@@ -140,6 +140,13 @@ const List<_SuggestionEntry> _resurrectionSuggestions = [
   (Sections.contactInfo, 'أرقام تليفونات الكنيسة', 'Church phone numbers'),
 ];
 
+const List<_SuggestionEntry> _apostlesSuggestions = [
+  (Sections.schedule, 'مواعيد قداسات صوم الرسل إيه؟', "What are the Apostles' Fast liturgy times?"),
+  (Sections.dailyVerse, 'قراءات اليوم في صوم الرسل إيه؟', "What are today's readings during the Apostles' Fast?"),
+  (Sections.meetings, 'مواعيد الاجتماعات الأسبوعية', 'Weekly meetings schedule'),
+  (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
+];
+
 const List<_SuggestionEntry> _defaultSuggestions = [
   (Sections.schedule, 'مواعيد قداسات بكرة إيه؟', "What are tomorrow's liturgy times?"),
   (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
@@ -153,21 +160,25 @@ const List<(List<String> keys, List<_SuggestionEntry> candidates)> _seasonalSugg
   ([SeasonKeys.greatLent], _greatLentSuggestions),
   (['revival_mary', SeasonKeys.marian], _marianSuggestions),
   (['resurrection', SeasonKeys.pascha], _resurrectionSuggestions),
+  ([SeasonKeys.apostles], _apostlesSuggestions),
 ];
 
 /// Built-in bilingual starter questions shown under the welcome message on
 /// `/ask` when no custom suggestions are configured in admin settings.
 ///
 /// Adapts to [activeSeasonKeys] (including `holy_week`, `kiahk`, `great_lent`,
-/// `revival_mary`/`marian`, and `resurrection`/`pascha`), omitting paused
-/// meetings and regular weekly mass prompts during Holy Week, and filtering
-/// every candidate by [enabled].
+/// `revival_mary`/`marian`, `resurrection`/`pascha`, and `apostles`), falling
+/// back to the pure-Dart local Coptic season for [liturgicalDate] when no
+/// explicit season key matches, omitting paused meetings and regular weekly
+/// mass prompts during Holy Week, and filtering every candidate by [enabled].
 List<String> defaultAssistantSuggestions({
   required bool arabic,
   required bool Function(String section) enabled,
   Iterable<String> activeSeasonKeys = const [],
+  DateTime? liturgicalDate,
 }) {
-  final candidates = _candidatesForSeasons(_normalizeSeasonKeys(activeSeasonKeys));
+  final explicit = _candidatesForSeasons(_normalizeSeasonKeys(activeSeasonKeys));
+  final candidates = explicit ?? _candidatesForDate(liturgicalDate) ?? _defaultSuggestions;
   return [
     for (final (section, ar, en) in candidates)
       if (enabled(section)) (arabic ? ar : en),
@@ -179,11 +190,17 @@ Set<String> _normalizeSeasonKeys(Iterable<String> rawKeys) => {
         if (k.trim().isNotEmpty) k.trim().toLowerCase(),
     };
 
-List<_SuggestionEntry> _candidatesForSeasons(Set<String> keys) {
+List<_SuggestionEntry>? _candidatesForSeasons(Set<String> keys) {
   for (final (seasonKeys, candidates) in _seasonalSuggestionGroups) {
     if (seasonKeys.any(keys.contains)) return candidates;
   }
-  return _defaultSuggestions;
+  return null;
+}
+
+List<_SuggestionEntry>? _candidatesForDate(DateTime? liturgicalDate) {
+  if (liturgicalDate == null) return null;
+  final key = localLiturgicalSeasonKey(liturgicalDate);
+  return key == null ? null : _candidatesForSeasons({key});
 }
 
 String _pickLocale(String ar, String en, {required bool arabic}) {

@@ -102,7 +102,7 @@ Future<void> _verifySeasonOverlapSaves(WidgetTester tester, CollectionDef def, L
 
   await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'نهضة الأنبا موسى ٢٠٢٧');
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saved, isNotNull);
 }
@@ -125,7 +125,7 @@ Future<void> _verifySeasonBlockedSave(
     onSave: (_) async => saveCalls++,
   )));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(saveCalls, 0);
   expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
@@ -151,7 +151,7 @@ Future<void> _testSeasonKeyChange(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   // Tap save -> confirm dialog lists 2 affected services; cancel writes nothing
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(find.byKey(const Key('seasonKeyChangeDialog')), findsOneWidget);
   expect(find.textContaining('2 service(s) currently reference'), findsOneWidget);
@@ -162,7 +162,7 @@ Future<void> _testSeasonKeyChange(WidgetTester tester) async {
   expect([repo.batchCalls, repo.updates, repo.savedDocs, repo.savedPaths, repo.deletedIds], everyElement(isEmpty));
 
   // Save again and choose "Move services & save"
-  await tester.tap(find.byKey(const Key('editor-save')));
+  await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const Key('seasonKeyChange-move')));
   await tester.pumpAndSettle();

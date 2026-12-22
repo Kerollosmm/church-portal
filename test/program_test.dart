@@ -10,6 +10,7 @@ import 'package:church_portal/data/admin_repository.dart' show AdminRoles;
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/program.dart' show isValidAttachmentUrl;
 import 'package:church_portal/domain/schedule.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_page.dart' show adminDestinations;
@@ -73,6 +74,16 @@ void main() {
       expect(ProgramInfo.fromMap(const {'attachmentUrl': 'javascript:alert(1)'}).hasAttachment, isFalse);
       expect(ProgramInfo.fromMap(const {'venue': 'Lower Hall'}).venue, '');
       expect(ProgramInfo.fromMap(const {'speakerAr': 5}).speakerAr, '');
+    });
+
+    test('accepts domain-independent /media/... PDF paths and rejects traversal/malformed links (#476)', () {
+      final mediaPdf = ProgramInfo.fromMap(const {'attachmentUrl': '/media/seasons/holy-week-2027.pdf'});
+      expect(mediaPdf.hasAttachment, isTrue);
+      expect(mediaPdf.attachmentUrl, '/media/seasons/holy-week-2027.pdf');
+      for (final bad in const ['', '   ', '/media/../secret.pdf', 'not-a-url', 'http://example.org/p.pdf']) {
+        expect(isValidAttachmentUrl(bad), isFalse, reason: bad);
+        expect(ProgramInfo.fromMap({'attachmentUrl': bad}).hasAttachment, isFalse, reason: bad);
+      }
     });
 
     test('Liturgy, Meeting and Season carry it', () {

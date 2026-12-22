@@ -17,6 +17,7 @@ import '../../data/readings_store.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/coptic_calendar.dart';
 import '../../domain/daily_verse.dart';
+import '../../domain/occasion_theme.dart' show ThemePalette;
 import '../../domain/readings.dart';
 import '../../domain/season_verses.dart';
 import '../../domain/share.dart';
@@ -32,6 +33,15 @@ export '../../domain/readings.dart' show formatBidiScriptureRef;
 
 @visibleForTesting
 Future<void> preloadReadingsDatePickerForTest() => date_picker.loadLibrary();
+
+@visibleForTesting
+VoidCallback? debugOnReadingsPageBuild;
+
+@visibleForTesting
+VoidCallback? debugOnReadingsThemeBuilt;
+
+@visibleForTesting
+VoidCallback? debugOnKatamerosItemsBuilt;
 
 /// Max reading column width on desktop/tablet screens (comfortable reading measure).
 const double kReadingsMaxWidth = 768;
@@ -168,12 +178,20 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   final Map<String, GlobalKey> _anchorKeys = {};
   List<ReadingsOutlineEntry> _currentOutline = const [];
   double _currentJumpBarExtent = 58.0;
-  String? _activeOutlineId;
+  final ValueNotifier<String?> _activeOutlineId = ValueNotifier<String?>(null);
   int _jumpGeneration = 0;
   bool _isProgrammaticJump = false;
   bool _outlineSyncScheduled = false;
   double _scrollAccumulator = 0.0;
   final Set<String> _collapsedSections = {};
+  int _collapsedVersion = 0;
+  (String, ThemePalette, bool, ThemeData?, Locale?)? _cachedReadingsThemeKey;
+  ThemeData? _cachedReadingsTheme;
+  (DayReadings, bool, int)? _cachedKatamerosItemsKey;
+  List<_KatamerosItem>? _cachedKatamerosItems;
+  DayReadings? _cachedOutlineReadings;
+  List<ReadingsOutlineEntry> _cachedOutline = const [];
+  Set<String> _cachedOutlineIds = const {};
 
   @override
   void initState() {
@@ -218,6 +236,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   @override
   void dispose() {
+    _activeOutlineId.dispose();
     _scrollController.dispose();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       try {
@@ -240,9 +259,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     _jumpGeneration++;
     _isProgrammaticJump = false;
     _outlineSyncScheduled = false;
-    _activeOutlineId = null;
+    _activeOutlineId.value = null;
     _anchorKeys.clear();
-    _collapsedSections.clear();
+    if (_collapsedSections.isNotEmpty) {
+      _collapsedSections.clear();
+      _collapsedVersion++;
+    }
     if (postFrame) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -321,12 +343,15 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final gen = ++_jumpGeneration;
     _isProgrammaticJump = true;
     if (_collapsedSections.contains(entry.sectionAnchorId)) {
-      setState(() => _collapsedSections.remove(entry.sectionAnchorId));
+      setState(() {
+        _collapsedSections.remove(entry.sectionAnchorId);
+        _collapsedVersion++;
+      });
       await SchedulerBinding.instance.endOfFrame;
       if (!mounted || gen != _jumpGeneration) return;
-      if (_readings != null) items = _buildKatamerosItems(_readings!, context.isAr);
+      if (_readings != null) items = _memoizedKatamerosItems(_readings!, context.isAr);
     }
-    if (_activeOutlineId != entry.id) setState(() => _activeOutlineId = entry.id);
+    _activeOutlineId.value = entry.id;
     var aligned = false;
     try {
       final key = _anchorKeyFor(entry.id);
@@ -395,8 +420,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       thresholdY: _jumpBarBottomY() + 16.0,
       scrollOffset: scrollOffset,
     );
-    if (nextId != null && nextId != _activeOutlineId) {
-      setState(() => _activeOutlineId = nextId);
+    if (nextId != null && nextId != _activeOutlineId.value) {
+      _activeOutlineId.value = nextId;
     }
   }
 
@@ -672,9 +697,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   }
 
   void _resyncActiveForCollapsedSection(String sectionId) {
-    final active = _currentOutline.where((e) => e.id == _activeOutlineId).firstOrNull;
+    final active = _currentOutline.where((e) => e.id == _activeOutlineId.value).firstOrNull;
     if (active != null && active.sectionAnchorId == sectionId) {
-      _activeOutlineId = sectionId;
+      _activeOutlineId.value = sectionId;
     }
   }
 
@@ -699,6 +724,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         _collapsedSections.add(id);
         collapsed = true;
       }
+      _collapsedVersion++;
       if (collapsed) _resyncActiveForCollapsedSection(id);
     });
     if (collapsed) _postCollapseCleanup();
@@ -709,16 +735,51 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     setState(() {
       if (collapsingAll) {
         _collapsedSections.addAll(ids);
-        if (_currentOutline.isNotEmpty) _activeOutlineId = _currentOutline.first.id;
+        if (_currentOutline.isNotEmpty) _activeOutlineId.value = _currentOutline.first.id;
       } else {
         _collapsedSections.clear();
       }
+      _collapsedVersion++;
     });
     if (collapsingAll) {
       _scrollAccumulator = 0.0;
       ref.read(readerFocusModeProvider.notifier).setFocus(false);
     }
     _postCollapseCleanup();
+  }
+
+  ThemeData _memoizedReadingsTheme(BuildContext context, OccasionColors pal, {required bool isLocalDark}) {
+    final parentTheme = isLocalDark ? null : Theme.of(context);
+    final locale = isLocalDark ? Localizations.maybeLocaleOf(context) : null;
+    final key = (pal.key, pal.palette, isLocalDark, parentTheme, locale);
+    final cached = _cachedReadingsTheme;
+    if (cached != null && _cachedReadingsThemeKey == key) return cached;
+    _cachedReadingsThemeKey = key;
+    final built = buildReadingsTheme(context, pal, isLocalDark: isLocalDark);
+    _cachedReadingsTheme = built;
+    debugOnReadingsThemeBuilt?.call();
+    return built;
+  }
+
+  List<_KatamerosItem> _memoizedKatamerosItems(DayReadings readings, bool isAr) {
+    final key = (readings, isAr, _collapsedVersion);
+    final cached = _cachedKatamerosItems;
+    if (cached != null && _cachedKatamerosItemsKey == key) return cached;
+    _cachedKatamerosItemsKey = key;
+    final items = _buildKatamerosItems(readings, isAr);
+    _cachedKatamerosItems = items;
+    debugOnKatamerosItemsBuilt?.call();
+    return items;
+  }
+
+  (List<ReadingsOutlineEntry>, Set<String>) _memoizedOutline(DayReadings readings) {
+    if (identical(_cachedOutlineReadings, readings)) {
+      return (_cachedOutline, _cachedOutlineIds);
+    }
+    _cachedOutlineReadings = readings;
+    _cachedOutline = buildReadingsOutline(readings);
+    _cachedOutlineIds = {for (final e in _cachedOutline) e.id};
+    return (_cachedOutline, _cachedOutlineIds);
   }
 
   List<_KatamerosItem> _buildKatamerosItems(DayReadings readings, bool isAr) {
@@ -779,6 +840,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    debugOnReadingsPageBuild?.call();
     registerStrings(readingsPageStrings);
     final darkReadingMode = ref.watch(readingDarkModeProvider);
     ref.watch(readingSpacingProvider);
@@ -811,7 +873,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         ? null
         : resolveSeasonalVerse(features.dailyVerse, verses, noon, day: _currentDate, seasonSet: seasonSet);
 
-    final osScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final osTextScaler = MediaQuery.textScalerOf(context);
+    final osScale = osTextScaler.scale(16) / 16;
+    final headerScale = osTextScaler.clamp(maxScaleFactor: 2.0).scale(16) / 16;
     final effectiveBodyScale = (osScale * textScale).clamp(0.85, 2.5);
     final todayUtc = ref.watch(liturgicalDayProvider.select((d) => d.date));
     final todayIso = _formatIso(todayUtc);
@@ -820,8 +884,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     final versesLoading =
         !hasFixedVerse && (seasonsLoading || (seasonSet.isEmpty && !versesAsync.hasValue && !versesAsync.hasError));
-    final focusMode = ref.watch(readerFocusModeProvider);
-    final readingsTheme = buildReadingsTheme(context, pal, isLocalDark: isLocalDark);
+    final readingsTheme = _memoizedReadingsTheme(context, pal, isLocalDark: isLocalDark);
     final chrome = _buildHeader(
       context,
       pal,
@@ -842,16 +905,22 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             bottom: false,
             child: Column(
               children: [
-                AnimatedCrossFade(
-                  key: const Key('readingsChromeAnimator'),
-                  duration: const Duration(milliseconds: 200),
-                  crossFadeState: focusMode ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-                  firstChild: chrome,
-                  secondChild: const SizedBox(width: double.infinity, height: 0),
+                Consumer(
+                  child: chrome,
+                  builder: (context, ref, child) {
+                    final focusMode = ref.watch(readerFocusModeProvider);
+                    return AnimatedCrossFade(
+                      key: const Key('readingsChromeAnimator'),
+                      duration: const Duration(milliseconds: 200),
+                      crossFadeState: focusMode ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+                      firstChild: child!,
+                      secondChild: const SizedBox(width: double.infinity, height: 0),
+                    );
+                  },
                 ),
                 Expanded(
                   child: _selectedTab == 0
-                      ? _buildKatamerosTab(pal, isAr, effectiveBodyScale, todayIso)
+                      ? _buildKatamerosTab(pal, isAr, (body: effectiveBodyScale, header: headerScale), todayIso)
                       : _buildVerseTab(verse, pal, isAr, effectiveBodyScale, versesLoading: versesLoading),
                 ),
               ],
@@ -1435,7 +1504,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   Widget _buildKatamerosTab(
     OccasionColors pal,
     bool isAr,
-    double effectiveBodyScale,
+    ({double body, double header}) scales,
     String todayIso,
   ) {
     if (!_dateValid) {
@@ -1502,15 +1571,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       );
     }
 
-    final items = _buildKatamerosItems(_readings!, isAr);
-    final outline = buildReadingsOutline(_readings!);
-    final outlineIds = {for (final e in outline) e.id};
-    final activeOutlineId =
-        outline.isEmpty ? '' : (outlineIds.contains(_activeOutlineId) ? _activeOutlineId! : outline.first.id);
-    final headerScale = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.0).scale(16) / 16;
-    final jumpBarExtent = (54.0 + (headerScale - 1.0) * 16.0).ceilToDouble().clamp(54.0, 70.0);
+    final items = _memoizedKatamerosItems(_readings!, isAr);
+    final (outline, outlineIds) = _memoizedOutline(_readings!);
+    final jumpBarExtent = (54.0 + (scales.header - 1.0) * 16.0).ceilToDouble().clamp(54.0, 70.0);
     _currentOutline = outline;
     _currentJumpBarExtent = jumpBarExtent;
+    final bodyMediaQuery = MediaQuery.of(context).copyWith(
+      textScaler: TextScaler.linear(scales.body),
+    );
 
     return NotificationListener<ScrollUpdateNotification>(
       onNotification: _onScrollNotification,
@@ -1524,7 +1592,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               pinned: true,
               delegate: ReadingsSectionJumpBarDelegate(
                 entries: outline,
-                activeId: activeOutlineId,
+                activeIdListenable: _activeOutlineId,
                 pal: pal,
                 isAr: isAr,
                 semanticsLabel: context.tr('readingsJumpBarLabel'),
@@ -1536,48 +1604,46 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             ),
           SliverPadding(
             padding: EdgeInsets.fromLTRB(16, outline.length >= 2 ? 8 : 12, 16, 28),
-            sliver: SliverList.builder(
-              itemCount: items.length,
-              itemBuilder: (context, index) {
-                final item = items[index];
-                final anchorId = item.anchorId;
-                final isFirst = index == 0;
-                final isLast = index == items.length - 1;
-                Widget child = MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                    textScaler: TextScaler.linear(effectiveBodyScale),
-                  ),
-                  child: _buildKatamerosItemWidget(item, pal, isAr),
-                );
-                if (anchorId != null && outlineIds.contains(anchorId)) {
-                  child = KeyedSubtree(
-                    key: _anchorKeyFor(anchorId),
-                    child: child,
-                  );
-                }
-                return Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: kReadingsMaxWidth + 40),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: _buildKatamerosCardSlice(
-                        pal: pal,
-                        isFirst: isFirst,
-                        isLast: isLast,
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            20,
-                            isFirst ? 16 : 0,
-                            20,
-                            isLast ? 20 : 0,
+            sliver: MediaQuery(
+              data: bodyMediaQuery,
+              child: SliverList.builder(
+                itemCount: items.length,
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  final anchorId = item.anchorId;
+                  final isFirst = index == 0;
+                  final isLast = index == items.length - 1;
+                  Widget child = _buildKatamerosItemWidget(item, pal, isAr);
+                  if (anchorId != null && outlineIds.contains(anchorId)) {
+                    child = KeyedSubtree(
+                      key: _anchorKeyFor(anchorId),
+                      child: child,
+                    );
+                  }
+                  return Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: kReadingsMaxWidth + 40),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: _buildKatamerosCardSlice(
+                          pal: pal,
+                          isFirst: isFirst,
+                          isLast: isLast,
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              20,
+                              isFirst ? 16 : 0,
+                              20,
+                              isLast ? 20 : 0,
+                            ),
+                            child: child,
                           ),
-                          child: child,
                         ),
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
         ],

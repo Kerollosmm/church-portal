@@ -420,7 +420,7 @@ void main() {
       await tester.enterText(find.byType(TextFormField).first, 'الجديد');
       await tester.pumpAndSettle();
 
-      final saveBtn = find.byKey(const Key('editor-save'));
+      final saveBtn = find.byKey(const ValueKey('unsaved-bar-save'));
       await tester.tap(saveBtn);
       await tester.tap(saveBtn, warnIfMissed: false);
       await tester.pumpAndSettle();
@@ -440,6 +440,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(saveCalls, 1);
       expect(find.byType(SnackBar), findsOneWidget);
+
+      // Dismiss error snackbar so bottom UnsavedBar save button is unobstructed, then retry.
+      ScaffoldMessenger.of(tester.element(saveBtn)).clearSnackBars();
+      await tester.pumpAndSettle();
 
       // Retry succeeds.
       saveError = null;
