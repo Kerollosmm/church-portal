@@ -187,7 +187,7 @@ void main() {
       final views = tester.widgetList<MediaImageView>(find.descendant(of: cover, matching: find.byType(MediaImageView)));
       expect(views, hasLength(1));
       expect(views.single.fit, BoxFit.cover);
-      expect(views.single.alignment, kPortraitAlignment);
+      expect(views.single.alignment, Alignment.topCenter);
       expect(find.descendant(of: cover, matching: find.byType(ImageFiltered)), findsNothing);
     });
 

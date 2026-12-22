@@ -17,10 +17,13 @@ class ChurchSeal extends StatelessWidget {
   static const asset = 'assets/branding/seal.png';
   static const int pixelWidth = 384;
 
-  /// DPR-scaled decode width for [logicalWidth], or null when physical width
-  /// is already at least [pixelWidth] so Flutter never upscales the bitmap.
-  static int? cacheWidthFor(BuildContext context, double logicalWidth) {
-    final px = (logicalWidth * MediaQuery.devicePixelRatioOf(context)).round();
+  /// DPR-scaled decode width for [logicalWidth], optionally capped by [maxDpr],
+  /// or null when physical width is already at least [pixelWidth] so Flutter
+  /// never upscales the bitmap.
+  static int? cacheWidthFor(BuildContext context, double logicalWidth, {double? maxDpr}) {
+    final rawDpr = MediaQuery.devicePixelRatioOf(context);
+    final dpr = maxDpr == null ? rawDpr : math.min(rawDpr, maxDpr);
+    final px = (logicalWidth * dpr).round();
     if (px <= 0 || px >= pixelWidth) return null;
     return px;
   }

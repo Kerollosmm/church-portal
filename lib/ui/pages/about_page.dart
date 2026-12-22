@@ -357,12 +357,16 @@ class PriestCard extends StatelessWidget {
                               label: name,
                               enlargeOnTap: detail == null,
                               placeholder: Container(
+                                key: const Key('priestPlaceholderAvatar'),
+                                width: 64,
+                                height: 64,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   border: Border.all(color: poster.goldBorder, width: 1.5),
+                                  color: p.departed ? pal.surface : poster.parchmentSurface,
                                 ),
                                 child: CircleAvatar(
-                                  radius: 30,
+                                  radius: 30.5,
                                   backgroundColor: p.departed
                                       ? pal.surface
                                       : pal.ornament.withValues(alpha: pal.dark ? 0.22 : 0.16),

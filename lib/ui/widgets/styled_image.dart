@@ -56,7 +56,10 @@ class CardCover extends ConsumerWidget {
     final img = _shown(ref, image);
     final style = resolveImageStyle(ref, collection, itemStyle);
     if (img == null || style == ImageStyles.avatar) return const SizedBox.shrink();
-    final align = _usesPortraitAlignment(collection) ? kPortraitAlignment : Alignment.center;
+    final isSaint = collection == 'saints';
+    final align = isSaint
+        ? Alignment.topCenter
+        : (_usesPortraitAlignment(collection) ? kPortraitAlignment : Alignment.center);
     if (style == ImageStyles.banner) {
       return FittedCover(
         key: const Key('cardBanner'),
@@ -72,21 +75,31 @@ class CardCover extends ConsumerWidget {
     final portrait = _portrait(collection);
     final isMilestone = collection == 'milestones';
     final useCover = _usesPortraitAlignment(collection) || isMilestone;
+    final cover = FittedCover(
+      key: const Key('cardCover'),
+      image: img,
+      label: label,
+      aspectRatio: aspectRatio ?? (portrait ? 4 / 5 : (isMilestone ? 16 / 10 : 4 / 3)),
+      maxHeight: maxHeight ?? (portrait ? 360 : (isMilestone ? 260 : 280)),
+      radius: isMilestone ? 0 : 14,
+      enlargeOnTap: enlargeOnTap,
+      alignment: isMilestone ? Alignment.topCenter : align,
+      fit: useCover ? BoxFit.cover : BoxFit.contain,
+    );
     return Padding(
       padding: isMilestone
           ? EdgeInsets.zero
           : const EdgeInsetsDirectional.fromSTEB(Space.m, Space.m, Space.m, 0),
-      child: FittedCover(
-        key: const Key('cardCover'),
-        image: img,
-        label: label,
-        aspectRatio: aspectRatio ?? (portrait ? 4 / 5 : (isMilestone ? 16 / 10 : 4 / 3)),
-        maxHeight: maxHeight ?? (portrait ? 360 : (isMilestone ? 260 : 280)),
-        radius: isMilestone ? 0 : 14,
-        enlargeOnTap: enlargeOnTap,
-        alignment: isMilestone ? Alignment.topCenter : align,
-        fit: useCover ? BoxFit.cover : BoxFit.contain,
-      ),
+      child: isSaint
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: context.pal.poster.goldBorder),
+              ),
+              position: DecorationPosition.foreground,
+              child: cover,
+            )
+          : cover,
     );
   }
 }
@@ -127,7 +140,9 @@ class CardLead extends ConsumerWidget {
                 size: size,
                 label: label,
                 enlargeOnTap: enlargeOnTap,
-                alignment: _usesPortraitAlignment(collection) ? kPortraitAlignment : Alignment.center,
+                alignment: collection == 'saints'
+                    ? Alignment.topCenter
+                    : (_usesPortraitAlignment(collection) ? kPortraitAlignment : Alignment.center),
               )
             : null;
     if (lead == null) return const SizedBox.shrink();

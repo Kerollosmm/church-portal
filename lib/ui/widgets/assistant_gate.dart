@@ -117,7 +117,7 @@ List<Widget> _buildUnavailableActions(BuildContext context, WidgetRef ref) {
       OutlinedButton.icon(
         key: const Key('askUnavailableWhatsapp'),
         onPressed: () => openUrl(waChannel),
-        icon: const Icon(Icons.campaign_rounded, size: 18),
+        icon: const Icon(Icons.forum_rounded, size: 18),
         label: Text(context.tr('whatsappChannel')),
       ),
     if (features.routeEnabled('/contact'))

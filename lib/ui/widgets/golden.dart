@@ -291,7 +291,7 @@ class SealTab extends StatelessWidget {
             child: Image.asset(
               ChurchSeal.asset,
               fit: BoxFit.cover,
-              cacheWidth: ChurchSeal.cacheWidthFor(context, seal),
+              cacheWidth: ChurchSeal.cacheWidthFor(context, seal, maxDpr: kHeroMaxDpr),
               filterQuality: FilterQuality.medium,
               semanticLabel: '',
             ),

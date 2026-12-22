@@ -1134,7 +1134,7 @@ class _FooterState extends ConsumerState<Footer> {
     final socials = <(String, IconData, String, VoidCallback)>[
       if (socialsOn) ...[
         if (s.whatsappChannel.isNotEmpty)
-          ('whatsappChannel', Icons.campaign_rounded, context.tr('whatsappChannel'), () => openUrl(s.whatsappChannel)),
+          ('whatsappChannel', Icons.forum_rounded, context.tr('whatsappChannel'), () => openUrl(s.whatsappChannel)),
         if (s.whatsapp.isNotEmpty)
           ('whatsapp', Icons.chat_rounded, context.tr('whatsapp'), () => openWhatsApp(s.whatsapp)),
         if (s.facebook.isNotEmpty) ('facebook', Icons.facebook, context.tr('facebook'), () => openUrl(s.facebook)),

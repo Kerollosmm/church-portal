@@ -963,7 +963,7 @@ class _PatronsTeaserContent extends ConsumerWidget {
           size: halo,
           circle: true,
           enlargeOnTap: false,
-          alignment: kPortraitAlignment,
+          alignment: Alignment.topCenter,
           label: name,
           // No uploaded icon: the painted patron (decorative) or a cross.
           placeholder: painting == null
@@ -971,7 +971,7 @@ class _PatronsTeaserContent extends ConsumerWidget {
               : Image.asset(
                   painting,
                   fit: BoxFit.cover,
-                  alignment: kPortraitAlignment,
+                  alignment: Alignment.topCenter,
                   excludeFromSemantics: true,
                   // Width only: both axes would decode the 720×894 portrait
                   // into a square and squash the face before the crop.
@@ -1168,6 +1168,7 @@ class _PaintedPatron extends StatelessWidget {
             Image.asset(
               asset,
               fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
               cacheWidth: slotCacheWidth(context, asset, 230),
             ),
             IgnorePointer(
