@@ -186,8 +186,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     );
   }
 
-  Widget _liturgyList(List<Widget> children) =>
-      ResponsiveGrid(maxColumns: 1, spacing: Space.s, children: children);
+  Widget _liturgyList(List<Widget> children) => ResponsiveGrid(maxColumns: 1, spacing: Space.s, children: children);
 
   Widget _liturgyItem(Liturgy l, Widget card) => HighlightTarget(
         key: ValueKey('liturgy-${l.id}'),
@@ -243,7 +242,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         ((!seasons.hasValue && seasons.hasError) || noNextMass);
 
     return PageBody(
-      eager: (widget.highlightId ?? '').isNotEmpty,
+      eager: [widget.highlightId, widget.initialDay, widget.initialSeason].any((s) => (s ?? '').isNotEmpty),
       maxContentWidth: 928,
       header: CustomizablePageHeader(
         pageKey: CustomizablePages.schedule,
