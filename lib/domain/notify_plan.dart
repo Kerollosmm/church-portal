@@ -774,42 +774,6 @@ bool needsReplenishment(
   return remainingDays.length < minRemainingDays;
 }
 
-/// Facade for notification plan generation.
-class NotificationPlanner {
-  const NotificationPlanner._();
-
-  static List<PlannedNotification> buildPlan({
-    required DateTime now,
-    required PushPrefs prefs,
-    required FeatureSettings features,
-    required List<Reminder> reminders,
-    required DailyVerseConfig verseConfig,
-    required List<Verse> verses,
-    required List<LiturgyOccurrence> liturgies,
-    required List<MeetingOccurrence> meetings,
-    required List<ChurchEvent> dayEvents,
-    required Map<String, DayReadings> cachedReadings,
-    required List<CopticFeast> computedFeasts,
-    bool exactAlarmsAllowed = true,
-    List<Season> seasons = const [],
-  }) =>
-      planNotifications(
-        now: now,
-        prefs: prefs,
-        features: features,
-        reminders: reminders,
-        verseConfig: verseConfig,
-        verses: verses,
-        liturgies: liturgies,
-        meetings: meetings,
-        dayEvents: dayEvents,
-        cachedReadings: cachedReadings,
-        computedFeasts: computedFeasts,
-        exactAlarmsAllowed: exactAlarmsAllowed,
-        seasons: seasons,
-      );
-}
-
 final _isoDateRe = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
 /// Maps a local-notification payload (JSON encoded or a plain internal path)

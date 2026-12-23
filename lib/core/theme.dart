@@ -160,11 +160,6 @@ class Space {
   static const double posterSection = 20;
 }
 
-/// Deeper end of the active primary (tab gradients, pressed states): darker
-/// for a dark primary, lighter for a light one (Holy Week's ashen silver), so
-/// the text on it keeps its contrast. Follows every theme.
-Color primaryDarkOf(BuildContext context) => context.pal.primaryDeep;
-
 /// The active occasion theme's colours (ADR-025), carried by [ThemeData] so
 /// every public widget follows the theme in force. Without one (a bare
 /// MaterialApp in a test) the Golden hour palette applies.
@@ -305,7 +300,6 @@ class OccasionColors extends ThemeExtension<OccasionColors> {
 
   /// Unified error border colour and stroke for invalid inputs and error banners.
   Color get errorBorder => alert;
-  BorderSide get errorBorderSide => BorderSide(color: errorBorder, width: 1.5);
 
   /// Translucent panel over imagery ([ThemePalette.panelAlpha]).
   Color get panel => surface.withValues(alpha: ThemePalette.panelAlpha);
@@ -393,7 +387,6 @@ class PosterColors {
   Color get espressoSurface => Color(palette.espressoSurface);
   Color get espressoTranslucent => espressoSurface.withValues(alpha: PosterPalette.espressoAlpha);
   Color get maroonSurface => Color(palette.maroonSurface);
-  Color get maroonTranslucent => maroonSurface.withValues(alpha: PosterPalette.espressoAlpha);
   Color get espressoInk => Color(palette.espressoInk);
   Color get espressoMuted => Color(palette.espressoMuted);
 
@@ -407,9 +400,7 @@ class PosterColors {
   Color get goldBorder => Color(palette.goldBorder);
   Color get activeTabBorder => Color(palette.activeTabBorder);
   Color get mist => Color(palette.mist);
-  Color mistWash([double alpha = 0.85]) => mist.withValues(alpha: alpha);
   Color get glow => Color(palette.glow);
-  Color glowWash([double alpha = 0.28]) => glow.withValues(alpha: alpha);
   Color get skeletonFill => Color(palette.skeletonFill);
   Color get sealGround => Color(palette.sealGround);
 }
@@ -466,12 +457,6 @@ Widget sceneArt(BuildContext context, Widget child) {
 /// Heading style in the poster display face.
 TextStyle displayStyle(BuildContext context, {double? size, Color? color, double? height}) =>
     AppFonts.heading(size: size, color: color, height: height);
-
-/// Soft warm shadow under floating panels.
-const List<BoxShadow> kPanelShadow = [
-  BoxShadow(color: Color(0x40603208), blurRadius: 28, offset: Offset(0, 10), spreadRadius: -12),
-  BoxShadow(color: Color(0x14603208), blurRadius: 6, offset: Offset(0, 2)),
-];
 
 TextTheme _zeroLetterSpacing(TextTheme t) {
   TextStyle? zero(TextStyle? s) => s?.copyWith(letterSpacing: 0);

@@ -13,7 +13,6 @@ import 'schedule.dart'
     show
         announcedSeasonsAt,
         formatSeasonDateRange,
-        isSeasonAnnounced,
         isWithinValidityDates,
         scheduleTabForWeekday,
         scheduleTabQuerySlug,
@@ -579,45 +578,6 @@ String _excerptFor(String raw, List<String> tokens) {
   final ar = exAr.isEmpty ? 'تطابق في ${best.labelAr}' : 'تطابق في ${best.labelAr}: $exAr';
   final en = exEn.isEmpty ? 'Matched in ${best.labelEn}' : 'Matched in ${best.labelEn}: $exEn';
   return (ar, en);
-}
-
-/// Boundary state key for [SearchIndex] time-dependent visibility:
-/// - Cairo calendar date (for one-off liturgy cutoffs, liturgy/meeting validity
-///   windows, and `seasonEndedBeforeToday`)
-/// - Announced season states (`isSeasonAnnounced` transitions at `announceFrom`
-///   and `startsAt`)
-/// - Scheduled custom page and category entry boundaries (`startsAt` / `endsAt`).
-///
-/// Allows `nowProvider.select(...)` to avoid 30 s index rebuild churn while
-/// invalidating immediately when any visibility boundary is crossed.
-String searchTimeBoundaryKey({
-  required DateTime now,
-  Iterable<Season> seasons = const [],
-  Iterable<CustomPage> pages = const [],
-  Iterable<CategoryEntry> entries = const [],
-}) {
-  final c = CairoTime.fromInstant(now);
-  final buf = StringBuffer()
-    ..write(c.year)
-    ..write('-')
-    ..write(c.month)
-    ..write('-')
-    ..write(c.day)
-    ..write('|');
-  for (final s in seasons) {
-    if (s.key.isNotEmpty && s.active) {
-      buf
-        ..write(s.id)
-        ..write(':')
-        ..write(s.key)
-        ..write(':')
-        ..write(isSeasonAnnounced(s, now) ? '1' : '0')
-        ..write(';');
-    }
-  }
-  buf.write('|');
-  buf.write(customScheduleStateKey(pages: pages, entries: entries, now: now));
-  return buf.toString();
 }
 
 class _IndexedSearchEntry {

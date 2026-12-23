@@ -100,9 +100,7 @@ const Map<String, List<String>> _strings = {
   'saturday': ['السبت', 'Saturday'],
   'otherDays': ['باقي الأيام', 'Other days'],
   'vespersPraise': ['صلوات العشية والتسبحة', 'Vespers & Midnight Praise'],
-  'holySeasons': ['المواسم والأعياد الكنسية', 'Liturgical seasons & feasts'],
   'churchSeasons': ['المواسم الكنسية', 'Liturgical seasons'],
-  'holySeasonsHint': ['عرض مواعيد أسبوع الآلام والأعياد والأصوام والنهضات الروحية', 'Show Holy Week, feast, fast and revival times'],
   'regularSchedule': ['الجدول الأسبوعي', 'Weekly schedule'],
   'viewWeeklySchedule': ['عرض الجدول الأسبوعي', 'View weekly schedule'],
   'activeNow': ['مُفعّل الآن', 'Active now'],
@@ -176,7 +174,6 @@ const Map<String, List<String>> _strings = {
     'تم إرسال طلب الحجز بتاريخ {date}. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.',
     'Booking request for {date} sent. The church office will contact you to confirm.',
   ],
-  'retryingAutomatically': ['جارٍ إعادة المحاولة تلقائيًا…', 'Retrying automatically…'],
   'sendTimeoutRetry': [
     'لم نتمكن من تأكيد وصول رسالتك بسبب ضعف الاتصال، وقد تصل لاحقًا. لا تُعِد إرسالها (رسالتك ما زالت في النموذج)، واتصل بمكتب الكنيسة للتأكد من وصولها.',
     'We could not confirm that your message arrived (weak connection); it may still arrive. Please do not send it again (it is still in the form) — call the church office to check.'
@@ -427,7 +424,6 @@ const Map<String, List<String>> _strings = {
   'donationAccount': ['الحساب البنكي', 'Bank account'],
   'donationIban': ['رقم الآيبان (IBAN)', 'IBAN'],
   'donationInstapay': ['إنستاباي', 'InstaPay'],
-  'donationWallet': ['محفظة الموبايل', 'Mobile wallet'],
   'donationVodafoneCash': ['فودافون كاش / محفظة الموبايل', 'Vodafone Cash / Mobile wallet'],
   'donationWarningTitle': ['تنبيه مهم', 'Important notice'],
   'donationDisplayOnly': ['للعلم فقط: لا يتم أي دفع عبر الموقع.', 'For information only: no payment is made on this site.'],
@@ -510,15 +506,12 @@ const Map<String, List<String>> _strings = {
   'remindMe': ['ذكّرني', 'Remind me'],
   'remindMeSet': ['مجدول ({lead})', 'Set ({lead})'],
   'remindMePaused': ['محفوظ — الإشعارات متوقفة', 'Saved — notifications paused'],
-  'remindMeSemantic': ['ذكّرني بـ {title}', 'Remind me about {title}'],
   'opt_announcements': ['إعلانات وتنبيهات الكنيسة', 'Church announcements & alerts'],
   'opt_verse_daily': ['آية اليوم الصباحية (خاص بالتطبيق)', 'Daily morning verse (app only)'],
   'opt_katameros_daily': ['قراءات وسنكسار اليوم (خاص بالتطبيق)', 'Daily Katameros & Synaxarium (app only)'],
   'opt_seasons': ['مواسم الكنيسة وبداية الأصوام', 'Church seasons & fasts'],
   'opt_feasts': ['أعياد ومناسبات الكنيسة (خاص بالتطبيق)', 'Church feasts & commemorations (app only)'],
   'opt_reminders': ['تذكيرات المناسبات والصلوات', 'Event & mass reminders'],
-  'nm_tabNotifications': ['الإشعارات', 'Notifications'],
-  'nm_tabInstall': ['تثبيت التطبيق', 'App install'],
 };
 
 /// Strings of deferred chunks (ADR-057: the notifications page, the reminder

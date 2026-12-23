@@ -89,14 +89,6 @@ const sectionsAndHomeRevisionKeys = {
   'englishEnabled',
 };
 
-/// Top-level `settings/features` keys managed across Sections & home,
-/// Top banner, and Appearance & themes.
-const featuresEditorRevisionKeys = {
-  ...sectionsAndHomeRevisionKeys,
-  ...bannerFeatureRevisionKeys,
-  ...appearanceFeatureRevisionKeys,
-};
-
 /// Pure-Dart sentinel telling write backends to delete an added field on revert
 /// (`FieldValue.delete()` on Firestore, `map.remove(key)` in test fakes).
 class RevisionDeleteField {
