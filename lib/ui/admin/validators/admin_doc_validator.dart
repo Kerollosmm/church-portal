@@ -81,14 +81,18 @@ String? _validateDatedSeasonalLiturgyWindow(Map<String, dynamic> data, List<Seas
 
 bool _datedLiturgyFitsBoundedSeason(Map<String, dynamic> data, DateTime date, Season season) {
   final cal = CairoTime.calendarDate(date);
+  final endCairo = CairoTime.fromInstant(season.endsAt!);
+  final effectiveEnd = (endCairo.hour == 0 && endCairo.minute == 0 && endCairo.second == 0 && endCairo.millisecond == 0)
+      ? CairoTime.at(endCairo.year, endCairo.month, endCairo.day + 1)
+      : season.endsAt!;
   final st = parseFieldTime(_nonEmptyString(data['start']) ?? '');
   if (st != null) {
     final startInstant = CairoTime.at(cal.year, cal.month, cal.day, st.$1 * 60 + st.$2);
-    return !startInstant.isBefore(season.startsAt!) && startInstant.isBefore(season.endsAt!);
+    return !startInstant.isBefore(season.startsAt!) && startInstant.isBefore(effectiveEnd);
   }
   final dayStart = CairoTime.at(cal.year, cal.month, cal.day);
   final dayEnd = CairoTime.at(cal.year, cal.month, cal.day + 1);
-  return season.startsAt!.isBefore(dayEnd) && season.endsAt!.isAfter(dayStart);
+  return season.startsAt!.isBefore(dayEnd) && effectiveEnd.isAfter(dayStart);
 }
 
 String? _validateRequiredAnyOf(CollectionDef? def, Map<String, dynamic> data) {

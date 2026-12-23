@@ -198,6 +198,7 @@ SeasonPrayerDraft _rebaseSingleDraft(SeasonPrayerDraft it, DateTime firstDay, Da
   if (days.isEmpty) return (items: drafts, rebased: false);
   final startDay = window.startsAt == null ? null : _cairoDay(window.startsAt!);
   final endDay = window.endsAt == null ? null : _cairoDay(window.endsAt!);
+  if (startDay != null && endDay != null && endDay.isBefore(startDay)) return (items: drafts, rebased: false);
   final fallbackDay = window.fallbackAnchor == null ? null : _cairoDay(window.fallbackAnchor!);
   if (_draftsWithinWindow(days, startDay, endDay, fallbackDay)) return (items: drafts, rebased: false);
   if (startDay == null && endDay == null && fallbackDay == null) return (items: drafts, rebased: false);
@@ -205,6 +206,20 @@ SeasonPrayerDraft _rebaseSingleDraft(SeasonPrayerDraft it, DateTime firstDay, Da
   final firstDay = days.first;
   final anchor = _rebaseAnchor(window, endDay, _calendarDayDiff(firstDay, days.last));
   return (items: [for (final it in drafts) _rebaseSingleDraft(it, firstDay, anchor, endDay)], rebased: true);
+}
+
+int countOutOfRangeSeasonDrafts(List<SeasonPrayerDraft> items, DateTime? startsAt, DateTime? endsAt) {
+  if (startsAt == null && endsAt == null) return 0;
+  final startDay = startsAt == null ? null : _cairoDay(startsAt);
+  final endDay = endsAt == null ? null : _cairoDay(endsAt);
+  if (startDay != null && endDay != null && endDay.isBefore(startDay)) return 0;
+  var count = 0;
+  for (final it in items) {
+    if (it.date == null) continue;
+    final d = _cairoDay(it.date!);
+    if ((startDay != null && d.isBefore(startDay)) || (endDay != null && d.isAfter(endDay))) count++;
+  }
+  return count;
 }
 
 List<SeasonPrayerDraft> _buildOffsetTemplate(
@@ -216,6 +231,7 @@ List<SeasonPrayerDraft> _buildOffsetTemplate(
 }) {
   final endDay = cfg.endsAt == null ? null : _cairoDay(cfg.endsAt!);
   final anchor = _anchoredStart(cfg, endDay, defaultSpanDays, defaultFallback);
+  if (endDay != null && endDay.isBefore(anchor)) return const [];
   return [
     for (var i = 0; i < spec.length; i++)
       SeasonPrayerDraft(

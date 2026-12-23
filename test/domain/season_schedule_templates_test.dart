@@ -1,5 +1,8 @@
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/season_schedule_templates.dart';
+import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/validators/admin_doc_validator.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void _registerTimeNormalizationTests() {
@@ -317,6 +320,82 @@ void _registerBatchAndValidationTests() {
   });
 }
 
+void _registerCairoBoundsAndValidatorTests() {
+  group('Cairo range bounds, inclusive last day, and zero gap days', () {
+    List<String> ymds(List<SeasonPrayerDraft> items) => [
+          for (final it in items)
+            if (it.date != null)
+              () {
+                final c = CairoTime.calendarDate(it.date!);
+                return '${c.year}-${c.month.toString().padLeft(2, '0')}-${c.day.toString().padLeft(2, '0')}';
+              }(),
+        ];
+
+    test('Holy Week, Jonah, Kiahk, and Revival respect UTC-to-Cairo boundaries with zero 2027 leaks or gaps', () {
+      // UTC late-night timestamps map to Cairo next calendar day (UTC+2 / UTC+3).
+      final hw = buildHolyWeekTemplate(HolyWeekConfig(
+        startsAt: DateTime.utc(2026, 4, 4, 22, 0), // 2026-04-05 00:00 Cairo
+        endsAt: DateTime.utc(2026, 4, 11, 21, 59), // 2026-04-11 23:59 Cairo
+      ));
+      expect(ymds(hw).toSet(), {
+        '2026-04-05', '2026-04-06', '2026-04-07', '2026-04-08', '2026-04-09', '2026-04-10', '2026-04-11',
+      });
+      expect(ymds(hw).any((d) => d.startsWith('2027-')), isFalse);
+
+      final jonah = buildJonahFastTemplate(SeasonTemplateConfig(
+        startsAt: DateTime.utc(2026, 2, 1, 22, 0), // 2026-02-02 00:00 Cairo
+        endsAt: DateTime.utc(2026, 2, 5, 21, 59), // 2026-02-05 23:59 Cairo
+      ));
+      expect(ymds(jonah), ['2026-02-02', '2026-02-03', '2026-02-04', '2026-02-05']);
+
+      final kiahk = buildKiahkVigilsTemplate(SeasonTemplateConfig(
+        startsAt: DateTime.utc(2026, 12, 9, 22, 0), // 2026-12-10 Cairo
+        endsAt: DateTime.utc(2026, 12, 26, 21, 59), // 2026-12-26 Cairo (Saturday, inclusive)
+      ));
+      expect(ymds(kiahk), ['2026-12-12', '2026-12-13', '2026-12-19', '2026-12-20', '2026-12-26']);
+
+      // Revival across Egypt fall-back DST (last Thursday of Oct 2026: Oct 29).
+      final rev = buildRevivalBulkSchedule(RevivalBulkConfig(
+        startsAt: DateTime.utc(2026, 10, 27, 21, 0), // 2026-10-28 00:00+03:00 Cairo
+        endsAt: DateTime.utc(2026, 11, 1, 21, 59), // 2026-11-01 23:59+02:00 Cairo
+        startTime: '18:30',
+      ));
+      expect(ymds(rev.items), ['2026-10-28', '2026-10-29', '2026-10-30', '2026-10-31', '2026-11-01']);
+    });
+
+    test('inverted ranges return empty for offset templates and do not rebase drafts', () {
+      final invStart = CairoTime.at(2026, 4, 12);
+      final invEnd = CairoTime.at(2026, 4, 5);
+      expect(buildHolyWeekTemplate(HolyWeekConfig(startsAt: invStart, endsAt: invEnd)), isEmpty);
+      expect(buildJonahFastTemplate(SeasonTemplateConfig(startsAt: invStart, endsAt: invEnd)), isEmpty);
+      final sample = [SeasonPrayerDraft(uid: 'a', nameAr: 'صلاة', date: CairoTime.at(2027, 4, 25))];
+      expect(rebaseSeasonDraftsToWindow(sample, SeasonDateWindow(startsAt: invStart, endsAt: invEnd)).rebased, isFalse);
+    });
+
+    test('countOutOfRangeSeasonDrafts and date-only season endsAt are inclusive of last Cairo day', () {
+      final items = [
+        SeasonPrayerDraft(uid: '1', nameAr: 'أول', date: CairoTime.at(2026, 4, 5)),
+        SeasonPrayerDraft(uid: '2', nameAr: 'آخر', date: CairoTime.at(2026, 4, 11)),
+        SeasonPrayerDraft(uid: '3', nameAr: 'خارج', date: CairoTime.at(2026, 4, 12)),
+        const SeasonPrayerDraft(uid: '4', nameAr: 'أسبوعي', weekday: 1),
+      ];
+      expect(countOutOfRangeSeasonDrafts(items, CairoTime.at(2026, 4, 5), CairoTime.at(2026, 4, 11)), 1);
+
+      final def = collectionById('liturgies')!;
+      final season = Season(
+        id: 'hw26',
+        key: 'holy_week',
+        nameAr: 'أسبوع الآلام',
+        nameEn: 'Holy Week',
+        startsAt: CairoTime.at(2026, 4, 5),
+        endsAt: CairoTime.at(2026, 4, 11), // date-only midnight Cairo
+      );
+      expect(validateDocument(def, {'nameAr': 'قداس', 'date': CairoTime.at(2026, 4, 11), 'start': '19:00', 'seasonKey': 'holy_week'}, seasons: [season]), isNull);
+      expect(validateDocument(def, {'nameAr': 'قداس', 'date': CairoTime.at(2026, 4, 12), 'start': '07:00', 'seasonKey': 'holy_week'}, seasons: [season]), 'seasonalLiturgyOutsideWindow');
+    });
+  });
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
   _registerTimeNormalizationTests();
@@ -325,4 +404,5 @@ void main() {
   _registerRevivalBulkTests();
   _registerApplyDraftsTests();
   _registerBatchAndValidationTests();
+  _registerCairoBoundsAndValidatorTests();
 }

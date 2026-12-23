@@ -175,6 +175,73 @@ Future<void> _testZeroPrayersHardBlockAndRecovery(WidgetTester tester) async {
   expect(repo.batchCalls.single.updates, hasLength(13));
 }
 
+Future<void> _pumpSeasonWorkspace(WidgetTester tester, TestAdminBackend repo, {List<AdminDoc> linked = const []}) async {
+  tester.view.physicalSize = const Size(1200, 2600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: _seasons().labelAr, fields: _seasons().fields, def: _seasons(), repo: repo, docId: 'hw26',
+      linkedServices: linked, now: () => CairoTime.at(2026, 4, 1, 10).toUtc(),
+      data: Map<String, dynamic>.from(repo.collections['seasons']!.single.data), popOnSave: false, onSave: (_) async {},
+    ),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+}
+
+Map<String, dynamic> _hw26Draft() => {
+      'key': 'holy_week', 'nameAr': 'مسودة أسبوع الآلام',
+      'startsAt': CairoTime.at(2026, 4, 5).toUtc(), 'endsAt': CairoTime.at(2026, 4, 11, 23 * 60 + 59).toUtc(),
+      'replacesRegular': true, 'active': false,
+    };
+
+Future<void> _testInactiveDraftSavesAndActivationBlocks(WidgetTester tester) async {
+  final repo = TestAdminBackend(initialCollections: {'seasons': [AdminDoc('hw26', _hw26Draft())]});
+  await _pumpSeasonWorkspace(tester, repo);
+
+  // Inactive draft with 0 prayers + replacesRegular saves cleanly with zero public impact.
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'مسودة أسبوع الآلام ٢٠٢٦');
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsNothing);
+  expect(repo.docs.keys, isNot(contains('settings/features')));
+
+  // Turning active ON with 0 visible prayers stays hard-blocked at activation only.
+  final activeToggle = find.byKey(const ValueKey('field-active'));
+  await tester.ensureVisible(activeToggle);
+  await tester.tap(activeToggle);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+}
+
+Future<void> _testDateAndBehaviorChangeWarnsWithoutDeleting(WidgetTester tester) async {
+  final linked = [
+    AdminDoc('p1', {'type': 'mass', 'nameAr': 'أحد الشعانين', 'seasonKey': 'holy_week', 'date': CairoTime.at(2026, 4, 5).toUtc(), 'start': '07:00', 'order': 10, 'visible': true}),
+    AdminDoc('p2', {'type': 'mass', 'nameAr': 'قداس عيد القيامة', 'seasonKey': 'holy_week', 'date': CairoTime.at(2026, 4, 11).toUtc(), 'start': '19:00', 'order': 20, 'visible': true}),
+  ];
+  final repo = TestAdminBackend(initialCollections: {'seasons': [AdminDoc('hw26', _hw26Draft())], 'liturgies': linked});
+  await _pumpSeasonWorkspace(tester, repo, linked: linked);
+  expect(find.byKey(const Key('sp-out-of-range-warn')), findsNothing);
+
+  // Narrow endsAt and toggle replacesRegular: warns non-destructively, never deletes prayers.
+  await tester.enterText(find.byKey(const ValueKey('field-endsAt')), '2026-04-08 23:59');
+  await tester.pumpAndSettle();
+  final repSwitch = find.byKey(const ValueKey('field-replacesRegular'));
+  await tester.ensureVisible(repSwitch);
+  await tester.tap(repSwitch);
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const Key('sp-out-of-range-warn')), findsOneWidget);
+  expect(find.text('قداس عيد القيامة'), findsOneWidget);
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+  expect(repo.batchCalls, isEmpty);
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
 
@@ -227,5 +294,11 @@ void main() {
 
     testWidgets('0 visible seasonal prayers hard-blocks save with no bypass and recovers via 1-click template',
         _testZeroPrayersHardBlockAndRecovery);
+
+    testWidgets('inactive draft with 0 prayers saves without public impact and blocks only at activation',
+        _testInactiveDraftSavesAndActivationBlocks);
+
+    testWidgets('narrowing season dates or toggling behavior shows warning without auto-deleting prayers',
+        _testDateAndBehaviorChangeWarnsWithoutDeleting);
   });
 }
