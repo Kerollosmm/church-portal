@@ -629,7 +629,12 @@ class _SkeletonBoxState extends State<SkeletonBox> with SingleTickerProviderStat
         ? Color.alphaBlend(pal.poster.espressoInk.withValues(alpha: 0.36), pal.poster.espressoSurface)
         : pal.surface;
     return ExcludeSemantics(
-      child: _static ? _box(base) : AnimatedBuilder(animation: _c, builder: (_, _) => _box(Color.lerp(base, peak, _c.value))),
+      child: _static
+          ? _box(base)
+          : AnimatedBuilder(
+              animation: _c,
+              builder: (_, _) => _box(Color.lerp(base, peak, _c.value)),
+            ),
     );
   }
 }

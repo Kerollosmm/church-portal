@@ -186,6 +186,9 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     );
   }
 
+  Widget _liturgyList(List<Widget> children) =>
+      ResponsiveGrid(maxColumns: 1, spacing: Space.s, children: children);
+
   Widget _liturgyItem(Liturgy l, Widget card) => HighlightTarget(
         key: ValueKey('liturgy-${l.id}'),
         highlighted: widget.highlightId != null && widget.highlightId == l.id,
@@ -241,6 +244,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
     return PageBody(
       eager: (widget.highlightId ?? '').isNotEmpty,
+      maxContentWidth: 928,
       header: CustomizablePageHeader(
         pageKey: CustomizablePages.schedule,
         title: context.tr('massSchedule'),
@@ -422,7 +426,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       // Year's Eve), which the weekly tabs cannot show.
       if (special.isNotEmpty) ...[
         SectionTitle(context.tr('specialServices'), icon: Icons.event_available_rounded),
-        ResponsiveGrid(children: [
+        _liturgyList([
           for (final l in special)
             _liturgyItem(
               l,
@@ -458,7 +462,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       if (list.isEmpty)
         const EmptyState(icon: Icons.event_busy)
       else
-        ResponsiveGrid(children: [
+        _liturgyList([
           for (final l in list)
             _liturgyItem(
               l,
@@ -473,7 +477,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         ]),
       if (vespers.isNotEmpty) ...[
         SectionTitle(context.tr('vespersPraise'), icon: Icons.nightlight_round),
-        ResponsiveGrid(children: [
+        _liturgyList([
           for (final l in vespers)
             _liturgyItem(
               l,
@@ -593,7 +597,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     if (special.isNotEmpty) {
       final specialParallel = parallelServices(special, opts);
       out.add(SectionTitle(context.tr('specialServices'), icon: Icons.event_available_rounded));
-      out.add(ResponsiveGrid(children: [
+      out.add(_liturgyList([
         for (final l in special)
           _liturgyItem(
             l,
@@ -818,7 +822,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       ];
     }
     return [
-      ResponsiveGrid(children: [
+      _liturgyList([
         for (final l in shown)
           _liturgyItem(
             l,
