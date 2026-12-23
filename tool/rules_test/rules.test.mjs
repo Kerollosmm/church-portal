@@ -5782,3 +5782,79 @@ describe('site-relative /media/... image paths', () => {
     }));
   });
 });
+
+describe('Sections.appRelease switch (settings/features.sections.appRelease)', () => {
+  const futureTs = () => Timestamp.fromMillis(Date.now() + 86_400_000);
+  const setAdmin = (uid, data) => env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'admins', uid), data);
+  });
+
+  test('active admins can toggle sections.appRelease true/false (setDoc and field-path updateDoc)', async () => {
+    const ed = db(EDITOR);
+    const own = db(OWNER);
+    const stamp = (who) => ({ updatedAt: serverTimestamp(), updatedBy: `${who}@x.test` });
+
+    await assertSucceeds(setDoc(doc(ed, 'settings', 'features'), { sections: { appRelease: false }, ...stamp(EDITOR) }));
+    await assertSucceeds(setDoc(doc(ed, 'settings', 'features'), { sections: { appRelease: true }, ...stamp(EDITOR) }));
+    await assertSucceeds(setDoc(doc(own, 'settings', 'features'), { sections: { appRelease: false }, ...stamp(OWNER) }));
+
+    await env.withSecurityRulesDisabled(async (ctx) =>
+      setDoc(doc(ctx.firestore(), 'settings', 'features'), convert(seed.settings.features)));
+    await assertSucceeds(updateDoc(doc(ed, 'settings', 'features'), { 'sections.appRelease': false, ...stamp(EDITOR) }));
+    await assertSucceeds(updateDoc(doc(ed, 'settings', 'features'), { 'sections.appRelease': true, ...stamp(EDITOR) }));
+  });
+
+  test('rejects non-bool values, unknown keys alongside appRelease, and non-admin writes', async () => {
+    const ed = db(EDITOR);
+    const ref = doc(ed, 'settings', 'features');
+    const stamp = { updatedAt: serverTimestamp(), updatedBy: `${EDITOR}@x.test` };
+
+    await env.withSecurityRulesDisabled(async (ctx) =>
+      setDoc(doc(ctx.firestore(), 'settings', 'features'), convert(seed.settings.features)));
+
+    for (const bad of ['on', 1, null]) {
+      await assertFails(setDoc(ref, { sections: { appRelease: bad }, ...stamp }));
+      await assertFails(updateDoc(ref, { 'sections.appRelease': bad, ...stamp }));
+    }
+    await assertFails(setDoc(ref, { sections: { appRelease: true, unknownSection: true }, ...stamp }));
+    await assertFails(updateDoc(doc(db(null), 'settings', 'features'), { 'sections.appRelease': false }));
+    await assertFails(setDoc(doc(db(null), 'settings', 'features'), { sections: { appRelease: false } }));
+    await assertFails(updateDoc(doc(db(STRANGER), 'settings', 'features'), { 'sections.appRelease': false }));
+    await assertFails(setDoc(doc(db(STRANGER), 'settings', 'features'), { sections: { appRelease: false } }));
+  });
+
+  test('worst-case whole-document settings/features save budget with all 20 sectionKeys() incl. appRelease', async () => {
+    await setAdmin(EDITOR, { email: 'editor@x.test', role: 'editor', active: true, expiresAt: futureTs() });
+    const ed = db(EDITOR);
+    const ref = doc(ed, 'settings', 'features');
+    const stamp = { updatedAt: serverTimestamp(), updatedBy: `${EDITOR}@x.test` };
+
+    const allSections = Object.fromEntries([
+      'schedule', 'meetings', 'clinics', 'services', 'history', 'milestones', 'saints', 'priests',
+      'departedPriests', 'activities', 'alerts', 'contactInfo', 'socials', 'contactForm', 'assistant', 'media',
+      'dailyVerse', 'customSections', 'customPages', 'appRelease',
+    ].map((k) => [k, k !== 'appRelease']));
+
+    const base = {
+      sections: allSections,
+      homeOrder: ['banner', 'alerts', 'nextMass', 'quickContacts', 'milestones', 'directory', 'map'],
+      homeHidden: ['map'],
+      heroTitleAr: 'ع'.repeat(200),
+      heroTitleEn: 'T'.repeat(200),
+      heroSubtitleAr: 'س'.repeat(300),
+      heroSubtitleEn: 'S'.repeat(300),
+      bannerEnabled: true,
+      bannerAr: 'ب'.repeat(500),
+      bannerEn: 'B'.repeat(500),
+      bannerLink: '/mass-schedule',
+      theme: 'navy',
+      footer: { showPhones: false, showSocials: true, showQuickLinks: false, noteAr: 'م'.repeat(500), noteEn: 'n'.repeat(500) },
+      dailyVerse: { mode: 'fixed', textAr: 'ع'.repeat(500), refAr: 'ي'.repeat(60) },
+    };
+
+    await assertSucceeds(setDoc(ref, { ...base, ...stamp }, { merge: true }));
+    await env.withSecurityRulesDisabled(async (ctx) =>
+      setDoc(doc(ctx.firestore(), 'settings', 'features'), { ...convert(seed.settings.features), legacyField: 'x' }));
+    await assertSucceeds(setDoc(ref, { ...base, sections: { ...allSections, appRelease: true }, ...stamp }, { merge: true }));
+  });
+});

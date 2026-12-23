@@ -28,8 +28,7 @@ import '../widgets/golden.dart';
 import '../widgets/poster_system.dart';
 import '../widgets/today_widgets.dart';
 import '../widgets/custom_section_widgets.dart' show CustomPageCard, categoryIcon;
-import '../widgets/deferred_loader.dart';
-import '../widgets/app_latest_release_section.dart' deferred as app_release_section;
+import '../widgets/app_release_section_slot.dart';
 
 const Map<String, List<String>> _homeStrings = {
   'dir_donations': ['طرق التبرع والعطاء للكنيسة', 'Ways to give and support the church'],
@@ -102,7 +101,7 @@ class HomePage extends ConsumerWidget {
       children.add(const KeyedSubtree(key: ValueKey('home-featuredPages'), child: _FeaturedPages()));
     }
     if (!patronsPlaced) children.add(const KeyedSubtree(key: ValueKey('home-patrons'), child: _PatronsTeaser()));
-    if (features.install.enabled) {
+    if (features.enabled(Sections.appRelease) && features.install.enabled) {
       children.add(
         const KeyedSubtree(
           key: ValueKey('home-appRelease'),
@@ -272,11 +271,7 @@ class _DeferredAppReleaseSection extends StatelessWidget {
   Widget build(BuildContext context) => _DeferredHomeSection(
         storageKey: 'appRelease',
         placeholder: const SizedBox(height: 160),
-        builder: (_) => DeferredLoader(
-          loadLibrary: app_release_section.loadLibrary,
-          source: 'app_latest_release',
-          builder: (_) => app_release_section.AppLatestReleaseSection(),
-        ),
+        builder: (_) => buildAppReleaseSectionSlot(),
       );
 }
 

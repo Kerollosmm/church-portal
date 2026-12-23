@@ -10,6 +10,7 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/app_install.dart';
 import '../../domain/app_update.dart';
+import '../../domain/features.dart' show Sections;
 import '../../state/providers.dart';
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
@@ -193,16 +194,23 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
       return const SizedBox.shrink();
     }
 
+    final features = ref.watch(featuresProvider);
+    final releaseSectionOn = features.enabled(Sections.appRelease);
+    final canFetchManifest = osInfo.os == InstallOs.android && !osInfo.inAppBrowser && releaseSectionOn;
+    final releaseManifest = canFetchManifest
+        ? ref.watch(appReleaseManifestProvider).value
+        : null;
+    final liveArm64 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm64Abi) : null;
+    final liveArm32 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm32Abi) : null;
+    final livePrimaryUrl = liveArm64?.url ?? liveArm32?.url ?? '';
+
     final pal = context.pal;
     final action = resolveInstallAction(
       os: osInfo.os,
-      androidUrl: settings.androidUrl,
+      androidUrl: livePrimaryUrl,
       hasPrompt: env.hasDeferredPrompt,
       inAppBrowser: osInfo.inAppBrowser,
     );
-    final releaseManifest = action == InstallAction.apk
-        ? ref.watch(appReleaseManifestProvider).value
-        : null;
 
     final title = context.pick(settings.titleAr, settings.titleEn);
     final body = context.pick(settings.bodyAr, settings.bodyEn);
@@ -328,10 +336,12 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
   ) {
     final arm64 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm64Abi) : null;
     final arm32 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm32Abi) : null;
-    final mainApkUrl = arm64?.url ?? settings.androidUrl;
-    final olderApkUrl = arm32?.url ?? settings.androidUrl32;
-    final mainSizeMb = arm64 != null ? releaseApkSizeMb(arm64.size) : 0.0;
-    final olderSizeMb = arm32 != null ? releaseApkSizeMb(arm32.size) : 0.0;
+    final mainAsset = arm64 ?? arm32;
+    final olderAsset = arm64 != null ? arm32 : null;
+    final mainApkUrl = mainAsset?.url ?? '';
+    final olderApkUrl = olderAsset?.url ?? '';
+    final mainSizeMb = mainAsset != null ? releaseApkSizeMb(mainAsset.size) : 0.0;
+    final olderSizeMb = olderAsset != null ? releaseApkSizeMb(olderAsset.size) : 0.0;
     final liveVersion = releaseManifest?.version.trim() ?? '';
     final versionStr = liveVersion.isNotEmpty
         ? context.tr('versionLabel', {'v': liveVersion})

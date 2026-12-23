@@ -130,11 +130,36 @@ void main() {
     );
   }
 
-  testWidgets('InstallBanner renders on Android with APK download button', (tester) async {
+  testWidgets('InstallBanner renders on Android with APK download button from live manifest even when legacy androidUrl is empty', (tester) async {
     final env = FakeInstallEnv();
     await tester.pumpWidget(buildTestable(
       child: const InstallBanner(currentPath: '/', delay: Duration.zero, isWeb: true),
       installEnv: env,
+      installSettings: const InstallSettings(
+        enabled: true,
+        titleAr: 'تطبيق الكنيسة',
+        titleEn: 'Church App',
+        bodyAr: 'ثبّت التطبيق للمتابعة',
+        bodyEn: 'Install the app',
+        androidUrl: '',
+      ),
+      releaseLoader: () async => const UpdateManifest(
+        schema: 1,
+        version: '1.5.2',
+        build: 19,
+        minSupportedBuild: 8,
+        publishedAt: '2026-12-23T12:00:00Z',
+        notesAr: '',
+        notesEn: '',
+        certSha256: '',
+        apks: {
+          'arm64-v8a': ApkAsset(
+            url: 'https://example.com/live-arm64.apk',
+            sha256: '',
+            size: 15728640,
+          ),
+        },
+      ),
     ));
     await tester.pumpAndSettle();
 
@@ -456,7 +481,7 @@ void main() {
       expect(tester.takeException(), isNull);
     }
 
-    // Error state: calm fallback with zero stale version shown.
+    // Error state: falls back calmly to browser install steps with zero stale APK URL or version shown.
     await tester.pumpWidget(buildTestable(
       scopeKey: const ValueKey('scope-error'),
       child: const InstallBanner(
@@ -479,7 +504,8 @@ void main() {
       releaseLoader: () => Future.error(Exception('509')),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('تحميل التطبيق'), findsOneWidget);
+    expect(find.text('طريقة التثبيت'), findsOneWidget);
+    expect(find.text('تحميل التطبيق'), findsNothing);
     expect(find.textContaining('0.9.9'), findsNothing);
     expect(find.textContaining('99.9'), findsNothing);
     expect(tester.takeException(), isNull);

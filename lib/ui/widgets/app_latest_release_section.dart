@@ -5,12 +5,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
+import '../../domain/features.dart';
 import '../../state/providers.dart';
 import 'app_latest_release_card.dart';
 import 'poster_system.dart';
 
+/// Local string table owned by this deferred chunk so static isolation checks
+/// (`test/bundle_isolation_test.dart`) resolve every `context.tr(...)` call here.
+const Map<String, List<String>> _appReleaseSectionStrings = {
+  'appReleaseTitle': ['آخر إصدار التطبيق', 'Latest app release'],
+  'appReleaseAccent': ['التطبيق الرسمي', 'Official App'],
+  'appReleaseSubtitle': [
+    'حمّل آخر نسخة لأندرويد مباشرةً من موقع الكنيسة.',
+    'Download the latest Android version directly from the church portal.',
+  ],
+};
+
 /// Public website app-download / latest-release section.
-/// Hidden when `installPrompt` is switched off in `/admin` (Golden Rule 6).
+/// Hidden when `Sections.appRelease` or `installPrompt` is switched off in `/admin`.
 class AppLatestReleaseSection extends ConsumerWidget {
   final ReleaseDownloadHandler? onDownload;
 
@@ -21,9 +33,11 @@ class AppLatestReleaseSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    registerStrings(_appReleaseSectionStrings);
     registerStrings(appLatestReleaseStrings);
-    final installSettings = ref.watch(installSettingsProvider);
-    if (!installSettings.enabled) return const SizedBox.shrink();
+    final sectionOn = ref.watch(featuresProvider.select((f) => f.enabled(Sections.appRelease)));
+    final installEnabled = ref.watch(installSettingsProvider.select((s) => s.enabled));
+    if (!sectionOn || !installEnabled) return const SizedBox.shrink();
 
     final releaseAsync = ref.watch(appReleaseManifestProvider);
     return Padding(
