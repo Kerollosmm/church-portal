@@ -253,8 +253,10 @@ final _bareUrlRe = RegExp(
   caseSensitive: false,
 );
 final _bareRouteRe = RegExp(
-  r'(?<![A-Za-z0-9_/.:(])(/(?:mass-schedule|readings(?:/\d{4}-\d{2}-\d{2})?|church-education|church-activities|public-services|about|contact|news|donations|notifications|search|(?:section|page)/[A-Za-z0-9_-]+))(?![A-Za-z0-9_/-])',
+  r'(?<![A-Za-z0-9_/.:(])(/(?:mass-schedule|readings?(?:/(?:\d{4}-\d{2}-\d{2}|[Tt][Oo][Dd][Aa][Yy]|[Yy]{4}-[Mm]{2}-[Dd]{2}))?|church-education|church-activities|public-services|about|contact|news|donations|notifications|search|(?:section|page)/[A-Za-z0-9_-]+))(?![A-Za-z0-9_/-])',
 );
+final _readingsAliasRe = RegExp(r'^/readings?(?:/(\d{4}-\d{2}-\d{2}|today|yyyy-mm-dd))?/?$', caseSensitive: false);
+final _isoDateOnlyRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
 final _barePhoneOrTelRe = RegExp(
   r'(?<![A-Za-z0-9_/.:])(tel:\+?[0-9٠-٩](?:[ \-().]?[0-9٠-٩]){2,})|(?<![0-9٠-٩A-Za-z:/])(\+[0-9٠-٩]{1,3}(?:[\s\-().]?[0-9٠-٩]){6,13}|(?:01|٠١)[0125٠١٢٥](?:[\s\-]?[0-9٠-٩]){8}|(?:0|٠)[2-9٢-٩](?:[\s\-]?[0-9٠-٩]){7,8})(?![0-9٠-٩A-Za-z:/])',
   caseSensitive: false,
@@ -291,12 +293,41 @@ const _routeLabels = <String, (String, String)>{
 };
 
 String _routeLabel(String path, {required bool arabic}) {
-  final exact = _routeLabels[path];
+  final qIdx = path.indexOf('?');
+  final clean = qIdx < 0 ? path : path.substring(0, qIdx);
+  final exact = _routeLabels[clean];
   if (exact != null) return arabic ? exact.$1 : exact.$2;
-  if (path.startsWith('/readings/')) return arabic ? 'القراءات اليومية' : 'Daily readings';
-  if (path.startsWith('/section/')) return arabic ? 'صفحة القسم' : 'Section page';
-  if (path.startsWith('/page/')) return arabic ? 'صفحة الكنيسة' : 'Church page';
+  if (clean.startsWith('/readings/')) return arabic ? 'القراءات اليومية' : 'Daily readings';
+  if (clean.startsWith('/section/')) return arabic ? 'صفحة القسم' : 'Section page';
+  if (clean.startsWith('/page/')) return arabic ? 'صفحة الكنيسة' : 'Church page';
   return path;
+}
+
+String? _validIsoDate(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  final m = _isoDateOnlyRe.firstMatch(trimmed);
+  if (m == null) return null;
+  final year = int.tryParse(m.group(1)!);
+  if (year == null) return null;
+  final month = int.tryParse(m.group(2)!);
+  if (month == null) return null;
+  final day = int.tryParse(m.group(3)!);
+  if (day == null) return null;
+  return _isValidDayMonthYear(day, month, year) ? trimmed : null;
+}
+
+String _normalizeInternalRoute(String rawPath, {String? todayReadingsIso}) {
+  final qIdx = rawPath.indexOf('?');
+  final pathPart = qIdx < 0 ? rawPath : rawPath.substring(0, qIdx);
+  final queryPart = qIdx < 0 ? '' : rawPath.substring(qIdx);
+  final m = _readingsAliasRe.firstMatch(pathPart);
+  if (m == null) return rawPath;
+  final date = _validIsoDate(m.group(1));
+  final base = date != null
+      ? '/readings/$date'
+      : (todayReadingsIso != null ? '/readings/$todayReadingsIso' : '/readings');
+  return '$base$queryPart';
 }
 
 String _normalizeHost(Uri uri) {
@@ -481,25 +512,28 @@ String _formatExternalOrRewrittenUrl(
   bool Function(String path)? routeEnabled,
   String? existingLabel,
   StringBuffer? preceding,
+  String? todayReadingsIso,
 }) {
   final katamerosPath = rewriteKatamerosUrl(cleanUrl);
   if (katamerosPath != null) {
+    final target = _normalizeInternalRoute(katamerosPath, todayReadingsIso: todayReadingsIso);
     final label = (existingLabel != null && existingLabel.isNotEmpty && !_rawHttpUrlRe.hasMatch(existingLabel))
         ? existingLabel
-        : _routeLabel(katamerosPath, arabic: arabic);
-    if (routeEnabled != null && !routeEnabled(katamerosPath)) return label;
+        : _routeLabel(target, arabic: arabic);
+    if (routeEnabled != null && !routeEnabled(target)) return label;
     if (preceding != null) _trimDuplicateLabelPrefix(preceding, label);
-    return '[$label]($katamerosPath)';
+    return '[$label]($target)';
   }
   final parsed = Uri.tryParse(cleanUrl);
   final portalPath = parsed == null ? null : _portalInternalRoute(parsed);
   if (portalPath != null) {
+    final target = _normalizeInternalRoute(portalPath, todayReadingsIso: todayReadingsIso);
     final label = (existingLabel != null && existingLabel.isNotEmpty && !_rawHttpUrlRe.hasMatch(existingLabel))
         ? existingLabel
-        : _routeLabel(portalPath, arabic: arabic);
-    if (routeEnabled != null && !routeEnabled(portalPath)) return label;
+        : _routeLabel(target, arabic: arabic);
+    if (routeEnabled != null && !routeEnabled(target)) return label;
     if (preceding != null) _trimDuplicateLabelPrefix(preceding, label);
-    return '[$label]($portalPath)';
+    return '[$label]($target)';
   }
   final label = (existingLabel != null && existingLabel.isNotEmpty && !_rawHttpUrlRe.hasMatch(existingLabel))
       ? existingLabel
@@ -512,6 +546,7 @@ String _expandBareUrls(
   String chunk, {
   required bool arabic,
   bool Function(String path)? routeEnabled,
+  String? todayReadingsIso,
 }) {
   final out = StringBuffer();
   var cursor = 0;
@@ -529,6 +564,7 @@ String _expandBareUrls(
           arabic: arabic,
           routeEnabled: routeEnabled,
           preceding: out,
+          todayReadingsIso: todayReadingsIso,
         ))
         ..write(split.trailing);
     }
@@ -568,7 +604,9 @@ String formatAssistantReply(
   String text, {
   required bool arabic,
   bool Function(String path)? routeEnabled,
+  String? todayReadingsIso,
 }) {
+  final validToday = _validIsoDate(todayReadingsIso);
   String localize(String s) =>
       s.replaceAllMapped(_amRe, (m) => '${m[1]} ص').replaceAllMapped(_pmRe, (m) => '${m[1]} م');
   final withUrlsAndRoutes = text.splitMapJoin(
@@ -584,7 +622,15 @@ String formatAssistantReply(
           arabic: arabic,
           routeEnabled: routeEnabled,
           existingLabel: rawLabel.trim(),
+          todayReadingsIso: validToday,
         );
+      }
+      if (safe != null && safe.startsWith('/')) {
+        final normalized = _normalizeInternalRoute(safe, todayReadingsIso: validToday);
+        if (normalized != safe && routeEnabled != null && !routeEnabled(normalized)) {
+          return rawLabel;
+        }
+        return '[$rawLabel]($normalized)';
       }
       if (lowerSafe != null && lowerSafe.startsWith('tel:') && _hasDigitsRe.hasMatch(rawLabel)) {
         return '[${ltrIsolate(rawLabel)}]($safe)';
@@ -592,12 +638,17 @@ String formatAssistantReply(
       return '[$rawLabel]($rawTarget)';
     },
     onNonMatch: (chunk) {
-      final withUrls = _expandBareUrls(chunk, arabic: arabic, routeEnabled: routeEnabled);
+      final withUrls = _expandBareUrls(
+        chunk,
+        arabic: arabic,
+        routeEnabled: routeEnabled,
+        todayReadingsIso: validToday,
+      );
       final expanded = withUrls.splitMapJoin(
         _mdLinkRe,
         onMatch: (m) => m[0]!,
         onNonMatch: (part) => part.replaceAllMapped(_bareRouteRe, (m) {
-          final path = m[1]!;
+          final path = _normalizeInternalRoute(m[1]!, todayReadingsIso: validToday);
           if (routeEnabled != null && !routeEnabled(path)) return path;
           return '[${_routeLabel(path, arabic: arabic)}]($path)';
         }),

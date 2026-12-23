@@ -12,6 +12,7 @@ import '../../domain/assistant_settings.dart';
 import '../../domain/features.dart';
 import '../../domain/liturgical_guidance.dart';
 import '../../domain/models.dart' show ChurchSettings;
+import '../../domain/reminders.dart' show isoDate;
 import '../../domain/simple_markdown.dart' show arabicScriptRe, formatAssistantReply;
 import '../../state/assistant_providers.dart';
 import '../../state/contact_providers.dart';
@@ -333,6 +334,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     final today = ref.watch(cairoDateProvider);
     final todayKey = cairoDayKey(today);
     final liturgicalDate = ref.watch(liturgicalDayProvider.select((d) => d.date));
+    final todayReadingsIso = isoDate(liturgicalDate);
     final activeSeasonKeys = _watchActiveSeasonKeys(clientGrounding: clientGrounding, features: features);
     final usageStore = ref.watch(assistantUsageStoreProvider).value ?? notifier.conversation.limiter.usage;
     final effectiveLimit = cfg.withSeasonLimit(activeSeasonKeys).perDay;
@@ -397,6 +399,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
             features: features,
             wide: wide,
             quotaExhausted: quotaExhausted,
+            todayReadingsIso: todayReadingsIso,
           ),
         for (var i = 0; i < session.messages.length; i++)
           session.messages[i].retrying
@@ -408,6 +411,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                   church: church,
                   features: features,
                   wide: wide,
+                  todayReadingsIso: todayReadingsIso,
                 ),
         if (session.busy && !session.hasInPlaceRetry) _statusBubble(context),
       ],
@@ -471,6 +475,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     required FeatureSettings features,
     required bool wide,
     required bool quotaExhausted,
+    required String todayReadingsIso,
   }) {
     final pal = context.pal;
     final poster = pal.poster;
@@ -485,6 +490,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
               : askIntroText(arabic: context.isAr, enabled: features.enabled),
           arabic: context.isAr,
           routeEnabled: features.routeEnabled,
+          todayReadingsIso: todayReadingsIso,
         ),
         style: TextStyle(
           color: poster.parchmentInk,
@@ -921,6 +927,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     required ChurchSettings? church,
     required FeatureSettings features,
     required bool wide,
+    required String todayReadingsIso,
   }) {
     final pal = context.pal;
     final poster = pal.poster;
@@ -975,6 +982,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                   displayText,
                   arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error),
                   routeEnabled: features.routeEnabled,
+                  todayReadingsIso: todayReadingsIso,
                 ),
                 style: TextStyle(
                   color: m.error ? pal.alert : poster.parchmentInk,

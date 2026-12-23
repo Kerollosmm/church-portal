@@ -213,6 +213,67 @@ void main() {
       expect(disabled, isNot(contains('katameros.app')));
     });
 
+    test('normalizes /reading and undated or alias readings routes to todayReadingsIso', () {
+      const today = '2026-12-23';
+      final bare = formatAssistantReply(
+        'اليوم /reading وغداً /reading/2026-12-24 و /reading/today و /readings و /readings/today '
+        'و /readings/YYYY-MM-DD و https://katameros.app و https://maximos-domadios-church.web.app/reading',
+        arabic: true,
+        todayReadingsIso: today,
+      );
+      final bareLinks = parseSimpleMarkdown(bare).single.spans.where((s) => s.link != null).toList();
+      expect(
+        bareLinks.map((s) => s.link).toList(),
+        [
+          '/readings/2026-12-23',
+          '/readings/2026-12-24',
+          '/readings/2026-12-23',
+          '/readings/2026-12-23',
+          '/readings/2026-12-23',
+          '/readings/2026-12-23',
+          '/readings/2026-12-23',
+          '/readings/2026-12-23',
+        ],
+      );
+
+      final md = formatAssistantReply(
+        '[أ](/reading) [ب](/readings) [ج](/readings/today?tab=verse) [د](/readings/YYYY-MM-DD) '
+        '[ه](/readings/2026-02-31) [و](/reading/2026-12-25)',
+        arabic: true,
+        todayReadingsIso: today,
+      );
+      final mdLinks = parseSimpleMarkdown(md).single.spans.where((s) => s.link != null).toList();
+      expect(
+        mdLinks.map((s) => s.link).toList(),
+        [
+          '/readings/2026-12-23',
+          '/readings/2026-12-23',
+          '/readings/2026-12-23?tab=verse',
+          '/readings/2026-12-23',
+          '/readings/2026-12-23',
+          '/readings/2026-12-25',
+        ],
+      );
+
+      final withoutToday = formatAssistantReply(
+        'تابع /reading و https://katameros.app',
+        arabic: true,
+      );
+      expect(
+        parseSimpleMarkdown(withoutToday).single.spans.where((s) => s.link != null).map((s) => s.link).toList(),
+        ['/readings', '/readings'],
+      );
+
+      final disabled = formatAssistantReply(
+        '[قراءات اليوم](/reading) و /readings/today و https://katameros.app',
+        arabic: true,
+        todayReadingsIso: today,
+        routeEnabled: (p) => !p.startsWith('/readings'),
+      );
+      expect(parseSimpleMarkdown(disabled).single.spans.where((s) => s.link != null), isEmpty);
+      expect(disabled, contains('قراءات اليوم'));
+    });
+
     test('unsafe schemes stay plain untappable text and Markdown raw URL labels become friendly', () {
       final unsafe = formatAssistantReply(
         'اختبار javascript:alert(1) و data:text/html,hi و //evil.org/phish و ftp://x.org '

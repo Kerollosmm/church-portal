@@ -29,8 +29,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeModel implements AssistantModel {
-  _FakeModel({this.fail = false});
+  _FakeModel({this.fail = false, this.replyOverride});
   final bool fail;
+  final String? replyOverride;
 
   @override
   Future<void> warmUp() async {}
@@ -45,10 +46,11 @@ class _FakeModel implements AssistantModel {
     required String prompt,
   }) async {
     if (fail) throw StateError('simulated error');
-    return 'أهلاً بك. يمكنك متابعة قناة الكنيسة على واتساب: '
-        'https://whatsapp.com/channel/0029Vb6Kmbs2UPBMUcrlVB0g '
-        'أو قراءة https://katameros.app/readings/2026-12-23 '
-        'أو الاتصال على 035368888.';
+    return replyOverride ??
+        'أهلاً بك. يمكنك متابعة قناة الكنيسة على واتساب: '
+            'https://whatsapp.com/channel/0029Vb6Kmbs2UPBMUcrlVB0g '
+            'أو قراءة https://katameros.app/readings/2026-12-23 '
+            'أو الاتصال على 035368888.';
   }
 }
 
@@ -60,6 +62,7 @@ class _AskHarnessOpts {
     this.themeKey = ThemePresets.goldenHour,
     this.fail = false,
     this.suggestions = const [],
+    this.replyOverride,
   });
 
   final Locale locale;
@@ -68,6 +71,7 @@ class _AskHarnessOpts {
   final String themeKey;
   final bool fail;
   final List<String> suggestions;
+  final String? replyOverride;
 }
 
 SeedData _loadSeed() =>
@@ -123,7 +127,7 @@ Future<List<String>> _pumpAsk(WidgetTester tester, [_AskHarnessOpts opts = const
       assistantVisibleProvider.overrideWithValue(true),
       firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
       connectivityProvider.overrideWithValue(const AsyncData(true)),
-      assistantModelProvider.overrideWithValue(_FakeModel(fail: opts.fail)),
+      assistantModelProvider.overrideWithValue(_FakeModel(fail: opts.fail, replyOverride: opts.replyOverride)),
       assistantUsageStoreProvider.overrideWith((_) async => MemoryUsageStore(usage: DailyUsage(cairoDayKey(now), 0))),
       nowProvider.overrideWith((_) => Stream.value(now)),
     ],
@@ -341,8 +345,23 @@ Future<void> _testComposerPlacement(WidgetTester tester) async {
   );
 }
 
+Future<void> _testAssistantReadingAliasNav(WidgetTester tester) async {
+  final navigated = await _pumpAsk(
+    tester,
+    const _AskHarnessOpts(replyOverride: 'يمكنك قراءة اليوم من /reading أو /readings.'),
+  );
+  await tester.enterText(find.byKey(const Key('askInput')), 'ما قراءات اليوم؟');
+  await tester.tap(find.byKey(const Key('askSendButton')));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const Key('safeMarkdownLink_0')));
+  await tester.pumpAndSettle();
+  expect(navigated, ['/readings/2026-12-23']);
+}
+
 void _registerAskKatamerosAndDeclutterTests() {
   testWidgets('assistant reply with Katameros URL navigates internally via GoRouter', _testKatamerosInternalNavigation);
+  testWidgets('assistant reply with /reading or /readings routes to today date', _testAssistantReadingAliasNav);
   testWidgets(
     'hides large header/intro/suggestions after first question and removes nested cards',
     _testEmptyAndActiveDeclutter,
