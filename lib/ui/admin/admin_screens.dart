@@ -16,6 +16,7 @@ import '../../domain/rules.dart' show isAlertVisible, normalizeDigits, normalize
 import '../../domain/season_preset.dart';
 import '../../domain/time_format.dart';
 import '../widgets/cards.dart' show whatsappGreen;
+import '../widgets/app_release_card.dart';
 import '../widgets/poster_system.dart';
 import 'admin_access.dart';
 import 'admin_action_guard.dart';
@@ -644,6 +645,8 @@ class _OverviewScreenState extends State<OverviewScreen> {
           title: context.tr('overviewTitle'),
           help: context.tr('help_overview'),
         ),
+        const SizedBox(height: 16),
+        const AppReleaseCard(),
         const SizedBox(height: 16),
         if (isInitialLoading)
           _buildLoadingSkeleton(context)
