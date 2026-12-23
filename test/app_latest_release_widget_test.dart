@@ -70,9 +70,27 @@ void _registerCardStateTests() {
     testWidgets('shows loading skeleton while fetching', _testLoadingState);
     testWidgets('shows calm error state with 48px retry button and recovers callback', _testErrorState);
     testWidgets('renders version, build, Cairo publish date, and ABI download buttons', _testLoadedState);
-    testWidgets('shows calm notice when apks map has no safe URLs', _testUnsafeApks);
-    testWidgets('only renders present safe ABI button when one ABI is missing', _testSingleAbi);
+    testWidgets('shows calm notice when apks map has no safe URLs', (tester) async {
+      await _pumpCardWithApks(tester, const {
+        'arm64-v8a': ApkAsset(url: 'javascript:alert(1)', sha256: '', size: 100),
+      });
+      expect(find.byKey(const ValueKey('app-release-no-links')), findsOneWidget);
+      expect(find.byKey(const ValueKey('app-release-download-arm64')), findsNothing);
+      expect(find.byKey(const ValueKey('app-release-download-arm32')), findsNothing);
+    });
+    testWidgets('only renders present safe ABI button when one ABI is missing', (tester) async {
+      await _pumpCardWithApks(tester, const {
+        'arm64-v8a': ApkAsset(url: 'https://example.com/arm64.apk', sha256: '', size: 1024 * 1024 * 15),
+      });
+      expect(find.byKey(const ValueKey('app-release-download-arm64')), findsOneWidget);
+      expect(find.byKey(const ValueKey('app-release-download-arm32')), findsNothing);
+    });
   });
+}
+
+Future<void> _pumpCardWithApks(WidgetTester tester, Map<String, ApkAsset> apks) async {
+  await tester.pumpWidget(_app(AppLatestReleaseCard(manifest: _testManifest(apks: apks))));
+  await tester.pumpAndSettle();
 }
 
 Future<void> _testLoadingState(WidgetTester tester) async {
@@ -130,29 +148,6 @@ Future<void> _testLoadedState(WidgetTester tester) async {
   expect(downloaded, [m.apks['arm64-v8a']!.url, m.apks['armeabi-v7a']!.url]);
 }
 
-Future<void> _testUnsafeApks(WidgetTester tester) async {
-  await tester.pumpWidget(_app(AppLatestReleaseCard(
-    manifest: _testManifest(apks: const {
-      'arm64-v8a': ApkAsset(url: 'javascript:alert(1)', sha256: '', size: 100),
-    }),
-  )));
-  await tester.pumpAndSettle();
-  expect(find.byKey(const ValueKey('app-release-no-links')), findsOneWidget);
-  expect(find.byKey(const ValueKey('app-release-download-arm64')), findsNothing);
-  expect(find.byKey(const ValueKey('app-release-download-arm32')), findsNothing);
-}
-
-Future<void> _testSingleAbi(WidgetTester tester) async {
-  await tester.pumpWidget(_app(AppLatestReleaseCard(
-    manifest: _testManifest(apks: const {
-      'arm64-v8a': ApkAsset(url: 'https://example.com/arm64.apk', sha256: '', size: 1024 * 1024 * 15),
-    }),
-  )));
-  await tester.pumpAndSettle();
-  expect(find.byKey(const ValueKey('app-release-download-arm64')), findsOneWidget);
-  expect(find.byKey(const ValueKey('app-release-download-arm32')), findsNothing);
-}
-
 void _registerCardResponsiveTests() {
   testWidgets(
     'AppLatestReleaseCard responsive without overflow at 320, 400, 1400 px in AR (RTL) and EN (LTR) + 1.6x scale',
@@ -186,31 +181,30 @@ void _registerCardResponsiveTests() {
 
 void _registerSectionTests() {
   group('AppLatestReleaseSection (public)', () {
-    testWidgets('hides when installSettings.enabled is false', _testHiddenWhenInstallOff);
-    testWidgets('hides when Sections.appRelease is false', _testHiddenWhenSectionOff);
+    testWidgets(
+      'hides when installSettings.enabled is false',
+      (tester) => _expectSectionHidden(tester, installEnabled: false),
+    );
+    testWidgets(
+      'hides when Sections.appRelease is false',
+      (tester) => _expectSectionHidden(tester, sectionEnabled: false),
+    );
     testWidgets('transitions loading -> error -> retry -> loaded cleanly', _testSectionLifecycle);
   });
 }
 
-Future<void> _testHiddenWhenInstallOff(WidgetTester tester) async {
-  await tester.pumpWidget(ProviderScope(
-    overrides: [
-      installSettingsProvider.overrideWithValue(const InstallSettings(enabled: false)),
-      appReleaseLoaderProvider.overrideWithValue(() async => throw StateError('should not fetch')),
-    ],
-    child: _app(const AppLatestReleaseSection()),
-  ));
-  await tester.pumpAndSettle();
-  expect(find.byKey(const ValueKey('home-app-release-section')), findsNothing);
-}
-
-Future<void> _testHiddenWhenSectionOff(WidgetTester tester) async {
+Future<void> _expectSectionHidden(
+  WidgetTester tester, {
+  bool installEnabled = true,
+  bool sectionEnabled = true,
+}) async {
   await tester.pumpWidget(ProviderScope(
     overrides: [
       featuresProvider.overrideWithValue(FeatureSettings.fromMap({
-        'sections': {Sections.appRelease: false},
-        'installPrompt': true,
+        'sections': {Sections.appRelease: sectionEnabled},
+        'installPrompt': installEnabled,
       })),
+      installSettingsProvider.overrideWithValue(InstallSettings(enabled: installEnabled)),
       appReleaseLoaderProvider.overrideWithValue(() async => throw StateError('should not fetch')),
     ],
     child: _app(const AppLatestReleaseSection()),
