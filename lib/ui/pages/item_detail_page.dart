@@ -544,6 +544,7 @@ class _DetailView extends ConsumerWidget {
 
     return PageBody(
       key: const Key('itemDetailPage'),
+      maxContentWidth: 880,
       header: _header(context, e, cover),
       children: [
         // Phones get the shell's Back arrow (INV-NAV-02); desktop keeps this link.
@@ -677,11 +678,33 @@ class _DetailView extends ConsumerWidget {
             ),
         ],
         if (links.isNotEmpty) ...[
-          SectionTitle(context.tr('itemLinks'), icon: Icons.link_rounded),
-          Wrap(spacing: 8, runSpacing: 8, children: links),
+          SectionTitle(context.tr('itemLinks'), icon: Icons.link_rounded, compact: true),
+          if (links.length == 1)
+            Center(
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: links,
+              ),
+            )
+          else
+            PosterSurfaceCard(
+              variant: PosterSurfaceVariant.parchment,
+              elevated: false,
+              padding: const EdgeInsets.all(14),
+              child: Center(
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: links,
+                ),
+              ),
+            ),
         ],
         if (related.isNotEmpty) ...[
-          SectionTitle(context.tr('relatedItems'), icon: Icons.grid_view_rounded),
+          SectionTitle(context.tr('relatedItems'), icon: Icons.grid_view_rounded, compact: true),
           Column(key: const Key('detailRelated'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             for (final o in related) _RelatedLink(kind: kind, id: _idOf(o), title: _titleOf(context, o), icon: e.icon),
           ]),
@@ -747,7 +770,7 @@ class _DetailView extends ConsumerWidget {
           icon: Icons.directions_rounded,
           label: context.tr('directions'),
           semanticLabel: actionSemanticLabel(context.tr('directions'), e.title),
-          color: context.pal.goldText,
+          color: context.pal.barEdge ?? context.pal.bar,
           onTap: () => openUrl(mapsDirectionsUrl(settings)),
         ),
       ShareLinkButton(
@@ -788,14 +811,43 @@ class _DetailView extends ConsumerWidget {
 
   List<Widget> _linkButtons(BuildContext context, _Entry e) {
     final d = e.details;
-    Widget link(String key, IconData icon, String label, Color color, String url) => ActionChipButton(
-          key: Key(key),
-          icon: icon,
-          label: label,
-          semanticLabel: actionSemanticLabel(label, e.title),
-          color: color,
-          onTap: () => openUrl(url),
-        );
+    final pal = context.pal;
+    final poster = pal.poster;
+    Widget link(String key, IconData icon, String label, Color color, String url) {
+      final sLabel = actionSemanticLabel(label, e.title);
+      final pillBg = pal.dark ? pal.surface : poster.parchmentSurface;
+      final medallionBg = poster.gold.withValues(alpha: pal.dark ? 0.24 : 0.16);
+      final effectiveMedallionBg = Color.alphaBlend(medallionBg, pillBg);
+      final iconColor = pal.dark
+          ? poster.parchmentInk
+          : readableOn(pal.primary, [effectiveMedallionBg, pillBg]);
+      return OutlinedButton.icon(
+        key: Key(key),
+        style: OutlinedButton.styleFrom(
+          backgroundColor: pillBg,
+          foregroundColor: poster.parchmentInk,
+          side: BorderSide(color: poster.goldBorder, width: 1.2),
+          shape: const StadiumBorder(),
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+        ),
+        onPressed: () => openUrl(url),
+        icon: ExcludeSemantics(
+          child: Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: effectiveMedallionBg,
+              shape: BoxShape.circle,
+              border: Border.all(color: poster.gold.withValues(alpha: 0.35), width: 0.8),
+            ),
+            child: Icon(icon, size: 15, color: iconColor),
+          ),
+        ),
+        label: Semantics(label: sLabel, child: ExcludeSemantics(child: Text(label))),
+      );
+    }
     final external = d.externalUrl.trim().isNotEmpty ? d.externalUrl.trim() : e.fallbackExternalUrl.trim();
     final externalLabel = context.pick(d.externalLabelAr.trim(), d.externalLabelEn.trim());
     final isExtFb = _hostMatches(external, const ['facebook.com', 'fb.com', 'fb.me']);
@@ -1004,12 +1056,40 @@ class _DetailFactsCard extends StatelessWidget {
         ],
       );
     }
+    if (constraints.maxWidth < 380) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          factsCol,
+          const SizedBox(height: 12),
+          Column(
+            key: const Key('detailActions'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < actions.length; i++) ...[
+                if (i > 0) const SizedBox(height: 8),
+                SizedBox(width: double.infinity, child: actions[i]),
+              ],
+            ],
+          ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         factsCol,
         const SizedBox(height: 12),
-        Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Wrap(
+            key: const Key('detailActions'),
+            alignment: WrapAlignment.start,
+            spacing: 8,
+            runSpacing: 8,
+            children: actions,
+          ),
+        ),
       ],
     );
   }
@@ -1079,7 +1159,7 @@ class _FactRow extends StatelessWidget {
         const SizedBox(width: 10),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(fact.label, style: TextStyle(fontSize: 12, color: context.pal.muted, height: 1.4)),
+            Text(fact.label, style: TextStyle(fontSize: 13, color: context.pal.poster.parchmentMuted, height: 1.4)),
             fact.child ??
                 Text(fact.text, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, height: 1.5)),
           ]),

@@ -263,9 +263,9 @@ class SealTab extends StatelessWidget {
         border: pal.barEdge == null
             ? null
             : Border(
-                left: BorderSide(color: pal.barEdge!, width: 1.5),
-                right: BorderSide(color: pal.barEdge!, width: 1.5),
-                bottom: BorderSide(color: pal.barEdge!, width: 1.5)),
+                left: BorderSide(color: pal.barEdge!.withValues(alpha: 0.45), width: 1.0),
+                right: BorderSide(color: pal.barEdge!.withValues(alpha: 0.45), width: 1.0),
+                bottom: BorderSide(color: pal.barEdge!.withValues(alpha: 0.45), width: 1.0)),
         borderRadius: BorderRadius.vertical(bottom: Radius.circular(width * 0.24)),
         boxShadow: [BoxShadow(color: pal.shadow(0.5), blurRadius: 18, offset: const Offset(0, 10), spreadRadius: -8)],
       ),
@@ -344,27 +344,28 @@ class TitleRibbon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fill = context.pal.ribbon, textColor = context.pal.ribbonText;
-    return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 7),
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: const BorderRadius.all(Radius.circular(999)),
-        ),
+    final pal = context.pal;
+    final ink = pal.poster.parchmentInk;
+    return TextScrim(
+      opacity: pal.dark ? 0.68 : 0.80,
+      bleed: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (icon != null) ...[ExcludeSemantics(child: Icon(icon, size: 16, color: textColor)), const SizedBox(width: 6)],
+            if (icon != null) ...[ExcludeSemantics(child: Icon(icon, size: 16, color: ink)), const SizedBox(width: 6)],
             Flexible(
               child: Text(
                 text,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: textColor, fontWeight: FontWeight.w700, fontSize: 14.5, height: 1.5),
+                style: TextStyle(color: ink, fontWeight: FontWeight.w700, fontSize: 15, height: 1.5),
               ),
             ),
           ],
         ),
-      );
+      ),
+    );
   }
 }
 
@@ -1095,10 +1096,19 @@ class _HeroStageState extends State<HeroStage>
       fit: StackFit.expand,
       children: [
         stage,
-        PositionedDirectional(
-          bottom: 12,
-          end: 12,
-          child: HeroMotionToggle(paused: paused, onToggle: toggleUserMotionPaused),
+        Positioned.fill(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1200),
+              child: Align(
+                alignment: AlignmentDirectional.bottomEnd,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 20, bottom: 14),
+                  child: HeroMotionToggle(paused: paused, onToggle: toggleUserMotionPaused),
+                ),
+              ),
+            ),
+          ),
         ),
       ],
     );

@@ -119,7 +119,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   Widget _scheduleModeToggle(BuildContext context) {
     final pal = context.pal;
-    return SizedBox(
+    final button = SizedBox(
       width: double.infinity,
       child: SegmentedButton<bool>(
         key: const Key('scheduleModeToggle'),
@@ -127,7 +127,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         selectedIcon: const Icon(Icons.check_rounded, size: 18),
         style: ButtonStyle(
           backgroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected) ? pal.bar : pal.surface,
+            (states) => states.contains(WidgetState.selected) ? (pal.barEdge ?? pal.bar) : pal.surface,
           ),
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected) ? pal.onBar : pal.primary,
@@ -138,24 +138,34 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                 : BorderSide(color: pal.poster.goldBorder, width: 1.2),
           ),
           textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w800)),
-          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12, vertical: 12)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6, vertical: 10)),
           minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
         ),
         segments: [
           ButtonSegment<bool>(
             value: false,
-            label: Text(
-              context.tr('regularSchedule'),
-              key: const Key('scheduleModeWeekly'),
-              textAlign: TextAlign.center,
+            label: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                context.tr('regularSchedule'),
+                key: const Key('scheduleModeWeekly'),
+                maxLines: 1,
+                softWrap: false,
+                textAlign: TextAlign.center,
+              ),
             ),
           ),
           ButtonSegment<bool>(
             value: true,
-            label: Text(
-              context.tr('churchSeasons'),
-              key: const Key('scheduleModeSeasons'),
-              textAlign: TextAlign.center,
+            label: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                context.tr('churchSeasons'),
+                key: const Key('scheduleModeSeasons'),
+                maxLines: 1,
+                softWrap: false,
+                textAlign: TextAlign.center,
+              ),
             ),
           ),
         ],
@@ -163,6 +173,15 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         onSelectionChanged: (selection) => _selectMode(selection.first),
       ),
     );
+    if (MediaQuery.sizeOf(context).width >= 600) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: button,
+        ),
+      );
+    }
+    return button;
   }
 
   ScheduleIndex? _heldOnIndex;
@@ -198,6 +217,15 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         highlighted: widget.highlightId != null && widget.highlightId == l.id,
         child: card,
       );
+
+  static const _displayScheduleTabs = [
+    ScheduleTab.all,
+    ScheduleTab.saturday,
+    ScheduleTab.sunday,
+    ScheduleTab.wednesday,
+    ScheduleTab.friday,
+    ScheduleTab.other,
+  ];
 
   String _tabLabel(ScheduleTab t) => switch (t) {
         ScheduleTab.all => context.tr('allCategories'),
@@ -251,30 +279,39 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       ),
       children: [
         const PageIntro(pageKey: CustomizablePages.schedule),
-        const AlertBanner(),
         if (!suppressEmpty && !waitingForPages) ...[
-          const NextMassCard(showFullScheduleLink: false),
-          if (showScheduleShareFallback) ...[
-            const SizedBox(height: 10),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: ActionChipButton(
-                key: const Key('scheduleWhatsappShare'),
-                icon: Icons.chat_rounded,
-                label: context.tr('shareWhatsapp'),
-                color: whatsappGreen,
-                onTap: () => openUrl(
-                  whatsappShareUri(
-                    title: context.tr('massSchedule'),
-                    path: '/mass-schedule',
-                    english: !context.isAr,
-                  ).toString(),
-                ),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 880),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const NextMassCard(showFullScheduleLink: false),
+                  if (showScheduleShareFallback) ...[
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: ActionChipButton(
+                        key: const Key('scheduleWhatsappShare'),
+                        icon: Icons.chat_rounded,
+                        label: context.tr('shareWhatsapp'),
+                        color: whatsappGreen,
+                        onTap: () => openUrl(
+                          whatsappShareUri(
+                            title: context.tr('massSchedule'),
+                            path: '/mass-schedule',
+                            english: !context.isAr,
+                          ).toString(),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  _scheduleModeToggle(context),
+                ],
               ),
             ),
-          ],
-          const SizedBox(height: 12),
-          _scheduleModeToggle(context),
+          ),
         ],
         // Check error before isLoading: Riverpod 3 keeps isLoading true during
         // automatic retry backoff on AsyncError.
@@ -293,6 +330,8 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
           if (!seasons.hasValue && seasons.hasError) _seasonsErrorNotice(context),
           ..._weekly(context, allLits, allSeasons, now, scheduleIndex),
         ],
+        const SizedBox(height: 16),
+        const AlertBanner(),
       ],
     );
   }
@@ -423,12 +462,15 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
             ),
         ]),
       ],
-      SectionTitle(context.tr('regularSchedule'), icon: Icons.calendar_month_rounded),
+      if (revivals.isNotEmpty || special.isNotEmpty)
+        SectionTitle(context.tr('regularSchedule'), icon: Icons.calendar_month_rounded)
+      else
+        const SizedBox(height: 14),
       Wrap(
         spacing: 8,
         runSpacing: 8,
         children: [
-          for (final t in ScheduleTab.values)
+          for (final t in _displayScheduleTabs)
             ChoiceChip(
               label: Text(_tabLabel(t)),
               selected: _tab == t,

@@ -767,7 +767,7 @@ class _Hero extends ConsumerWidget {
               title.isNotEmpty ? title : context.pick(s.nameAr, s.nameEn),
               key: const Key('heroTitle'),
               accent: context.tr('heroAccent'),
-              size: wide ? 56 : (narrow ? 34 : 44),
+              size: wide ? 56 : (narrow ? (w < 360 ? 30 : 34) : 44),
               glow: true,
             ),
           ),
@@ -780,7 +780,7 @@ class _Hero extends ConsumerWidget {
           TitleRibbon(heroLine, key: const Key('heroRibbon'), icon: subtitle.isNotEmpty ? null : Icons.place_outlined),
         ],
       ],
-      const SizedBox(height: 20),
+      SizedBox(height: narrow ? 14 : 20),
       () {
         final pal = context.pal;
         final poster = pal.poster;
@@ -847,7 +847,7 @@ class _Hero extends ConsumerWidget {
         );
       }(),
       if (s != null) ...[
-        const SizedBox(height: 18),
+        SizedBox(height: narrow ? 14 : 18),
         // Verse of the day (settings/features.dailyVerse, ADR-024 / ADR-172):
         // placed below the primary CTAs so post-idle hydration fades in
         // smoothly without shifting any interactive button above it.
@@ -891,7 +891,7 @@ class _Hero extends ConsumerWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(pad, wide ? 44 : 44, pad, wide ? 210 : 170),
+              padding: EdgeInsets.fromLTRB(pad, wide ? 32 : (narrow ? 20 : 36), pad, wide ? 120 : (narrow ? 76 : 120)),
               child: SizedBox(width: double.infinity, child: text),
             ),
           ),
@@ -1270,35 +1270,58 @@ class PhoneRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final target = semanticLabel ?? '${context.pick(phone.labelAr, phone.labelEn)} ${phone.number}'.trim();
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(children: [
-        Expanded(
-          child: MergeSemantics(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(context.pick(phone.labelAr, phone.labelEn), style: TextStyle(color: context.pal.muted, fontSize: 12)),
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: Text(
-                  phone.number,
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.5),
-                ),
-              ),
-            ]),
+    // Avoid LayoutBuilder here so PhoneRow works inside HomePage's
+    // IntrinsicHeight row on desktop.
+    final isWide = MediaQuery.sizeOf(context).width >= 900;
+    final numberBlock = MergeSemantics(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+          context.pick(phone.labelAr, phone.labelEn),
+          style: TextStyle(color: context.pal.poster.parchmentMuted, fontSize: 13),
+        ),
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Text(
+            phone.number,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.5),
           ),
         ),
-        IconButton.filledTonal(
-          tooltip: actionSemanticLabel(context.tr('call'), target),
-          onPressed: () => callPhone(phone.number),
-          icon: Icon(Icons.call, color: context.pal.primary),
-        ),
-        if (phone.isMobile)
-          IconButton.filledTonal(
+      ]),
+    );
+    final btnStyle = IconButton.styleFrom(
+      side: BorderSide(color: context.pal.poster.goldBorder, width: 1.0),
+    );
+    final callBtn = IconButton.filledTonal(
+      tooltip: actionSemanticLabel(context.tr('call'), target),
+      style: btnStyle,
+      onPressed: () => callPhone(phone.number),
+      icon: Icon(Icons.call, color: context.pal.primary),
+    );
+    final waBtn = phone.isMobile
+        ? IconButton.filledTonal(
             tooltip: actionSemanticLabel(context.tr('whatsapp'), target),
+            style: btnStyle,
             onPressed: () => openWhatsApp(phone.number),
             icon: const Icon(Icons.chat_rounded, color: whatsappGreen),
-          ),
-      ]),
+          )
+        : null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: isWide
+          ? Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Flexible(child: numberBlock),
+                const SizedBox(width: 20),
+                callBtn,
+                if (waBtn != null) ...[const SizedBox(width: 4), waBtn],
+              ]),
+            )
+          : Row(children: [
+              Expanded(child: numberBlock),
+              callBtn,
+              ?waBtn,
+            ]),
     );
   }
 }
@@ -1431,8 +1454,10 @@ class HeroVerse extends ConsumerWidget {
                   outline: 1.0,
                   textAlign: TextAlign.center,
                   textDirection: shown.rtl ? TextDirection.rtl : TextDirection.ltr,
-                  style: AppFonts.script(
-                      size: shown.rtl ? (narrow ? 20 : 24) : (narrow ? 18 : 22),
+                  style: TextStyle(
+                      fontFamily: AppFonts.body,
+                      fontWeight: FontWeight.w600,
+                      fontSize: shown.rtl ? (narrow ? 19 : 24) : (narrow ? 18 : 22),
                       color: context.pal.poster.parchmentInk,
                       height: shown.rtl ? 1.8 : 1.5)),
             ),
@@ -1468,6 +1493,7 @@ class HeroVerse extends ConsumerWidget {
                     label: Text(context.tr('readReadings'), maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ),
+              const SizedBox(width: 8),
               CompactShareButton(
                 key: const Key('heroVerseShareButton'),
                 title: context.tr('dailyVerse'),

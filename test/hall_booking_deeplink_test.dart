@@ -356,9 +356,9 @@ void _registerDraftAndLayoutTests() {
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byKey(const Key('deceasedName')), 'جرجس حنا');
-      await tester.enterText(find.widgetWithText(TextField, 'الاسم *'), 'مينا جرجس');
-      await tester.enterText(find.widgetWithText(TextField, 'رقم الموبايل *'), '01012345678');
-      await tester.enterText(find.widgetWithText(TextField, 'رسالتك *'), 'نرجو حجز قاعة العزاء');
+      await tester.enterText(find.byKey(const Key('contactNameField')), 'مينا جرجس');
+      await tester.enterText(find.byKey(const Key('contactPhoneField')), '01012345678');
+      await tester.enterText(find.byKey(const Key('contactMessageField')), 'نرجو حجز قاعة العزاء');
       await tester.tap(find.byType(CheckboxListTile));
       await tester.pump();
 

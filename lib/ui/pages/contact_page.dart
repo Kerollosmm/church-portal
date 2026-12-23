@@ -1117,31 +1117,36 @@ class _ContactFormState extends ConsumerState<ContactForm> {
             contactFieldLabel(context, '${context.tr('name')} *'),
             KeyedSubtree(
               key: _nameKey,
-              child: TextField(
-                controller: _name,
-                focusNode: _nameFocus,
-                maxLength: contactNameMax,
-                autofillHints: const [AutofillHints.name],
-                textInputAction: TextInputAction.next,
-                onChanged: (_) => _clearFieldErrors(const [ContactField.name]),
-                buildCounter: contactLocalizedCounter,
-                decoration: contactPosterFieldDecoration(
-                  context,
-                  ContactPosterFieldSpec(
-                    hintText: '${context.tr('name')} *',
-                    errorText: _err(ContactField.name),
-                    prefixIcon: const Icon(Icons.person),
+              child: Semantics(
+                label: '${context.tr('name')} *',
+                child: TextField(
+                  key: const Key('contactNameField'),
+                  controller: _name,
+                  focusNode: _nameFocus,
+                  maxLength: contactNameMax,
+                  autofillHints: const [AutofillHints.name],
+                  textInputAction: TextInputAction.next,
+                  onChanged: (_) => _clearFieldErrors(const [ContactField.name]),
+                  buildCounter: contactLocalizedCounter,
+                  decoration: contactPosterFieldDecoration(
+                    context,
+                    ContactPosterFieldSpec(
+                      errorText: _err(ContactField.name),
+                      prefixIcon: const Icon(Icons.person),
+                    ),
                   ),
                 ),
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 14),
             contactFieldLabel(context, booking ? '${context.tr('phone')} *' : context.tr('phone')),
             KeyedSubtree(
               key: _phoneKey,
               child: Semantics(
+                label: booking ? '${context.tr('phone')} *' : context.tr('phone'),
                 hint: contactErr,
                 child: TextField(
+                  key: const Key('contactPhoneField'),
                   controller: _phone,
                   focusNode: _phoneFocus,
                   keyboardType: TextInputType.phone,
@@ -1152,7 +1157,6 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   decoration: contactPosterFieldDecoration(
                     context,
                     ContactPosterFieldSpec(
-                      hintText: booking ? '${context.tr('phone')} *' : context.tr('phone'),
                       helperText: isolatePlus20Bidi(context.tr('phoneHelper'), arabic: context.isAr),
                       errorText: _err(ContactField.phone),
                       prefixIcon: const Icon(Icons.phone_iphone),
@@ -1161,13 +1165,15 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 ),
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 14),
             contactFieldLabel(context, context.tr(booking ? 'emailOptional' : 'email')),
             KeyedSubtree(
               key: _emailKey,
               child: Semantics(
+                label: context.tr(booking ? 'emailOptional' : 'email'),
                 hint: contactErr,
                 child: TextField(
+                  key: const Key('contactEmailField'),
                   controller: _email,
                   focusNode: _emailFocus,
                   keyboardType: TextInputType.emailAddress,
@@ -1178,7 +1184,6 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   decoration: contactPosterFieldDecoration(
                     context,
                     ContactPosterFieldSpec(
-                      hintText: context.tr(booking ? 'emailOptional' : 'email'),
                       errorText: _err(ContactField.email),
                       prefixIcon: const Icon(Icons.alternate_email),
                     ),
@@ -1207,25 +1212,28 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   style: TextStyle(color: context.pal.poster.parchmentMuted, fontSize: 13.5, height: 1.45),
                 ),
               ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 14),
             ],
             contactFieldLabel(context, '${context.tr('message')} *'),
             KeyedSubtree(
               key: _messageKey,
-              child: TextField(
-                controller: _message,
-                focusNode: _messageFocus,
-                minLines: 3,
-                maxLines: 8,
-                maxLength: contactMessageMax,
-                onChanged: (_) => _clearFieldErrors(const [ContactField.message]),
-                buildCounter: contactLocalizedCounter,
-                decoration: contactPosterFieldDecoration(
-                  context,
-                  ContactPosterFieldSpec(
-                    hintText: '${context.tr('message')} *',
-                    helperText: localProseDigits(context, context.tr('messageHelper')),
-                    errorText: _err(ContactField.message),
+              child: Semantics(
+                label: '${context.tr('message')} *',
+                child: TextField(
+                  key: const Key('contactMessageField'),
+                  controller: _message,
+                  focusNode: _messageFocus,
+                  minLines: 3,
+                  maxLines: 8,
+                  maxLength: contactMessageMax,
+                  onChanged: (_) => _clearFieldErrors(const [ContactField.message]),
+                  buildCounter: contactLocalizedCounter,
+                  decoration: contactPosterFieldDecoration(
+                    context,
+                    ContactPosterFieldSpec(
+                      helperText: localProseDigits(context, context.tr('messageHelper')),
+                      errorText: _err(ContactField.message),
+                    ),
                   ),
                 ),
               ),

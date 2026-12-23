@@ -595,12 +595,21 @@ void main() {
 
     testWidgets('compact app-bar buttons are at least 48x48 dp', (tester) async {
       await _pumpApp(tester, size: const Size(400, 800));
-      // Mass times and Menu are at least 48x48 dp.
-      for (final label in ['Mass times', 'Menu']) {
+      // On phones (< 600 px) Mass times collapses into the drawer; Search and Menu stay >= 48x48 dp.
+      expect(find.byTooltip('Mass times'), findsNothing);
+      for (final label in ['Search', 'Menu']) {
         final button = find.ancestor(of: find.byTooltip(label), matching: find.byType(IconButton)).first;
         final size = tester.getSize(button);
         expect(size.width, greaterThanOrEqualTo(48), reason: label);
         expect(size.height, greaterThanOrEqualTo(48), reason: label);
+      }
+      // On tablet width (700 px) the compact Mass times icon button is shown and >= 48x48 dp.
+      await _pumpApp(tester, size: const Size(700, 800));
+      for (final label in ['Mass times', 'Search', 'Menu']) {
+        final button = find.ancestor(of: find.byTooltip(label), matching: find.byType(IconButton)).first;
+        final size = tester.getSize(button);
+        expect(size.width, greaterThanOrEqualTo(48), reason: 'tablet $label');
+        expect(size.height, greaterThanOrEqualTo(48), reason: 'tablet $label');
       }
     });
 
