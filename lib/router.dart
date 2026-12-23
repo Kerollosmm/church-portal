@@ -33,6 +33,27 @@ NoTransitionPage<void> _page(GoRouterState s, Widget child) =>
 String _redirectWithQuery(String target, GoRouterState s) =>
     s.uri.hasQuery ? '$target?${s.uri.query}' : target;
 
+bool _isReadingsTodayAlias(String raw) {
+  final lower = raw.trim().toLowerCase();
+  return lower == 'today' || lower == 'yyyy-mm-dd';
+}
+
+String _redirectReadingsToday(Ref ref, GoRouterState s) =>
+    _redirectWithQuery('/readings/${isoDate(ref.read(liturgicalDayProvider).date)}', s);
+
+String _redirectReadingDate(Ref ref, GoRouterState s) {
+  final raw = (s.pathParameters['date'] ?? '').trim();
+  final target = _isReadingsTodayAlias(raw)
+      ? '/readings/${isoDate(ref.read(liturgicalDayProvider).date)}'
+      : '/readings/$raw';
+  return _redirectWithQuery(target, s);
+}
+
+String? _redirectReadingsAlias(Ref ref, GoRouterState s) {
+  final raw = (s.pathParameters['date'] ?? '').trim();
+  return _isReadingsTodayAlias(raw) ? _redirectReadingsToday(ref, s) : null;
+}
+
 /// Normalizes incoming Android App Link URIs (which may include scheme/host
 /// or a trailing slash) into an in-app relative path + query string while
 /// preserving query parameters (`lang`, `tab`, `highlight`, `q`, etc.).
@@ -387,15 +408,12 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
                 : _redirectWithQuery('/notifications', s),
             pageBuilder: (c, s) => _page(s, pages.notificationHealthPage()),
           ),
-          GoRoute(
-            path: '/readings',
-            redirect: (_, s) {
-              final todayIso = isoDate(ref.read(liturgicalDayProvider).date);
-              return _redirectWithQuery('/readings/$todayIso', s);
-            },
-          ),
+          GoRoute(path: '/reading', redirect: (_, s) => _redirectReadingsToday(ref, s)),
+          GoRoute(path: '/reading/:date', redirect: (_, s) => _redirectReadingDate(ref, s)),
+          GoRoute(path: '/readings', redirect: (_, s) => _redirectReadingsToday(ref, s)),
           GoRoute(
             path: '/readings/:date',
+            redirect: (_, s) => _redirectReadingsAlias(ref, s),
             pageBuilder: (c, s) => _page(
               s,
               pages.readingsPage(

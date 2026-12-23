@@ -688,5 +688,46 @@ void main() {
       }
       expect(router.routerDelegate.currentConfiguration.uri.path, '/readings/2026-11-05');
     });
+
+    testWidgets('/reading and today/placeholder aliases redirect to active liturgical day preserving query', (tester) async {
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final container = ProviderContainer(overrides: [
+        repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+        nowProvider.overrideWith((ref) => Stream.value(cairo(2026, 11, 4, 19).toUtc())),
+      ]);
+      addTearDown(container.dispose);
+      final router = container.read(routerProvider);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(const Locale('ar')),
+          routerConfig: router,
+        ),
+      ));
+
+      final cases = <(String, String)>[
+        ('/reading', '/readings/2026-11-05'),
+        ('/reading?tab=verse', '/readings/2026-11-05?tab=verse'),
+        ('/reading/today?tab=verse', '/readings/2026-11-05?tab=verse'),
+        ('/readings/today', '/readings/2026-11-05'),
+        ('/readings/YYYY-MM-DD?tab=verse', '/readings/2026-11-05?tab=verse'),
+        ('/reading/2026-11-04', '/readings/2026-11-04'),
+        ('/readings/not-a-date', '/readings/not-a-date'),
+      ];
+      for (final (from, expected) in cases) {
+        router.go(from);
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        final uri = router.routerDelegate.currentConfiguration.uri;
+        expect(uri.toString(), expected, reason: 'from $from');
+      }
+    });
   });
 }

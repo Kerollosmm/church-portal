@@ -185,7 +185,9 @@ class PageHeader extends ConsumerWidget {
   final Widget? portrait;
   final String backdrop;
   final DateTime? lastUpdated;
+  final Widget? emblem;
   final bool compact;
+  final bool embedded;
   const PageHeader({
     super.key,
     required this.title,
@@ -195,8 +197,145 @@ class PageHeader extends ConsumerWidget {
     this.portrait,
     this.backdrop = ArtAssets.heroWide,
     this.lastUpdated,
+    this.emblem,
     this.compact = false,
+    this.embedded = false,
   });
+
+  Widget _buildCompactHeader(
+    BuildContext context, {
+    required bool wide,
+    required bool phone,
+    required double pad,
+    required String sub,
+  }) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    final dividerColor = (pal.dark ? pal.controlBorder : poster.goldBorder).withValues(alpha: 0.65);
+    if (embedded) {
+      return SizedBox(
+        width: double.infinity,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            if (emblem != null) ...[
+              emblem!,
+              const SizedBox(height: 8),
+            ] else if (icon != null) ...[
+              _compactIconBox(pal, poster),
+              const SizedBox(height: 8),
+            ],
+            Semantics(
+              header: true,
+              child: Text(
+                title,
+                textAlign: TextAlign.center,
+                style: displayStyle(
+                  context,
+                  size: wide ? 28 : (phone ? 24 : 26),
+                  color: pal.primary,
+                  height: 1.32,
+                ),
+              ),
+            ),
+            if (sub.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 540),
+                child: Text(
+                  sub,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: poster.parchmentMuted,
+                    fontSize: 13.5,
+                    height: 1.55,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Divider(height: 1, thickness: 1, color: dividerColor),
+          ],
+        ),
+      );
+    }
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: poster.parchmentSurface,
+        border: Border(bottom: BorderSide(color: poster.goldBorder)),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: kMaxContentWidth),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(pad, wide ? 18 : 14, pad, wide ? 16 : 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (emblem != null) ...[
+                      emblem!,
+                      const SizedBox(width: 10),
+                    ] else if (icon != null) ...[
+                      _compactIconBox(pal, poster),
+                      const SizedBox(width: 10),
+                    ],
+                    Flexible(
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          title,
+                          textAlign: TextAlign.center,
+                          style: displayStyle(
+                            context,
+                            size: wide ? 28 : (phone ? 22 : 24),
+                            color: pal.primary,
+                            height: 1.25,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (sub.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: Text(
+                      sub,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: poster.parchmentMuted,
+                        fontSize: 14.5,
+                        height: 1.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _compactIconBox(OccasionColors pal, PosterColors poster) => Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: pal.primary.withValues(alpha: pal.dark ? 0.22 : 0.10),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: poster.goldBorder),
+        ),
+        child: Icon(icon, size: 20, color: pal.primary),
+      );
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -206,77 +345,7 @@ class PageHeader extends ConsumerWidget {
     final pad = phone ? 16.0 : (wide ? 40.0 : 24.0);
     final sub = subtitle?.trim() ?? '';
     if (compact) {
-      final pal = context.pal;
-      final poster = pal.poster;
-      return Container(
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: poster.parchmentSurface,
-          border: Border(bottom: BorderSide(color: poster.goldBorder)),
-        ),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: kMaxContentWidth),
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(pad, wide ? 18 : 14, pad, wide ? 16 : 14),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (icon != null) ...[
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: pal.primary.withValues(alpha: pal.dark ? 0.22 : 0.10),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: poster.goldBorder),
-                          ),
-                          child: Icon(icon, size: 20, color: pal.primary),
-                        ),
-                        const SizedBox(width: 10),
-                      ],
-                      Flexible(
-                        child: Semantics(
-                          header: true,
-                          child: Text(
-                            title,
-                            textAlign: TextAlign.center,
-                            style: displayStyle(
-                              context,
-                              size: wide ? 28 : (phone ? 22 : 24),
-                              color: pal.primary,
-                              height: 1.25,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (sub.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 680),
-                      child: Text(
-                        sub,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: poster.parchmentMuted,
-                          fontSize: 14.5,
-                          height: 1.5,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
+      return _buildCompactHeader(context, wide: wide, phone: phone, pad: pad, sub: sub);
     }
     final tint = ref.watch(featuresProvider.select((f) => f.heroSeasonTint));
     return Stack(
@@ -366,7 +435,9 @@ class CustomizablePageHeader extends ConsumerWidget {
   final String? subtitle;
   final IconData? icon;
   final DateTime? lastUpdated;
+  final Widget? emblem;
   final bool compact;
+  final bool embedded;
   const CustomizablePageHeader({
     super.key,
     required this.pageKey,
@@ -374,7 +445,9 @@ class CustomizablePageHeader extends ConsumerWidget {
     this.subtitle,
     this.icon,
     this.lastUpdated,
+    this.emblem,
     this.compact = false,
+    this.embedded = false,
   });
 
   @override
@@ -391,7 +464,9 @@ class CustomizablePageHeader extends ConsumerWidget {
       icon: icon,
       accent: context.trOrNull('accent_$pageKey'),
       lastUpdated: lastUpdated,
+      emblem: emblem,
       compact: compact,
+      embedded: embedded,
     );
   }
 }

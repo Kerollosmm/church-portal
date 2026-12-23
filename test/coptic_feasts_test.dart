@@ -231,7 +231,8 @@ void main() {
         now: DateTime.utc(2027, 3, 15, 10),
       ));
       expect(prompt, contains('Daily Bible readings (Katameros) and Synaxarium (page /readings)'));
-      expect(prompt, contains('direct visitors to /readings (or /readings/YYYY-MM-DD for a specific date)'));
+      expect(prompt, contains('direct visitors to /readings/2027-03-15 for today'));
+      expect(prompt, contains('never /reading'));
     });
   });
 
