@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/occasion_theme.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/mass_schedule_page.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
@@ -322,5 +324,62 @@ void main() {
 
     btn = tester.widget<RemindMeButton>(find.byType(RemindMeButton));
     expect(btn.startsAt, CairoTime.at(2026, 11, 29, 8 * 60));
+  });
+
+  testWidgets('NextMassCard meets WCAG AA contrast in light & dark themes (empty, error) and dark skeleton matches light geometry',
+      (tester) async {
+    final themes = [
+      ('light', buildTheme(const Locale('ar'), palette: ThemePresets.goldenHourPalette, key: ThemePresets.goldenHour)),
+      ('dark', buildTheme(const Locale('ar'), palette: ThemePresets.palettes[ThemePresets.holyWeek]!, key: ThemePresets.holyWeek)),
+    ];
+    Widget themed(ThemeData theme, List<dynamic> overrides) => ProviderScope(
+          key: UniqueKey(),
+          overrides: overrides.cast(),
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: theme,
+            home: const Scaffold(body: SingleChildScrollView(child: NextMassCard())),
+          ),
+        );
+    void expectAa(Color fg, OccasionColors pal, String label) {
+      for (final bg in [pal.poster.espressoSurface, pal.poster.maroonSurface]) {
+        expect(contrastRatio(fg.toARGB32() | 0xFF000000, bg.toARGB32() | 0xFF000000), greaterThanOrEqualTo(kBodyContrast), reason: label);
+      }
+    }
+
+    final skeletonSizes = <String, List<Size>>{};
+    for (final (mode, theme) in themes) {
+      final pal = theme.extension<OccasionColors>()!;
+      await tester.pumpWidget(themed(theme, baseOverrides(
+        liturgiesOverride: liturgiesProvider.overrideWithValue(const AsyncData(<Liturgy>[])),
+        seasonsOverride: seasonsProvider.overrideWithValue(const AsyncData(<Season>[])),
+      )));
+      await tester.pumpAndSettle();
+      expectAa(tester.widget<Text>(find.descendant(of: find.byType(EmptyState), matching: find.byType(Text))).style!.color!, pal, '$mode empty');
+
+      await tester.pumpWidget(themed(theme, baseOverrides(
+        liturgiesOverride: liturgiesProvider.overrideWith((_) => Stream<List<Liturgy>>.error(TimeoutException('err'))),
+        seasonsOverride: seasonsProvider.overrideWithValue(const AsyncData(<Season>[])),
+      )));
+      await tester.pump();
+      await tester.pump();
+      expectAa(tester.widget<Text>(find.descendant(of: find.byType(ErrorState), matching: find.byType(Text)).first).style!.color!, pal, '$mode error');
+      final retryBtn = tester.widget<TextButton>(find.descendant(of: find.byType(ErrorState), matching: find.byType(TextButton)));
+      expectAa(retryBtn.style!.foregroundColor!.resolve({})!, pal, '$mode retry');
+
+      await tester.pumpWidget(themed(theme, baseOverrides(
+        liturgiesOverride: liturgiesProvider.overrideWith((_) => const Stream<List<Liturgy>>.empty()),
+        seasonsOverride: seasonsProvider.overrideWith((_) => const Stream<List<Season>>.empty()),
+      )));
+      await tester.pump();
+      final boxes = find.descendant(of: find.byType(NextMassCard), matching: find.byType(SkeletonBox));
+      expect(boxes, findsNWidgets(3));
+      skeletonSizes[mode] = [for (var i = 0; i < 3; i++) tester.getSize(boxes.at(i))];
+      final fill = (tester.widget<Container>(find.descendant(of: boxes.first, matching: find.byType(Container))).decoration! as BoxDecoration).color!;
+      expect(contrastRatio(fill.toARGB32() | 0xFF000000, pal.poster.espressoSurface.toARGB32() | 0xFF000000), greaterThanOrEqualTo(1.8));
+    }
+    expect(skeletonSizes['dark'], skeletonSizes['light']);
   });
 }

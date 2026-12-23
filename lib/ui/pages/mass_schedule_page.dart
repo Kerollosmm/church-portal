@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
+import '../../domain/bidi.dart' show formatWesternBidi;
 import '../../domain/custom_content.dart' show BuiltInSections;
 import '../../domain/features.dart';
 import '../../domain/image_style.dart';
@@ -17,6 +18,11 @@ import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
+
+final RegExp _scheduleNumericTokenRe = RegExp(r'[0-9٠-٩۰-۹]+(?:[:./\-][0-9٠-٩۰-۹]+)*');
+
+String _westernBidiScheduleText(String text) =>
+    text.replaceAllMapped(_scheduleNumericTokenRe, (m) => formatWesternBidi(m[0]!));
 
 class MassSchedulePage extends ConsumerStatefulWidget {
   final String? initialDay;
@@ -41,7 +47,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   void initState() {
     super.initState();
     _applyRouteParams();
-    _syncInitialSeasonDefault();
+    _applySeasonDefault(notify: false);
   }
 
   @override
@@ -49,7 +55,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialDay != widget.initialDay || oldWidget.initialSeason != widget.initialSeason) {
       _applyRouteParams();
-      _syncInitialSeasonDefault();
+      _applySeasonDefault(notify: false);
     }
   }
 
@@ -67,25 +73,16 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     return activeSeasonsAt(seasons, now).any((s) => s.replacesOn(today));
   }
 
-  void _syncInitialSeasonDefault() {
-    final seasonList = ref.read(seasonsProvider).value;
-    final now = ref.read(nowProvider).value;
-    if (_seasonDefaultApplied || seasonList == null || now == null) return;
-    _seasonDefaultApplied = true;
-    if (_hasActiveReplacingSeason(seasonList, now)) {
-      _seasons = true;
-    }
-  }
-
-  void _tryApplySeasonDefault() {
+  void _applySeasonDefault({required bool notify}) {
     final seasonList = ref.read(seasonsProvider).value;
     final now = ref.read(nowProvider).value;
     if (_seasonDefaultApplied || seasonList == null || now == null) return;
     final openSeasons = _hasActiveReplacingSeason(seasonList, now);
-    setState(() {
+    void apply() {
       _seasonDefaultApplied = true;
       if (openSeasons) _seasons = true;
-    });
+    }
+    notify ? setState(apply) : apply();
   }
 
   void _syncScheduleUrl({required bool seasonal, required ScheduleTab tab}) {
@@ -119,6 +116,13 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   Widget _scheduleModeToggle(BuildContext context) {
     final pal = context.pal;
+    ButtonSegment<bool> segment(bool value, String keyName, String labelKey) => ButtonSegment<bool>(
+          value: value,
+          label: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(context.tr(labelKey), key: Key(keyName), maxLines: 1, softWrap: false, textAlign: TextAlign.center),
+          ),
+        );
     final button = SizedBox(
       width: double.infinity,
       child: SegmentedButton<bool>(
@@ -142,46 +146,16 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
           minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
         ),
         segments: [
-          ButtonSegment<bool>(
-            value: false,
-            label: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                context.tr('regularSchedule'),
-                key: const Key('scheduleModeWeekly'),
-                maxLines: 1,
-                softWrap: false,
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ),
-          ButtonSegment<bool>(
-            value: true,
-            label: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                context.tr('churchSeasons'),
-                key: const Key('scheduleModeSeasons'),
-                maxLines: 1,
-                softWrap: false,
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ),
+          segment(false, 'scheduleModeWeekly', 'regularSchedule'),
+          segment(true, 'scheduleModeSeasons', 'churchSeasons'),
         ],
         selected: {_seasons},
         onSelectionChanged: (selection) => _selectMode(selection.first),
       ),
     );
-    if (MediaQuery.sizeOf(context).width >= 600) {
-      return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
-          child: button,
-        ),
-      );
-    }
-    return button;
+    return MediaQuery.sizeOf(context).width >= 600
+        ? Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480), child: button))
+        : button;
   }
 
   ScheduleIndex? _heldOnIndex;
@@ -241,8 +215,8 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     // Open the seasonal view by default once seasons and clock resolve while a
     // season that REPLACES the regular schedule is in effect (ADR-172: reactive
     // listeners so state never mutates during build).
-    ref.listen<AsyncValue<List<Season>>>(seasonsProvider, (_, _) => _tryApplySeasonDefault());
-    ref.listen<AsyncValue<DateTime>>(nowProvider, (_, _) => _tryApplySeasonDefault());
+    ref.listen<AsyncValue<List<Season>>>(seasonsProvider, (_, _) => _applySeasonDefault(notify: true));
+    ref.listen<AsyncValue<DateTime>>(nowProvider, (_, _) => _applySeasonDefault(notify: true));
     final lits = ref.watch(liturgiesProvider);
     final seasons = ref.watch(seasonsProvider);
     final waitingSeasons = ref.watch(seasonsGateWaitingProvider);
@@ -578,7 +552,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     for (final e in entries) {
       final s = e.key;
       final active = isSeasonActiveAt(s, now);
-      final range = formatSeasonDateRange(s, arabic: context.isAr);
+      final range = _westernBidiScheduleText(formatSeasonDateRange(s, arabic: context.isAr));
       out.add(SectionTitle(
         context.pick(s.nameAr, s.nameEn),
         icon: Icons.auto_awesome_rounded,
@@ -655,7 +629,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            seasonModeBannerText(activeSeasons, arabic: context.isAr),
+            _westernBidiScheduleText(seasonModeBannerText(activeSeasons, arabic: context.isAr)),
             style: TextStyle(color: pal.ink, height: 1.55, fontWeight: FontWeight.w600),
           ),
           if (showWeeklyLink) ...[
@@ -681,7 +655,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   Widget _seasonPendingCard(BuildContext context, Season s) {
     final pal = context.pal;
-    final range = formatSeasonDateRange(s, arabic: context.isAr);
+    final range = _westernBidiScheduleText(formatSeasonDateRange(s, arabic: context.isAr));
     return PosterSurfaceCard(
       key: ValueKey('seasonPendingNotice-${s.id}'),
       variant: PosterSurfaceVariant.parchment,

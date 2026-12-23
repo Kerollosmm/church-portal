@@ -487,17 +487,17 @@ class NextMassCard extends ConsumerWidget {
       // Check error before isLoading: Riverpod 3 keeps isLoading true during
       // automatic retry backoff on AsyncError. Also avoid announcing a regular
       // mass as next once seasonsProvider has timed out/errored.
-      body = ErrorState(onRetry: () {
+      body = ErrorState(onEspresso: true, onRetry: () {
         if (!lits.hasValue) ref.invalidate(liturgiesProvider);
         if (!seasons.hasValue) ref.invalidate(seasonsProvider);
       });
     } else if ((!lits.hasValue && lits.isLoading) || waitingSeasons) {
       body = const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SkeletonBox(height: 14, width: 120),
+        SkeletonBox(height: 14, width: 120, onEspresso: true),
         SizedBox(height: 10),
-        SkeletonBox(height: 22, width: 220),
+        SkeletonBox(height: 22, width: 220, onEspresso: true),
         SizedBox(height: 8),
-        SkeletonBox(height: 16, width: 180),
+        SkeletonBox(height: 16, width: 180, onEspresso: true),
       ]);
     } else {
       final s = ref.watch(settingsProvider).value;
@@ -686,7 +686,7 @@ class NextMassCard extends ConsumerWidget {
       List<String> parallelThen = const [],
       List<Season> allSeasons = const [],
       ChurchSettings? contactSettings]) {
-    if (r.isEmpty) return EmptyState(message: context.tr('noUpcoming'), icon: Icons.event_busy);
+    if (r.isEmpty) return EmptyState(message: context.tr('noUpcoming'), icon: Icons.event_busy, onEspresso: true);
     final pal = context.pal;
     final poster = pal.poster;
     final goldInk = espressoGoldInk(pal);

@@ -6,8 +6,10 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/schedule.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/mass_schedule_page.dart';
+import 'package:church_portal/ui/widgets/common.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +18,9 @@ void main() {
   setUpAll(CairoTime.ensureInitialized);
   testWidgets('a regular mass superseded today is not named in another service\'s parallel line', _testWeeklySupersededExcluded);
   testWidgets('two non-overlapping seasons do not cross-pair undated weekly services', _testSeasonalDisjointExcluded);
+  test('Cairo chronological ordering handles same-day UTC timestamps, midnight vigils, and dated vespers', _testCairoChronologicalOrdering);
+  test('computeNextMass agrees across the 23:59-00:01 Cairo midnight boundary for vigils', _testMidnightBoundaryAgreement);
+  testWidgets('/mass-schedule renders empty state cleanly and formats season dates with Western BiDi isolation', _testEmptyAndWesternBidi);
 }
 
 Future<void> _pumpPage(
@@ -23,12 +28,14 @@ Future<void> _pumpPage(
   required List<Liturgy> liturgies,
   required List<Season> seasons,
   required DateTime now,
+  Locale locale = const Locale('en'),
 }) async {
   tester.view.physicalSize = const Size(400, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
+      key: UniqueKey(),
       overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
         liturgiesProvider.overrideWithValue(AsyncData(liturgies)),
@@ -39,11 +46,11 @@ Future<void> _pumpPage(
         featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings.defaults)),
         customPagesProvider.overrideWithValue(const AsyncData(<CustomPage>[])),
       ],
-      child: const MaterialApp(
-        locale: Locale('en'),
-        supportedLocales: [Locale('ar'), Locale('en')],
+      child: MaterialApp(
+        locale: locale,
+        supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: Scaffold(body: MassSchedulePage()),
+        home: const Scaffold(body: MassSchedulePage()),
       ),
     ),
   );
@@ -175,3 +182,61 @@ Future<void> _testSeasonalDisjointExcluded(WidgetTester tester) async {
     expect(_parallelLines(tester), isEmpty,
         reason: 'disjoint seasons cross-paired their weekly services: ${_parallelLines(tester)}');
   }
+
+void _testCairoChronologicalOrdering() {
+  final kiahk = Season(
+    id: 'kiahk', key: 'kiahk', nameAr: 'كيهك', nameEn: 'Kiahk',
+    startsAt: CairoTime.at(2027, 1, 1), endsAt: CairoTime.at(2027, 1, 10),
+  );
+  // Same Cairo day (2027-01-06) stored with different UTC hours: morning must sort before vigil.
+  final vigil = Liturgy(
+    id: 'vigil', type: 'mass', nameAr: 'تسبحة وقداس', nameEn: 'Vigil', seasonKey: 'kiahk',
+    date: DateTime.utc(2027, 1, 6, 4, 0), start: '22:00', end: '01:30',
+  );
+  final morning = Liturgy(
+    id: 'morning', type: 'mass', nameAr: 'قداس الصباح', nameEn: 'Morning', seasonKey: 'kiahk',
+    date: DateTime.utc(2027, 1, 6, 18, 0), start: '07:00', end: '09:00',
+  );
+  final nextDay = Liturgy(
+    id: 'feast', type: 'mass', nameAr: 'قداس العيد', nameEn: 'Feast', seasonKey: 'kiahk',
+    date: DateTime.utc(2027, 1, 6, 22, 30), start: '08:00', end: '10:00', // 2027-01-07 00:30 Cairo
+  );
+  final ordered = seasonalSchedule([kiahk], [nextDay, vigil, morning], now: CairoTime.at(2027, 1, 6, 6 * 60))[kiahk]!;
+  expect(ordered.map((l) => l.id).toList(), ['morning', 'vigil', 'feast']);
+
+  final datedVespers = Liturgy(
+    id: 'dv', type: 'vespers', nameAr: 'عشية', nameEn: 'Vespers',
+    date: DateTime.utc(2027, 1, 9, 12, 0), start: '19:00', end: '21:00', // Saturday (6)
+  );
+  const wedVespers = Liturgy(id: 'wv', type: 'vespers', nameAr: 'عشية الأربعاء', nameEn: 'Wed Vespers', weekday: 3, start: '18:00', end: '20:00');
+  expect(vespersAndPraiseForTab([datedVespers, wedVespers], ScheduleTab.all, now: CairoTime.at(2027, 1, 6, 12 * 60)).map((l) => l.id).toList(), ['wv', 'dv']);
+}
+
+void _testMidnightBoundaryAgreement() {
+  const vigil = Liturgy(id: 'sat-vigil', type: 'mass', nameAr: 'سهرة كيهك', nameEn: 'Vigil', weekday: 6, start: '22:00', end: '01:00');
+  const sunMorning = Liturgy(id: 'sun-am', type: 'mass', nameAr: 'قداس الأحد', nameEn: 'Sun Mass', weekday: 7, start: '07:00', end: '09:00');
+  final before = computeNextMass(liturgies: const [sunMorning, vigil], seasons: const [], now: CairoTime.at(2027, 1, 9, 23 * 60 + 59));
+  final after = computeNextMass(liturgies: const [sunMorning, vigil], seasons: const [], now: CairoTime.at(2027, 1, 10, 1));
+  expect(before.happeningNow?.liturgy.id, 'sat-vigil');
+  expect(after.happeningNow?.liturgy.id, 'sat-vigil');
+  expect(before.next?.liturgy.id, 'sun-am');
+  expect(after.next?.liturgy.id, 'sun-am');
+  expect(before.next?.dayOffset, 1);
+  expect(after.next?.dayOffset, 0);
+  expect(computeNextMass(liturgies: const [], seasons: const [], now: CairoTime.at(2027, 1, 10, 1)).isEmpty, isTrue);
+}
+
+Future<void> _testEmptyAndWesternBidi(WidgetTester tester) async {
+  await _pumpPage(tester, liturgies: const [], seasons: const [], now: CairoTime.at(2027, 1, 10, 1));
+  expect(find.byType(EmptyState), findsNWidgets(2));
+
+  final lent = Season(
+    id: 'lent', key: 'lent', nameAr: 'الصوم الكبير', nameEn: 'Great Lent',
+    startsAt: CairoTime.at(2027, 2, 16), endsAt: CairoTime.at(2027, 4, 19), replacesRegular: true,
+  );
+  await _pumpPage(tester, liturgies: const [], seasons: [lent], now: CairoTime.at(2027, 3, 1, 10 * 60), locale: const Locale('ar'));
+  final bannerText = tester.widgetList<Text>(find.descendant(of: find.byKey(const Key('seasonModeBanner')), matching: find.byType(Text))).map((t) => t.data ?? '').join(' ');
+  expect(bannerText, contains('\u206616\u2069'));
+  expect(bannerText, contains('\u206618\u2069'));
+  expect(RegExp(r'[\u0660-\u0669]').hasMatch(bannerText), isFalse);
+}

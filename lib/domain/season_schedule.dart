@@ -584,7 +584,7 @@ final List<DateTime> _weekdaySortDates = List<DateTime>.generate(8, (w) => DateT
 
 DateTime _seasonSortDate(Liturgy l) {
   final d = l.date;
-  if (d != null) return d;
+  if (d != null) return CairoTime.calendarDate(d);
   final w = l.weekday ?? 0;
   return (w >= 0 && w <= 7) ? _weekdaySortDates[w] : DateTime(2000, 1, w);
 }

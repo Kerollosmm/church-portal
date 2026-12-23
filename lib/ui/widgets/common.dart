@@ -566,7 +566,8 @@ class SkeletonBox extends StatefulWidget {
   final double height;
   final double? width;
   final double radius;
-  const SkeletonBox({super.key, this.height = 16, this.width, this.radius = 10});
+  final bool onEspresso;
+  const SkeletonBox({super.key, this.height = 16, this.width, this.radius = 10, this.onEspresso = false});
 
   @override
   State<SkeletonBox> createState() => _SkeletonBoxState();
@@ -619,14 +620,18 @@ class _SkeletonBoxState extends State<SkeletonBox> with SingleTickerProviderStat
       );
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-        child: _static
-            ? _box(context.pal.surfaceAlt)
-            : AnimatedBuilder(
-                animation: _c,
-                builder: (_, _) => _box(Color.lerp(context.pal.surfaceAlt, context.pal.surface, _c.value)),
-              ),
-      );
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final base = widget.onEspresso
+        ? Color.alphaBlend(pal.poster.espressoInk.withValues(alpha: 0.22), pal.poster.espressoSurface)
+        : pal.surfaceAlt;
+    final peak = widget.onEspresso
+        ? Color.alphaBlend(pal.poster.espressoInk.withValues(alpha: 0.36), pal.poster.espressoSurface)
+        : pal.surface;
+    return ExcludeSemantics(
+      child: _static ? _box(base) : AnimatedBuilder(animation: _c, builder: (_, _) => _box(Color.lerp(base, peak, _c.value))),
+    );
+  }
 }
 
 /// Progress spinner that stays static on web while `#splash` covers the
@@ -691,19 +696,20 @@ class EmptyState extends StatelessWidget {
 
   /// Optional recovery action button rendered below [message] / [detail] (ADR-172).
   final Widget? action;
-  const EmptyState({super.key, this.message, this.icon = Icons.inbox_outlined, this.detail, this.action});
+  final bool onEspresso;
+  const EmptyState({super.key, this.message, this.icon = Icons.inbox_outlined, this.detail, this.action, this.onEspresso = false});
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 28),
     child: Column(
       children: [
-        Icon(icon, size: 44, color: context.pal.muted.withValues(alpha: 0.6)),
+        Icon(icon, size: 44, color: onEspresso ? espressoGoldInk(context.pal) : context.pal.muted.withValues(alpha: 0.6)),
         const SizedBox(height: 8),
         Text(
           message ?? context.tr('noItems'),
           textAlign: TextAlign.center,
-          style: TextStyle(color: context.pal.muted),
+          style: TextStyle(color: onEspresso ? context.pal.poster.espressoInk : context.pal.muted),
         ),
         if (detail != null) ...[
           const SizedBox(height: 6),
@@ -711,7 +717,7 @@ class EmptyState extends StatelessWidget {
             detail!,
             key: const Key('emptyStateDetail'),
             textAlign: TextAlign.center,
-            style: TextStyle(color: context.pal.primary, fontWeight: FontWeight.w700),
+            style: TextStyle(color: onEspresso ? context.pal.poster.espressoMuted : context.pal.primary, fontWeight: FontWeight.w700),
           ),
         ],
         if (action != null) ...[
@@ -725,19 +731,30 @@ class EmptyState extends StatelessWidget {
 
 class ErrorState extends StatelessWidget {
   final VoidCallback? onRetry;
-  const ErrorState({super.key, this.onRetry});
+  final bool onEspresso;
+  const ErrorState({super.key, this.onRetry, this.onEspresso = false});
+
+  Color _alertColor(OccasionColors pal) => onEspresso
+      ? readableOn(
+          pal.alert,
+          [pal.poster.espressoSurface, pal.poster.maroonSurface, Color.alphaBlend(pal.poster.espressoTranslucent, pal.background)],
+        )
+      : pal.alert;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 28),
     child: Column(
       children: [
-        Icon(Icons.cloud_off_rounded, size: 44, color: context.pal.alert),
+        Icon(Icons.cloud_off_rounded, size: 44, color: _alertColor(context.pal)),
         const SizedBox(height: 8),
-        Text(context.tr('loadError'), style: TextStyle(color: context.pal.alert)),
+        Text(context.tr('loadError'), style: TextStyle(color: _alertColor(context.pal))),
         if (onRetry != null)
           TextButton.icon(
-            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              foregroundColor: onEspresso ? espressoGoldInk(context.pal) : null,
+            ),
             onPressed: onRetry,
             icon: const Icon(Icons.refresh),
             label: Text(context.tr('retry')),
