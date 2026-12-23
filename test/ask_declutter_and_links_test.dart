@@ -17,6 +17,7 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/widgets/coptic_cross.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:church_portal/ui/widgets/safe_markdown.dart';
 import 'package:church_portal/ui/widgets/today_widgets.dart';
@@ -248,63 +249,121 @@ void _registerTopEventAndReadingsTests() {
   );
 }
 
-void _registerAskKatamerosAndDeclutterTests() {
-  testWidgets('assistant reply with Katameros URL navigates internally via GoRouter', (tester) async {
-    final launched = <String>[];
-    const channel = MethodChannel('plugins.flutter.io/url_launcher');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
-      final args = call.arguments;
-      if (args is Map && args['url'] is String) launched.add(args['url'] as String);
-      return true;
-    });
-    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
-
-    final navigated = await _pumpAsk(tester);
-    await tester.enterText(find.byKey(const Key('askInput')), 'ما قراءات اليوم؟');
-    await tester.tap(find.byKey(const Key('askSendButton')));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const Key('safeMarkdownLink_1')));
-    await tester.pumpAndSettle();
-    expect(navigated, ['/readings/2026-12-23']);
-    expect(launched, isEmpty);
+Future<void> _testKatamerosInternalNavigation(WidgetTester tester) async {
+  final launched = <String>[];
+  const channel = MethodChannel('plugins.flutter.io/url_launcher');
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+    final args = call.arguments;
+    if (args is Map && args['url'] is String) launched.add(args['url'] as String);
+    return true;
   });
+  addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
 
-  testWidgets('hides large header/intro/suggestions after first question and removes nested cards', (tester) async {
-    await _pumpAsk(tester, const _AskHarnessOpts(suggestions: ['متى القداس؟']));
+  final navigated = await _pumpAsk(tester);
+  await tester.enterText(find.byKey(const Key('askInput')), 'ما قراءات اليوم؟');
+  await tester.tap(find.byKey(const Key('askSendButton')));
+  await tester.pumpAndSettle();
 
-    expect(find.byType(PageHeader), findsOneWidget);
-    expect(find.byKey(const Key('askCompactHeader')), findsNothing);
-    expect(find.byKey(const Key('askStarterReadingsButton')), findsOneWidget);
-    expect(find.byType(ActionChip), findsOneWidget);
-
-    final askInput = tester.widget<TextField>(find.byKey(const Key('askInput')));
-    expect(askInput.decoration?.counterText, isNull);
-    final quotaY = tester.getCenter(find.byKey(const Key('askQuotaCaption'))).dy;
-    final counterY = tester.getCenter(find.byKey(const Key('askCharCounter'))).dy;
-    expect((quotaY - counterY).abs(), lessThan(6));
-
-    await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
-    await tester.tap(find.byKey(const Key('askSendButton')));
-    await tester.pumpAndSettle();
-
-    expect(find.byType(PageHeader), findsNothing);
-    expect(find.byType(PageIntro), findsNothing);
-    expect(find.byKey(const Key('askCompactHeader')), findsOneWidget);
-    expect(find.byKey(const Key('askNewConversationButton')), findsOneWidget);
-    expect(find.byKey(const Key('askStarterReadingsButton')), findsNothing);
-    expect(find.byType(ActionChip), findsNothing);
-    expect(find.byType(PosterSurfaceCard), findsOneWidget);
-    expect(find.byType(SafeMarkdown), findsOneWidget);
-    expect(find.byKey(const Key('safeMarkdownLinksBar')), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+  await tester.tap(find.byKey(const Key('safeMarkdownLink_1')));
+  await tester.pumpAndSettle();
+  expect(navigated, ['/readings/2026-12-23']);
+  expect(launched, isEmpty);
 }
 
-void _expectMinContrast(ButtonStyle? style, {double min = 4.5}) {
+Future<void> _testEmptyAndActiveDeclutter(WidgetTester tester) async {
+  await _pumpAsk(tester, const _AskHarnessOpts(suggestions: ['متى القداس؟']));
+
+  final headerFinder = find.descendant(
+    of: find.byKey(const Key('askChatSurface')),
+    matching: find.byType(PageHeader),
+  );
+  expect(headerFinder, findsOneWidget);
+  final headerWidget = tester.widget<PageHeader>(headerFinder);
+  expect(headerWidget.compact && headerWidget.embedded, isTrue);
+  expect(find.byType(CopticCross), findsWidgets);
+  expect(
+    find.descendant(of: find.byType(AssistantPage), matching: find.byIcon(Icons.auto_awesome_rounded)),
+    findsNothing,
+  );
+  expect(find.byKey(const Key('askCompactHeader')), findsNothing);
+  expect(find.byKey(const Key('askStarterReadingsButton')), findsOneWidget);
+  expect(find.byKey(const Key('askSuggestedHeading')), findsOneWidget);
+  expect(find.text('أسئلة مقترحة'), findsOneWidget);
+  expect(
+    tester.getBottomLeft(find.byKey(const Key('askSuggestedHeading'))).dy,
+    lessThanOrEqualTo(tester.getTopLeft(find.byType(ActionChip)).dy + 1),
+  );
+  expect(find.byType(ActionChip), findsOneWidget);
+
+  final askInput = tester.widget<TextField>(find.byKey(const Key('askInput')));
+  expect(askInput.decoration?.counterText, isNull);
+  final quotaY = tester.getCenter(find.byKey(const Key('askQuotaCaption'))).dy;
+  final counterY = tester.getCenter(find.byKey(const Key('askCharCounter'))).dy;
+  expect((quotaY - counterY).abs(), lessThan(6));
+
+  await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+  await tester.tap(find.byKey(const Key('askSendButton')));
+  await tester.pumpAndSettle();
+
+  expect(find.byType(PageHeader), findsNothing);
+  expect(find.byType(PageIntro), findsNothing);
+  expect(find.byKey(const Key('askSuggestedHeading')), findsNothing);
+  expect(find.byKey(const Key('askCompactHeader')), findsOneWidget);
+  expect(
+    find.descendant(of: find.byKey(const Key('askCompactHeader')), matching: find.byType(CopticCross)),
+    findsOneWidget,
+  );
+  expect(find.byKey(const Key('askNewConversationButton')), findsOneWidget);
+  expect(find.byKey(const Key('askStarterReadingsButton')), findsNothing);
+  expect(find.byType(ActionChip), findsNothing);
+  expect(find.byType(PosterSurfaceCard), findsOneWidget);
+  expect(find.byType(SafeMarkdown), findsOneWidget);
+  expect(find.byKey(const Key('safeMarkdownLinksBar')), findsOneWidget);
+  final userAlign = tester.widget<Align>(
+    find.ancestor(of: find.byType(SelectableText), matching: find.byType(Align)).first,
+  );
+  expect(userAlign.alignment, AlignmentDirectional.centerStart);
+  expect(tester.takeException(), isNull);
+}
+
+Future<void> _testComposerPlacement(WidgetTester tester) async {
+  await _pumpAsk(tester, const _AskHarnessOpts(size: Size(390, 844), suggestions: ['متى القداس؟']));
+  expect(
+    find.descendant(of: find.byKey(const Key('askChatSurface')), matching: find.byKey(const Key('askInput'))),
+    findsNothing,
+  );
+
+  await _pumpAsk(tester, const _AskHarnessOpts(size: Size(1366, 900), locale: Locale('en'), suggestions: ['Times?']));
+  expect(find.text('Suggested questions'), findsOneWidget);
+  expect(
+    find.descendant(of: find.byKey(const Key('askChatSurface')), matching: find.byKey(const Key('askInput'))),
+    findsOneWidget,
+  );
+}
+
+void _registerAskKatamerosAndDeclutterTests() {
+  testWidgets('assistant reply with Katameros URL navigates internally via GoRouter', _testKatamerosInternalNavigation);
+  testWidgets(
+    'hides large header/intro/suggestions after first question and removes nested cards',
+    _testEmptyAndActiveDeclutter,
+  );
+  testWidgets('anchors composer inside askChatSurface on desktop and outside on mobile', _testComposerPlacement);
+}
+
+void _expectMinContrast(ButtonStyle? style, {double min = 4.5, Color? fallbackBg}) {
   final fg = style!.foregroundColor!.resolve({})!;
-  final bg = style.backgroundColor!.resolve({})!;
+  final bg = style.backgroundColor?.resolve({}) ?? fallbackBg!;
   expect(contrastRatio(fg.toARGB32(), bg.toARGB32()), greaterThanOrEqualTo(min));
+}
+
+void _expectLinkPillsAccessible(WidgetTester tester) {
+  for (var i = 0; i < 3; i++) {
+    final pill = find.byKey(Key('safeMarkdownLink_$i'));
+    expect(pill, findsOneWidget);
+    final sz = tester.getSize(pill);
+    expect(sz.width, greaterThanOrEqualTo(48));
+    expect(sz.height, greaterThanOrEqualTo(48));
+  }
 }
 
 void _registerResponsiveAndContrastTests() {
@@ -322,14 +381,32 @@ void _registerResponsiveAndContrastTests() {
       await tester.enterText(find.byKey(const Key('askInput')), 'Question');
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
+      _expectLinkPillsAccessible(tester);
       expect(tester.takeException(), isNull, reason: '${opts.locale.languageCode} ${opts.size} @ ${opts.textScale}');
     }
   });
 
-  testWidgets('holyWeek dark-theme buttons maintain >= 4.5:1 contrast', (tester) async {
+  testWidgets('holyWeek dark-theme buttons and pills maintain >= 4.5:1 contrast', (tester) async {
     await _pumpAsk(tester, const _AskHarnessOpts(themeKey: ThemePresets.holyWeek));
     _expectMinContrast(tester.widget<OutlinedButton>(find.byKey(const Key('askStarterReadingsButton'))).style);
     _expectMinContrast(tester.widget<IconButton>(find.byKey(const Key('askSendButton'))).style);
+
+    await tester.enterText(find.byKey(const Key('askInput')), 'مواعيد القداس؟');
+    await tester.tap(find.byKey(const Key('askSendButton')));
+    await tester.pumpAndSettle();
+    final ctx = tester.element(find.byKey(const Key('askNewConversationButton')));
+    _expectMinContrast(
+      tester.widget<TextButton>(find.byKey(const Key('askNewConversationButton'))).style,
+      fallbackBg: ctx.pal.poster.parchmentSurface,
+    );
+    for (var i = 0; i < 3; i++) {
+      final pill = find.byKey(Key('safeMarkdownLink_$i'));
+      final mat = tester.widget<Material>(
+        find.ancestor(of: pill, matching: find.byType(Material)).first,
+      );
+      final label = tester.widget<Text>(find.descendant(of: pill, matching: find.byType(Text)).first);
+      expect(contrastRatio(label.style!.color!.toARGB32(), mat.color!.toARGB32()), greaterThanOrEqualTo(4.5));
+    }
 
     await _pumpAsk(tester, const _AskHarnessOpts(themeKey: ThemePresets.holyWeek, fail: true));
     await tester.enterText(find.byKey(const Key('askInput')), 'سؤال اختبار');
