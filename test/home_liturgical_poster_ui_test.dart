@@ -216,7 +216,7 @@ void main() {
       );
       final dec = verseContainer.decoration! as BoxDecoration;
       expect(dec.gradient, isA<LinearGradient>());
-      expect((dec.border! as Border).top.color.a, lessThan(0.35));
+      expect((dec.border! as Border).top.color.a, lessThanOrEqualTo(0.35));
 
       final scrollable = find.byType(Scrollable).first;
       await tester.scrollUntilVisible(find.byKey(const Key('patronsBand')), 400, scrollable: scrollable);

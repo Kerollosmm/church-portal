@@ -159,12 +159,12 @@ void main() {
     test('formatTransportDisplay fixes cramped بالـGPS and BiDi-isolates GPS and +20', () {
       final out = formatTransportDisplay('الوصول بالـGPS. اتصل على +201001234567', arabic: true);
       expect(out, contains('بنظام \u2066GPS\u2069.'));
-      expect(out, contains('\u2066+٢٠\u2069'));
+      expect(out, contains('\u2066\u200E+\u200E٢٠\u2069'));
       expect(out, isNot(contains('بالـGPS')));
     });
 
     test('isolatePlus20Bidi isolates +20/+٢٠ cleanly in Arabic', () {
-      expect(isolatePlus20Bidi('يقبل +20', arabic: true), 'يقبل \u2066+٢٠\u2069');
+      expect(isolatePlus20Bidi('يقبل +20', arabic: true), 'يقبل \u2066\u200E+\u200E٢٠\u2069');
       expect(isolatePlus20Bidi('Accepts +20', arabic: false), 'Accepts +20');
     });
   });

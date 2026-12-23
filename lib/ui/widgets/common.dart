@@ -278,7 +278,6 @@ class PageHeader extends ConsumerWidget {
         ),
       );
     }
-    final motion = ref.watch(featuresProvider.select((f) => f.heroMotion)) && context.pal.allowsHeroMotion;
     final tint = ref.watch(featuresProvider.select((f) => f.heroSeasonTint));
     return Stack(
       children: [
@@ -286,19 +285,20 @@ class PageHeader extends ConsumerWidget {
           child: HeroStage(
             image: backdrop == ArtAssets.heroWide && phone ? ArtAssets.heroWideSmall : backdrop,
             alignment: backdrop == ArtAssets.heroWide ? const Alignment(0, -0.15) : Alignment.center,
-            motion: motion,
+            // Keep ambient motion & the labeled pause toggle strictly on the Home hero.
+            motion: false,
             tint: tint,
             rays: backdrop == ArtAssets.heroWide ? 1 : 0.6,
           ),
         ),
         ConstrainedBox(
-          constraints: BoxConstraints(minHeight: wide ? 290 : (phone ? 236 : 0)),
+          constraints: BoxConstraints(minHeight: wide ? 268 : (phone ? 156 : 0)),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: kMaxContentWidth),
               child: Padding(
                 // Top room for the seal tab hanging from the app bar.
-                padding: EdgeInsets.fromLTRB(pad, wide ? 56 : 44, pad, wide ? 52 : 34),
+                padding: EdgeInsets.fromLTRB(pad, wide ? 48 : (phone ? 24 : 32), pad, wide ? 48 : (phone ? 16 : 24)),
                 child: SizedBox(
                   width: double.infinity,
                   child: Column(
@@ -306,6 +306,8 @@ class PageHeader extends ConsumerWidget {
                     children: [
                       if (portrait != null) ...[portrait!, const SizedBox(height: 14)],
                       TextScrim(
+                        opacity: 0.90,
+                        bleed: const EdgeInsets.symmetric(horizontal: 64, vertical: 44),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
                           child: PosterHeading(title, accent: accent, size: wide ? 54 : (phone ? 34 : 44), glow: true),

@@ -111,17 +111,20 @@ class HeroMotionToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.pal;
     final label = motionToggleLabel(context, paused: paused);
-    return IconButton(
+    return OutlinedButton.icon(
       key: const Key('heroMotionToggle'),
-      tooltip: label,
       onPressed: onToggle,
-      style: IconButton.styleFrom(
+      style: OutlinedButton.styleFrom(
         minimumSize: const Size(48, 48),
-        backgroundColor: pal.bar.withValues(alpha: 0.85),
-        foregroundColor: pal.onBar,
-        side: BorderSide(color: pal.onBar.withValues(alpha: 0.45), width: 1.5),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        shape: const StadiumBorder(),
+        backgroundColor: pal.poster.parchmentSurface.withValues(alpha: pal.dark ? 0.84 : 0.88),
+        foregroundColor: pal.poster.parchmentInk,
+        side: BorderSide(color: pal.poster.goldBorder.withValues(alpha: 0.72), width: 1.2),
+        textStyle: const TextStyle(fontFamily: AppFonts.body, fontSize: 12.5, fontWeight: FontWeight.w700),
       ),
-      icon: Icon(paused ? Icons.play_arrow_rounded : Icons.pause_rounded, size: 22),
+      icon: Icon(paused ? Icons.play_arrow_rounded : Icons.pause_rounded, size: 18),
+      label: Text(label),
     );
   }
 }

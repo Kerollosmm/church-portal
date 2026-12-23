@@ -52,7 +52,7 @@ InputDecoration contactPosterFieldDecoration(
   final poster = pal.poster;
   final enabledBorder = OutlineInputBorder(
     borderRadius: BorderRadius.circular(12),
-    borderSide: BorderSide(color: poster.goldBorder, width: 1.3),
+    borderSide: BorderSide(color: pal.dark ? pal.controlBorder : poster.goldBorder, width: 1.4),
   );
   final focusedBorder = OutlineInputBorder(
     borderRadius: BorderRadius.circular(12),
@@ -74,7 +74,7 @@ InputDecoration contactPosterFieldDecoration(
     errorStyle: TextStyle(color: pal.alert, fontSize: 13, fontWeight: FontWeight.w600),
     prefixIcon: spec.prefixIcon,
     filled: true,
-    fillColor: pal.surface,
+    fillColor: pal.dark ? pal.background : pal.surface,
     enabledBorder: enabledBorder,
     focusedBorder: focusedBorder,
     errorBorder: errorBorder,

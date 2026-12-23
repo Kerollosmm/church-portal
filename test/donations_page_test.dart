@@ -866,10 +866,8 @@ void _registerPolishAndLayoutTests() {
     final imageRect = tester.getRect(find.byKey(const ValueKey('donationCampaignImage')));
     final shareRect = tester.getRect(shareInCard);
     final method0Rect = tester.getRect(find.byKey(const ValueKey('donationMethod-0')));
-    final ribbonContainer = tester.widget<Container>(
-      find.descendant(of: find.byType(TitleRibbon), matching: find.byType(Container)).first,
-    );
-    final ribbonDeco = ribbonContainer.decoration! as BoxDecoration;
+    final hasRibbonScrim = find.descendant(of: find.byType(TitleRibbon), matching: find.byType(TextScrim)).evaluate().isNotEmpty;
+    final hasRibbonPill = find.descendant(of: find.byType(TitleRibbon), matching: find.byType(Container)).evaluate().isNotEmpty;
 
     expect(
       (
@@ -884,9 +882,7 @@ void _registerPolishAndLayoutTests() {
         imageOnRightInRtl: imageRect.center.dx > cardRect.center.dx,
         imageHeightCapped: imageRect.height <= 160.1,
         method0VisibleAboveFold: method0Rect.top < 768.0,
-        ribbonPillSolid: ribbonDeco.color != null &&
-            ribbonDeco.gradient == null &&
-            ribbonDeco.borderRadius == const BorderRadius.all(Radius.circular(999)),
+        ribbonTypographicBand: hasRibbonScrim && !hasRibbonPill,
       ),
       (
         shareInHeader: 0,
@@ -900,7 +896,7 @@ void _registerPolishAndLayoutTests() {
         imageOnRightInRtl: true,
         imageHeightCapped: true,
         method0VisibleAboveFold: true,
-        ribbonPillSolid: true,
+        ribbonTypographicBand: true,
       ),
     );
   });
