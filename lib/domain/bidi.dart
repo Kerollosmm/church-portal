@@ -1,6 +1,8 @@
 // Pure-Dart Unicode BiDi isolation helpers shared across domain, public UI,
 // and admin UI without pulling deferred modules into main.dart.js (ADR-208).
 
+import 'rules.dart' show normalizeDigits;
+
 final RegExp _bidiControlMarksRe = RegExp(r'[\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]');
 final RegExp _trailingScriptureRange = RegExp(r'([0-9٠-٩۰-۹][0-9٠-٩۰-۹\s:,\-–—./]*)$');
 final RegExp _arabicIndicDigitsRe = RegExp(r'[٠-٩۰-۹]');
@@ -20,6 +22,12 @@ String ltrIsolate(String value) {
   if (trimmed.startsWith('\u2066') && trimmed.endsWith('\u2069')) return trimmed;
   return '\u2066$trimmed\u2069';
 }
+
+/// Formats a numeric/date/time display token with Western ASCII digits (`0–9`)
+/// and Unicode Left-to-Right Isolate (`\u2066`…`\u2069`) marks so numerals
+/// never reorder inside Arabic RTL text. Display-only — keep [normalizeDigits]
+/// for admin/form input normalization.
+String formatWesternBidi(String value) => ltrIsolate(normalizeDigits(value));
 
 String _formatBidiScriptureSegment(String segment) {
   final m = _trailingScriptureRange.firstMatch(segment);

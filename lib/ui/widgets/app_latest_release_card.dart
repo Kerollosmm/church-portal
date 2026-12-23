@@ -11,6 +11,7 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/app_install.dart' show resolveInstallUrl;
 import '../../domain/app_update.dart';
+import '../../domain/bidi.dart' show formatWesternBidi, ltrIsolate;
 import 'poster_system.dart';
 
 /// String table owned by the app-release widgets (registered before build so
@@ -121,13 +122,13 @@ class AppLatestReleaseCard extends StatelessWidget {
         key: const ValueKey('app-release-version'),
         icon: Icons.new_releases_outlined,
         tone: PosterBadgeTone.espresso,
-        label: context.tr('appReleaseVersionBadge', {'v': posterIsolateBidi(m.version)}),
+        label: context.tr('appReleaseVersionBadge', {'v': formatWesternBidi(m.version)}),
       ),
       PosterStatusBadge(
         key: const ValueKey('app-release-build'),
         icon: Icons.layers_outlined,
         tone: PosterBadgeTone.gold,
-        label: context.tr('appReleaseBuildBadge', {'b': posterIsolateBidi('${m.build}')}),
+        label: context.tr('appReleaseBuildBadge', {'b': formatWesternBidi('${m.build}')}),
       ),
       if (readOnlyNote)
         PosterStatusBadge(
@@ -143,7 +144,7 @@ class AppLatestReleaseCard extends StatelessWidget {
         _ReleaseDownloadButton(
           buttonKey: const ValueKey('app-release-download-arm64'),
           abi: kArm64Abi,
-          label: context.tr('appReleaseDownloadArm64', {'abi': posterIsolateBidi(kArm64Abi)}),
+          label: context.tr('appReleaseDownloadArm64', {'abi': ltrIsolate(kArm64Abi)}),
           hint: context.tr('appReleaseArm64Hint'),
           sizeBytes: arm64.size,
           primary: true,
@@ -153,7 +154,7 @@ class AppLatestReleaseCard extends StatelessWidget {
         _ReleaseDownloadButton(
           buttonKey: const ValueKey('app-release-download-arm32'),
           abi: kArm32Abi,
-          label: context.tr('appReleaseDownloadArm32', {'abi': posterIsolateBidi(kArm32Abi)}),
+          label: context.tr('appReleaseDownloadArm32', {'abi': ltrIsolate(kArm32Abi)}),
           hint: context.tr('appReleaseArm32Hint'),
           sizeBytes: arm32.size,
           primary: arm64 == null,
@@ -327,7 +328,7 @@ class _ReleaseDownloadButton extends StatelessWidget {
     final poster = context.pal.poster;
     final sizeMb = releaseApkSizeMb(sizeBytes);
     final sizeText = sizeMb > 0
-        ? context.tr('sizeMb', {'mb': posterIsolateBidi(sizeMb.toStringAsFixed(1))})
+        ? context.tr('sizeMb', {'mb': formatWesternBidi(sizeMb.toStringAsFixed(1))})
         : '';
     final subline = sizeText.isNotEmpty ? '$hint • $sizeText' : hint;
 

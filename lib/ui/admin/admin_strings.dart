@@ -177,8 +177,6 @@ const Map<String, List<String>> adminStrings = {
   'presetUndo_weddingOff': ['حجز الأفراح كما كان', 'Wedding bookings as they were'],
   'presetUndo_live': ['رابط البث السابق', 'The previous live-stream link'],
   'presetUndo_pdf': ['ملف البرنامج السابق للموسم', 'The season\'s previous programme file'],
-  'presetEndChanged': ['تغيّر تاريخ نهاية الموسم إلى {e}: الرجوع التلقائي ما زال على التاريخ القديم.',
-      'The season now ends on {e}: the automatic return still uses the old date.'],
   'presetDatesChanged': [
     'تغيّرت تواريخ الموسم (يبدأ {s} وينتهي {e}): التجهيز ما زال على التواريخ القديمة.',
     'The season dates changed (starts {s}, ends {e}); the preparation still uses the old dates.'
@@ -187,7 +185,6 @@ const Map<String, List<String>> adminStrings = {
   'presetConflict': ['تغيّر تجهيز الموسم أو حُذف الموسم من جهاز آخر الآن؛ لم يُحفظ شيء. راجِع الشاشة وحاول مرة أخرى.',
       'The season preparation changed or the season was deleted on another device just now; nothing was saved. Check the screen and try again.'],
   'presetEnded': ['انتهى هذا الموسم: لا يمكن تجهيزه.', 'This season has ended: it can\'t be prepared.'],
-  'presetLoadFailed': ['تعذّر التحميل: {e}', 'Could not load: {e}'],
   'presetUndoActive': ['إلغاء تفعيل الموسم (كان غير مفعّل)', 'Deactivate the season (it was off)'],
   // Phase 3E: 7 menu groups, screen help lines, owner-only advanced, new home (P2-18..P2-23)
   'grp_home': ['الرئيسية', 'Home'],
@@ -198,7 +195,6 @@ const Map<String, List<String>> adminStrings = {
   'grp_pages': ['الصفحات', 'Pages'],
   'grp_messages': ['الرسائل', 'Messages'],
   'grp_ownerSettings': ['الإعدادات (للمالك)', 'Settings (owner)'],
-  'tab_seasonsList': ['قائمة المواسم', 'Seasons list'],
   'tab_seasonPreset': ['تجهيز الموسم', 'Season preparation'],
   'appNotificationsTitle': ['الإعلانات والإشعارات', 'Announcements & notifications'],
   'messagesTitle': ['رسائل الزوار', 'Contact messages'],
@@ -485,10 +481,6 @@ const Map<String, List<String>> adminStrings = {
   'selectSeasonType': ['اختر نوع الموسم', 'Select season type'],
   'seasonTypeRequired': ['يرجى اختيار نوع الموسم', 'Please select a season type'],
   'seasonReplaceGuardrailTitle': ['تنبيه قبل حفظ الموسم', 'Warning before saving season'],
-  'seasonZeroPrayersWarn': [
-    'تنبيه: هذا الموسم يستبدل الجدول العادي ولا يحتوي على أي صلوات موسمية؛ سيظهر جدول القداسات (/mass-schedule) فارغًا للزوار حتى تضيف صلوات للموسم.',
-    'Warning: this season replaces the regular schedule and has 0 seasonal prayers; the mass schedule (/mass-schedule) will appear empty to visitors until you add seasonal prayers.',
-  ],
   'seasonZeroPrayersBlockedTitle': [
     'لا يمكن استبدال الجدول بدون صلوات',
     'Cannot replace weekly schedule with 0 prayers',
@@ -632,7 +624,6 @@ const Map<String, List<String>> adminStrings = {
   'save': ['حفظ', 'Save'],
   'saving': ['جارٍ الحفظ…', 'Saving…'],
   'cancel': ['إلغاء', 'Cancel'],
-  'confirmDelete': ['حذف هذا العنصر نهائيًا؟', 'Delete this item permanently?'],
   'deleteItemConfirm': [
     'نقل «{n}» إلى المحذوفات مؤخرًا؟ يمكنك استرجاعه خلال ٣٠ يومًا.',
     'Move "{n}" to Recently Deleted? You can restore it for 30 days.',
@@ -646,9 +637,7 @@ const Map<String, List<String>> adminStrings = {
   'needWeekdayOrDate': ['اختر يوم الأسبوع أو تاريخًا محددًا.', 'Choose a weekday or a one-off date.'],
   'adminCheckFailed': ['تعذّر التحقق من الصلاحيات. تأكد من الاتصال.', 'Could not verify permissions. Check your connection.'],
   'overviewTitle': ['نظرة عامة', 'Overview'],
-  'newMessages': ['رسائل جديدة', 'New messages'],
   'sectionsOn': ['الأقسام المُفعّلة', 'Sections switched on'],
-  'churchInfo': ['بيانات الكنيسة', 'Church info'],
   'featuresAndHome': ['الأقسام والصفحة الرئيسية', 'Sections & home page'],
   'openSite': ['فتح الموقع', 'Open the site'],
   'recentEdits': ['آخر التعديلات', 'Recent edits'],
@@ -774,7 +763,6 @@ const Map<String, List<String>> adminStrings = {
   'homeLayoutHint': ['اسحب لتغيير الترتيب، واستخدم المفتاح للإظهار أو الإخفاء.', 'Drag to reorder; use the switch to show or hide.'],
   'blockSectionOff': ['القسم المرتبط موقوف — لن يظهر', 'Its section is off — it will not show'],
   'heroCardTitle': ['واجهة الموقع', 'Site hero'],
-  'heroTexts': ['نصوص الواجهة', 'Hero texts'],
   'heroTextsHint': ['اتركها فارغة لاستخدام اسم الكنيسة وعنوانها.', 'Leave empty to use the church name and address.'],
   'heroImageUrl': ['صورة الواجهة (رابط)', 'Hero image URL'],
   'heroImageUrlHint': [
@@ -1102,8 +1090,6 @@ const Map<String, List<String>> adminStrings = {
   'nm_unsaved': ['لديك تعديلات لم تُحفظ', 'You have unsaved changes'],
   'nm_saveSettings': ['حفظ الإعدادات', 'Save settings'],
   'nm_discard': ['تراجع', 'Discard'],
-  'nm_discardTitle': ['التراجع عن التعديلات؟', 'Discard changes?'],
-  'nm_discardBody': ['ستعود الإعدادات كما كانت آخر مرة حُفظت.', 'Settings go back to the last saved version.'],
   'nm_settingsSaved': ['تم حفظ الإعدادات.', 'Settings saved.'],
   'nm_saveFailed': ['تعذّر الحفظ. تحقق من الاتصال ثم حاول مرة أخرى. ({e})', 'Could not save. Check the connection and try again. ({e})'],
   'nm_webHealthTitle': ['حالة تذكيرات المتصفح و iPhone', 'Web Push & iPhone Health'],
@@ -1152,10 +1138,6 @@ const Map<String, List<String>> adminStrings = {
   'catDeletePagesWarn': [
     'ستُفصل أيضًا الصفحات المرتبطة بهذا القسم ({p}) وتتحول إلى «لينك بس» دون حذفها:',
     'Its {p} linked page(s) will also be detached from this section and switched to "Link only" (not deleted):',
-  ],
-  'catDeletedWithPages': [
-    'حُذف القسم وأُخفيت عناصره وفُصلت صفحاته',
-    'Section deleted; its items are hidden and linked pages detached',
   ],
   'seasonReplaceDateOutsideWindow': [
     'أيام استبدال الجدول يجب أن تكون داخل فترة الموسم (من البداية إلى النهاية).',
@@ -1267,7 +1249,6 @@ const Map<String, List<String>> adminStrings = {
   'previewNoServices': ['لا توجد خدمات في هذا اليوم.', 'No services on this day.'],
   'previewPickDate': ['التاريخ', 'Date'],
   'previewPickTime': ['الوقت', 'Time'],
-  'previewNextService': ['الخدمة التالية', 'Next service'],
   // ADR-142: the date preview simulates a visitor at a chosen moment.
   'previewNow': ['يُقام الآن', 'Happening now'],
   'previewNothingNow': ['لا توجد خدمة الآن.', 'Nothing is on right now.'],
