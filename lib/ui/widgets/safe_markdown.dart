@@ -168,10 +168,10 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
     final pal = context.pal;
     final poster = pal.poster;
     final (leading, trailing) = _pillIcons(entry.target);
-    final fg = pal.primary;
-    final bg = pal.dark ? pal.surface : poster.parchmentSurface;
+    final iconColor = pal.dark ? pal.goldText : pal.primary;
+    final bg = pal.dark ? pal.surfaceAlt : pal.surface;
     final border = pal.dark ? pal.controlBorder : poster.goldBorder;
-    final radius = BorderRadius.circular(14);
+    final radius = BorderRadius.circular(999);
     final label = _pillLabel(entry);
     final lowerTarget = entry.target.toLowerCase();
     final isExternal = lowerTarget.startsWith('http://') || lowerTarget.startsWith('https://');
@@ -182,7 +182,7 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
         color: bg,
         shape: RoundedRectangleBorder(
           borderRadius: radius,
-          side: BorderSide(color: border, width: 1.2),
+          side: BorderSide(color: border, width: 1.1),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -192,11 +192,11 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  ExcludeSemantics(child: Icon(leading, size: 18, color: fg)),
+                  ExcludeSemantics(child: Icon(leading, size: 18, color: iconColor)),
                   const SizedBox(width: 7),
                   Flexible(
                     child: Text(
@@ -205,8 +205,8 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
                       style: TextStyle(
                         fontFamily: AppFonts.body,
                         fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: fg,
+                        fontWeight: FontWeight.w600,
+                        color: poster.parchmentInk,
                         height: 1.35,
                       ),
                     ),
@@ -217,7 +217,7 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
                       child: Icon(
                         trailing,
                         size: isExternal ? 15 : 16,
-                        color: fg.withValues(alpha: 0.85),
+                        color: poster.parchmentMuted,
                       ),
                     ),
                   ],
@@ -234,7 +234,7 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
   Widget build(BuildContext context) {
     _clearRecognizers();
     final pal = context.pal;
-    final linkColor = pal.primary;
+    final linkColor = pal.dark ? pal.goldText : pal.primary;
     final blocks = parseSimpleMarkdown(widget.data);
     final dir = startsRtl(widget.data) ? TextDirection.rtl : TextDirection.ltr;
     final children = <Widget>[];
@@ -244,7 +244,7 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
         TextSpan(children: b.spans.map((s) => _span(s, linkColor)).toList()),
         style: widget.style,
       );
-      final gap = i == 0 ? 0.0 : (b.kind == MdBlockKind.paragraph || b.kind == MdBlockKind.heading ? 6.0 : 3.0);
+      final gap = i == 0 ? 0.0 : (b.kind == MdBlockKind.paragraph || b.kind == MdBlockKind.heading ? 8.0 : 4.0);
       if (b.kind == MdBlockKind.bullet || b.kind == MdBlockKind.numbered) {
         children.add(Padding(
           padding: EdgeInsetsDirectional.only(top: gap, start: 4.0 + b.indent * 16),

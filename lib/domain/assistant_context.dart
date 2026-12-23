@@ -222,10 +222,7 @@ void _appendGroundingRules(StringBuffer b, AssistantPromptData d, tz.TZDateTime 
     )
     // ADR-051 (issue 4): the Coptic date and the feast of the liturgical day.
     ..writeln(churchCalendarLine(f, d.now, synaxarium: d.synaxarium, lat: d.settings.lat, lng: d.settings.lng))
-    ..writeln(
-      'For questions about daily Bible readings (Katameros), Synaxarium, or the verse of the day, '
-      'direct visitors to /readings (or /readings/YYYY-MM-DD for a specific date) without replying $sourceSearchToken.',
-    );
+    ..writeln(_readingsGroundingLine(d));
   if (f.enabled(Sections.schedule)) {
     b.writeln(
       'For questions about current or upcoming church seasons or service times, answer ONLY from the '
@@ -249,6 +246,14 @@ void _appendGroundingRules(StringBuffer b, AssistantPromptData d, tz.TZDateTime 
     ..writeln(
       'Website paths below (like /contact) are pages of this website: you may point visitors to them.',
     );
+}
+
+String _readingsGroundingLine(AssistantPromptData d) {
+  final iso = _ymd(d.features.today.liturgicalDay(d.now, lat: d.settings.lat, lng: d.settings.lng).date);
+  return 'For questions about daily Bible readings (Katameros), Synaxarium, or the verse of the day, '
+      'direct visitors to /readings/$iso for today '
+      '(or /readings/YYYY-MM-DD with the exact date for another day; never /reading) '
+      'without replying $sourceSearchToken.';
 }
 
 void _appendContactsAndAlerts(StringBuffer b, AssistantPromptData d, _PublicSlugs slugs) {
