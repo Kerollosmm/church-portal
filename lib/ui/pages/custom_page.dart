@@ -71,13 +71,12 @@ class CustomPageView extends ConsumerWidget {
               return const ContentUnavailable(key: Key('pageUnavailable'));
             }
             final p = page;
-            final features = ref.watch(featuresProvider);
-            final categories = features.enabled(Sections.customSections) && pageLinksToCustomSection(p)
-                ? ref.watch(categoriesProvider).value
-                : null;
+            final customSectionsOn = pageLinksToCustomSection(p) && ref.watch(sectionEnabled(Sections.customSections));
+            final categories = customSectionsOn ? ref.watch(categoriesProvider).value : null;
             final title = context.pick(p.titleAr, p.titleEn);
             final subtitle = context.pick(p.subtitleAr.trim(), p.subtitleEn.trim());
-            final hero = features.showImages ? p.image : null;
+            final showImages = ref.watch(featuresProvider.select((f) => f.showImages));
+            final hero = showImages ? p.image : null;
             setDocumentRouteMeta(
               path: path,
               indexable: true,
@@ -86,12 +85,10 @@ class CustomPageView extends ConsumerWidget {
               imageUrl: hero?.url,
             );
             final shareUrl = shareableUrlForPath(path, english: !context.isAr);
-            final visibleBlocks = [
-              for (final b in p.blocks)
-                if (!b.isEmpty &&
-                    isPageBlockVisible(b, features: features, pages: pages, categories: categories))
-                  b,
-            ];
+            final visibleKey = ref.watch(featuresProvider.select((f) => [
+                  for (final b in p.blocks) !b.isEmpty && isPageBlockVisible(b, features: f, pages: pages, categories: categories) ? '1' : '0',
+                ].join()));
+            final visibleBlocks = [for (var i = 0; i < p.blocks.length; i++) if (visibleKey[i] == '1') p.blocks[i]];
             return PageBody(
               key: Key('page-${p.slug}'),
               header: PageHeader(title: title, subtitle: subtitle.isEmpty ? null : subtitle),

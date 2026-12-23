@@ -121,15 +121,8 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
   }
 
   DateTime? _readDismissedUntil(InstallEnv env) {
-    final json = env.readJson(installStorageKey);
-    if (json == null) return null;
-    final untilStr = json['until'];
-    if (untilStr is String) {
-      try {
-        return DateTime.parse(untilStr);
-      } catch (_) {}
-    }
-    return null;
+    final untilStr = env.readJson(installStorageKey)?['until'];
+    return untilStr is String ? DateTime.tryParse(untilStr) : null;
   }
 
   void _dismiss({required int days, required InstallEnv env}) {
@@ -194,24 +187,11 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
       return const SizedBox.shrink();
     }
 
-    final features = ref.watch(featuresProvider);
-    final releaseSectionOn = features.enabled(Sections.appRelease);
+    final releaseSectionOn = ref.watch(sectionEnabled(Sections.appRelease));
     final canFetchManifest = osInfo.os == InstallOs.android && !osInfo.inAppBrowser && releaseSectionOn;
-    final releaseManifest = canFetchManifest
-        ? ref.watch(appReleaseManifestProvider).value
-        : null;
-    final liveArm64 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm64Abi) : null;
-    final liveArm32 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm32Abi) : null;
-    final livePrimaryUrl = liveArm64?.url ?? liveArm32?.url ?? '';
+    final releaseManifest = canFetchManifest ? ref.watch(appReleaseManifestProvider).value : null;
 
     final pal = context.pal;
-    final action = resolveInstallAction(
-      os: osInfo.os,
-      androidUrl: livePrimaryUrl,
-      hasPrompt: env.hasDeferredPrompt,
-      inAppBrowser: osInfo.inAppBrowser,
-    );
-
     final title = context.pick(settings.titleAr, settings.titleEn);
     final body = context.pick(settings.bodyAr, settings.bodyEn);
 
@@ -296,7 +276,7 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
                     const SizedBox(height: 14),
 
                     // Actions row
-                    _buildActions(context, pal, settings, action, osInfo.os, env, releaseManifest),
+                    _buildActions(context, settings, osInfo, env, releaseManifest),
                   ],
                 ),
               ),
@@ -327,43 +307,47 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
 
   Widget _buildActions(
     BuildContext context,
-    dynamic pal,
     InstallSettings settings,
-    InstallAction action,
-    InstallOs os,
+    InstallOsInfo osInfo,
     InstallEnv env,
     UpdateManifest? releaseManifest,
   ) {
+    final pal = context.pal;
+    final os = osInfo.os;
     final arm64 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm64Abi) : null;
     final arm32 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm32Abi) : null;
     final mainAsset = arm64 ?? arm32;
     final olderAsset = arm64 != null ? arm32 : null;
     final mainApkUrl = mainAsset?.url ?? '';
+    final action = resolveInstallAction(
+      os: os, androidUrl: mainApkUrl, hasPrompt: env.hasDeferredPrompt, inAppBrowser: osInfo.inAppBrowser,
+    );
     final olderApkUrl = olderAsset?.url ?? '';
     final mainSizeMb = mainAsset != null ? releaseApkSizeMb(mainAsset.size) : 0.0;
     final olderSizeMb = olderAsset != null ? releaseApkSizeMb(olderAsset.size) : 0.0;
     final liveVersion = releaseManifest?.version.trim() ?? '';
-    final versionStr = liveVersion.isNotEmpty
-        ? context.tr('versionLabel', {'v': liveVersion})
-        : '';
-    final sizeStr = mainSizeMb > 0
-        ? context.tr('sizeMb', {'mb': mainSizeMb.toStringAsFixed(1)})
-        : '';
-    final detailsCaption = versionStr.isNotEmpty && sizeStr.isNotEmpty
-        ? '$versionStr • $sizeStr'
-        : (versionStr.isNotEmpty ? versionStr : sizeStr);
+    final detailsCaption = [
+      if (liveVersion.isNotEmpty) context.tr('versionLabel', {'v': liveVersion}),
+      if (mainSizeMb > 0) context.tr('sizeMb', {'mb': mainSizeMb.toStringAsFixed(1)}),
+    ].join(' • ');
     final loadingPrimary = _loadingTarget == 'primary';
     final loadingOlder = _loadingTarget == 'older';
     final isLoading = _loadingTarget != null;
+    final btnStyle = FilledButton.styleFrom(
+      minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+    );
+    Widget stepBtn(IconData icon, String labelKey, Future<void> Function(BuildContext) show) => FilledButton.icon(
+          style: btnStyle,
+          icon: loadingPrimary ? DeferredActionSpinner(color: pal.onBar) : Icon(icon, size: 18),
+          label: Text(context.tr(labelKey)),
+          onPressed: () { if (!isLoading) _guide(context, show); },
+        );
 
-    Widget primaryButton;
+    final Widget primaryButton;
     switch (action) {
       case InstallAction.apk:
         primaryButton = FilledButton(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          ),
+          style: btnStyle,
           onPressed: () {
             if (isLoading) return;
             openUrl(resolveInstallUrl(mainApkUrl, Uri.base));
@@ -380,7 +364,7 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (loadingPrimary) ...[
-                DeferredActionSpinner(color: context.pal.onBar),
+                DeferredActionSpinner(color: pal.onBar),
                 const SizedBox(width: 8),
               ],
               Flexible(
@@ -399,14 +383,9 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
             ],
           ),
         );
-        break;
-
       case InstallAction.pwaPrompt:
         primaryButton = FilledButton.icon(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          ),
+          style: btnStyle,
           icon: const Icon(Icons.download, size: 18),
           label: Text(context.tr('installPwa')),
           onPressed: () async {
@@ -416,60 +395,12 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
             if (shown && mounted) setState(() => _dismissedThisSession = true);
           },
         );
-        break;
-
       case InstallAction.androidSteps:
-        primaryButton = FilledButton.icon(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          ),
-          icon: loadingPrimary
-              ? DeferredActionSpinner(color: context.pal.onBar)
-              : const Icon(Icons.info_outline, size: 18),
-          label: Text(context.tr('installOpenMethod')),
-          // No APK and no browser prompt: the browser-menu steps (⋮ → Install).
-          onPressed: () {
-            if (isLoading) return;
-            _guide(context, (c) => guide.showAndroidInstallSteps(c));
-          },
-        );
-        break;
-
+        primaryButton = stepBtn(Icons.info_outline, 'installOpenMethod', (c) => guide.showAndroidInstallSteps(c));
       case InstallAction.iosSteps:
-        primaryButton = FilledButton.icon(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          ),
-          icon: loadingPrimary
-              ? DeferredActionSpinner(color: context.pal.onBar)
-              : const Icon(Icons.ios_share, size: 18),
-          label: Text(context.tr('installIosAction')),
-          onPressed: () {
-            if (isLoading) return;
-            _guide(context, (c) => guide.showIosInstallSteps(c));
-          },
-        );
-        break;
-
+        primaryButton = stepBtn(Icons.ios_share, 'installIosAction', (c) => guide.showIosInstallSteps(c));
       case InstallAction.inAppBrowserSteps:
-        primaryButton = FilledButton.icon(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          ),
-          icon: loadingPrimary
-              ? DeferredActionSpinner(color: context.pal.onBar)
-              : const Icon(Icons.open_in_browser_rounded, size: 18),
-          label: Text(context.tr('installOpenMethod')),
-          onPressed: () {
-            if (isLoading) return;
-            _guide(context, (c) => guide.showInAppBrowserInstallSteps(c, os: os));
-          },
-        );
-        break;
-
+        primaryButton = stepBtn(Icons.open_in_browser_rounded, 'installOpenMethod', (c) => guide.showInAppBrowserInstallSteps(c, os: os));
       case InstallAction.desktopSteps:
       case InstallAction.none:
         return const SizedBox.shrink();

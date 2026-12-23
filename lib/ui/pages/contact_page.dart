@@ -50,10 +50,9 @@ class ContactPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
-    final f = ref.watch(featuresProvider);
-    final showInfo = f.enabled(Sections.contactInfo);
-    final showSocial = f.enabled(Sections.socials);
-    final showForm = f.enabled(Sections.contactForm);
+    final showInfo = ref.watch(sectionEnabled(Sections.contactInfo));
+    final showSocial = ref.watch(sectionEnabled(Sections.socials));
+    final showForm = ref.watch(sectionEnabled(Sections.contactForm));
     return DeferredDateLocalizationsScope(
       child: PageBody(
       eager: (highlightId ?? '').isNotEmpty,
@@ -902,11 +901,12 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final contactErr = _err(ContactField.contact);
     final rawCfg = ref.watch(contactSettingsProvider).value ?? ContactSettings.defaults;
     final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
-    final features = ref.watch(featuresProvider);
+    final weddingBookingOff = ref.watch(featuresProvider.select((f) => f.weddingBookingOff));
+    ref.watch(featuresStreamProvider.select((fs) => fs.value?.seasonPreset));
     ref.watch(nowProvider.select((n) => seasonsScheduleStateKey(seasons, n.value ?? DateTime.now())));
     final now = ref.read(nowProvider).value ?? DateTime.now();
     final effectiveWeddingOff = isWeddingBookingEffectivelyOff(
-      weddingBookingOff: features.weddingBookingOff,
+      weddingBookingOff: weddingBookingOff,
       seasons: seasons,
       now: now,
     );
@@ -1084,7 +1084,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                       ]),
                       if (effectiveWeddingOff) ...[
                         const SizedBox(height: 8),
-                        ContactWeddingPauseBanner(features: features, seasons: seasons, now: now),
+                        ContactWeddingPauseBanner(features: ref.read(featuresProvider), seasons: seasons, now: now),
                       ],
                       if (_err(ContactField.subtype) != null)
                         Padding(

@@ -55,9 +55,13 @@ class ItemDetailPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final provider = _provider;
     final items = ref.watch(provider);
-    final features = ref.watch(featuresProvider);
+    final parentPath = ref.watch(featuresProvider.select((f) => kind.parentPathIn(f)));
+    if (kind == DetailKind.priest) {
+      ref.watch(sectionEnabled(Sections.priests));
+      ref.watch(sectionEnabled(Sections.departedPriests));
+    }
     final path = detailPathFor(kind, id);
-    final parent = resolveBackTarget(kind.parentPathIn(features), currentPath: path);
+    final parent = resolveBackTarget(parentPath, currentPath: path);
     return items.when(
       skipLoadingOnReload: true,
       loading: () => const PageBody(children: [
@@ -82,6 +86,7 @@ class ItemDetailPage extends ConsumerWidget {
             break;
           }
         }
+        final features = ref.read(featuresProvider);
         final state = detailStateFor(
           item == null ? null : _detailsOf(item),
           features: features,
@@ -266,17 +271,19 @@ class _Entry {
   static _Entry of(BuildContext context, WidgetRef ref, Object item) {
     final primary = context.pal.primary;
     String date(String s) => formatLooseDate(s, arabic: context.isAr);
-    final features = ref.watch(featuresProvider);
+    String styleFor(String col, String ov) =>
+        ref.watch(featuresProvider.select((f) => f.imageStyleFor(col, ov)));
     switch (item) {
       case Meeting m:
         final stage = stageLabels[m.stage];
         final validity = m.weekday != null ? _validityText(context, m.validFrom, m.validUntil) : '';
+        final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
         return _Entry(
           title: context.pick(m.nameAr, m.nameEn),
           icon: Icons.school_rounded,
           details: m.details,
           cover: m.image,
-          imageStyle: features.imageStyleFor('meetings', m.imageStyle),
+          imageStyle: styleFor('meetings', m.imageStyle),
           pills: [if (stage != null) Pill(context.pick(stage[0], stage[1]), color: primary)],
           facts: [
             if (m.weekday != null) _Fact(Icons.calendar_today_outlined, context.tr('factDay'), weekdayLabel(context, m.weekday)),
@@ -284,7 +291,7 @@ class _Entry {
             if (validity.isNotEmpty) _Fact(Icons.date_range_outlined, context.tr('factValidity'), validity),
             _Fact(Icons.meeting_room_outlined, context.tr('place'), context.pick(m.hallAr, m.hallEn)),
             _Fact(Icons.info_outline, context.tr('factNotes'), m.notes),
-            ..._programFacts(context, m.program, features.programOptions, hasPlace: m.hallAr.isNotEmpty || m.hallEn.isNotEmpty),
+            ..._programFacts(context, m.program, opts, hasPlace: m.hallAr.isNotEmpty || m.hallEn.isNotEmpty),
           ],
           calendarDays: [if (m.weekday != null) m.weekday!],
           validFrom: m.weekday != null ? m.validFrom : null,
@@ -301,7 +308,7 @@ class _Entry {
           details: a.details,
           fallbackExternalUrl: a.link,
           cover: a.image,
-          imageStyle: features.imageStyleFor('activities', a.imageStyle),
+          imageStyle: styleFor('activities', a.imageStyle),
           facts: [
             _Fact(Icons.schedule_rounded, context.tr('schedule'), context.pick(a.scheduleAr, a.scheduleEn)),
             _Fact(Icons.cake_outlined, context.tr('ages'), a.ageRange.isEmpty ? '' : localDigits(context, a.ageRange)),
@@ -316,7 +323,7 @@ class _Entry {
           icon: facilityIcon(f.type),
           details: f.details,
           cover: f.image,
-          imageStyle: features.imageStyleFor('facilities', f.imageStyle),
+          imageStyle: styleFor('facilities', f.imageStyle),
           facts: [_Fact(Icons.schedule_rounded, context.tr('factHours'), context.pick(f.hoursAr, f.hoursEn))],
           summary: context.pick(f.descAr, f.descEn),
           onSite: true,
@@ -331,7 +338,7 @@ class _Entry {
           icon: p.departed ? Icons.local_florist_rounded : Icons.person_rounded,
           details: p.details,
           cover: p.displayImage,
-          imageStyle: features.imageStyleFor('priests', p.imageStyle),
+          imageStyle: styleFor('priests', p.imageStyle),
           pills: [
             Pill(rank, color: context.pal.goldText),
             if (p.departed) Pill(context.tr('opt_departed'), color: context.pal.muted, icon: Icons.local_florist_outlined),
@@ -351,7 +358,7 @@ class _Entry {
           icon: Icons.auto_awesome_rounded,
           details: s.details,
           cover: s.image,
-          imageStyle: features.imageStyleFor('saints', s.imageStyle),
+          imageStyle: styleFor('saints', s.imageStyle),
           facts: [
             _Fact(Icons.event, context.tr('feast'), context.pick(s.feastCopticAr, s.feastCopticEn)),
             _Fact(Icons.event_note_outlined, context.tr('factGregorian'), context.pick(s.feastGregorianAr, s.feastGregorian)),
@@ -364,7 +371,7 @@ class _Entry {
           icon: Icons.history_edu_rounded,
           details: m.details,
           cover: m.image,
-          imageStyle: features.imageStyleFor('milestones', m.imageStyle),
+          imageStyle: styleFor('milestones', m.imageStyle),
           facts: [if (m.year != null) _Fact(Icons.history_edu_outlined, context.tr('factYear'), localDigits(context, '${m.year}'))],
           summary: context.pick(m.descAr, m.descEn),
         );
@@ -496,9 +503,8 @@ class _DetailView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final e = entry;
     final d = e.details;
-    final f = ref.watch(featuresProvider);
     final primary = context.pal.primary;
-    final showImages = f.showImages && d.showDetailImages;
+    final showImages = d.showDetailImages && ref.watch(featuresProvider.select((f) => f.showImages));
     final cover = showImages ? e.cover : null;
     final gallery = showImages ? d.gallery : const <MediaImage>[];
     final longText = isolatePhoneNumbersInText(context.pick(d.detailsAr, d.detailsEn).trim(), isRtl: context.isAr);
@@ -508,26 +514,24 @@ class _DetailView extends ConsumerWidget {
     final note = d.showContacts
         ? isolatePhoneNumbersInText(context.pick(d.contactNoteAr, d.contactNoteEn).trim(), isRtl: context.isAr)
         : '';
-    final links = itemSocialsShown(d, f) ? _linkButtons(context, e) : const <Widget>[];
+    final links = ref.watch(featuresProvider.select((f) => itemSocialsShown(d, f))) ? _linkButtons(context, e) : const <Widget>[];
     final startMin = parseHm(e.start);
-    final DateTime? nextStart;
-    final bool showPaused;
-    if (e.calendarDays.isEmpty) {
-      nextStart = null;
-      showPaused = false;
-    } else {
-      final now = ref.watch(nowProvider).value ?? DateTime.now();
-      nextStart = nextValidWeeklyStart(
-        e.calendarDays,
-        startMin,
-        now,
-        window: ValidityWindow(validFrom: e.validFrom, validUntil: e.validUntil),
-      );
+    DateTime? nextStart;
+    var showPaused = false;
+    if (e.calendarDays.isNotEmpty) {
+      final window = ValidityWindow(validFrom: e.validFrom, validUntil: e.validUntil);
       final hasValidity = e.validFrom != null || e.validUntil != null;
-      showPaused = kind == DetailKind.meeting &&
-          hasValidity &&
-          nextStart == null &&
-          (startMin != null || !isWithinValidityDates(e.validFrom, e.validUntil, CairoTime.fromInstant(now)));
+      bool pausedAt(DateTime t, DateTime? next) =>
+          kind == DetailKind.meeting && hasValidity && next == null &&
+          (startMin != null || !isWithinValidityDates(e.validFrom, e.validUntil, CairoTime.fromInstant(t)));
+      ref.watch(nowProvider.select((n) {
+        final t = n.value ?? DateTime.now();
+        final next = nextValidWeeklyStart(e.calendarDays, startMin, t, window: window);
+        return Object.hash(next?.millisecondsSinceEpoch, pausedAt(t, next));
+      }));
+      final now = ref.read(nowProvider).value ?? DateTime.now();
+      nextStart = nextValidWeeklyStart(e.calendarDays, startMin, now, window: window);
+      showPaused = pausedAt(now, nextStart);
     }
     final pills = [
       ...e.pills,
@@ -722,12 +726,14 @@ class _DetailView extends ConsumerWidget {
     required DateTime? nextStart,
     required int? startMin,
   }) {
-    final features = ref.watch(featuresProvider);
-    final settings = features.enabled(Sections.contactInfo) ? ref.watch(settingsProvider).value : null;
-    final hallRoute = e.isHall && features.enabled(Sections.contactForm)
+    final contactInfoOn = ref.watch(sectionEnabled(Sections.contactInfo));
+    final settings = contactInfoOn ? ref.watch(settingsProvider).value : null;
+    final contactFormOn = e.isHall && ref.watch(sectionEnabled(Sections.contactForm));
+    final weddingBookingOff = contactFormOn && ref.watch(featuresProvider.select((f) => f.weddingBookingOff));
+    final hallRoute = contactFormOn
         ? resolveHallBookingRoute(
             ref.watch(contactSettingsProvider).value ?? ContactSettings.defaults,
-            weddingBookingOff: features.weddingBookingOff,
+            weddingBookingOff: weddingBookingOff,
           )
         : null;
     final english = !context.isAr;

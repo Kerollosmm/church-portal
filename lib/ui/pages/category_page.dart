@@ -108,8 +108,8 @@ class CategoryPage extends ConsumerWidget {
               builder: (context, all) {
                 final now = ref.watch(customScheduleNowProvider);
                 final items = entriesOf(c.id, all, now: now);
-                final f = ref.watch(featuresProvider);
-                final pagesAsync = f.enabled(Sections.customPages) ? ref.watch(customPagesProvider) : null;
+                final customPagesOn = ref.watch(sectionEnabled(Sections.customPages));
+                final pagesAsync = customPagesOn ? ref.watch(customPagesProvider) : null;
                 final pagesList = pagesAsync?.value;
                 final sPages = pagesList != null ? sectionPages(c.id, pagesList, now: now) : const <CustomPage>[];
                 if (items.isEmpty && sPages.isEmpty) {

@@ -290,10 +290,17 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     final canWebEnable = !web || pushSettings.canRequestPermission || perm == 'granted';
     final canRequestOrEnable = !isBlocked && !deliveryActive && canWebEnable;
     final leads = pushSettings.reminderLeads;
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final pastMask = ref.watch(nowProvider.select((n) {
+      final now = n.value ?? DateTime.now();
+      var mask = 0;
+      for (var i = 0; i < leads.length; i++) { if (_leadPast(leads[i], now)) mask |= 1 << i; }
+      return mask;
+    }));
+    bool isLeadPast(int idx) => idx >= 0 && idx < leads.length && (pastMask & (1 << idx)) != 0;
     // Saveable only with an offered lead whose fire time is still ahead.
     final lead = _selectedLead;
-    final canSave = lead != null && leads.contains(lead) && !_leadPast(lead, now);
+    final selectedIdx = lead == null ? -1 : leads.indexOf(lead);
+    final canSave = selectedIdx >= 0 && !isLeadPast(selectedIdx);
 
     final titleText = context.pick(widget.title['ar'] ?? '', widget.title['en'] ?? '');
     final cairoStartsAt = CairoTime.fromInstant(widget.startsAt);
@@ -363,7 +370,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                   // Leads list
                   Column(
                     children: [
-                      for (final lead in leads)
+                      for (final (i, lead) in leads.indexed)
                         // ignore: deprecated_member_use
                         RadioListTile<int>(
                           value: lead,
@@ -373,9 +380,9 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                             children: [
                               Flexible(
                                 child: Text(leadLabel(lead, context.isAr ? 'ar' : 'en'),
-                                    style: TextStyle(color: _leadPast(lead, now) ? pal.muted : pal.ink)),
+                                    style: TextStyle(color: isLeadPast(i) ? pal.muted : pal.ink)),
                               ),
-                              if (_leadPast(lead, now)) ...[
+                              if (isLeadPast(i)) ...[
                                 const SizedBox(width: 8),
                                 Flexible(
                                   child: Text(
@@ -388,7 +395,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                           ),
                           activeColor: pal.primary,
                           // ignore: deprecated_member_use
-                          onChanged: (_enabling || _leadPast(lead, now)) ? null : (v) => setState(() => _selectedLead = v),
+                          onChanged: (_enabling || isLeadPast(i)) ? null : (v) => setState(() => _selectedLead = v),
                         ),
                     ],
                   ),
@@ -514,7 +521,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                       ),
                     ),
 
-                  if (_storageError || leads.every((l) => _leadPast(l, now))) ...[
+                  if (_storageError || (leads.isNotEmpty && pastMask == (1 << leads.length) - 1)) ...[
                     const SizedBox(height: 10),
                     Text(
                       context.tr(_storageError ? 'remindStorageError' : 'remindNoLeadLeft'),
@@ -969,6 +976,10 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
 
 enum _ReminderWebSyncOutcome { ok, syncPendingRetry, enableFailed, dismissed }
 
+int _remindersStateKey(List<Reminder> list, DateTime now) => Object.hashAll([
+      for (final r in list) Object.hash(r.id, r.isExpired(now), r.nextFireTime(now).millisecondsSinceEpoch, r.nextStartsAt(now).millisecondsSinceEpoch),
+    ]);
+
 /// The «تذكيراتي» list widget embedded into /notifications (ADR-057).
 class MyRemindersSection extends ConsumerWidget {
   const MyRemindersSection({super.key});
@@ -977,12 +988,9 @@ class MyRemindersSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     registerStrings(reminderSheetStrings);
     final pal = context.pal;
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
-    // Sorted by next fire time (a recurring reminder by its next occurrence).
-    final reminders = List<Reminder>.of(ref.watch(userRemindersProvider))
-      ..sort((a, b) => a.nextFireTime(now).compareTo(b.nextFireTime(now)));
+    final rawReminders = ref.watch(userRemindersProvider);
 
-    if (reminders.isEmpty) {
+    if (rawReminders.isEmpty) {
       return Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
@@ -998,6 +1006,12 @@ class MyRemindersSection extends ConsumerWidget {
         ),
       );
     }
+
+    ref.watch(nowProvider.select((n) => _remindersStateKey(rawReminders, n.value ?? DateTime.now())));
+    final now = ref.read(nowProvider).value ?? DateTime.now();
+    // Sorted by next fire time (a recurring reminder by its next occurrence).
+    final reminders = List<Reminder>.of(rawReminders)
+      ..sort((a, b) => a.nextFireTime(now).compareTo(b.nextFireTime(now)));
 
     final hasExpired = reminders.any((r) => r.isExpired(now));
 
@@ -1016,7 +1030,7 @@ class MyRemindersSection extends ConsumerWidget {
             ),
             if (hasExpired)
               TextButton(
-                onPressed: () => ref.read(userRemindersProvider.notifier).clearExpired(now),
+                onPressed: () => ref.read(userRemindersProvider.notifier).clearExpired(ref.read(nowProvider).value ?? DateTime.now()),
                 child: Text(context.tr('myRemindersClearExpired'), style: TextStyle(color: pal.primary)),
               ),
           ],

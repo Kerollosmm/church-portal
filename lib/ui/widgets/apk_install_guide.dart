@@ -394,8 +394,10 @@ class _ApkInstallGuideSheetState extends State<_ApkInstallGuideSheet> {
     // Served from Hosting's root (`web/` is only the source folder).
     final imageUrl = '/install-guide/android-$stepNum-$lang.webp';
 
+    final height = compact ? 120.0 : 180.0;
+    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.0);
     return Container(
-      height: compact ? 120.0 : 180.0,
+      height: height,
       decoration: BoxDecoration(
         color: pal.surfaceAlt,
         borderRadius: BorderRadius.circular(12),
@@ -405,6 +407,7 @@ class _ApkInstallGuideSheetState extends State<_ApkInstallGuideSheet> {
       child: Image.network(
         imageUrl,
         fit: BoxFit.contain,
+        cacheHeight: (height * dpr).round(),
         errorBuilder: (ctx, err, stack) => _buildPlaceholder(context, pal, stepNum),
       ),
     );
