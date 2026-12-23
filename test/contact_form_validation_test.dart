@@ -241,12 +241,15 @@ Future<void> _verifyLabelParity(WidgetTester tester, Locale locale) async {
   final labels = locale.languageCode == 'ar' ? _arLabels : _enLabels;
   await _pumpContactForm(tester, _FormPumpConfig(locale: locale, size: const Size(420, 2000)));
 
-  expect(find.widgetWithText(TextField, labels['name']!), findsOneWidget);
-  expect(find.widgetWithText(TextField, labels['phone']!), findsOneWidget);
-  expect(find.widgetWithText(TextField, labels['email']!), findsOneWidget);
-  expect(find.widgetWithText(TextField, labels['emailOpt']!), findsNothing);
+  expect(find.text(labels['name']!), findsOneWidget);
+  expect(find.text(labels['phone']!), findsOneWidget);
+  expect(find.text(labels['email']!), findsOneWidget);
+  expect(find.text(labels['emailOpt']!), findsNothing);
   expect(find.byKey(const Key('contactMethodHint')), findsOneWidget);
-  expect(find.widgetWithText(TextField, labels['message']!), findsOneWidget);
+  expect(find.text(labels['message']!), findsOneWidget);
+  for (final k in const ['contactNameField', 'contactPhoneField', 'contactEmailField', 'contactMessageField']) {
+    expect(tester.widget<TextField>(find.byKey(Key(k))).decoration?.hintText, isNull);
+  }
 
   await tester.tap(find.byKey(const Key('contactCategory')));
   await tester.pumpAndSettle();
@@ -255,11 +258,14 @@ Future<void> _verifyLabelParity(WidgetTester tester, Locale locale) async {
 
   expect(find.text(labels['occasion']!), findsOneWidget);
   expect(find.widgetWithText(TextField, labels['preferredDate']!), findsOneWidget);
-  expect(find.widgetWithText(TextField, labels['name']!), findsOneWidget);
-  expect(find.widgetWithText(TextField, labels['phoneReq']!), findsOneWidget);
-  expect(find.widgetWithText(TextField, labels['emailOpt']!), findsOneWidget);
+  expect(find.text(labels['name']!), findsOneWidget);
+  expect(find.text(labels['phoneReq']!), findsOneWidget);
+  expect(find.text(labels['emailOpt']!), findsOneWidget);
   expect(find.byKey(const Key('contactMethodHint')), findsNothing);
-  expect(find.widgetWithText(TextField, labels['message']!), findsOneWidget);
+  expect(find.text(labels['message']!), findsOneWidget);
+  for (final k in const ['contactNameField', 'contactPhoneField', 'contactEmailField', 'contactMessageField']) {
+    expect(tester.widget<TextField>(find.byKey(Key(k))).decoration?.hintText, isNull);
+  }
 }
 
 Future<void> _verifyResponsiveLayout(WidgetTester tester, double width, Locale locale) async {
@@ -329,7 +335,7 @@ Future<void> _verifyBlurValidationAndHelperTexts(WidgetTester tester) async {
   await _pumpContactForm(tester, const _FormPumpConfig(size: Size(400, 2000)));
   final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
 
-  expect(find.text('مثال: ٠١٠١٢٣٤٥٦٧٨ أو رقم أرضي (يقبل \u2066+٢٠\u2069)'), findsOneWidget);
+  expect(find.text('مثال: ٠١٠١٢٣٤٥٦٧٨ أو رقم أرضي (يقبل \u2066\u200E+\u200E٢٠\u2069)'), findsOneWidget);
   expect(find.text('على الأقل ٥ أحرف'), findsOneWidget);
 
   // Blur name with 1 character -> nameTooShort only, no premature message/contact errors.
@@ -371,9 +377,9 @@ Future<void> _verifySingleSubtypeAutoSelection(WidgetTester tester) async {
   expect(condolenceChip.selected, isTrue);
 
   // Fill required booking fields without tapping the subtype chip; blur empty phone first to verify required check.
-  final nameField = find.widgetWithText(TextField, 'الاسم *');
-  final phoneField = find.widgetWithText(TextField, 'رقم الموبايل *');
-  final msgField = find.widgetWithText(TextField, 'رسالتك *');
+  final nameField = find.byKey(const Key('contactNameField'));
+  final phoneField = find.byKey(const Key('contactPhoneField'));
+  final msgField = find.byKey(const Key('contactMessageField'));
   await tester.tap(phoneField);
   await tester.tap(nameField);
   await tester.pump();

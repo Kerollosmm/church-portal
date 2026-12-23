@@ -75,7 +75,7 @@ class PosterSurfaceCard extends StatelessWidget {
     final fg = isEspresso ? poster.espressoInk : poster.parchmentInk;
     final borderColor = isEspresso
         ? poster.gold.withValues(alpha: 0.42)
-        : poster.goldBorder.withValues(alpha: 0.32);
+        : (pal.dark ? pal.controlBorder.withValues(alpha: 0.65) : poster.goldBorder.withValues(alpha: 0.35));
     final borderRadius = BorderRadius.circular(radius);
     final deepEspresso = Color(mixColor(poster.espressoSurface.toARGB32(), kBlack, 0.12));
     final surfaceGradient = isEspresso

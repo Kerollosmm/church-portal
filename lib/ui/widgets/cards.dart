@@ -707,12 +707,33 @@ class NextMassCard extends ConsumerWidget {
         child: seasonChip,
       ));
     }
+    final useWideRow = wideLayout ?? (MediaQuery.sizeOf(context).width >= 600);
     if (r.happeningNow != null) {
       final o = r.happeningNow!;
       // Without a free-text place the line already names the venue: no pill.
       final lineHasVenue = context.pick(o.liturgy.placeAr, o.liturgy.placeEn).trim().isEmpty;
+      final nowPill = _espressoPill(
+        context,
+        context.tr('happeningNow'),
+        key: const Key('happeningNowPill'),
+        icon: Icons.circle,
+      );
+      final nowLine = Text(
+        toWesternDigits(serviceWithPlace(context, opts, o.liturgy)),
+        key: const Key('happeningNowLine'),
+        style: TextStyle(fontWeight: FontWeight.w700, color: poster.espressoInk),
+      );
+      // When it ends («حتى 03:30 ص»), in the app's 12-hour ص/م format
+      // with Western digits (0–9); a service without an end time runs its
+      // default 120 minutes, as the card counts it.
+      final nowUntil = Text(
+        toWesternDigits(context.tr('untilTime', {'t': _hm(context, o.end)})),
+        key: const Key('happeningNowUntil'),
+        style: TextStyle(color: goldInk, fontWeight: FontWeight.w700),
+      );
       children.add(Container(
         key: const Key('happeningNowBox'),
+        width: double.infinity,
         padding: const EdgeInsets.all(10),
         margin: const EdgeInsets.only(bottom: 10),
         decoration: BoxDecoration(
@@ -721,35 +742,25 @@ class NextMassCard extends ConsumerWidget {
           border: Border.all(color: goldInk.withValues(alpha: 0.45)),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _espressoPill(
-                context,
-                context.tr('happeningNow'),
-                key: const Key('happeningNowPill'),
-                icon: Icons.circle,
-              ),
-              Text(
-                toWesternDigits(serviceWithPlace(context, opts, o.liturgy)),
-                key: const Key('happeningNowLine'),
-                style: TextStyle(fontWeight: FontWeight.w700, color: poster.espressoInk),
-              ),
-            ],
-          ),
-          // When it ends («حتى 03:30 ص»), in the app's 12-hour ص/م format
-          // with Western digits (0–9); a service without an end time runs its
-          // default 120 minutes, as the card counts it.
-          Padding(
-            padding: const EdgeInsetsDirectional.only(top: 6),
-            child: Text(
-              toWesternDigits(context.tr('untilTime', {'t': _hm(context, o.end)})),
-              key: const Key('happeningNowUntil'),
-              style: TextStyle(color: goldInk, fontWeight: FontWeight.w700),
+          if (useWideRow)
+            Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [nowPill, nowLine, nowUntil],
+            )
+          else ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [nowPill, nowLine],
             ),
-          ),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(top: 6),
+              child: nowUntil,
+            ),
+          ],
           // While it runs (18:30–21:30 on a revival night, exactly when
           // visitors open the site) the programme stays: speaker, topic,
           // choir, audience and the PDF button (ADR-045, revival sim B2).
@@ -853,20 +864,39 @@ class NextMassCard extends ConsumerWidget {
           recurUntil: recurUntil,
           onEspresso: true,
         ),
-        ActionChipButton(
+        OutlinedButton.icon(
           key: const Key('nextMassWhatsappShare'),
-          icon: Icons.chat_rounded,
-          label: context.tr('shareWhatsapp'),
-          color: whatsappGreen,
-          onTap: () => openUrl(
+          onPressed: () => openUrl(
             whatsappShareUri(title: shareTitle, text: shareText, path: sharePath, english: !context.isAr).toString(),
           ),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            backgroundColor: espressoTintSurface(pal, 0.16),
+            foregroundColor: poster.espressoInk,
+            side: BorderSide(color: goldInk.withValues(alpha: 0.65), width: 1.2),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            shape: const StadiumBorder(),
+            textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
+          ),
+          icon: ExcludeSemantics(
+            child: Container(
+              width: 24,
+              height: 24,
+              decoration: const BoxDecoration(color: whatsappGreen, shape: BoxShape.circle),
+              alignment: Alignment.center,
+              child: const Icon(
+                Icons.chat_rounded,
+                size: 14,
+                color: Colors.white, // palette-exempt: white icon on darkened WhatsApp brand badge
+              ),
+            ),
+          ),
+          label: Text(context.tr('shareWhatsapp')),
         ),
       ];
       // Avoid LayoutBuilder here so NextMassCard works inside HomePage's
       // IntrinsicHeight row on desktop while still laying out side-by-side
       // when wide.
-      final useWideRow = wideLayout ?? (MediaQuery.sizeOf(context).width >= 600);
       if (useWideRow) {
         children.add(Row(
           key: const Key('nextMassWideRow'),
@@ -1080,42 +1110,54 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
                   child: Padding(
                     padding: const EdgeInsets.all(14),
                     child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                      CardLead(
-                        collection: 'alerts',
-                        itemStyle: a.imageStyle,
-                        image: a.image,
-                        size: 56,
-                        label: title,
-                        placeholder: Icon(Icons.campaign_rounded, color: pal.alert),
-                      ),
+                      if (!compact || a.image != null)
+                        CardLead(
+                          collection: 'alerts',
+                          itemStyle: a.imageStyle,
+                          image: a.image,
+                          size: 56,
+                          label: title,
+                          placeholder: Icon(Icons.campaign_rounded, color: pal.alert),
+                        ),
                       Expanded(
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: pal.alert)),
+                            if (compact && a.image == null)
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: ExcludeSemantics(
+                                      child: Icon(Icons.campaign_rounded, size: 18, color: pal.alert),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: pal.alert)),
+                                  ),
+                                ],
+                              )
+                            else
+                              Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: pal.alert)),
                             if (body.isNotEmpty)
                               Padding(
-                                padding: const EdgeInsets.only(top: 2),
+                                padding: const EdgeInsets.only(top: 4),
                                 child: Text(body, style: TextStyle(height: 1.5, color: pal.ink)),
                               ),
-                            // Phones / large text: the button goes under the text so the
-                            // row never overflows.
-                            if (compact && resolvedLink != null)
+                            if (resolvedLink != null)
                               Padding(
-                                padding: const EdgeInsets.only(top: 8),
+                                padding: const EdgeInsets.only(top: 10),
                                 child: Align(
-                                  alignment: AlignmentDirectional.centerEnd,
+                                  alignment: compact ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
                                   child: _learnMore(context, resolvedLink, title),
                                 ),
                               ),
                           ],
                         ),
                       ),
-                      if (!compact && resolvedLink != null) ...[
-                        const SizedBox(width: 12),
-                        _learnMore(context, resolvedLink, title),
-                      ],
                     ]),
                   ),
                 ),
@@ -1354,7 +1396,9 @@ class ActionChipButton extends StatelessWidget {
         // Brand fills are dark (white text); a light fill (Holy Week's
         // silver primary) gets the theme's dark text.
         foregroundColor: fg,
+        minimumSize: const Size(48, 48),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        shape: const StadiumBorder(),
         textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
       ),
       onPressed: loading ? () {} : onTap,
@@ -1407,24 +1451,36 @@ class ShareLinkButton extends StatelessWidget {
   const ShareLinkButton({super.key, required this.url, required this.title});
 
   @override
-  Widget build(BuildContext context) => ActionChipButton(
-        icon: Icons.share_rounded,
-        label: context.tr('shareLink'),
-        semanticLabel: actionSemanticLabel(context.tr('shareLink'), title),
-        color: context.pal.muted,
-        onTap: () {
-          final cleanTitle = title.trim();
-          shareOrCopy(
-            context,
-            title: cleanTitle,
-            shareText: cleanTitle.isEmpty ? url : '$cleanTitle\n$url',
-            shareUrl: url,
-            copyText: url,
-            copiedMessage: context.tr('linkCopied'),
-            copyFailedMessage: context.tr('linkCopyFailed', {'u': url}),
-          );
-        },
-      );
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final label = context.tr('shareLink');
+    final sLabel = actionSemanticLabel(label, title);
+    return OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        backgroundColor: pal.poster.parchmentSurface,
+        foregroundColor: pal.poster.parchmentInk,
+        side: BorderSide(color: pal.poster.goldBorder, width: 1.2),
+        shape: const StadiumBorder(),
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
+      ),
+      onPressed: () {
+        final cleanTitle = title.trim();
+        shareOrCopy(
+          context,
+          title: cleanTitle,
+          shareText: cleanTitle.isEmpty ? url : '$cleanTitle\n$url',
+          shareUrl: url,
+          copyText: url,
+          copiedMessage: context.tr('linkCopied'),
+          copyFailedMessage: context.tr('linkCopyFailed', {'u': url}),
+        );
+      },
+      icon: const ExcludeSemantics(child: Icon(Icons.share_rounded, size: 18)),
+      label: Semantics(label: sLabel, child: ExcludeSemantics(child: Text(label))),
+    );
+  }
 }
 
 /// "Add to calendar" action chip: triggers deferred `.ics` download on web or
