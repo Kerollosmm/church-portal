@@ -375,12 +375,13 @@ void _registerCairoBoundsAndValidatorTests() {
 
     test('countOutOfRangeSeasonDrafts and validator match public [startsAt, endsAt) bounds', () {
       final items = [
-        SeasonPrayerDraft(uid: '1', nameAr: 'أول', date: CairoTime.at(2026, 4, 5)),
-        SeasonPrayerDraft(uid: '2', nameAr: 'آخر', date: CairoTime.at(2026, 4, 11)),
-        SeasonPrayerDraft(uid: '3', nameAr: 'خارج', date: CairoTime.at(2026, 4, 12)),
+        SeasonPrayerDraft(uid: '1', nameAr: 'أول', date: CairoTime.at(2026, 4, 5), start: '07:00'),
+        SeasonPrayerDraft(uid: '2', nameAr: 'آخر', date: CairoTime.at(2026, 4, 11), start: '19:00'),
+        SeasonPrayerDraft(uid: '3', nameAr: 'خارج', date: CairoTime.at(2026, 4, 12), start: '07:00'),
         const SeasonPrayerDraft(uid: '4', nameAr: 'أسبوعي', weekday: 1),
       ];
-      expect(countOutOfRangeSeasonDrafts(items, CairoTime.at(2026, 4, 5), CairoTime.at(2026, 4, 11)), 1);
+      expect(countOutOfRangeSeasonDrafts(items, CairoTime.at(2026, 4, 5), CairoTime.at(2026, 4, 11)), 2);
+      expect(countOutOfRangeSeasonDrafts(items, CairoTime.at(2026, 4, 5), CairoTime.at(2026, 4, 11, 23 * 60 + 59)), 1);
 
       final def = collectionById('liturgies')!;
       final midnightEnd = Season(
@@ -402,19 +403,29 @@ void _registerCairoBoundsAndValidatorTests() {
       final apr11Data = {'nameAr': 'قداس', 'date': CairoTime.at(2026, 4, 11), 'start': '19:00', 'seasonKey': 'holy_week'};
       final apr12Data = {'nameAr': 'قداس', 'date': CairoTime.at(2026, 4, 12), 'start': '07:00', 'seasonKey': 'holy_week'};
 
-      // Midnight endsAt is exclusive in both admin validation and public filtering (no invisible saved prayer).
+      // Midnight endsAt is exclusive in countOutOfRangeSeasonDrafts, admin validation, and public filtering.
       expect(validateDocument(def, apr11Data, seasons: [midnightEnd]), 'seasonalLiturgyOutsideWindow');
       expect(isSeasonActiveAt(midnightEnd, CairoTime.at(2026, 4, 11, 19 * 60)), isFalse);
       expect(liturgyInSeason(apr11Eve, midnightEnd, [apr11Eve], [midnightEnd]), isFalse);
       expect(seasonalSchedule([midnightEnd], [apr11Eve], now: CairoTime.at(2026, 4, 11, 10)), isEmpty);
 
-      // End-of-day endsAt (23:59 Cairo) includes April 11 19:00 and excludes April 12 07:00 in both admin & public.
+      // End-of-day endsAt (23:59 Cairo) includes April 11 19:00 and excludes April 12 07:00 across templates, validator, & public.
       expect(validateDocument(def, apr11Data, seasons: [dayEnd]), isNull);
       expect(isSeasonActiveAt(dayEnd, CairoTime.at(2026, 4, 11, 19 * 60)), isTrue);
       expect(liturgyInSeason(apr11Eve, dayEnd, [apr11Eve], [dayEnd]), isTrue);
       expect(seasonalSchedule([dayEnd], [apr11Eve, apr12Morn], now: CairoTime.at(2026, 4, 11, 10))[dayEnd]?.map((l) => l.id), ['p_apr11']);
       expect(validateDocument(def, apr12Data, seasons: [dayEnd]), 'seasonalLiturgyOutsideWindow');
       expect(liturgyInSeason(apr12Morn, dayEnd, [apr12Morn], [dayEnd]), isFalse);
+
+      // Generated Holy Week template for [startsAt, endsAt=23:59] fits validator, out-of-range check, and public display.
+      final hwDrafts = buildHolyWeekTemplate(HolyWeekConfig(startsAt: dayEnd.startsAt, endsAt: dayEnd.endsAt));
+      expect(countOutOfRangeSeasonDrafts(hwDrafts, dayEnd.startsAt, dayEnd.endsAt), 0);
+      final hwLiturgies = [
+        for (var i = 0; i < hwDrafts.length; i++)
+          Liturgy.fromMap('hw_$i', hwDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: 'holy_week', order: (i + 1) * 10, isCreate: true))),
+      ];
+      expect(hwDrafts.every((d) => validateDocument(def, d.toFirestoreMap(const SeasonWriteContext(seasonKey: 'holy_week', order: 10, isCreate: true)), seasons: [dayEnd]) == null), isTrue);
+      expect(seasonalSchedule([dayEnd], hwLiturgies, now: CairoTime.at(2026, 4, 5, 10))[dayEnd]?.length, hwDrafts.length);
     });
   });
 }

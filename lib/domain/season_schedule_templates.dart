@@ -208,18 +208,22 @@ SeasonPrayerDraft _rebaseSingleDraft(SeasonPrayerDraft it, DateTime firstDay, Da
   return (items: [for (final it in drafts) _rebaseSingleDraft(it, firstDay, anchor, endDay)], rebased: true);
 }
 
-int countOutOfRangeSeasonDrafts(List<SeasonPrayerDraft> items, DateTime? startsAt, DateTime? endsAt) {
-  if (startsAt == null && endsAt == null) return 0;
-  final startDay = startsAt == null ? null : _cairoDay(startsAt);
-  final endDay = endsAt == null ? null : _cairoDay(endsAt);
-  if (startDay != null && endDay != null && endDay.isBefore(startDay)) return 0;
-  var count = 0;
-  for (final it in items) {
-    if (it.date == null) continue;
-    final d = _cairoDay(it.date!);
-    if ((startDay != null && d.isBefore(startDay)) || (endDay != null && d.isAfter(endDay))) count++;
+bool _draftInSeasonWindow(SeasonPrayerDraft it, DateTime? startsAt, DateTime? endsAt) {
+  final c = CairoTime.calendarDate(it.date!);
+  final norm = normalizeSeasonHm(it.start);
+  if (_hmRe.hasMatch(norm)) {
+    final p = norm.split(':');
+    final startInstant = CairoTime.at(c.year, c.month, c.day, int.parse(p[0]) * 60 + int.parse(p[1]));
+    return (startsAt == null || !startInstant.isBefore(startsAt)) && (endsAt == null || startInstant.isBefore(endsAt));
   }
-  return count;
+  final dayStart = CairoTime.at(c.year, c.month, c.day);
+  final dayEnd = CairoTime.at(c.year, c.month, c.day + 1);
+  return (startsAt == null || startsAt.isBefore(dayEnd)) && (endsAt == null || endsAt.isAfter(dayStart));
+}
+
+int countOutOfRangeSeasonDrafts(List<SeasonPrayerDraft> items, DateTime? startsAt, DateTime? endsAt) {
+  if ((startsAt == null && endsAt == null) || (startsAt != null && endsAt != null && !endsAt.isAfter(startsAt))) return 0;
+  return items.where((it) => it.date != null && !_draftInSeasonWindow(it, startsAt, endsAt)).length;
 }
 
 List<SeasonPrayerDraft> _buildOffsetTemplate(
