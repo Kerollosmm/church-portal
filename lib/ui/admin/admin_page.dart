@@ -1184,6 +1184,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                   key: const ValueKey('advanced'),
                   repo: repo,
                   appCheckActive: ref.watch(firebaseStatusProvider).appCheckActive,
+                  loadRelease: () => ref.read(appReleaseLoaderProvider)(),
                 ),
               )
             : _ownerOnly();

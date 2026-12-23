@@ -13,6 +13,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import 'apk_install_guide.dart' deferred as guide;
+import '../../domain/app_update.dart';
 import '../../domain/custom_content.dart' show BuiltInSections;
 import '../../domain/features.dart';
 import '../../domain/models.dart';
@@ -1073,6 +1074,7 @@ Future<void> launchInstallEntry(
   BuildContext context,
   InstallEnv env,
   InstallSettings settings, {
+  UpdateManifest? releaseManifest,
   void Function(bool loading)? onLoadingChanged,
   DeferredActionHandle? handle,
 }) async {
@@ -1089,15 +1091,21 @@ Future<void> launchInstallEntry(
   );
   switch (action) {
     case InstallAction.apk:
-      openUrl(resolveInstallUrl(settings.androidUrl, Uri.base));
-      final hasOlder = settings.androidUrl32.trim().isNotEmpty;
+      final arm64 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm64Abi) : null;
+      final arm32 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm32Abi) : null;
+      final mainUrl = arm64?.url ?? settings.androidUrl;
+      final olderUrl = arm32?.url ?? settings.androidUrl32;
+      final mainSizeMb = arm64 != null ? releaseApkSizeMb(arm64.size) : 0.0;
+      final olderSizeMb = arm32 != null ? releaseApkSizeMb(arm32.size) : 0.0;
+      openUrl(resolveInstallUrl(mainUrl, Uri.base));
+      final hasOlder = olderUrl.trim().isNotEmpty;
       await _loadInstallGuide(
         context,
         (c) => guide.showApkInstallGuide(
           c,
-          apkSizeMb: settings.apkSizeMb,
-          olderApkSizeMb: hasOlder ? settings.apkSize32Mb : null,
-          onDownloadOlder: hasOlder ? () => openUrl(resolveInstallUrl(settings.androidUrl32, Uri.base)) : null,
+          apkSizeMb: mainSizeMb > 0 ? mainSizeMb : null,
+          olderApkSizeMb: hasOlder && olderSizeMb > 0 ? olderSizeMb : null,
+          onDownloadOlder: hasOlder ? () => openUrl(resolveInstallUrl(olderUrl, Uri.base)) : null,
         ),
         onLoadingChanged: onLoadingChanged,
         handle: handle,
@@ -1372,10 +1380,14 @@ class _FooterState extends ConsumerState<Footer> {
                           key: const Key('footerInstallApp'),
                           onPressed: () {
                             if (_loadingInstall) return;
+                            final releaseManifest = ref.exists(appReleaseManifestProvider)
+                                ? ref.read(appReleaseManifestProvider).value
+                                : null;
                             launchInstallEntry(
                               context,
                               installEnv,
                               installSettings,
+                              releaseManifest: releaseManifest,
                               handle: _installActionHandle,
                               onLoadingChanged: (loading) {
                                 if (mounted) setState(() => _loadingInstall = loading);

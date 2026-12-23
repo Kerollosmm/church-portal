@@ -24,6 +24,7 @@ import '../data/error_reporting.dart';
 import '../data/firebase_bootstrap.dart';
 import '../data/media_repository.dart';
 import '../data/reminder_store.dart';
+import '../data/app_release_source.dart' deferred as app_release_source;
 import '../data/synaxarium_source.dart' deferred as synaxarium_source;
 import 'readings_providers.dart' deferred as readings_providers;
 import '../domain/cairo_time.dart';
@@ -901,6 +902,23 @@ final updateDecisionProvider = FutureProvider<UpdateDecision?>((ref) async {
 
   return updater.checkForUpdate(currentBuild: currentBuild);
 });
+
+/// Deferred loader for the live `/app/android/version.json` release manifest.
+/// Overridable in tests so widget tests never perform live HTTP calls.
+final appReleaseLoaderProvider = Provider<Future<UpdateManifest> Function()>((ref) {
+  return () async {
+    await app_release_source.loadLibrary();
+    return app_release_source.AppReleaseSource().fetchLatest();
+  };
+});
+
+/// Single-source live Android release manifest fetched from `/app/android/version.json`.
+/// Disables Riverpod 3 background retry backoff so error states render immediately
+/// with a manual retry button.
+final appReleaseManifestProvider = FutureProvider<UpdateManifest>(
+  (ref) => ref.watch(appReleaseLoaderProvider)(),
+  retry: (_, _) => null,
+);
 
 
 

@@ -688,6 +688,12 @@ Accepts Arabic-Indic/Persian digits, spaces, parentheses, dots, hyphens/en-dashe
 - Tapping «تحديث الآن» opens `UpdateSheet` displaying Arabic release notes, file size, download progress bar with speed/percentage, and triggers APK installation via Android `FileProvider`; forced updates wrap the sheet in `PopScope(canPop: false)`, and resuming from Settings in `permissionNeeded` re-checks `canRequestPackageInstalls()`.
 - Streaming download supports HTTP `Range` resume on network dropouts, verifies SHA-256 hash before renaming `.apk.part` to `.apk`, bounds manifest and download connection/response headers by `PlatformAppUpdater.manifestTimeout` (`8 s`), and bounds the download stream by `PlatformAppUpdater.downloadIdleTimeout` (`30 s` per-chunk idle timeout, PR 6F-2 / ADR-092).
 
+### Latest App Release Section (`AppLatestReleaseCard`, `AppLatestReleaseSection`, `AppReleaseSource`, ADR-243)
+- Single source of truth: reads strictly from the live `/app/android/version.json` manifest (no hardcoded version numbers anywhere).
+- Public `HomePage` renders deferred `AppLatestReleaseSection` (`_DeferredHomeSection`, gated by `installSettings.enabled`) with poster styling (`PosterSectionHeader`, `PosterSurfaceCard`, `PosterStatusBadge`, `PosterStateCard`), Cairo publish date (`formatReleasePublishedAt`), and `>= 48px` download buttons for `arm64-v8a` and `armeabi-v7a` validated via `isSafeReleaseDownloadUrl`.
+- `InstallBanner` (and `Footer` / drawer `launchInstallEntry` when already loaded) reads version, sizes, and safe APK download URLs from `appReleaseManifestProvider` instead of stale `settings.apkVersion` / `settings.apkSizeMb`.
+- Loading shows `PosterStateCard.loading`; HTTP errors, timeouts, malformed JSON, or HTML SPA fallbacks show a calm `PosterStateCard.error` card with Retry and zero fabricated version data.
+
 ### Android Native Shell (`app_shell.dart`, `router.dart`, ADR-058)
 - Route `/admin` is completely compiled out when `!isWeb`.
 - `PopScope` intercepts device back buttons: detail routes return to parent listing (`parentRouteOf`), `/notifications/battery` returns to `/notifications` (ADR-062), subpages return to `/`, and pressing back on `/` shows a toast «اضغط مرة أخرى للخروج من التطبيق» exiting if tapped again within 2 seconds.

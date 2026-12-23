@@ -1295,16 +1295,25 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
       stream: _stream,
       builder: (context, snap) {
         if (snap.hasError) {
-          return AdminStreamErrorView(
+          final errView = AdminStreamErrorView(
             error: snap.error!,
             stackTrace: snap.stackTrace,
             section: 'admin_doc',
             source: widget.doc.path,
             onRetry: _retry,
           );
+          if (widget.header == null) return errView;
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              widget.header!,
+              const SizedBox(height: 12),
+              errView,
+            ],
+          );
         }
         if (!snap.hasData && snap.connectionState == ConnectionState.waiting) {
-          return Center(
+          final loadingCard = Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: ConstrainedBox(
@@ -1312,6 +1321,15 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
                 child: PosterStateCard.loading(semanticLabel: context.tr('loading')),
               ),
             ),
+          );
+          if (widget.header == null) return loadingCard;
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              widget.header!,
+              const SizedBox(height: 12),
+              loadingCard,
+            ],
           );
         }
         final latest = snap.data;

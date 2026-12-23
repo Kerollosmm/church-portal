@@ -3,7 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../data/app_release_source.dart';
 import '../../data/error_reporting.dart';
+import '../../domain/app_update.dart';
+import '../widgets/app_latest_release_card.dart';
 import 'admin_schema.dart';
 import 'admin_screens.dart';
 import 'admin_stream_error.dart';
@@ -24,12 +27,20 @@ class AdvancedOwnerScreen extends StatefulWidget {
   final Future<bool> Function() onSendTestError;
   final DateTime Function()? clock;
 
+  /// Optional test hook overriding the `/app/android/version.json` fetch.
+  final Future<UpdateManifest> Function()? loadRelease;
+
+  /// Optional test hook overriding APK download link launching.
+  final ReleaseDownloadHandler? onDownloadRelease;
+
   const AdvancedOwnerScreen({
     super.key,
     required this.repo,
     this.appCheckActive = false,
     this.onSendTestError = ErrorReporting.sendTestEvent,
     this.clock,
+    this.loadRelease,
+    this.onDownloadRelease,
   });
 
   @override
@@ -48,6 +59,50 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
   bool _savingVapid = false;
   String? _vapidError;
 
+  bool _releaseFetched = false;
+  bool _releaseLoading = false;
+  UpdateManifest? _releaseManifest;
+  Object? _releaseError;
+  int _releaseGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabs.addListener(_onTabChanged);
+  }
+
+  void _onTabChanged() {
+    if (_tabs.index == 1 && !_releaseFetched && !_releaseLoading) {
+      _fetchRelease();
+    }
+  }
+
+  Future<void> _fetchRelease() async {
+    _releaseFetched = true;
+    final gen = ++_releaseGeneration;
+    setState(() {
+      _releaseLoading = true;
+      _releaseError = null;
+    });
+    try {
+      final loader = widget.loadRelease ?? () => AppReleaseSource().fetchLatest();
+      final result = await loader();
+      if (!mounted || gen != _releaseGeneration) return;
+      setState(() {
+        _releaseManifest = result;
+        _releaseError = null;
+        _releaseLoading = false;
+      });
+    } catch (e) {
+      if (!mounted || gen != _releaseGeneration) return;
+      setState(() {
+        _releaseManifest = null;
+        _releaseError = e;
+        _releaseLoading = false;
+      });
+    }
+  }
+
   @override
   void didUpdateWidget(covariant AdvancedOwnerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -58,10 +113,15 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
       _vapidDirty = false;
       _vapidError = null;
     }
+    if (widget.loadRelease != oldWidget.loadRelease) {
+      _releaseFetched = false;
+      if (_tabs.index == 1) _fetchRelease();
+    }
   }
 
   @override
   void dispose() {
+    _tabs.removeListener(_onTabChanged);
     _tabs.dispose();
     _vapidCtrl.dispose();
     super.dispose();
@@ -224,6 +284,16 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
                 repo: widget.repo,
                 doc: appInstallDoc,
                 showHeader: false,
+                header: AppLatestReleaseCard(
+                  loading: _releaseLoading || (!_releaseFetched && _releaseError == null && _releaseManifest == null),
+                  error: _releaseError,
+                  manifest: _releaseManifest,
+                  showTitle: true,
+                  readOnlyNote: true,
+                  onRetry: _fetchRelease,
+                  onRefresh: _fetchRelease,
+                  onDownload: widget.onDownloadRelease,
+                ),
               ),
             ),
           ],
