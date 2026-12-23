@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/domain/app_install.dart';
+import 'package:church_portal/domain/app_update.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/state/providers.dart';
@@ -76,6 +77,7 @@ void main() {
   });
 
   Widget buildTestable({
+    Key? scopeKey,
     required Widget child,
     required FakeInstallEnv installEnv,
     InstallSettings? installSettings,
@@ -83,6 +85,7 @@ void main() {
     bool contentReady = true,
     Stream<bool>? connectivityStream,
     EdgeInsets viewInsets = EdgeInsets.zero,
+    Future<UpdateManifest> Function()? releaseLoader,
   }) {
     final settings = installSettings ??
         const InstallSettings(
@@ -99,10 +102,14 @@ void main() {
         );
 
     return ProviderScope(
+      key: scopeKey,
       overrides: [
         installEnvProvider.overrideWithValue(installEnv),
         installSettingsProvider.overrideWithValue(settings),
         contentReadyProvider.overrideWithValue(contentReady),
+        appReleaseLoaderProvider.overrideWithValue(
+          releaseLoader ?? () => Future.error(Exception('manifest not configured in test')),
+        ),
         if (connectivityStream != null)
           connectivityProvider.overrideWith((_) => connectivityStream),
       ],
@@ -123,11 +130,36 @@ void main() {
     );
   }
 
-  testWidgets('InstallBanner renders on Android with APK download button', (tester) async {
+  testWidgets('InstallBanner renders on Android with APK download button from live manifest even when legacy androidUrl is empty', (tester) async {
     final env = FakeInstallEnv();
     await tester.pumpWidget(buildTestable(
       child: const InstallBanner(currentPath: '/', delay: Duration.zero, isWeb: true),
       installEnv: env,
+      installSettings: const InstallSettings(
+        enabled: true,
+        titleAr: 'تطبيق الكنيسة',
+        titleEn: 'Church App',
+        bodyAr: 'ثبّت التطبيق للمتابعة',
+        bodyEn: 'Install the app',
+        androidUrl: '',
+      ),
+      releaseLoader: () async => const UpdateManifest(
+        schema: 1,
+        version: '1.5.2',
+        build: 19,
+        minSupportedBuild: 8,
+        publishedAt: '2026-12-23T12:00:00Z',
+        notesAr: '',
+        notesEn: '',
+        certSha256: '',
+        apks: {
+          'arm64-v8a': ApkAsset(
+            url: 'https://example.com/live-arm64.apk',
+            sha256: '',
+            size: 15728640,
+          ),
+        },
+      ),
     ));
     await tester.pumpAndSettle();
 
@@ -379,7 +411,7 @@ void main() {
     }
   });
 
-  testWidgets('InstallBanner localizes version and MB caption (AR & EN) and handles empty/zero edge cases',
+  testWidgets('InstallBanner localizes version and MB caption from live manifest only (AR & EN) and ignores stale settings',
       (tester) async {
     tester.view.physicalSize = const Size(320, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -389,32 +421,57 @@ void main() {
       tester.platformDispatcher.clearTextScaleFactorTestValue();
     });
 
-    for (final (locale, version, sizeMb, expected) in const [
-      (Locale('ar'), '1.1.0', 18.4, 'إصدار 1.1.0 • 18.4 م.ب'),
-      (Locale('en'), '1.1.0', 18.4, 'v1.1.0 • 18.4 MB'),
-      (Locale('ar'), '', 18.4, '18.4 م.ب'),
-      (Locale('ar'), '1.1.0', 0.0, 'إصدار 1.1.0'),
-      (Locale('ar'), '', 0.0, null),
+    for (final (locale, version, sizeBytes, expected) in const [
+      (Locale('ar'), '2.0.0', 15728640, 'إصدار 2.0.0 • 15.0 م.ب'),
+      (Locale('en'), '2.0.0', 15728640, 'v2.0.0 • 15.0 MB'),
+      (Locale('ar'), '', 15728640, '15.0 م.ب'),
+      (Locale('ar'), '2.0.0', 0, 'إصدار 2.0.0'),
+      (Locale('ar'), '', 0, null),
     ]) {
       final env = FakeInstallEnv();
-      final settings = InstallSettings(
+      const staleSettings = InstallSettings(
         enabled: true,
         titleAr: 'تطبيق الكنيسة',
         titleEn: 'Church App',
         bodyAr: 'ثبّت التطبيق',
         bodyEn: 'Install app',
-        androidUrl: 'https://example.com/app.apk',
-        apkVersion: version,
-        apkSizeMb: sizeMb,
+        androidUrl: 'https://example.com/stale.apk',
+        apkVersion: '0.9.9',
+        apkSizeMb: 99.9,
       );
       await tester.pumpWidget(buildTestable(
-        child: const InstallBanner(currentPath: '/', delay: Duration.zero, isWeb: true),
+        scopeKey: ValueKey('scope-$locale-$version-$sizeBytes'),
+        child: InstallBanner(
+          key: ValueKey('banner-$locale-$version-$sizeBytes'),
+          currentPath: '/',
+          delay: Duration.zero,
+          isWeb: true,
+        ),
         installEnv: env,
-        installSettings: settings,
+        installSettings: staleSettings,
         locale: locale,
+        releaseLoader: () async => UpdateManifest(
+          schema: 1,
+          version: version,
+          build: 20,
+          minSupportedBuild: 1,
+          publishedAt: '2026-12-23T12:00:00Z',
+          notesAr: '',
+          notesEn: '',
+          certSha256: '',
+          apks: {
+            'arm64-v8a': ApkAsset(
+              url: 'https://example.com/live-arm64.apk',
+              sha256: '',
+              size: sizeBytes,
+            ),
+          },
+        ),
       ));
       await tester.pumpAndSettle();
 
+      expect(find.textContaining('0.9.9'), findsNothing);
+      expect(find.textContaining('99.9'), findsNothing);
       if (expected != null) {
         expect(find.text(expected), findsOneWidget);
       } else {
@@ -423,6 +480,35 @@ void main() {
       }
       expect(tester.takeException(), isNull);
     }
+
+    // Error state: falls back calmly to browser install steps with zero stale APK URL or version shown.
+    await tester.pumpWidget(buildTestable(
+      scopeKey: const ValueKey('scope-error'),
+      child: const InstallBanner(
+        key: ValueKey('banner-error'),
+        currentPath: '/',
+        delay: Duration.zero,
+        isWeb: true,
+      ),
+      installEnv: FakeInstallEnv(),
+      installSettings: const InstallSettings(
+        enabled: true,
+        titleAr: 'تطبيق الكنيسة',
+        titleEn: 'Church App',
+        bodyAr: 'ثبّت التطبيق',
+        bodyEn: 'Install app',
+        androidUrl: 'https://example.com/fallback.apk',
+        apkVersion: '0.9.9',
+        apkSizeMb: 99.9,
+      ),
+      releaseLoader: () => Future.error(Exception('509')),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('طريقة التثبيت'), findsOneWidget);
+    expect(find.text('تحميل التطبيق'), findsNothing);
+    expect(find.textContaining('0.9.9'), findsNothing);
+    expect(find.textContaining('99.9'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('showApkInstallGuide localizes older-phone MB label in AR and EN and omits zero size', (tester) async {

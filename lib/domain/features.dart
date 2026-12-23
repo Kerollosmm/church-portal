@@ -36,10 +36,12 @@ class Sections {
   static const dailyVerse = 'dailyVerse'; // home "verse of the day" card (ADR-024)
   static const customSections = 'customSections'; // admin-defined categories at /section/<slug> (ADR-027)
   static const customPages = 'customPages'; // admin-built pages at /page/<slug> (ADR-027)
+  static const appRelease = 'appRelease'; // home latest app release / APK download card (ADR-243)
 
   static const all = [
     schedule, meetings, services, history, milestones, saints, priests, departedPriests, //
     activities, alerts, contactInfo, socials, contactForm, assistant, media, dailyVerse, customSections, customPages,
+    appRelease,
   ];
 
   /// [ar, en] labels used in the admin toggles screen.
@@ -62,6 +64,7 @@ class Sections {
     dailyVerse: ['آية اليوم في الصفحة الرئيسية', 'Verse of the day on the home page'],
     customSections: ['الأقسام المخصصة (وصفحاتها وروابطها في القائمة)', 'Custom sections (their pages and menu entries)'],
     customPages: ['الصفحات المخصصة (مثل صفحة التبرعات)', 'Custom pages (e.g. a donations page)'],
+    appRelease: ['آخر إصدار التطبيق وتحميله', 'Latest app release & download'],
   };
 }
 

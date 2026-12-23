@@ -30,6 +30,7 @@
 | آية اليوم في الصفحة الرئيسية | `dailyVerse` | آية الواجهة |
 | الأقسام المخصصة (وصفحاتها وروابطها في القائمة) | `customSections` | `/section/*` |
 | الصفحات المخصصة (مثل صفحة التبرعات) | `customPages` | `/page/*` |
+| آخر إصدار التطبيق وتحميله | `appRelease` | قسم «آخر إصدار التطبيق» في الرئيسية وجلب روابط وبيانات APK الحية في شريط التثبيت (`InstallBanner`) |
 
 إذا لم يُحفظ شيء بعد: «لم تُحفظ إعدادات بعد: كل الأقسام مُفعّلة افتراضيًا.»
 
@@ -47,7 +48,7 @@
   وصفحات التفاصيل تتبع قسمها الأم)، و`FeatureSettings.englishEnabled` (الافتراضي `true`).
 - `FeatureGate` في `lib/ui/widgets/feature_gate.dart` يلف كل صفحة عامة، والصفحات تنتظر أول قراءة لـ
   `settings/features` (`featuresReadyProvider`) حتى لا يظهر محتوى موقوف للحظة.
-- التخزين: `settings/features.sections` (خريطة `bool`) و`settings/features.englishEnabled` (`bool` للمالك فقط)، والقواعد `validFeatures` تقبل المفاتيح الـ 19 فقط.
+- التخزين: `settings/features.sections` (خريطة `bool`) و`settings/features.englishEnabled` (`bool` للمالك فقط)، والقواعد `validFeatures` تقبل 20 مفتاحًا فقط (19 قسمًا في `Sections.all` إضافةً إلى المفتاح القديم `clinics`).
 - بالإضافة لذلك كل عنصر له `visible` لإخفائه وحده.
 - الاختبارات: `test/features_test.dart`، `test/feature_gate_test.dart`.
 

@@ -59,7 +59,7 @@ settings = {
     "sections": {k: True for k in [
       "schedule", "meetings", "services", "history", "milestones", "saints", "priests",
       "departedPriests", "activities", "alerts", "contactInfo", "socials", "contactForm", "assistant", "media",
-      "dailyVerse", "customSections", "customPages",
+      "dailyVerse", "customSections", "customPages", "appRelease",
     ]},
     "homeOrder": ["banner", "alerts", "nextMass", "quickContacts", "milestones", "directory", "map"],
     "homeHidden": [],
