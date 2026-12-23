@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
@@ -27,34 +26,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-class _FakeInstallEnv implements InstallEnv {
-  final Map<String, dynamic> _storage = {};
-  @override
-  String userAgent = 'TestAgent';
-  @override
-  String platform = 'Linux';
-  @override
-  int maxTouchPoints = 5;
-  @override
-  bool isStandalone = false;
-  @override
-  bool hasDeferredPrompt = false;
-  @override
-  bool installedEventReceived = false;
-  @override
-  void Function() listenInstallChanges(void Function() onChange) => () {};
-  @override
-  void clearInstalledSessionFlag() {}
-  @override
-  Future<bool> promptInstall() async => true;
-  @override
-  Map<String, dynamic>? readJson(String key) => _storage[key] as Map<String, dynamic>?;
-  @override
-  void writeJson(String key, Map<String, dynamic> data) => _storage[key] = data;
-  @override
-  void remove(String key) => _storage.remove(key);
-}
 
 class _FakeModel implements AssistantModel {
   _FakeModel({this.fail = false});
@@ -251,7 +222,6 @@ Future<void> _testReadingsPageCredit(WidgetTester tester) async {
   addTearDown(tester.view.reset);
 
   await tester.pumpWidget(ProviderScope(
-    overrides: [installEnvProvider.overrideWithValue(_FakeInstallEnv())],
     child: MaterialApp(
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar'), Locale('en')],
