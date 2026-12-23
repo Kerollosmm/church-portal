@@ -1652,8 +1652,16 @@ class _AppDrawer extends ConsumerWidget {
                   leading: Icon(Icons.download_for_offline_outlined, color: primary, size: 22),
                   title: Text(context.tr('installAppLink'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                   onTap: () {
+                    final releaseManifest = ref.exists(appReleaseManifestProvider)
+                        ? ref.read(appReleaseManifestProvider).value
+                        : null;
                     Navigator.of(context).pop();
-                    launchInstallEntry(hostContext, installEnv, installSettings);
+                    launchInstallEntry(
+                      hostContext,
+                      installEnv,
+                      installSettings,
+                      releaseManifest: releaseManifest,
+                    );
                   },
                 ),
               ),

@@ -1,5 +1,20 @@
 // Pure domain models and decision logic for in-app APK updates (ADR-058 / PR B §3.3).
 
+import 'time_format.dart';
+
+/// Canonical live release manifest path served from Hosting / Cloudflare Pages.
+const String kAppReleaseManifestPath = '/app/android/version.json';
+
+/// Primary ABI keys shipped in `/app/android/version.json`.
+const String kArm64Abi = 'arm64-v8a';
+const String kArm32Abi = 'armeabi-v7a';
+
+int _readInt(Object? raw, {int fallback = 0}) {
+  if (raw is int) return raw;
+  if (raw is num && raw.isFinite) return raw.toInt();
+  return fallback;
+}
+
 class ApkAsset {
   final String url;
   final String sha256;
@@ -12,9 +27,9 @@ class ApkAsset {
   });
 
   factory ApkAsset.fromJson(Map<String, dynamic> json) => ApkAsset(
-        url: json['url'] as String? ?? '',
-        sha256: json['sha256'] as String? ?? '',
-        size: json['size'] as int? ?? 0,
+        url: json['url'] is String ? (json['url'] as String).trim() : '',
+        sha256: json['sha256'] is String ? (json['sha256'] as String).trim() : '',
+        size: _readInt(json['size']),
       );
 
   Map<String, dynamic> toJson() => {
@@ -62,14 +77,14 @@ class UpdateManifest {
     }
 
     return UpdateManifest(
-      schema: json['schema'] as int? ?? 1,
-      version: json['version'] as String? ?? '',
-      build: json['build'] as int? ?? 0,
-      minSupportedBuild: json['minSupportedBuild'] as int? ?? 0,
-      publishedAt: json['publishedAt'] as String? ?? '',
-      notesAr: json['notesAr'] as String? ?? '',
-      notesEn: json['notesEn'] as String? ?? '',
-      certSha256: json['certSha256'] as String? ?? '',
+      schema: _readInt(json['schema'], fallback: 1),
+      version: json['version'] is String ? (json['version'] as String).trim() : '',
+      build: _readInt(json['build']),
+      minSupportedBuild: _readInt(json['minSupportedBuild']),
+      publishedAt: json['publishedAt'] is String ? (json['publishedAt'] as String).trim() : '',
+      notesAr: json['notesAr'] is String ? json['notesAr'] as String : '',
+      notesEn: json['notesEn'] is String ? json['notesEn'] as String : '',
+      certSha256: json['certSha256'] is String ? (json['certSha256'] as String).trim() : '',
       apks: Map.unmodifiable(apksMap),
     );
   }
@@ -85,6 +100,77 @@ class UpdateManifest {
         'certSha256': certSha256,
         'apks': apks.map((k, v) => MapEntry(k, v.toJson())),
       };
+}
+
+/// Resolves [kAppReleaseManifestPath] against [origin] cleanly.
+String resolveReleaseManifestUrl(String origin) {
+  final trimmed = origin.trim();
+  final base = trimmed.endsWith('/') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
+  return '$base$kAppReleaseManifestPath';
+}
+
+/// Validates that an APK download link from `version.json` uses `http(s)` with
+/// a host or a safe root-relative path (rejects `javascript:`, `data:`, `//`).
+bool isSafeReleaseDownloadUrl(String url) {
+  final t = url.trim();
+  if (t.isEmpty || t.contains(RegExp(r'\s'))) return false;
+  if (t.startsWith('//')) return false;
+  if (t.startsWith('/')) return true;
+  final uri = Uri.tryParse(t);
+  return uri != null && (uri.scheme == 'https' || uri.scheme == 'http') && uri.host.isNotEmpty;
+}
+
+/// Validates and parses a decoded JSON object from `/app/android/version.json`.
+///
+/// Rejects wrong schemas, empty versions, non-positive builds, and missing
+/// `apks` maps so callers never render fabricated or HTML-fallback payloads.
+UpdateManifest parseAppReleaseManifestJson(Object? decoded) {
+  if (decoded is! Map) {
+    throw const FormatException('Release manifest must be a JSON object');
+  }
+  final map = decoded is Map<String, dynamic> ? decoded : Map<String, dynamic>.from(decoded);
+  if (map['schema'] is! int || map['schema'] != 1) {
+    throw const FormatException('Unsupported release manifest schema');
+  }
+  final rawVersion = map['version'];
+  if (rawVersion is! String || rawVersion.trim().isEmpty) {
+    throw const FormatException('Release manifest missing version');
+  }
+  final rawBuild = map['build'];
+  if (rawBuild is! int || rawBuild <= 0) {
+    throw const FormatException('Release manifest missing valid build number');
+  }
+  if (map['apks'] is! Map) {
+    throw const FormatException('Release manifest missing apks map');
+  }
+  return UpdateManifest.fromJson(map);
+}
+
+/// Returns the [ApkAsset] for [abi] only when its URL passes
+/// [isSafeReleaseDownloadUrl].
+ApkAsset? releaseApkForAbi(UpdateManifest manifest, String abi) {
+  final asset = manifest.apks[abi];
+  if (asset == null || !isSafeReleaseDownloadUrl(asset.url)) return null;
+  return asset;
+}
+
+/// Converts APK byte length into binary megabytes (MiB), matching the in-app
+/// updater progress dialog (`update_banner_io.dart`). Returns `0.0` for `<= 0`.
+double releaseApkSizeMb(int bytes) => bytes > 0 ? bytes / (1024 * 1024) : 0.0;
+
+/// Parses `publishedAt` ISO-8601 timestamp into UTC, or `null` when absent/bad.
+DateTime? parseReleasePublishedAt(String raw) {
+  final t = raw.trim();
+  if (t.isEmpty) return null;
+  return DateTime.tryParse(t)?.toUtc();
+}
+
+/// Formats `publishedAt` in `Africa/Cairo` time (`formatDateTime`), or `''`
+/// when absent or unparseable.
+String formatReleasePublishedAt(String raw, {required bool arabic}) {
+  final instant = parseReleasePublishedAt(raw);
+  if (instant == null) return '';
+  return formatDateTime(instant, arabic: arabic);
 }
 
 class UpdateDecision {

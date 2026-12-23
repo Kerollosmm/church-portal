@@ -38,6 +38,7 @@ export const DEFAULT_DEFERRED_MODULES = [
   'ui/pages/search_page.dart',
   'ui/pages/notification_health_page.dart',
   'ui/widgets/apk_install_guide.dart',
+  'ui/widgets/app_latest_release_section.dart',
   'ui/widgets/event_card_menu.dart',
   'ui/widgets/image_viewer_dialog.dart',
   'data/web_push_repository.dart',

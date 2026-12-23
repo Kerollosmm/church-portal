@@ -970,7 +970,7 @@ service cloud.firestore {
     function sectionKeys() {
       return ['schedule', 'meetings', 'clinics', 'services', 'history', 'milestones', 'saints', 'priests',
               'departedPriests', 'activities', 'alerts', 'contactInfo', 'socials', 'contactForm', 'assistant', 'media',
-              'dailyVerse', 'customSections', 'customPages'];
+              'dailyVerse', 'customSections', 'customPages', 'appRelease'];
     }
 
     // Known section keys only, and every value a bool.

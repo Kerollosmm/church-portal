@@ -9,6 +9,8 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/app_install.dart';
+import '../../domain/app_update.dart';
+import '../../domain/features.dart' show Sections;
 import '../../state/providers.dart';
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
@@ -192,10 +194,20 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
       return const SizedBox.shrink();
     }
 
+    final features = ref.watch(featuresProvider);
+    final releaseSectionOn = features.enabled(Sections.appRelease);
+    final canFetchManifest = osInfo.os == InstallOs.android && !osInfo.inAppBrowser && releaseSectionOn;
+    final releaseManifest = canFetchManifest
+        ? ref.watch(appReleaseManifestProvider).value
+        : null;
+    final liveArm64 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm64Abi) : null;
+    final liveArm32 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm32Abi) : null;
+    final livePrimaryUrl = liveArm64?.url ?? liveArm32?.url ?? '';
+
     final pal = context.pal;
     final action = resolveInstallAction(
       os: osInfo.os,
-      androidUrl: settings.androidUrl,
+      androidUrl: livePrimaryUrl,
       hasPrompt: env.hasDeferredPrompt,
       inAppBrowser: osInfo.inAppBrowser,
     );
@@ -284,7 +296,7 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
                     const SizedBox(height: 14),
 
                     // Actions row
-                    _buildActions(context, pal, settings, action, osInfo.os, env),
+                    _buildActions(context, pal, settings, action, osInfo.os, env, releaseManifest),
                   ],
                 ),
               ),
@@ -320,12 +332,22 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
     InstallAction action,
     InstallOs os,
     InstallEnv env,
+    UpdateManifest? releaseManifest,
   ) {
-    final versionStr = settings.apkVersion.isNotEmpty
-        ? context.tr('versionLabel', {'v': settings.apkVersion})
+    final arm64 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm64Abi) : null;
+    final arm32 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm32Abi) : null;
+    final mainAsset = arm64 ?? arm32;
+    final olderAsset = arm64 != null ? arm32 : null;
+    final mainApkUrl = mainAsset?.url ?? '';
+    final olderApkUrl = olderAsset?.url ?? '';
+    final mainSizeMb = mainAsset != null ? releaseApkSizeMb(mainAsset.size) : 0.0;
+    final olderSizeMb = olderAsset != null ? releaseApkSizeMb(olderAsset.size) : 0.0;
+    final liveVersion = releaseManifest?.version.trim() ?? '';
+    final versionStr = liveVersion.isNotEmpty
+        ? context.tr('versionLabel', {'v': liveVersion})
         : '';
-    final sizeStr = settings.apkSizeMb > 0
-        ? context.tr('sizeMb', {'mb': settings.apkSizeMb.toStringAsFixed(1)})
+    final sizeStr = mainSizeMb > 0
+        ? context.tr('sizeMb', {'mb': mainSizeMb.toStringAsFixed(1)})
         : '';
     final detailsCaption = versionStr.isNotEmpty && sizeStr.isNotEmpty
         ? '$versionStr • $sizeStr'
@@ -344,8 +366,14 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
           ),
           onPressed: () {
             if (isLoading) return;
-            openUrl(resolveInstallUrl(settings.androidUrl, Uri.base));
-            _guide(context, (c) => guide.showApkInstallGuide(c, apkSizeMb: settings.apkSizeMb));
+            openUrl(resolveInstallUrl(mainApkUrl, Uri.base));
+            _guide(
+              context,
+              (c) => guide.showApkInstallGuide(
+                c,
+                apkSizeMb: mainSizeMb > 0 ? mainSizeMb : null,
+              ),
+            );
           },
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -482,17 +510,21 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
             );
           },
         ),
-        if (action == InstallAction.apk && settings.androidUrl32.isNotEmpty)
+        if (action == InstallAction.apk && olderApkUrl.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Center(
               child: TextButton(
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                 onPressed: () {
                   if (isLoading) return;
-                  openUrl(resolveInstallUrl(settings.androidUrl32, Uri.base));
+                  openUrl(resolveInstallUrl(olderApkUrl, Uri.base));
                   _guide(
                     context,
-                    (c) => guide.showApkInstallGuide(c, apkSizeMb: settings.apkSize32Mb),
+                    (c) => guide.showApkInstallGuide(
+                      c,
+                      apkSizeMb: olderSizeMb > 0 ? olderSizeMb : null,
+                    ),
                     target: 'older',
                   );
                 },

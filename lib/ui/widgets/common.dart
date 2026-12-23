@@ -8,14 +8,13 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/content_ready.dart';
-import '../../core/install_env.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
-import 'apk_install_guide.dart' deferred as guide;
 import '../../domain/custom_content.dart' show BuiltInSections;
 import '../../domain/features.dart';
 import '../../domain/models.dart';
+import 'install_entry.dart';
 import '../../domain/rules.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
@@ -29,6 +28,7 @@ import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 import 'responsive_grid.dart';
 
 export 'balanced_text.dart';
+export 'install_entry.dart' show launchInstallEntry, preloadInstallGuideForTest;
 export 'responsive_grid.dart';
 
 /// Max width of page content (cards grid, text); wider screens centre it.
@@ -1046,106 +1046,6 @@ String localProseDigits(BuildContext context, String s) => context.isAr ? locali
 /// switchable in `settings/features.footer` (and hidden with its section).
 /// "Golden hour": a warm panel over the church in the mist, then the
 /// posters' signature line with the Facebook / WhatsApp icons.
-/// Preloads the deferred install-guide chunk outside `FakeAsync` test zones
-/// so Dart VM deferred loading completes reliably across widget tests.
-@visibleForTesting
-Future<void> preloadInstallGuideForTest() => guide.loadLibrary();
-
-Future<void> _loadInstallGuide(
-  BuildContext context,
-  Future<void> Function(BuildContext) show, {
-  void Function(bool loading)? onLoadingChanged,
-  DeferredActionHandle? handle,
-}) =>
-    runDeferredAction(
-      context: context,
-      loadLibrary: guide.loadLibrary,
-      source: 'apk_install_guide',
-      onLoadingChanged: onLoadingChanged,
-      handle: handle,
-      guardKey: handle ?? 'apk_install_guide',
-      onLoaded: () => show(context),
-    );
-
-/// Opens the appropriate deferred install sheet or APK download for the
-/// permanent «حمّل التطبيق» entry in the Footer and drawer.
-Future<void> launchInstallEntry(
-  BuildContext context,
-  InstallEnv env,
-  InstallSettings settings, {
-  void Function(bool loading)? onLoadingChanged,
-  DeferredActionHandle? handle,
-}) async {
-  final osInfo = detectInstallOs(
-    userAgent: env.userAgent,
-    platform: env.platform,
-    maxTouchPoints: env.maxTouchPoints,
-  );
-  final action = resolveInstallEntryAction(
-    os: osInfo.os,
-    androidUrl: settings.androidUrl,
-    hasPrompt: env.hasDeferredPrompt,
-    inAppBrowser: osInfo.inAppBrowser,
-  );
-  switch (action) {
-    case InstallAction.apk:
-      openUrl(resolveInstallUrl(settings.androidUrl, Uri.base));
-      final hasOlder = settings.androidUrl32.trim().isNotEmpty;
-      await _loadInstallGuide(
-        context,
-        (c) => guide.showApkInstallGuide(
-          c,
-          apkSizeMb: settings.apkSizeMb,
-          olderApkSizeMb: hasOlder ? settings.apkSize32Mb : null,
-          onDownloadOlder: hasOlder ? () => openUrl(resolveInstallUrl(settings.androidUrl32, Uri.base)) : null,
-        ),
-        onLoadingChanged: onLoadingChanged,
-        handle: handle,
-      );
-    case InstallAction.pwaPrompt:
-      final shown = await env.promptInstall();
-      if (!shown && context.mounted) {
-        await _loadInstallGuide(
-          context,
-          (c) => (osInfo.os == InstallOs.desktop || osInfo.os == InstallOs.other)
-              ? guide.showDesktopInstallSteps(c)
-              : guide.showAndroidInstallSteps(c),
-          onLoadingChanged: onLoadingChanged,
-          handle: handle,
-        );
-      }
-    case InstallAction.androidSteps:
-      await _loadInstallGuide(
-        context,
-        (c) => guide.showAndroidInstallSteps(c),
-        onLoadingChanged: onLoadingChanged,
-        handle: handle,
-      );
-    case InstallAction.iosSteps:
-      await _loadInstallGuide(
-        context,
-        (c) => guide.showIosInstallSteps(c),
-        onLoadingChanged: onLoadingChanged,
-        handle: handle,
-      );
-    case InstallAction.inAppBrowserSteps:
-      await _loadInstallGuide(
-        context,
-        (c) => guide.showInAppBrowserInstallSteps(c, os: osInfo.os),
-        onLoadingChanged: onLoadingChanged,
-        handle: handle,
-      );
-    case InstallAction.desktopSteps:
-    case InstallAction.none:
-      await _loadInstallGuide(
-        context,
-        (c) => guide.showDesktopInstallSteps(c),
-        onLoadingChanged: onLoadingChanged,
-        handle: handle,
-      );
-  }
-}
-
 class Footer extends ConsumerStatefulWidget {
   final bool? isWeb;
   const Footer({super.key, this.isWeb});
@@ -1372,10 +1272,14 @@ class _FooterState extends ConsumerState<Footer> {
                           key: const Key('footerInstallApp'),
                           onPressed: () {
                             if (_loadingInstall) return;
+                            final releaseManifest = ref.exists(appReleaseManifestProvider)
+                                ? ref.read(appReleaseManifestProvider).value
+                                : null;
                             launchInstallEntry(
                               context,
                               installEnv,
                               installSettings,
+                              releaseManifest: releaseManifest,
                               handle: _installActionHandle,
                               onLoadingChanged: (loading) {
                                 if (mounted) setState(() => _loadingInstall = loading);

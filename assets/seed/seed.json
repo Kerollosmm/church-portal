@@ -57,7 +57,8 @@
     "media": true,
     "dailyVerse": true,
     "customSections": true,
-    "customPages": true
+    "customPages": true,
+    "appRelease": true
    },
    "homeOrder": [
     "banner",
