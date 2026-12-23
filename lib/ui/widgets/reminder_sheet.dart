@@ -261,6 +261,14 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     return false;
   }
 
+  int _pastLeadsMask(List<int> leads, DateTime now) {
+    var mask = 0;
+    for (var i = 0; i < leads.length; i++) {
+      mask |= _leadPast(leads[i], now) ? (1 << i) : 0;
+    }
+    return mask;
+  }
+
   void _setEvery(bool value) {
     final pushSettings = ref.read(pushSettingsProvider);
     final now = ref.read(nowProvider).value ?? DateTime.now();
@@ -290,12 +298,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     final canWebEnable = !web || pushSettings.canRequestPermission || perm == 'granted';
     final canRequestOrEnable = !isBlocked && !deliveryActive && canWebEnable;
     final leads = pushSettings.reminderLeads;
-    final pastMask = ref.watch(nowProvider.select((n) {
-      final now = n.value ?? DateTime.now();
-      var mask = 0;
-      for (var i = 0; i < leads.length; i++) { if (_leadPast(leads[i], now)) mask |= 1 << i; }
-      return mask;
-    }));
+    final pastMask = ref.watch(nowProvider.select((n) => _pastLeadsMask(leads, n.value ?? DateTime.now())));
     bool isLeadPast(int idx) => idx >= 0 && idx < leads.length && (pastMask & (1 << idx)) != 0;
     // Saveable only with an offered lead whose fire time is still ahead.
     final lead = _selectedLead;
