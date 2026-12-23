@@ -18,6 +18,7 @@ import '../../domain/season_verses.dart';
 import '../../domain/share.dart';
 import '../../state/providers.dart';
 import '../widgets/a11y.dart';
+import '../widgets/app_release_card.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/coptic_cross.dart' show ChurchSeal;
@@ -100,6 +101,10 @@ class HomePage extends ConsumerWidget {
       children.add(const KeyedSubtree(key: ValueKey('home-featuredPages'), child: _FeaturedPages()));
     }
     if (!patronsPlaced) children.add(const KeyedSubtree(key: ValueKey('home-patrons'), child: _PatronsTeaser()));
+    children.add(const Padding(
+      padding: EdgeInsets.only(bottom: 12),
+      child: AppReleaseCard(),
+    ));
     return PageBody(
       header: _Hero(settings: settings, features: features),
       cacheExtent: 100,
