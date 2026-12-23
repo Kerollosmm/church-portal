@@ -1,5 +1,6 @@
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/season_schedule.dart';
 import 'package:church_portal/domain/season_schedule_templates.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/validators/admin_doc_validator.dart';
@@ -372,7 +373,7 @@ void _registerCairoBoundsAndValidatorTests() {
       expect(rebaseSeasonDraftsToWindow(sample, SeasonDateWindow(startsAt: invStart, endsAt: invEnd)).rebased, isFalse);
     });
 
-    test('countOutOfRangeSeasonDrafts and date-only season endsAt are inclusive of last Cairo day', () {
+    test('countOutOfRangeSeasonDrafts and validator match public [startsAt, endsAt) bounds', () {
       final items = [
         SeasonPrayerDraft(uid: '1', nameAr: 'أول', date: CairoTime.at(2026, 4, 5)),
         SeasonPrayerDraft(uid: '2', nameAr: 'آخر', date: CairoTime.at(2026, 4, 11)),
@@ -382,16 +383,38 @@ void _registerCairoBoundsAndValidatorTests() {
       expect(countOutOfRangeSeasonDrafts(items, CairoTime.at(2026, 4, 5), CairoTime.at(2026, 4, 11)), 1);
 
       final def = collectionById('liturgies')!;
-      final season = Season(
-        id: 'hw26',
-        key: 'holy_week',
-        nameAr: 'أسبوع الآلام',
-        nameEn: 'Holy Week',
-        startsAt: CairoTime.at(2026, 4, 5),
-        endsAt: CairoTime.at(2026, 4, 11), // date-only midnight Cairo
+      final midnightEnd = Season(
+        id: 'hw26_mid', key: 'holy_week', nameAr: 'أسبوع الآلام', nameEn: 'Holy Week',
+        startsAt: CairoTime.at(2026, 4, 5), endsAt: CairoTime.at(2026, 4, 11), active: true,
       );
-      expect(validateDocument(def, {'nameAr': 'قداس', 'date': CairoTime.at(2026, 4, 11), 'start': '19:00', 'seasonKey': 'holy_week'}, seasons: [season]), isNull);
-      expect(validateDocument(def, {'nameAr': 'قداس', 'date': CairoTime.at(2026, 4, 12), 'start': '07:00', 'seasonKey': 'holy_week'}, seasons: [season]), 'seasonalLiturgyOutsideWindow');
+      final dayEnd = Season(
+        id: 'hw26_eod', key: 'holy_week', nameAr: 'أسبوع الآلام', nameEn: 'Holy Week',
+        startsAt: CairoTime.at(2026, 4, 5), endsAt: CairoTime.at(2026, 4, 11, 23 * 60 + 59), active: true,
+      );
+      final apr11Eve = Liturgy(
+        id: 'p_apr11', type: 'mass', nameAr: 'قداس', nameEn: 'Mass',
+        date: CairoTime.at(2026, 4, 11), start: '19:00', end: '21:00', seasonKey: 'holy_week',
+      );
+      final apr12Morn = Liturgy(
+        id: 'p_apr12', type: 'mass', nameAr: 'قداس', nameEn: 'Mass',
+        date: CairoTime.at(2026, 4, 12), start: '07:00', end: '09:00', seasonKey: 'holy_week',
+      );
+      final apr11Data = {'nameAr': 'قداس', 'date': CairoTime.at(2026, 4, 11), 'start': '19:00', 'seasonKey': 'holy_week'};
+      final apr12Data = {'nameAr': 'قداس', 'date': CairoTime.at(2026, 4, 12), 'start': '07:00', 'seasonKey': 'holy_week'};
+
+      // Midnight endsAt is exclusive in both admin validation and public filtering (no invisible saved prayer).
+      expect(validateDocument(def, apr11Data, seasons: [midnightEnd]), 'seasonalLiturgyOutsideWindow');
+      expect(isSeasonActiveAt(midnightEnd, CairoTime.at(2026, 4, 11, 19 * 60)), isFalse);
+      expect(liturgyInSeason(apr11Eve, midnightEnd, [apr11Eve], [midnightEnd]), isFalse);
+      expect(seasonalSchedule([midnightEnd], [apr11Eve], now: CairoTime.at(2026, 4, 11, 10)), isEmpty);
+
+      // End-of-day endsAt (23:59 Cairo) includes April 11 19:00 and excludes April 12 07:00 in both admin & public.
+      expect(validateDocument(def, apr11Data, seasons: [dayEnd]), isNull);
+      expect(isSeasonActiveAt(dayEnd, CairoTime.at(2026, 4, 11, 19 * 60)), isTrue);
+      expect(liturgyInSeason(apr11Eve, dayEnd, [apr11Eve], [dayEnd]), isTrue);
+      expect(seasonalSchedule([dayEnd], [apr11Eve, apr12Morn], now: CairoTime.at(2026, 4, 11, 10))[dayEnd]?.map((l) => l.id), ['p_apr11']);
+      expect(validateDocument(def, apr12Data, seasons: [dayEnd]), 'seasonalLiturgyOutsideWindow');
+      expect(liturgyInSeason(apr12Morn, dayEnd, [apr12Morn], [dayEnd]), isFalse);
     });
   });
 }

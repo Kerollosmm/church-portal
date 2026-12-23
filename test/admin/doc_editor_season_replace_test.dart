@@ -183,7 +183,8 @@ Future<void> _pumpSeasonWorkspace(WidgetTester tester, TestAdminBackend repo, {L
     DocEditor(
       title: _seasons().labelAr, fields: _seasons().fields, def: _seasons(), repo: repo, docId: 'hw26',
       linkedServices: linked, now: () => CairoTime.at(2026, 4, 1, 10).toUtc(),
-      data: Map<String, dynamic>.from(repo.collections['seasons']!.single.data), popOnSave: false, onSave: (_) async {},
+      data: Map<String, dynamic>.from(repo.collections['seasons']!.single.data), popOnSave: false,
+      onSave: (m) => repo.update('seasons', 'hw26', m),
     ),
     locale: const Locale('ar'),
   ));
@@ -206,6 +207,8 @@ Future<void> _testInactiveDraftSavesAndActivationBlocks(WidgetTester tester) asy
   await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
   await tester.pumpAndSettle();
   expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsNothing);
+  expect(repo.updates, hasLength(1));
+  expect(repo.collections['seasons']!.single.data['nameAr'], 'مسودة أسبوع الآلام ٢٠٢٦');
   expect(repo.docs.keys, isNot(contains('settings/features')));
 
   // Turning active ON with 0 visible prayers stays hard-blocked at activation only.
@@ -240,6 +243,33 @@ Future<void> _testDateAndBehaviorChangeWarnsWithoutDeleting(WidgetTester tester)
   await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
   await tester.pumpAndSettle();
   expect(repo.batchCalls, isEmpty);
+}
+
+Future<void> _testTemplateRecoveryPreservesHiddenPrayerIdentity(WidgetTester tester) async {
+  final hidden = AdminDoc('hidden1', {
+    'type': 'mass', 'nameAr': 'صلاة مخفية', 'seasonKey': 'holy_week',
+    'date': CairoTime.at(2026, 4, 5).toUtc(), 'start': '06:00', 'order': 10, 'visible': false,
+  });
+  final activeHw = {..._hw26Draft(), 'active': true};
+  final repo = TestAdminBackend(initialCollections: {'seasons': [AdminDoc('hw26', activeHw)], 'liturgies': [hidden]});
+  await _pumpSeasonWorkspace(tester, repo, linked: [hidden]);
+
+  // 0 visible prayers (1 hidden) blocks save; 1-click template appends while preserving hidden1 docId/visible.
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'أسبوع الآلام ٢٠٢٦');
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+
+  await tester.tap(find.byKey(const Key('seasonZeroPrayersApplyTemplate')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+
+  expect(repo.batchCalls, hasLength(1));
+  expect(repo.batchCalls.single.deletes, isEmpty);
+  expect(repo.batchCalls.single.updates.values.where((m) => m['nameAr'] == 'صلاة مخفية'), isEmpty);
+  expect(repo.collections['liturgies']!.any((d) => d.id == 'hidden1' && d.data['visible'] == false), isTrue);
 }
 
 void main() {
@@ -300,5 +330,8 @@ void main() {
 
     testWidgets('narrowing season dates or toggling behavior shows warning without auto-deleting prayers',
         _testDateAndBehaviorChangeWarnsWithoutDeleting);
+
+    testWidgets('1-click template recovery preserves existing hidden prayer docId without deletion',
+        _testTemplateRecoveryPreservesHiddenPrayerIdentity);
   });
 }
