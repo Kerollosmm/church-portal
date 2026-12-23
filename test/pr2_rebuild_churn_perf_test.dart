@@ -55,11 +55,7 @@ Future<int> _countRebuilds(WidgetTester tester, String typeName, Future<void> Fu
   return count;
 }
 
-Widget _app(List<dynamic> overrides, Widget child) => ProviderScope(
-      key: UniqueKey(),
-      overrides: overrides.cast(),
-      child: MaterialApp(locale: const Locale('ar'), supportedLocales: const [Locale('ar'), Locale('en')], localizationsDelegates: GlobalMaterialLocalizations.delegates, theme: buildTheme(const Locale('ar')), home: Scaffold(body: child)),
-    );
+Widget _app(List<dynamic> overrides, Widget child) => ProviderScope(key: UniqueKey(), overrides: overrides.cast(), child: MaterialApp(locale: const Locale('ar'), supportedLocales: const [Locale('ar'), Locale('en')], localizationsDelegates: GlobalMaterialLocalizations.delegates, theme: buildTheme(const Locale('ar')), home: Scaffold(body: child)));
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -70,14 +66,7 @@ void main() {
     final featCtrl = StreamController<FeatureSettings>.broadcast();
     addTearDown(() async { await nowCtrl.close(); await featCtrl.close(); });
     const mass = Liturgy(id: 'm1', type: 'mass', nameAr: 'قداس', nameEn: 'Mass', weekday: 5, start: '07:00', end: '09:00');
-    final c = ProviderContainer(overrides: [
-      nowProvider.overrideWith((_) => nowCtrl.stream),
-      featuresStreamProvider.overrideWith((_) => featCtrl.stream),
-      liturgiesProvider.overrideWith((_) => Stream.value([mass])),
-      seasonsProvider.overrideWith((_) => Stream.value(const [])),
-      rawPagesProvider.overrideWith((_) => Stream.value(const [])),
-      entriesProvider.overrideWith((_) => Stream.value(const [])),
-    ]);
+    final c = ProviderContainer(overrides: [nowProvider.overrideWith((_) => nowCtrl.stream), featuresStreamProvider.overrideWith((_) => featCtrl.stream), liturgiesProvider.overrideWith((_) => Stream.value([mass])), seasonsProvider.overrideWith((_) => Stream.value(const [])), rawPagesProvider.overrideWith((_) => Stream.value(const [])), entriesProvider.overrideWith((_) => Stream.value(const []))]);
     addTearDown(c.dispose);
     var massN = 0, customN = 0, themeN = 0;
     c.listen(nextMassProvider, (_, _) => massN++);
@@ -108,7 +97,11 @@ void main() {
     featCtrl.add(FeatureSettings.defaults); nowCtrl.add(t0); await tester.pumpAndSettle();
     expect(await _countRebuilds(tester, '_DetailView', () async { nowCtrl.add(t0.add(const Duration(seconds: 30))); await tester.pumpAndSettle(); }), 0);
     expect(await _countRebuilds(tester, '_DetailView', () async { nowCtrl.add(CairoTime.at(2026, 12, 11, 18 * 60 + 1)); await tester.pumpAndSettle(); }), greaterThan(0));
-
+    await tester.pumpWidget(_app([repositoryProvider.overrideWithValue(repo), priestsProvider.overrideWith((_) => Stream.value(const [Priest(id: 'p1', name: 'أبونا', nameEn: 'Fr', details: ItemDetails(detailsEnabled: true, detailsAr: 'سيرة'))]))], const ItemDetailPage(kind: DetailKind.priest, id: 'p1')));
+    await tester.pumpAndSettle(); featCtrl.add(FeatureSettings.defaults); await tester.pumpAndSettle();
+    expect(await _countRebuilds(tester, 'ItemDetailPage', () async { featCtrl.add(FeatureSettings.defaults.copyWith(englishEnabled: false, heroMotion: false)); await tester.pumpAndSettle(); }), 0);
+    featCtrl.add(FeatureSettings.defaults.copyWith(sections: const {Sections.priests: false})); await tester.pumpAndSettle();
+    expect(find.text('أبونا'), findsNothing);
     final startsAt = CairoTime.at(2026, 12, 11, 19 * 60);
     await tester.pumpWidget(_app([repositoryProvider.overrideWithValue(repo), nowProvider.overrideWith((_) => nowCtrl.stream)], Builder(builder: (ctx) => ElevatedButton(onPressed: () => showReminderSheet(ctx, eventKey: 'mass:m1', title: const {'ar': 'قداس', 'en': 'Mass'}, startsAt: startsAt, recurring: false, isWeb: false), child: const Text('open')))));
     await tester.pumpAndSettle();

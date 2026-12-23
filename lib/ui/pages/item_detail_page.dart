@@ -56,10 +56,6 @@ class ItemDetailPage extends ConsumerWidget {
     final provider = _provider;
     final items = ref.watch(provider);
     final parentPath = ref.watch(featuresProvider.select((f) => kind.parentPathIn(f)));
-    if (kind == DetailKind.priest) {
-      ref.watch(sectionEnabled(Sections.priests));
-      ref.watch(sectionEnabled(Sections.departedPriests));
-    }
     final path = detailPathFor(kind, id);
     final parent = resolveBackTarget(parentPath, currentPath: path);
     return items.when(
@@ -86,14 +82,13 @@ class ItemDetailPage extends ConsumerWidget {
             break;
           }
         }
-        final features = ref.read(featuresProvider);
-        final state = detailStateFor(
+        final state = ref.watch(featuresProvider.select((f) => detailStateFor(
           item == null ? null : _detailsOf(item),
-          features: features,
+          features: f,
           visible: item != null && _publiclyListed(item),
           hasContent: item != null && detailItemHasContent(item),
           priestDeparted: item is Priest ? item.departed : null,
-        );
+        )));
         if (state == DetailState.available) {
           final entry = _Entry.of(context, ref, item!);
           final topic = entry.title.isNotEmpty ? entry.title : context.tr('details');
@@ -112,7 +107,7 @@ class ItemDetailPage extends ConsumerWidget {
             parent: parent,
             kind: kind,
             id: id,
-            related: _relatedTo(item, list, features),
+            related: _relatedTo(item, list, ref.read(featuresProvider)),
           );
         }
         final fallbackTitle = state == DetailState.sectionOff

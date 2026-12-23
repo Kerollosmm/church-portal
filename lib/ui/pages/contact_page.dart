@@ -902,7 +902,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final rawCfg = ref.watch(contactSettingsProvider).value ?? ContactSettings.defaults;
     final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
     final weddingBookingOff = ref.watch(featuresProvider.select((f) => f.weddingBookingOff));
-    ref.watch(featuresStreamProvider.select((fs) => fs.value?.seasonPreset));
+    ref.watch(featuresProvider.select((f) => f.seasonPreset));
     ref.watch(nowProvider.select((n) => seasonsScheduleStateKey(seasons, n.value ?? DateTime.now())));
     final now = ref.read(nowProvider).value ?? DateTime.now();
     final effectiveWeddingOff = isWeddingBookingEffectivelyOff(
