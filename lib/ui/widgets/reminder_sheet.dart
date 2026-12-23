@@ -299,11 +299,10 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     final canRequestOrEnable = !isBlocked && !deliveryActive && canWebEnable;
     final leads = pushSettings.reminderLeads;
     final pastMask = ref.watch(nowProvider.select((n) => _pastLeadsMask(leads, n.value ?? DateTime.now())));
-    bool isLeadPast(int idx) => idx >= 0 && idx < leads.length && (pastMask & (1 << idx)) != 0;
     // Saveable only with an offered lead whose fire time is still ahead.
     final lead = _selectedLead;
     final selectedIdx = lead == null ? -1 : leads.indexOf(lead);
-    final canSave = selectedIdx >= 0 && !isLeadPast(selectedIdx);
+    final canSave = selectedIdx >= 0 && (pastMask & (1 << selectedIdx)) == 0;
 
     final titleText = context.pick(widget.title['ar'] ?? '', widget.title['en'] ?? '');
     final cairoStartsAt = CairoTime.fromInstant(widget.startsAt);
@@ -383,9 +382,9 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                             children: [
                               Flexible(
                                 child: Text(leadLabel(lead, context.isAr ? 'ar' : 'en'),
-                                    style: TextStyle(color: isLeadPast(i) ? pal.muted : pal.ink)),
+                                    style: TextStyle(color: (pastMask & (1 << i)) != 0 ? pal.muted : pal.ink)),
                               ),
-                              if (isLeadPast(i)) ...[
+                              if ((pastMask & (1 << i)) != 0) ...[
                                 const SizedBox(width: 8),
                                 Flexible(
                                   child: Text(
@@ -398,7 +397,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                           ),
                           activeColor: pal.primary,
                           // ignore: deprecated_member_use
-                          onChanged: (_enabling || isLeadPast(i)) ? null : (v) => setState(() => _selectedLead = v),
+                          onChanged: (_enabling || (pastMask & (1 << i)) != 0) ? null : (v) => setState(() => _selectedLead = v),
                         ),
                     ],
                   ),
@@ -524,7 +523,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                       ),
                     ),
 
-                  if (_storageError || (leads.isNotEmpty && pastMask == (1 << leads.length) - 1)) ...[
+                  if (_storageError || pastMask == (1 << leads.length) - 1) ...[
                     const SizedBox(height: 10),
                     Text(
                       context.tr(_storageError ? 'remindStorageError' : 'remindNoLeadLeft'),
