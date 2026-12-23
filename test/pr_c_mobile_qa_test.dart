@@ -212,14 +212,14 @@ void main() {
         formatAssistantReply('راجع /readings و /section/youth و /page/donate الآن.', arabic: true),
         'راجع [القراءات اليومية](/readings) و [صفحة القسم](/section/youth) و [صفحة الكنيسة](/page/donate) الآن.',
       );
-      // Disabled route stays unlinked; existing Markdown links and external URLs are untouched.
+      // Disabled route stays unlinked; existing Markdown links stay intact; bare external URLs auto-link (ADR-240).
       expect(
         formatAssistantReply(
           'Visit /church-activities or [Schedule](/mass-schedule) or https://example.org/readings.',
           arabic: false,
           routeEnabled: (r) => r != '/church-activities',
         ),
-        'Visit /church-activities or [Schedule](/mass-schedule) or https://example.org/readings.',
+        'Visit /church-activities or [Schedule](/mass-schedule) or [example.org](https://example.org/readings).',
       );
     });
   });

@@ -589,27 +589,24 @@ class TopEventCard extends ConsumerWidget {
           child: Text('• $l', style: TextStyle(color: context.pal.ink, height: 1.5)),
         ));
       }
-      if (readingsEnabled || e.fromKatameros) {
+      if (readingsEnabled) {
         final poster = context.pal.poster;
         children.add(actionWrap([
-          if (readingsEnabled)
-            OutlinedButton.icon(
-              key: const Key('readKatamerosButton'),
-              onPressed: () => context.go('/readings/$readingsIso'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(48, 48),
-                foregroundColor: primary,
-                backgroundColor: context.pal.dark ? context.pal.surface : poster.parchmentSurface,
-                side: BorderSide(color: poster.goldBorder, width: 1.2),
-                shape: const StadiumBorder(),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
-              ),
-              icon: const Icon(Icons.menu_book_rounded, size: 16),
-              label: Text(context.tr('readReadings')),
+          OutlinedButton.icon(
+            key: const Key('readKatamerosButton'),
+            onPressed: () => context.go('/readings/$readingsIso'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              foregroundColor: primary,
+              backgroundColor: context.pal.dark ? context.pal.surface : poster.parchmentSurface,
+              side: BorderSide(color: poster.goldBorder, width: 1.2),
+              shape: const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
             ),
-          if (e.fromKatameros)
-            Text(context.tr('katamerosCredit'), style: TextStyle(fontSize: 12, color: context.pal.muted)),
+            icon: const Icon(Icons.menu_book_rounded, size: 16),
+            label: Text(context.tr('readReadings')),
+          ),
         ], spacing: 12));
       }
     }

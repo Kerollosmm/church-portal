@@ -8,6 +8,8 @@
 //
 // Pure Dart (no Flutter) so it is unit-testable; `SafeMarkdown` renders it.
 
+import 'bidi.dart' show ltrIsolate;
+
 enum MdBlockKind { paragraph, bullet, numbered, heading }
 
 class MdInline {
@@ -246,11 +248,33 @@ bool startsRtl(String s) {
 /// Matches any Arabic script character (used to detect Arabic replies regardless of leading Latin/digits).
 final arabicScriptRe = RegExp(r'[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]');
 final _mdLinkRe = RegExp(r'\[([^\[\]]+)\]\(([^()\r\n]+)\)');
+final _bareUrlRe = RegExp(
+  r'(?<![A-Za-z0-9_+.-]:)(?<![A-Za-z0-9_])(https?://[^\s<>]+)',
+  caseSensitive: false,
+);
 final _bareRouteRe = RegExp(
-  r'(?<![A-Za-z0-9_/.:(])(/(?:mass-schedule|readings(?:/\d{4}-\d{2}-\d{2})?|church-education|church-activities|public-services|about|contact|(?:section|page)/[A-Za-z0-9_-]+))(?![A-Za-z0-9_/-])',
+  r'(?<![A-Za-z0-9_/.:(])(/(?:mass-schedule|readings(?:/\d{4}-\d{2}-\d{2})?|church-education|church-activities|public-services|about|contact|news|donations|notifications|search|(?:section|page)/[A-Za-z0-9_-]+))(?![A-Za-z0-9_/-])',
+);
+final _barePhoneOrTelRe = RegExp(
+  r'(?<![A-Za-z0-9_/.:])(tel:\+?[0-9٠-٩](?:[ \-().]?[0-9٠-٩]){2,})|(?<![0-9٠-٩A-Za-z:/])(\+[0-9٠-٩]{1,3}(?:[\s\-().]?[0-9٠-٩]){6,13}|(?:01|٠١)[0125٠١٢٥](?:[\s\-]?[0-9٠-٩]){8}|(?:0|٠)[2-9٢-٩](?:[\s\-]?[0-9٠-٩]){7,8})(?![0-9٠-٩A-Za-z:/])',
+  caseSensitive: false,
 );
 final _amRe = RegExp(r'(\d{1,2}(?::\d{2})?)\s*AM\b', caseSensitive: false);
 final _pmRe = RegExp(r'(\d{1,2}(?::\d{2})?)\s*PM\b', caseSensitive: false);
+final _katamerosHostRe = RegExp(r'^(?:[a-z0-9-]+\.)*katameros\.(?:app|bible|org|net|com)$');
+final _isoDateInUrlRe = RegExp(r'(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)');
+final _dmyDateInUrlRe = RegExp(r'(?<!\d)(\d{2})-(\d{2})-(\d{4})(?!\d)');
+final _rawHttpUrlRe = RegExp(r'^https?://', caseSensitive: false);
+final _hasDigitsRe = RegExp(r'[0-9٠-٩]');
+final _dateOrTimeRe = RegExp(r'^(?:\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2})$');
+
+const _portalHosts = <String>{
+  'maximos-domadios-church.web.app',
+  'maximos-domadios-church.pages.dev',
+  'asafra-church-portal.web.app',
+};
+
+const _trailingUrlPunct = '.,;:!?،؛؟»«”"“\'\\]}>…';
 
 const _routeLabels = <String, (String, String)>{
   '/mass-schedule': ('جدول القداسات والمواسم', 'Mass schedule'),
@@ -260,6 +284,10 @@ const _routeLabels = <String, (String, String)>{
   '/public-services': ('الخدمات العامة', 'Public services'),
   '/about': ('عن الكنيسة', 'About the church'),
   '/contact': ('صفحة تواصل معنا', 'Contact page'),
+  '/news': ('الأخبار والإعلانات', 'Parish news'),
+  '/donations': ('التبرعات', 'Donations'),
+  '/notifications': ('الإشعارات', 'Notifications'),
+  '/search': ('البحث', 'Search'),
 };
 
 String _routeLabel(String path, {required bool arabic}) {
@@ -271,10 +299,271 @@ String _routeLabel(String path, {required bool arabic}) {
   return path;
 }
 
-/// Normalizes assistant replies for consistent display: converts bare verified
-/// internal portal routes into clickable Markdown links outside existing
-/// Markdown links and external URLs (respecting [routeEnabled] when provided),
-/// and in Arabic converts `AM`/`PM` to `ص`/`م` outside link targets.
+String _normalizeHost(Uri uri) {
+  final h = uri.host.toLowerCase();
+  return h.startsWith('www.') ? h.substring(4) : h;
+}
+
+bool _isHostOrSub(String host, String domain) => host == domain || host.endsWith('.$domain');
+
+bool _isValidDayMonthYear(int day, int month, int year) {
+  if (year < 1900) return false;
+  final dt = DateTime.utc(year, month, day);
+  if (dt.year != year) return false;
+  if (dt.month != month) return false;
+  return dt.day == day;
+}
+
+String? _isoFromDmy(String haystack) {
+  final m = _dmyDateInUrlRe.firstMatch(haystack);
+  if (m == null) return null;
+  final day = int.tryParse(m.group(1)!);
+  if (day == null) return null;
+  final month = int.tryParse(m.group(2)!);
+  if (month == null) return null;
+  final year = int.tryParse(m.group(3)!);
+  if (year == null) return null;
+  return _isValidDayMonthYear(day, month, year) ? '${m.group(3)!}-${m.group(2)!}-${m.group(1)!}' : null;
+}
+
+/// True when [raw] points to an external Katameros website.
+bool isExternalKatamerosUrl(String raw) {
+  final uri = Uri.tryParse(raw.trim());
+  if (uri == null || !uri.hasScheme) return false;
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https') return false;
+  return _katamerosHostRe.hasMatch(uri.host.toLowerCase());
+}
+
+/// Rewrites an external Katameros URL to our internal `/readings` (or
+/// `/readings/YYYY-MM-DD` when a valid date is present), or returns null if
+/// [raw] is not an external Katameros URL.
+String? rewriteKatamerosUrl(String raw) {
+  if (!isExternalKatamerosUrl(raw)) return null;
+  final uri = Uri.parse(raw.trim());
+  final haystack = '${uri.path}?${uri.query}';
+  final iso = _isoDateInUrlRe.firstMatch(haystack)?.group(1) ?? _isoFromDmy(haystack);
+  return iso == null ? '/readings' : '/readings/$iso';
+}
+
+String? _portalInternalRoute(Uri uri) {
+  final host = _normalizeHost(uri);
+  if (!_portalHosts.contains(host)) return null;
+  var path = uri.path;
+  if (path.length > 1 && path.endsWith('/')) path = path.substring(0, path.length - 1);
+  if (path.isEmpty || path == '/') return null;
+  final match = _bareRouteRe.firstMatch(path);
+  return (match != null && match.group(1) == path) ? path : null;
+}
+
+const _friendlyDomainLabels = <({List<String> domains, String ar, String en})>[
+  (domains: ['wa.me'], ar: 'التواصل عبر واتساب', en: 'Chat on WhatsApp'),
+  (domains: ['facebook.com', 'fb.com'], ar: 'صفحة الكنيسة على فيسبوك', en: 'Church Facebook page'),
+  (domains: ['instagram.com'], ar: 'حساب الكنيسة على إنستغرام', en: 'Church Instagram'),
+  (domains: ['st-takla.org'], ar: 'موقع الأنبا تكلا هيمانوت', en: 'St-Takla.org'),
+  (domains: ['drive.google.com', 'docs.google.com'], ar: 'فتح الملف', en: 'Open document'),
+];
+
+bool _isGoogleMapsUri(Uri uri, String host) {
+  final path = uri.path.toLowerCase();
+  if (host == 'maps.google.com' || host == 'maps.app.goo.gl') return true;
+  if (host == 'goo.gl') return path.startsWith('/maps');
+  return host.startsWith('google.') && path.startsWith('/maps');
+}
+
+String? _whatsappOrYoutubeLabel(Uri uri, String host, String path, {required bool arabic}) {
+  if (_isHostOrSub(host, 'whatsapp.com')) {
+    return path.startsWith('/channel')
+        ? (arabic ? 'قناة الكنيسة على واتساب' : 'Church WhatsApp channel')
+        : (arabic ? 'التواصل عبر واتساب' : 'Chat on WhatsApp');
+  }
+  if (_isHostOrSub(host, 'youtube.com') || host == 'youtu.be') {
+    final isLive = path.contains('/live') || uri.query.toLowerCase().contains('live');
+    return isLive
+        ? (arabic ? 'البث المباشر على يوتيوب' : 'YouTube live stream')
+        : (arabic ? 'قناة الكنيسة على يوتيوب' : 'Church YouTube channel');
+  }
+  return null;
+}
+
+String? _matchFriendlyLabel(Uri uri, {required bool arabic}) {
+  final rawHost = uri.host.toLowerCase();
+  final host = _normalizeHost(uri);
+  final path = uri.path.toLowerCase();
+  if (_katamerosHostRe.hasMatch(rawHost)) {
+    return arabic ? 'القراءات اليومية' : 'Daily readings';
+  }
+  final media = _whatsappOrYoutubeLabel(uri, host, path, arabic: arabic);
+  if (media != null) return media;
+  if (_isGoogleMapsUri(uri, host)) {
+    return arabic ? 'موقع الكنيسة على خرائط جوجل' : 'Church on Google Maps';
+  }
+  for (final entry in _friendlyDomainLabels) {
+    if (entry.domains.any((d) => _isHostOrSub(host, d))) {
+      return arabic ? entry.ar : entry.en;
+    }
+  }
+  return _portalHosts.contains(host) ? (arabic ? 'موقع الكنيسة' : 'Church website') : null;
+}
+
+/// Returns a concise, visitor-friendly label for a validated `http(s)` URL so
+/// long raw URLs never wrap over multiple lines inside Arabic replies.
+String friendlyUrlLabel(String rawUrl, {required bool arabic}) {
+  final uri = Uri.tryParse(rawUrl.trim());
+  if (uri == null || uri.host.isEmpty) {
+    return arabic ? ltrIsolate(rawUrl) : rawUrl;
+  }
+  final matched = _matchFriendlyLabel(uri, arabic: arabic);
+  if (matched != null) return matched;
+  final host = _normalizeHost(uri);
+  return arabic ? ltrIsolate(host) : host;
+}
+
+({String url, String trailing}) _splitTrailingUrlPunct(String raw) {
+  var url = raw;
+  final tail = StringBuffer();
+  while (url.isNotEmpty) {
+    final last = url[url.length - 1];
+    if (_trailingUrlPunct.contains(last)) {
+      tail.write(last);
+      url = url.substring(0, url.length - 1);
+      continue;
+    }
+    if (last == ')' && ')'.allMatches(url).length > '('.allMatches(url).length) {
+      tail.write(last);
+      url = url.substring(0, url.length - 1);
+      continue;
+    }
+    break;
+  }
+  final reversed = tail.toString().split('').reversed.join();
+  return (url: url, trailing: reversed);
+}
+
+String _asciiDigits(String s) => s.replaceAllMapped(
+      RegExp(r'[٠-٩]'),
+      (m) => '${m.group(0)!.codeUnitAt(0) - 0x0660}',
+    );
+
+String? _normalizeTelTarget(String raw) {
+  final stripped = _asciiDigits(raw.trim()).replaceFirst(RegExp(r'^tel:', caseSensitive: false), '');
+  final hasPlus = stripped.trimLeft().startsWith('+');
+  final digits = stripped.replaceAll(RegExp(r'[^0-9]'), '');
+  if (digits.length < 3) return null;
+  final candidate = 'tel:${hasPlus ? '+' : ''}$digits';
+  return safeLinkTarget(candidate);
+}
+
+bool _isValidPhoneCandidate(String raw) {
+  if (_dateOrTimeRe.hasMatch(raw.trim())) return false;
+  final ascii = _asciiDigits(raw.trim());
+  final digits = ascii.replaceAll(RegExp(r'[^0-9]'), '');
+  if (ascii.startsWith('+')) return digits.length >= 8 && digits.length <= 15;
+  if (ascii.startsWith('01')) return digits.length == 11;
+  return digits.length == 9 || digits.length == 10;
+}
+
+String _trimDuplicateLabelPrefix(StringBuffer out, String label) {
+  final current = out.toString();
+  final re = RegExp('${RegExp.escape(label)}\\s*[:：\\-—–]\\s*\$');
+  final m = re.firstMatch(current);
+  if (m == null) return current;
+  final trimmed = current.substring(0, m.start);
+  out
+    ..clear()
+    ..write(trimmed);
+  return trimmed;
+}
+
+String _formatExternalOrRewrittenUrl(
+  String cleanUrl, {
+  required bool arabic,
+  bool Function(String path)? routeEnabled,
+  String? existingLabel,
+  StringBuffer? preceding,
+}) {
+  final katamerosPath = rewriteKatamerosUrl(cleanUrl);
+  if (katamerosPath != null) {
+    final label = (existingLabel != null && existingLabel.isNotEmpty && !_rawHttpUrlRe.hasMatch(existingLabel))
+        ? existingLabel
+        : _routeLabel(katamerosPath, arabic: arabic);
+    if (routeEnabled != null && !routeEnabled(katamerosPath)) return label;
+    if (preceding != null) _trimDuplicateLabelPrefix(preceding, label);
+    return '[$label]($katamerosPath)';
+  }
+  final parsed = Uri.tryParse(cleanUrl);
+  final portalPath = parsed == null ? null : _portalInternalRoute(parsed);
+  if (portalPath != null) {
+    final label = (existingLabel != null && existingLabel.isNotEmpty && !_rawHttpUrlRe.hasMatch(existingLabel))
+        ? existingLabel
+        : _routeLabel(portalPath, arabic: arabic);
+    if (routeEnabled != null && !routeEnabled(portalPath)) return label;
+    if (preceding != null) _trimDuplicateLabelPrefix(preceding, label);
+    return '[$label]($portalPath)';
+  }
+  final label = (existingLabel != null && existingLabel.isNotEmpty && !_rawHttpUrlRe.hasMatch(existingLabel))
+      ? existingLabel
+      : friendlyUrlLabel(cleanUrl, arabic: arabic);
+  if (preceding != null) _trimDuplicateLabelPrefix(preceding, label);
+  return '[$label]($cleanUrl)';
+}
+
+String _expandBareUrls(
+  String chunk, {
+  required bool arabic,
+  bool Function(String path)? routeEnabled,
+}) {
+  final out = StringBuffer();
+  var cursor = 0;
+  for (final m in _bareUrlRe.allMatches(chunk)) {
+    out.write(chunk.substring(cursor, m.start));
+    final raw = m.group(1)!;
+    final split = _splitTrailingUrlPunct(raw);
+    final safe = safeLinkTarget(split.url);
+    if (safe == null) {
+      out.write(raw);
+    } else {
+      out
+        ..write(_formatExternalOrRewrittenUrl(
+          safe,
+          arabic: arabic,
+          routeEnabled: routeEnabled,
+          preceding: out,
+        ))
+        ..write(split.trailing);
+    }
+    cursor = m.end;
+  }
+  out.write(chunk.substring(cursor));
+  return out.toString();
+}
+
+String _expandBarePhones(String text) => text.splitMapJoin(
+      _mdLinkRe,
+      onMatch: (m) => m[0]!,
+      onNonMatch: (chunk) => chunk.replaceAllMapped(_barePhoneOrTelRe, (m) {
+        final rawTel = m.group(1);
+        if (rawTel != null) {
+          final split = _splitTrailingUrlPunct(rawTel);
+          final target = _normalizeTelTarget(split.url);
+          if (target == null) return rawTel;
+          final display = split.url.replaceFirst(RegExp(r'^tel:', caseSensitive: false), '').trim();
+          return '[${ltrIsolate(display)}]($target)${split.trailing}';
+        }
+        final rawPhone = m.group(2)!;
+        if (!_isValidPhoneCandidate(rawPhone)) return rawPhone;
+        final target = _normalizeTelTarget(rawPhone);
+        if (target == null) return rawPhone;
+        return '[${ltrIsolate(rawPhone)}]($target)';
+      }),
+    );
+
+/// Normalizes assistant replies for consistent display: upgrades Markdown
+/// links (rewriting external Katameros/portal URLs, replacing raw URL labels
+/// with friendly labels, and BiDi-isolating `tel:` labels), auto-links bare
+/// `http(s)` URLs, internal portal routes, `tel:` URIs, and phone numbers
+/// outside existing links (respecting [routeEnabled] when provided), and in
+/// Arabic converts `AM`/`PM` to `ص`/`م` outside link targets.
 String formatAssistantReply(
   String text, {
   required bool arabic,
@@ -282,19 +571,39 @@ String formatAssistantReply(
 }) {
   String localize(String s) =>
       s.replaceAllMapped(_amRe, (m) => '${m[1]} ص').replaceAllMapped(_pmRe, (m) => '${m[1]} م');
-  return text.splitMapJoin(
+  final withUrlsAndRoutes = text.splitMapJoin(
     _mdLinkRe,
     onMatch: (m) {
-      final label = arabic ? localize(m[1]!) : m[1]!;
-      return '[$label](${m[2]!})';
+      final rawLabel = arabic ? localize(m[1]!) : m[1]!;
+      final rawTarget = m[2]!.trim();
+      final safe = safeLinkTarget(rawTarget);
+      final lowerSafe = safe?.toLowerCase();
+      if (lowerSafe != null && _rawHttpUrlRe.hasMatch(lowerSafe)) {
+        return _formatExternalOrRewrittenUrl(
+          safe!,
+          arabic: arabic,
+          routeEnabled: routeEnabled,
+          existingLabel: rawLabel.trim(),
+        );
+      }
+      if (lowerSafe != null && lowerSafe.startsWith('tel:') && _hasDigitsRe.hasMatch(rawLabel)) {
+        return '[${ltrIsolate(rawLabel)}]($safe)';
+      }
+      return '[$rawLabel]($rawTarget)';
     },
     onNonMatch: (chunk) {
-      final expanded = chunk.replaceAllMapped(_bareRouteRe, (m) {
-        final path = m[1]!;
-        if (routeEnabled != null && !routeEnabled(path)) return path;
-        return '[${_routeLabel(path, arabic: arabic)}]($path)';
-      });
+      final withUrls = _expandBareUrls(chunk, arabic: arabic, routeEnabled: routeEnabled);
+      final expanded = withUrls.splitMapJoin(
+        _mdLinkRe,
+        onMatch: (m) => m[0]!,
+        onNonMatch: (part) => part.replaceAllMapped(_bareRouteRe, (m) {
+          final path = m[1]!;
+          if (routeEnabled != null && !routeEnabled(path)) return path;
+          return '[${_routeLabel(path, arabic: arabic)}]($path)';
+        }),
+      );
       return arabic ? localize(expanded) : expanded;
     },
   );
+  return _expandBarePhones(withUrlsAndRoutes);
 }

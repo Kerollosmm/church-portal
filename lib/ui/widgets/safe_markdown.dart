@@ -3,6 +3,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/launch.dart';
+import '../../core/theme.dart';
+import '../../domain/bidi.dart' show ltrIsolate, stripBidiMarks;
 import '../../domain/simple_markdown.dart';
 
 /// Renders the assistant's reply as the safe Markdown subset of
@@ -11,7 +13,9 @@ import '../../domain/simple_markdown.dart';
 /// `safeLinkTarget` accepted them (http(s), tel:, internal routes); any other
 /// link stays plain, untappable text. Text direction follows the reply's
 /// first strong character, so an Arabic reply is RTL even in the English UI.
-/// Links keep the body colour (underlined), so contrast equals the text's.
+/// Inline links are underlined in `pal.primary`; unique safe links also render
+/// as clearly tappable `>= 48x48` action pills below the `SelectionArea` so
+/// mobile visitors can tap them reliably without fighting text selection.
 class SafeMarkdown extends StatefulWidget {
   final String data;
   final TextStyle style;
@@ -20,6 +24,10 @@ class SafeMarkdown extends StatefulWidget {
   @override
   State<SafeMarkdown> createState() => _SafeMarkdownState();
 }
+
+typedef _SafeLinkEntry = ({String target, String label});
+
+final _hasThreeDigitsRe = RegExp(r'(?:[0-9٠-٩].*){3}');
 
 class _SafeMarkdownState extends State<SafeMarkdown> {
   final List<TapGestureRecognizer> _recognizers = [];
@@ -38,42 +46,205 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
   }
 
   void _open(String target) {
-    if (target.startsWith('/')) {
+    final safe = safeLinkTarget(target);
+    if (safe == null) return;
+    if (safe.startsWith('/')) {
       final router = GoRouter.maybeOf(context);
       if (router != null) {
-        router.go(target);
+        router.go(safe);
         return;
       }
     }
-    openUrl(target);
+    openUrl(safe);
   }
 
-  InlineSpan _span(MdInline r) {
+  List<_SafeLinkEntry> _collectUniqueLinks(List<MdBlock> blocks) {
+    final seen = <String>{};
+    final finished = <String>{};
+    final bufByTarget = <String, StringBuffer>{};
+    final order = <String>[];
+    for (final b in blocks) {
+      String? activeTarget;
+      for (final s in b.spans) {
+        final raw = s.link;
+        final safe = raw == null ? null : safeLinkTarget(raw);
+        if (safe == null) {
+          if (activeTarget != null) finished.add(activeTarget);
+          activeTarget = null;
+          continue;
+        }
+        if (activeTarget != safe) {
+          if (activeTarget != null) finished.add(activeTarget);
+          activeTarget = safe;
+          if (seen.add(safe)) {
+            order.add(safe);
+            bufByTarget[safe] = StringBuffer();
+          }
+        }
+        if (!finished.contains(safe)) {
+          bufByTarget[safe]!.write(s.text);
+        }
+      }
+      if (activeTarget != null) finished.add(activeTarget);
+    }
+    return [
+      for (final target in order)
+        if ((bufByTarget[target]?.toString().trim() ?? '').isNotEmpty)
+          (target: target, label: bufByTarget[target]!.toString().trim()),
+    ];
+  }
+
+  InlineSpan _span(MdInline r, Color linkColor) {
     var style = TextStyle(
       fontWeight: r.bold ? FontWeight.w700 : null,
       fontStyle: r.italic ? FontStyle.italic : null,
     );
     GestureRecognizer? rec;
     final link = r.link;
-    if (link != null) {
-      style = style.copyWith(decoration: TextDecoration.underline, decorationColor: widget.style.color);
-      final t = TapGestureRecognizer()..onTap = () => _open(link);
+    final safe = link == null ? null : safeLinkTarget(link);
+    if (safe != null) {
+      style = style.copyWith(
+        color: linkColor,
+        fontWeight: r.bold ? FontWeight.w700 : FontWeight.w600,
+        decoration: TextDecoration.underline,
+        decorationColor: linkColor,
+      );
+      final t = TapGestureRecognizer()..onTap = () => _open(safe);
       _recognizers.add(t);
       rec = t;
     }
-    return TextSpan(text: r.text, style: style, recognizer: rec, mouseCursor: rec == null ? null : SystemMouseCursors.click);
+    return TextSpan(
+      text: r.text,
+      style: style,
+      recognizer: rec,
+      mouseCursor: rec == null ? null : SystemMouseCursors.click,
+    );
+  }
+
+  String _pillLabel(_SafeLinkEntry entry) {
+    final target = entry.target;
+    if (target.toLowerCase().startsWith('tel:')) {
+      final number = target.substring(4).trim();
+      final cleanLabel = stripBidiMarks(entry.label).trim();
+      if (_hasThreeDigitsRe.hasMatch(cleanLabel)) {
+        return ltrIsolate(cleanLabel);
+      }
+      return '$cleanLabel · ${ltrIsolate(number)}';
+    }
+    return entry.label;
+  }
+
+  (IconData leading, IconData? trailing) _pillIcons(String target) {
+    final lower = target.toLowerCase();
+    if (lower.startsWith('tel:')) return (Icons.call_rounded, null);
+    if (lower.startsWith('/')) {
+      final icon = switch (lower) {
+        final p when p.startsWith('/readings') => Icons.menu_book_rounded,
+        final p when p.startsWith('/mass-schedule') => Icons.access_time_filled_rounded,
+        final p when p.startsWith('/contact') => Icons.mail_outline_rounded,
+        final p when p.startsWith('/donations') => Icons.card_giftcard_rounded,
+        _ => Icons.arrow_forward_rounded,
+      };
+      return (icon, icon == Icons.arrow_forward_rounded ? null : Icons.arrow_forward_rounded);
+    }
+    final uri = Uri.tryParse(target);
+    final host = uri?.host.toLowerCase() ?? '';
+    if (host == 'whatsapp.com' || host.endsWith('.whatsapp.com') || host == 'wa.me') {
+      return (Icons.chat_rounded, Icons.open_in_new_rounded);
+    }
+    if (host.contains('facebook.com') || host == 'fb.com') {
+      return (Icons.public_rounded, Icons.open_in_new_rounded);
+    }
+    if (host.contains('youtube.com') || host == 'youtu.be') {
+      return (Icons.play_circle_outline_rounded, Icons.open_in_new_rounded);
+    }
+    if (host.contains('maps.google.') || host == 'maps.app.goo.gl' || (host.contains('google.') && uri!.path.contains('/maps'))) {
+      return (Icons.place_outlined, Icons.open_in_new_rounded);
+    }
+    return (Icons.link_rounded, Icons.open_in_new_rounded);
+  }
+
+  Widget _buildLinkPill(BuildContext context, int index, _SafeLinkEntry entry) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    final (leading, trailing) = _pillIcons(entry.target);
+    final fg = pal.primary;
+    final bg = pal.dark ? pal.surface : poster.parchmentSurface;
+    final border = pal.dark ? pal.controlBorder : poster.goldBorder;
+    final radius = BorderRadius.circular(14);
+    final label = _pillLabel(entry);
+    final lowerTarget = entry.target.toLowerCase();
+    final isExternal = lowerTarget.startsWith('http://') || lowerTarget.startsWith('https://');
+    return Semantics(
+      link: !lowerTarget.startsWith('tel:'),
+      button: true,
+      child: Material(
+        color: bg,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(color: border, width: 1.2),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: Key('safeMarkdownLink_$index'),
+          onTap: () => _open(entry.target),
+          mouseCursor: SystemMouseCursors.click,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ExcludeSemantics(child: Icon(leading, size: 18, color: fg)),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      label,
+                      softWrap: true,
+                      style: TextStyle(
+                        fontFamily: AppFonts.body,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: fg,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                  if (trailing != null) ...[
+                    const SizedBox(width: 6),
+                    ExcludeSemantics(
+                      child: Icon(
+                        trailing,
+                        size: isExternal ? 15 : 16,
+                        color: fg.withValues(alpha: 0.85),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     _clearRecognizers();
+    final pal = context.pal;
+    final linkColor = pal.primary;
     final blocks = parseSimpleMarkdown(widget.data);
     final dir = startsRtl(widget.data) ? TextDirection.rtl : TextDirection.ltr;
     final children = <Widget>[];
     for (var i = 0; i < blocks.length; i++) {
       final b = blocks[i];
-      final text = Text.rich(TextSpan(children: b.spans.map(_span).toList()), style: widget.style);
-      final gap = i == 0 ? 0.0 : (b.kind == MdBlockKind.paragraph || b.kind == MdBlockKind.heading ? 6.0 : 2.0);
+      final text = Text.rich(
+        TextSpan(children: b.spans.map((s) => _span(s, linkColor)).toList()),
+        style: widget.style,
+      );
+      final gap = i == 0 ? 0.0 : (b.kind == MdBlockKind.paragraph || b.kind == MdBlockKind.heading ? 6.0 : 3.0);
       if (b.kind == MdBlockKind.bullet || b.kind == MdBlockKind.numbered) {
         children.add(Padding(
           padding: EdgeInsetsDirectional.only(top: gap, start: 4.0 + b.indent * 16),
@@ -92,10 +263,28 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
         children.add(Padding(padding: EdgeInsets.only(top: gap), child: text));
       }
     }
+    final links = _collectUniqueLinks(blocks);
     return Directionality(
       textDirection: dir,
-      child: SelectionArea(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SelectionArea(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children),
+          ),
+          if (links.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              key: const Key('safeMarkdownLinksBar'),
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < links.length; i++) _buildLinkPill(context, i, links[i]),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
