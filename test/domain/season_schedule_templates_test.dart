@@ -1,5 +1,9 @@
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/season_schedule.dart';
 import 'package:church_portal/domain/season_schedule_templates.dart';
+import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/validators/admin_doc_validator.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void _registerTimeNormalizationTests() {
@@ -317,6 +321,115 @@ void _registerBatchAndValidationTests() {
   });
 }
 
+void _registerCairoBoundsAndValidatorTests() {
+  group('Cairo range bounds, inclusive last day, and zero gap days', () {
+    List<String> ymds(List<SeasonPrayerDraft> items) => [
+          for (final it in items)
+            if (it.date != null)
+              () {
+                final c = CairoTime.calendarDate(it.date!);
+                return '${c.year}-${c.month.toString().padLeft(2, '0')}-${c.day.toString().padLeft(2, '0')}';
+              }(),
+        ];
+
+    test('Holy Week, Jonah, Kiahk, and Revival respect UTC-to-Cairo boundaries with zero 2027 leaks or gaps', () {
+      // UTC late-night timestamps map to Cairo next calendar day (UTC+2 / UTC+3).
+      final hw = buildHolyWeekTemplate(HolyWeekConfig(
+        startsAt: DateTime.utc(2026, 4, 4, 22, 0), // 2026-04-05 00:00 Cairo
+        endsAt: DateTime.utc(2026, 4, 11, 21, 59), // 2026-04-11 23:59 Cairo
+      ));
+      expect(ymds(hw).toSet(), {
+        '2026-04-05', '2026-04-06', '2026-04-07', '2026-04-08', '2026-04-09', '2026-04-10', '2026-04-11',
+      });
+      expect(ymds(hw).any((d) => d.startsWith('2027-')), isFalse);
+
+      final jonah = buildJonahFastTemplate(SeasonTemplateConfig(
+        startsAt: DateTime.utc(2026, 2, 1, 22, 0), // 2026-02-02 00:00 Cairo
+        endsAt: DateTime.utc(2026, 2, 5, 21, 59), // 2026-02-05 23:59 Cairo
+      ));
+      expect(ymds(jonah), ['2026-02-02', '2026-02-03', '2026-02-04', '2026-02-05']);
+
+      final kiahk = buildKiahkVigilsTemplate(SeasonTemplateConfig(
+        startsAt: DateTime.utc(2026, 12, 9, 22, 0), // 2026-12-10 Cairo
+        endsAt: DateTime.utc(2026, 12, 26, 21, 59), // 2026-12-26 Cairo (Saturday, inclusive)
+      ));
+      expect(ymds(kiahk), ['2026-12-12', '2026-12-13', '2026-12-19', '2026-12-20', '2026-12-26']);
+
+      // Revival across Egypt fall-back DST (last Thursday of Oct 2026: Oct 29).
+      final rev = buildRevivalBulkSchedule(RevivalBulkConfig(
+        startsAt: DateTime.utc(2026, 10, 27, 21, 0), // 2026-10-28 00:00+03:00 Cairo
+        endsAt: DateTime.utc(2026, 11, 1, 21, 59), // 2026-11-01 23:59+02:00 Cairo
+        startTime: '18:30',
+      ));
+      expect(ymds(rev.items), ['2026-10-28', '2026-10-29', '2026-10-30', '2026-10-31', '2026-11-01']);
+    });
+
+    test('inverted ranges return empty for offset templates and do not rebase drafts', () {
+      final invStart = CairoTime.at(2026, 4, 12);
+      final invEnd = CairoTime.at(2026, 4, 5);
+      expect(buildHolyWeekTemplate(HolyWeekConfig(startsAt: invStart, endsAt: invEnd)), isEmpty);
+      expect(buildJonahFastTemplate(SeasonTemplateConfig(startsAt: invStart, endsAt: invEnd)), isEmpty);
+      final sample = [SeasonPrayerDraft(uid: 'a', nameAr: 'صلاة', date: CairoTime.at(2027, 4, 25))];
+      expect(rebaseSeasonDraftsToWindow(sample, SeasonDateWindow(startsAt: invStart, endsAt: invEnd)).rebased, isFalse);
+    });
+
+    test('countOutOfRangeSeasonDrafts and validator match public [startsAt, endsAt) bounds', () {
+      final items = [
+        SeasonPrayerDraft(uid: '1', nameAr: 'أول', date: CairoTime.at(2026, 4, 5), start: '07:00'),
+        SeasonPrayerDraft(uid: '2', nameAr: 'آخر', date: CairoTime.at(2026, 4, 11), start: '19:00'),
+        SeasonPrayerDraft(uid: '3', nameAr: 'خارج', date: CairoTime.at(2026, 4, 12), start: '07:00'),
+        const SeasonPrayerDraft(uid: '4', nameAr: 'أسبوعي', weekday: 1),
+      ];
+      expect(countOutOfRangeSeasonDrafts(items, CairoTime.at(2026, 4, 5), CairoTime.at(2026, 4, 11)), 2);
+      expect(countOutOfRangeSeasonDrafts(items, CairoTime.at(2026, 4, 5), CairoTime.at(2026, 4, 11, 23 * 60 + 59)), 1);
+
+      final def = collectionById('liturgies')!;
+      final midnightEnd = Season(
+        id: 'hw26_mid', key: 'holy_week', nameAr: 'أسبوع الآلام', nameEn: 'Holy Week',
+        startsAt: CairoTime.at(2026, 4, 5), endsAt: CairoTime.at(2026, 4, 11), active: true,
+      );
+      final dayEnd = Season(
+        id: 'hw26_eod', key: 'holy_week', nameAr: 'أسبوع الآلام', nameEn: 'Holy Week',
+        startsAt: CairoTime.at(2026, 4, 5), endsAt: CairoTime.at(2026, 4, 11, 23 * 60 + 59), active: true,
+      );
+      final apr11Eve = Liturgy(
+        id: 'p_apr11', type: 'mass', nameAr: 'قداس', nameEn: 'Mass',
+        date: CairoTime.at(2026, 4, 11), start: '19:00', end: '21:00', seasonKey: 'holy_week',
+      );
+      final apr12Morn = Liturgy(
+        id: 'p_apr12', type: 'mass', nameAr: 'قداس', nameEn: 'Mass',
+        date: CairoTime.at(2026, 4, 12), start: '07:00', end: '09:00', seasonKey: 'holy_week',
+      );
+      final apr11Data = {'nameAr': 'قداس', 'date': CairoTime.at(2026, 4, 11), 'start': '19:00', 'seasonKey': 'holy_week'};
+      final apr12Data = {'nameAr': 'قداس', 'date': CairoTime.at(2026, 4, 12), 'start': '07:00', 'seasonKey': 'holy_week'};
+
+      // Midnight endsAt is exclusive in countOutOfRangeSeasonDrafts, admin validation, and public filtering.
+      expect(validateDocument(def, apr11Data, seasons: [midnightEnd]), 'seasonalLiturgyOutsideWindow');
+      expect(isSeasonActiveAt(midnightEnd, CairoTime.at(2026, 4, 11, 19 * 60)), isFalse);
+      expect(liturgyInSeason(apr11Eve, midnightEnd, [apr11Eve], [midnightEnd]), isFalse);
+      expect(seasonalSchedule([midnightEnd], [apr11Eve], now: CairoTime.at(2026, 4, 11, 10)), isEmpty);
+
+      // End-of-day endsAt (23:59 Cairo) includes April 11 19:00 and excludes April 12 07:00 across templates, validator, & public.
+      expect(validateDocument(def, apr11Data, seasons: [dayEnd]), isNull);
+      expect(isSeasonActiveAt(dayEnd, CairoTime.at(2026, 4, 11, 19 * 60)), isTrue);
+      expect(liturgyInSeason(apr11Eve, dayEnd, [apr11Eve], [dayEnd]), isTrue);
+      expect(seasonalSchedule([dayEnd], [apr11Eve, apr12Morn], now: CairoTime.at(2026, 4, 11, 10))[dayEnd]?.map((l) => l.id), ['p_apr11']);
+      expect(validateDocument(def, apr12Data, seasons: [dayEnd]), 'seasonalLiturgyOutsideWindow');
+      expect(liturgyInSeason(apr12Morn, dayEnd, [apr12Morn], [dayEnd]), isFalse);
+
+      // Generated Holy Week template for [startsAt, endsAt=23:59] fits validator, out-of-range check, and public display.
+      final hwDrafts = buildHolyWeekTemplate(HolyWeekConfig(startsAt: dayEnd.startsAt, endsAt: dayEnd.endsAt));
+      expect(countOutOfRangeSeasonDrafts(hwDrafts, dayEnd.startsAt, dayEnd.endsAt), 0);
+      final hwLiturgies = [
+        for (var i = 0; i < hwDrafts.length; i++)
+          Liturgy.fromMap('hw_$i', hwDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: 'holy_week', order: (i + 1) * 10, isCreate: true))),
+      ];
+      expect(hwDrafts.every((d) => validateDocument(def, d.toFirestoreMap(const SeasonWriteContext(seasonKey: 'holy_week', order: 10, isCreate: true)), seasons: [dayEnd]) == null), isTrue);
+      expect(seasonalSchedule([dayEnd], hwLiturgies, now: CairoTime.at(2026, 4, 5, 10))[dayEnd]?.length, hwDrafts.length);
+    });
+  });
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
   _registerTimeNormalizationTests();
@@ -325,4 +438,5 @@ void main() {
   _registerRevivalBulkTests();
   _registerApplyDraftsTests();
   _registerBatchAndValidationTests();
+  _registerCairoBoundsAndValidatorTests();
 }
