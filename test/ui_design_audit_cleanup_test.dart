@@ -250,7 +250,7 @@ void main() {
       await tester.tap(find.byTooltip('إرسال'));
       await tester.pump();
 
-      expect(find.text('جارٍ البحث في بيانات الكنيسة…'), findsOneWidget);
+      expect(find.text('جارٍ تجهيز الإجابة'), findsOneWidget);
       pending.complete('الجمعة الساعة ٧:٠٠ صباحًا');
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);

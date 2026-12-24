@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/app_check_loader.dart';
 import 'package:church_portal/data/app_check_providers.dart';
 import 'package:church_portal/data/assistant_model_io.dart';
@@ -16,11 +17,13 @@ import 'package:church_portal/domain/assistant_conversation.dart';
 import 'package:church_portal/domain/assistant_quota.dart';
 import 'package:church_portal/domain/simple_markdown.dart';
 import 'package:church_portal/domain/assistant_settings.dart';
+import 'package:church_portal/domain/bidi.dart' show formatWesternBidi;
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets, contrastRatio;
 import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -1098,7 +1101,7 @@ void main() {
           .map((r) => r.text.toPlainText())
           .join('\n');
       expect(shown, contains('مواعيد القداس:'));
-      expect(shown, contains('07:00 ص'));
+      expect(shown, contains('\u206607:00\u2069 ص'));
       expect(shown, isNot(contains('*')));
       expect(model.calls.single.instruction, contains('use only simple Markdown'));
     });
@@ -1161,13 +1164,12 @@ void main() {
       expect(find.byType(ActionChip), findsOneWidget);
     });
 
-    // ADR-051 (issue 6): Arabic-Indic digits in the Arabic limit banner.
-    testWidgets('the Arabic daily-limit message uses Arabic-Indic digits', (tester) async {
+    testWidgets('the Arabic daily-limit message uses Western 0123 BiDi digits', (tester) async {
       final usage = MemoryUsageStore(usage: DailyUsage(cairoDayKey(DateTime.now()), 6));
       final model = await pump(tester,
           settings: AssistantSettings.fromMap({'perDay': 6}), reply: 'x', usage: usage, locale: 'ar');
-      expect(find.textContaining('انتهى الحد اليومي (٦)'), findsOneWidget);
-      expect(find.textContaining('(6)'), findsNothing);
+      expect(find.textContaining('انتهى الحد اليومي (\u20666\u2069)'), findsOneWidget);
+      expect(find.textContaining('(٦)'), findsNothing);
       expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isFalse);
       expect(model.calls, isEmpty);
     });
@@ -1372,7 +1374,7 @@ void main() {
         (tester) async {
       for (final (locale, expectedLabel, sendTooltip) in [
         ('en', 'Searching parish information…', 'Send'),
-        ('ar', 'جارٍ البحث في بيانات الكنيسة…', 'إرسال'),
+        ('ar', 'جارٍ تجهيز الإجابة', 'إرسال'),
       ]) {
         tester.view.physicalSize = const Size(900, 1600);
         tester.view.devicePixelRatio = 1;
@@ -1456,7 +1458,7 @@ void main() {
       expect(find.text('Daily limit reached (2) · Resets at Cairo midnight'), findsOneWidget);
     });
 
-    testWidgets('composer quota caption uses Arabic-Indic digits and reflects exceptional-season limit', (tester) async {
+    testWidgets('composer quota caption uses Western 0123 BiDi digits and reflects exceptional-season limit', (tester) async {
       tester.view.physicalSize = const Size(900, 1600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -1476,6 +1478,9 @@ void main() {
       await tester.pumpWidget(ProviderScope(
         overrides: [
           repositoryProvider.overrideWithValue(_SeasonsRepo(seed(), AssistantSettings.defaults, [kiahk])),
+          featuresProvider.overrideWithValue(FeatureSettings.fromMap({
+            'seasonPreset': {'seasonId': kiahk.id, 'seasonKey': kiahk.key, 'startsAt': kiahk.startsAt, 'endsAt': kiahk.endsAt},
+          })),
           assistantVisibleProvider.overrideWithValue(true),
           firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
           assistantModelProvider.overrideWithValue(_FakeModel()),
@@ -1491,7 +1496,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('متبقي ٥ من ٦ أسئلة اليوم · يتجدد منتصف الليل'), findsOneWidget);
+      expect(find.text('متبقي \u20665\u2069 من \u20666\u2069 أسئلة اليوم · يتجدد منتصف الليل'), findsOneWidget);
     });
 
     testWidgets('AssistantPage renders cleanly across 320, 400, and 1400 px in RTL and LTR', (tester) async {
@@ -1766,6 +1771,125 @@ void main() {
       expect(find.byKey(const Key('askUnavailableContact')), findsNothing);
     });
   });
+
+  group('PR4 — /ask UI simplification, WCAG AA, BiDi, and 0 seasonsProvider subscriptions', () {
+    testWidgets('AssistantGate meets WCAG AA in goldenHour/holyWeek, >=48px, BiDi phone, 928 width, 0 seasons', _testPr4Gate);
+    testWidgets('/ask uses 928 width, Western BiDi counters/markdown, thinking label, 0 seasonsProvider', _testPr4ActiveAsk);
+  });
+}
+
+class _SpySeasonsRepo extends SeedRepository {
+  int seasonsCalls = 0;
+  _SpySeasonsRepo(super.seed);
+  @override
+  Stream<List<Season>> seasons() {
+    seasonsCalls++;
+    return super.seasons();
+  }
+}
+
+void _expectBtnContrast(ButtonStyle? style) {
+  final fg = style!.foregroundColor!.resolve({})!;
+  final bg = style.backgroundColor!.resolve({})!;
+  expect(contrastRatio(fg.toARGB32(), bg.toARGB32()), greaterThanOrEqualTo(4.5));
+}
+
+Future<void> _testPr4Gate(WidgetTester tester) async {
+  final base = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+  const church = ChurchSettings(
+    nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'العصافرة', addressEn: 'El-Asafra',
+    phones: [PhoneEntry(labelAr: 'المكتب', labelEn: 'Office', number: '٠٣٥٣٦٨٨٨٨')],
+    whatsapp: '01234567890',
+  );
+  for (final themeKey in [ThemePresets.goldenHour, ThemePresets.holyWeek]) {
+    final spy = _SpySeasonsRepo(base);
+    final router = GoRouter(initialLocation: '/ask', routes: [
+      GoRoute(path: '/ask', builder: (_, _) => Scaffold(body: AssistantGate(builder: (_) => const Text('NEVER')))),
+      GoRoute(path: '/contact', builder: (_, _) => const Scaffold(body: Text('CONTACT'))),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(ProviderScope(
+      key: UniqueKey(),
+      overrides: [
+        repositoryProvider.overrideWithValue(spy),
+        settingsProvider.overrideWithValue(const AsyncData(church)),
+        featuresProvider.overrideWithValue(FeatureSettings.defaults),
+        assistantVisibleProvider.overrideWithValue(false),
+      ],
+      child: MaterialApp.router(
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: buildTheme(const Locale('ar'), palette: ThemePresets.palettes[themeKey]!, key: themeKey),
+        routerConfig: router,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect((spy.seasonsCalls, tester.widget<PageBody>(find.byType(PageBody)).maxContentWidth), (0, 928));
+    expect(find.text(formatWesternBidi('٠٣٥٣٦٨٨٨٨')), findsOneWidget);
+    final callBtn = find.byKey(const Key('askUnavailableCall'));
+    final waBtn = find.byKey(const Key('askUnavailableWhatsapp'));
+    final contactBtn = find.byKey(const Key('askUnavailableContact'));
+    for (final f in [callBtn, waBtn, contactBtn]) {
+      final sz = tester.getSize(f);
+      expect((sz.width >= 48, sz.height >= 48), (true, true), reason: '$themeKey $f');
+    }
+    _expectBtnContrast(tester.widget<FilledButton>(callBtn).style);
+    _expectBtnContrast(tester.widget<OutlinedButton>(waBtn).style);
+    _expectBtnContrast(tester.widget<OutlinedButton>(contactBtn).style);
+    final msg = tester.widget<Text>(find.text('المساعد غير متاح حاليًا.'));
+    final bg = tester.element(callBtn).pal.poster.parchmentSurface;
+    expect(contrastRatio(msg.style!.color!.toARGB32(), bg.toARGB32()), greaterThanOrEqualTo(4.5));
+  }
+}
+
+Future<void> _testPr4ActiveAsk(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1366, 900);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  final base = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+  final spy = _SpySeasonsRepo(base);
+  final pending = Completer<String?>();
+  await tester.pumpWidget(ProviderScope(
+    key: UniqueKey(),
+    overrides: [
+      repositoryProvider.overrideWithValue(spy),
+      featuresProvider.overrideWithValue(FeatureSettings.defaults),
+      featuresReadyProvider.overrideWithValue(true),
+      assistantVisibleProvider.overrideWithValue(true),
+      firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+      connectivityProvider.overrideWithValue(const AsyncData(true)),
+      assistantModelProvider.overrideWithValue(_PendingModel(pending.future, nextReply: '')),
+      assistantUsageStoreProvider.overrideWith((_) async => MemoryUsageStore()),
+    ],
+    child: MaterialApp(
+      locale: const Locale('ar'),
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: buildTheme(const Locale('ar')),
+      home: const Scaffold(body: AssistantPage()),
+    ),
+  ));
+  await tester.pumpAndSettle();
+  final box = tester.widget<ConstrainedBox>(
+    find.ancestor(of: find.byKey(const Key('askChatSurface')), matching: find.byType(ConstrainedBox)).first,
+  );
+  expect((spy.seasonsCalls, box.constraints.maxWidth), (0, 928));
+  expect(find.text(formatWesternBidi('0/500')), findsOneWidget);
+  expect(find.byType(ActionChip), findsWidgets);
+
+  await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+  await tester.tap(find.byKey(const Key('askSendButton')));
+  await tester.pump();
+  expect(find.text('جارٍ تجهيز الإجابة'), findsOneWidget);
+
+  pending.complete('القداس الساعة ٧:٠٠ ص والرقم ٠٣٥٣٦٨٨٨٨');
+  await tester.pumpAndSettle();
+  final mdText = tester
+      .widgetList<RichText>(find.descendant(of: find.byType(SafeMarkdown), matching: find.byType(RichText)))
+      .map((r) => r.text.toPlainText())
+      .join('\n');
+  expect(mdText, allOf(contains('\u20667:00\u2069'), contains('\u2066035368888\u2069'), isNot(contains('٧'))));
 }
 
 class _UnavailableRepo extends SeedRepository {
