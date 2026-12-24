@@ -186,13 +186,53 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     );
   }
 
-  Widget _liturgyList(List<Widget> children) => ResponsiveGrid(maxColumns: 1, spacing: Space.s, children: children);
+  Widget _liturgyList(List<Widget> children) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Space.s, children: children);
 
   Widget _liturgyItem(Liturgy l, Widget card) => HighlightTarget(
         key: ValueKey('liturgy-${l.id}'),
         highlighted: widget.highlightId != null && widget.highlightId == l.id,
         child: card,
       );
+
+  static int _dayRank(DateTime? d, int? weekday, DateTime today) {
+    if (d != null) {
+      final diff = DateTime.utc(d.year, d.month, d.day).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+      return diff < 0 ? 100000 + diff : diff;
+    }
+    return weekday != null ? (weekday - today.weekday + 7) % 7 : 999999;
+  }
+
+  Widget _groupedLiturgies(BuildContext context, DateTime now, List<(Liturgy, Widget)> entries, {required bool groupByDay}) {
+    if (!groupByDay) return _liturgyList([for (final (l, c) in entries) _liturgyItem(l, c)]);
+    final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
+    final pal = context.pal;
+    final groups = <String, ({int rank, String label, List<Widget> items})>{};
+    for (final (l, c) in entries) {
+      final d = l.date == null ? null : CairoTime.calendarDate(l.date!);
+      final key = d != null ? 'd-${d.year}-${d.month}-${d.day}' : (l.weekday != null ? 'w-${l.weekday}' : '');
+      final label = d != null
+          ? '${weekdayLabel(context, d.weekday)} • ${_westernBidiScheduleText(formatDate(d, arabic: context.isAr))}'
+          : weekdayLabel(context, l.weekday);
+      groups.putIfAbsent(key, () => (rank: _dayRank(d, l.weekday, today), label: label, items: <Widget>[])).items.add(_liturgyItem(l, c));
+    }
+    final ordered = groups.entries.toList()..sort((a, b) => a.value.rank.compareTo(b.value.rank));
+    return _liturgyList([
+      for (final e in ordered) ...[
+        if (e.value.label.isNotEmpty)
+          Padding(
+            key: ValueKey('scheduleDay-${e.key}'),
+            padding: const EdgeInsets.only(top: Space.s),
+            child: Row(spacing: Space.s, children: [
+              Container(width: 4, height: 18, decoration: BoxDecoration(color: pal.primary, borderRadius: BorderRadius.circular(2))),
+              Flexible(child: Text(e.value.label, style: TextStyle(color: pal.ink, fontWeight: FontWeight.w800, fontSize: 15))),
+              if (e.value.rank == 0) Pill(context.tr('today'), key: const Key('scheduleTodayBadge'), color: pal.primary),
+            ]),
+          ),
+        ...e.value.items,
+      ],
+    ]);
+  }
 
   static const _displayScheduleTabs = [
     ScheduleTab.all,
@@ -409,6 +449,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
           now: now,
           scheduleIndex: scheduleIndex,
         );
+    List<(Liturgy, Widget)> weeklyEntries(List<Liturgy> items) => [
+          for (final l in items)
+            (l, LiturgyCard(liturgy: l, parallelText: parallelOf(l), notHeldToday: offToday(l), heldOn: l.date == null ? heldOn(l) : null)),
+        ];
     return [
       for (final e in revivals.entries) ...[
         SectionTitle(
@@ -425,19 +469,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       // Year's Eve), which the weekly tabs cannot show.
       if (special.isNotEmpty) ...[
         SectionTitle(context.tr('specialServices'), icon: Icons.event_available_rounded),
-        _liturgyList([
-          for (final l in special)
-            _liturgyItem(
-              l,
-              LiturgyCard(
-                liturgy: l,
-                showDate: true,
-                parallelText: parallelOf(l),
-                notHeldToday: offToday(l),
-                heldOn: l.date == null ? heldOn(l) : null,
-              ),
-            ),
-        ]),
+        _groupedLiturgies(context, now, weeklyEntries(special), groupByDay: true),
       ],
       if (revivals.isNotEmpty || special.isNotEmpty)
         SectionTitle(context.tr('regularSchedule'), icon: Icons.calendar_month_rounded)
@@ -461,34 +493,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       if (list.isEmpty)
         const EmptyState(icon: Icons.event_busy)
       else
-        _liturgyList([
-          for (final l in list)
-            _liturgyItem(
-              l,
-              LiturgyCard(
-                liturgy: l,
-                showWeekday: showWeekday,
-                parallelText: parallelOf(l),
-                notHeldToday: offToday(l),
-                heldOn: l.date == null ? heldOn(l) : null,
-              ),
-            ),
-        ]),
+        _groupedLiturgies(context, now, weeklyEntries(list), groupByDay: showWeekday),
       if (vespers.isNotEmpty) ...[
         SectionTitle(context.tr('vespersPraise'), icon: Icons.nightlight_round),
-        _liturgyList([
-          for (final l in vespers)
-            _liturgyItem(
-              l,
-              LiturgyCard(
-                  liturgy: l,
-                  showWeekday: true,
-                  showDate: true,
-                  parallelText: parallelOf(l),
-                  notHeldToday: offToday(l),
-                  heldOn: l.date == null ? heldOn(l) : null),
-            ),
-        ]),
+        _groupedLiturgies(context, now, weeklyEntries(vespers), groupByDay: showWeekday || vespers.any((l) => l.date != null)),
       ],
     ];
   }
@@ -596,17 +604,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     if (special.isNotEmpty) {
       final specialParallel = parallelServices(special, opts);
       out.add(SectionTitle(context.tr('specialServices'), icon: Icons.event_available_rounded));
-      out.add(_liturgyList([
+      out.add(_groupedLiturgies(context, now, [
         for (final l in special)
-          _liturgyItem(
-            l,
-            LiturgyCard(
-              liturgy: l,
-              showDate: true,
-              parallelText: parallelSummary(context, opts, specialParallel[l.id] ?? const []),
-            ),
-          ),
-      ]));
+          (l, LiturgyCard(liturgy: l, parallelText: parallelSummary(context, opts, specialParallel[l.id] ?? const []))),
+      ], groupByDay: true));
     }
 
     if (activeNow.isEmpty) {
@@ -821,13 +822,12 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       ];
     }
     return [
-      _liturgyList([
+      _groupedLiturgies(context, now ?? DateTime.now(), [
         for (final l in shown)
-          _liturgyItem(
+          (
             l,
             LiturgyCard(
               liturgy: l,
-              showDate: true,
               season: season,
               parallelText: parallelSummary(context, opts, parallel[l.id] ?? const []),
               recurUntil: liturgyRecurUntil(l, season: season, seasons: seasons, now: now),
@@ -838,7 +838,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                       .join(context.isAr ? '، ' : ', '),
             ),
           ),
-      ]),
+      ], groupByDay: shown.any((l) => l.date != null || l.weekday != null)),
     ];
   }
 }
