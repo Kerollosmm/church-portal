@@ -409,7 +409,7 @@ void _appendSeasonalSchedules(
   b
     ..writeln()
     ..writeln('## Holy seasons')
-    ..writeln(_seasonRulesLine(ordered));
+    ..writeln(_seasonRulesLine(ordered, scheduleIndex));
   final today = CairoTime.startOfDay(cairoNow);
   for (final e in ordered) {
     _appendSingleSeason(b, d, e, today, offToday, announced, scheduleIndex);
@@ -426,7 +426,7 @@ void _appendSingleSeason(
   ScheduleIndex scheduleIndex,
 ) {
   final s = entry.key;
-  final mode = classifySeasonMode(s);
+  final mode = _effectiveSeasonMode(s, scheduleIndex);
   final hidesToday = mode != SeasonMode.fullPause &&
       offToday.isNotEmpty &&
       isSeasonActiveOnDay(s, today) &&
@@ -446,7 +446,9 @@ void _appendSingleSeason(
     b.writeln(
       mode == SeasonMode.fullPause
           ? '- No season services are listed yet: regular services are NOT held between these dates.'
-          : '- No season services are listed yet (see the weekday replacement rules below).',
+          : mode == SeasonMode.weekdayShift
+              ? '- No season services are listed yet (see the weekday replacement rules below).'
+              : '- No season services are listed yet: regular services continue.',
     );
   }
   for (final l in entry.value) {
@@ -472,7 +474,7 @@ void _appendSeasonProgram(StringBuffer b, Season s, ProgramOptions opts) {
 }
 
 void _appendSeasonOverrideRules(StringBuffer b, Season s, SeasonMode mode) {
-  if (mode == SeasonMode.fullPause) return;
+  if (mode != SeasonMode.weekdayShift) return;
   // ADR-051: the feast night(s) of an additive/weekday-shifted season.
   if (s.replaceDates.isNotEmpty) {
     final winStart = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : 'start';
@@ -496,15 +498,20 @@ void _appendSeasonOverrideRules(StringBuffer b, Season s, SeasonMode mode) {
   }
 }
 
-String _seasonRulesLine(List<MapEntry<Season, List<Liturgy>>> ordered) {
+SeasonMode _effectiveSeasonMode(Season s, ScheduleIndex index) {
+  final mode = classifySeasonMode(s);
+  return mode != SeasonMode.additive && !seasonHasVisibleWindowPrayer(s, index) ? SeasonMode.additive : mode;
+}
+
+String _seasonRulesLine(List<MapEntry<Season, List<Liturgy>>> ordered, ScheduleIndex index) {
   final hasBoundedReplace = ordered.any(
-    (e) => classifySeasonMode(e.key) == SeasonMode.fullPause && e.key.startsAt != null && e.key.endsAt != null,
+    (e) => _effectiveSeasonMode(e.key, index) == SeasonMode.fullPause && e.key.startsAt != null && e.key.endsAt != null,
   );
   final hasUnboundedReplace = ordered.any(
-    (e) => classifySeasonMode(e.key) == SeasonMode.fullPause && (e.key.startsAt == null || e.key.endsAt == null),
+    (e) => _effectiveSeasonMode(e.key, index) == SeasonMode.fullPause && (e.key.startsAt == null || e.key.endsAt == null),
   );
-  final hasAdditive = ordered.any((e) => classifySeasonMode(e.key) != SeasonMode.fullPause);
-  final hasShifted = ordered.any((e) => classifySeasonMode(e.key) == SeasonMode.weekdayShift && e.key.replaceWeekdays.isNotEmpty);
+  final hasAdditive = ordered.any((e) => _effectiveSeasonMode(e.key, index) != SeasonMode.fullPause);
+  final hasShifted = ordered.any((e) => _effectiveSeasonMode(e.key, index) == SeasonMode.weekdayShift && e.key.replaceWeekdays.isNotEmpty);
   return <String>[
     if (hasBoundedReplace)
       'A season marked [REPLACES regular schedule] replaces every regular service between its start and end, '

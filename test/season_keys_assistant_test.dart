@@ -299,7 +299,8 @@ void main() {
         now: cairo(2027, 3, 10, 10),
       ));
       expect(out, contains('Great Lent'));
-      expect(out, contains('On Monday, Tuesday, Wednesday, Thursday, Friday this season REPLACES'));
+      expect(out, contains('No season services are listed yet: regular services continue.'));
+      expect(out, isNot(contains('On Monday, Tuesday, Wednesday, Thursday, Friday this season REPLACES')));
     });
   });
 

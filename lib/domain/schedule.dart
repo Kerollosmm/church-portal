@@ -256,16 +256,51 @@ Season? _winningReplacingSeasonAt(Iterable<Season> replacing, DateTime instant) 
   return best;
 }
 
+bool _prayerInSeasonWindow(Season s, Liturgy l, int m) {
+  final start = s.startsAt, end = s.endsAt;
+  if (l.date != null) {
+    final c = CairoTime.calendarDate(l.date!);
+    final t = CairoTime.at(c.year, c.month, c.day, m);
+    return (start == null || !t.isBefore(start)) && (end == null || t.isBefore(end));
+  }
+  final w = l.weekday;
+  if (w == null || w < 1 || w > 7) return false;
+  if (start == null || end == null) return true;
+  final f = CairoTime.calendarDate(start);
+  final off = (w - f.weekday + 7) % 7;
+  var t = CairoTime.at(f.year, f.month, f.day + off, m);
+  if (t.isBefore(start)) t = CairoTime.at(f.year, f.month, f.day + off + 7, m);
+  return t.isBefore(end);
+}
+
+bool isEffectiveSeasonPrayer(Season s, Liturgy l, {bool includeSample = false}) {
+  final key = s.key.trim(), m = l.startMinutes;
+  return key.isNotEmpty &&
+      l.visible &&
+      (includeSample || !l.sample) &&
+      m != null &&
+      (l.seasonKey ?? '').trim() == key &&
+      _prayerInSeasonWindow(s, l, m);
+}
+
+int countEffectiveSeasonPrayers(Season s, Iterable<Liturgy> liturgies) =>
+    liturgies.where((l) => isEffectiveSeasonPrayer(s, l)).length;
+
+bool seasonHasVisibleWindowPrayer(Season s, ScheduleIndex index) =>
+    index.seasonalByKey[s.key]?.all.any((l) => isEffectiveSeasonPrayer(s, l, includeSample: true)) ?? false;
+
 Set<Season> _collectReplacingSeasonsForDay(
   List<Season> active,
   List<_SeasonalCandidate> candidates,
   tz.TZDateTime dayStart,
+  ScheduleIndex index,
 ) {
   final replacing = <Season>{
     for (final s in active)
-      if (s.replacesOn(dayStart) && _isBoundedSeason(s)) s,
+      if (s.replacesOn(dayStart) && _isBoundedSeason(s) && seasonHasVisibleWindowPrayer(s, index)) s,
   };
   for (final c in candidates) {
+    if (!c.occ.liturgy.visible) continue;
     for (final s in c.windows) {
       if (s.replacesOn(dayStart)) replacing.add(s);
     }
@@ -390,7 +425,7 @@ DayOccurrencesWithCarryover occurrencesForDayWithCarryover({
     priorDayCarryover: priorDayCarryover,
   );
 
-  final replacing = _collectReplacingSeasonsForDay(active, rawCandidates, dayStart);
+  final replacing = _collectReplacingSeasonsForDay(active, rawCandidates, dayStart, index);
   final realReplacing = _collectRealReplacingSeasonsForDay(rawCandidates, dayStart);
   final candidates = _filterCandidatesBySeasonPrecedence(rawCandidates, realReplacing);
   final seasonal = <LiturgyOccurrence>[];

@@ -411,7 +411,7 @@ void main() {
         'empty_data': '0a7ab844af81147eddb84bc4f00c15e2059784a8fdf06eaa4ba04eb1dd07cc33',
         'overnight_and_sorting': 'b5c90279e51ce7196194a5e6c05e81bbcda8a3e7405da27157fd8abd0b3dc182',
         'offToday_hidesToday_and_exceptions': 'b8ddc446d4c14402f95d8fe7a22e649fb6805051b61dedf190cca9d8e55010f3',
-        'active_and_announced_empty_replacing': '1aa1441fd61ad30e1cd6bef01031be6988073d139304d65542bbda842552a710',
+        'active_and_announced_empty_replacing': '879c8d13ea24fe1bd6f4679eb2842ef69c7f1263766f5ab3f4bfda1870f3c878',
         'custom_topics_and_content_unconfirmed_on': 'cd9cdee4d7ad41ece3f2e7f013eeec2ea8964b52f58503d210244d61e03d77f0',
         'contacts_alerts_community_unconfirmed_on': '77650b5cbc9254158d324a753e0e8ecf8c90cb3511c67de24fc958e3bd1e2873',
         'contacts_alerts_community_unconfirmed_off': 'b0f82a4ce1432867835127c3280bf66a6132e5670fd25f3d40905c71cc248d46',
@@ -495,6 +495,8 @@ void main() {
           replacesRegular: true,
           active: true,
         ),
+      ], liturgies: [
+        Liturgy.fromMap('rb1', {'nameAr': 'قداس', 'nameEn': 'Mass', 'type': 'mass', 'seasonKey': 'nativity', 'date': '2027-01-06', 'start': '19:00', 'end': '21:00'}),
       ]);
       final hs = holySeasonsSection(out);
       expect(hs, allOf(contains('2027-01-06 -> 2027-01-07'), contains('[REPLACES regular schedule]'), contains('[ACTIVE NOW]')));
@@ -560,6 +562,8 @@ void main() {
           replacesRegular: true,
           active: true,
         ),
+      ], liturgies: [
+        Liturgy.fromMap('rb1', {'nameAr': 'قداس', 'nameEn': 'Mass', 'type': 'mass', 'seasonKey': 'nativity', 'date': '2027-01-06', 'start': '19:00', 'end': '21:00'}),
       ]));
       expect(boundedOnly, allOf(contains('A season marked [REPLACES regular schedule] replaces'), contains('Services today and the next 7 days')));
       expect(boundedOnly, isNot(contains('A season marked [REPLACES regular schedule on its service days]')));

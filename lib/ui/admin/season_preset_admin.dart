@@ -388,7 +388,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
         // ADR-054 (sims r3 O-3) + shared replace guardrails: hard-block 0-prayer
         // weekly schedule replacement and warn for >3-day non-Holy-Week windows.
         final replaces = _options.contains(PresetOption.replaceRegular) || season.replacesRegular;
-        final linkedPrayerCount = _liturgies.where((l) => l.seasonKey == season.key && l.visible).length;
+        final linkedPrayerCount = countEffectiveSeasonPrayers(season, _liturgies);
         final guard = evaluateSeasonReplaceGuardrails(
           season: season,
           replacesRegular: replaces,
@@ -679,8 +679,8 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
     final err = _problem;
     final busy = _saving || _actionGuard.isBusy;
     final replaces = season != null && (_options.contains(PresetOption.replaceRegular) || season.replacesRegular);
-    final linkedPrayerCount =
-        season == null ? 0 : _liturgies.where((l) => l.seasonKey == season.key && l.visible).length;
+    final replacesAny = season != null && (replaces || season.replaceWeekdays.isNotEmpty || season.replaceDates.isNotEmpty);
+    final linkedPrayerCount = season == null ? 0 : countEffectiveSeasonPrayers(season, _liturgies);
     final zeroPrayersBlocked = season != null &&
         !_liturgiesLoading &&
         evaluateSeasonReplaceGuardrails(
@@ -835,7 +835,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
               onPressed: busy ||
                       ended ||
                       zeroPrayersBlocked ||
-                      (_liturgiesLoading && (_options.contains(PresetOption.live) || replaces))
+                      (_liturgiesLoading && (_options.contains(PresetOption.live) || replacesAny))
                   ? null
                   : () => _apply(context, season, raw),
             ),
