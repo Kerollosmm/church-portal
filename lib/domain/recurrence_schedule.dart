@@ -1,7 +1,9 @@
 import 'package:timezone/timezone.dart' as tz;
 
 import 'cairo_time.dart';
+import 'coptic_calendar.dart' show holyWeekDayName;
 import 'models.dart';
+import 'season_preset.dart' show PresetOption, SeasonPreset;
 
 /// A concrete liturgy occurrence on a given Cairo day.
 class LiturgyOccurrence {
@@ -89,14 +91,27 @@ DateTime? _pickEarliest(DateTime? current, DateTime? candidate) {
   return current;
 }
 
+/// Whether [instant] falls in computed Holy Week (Palm Sunday–Bright Saturday, Cairo).
+bool isHolyWeekDate(DateTime instant) =>
+    holyWeekDayName(CairoTime.calendarDate(CairoTime.fromInstant(instant)), arabic: true) != null;
+
+/// Whether meetings are paused at [instant] (computed Holy Week or active `hideMeetings` preset).
+bool isMeetingsPausedAt(DateTime instant, {SeasonPreset? preset}) {
+  if (isHolyWeekDate(instant)) return true;
+  if (preset == null || !preset.has(PresetOption.hideMeetings)) return false;
+  return preset.isStaged ? preset.seasonRunningAt(instant) : !preset.expiredAt(instant);
+}
+
 /// Earliest upcoming Cairo occurrence for [weekdays] at [startMinutes] after
 /// [now] whose Cairo calendar day falls inside [window], or `null` when none
-/// exists.
+/// exists. When [isAllowed] is provided, skips disallowed weeks (e.g. paused
+/// dates) up to a year ahead.
 DateTime? nextValidWeeklyStart(
   Iterable<int> weekdays,
   int? startMinutes,
   DateTime now, {
   ValidityWindow? window,
+  bool Function(DateTime)? isAllowed,
 }) {
   if (startMinutes == null) return null;
   final valid = weekdays.where((d) => d >= 1 && d <= 7).toSet();
@@ -112,8 +127,12 @@ DateTime? nextValidWeeklyStart(
   final untilEnd = untilCal == null ? null : CairoTime.at(untilCal.year, untilCal.month, untilCal.day + 1);
   DateTime? target;
   for (final weekday in valid) {
-    final t = _nextOccurrenceInWindow(weekday, startMinutes, cNow, baseCal, untilEnd);
-    target = _pickEarliest(target, t);
+    var t = _nextOccurrenceInWindow(weekday, startMinutes, cNow, baseCal, untilEnd);
+    for (var w = 0; t != null && isAllowed != null && !isAllowed(t) && w < 54; w++) {
+      final next = CairoTime.at(t.year, t.month, t.day + 7, startMinutes);
+      t = (untilEnd != null && !next.isBefore(untilEnd)) ? null : next;
+    }
+    if (t != null && (isAllowed == null || isAllowed(t))) target = _pickEarliest(target, t);
   }
   return target;
 }

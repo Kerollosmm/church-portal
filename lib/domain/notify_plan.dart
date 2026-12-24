@@ -618,7 +618,8 @@ List<PlannedNotification> planNotifications({
                 placeEn = matching.first.meeting.hallEn;
               }
             }
-            if (!features.effectiveAt(effectiveStart).enabled(Sections.meetings)) {
+            if (!features.effectiveAt(effectiveStart).enabled(Sections.meetings) ||
+                isMeetingsPausedAt(effectiveStart, preset: features.seasonPreset)) {
               replaced = true;
             }
           }
@@ -675,7 +676,8 @@ List<PlannedNotification> planNotifications({
               placeEn = matching.first.meeting.hallEn;
             }
           }
-          if (!features.effectiveAt(startsAt).enabled(Sections.meetings)) {
+          if (!features.effectiveAt(startsAt).enabled(Sections.meetings) ||
+              isMeetingsPausedAt(startsAt, preset: features.seasonPreset)) {
             replaced = true;
           }
         } else if (reminder.eventKey.startsWith('day-')) {

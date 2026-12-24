@@ -394,5 +394,29 @@ void reviewFixes() {
       expect([occIds(lits, [full], cairo(2027, 4, 30)), occIds(lits, [weekdays], cairo(2027, 4, 30)), occIds(lits, [dates], cairo(2027, 4, 29))], [['fri-1', 'fri-2', 'fri-kids'], ['fri-1', 'fri-2', 'fri-kids'], ['thu-1']]);
       expect(countEffectiveSeasonPrayers(full, [...lits, lit('p-s', date: DateTime(2027, 4, 29), start: '08:00', end: '10:00', season: 'pascha', sample: true), lit('ok-start', date: DateTime(2027, 4, 25), start: '00:00', end: '02:00', season: 'pascha'), lit('before', date: DateTime(2027, 4, 24), start: '07:00', end: '09:00', season: 'pascha')]), 1);
     });
+
+    test('bounded season excludes out-of-window undated weekday services in seasonalSchedule', () {
+      final rev = season('short-rev', 'revival_moses', cairo(2027, 6, 22, 18), cairo(2027, 6, 24, 23));
+      final wedOk = lit('rev-wed', weekday: 3, start: '18:30', end: '20:30', type: 'other', season: 'revival_moses');
+      final friOut = lit('rev-fri', weekday: 5, start: '18:30', end: '20:30', type: 'other', season: 'revival_moses');
+      final tueEarly = lit('rev-tue-early', weekday: 2, start: '07:00', end: '09:00', type: 'other', season: 'revival_moses');
+      final thuLate = lit('rev-thu-late', weekday: 4, start: '23:30', end: '00:30', type: 'other', season: 'revival_moses');
+      final all = [wedOk, friOut, tueEarly, thuLate];
+      expect(all.where((l) => isEffectiveSeasonPrayer(rev, l)).map((l) => l.id), ['rev-wed']);
+      expect(ids(seasonalSchedule([rev], all, now: cairo(2027, 6, 23, 10))[rev]!), ['rev-wed']);
+      expect(seasonalSchedule([rev], [friOut, tueEarly, thuLate], now: cairo(2027, 6, 23, 10)), isEmpty);
+    });
+
+    testWidgets('/mass-schedule excludes out-of-window undated weekday revival services', (tester) async {
+      final rev = season('short-rev', 'revival_moses', cairo(2027, 6, 22, 18), cairo(2027, 6, 24, 23));
+      final lits = [
+        ...regular,
+        lit('rev-wed', weekday: 3, start: '18:30', end: '20:30', type: 'other', season: 'revival_moses'),
+        lit('rev-fri', weekday: 5, start: '18:30', end: '20:30', type: 'other', season: 'revival_moses'),
+      ];
+      await pump(tester, const MassSchedulePage(), cairo(2027, 6, 23, 10), lits, [rev], scroll: false);
+      expect(find.text('خدمة rev-wed'), findsWidgets);
+      expect(find.text('خدمة rev-fri'), findsNothing);
+    });
   });
 }

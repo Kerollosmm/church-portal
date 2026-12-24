@@ -7,8 +7,11 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/season_preset.dart';
+import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/education_page.dart';
+import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -36,11 +39,12 @@ const _sampleMeetings = [
 List<Override> _baseOverrides({
   required DateTime nowUtc,
   required Override meetingsOverride,
+  FeatureSettings features = FeatureSettings.defaults,
 }) =>
     [
       repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
       settingsProvider.overrideWithValue(const AsyncData(_church)),
-      featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings.defaults)),
+      featuresStreamProvider.overrideWithValue(AsyncData(features)),
       customPagesProvider.overrideWithValue(const AsyncData(<CustomPage>[])),
       nowProvider.overrideWithValue(AsyncData(nowUtc)),
       meetingsOverride,
@@ -60,6 +64,7 @@ Future<void> _pumpEducation(
   });
 
   await tester.pumpWidget(ProviderScope(
+    key: UniqueKey(),
     overrides: overrides,
     child: MaterialApp(
       locale: locale,
@@ -80,6 +85,7 @@ void main() {
   setUpAll(CairoTime.ensureInitialized);
   group('EducationPage stage-group & today filter chips', _registerChipTests);
   group('EducationPage responsive & locale layout', _registerLayoutTests);
+  group('EducationPage meeting pauses & reminders', _registerPauseTests);
 }
 
 void _registerChipTests() {
@@ -222,4 +228,63 @@ Future<void> _testResponsiveLocale(
   expect(find.byKey(const Key('educationFilter-today')), findsOneWidget);
   final dir = Directionality.of(tester.element(find.byKey(const Key('educationFilter-all'))));
   expect(dir, locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr);
+}
+
+void _registerPauseTests() {
+  testWidgets('shows calm Arabic notice during Holy Week and skips paused date for RemindMeButton', _testHolyWeekPause);
+  testWidgets('routes /church-education through FeatureGate for active hideMeetings vs explicitly disabled', _testRoutedHideMeetingsGate);
+}
+
+Future<void> _pumpRoutedEducation(WidgetTester tester, DateTime nowUtc, FeatureSettings features, List<Meeting> meetings) async {
+  tester.view.physicalSize = const Size(1280, 900);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  final container = ProviderContainer(overrides: _baseOverrides(nowUtc: nowUtc, meetingsOverride: meetingsProvider.overrideWithValue(AsyncData(meetings)), features: features));
+  addTearDown(container.dispose);
+  final router = container.read(routerProvider);
+  await tester.pumpWidget(UncontrolledProviderScope(
+    container: container,
+    child: MaterialApp.router(
+      locale: const Locale('ar'), supportedLocales: const [Locale('ar'), Locale('en')], localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: buildTheme(const Locale('ar'), palette: ThemePresets.palettes[ThemePresets.goldenHour]!.normalized(), key: ThemePresets.goldenHour), routerConfig: router,
+    ),
+  ));
+  router.go('/church-education');
+  await tester.pumpAndSettle();
+}
+
+const _friMeeting = Meeting(id: 'm_fri', stage: 'youth', nameAr: 'اجتماع الشباب', nameEn: 'Youth', weekday: 5, start: '19:00');
+
+Future<void> _testHolyWeekPause(WidgetTester tester) async {
+  final holyWed = CairoTime.at(2026, 4, 8, 10 * 60).toUtc();
+  final features = FeatureSettings.fromMap({'push': true, 'pushTypes': ['reminders']});
+  await _pumpEducation(tester, locale: const Locale('ar'), overrides: _baseOverrides(nowUtc: holyWed, meetingsOverride: meetingsProvider.overrideWithValue(const AsyncData([_friMeeting])), features: features));
+  expect(find.byKey(const Key('educationMeetingsPausedNotice')), findsOneWidget);
+  expect(find.textContaining('أسبوع الآلام'), findsOneWidget);
+  expect(CairoTime.calendarDate(tester.widget<RemindMeButton>(find.byType(RemindMeButton)).startsAt), DateTime(2026, 4, 17));
+}
+
+Future<void> _testRoutedHideMeetingsGate(WidgetTester tester) async {
+  final during = CairoTime.at(2026, 6, 4, 10 * 60).toUtc();
+  final before = CairoTime.at(2026, 6, 3, 10 * 60).toUtc();
+  final preset = {
+    'seasonId': 'rev-1', 'seasonKey': 'revival_moses',
+    'startsAt': CairoTime.at(2026, 6, 4, 0).toUtc().toIso8601String(), 'endsAt': CairoTime.at(2026, 6, 11, 0).toUtc().toIso8601String(),
+    'options': [PresetOption.hideMeetings], 'previous': {PresetPrev.meetings: true}, 'staged': const <String, dynamic>{},
+  };
+  await _pumpRoutedEducation(tester, during, FeatureSettings.fromMap({'push': true, 'pushTypes': ['reminders'], 'seasonPreset': preset}), const [_friMeeting]);
+  expect(find.byKey(const Key('educationMeetingsPausedNotice')), findsOneWidget);
+  expect(find.textContaining('الموسم الحالي'), findsOneWidget);
+  expect(find.byKey(const Key('sectionUnavailable')), findsNothing);
+  expect(find.text('اجتماع الشباب'), findsNothing);
+
+  await _pumpRoutedEducation(tester, during, FeatureSettings.fromMap({'sections': {Sections.meetings: false}, 'seasonPreset': preset}), const [_friMeeting]);
+  expect(find.byKey(const Key('sectionUnavailable')), findsOneWidget);
+  expect(find.byKey(const Key('educationMeetingsPausedNotice')), findsNothing);
+  expect(find.text('اجتماع الشباب'), findsNothing);
+
+  await _pumpRoutedEducation(tester, before, FeatureSettings.fromMap({'push': true, 'pushTypes': ['reminders'], 'seasonPreset': preset}), const [_friMeeting]);
+  expect(find.byKey(const Key('educationMeetingsPausedNotice')), findsNothing);
+  expect(find.text('اجتماع الشباب'), findsOneWidget);
+  expect(CairoTime.calendarDate(tester.widget<RemindMeButton>(find.byType(RemindMeButton)).startsAt), DateTime(2026, 6, 12));
 }

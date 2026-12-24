@@ -3,6 +3,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'cairo_time.dart';
 import 'models.dart';
 import 'recurrence_schedule.dart';
+import 'schedule.dart' show isEffectiveSeasonPrayer;
 import 'schedule_index.dart';
 
 bool _instantInSeason(Season s, DateTime instant) {
@@ -376,20 +377,17 @@ bool _hasVisibleWeekdayInWindowIndexed(
   final limitDay = lastDay.isAfter(cutoffDay) ? cutoffDay : lastDay;
   final offset = (l.weekday! - startDay.weekday + 7) % 7;
   var day = CairoTime.at(startDay.year, startDay.month, startDay.day + offset);
-  var sawWeekday = false;
 
   while (!day.isAfter(limitDay)) {
-    if (_isActiveOnWeekdayDay(l, s, day)) {
-      sawWeekday = true;
-      if (!undatedSuppressedOnIndexed(s, l, index, day) &&
-          (!crossCheck || _otherSeasonServiceHidingIndexed(l, s, index, activeSeasonsByKey, day) == null)) {
-        return true;
-      }
+    if (_isActiveOnWeekdayDay(l, s, day) &&
+        !undatedSuppressedOnIndexed(s, l, index, day) &&
+        (!crossCheck || _otherSeasonServiceHidingIndexed(l, s, index, activeSeasonsByKey, day) == null)) {
+      return true;
     }
     day = CairoTime.at(day.year, day.month, day.day + 7);
   }
   if (lastDay.isAfter(cutoffDay)) return true;
-  return !sawWeekday;
+  return false;
 }
 
 bool _datedLiturgyInSeasonIndexed(
@@ -429,6 +427,7 @@ bool _liturgyInSeasonIndexed(
   if (l.date != null) return _datedLiturgyInSeasonIndexed(l, s, index, activeSeasonsByKey);
   if (l.sample && index.seasonHasRealServicesFor(s)) return false;
   if (s.startsAt == null || s.endsAt == null || l.weekday == null) return true;
+  if (!isEffectiveSeasonPrayer(s, l, includeSample: true)) return false;
 
   final ownDated = index.hasOwnDatedRealServiceFor(s);
   var overlappingByKey = const <String, List<Season>>{};

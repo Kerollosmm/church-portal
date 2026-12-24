@@ -378,10 +378,10 @@ void main() {
         'seed_sections_all_off': buildSeed(now: CairoTime.at(2026, 11, 2, 600), features: allOff),
       };
       const expected = <String, String>{
-        'seed_regular_unconfirmed_on': 'fb50617aeb32d79b89f223db2d699583c951937072d5d62804d019f39305dc19',
-        'seed_regular_unconfirmed_off': '67efd19f2a3936388a02ab45cb78824ec0844b2372d23774bfb60bb680daea50',
-        'seed_replacing_nativity': '6d4308ad417502a4b77126bd3e87c3447446d8929cd634322bea0d500dfcb084',
-        'seed_additive_revival': '71276bc1ed6ea4bf8e0c357af50604290a1295eba50b72b3af298e9f703d7dc5',
+        'seed_regular_unconfirmed_on': '398b77b1de570dfc8f6689c743dd6d2be8d89fbbf3d13edebeb3438104c7a0d4',
+        'seed_regular_unconfirmed_off': 'bd87049dbabcaf65f3230d9a8d0a94d28d4397544b61dfd8529640b1b2c0b665',
+        'seed_replacing_nativity': '0e87cc0819e20f46a33e2bcc9d1dda7bf7ea7a2d799fe1ad7e9ba70138e3cf85',
+        'seed_additive_revival': '4ccf26f2079b0cb73ac929e76ec537573b4ab0cf694e02bae8ae5221423d5ff4',
         'seed_sections_all_off': 'acb3396915b4ae96fe69a90d3deb034a1725af22f0101254f45a6b2f5823e438',
       };
       expect({for (final e in cases.entries) e.key: sha(e.value)}, expected);
