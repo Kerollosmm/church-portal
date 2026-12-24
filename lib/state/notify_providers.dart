@@ -103,25 +103,27 @@ List<MeetingOccurrence> computeMeetingOccurrences(
   tz.TZDateTime cNow, {
   FeatureSettings? features,
 }) {
-  final list = <MeetingOccurrence>[];
   final preset = features?.seasonPreset;
-  for (final m in meetings) {
-    if (m.weekday == null) continue;
-    for (var d = 0; d < 60; d++) {
-      final targetDay = CairoTime.at(cNow.year, cNow.month, cNow.day + d);
-      if (m.weekday == targetDay.weekday &&
-          isWithinValidityDates(m.validFrom, m.validUntil, targetDay)) {
-        final sMin = parseHm(m.start) ?? 0;
-        final start = CairoTime.at(targetDay.year, targetDay.month, targetDay.day, sMin);
-        if (isMeetingsPausedAt(start, preset: preset)) continue;
-        final eMin = parseHm(m.end) ?? (sMin + 60);
-        list.add(MeetingOccurrence(
-          m,
-          start,
-          CairoTime.at(targetDay.year, targetDay.month, targetDay.day, eMin),
-          d,
-        ));
-      }
+  return [
+    for (final m in meetings.where((m) => m.weekday != null))
+      ..._meetingOccurrencesFor(m, cNow, preset),
+  ];
+}
+
+List<MeetingOccurrence> _meetingOccurrencesFor(
+  Meeting m, tz.TZDateTime cNow, SeasonPreset? preset,
+) {
+  final list = <MeetingOccurrence>[];
+  final sMin = parseHm(m.start) ?? 0;
+  final eMin = parseHm(m.end) ?? (sMin + 60);
+  for (var d = 0; d < 60; d++) {
+    final targetDay = CairoTime.at(cNow.year, cNow.month, cNow.day + d);
+    final start = CairoTime.at(targetDay.year, targetDay.month, targetDay.day, sMin);
+    if (m.weekday == targetDay.weekday &&
+        isWithinValidityDates(m.validFrom, m.validUntil, targetDay) &&
+        !isMeetingsPausedAt(start, preset: preset)) {
+      final end = CairoTime.at(targetDay.year, targetDay.month, targetDay.day, eMin);
+      list.add(MeetingOccurrence(m, start, end, d));
     }
   }
   return list;
