@@ -4,4 +4,5 @@ import 'app_latest_release_section.dart';
 
 /// Non-web / VM implementation: builds [AppLatestReleaseSection] synchronously
 /// so widget tests inside `FakeAsync` never stall on deferred `loadLibrary()`.
-Widget buildAppReleaseSectionSlot() => const AppLatestReleaseSection();
+Widget buildAppReleaseSectionSlot({bool? isWebOverride}) =>
+    AppLatestReleaseSection(isWebOverride: isWebOverride);

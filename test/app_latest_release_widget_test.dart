@@ -218,59 +218,95 @@ void _registerCardResponsiveTests() {
 void _registerSectionTests() {
   group('AppLatestReleaseSection (public)', () {
     testWidgets(
-      'hides when installSettings.enabled is false',
+      'hides when installSettings.enabled is false on mobile web',
       (tester) => _expectSectionHidden(tester, installEnabled: false),
     );
     testWidgets(
-      'hides when Sections.appRelease is false',
+      'hides when Sections.appRelease is false on mobile web',
       (tester) => _expectSectionHidden(tester, sectionEnabled: false),
     );
     testWidgets(
-      'hides completely on tablet and desktop widths (>= 600) without fetching',
-      (tester) async {
-        addTearDown(tester.view.reset);
-        for (final width in const [600.0, 768.0, 1024.0, 1400.0]) {
-          tester.view.physicalSize = Size(width, 900);
-          tester.view.devicePixelRatio = 1.0;
-          await tester.pumpWidget(ProviderScope(
-            overrides: [
-              installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
-              appReleaseLoaderProvider.overrideWithValue(() async => throw StateError('should not fetch at $width')),
-            ],
-            child: _app(const AppLatestReleaseSection()),
-          ));
-          await tester.pumpAndSettle();
-          expect(find.byKey(const ValueKey('home-app-release-section')), findsNothing, reason: 'width=$width');
-          expect(find.byKey(const ValueKey('app-release-card')), findsNothing, reason: 'width=$width');
-        }
-      },
+      'hides completely on native (!kIsWeb) at mobile widths without fetching',
+      _testSectionHiddenOnNative,
     );
     testWidgets(
-      'shows on mobile widths (< 600) with simplified labels and no build badge',
-      (tester) async {
-        addTearDown(tester.view.reset);
-        for (final width in const [320.0, 390.0, 599.0]) {
-          tester.view.physicalSize = Size(width, 900);
-          tester.view.devicePixelRatio = 1.0;
-          await tester.pumpWidget(ProviderScope(
-            overrides: [
-              installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
-              appReleaseLoaderProvider.overrideWithValue(() async => _testManifest()),
-            ],
-            child: _app(const AppLatestReleaseSection()),
-          ));
-          await tester.pumpAndSettle();
-          expect(find.byKey(const ValueKey('home-app-release-section')), findsOneWidget, reason: 'width=$width');
-          expect(find.byKey(const ValueKey('app-release-card')), findsOneWidget, reason: 'width=$width');
-          expect(find.byKey(const ValueKey('app-release-version')), findsOneWidget, reason: 'width=$width');
-          expect(find.byKey(const ValueKey('app-release-build')), findsNothing, reason: 'width=$width');
-          expect(find.text('هاتف جديد'), findsOneWidget, reason: 'width=$width');
-          expect(find.text('هاتف قديم'), findsOneWidget, reason: 'width=$width');
-        }
-      },
+      'hides completely on tablet and desktop web (>= 600) without fetching',
+      _testSectionHiddenOnWideWeb,
     );
-    testWidgets('transitions loading -> error -> retry -> loaded cleanly on mobile', _testSectionLifecycle);
+    testWidgets(
+      'shows on mobile web (< 600) with simplified labels and no build badge',
+      _testSectionVisibleOnMobileWeb,
+    );
+    testWidgets('transitions loading -> error -> retry -> loaded cleanly on mobile web', _testSectionLifecycle);
   });
+}
+
+Future<void> _testSectionHiddenOnNative(WidgetTester tester) async {
+  addTearDown(tester.view.reset);
+  for (final isWebOverride in const [null, false]) {
+    for (final width in const [320.0, 390.0, 599.0]) {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(ProviderScope(
+        key: UniqueKey(),
+        overrides: [
+          installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+          appReleaseLoaderProvider.overrideWithValue(
+            () async => throw StateError('should not fetch on native at $width'),
+          ),
+        ],
+        child: _app(AppLatestReleaseSection(isWebOverride: isWebOverride)),
+      ));
+      await tester.pumpAndSettle();
+      final reason = 'isWebOverride=$isWebOverride width=$width';
+      expect(find.byKey(const ValueKey('home-app-release-section')), findsNothing, reason: reason);
+      expect(find.byKey(const ValueKey('app-release-card')), findsNothing, reason: reason);
+      expect(tester.getSize(find.byType(AppLatestReleaseSection)), Size.zero, reason: reason);
+    }
+  }
+}
+
+Future<void> _testSectionHiddenOnWideWeb(WidgetTester tester) async {
+  addTearDown(tester.view.reset);
+  for (final width in const [600.0, 768.0, 1024.0, 1400.0]) {
+    tester.view.physicalSize = Size(width, 900);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pumpWidget(ProviderScope(
+      key: UniqueKey(),
+      overrides: [
+        installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+        appReleaseLoaderProvider.overrideWithValue(() async => throw StateError('should not fetch at $width')),
+      ],
+      child: _app(const AppLatestReleaseSection(isWebOverride: true)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-app-release-section')), findsNothing, reason: 'width=$width');
+    expect(find.byKey(const ValueKey('app-release-card')), findsNothing, reason: 'width=$width');
+    expect(tester.getSize(find.byType(AppLatestReleaseSection)), Size.zero, reason: 'width=$width');
+  }
+}
+
+Future<void> _testSectionVisibleOnMobileWeb(WidgetTester tester) async {
+  addTearDown(tester.view.reset);
+  for (final width in const [320.0, 390.0, 599.0]) {
+    tester.view.physicalSize = Size(width, 900);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pumpWidget(ProviderScope(
+      key: UniqueKey(),
+      overrides: [
+        installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+        appReleaseLoaderProvider.overrideWithValue(() async => _testManifest()),
+      ],
+      child: _app(const AppLatestReleaseSection(isWebOverride: true)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-app-release-section')), findsOneWidget, reason: 'width=$width');
+    expect(find.byKey(const ValueKey('app-release-card')), findsOneWidget, reason: 'width=$width');
+    expect(find.byKey(const ValueKey('app-release-version')), findsOneWidget, reason: 'width=$width');
+    expect(find.byKey(const ValueKey('app-release-build')), findsNothing, reason: 'width=$width');
+    expect(find.text('هاتف جديد'), findsOneWidget, reason: 'width=$width');
+    expect(find.text('هاتف قديم'), findsOneWidget, reason: 'width=$width');
+  }
 }
 
 Future<void> _expectSectionHidden(
@@ -290,7 +326,7 @@ Future<void> _expectSectionHidden(
       installSettingsProvider.overrideWithValue(InstallSettings(enabled: installEnabled)),
       appReleaseLoaderProvider.overrideWithValue(() async => throw StateError('should not fetch')),
     ],
-    child: _app(const AppLatestReleaseSection()),
+    child: _app(const AppLatestReleaseSection(isWebOverride: true)),
   ));
   await tester.pumpAndSettle();
   expect(find.byKey(const ValueKey('home-app-release-section')), findsNothing);
@@ -311,7 +347,7 @@ Future<void> _testSectionLifecycle(WidgetTester tester) async {
         return Future.value(_testManifest(version: '1.5.2', build: 19));
       }),
     ],
-    child: _app(const AppLatestReleaseSection()),
+    child: _app(const AppLatestReleaseSection(isWebOverride: true)),
   ));
   await tester.pump();
   expect(find.byKey(const ValueKey('app-release-loading')), findsOneWidget);
@@ -327,59 +363,79 @@ Future<void> _testSectionLifecycle(WidgetTester tester) async {
   expect(calls, 2);
 }
 
+Widget _buildHomeApp({bool? isWebOverride, bool failOnFetch = false}) {
+  final seed = SeedData(const {
+    'settings': {
+      'church': {
+        'nameAr': 'كنيسة القديسين مكسيموس ودوماديوس',
+        'nameEn': 'Sts. Maximus & Domadius Church',
+      },
+      'features': {
+        'heroMotion': false,
+        'installPrompt': true,
+        'sections': {'appRelease': true},
+        'homeOrder': <String>[],
+      },
+    },
+  });
+  final router = GoRouter(
+    initialLocation: '/',
+    routes: [
+      GoRoute(path: '/', builder: (_, _) => Scaffold(body: HomePage(isWebOverride: isWebOverride))),
+    ],
+  );
+  return ProviderScope(
+    key: UniqueKey(),
+    overrides: [
+      repositoryProvider.overrideWithValue(SeedRepository(seed)),
+      featuresProvider.overrideWithValue(FeatureSettings.fromMap({
+        'heroMotion': false,
+        'installPrompt': true,
+        'sections': {Sections.appRelease: true},
+        'homeOrder': const <String>[],
+      })),
+      installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+      appReleaseLoaderProvider.overrideWithValue(
+        failOnFetch ? () async => throw StateError('should not fetch') : () async => _testManifest(),
+      ),
+    ],
+    child: MaterialApp.router(
+      locale: const Locale('ar'),
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: buildTheme(const Locale('ar')),
+      routerConfig: router,
+    ),
+  );
+}
+
 void _registerHomePageVisibilityTests() {
   testWidgets(
-    'HomePage hides home-appRelease on desktop and tablet (>= 600) and shows it on mobile (< 600)',
+    'HomePage hides home-appRelease completely on native (!kIsWeb) at mobile width without fetching',
     (tester) async {
       addTearDown(tester.view.reset);
-      final seed = SeedData(const {
-        'settings': {
-          'church': {
-            'nameAr': 'كنيسة القديسين مكسيموس ودوماديوس',
-            'nameEn': 'Sts. Maximus & Domadius Church',
-          },
-          'features': {
-            'heroMotion': false,
-            'installPrompt': true,
-            'sections': {'appRelease': true},
-            'homeOrder': <String>[],
-          },
-        },
-      });
-
-      Widget buildHome() {
-        final router = GoRouter(
-          initialLocation: '/',
-          routes: [
-            GoRoute(path: '/', builder: (_, _) => const Scaffold(body: HomePage())),
-          ],
-        );
-        return ProviderScope(
-          overrides: [
-            repositoryProvider.overrideWithValue(SeedRepository(seed)),
-            featuresProvider.overrideWithValue(FeatureSettings.fromMap({
-              'heroMotion': false,
-              'installPrompt': true,
-              'sections': {Sections.appRelease: true},
-              'homeOrder': const <String>[],
-            })),
-            installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
-            appReleaseLoaderProvider.overrideWithValue(() async => _testManifest()),
-          ],
-          child: MaterialApp.router(
-            locale: const Locale('ar'),
-            supportedLocales: const [Locale('ar'), Locale('en')],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            theme: buildTheme(const Locale('ar')),
-            routerConfig: router,
-          ),
-        );
+      for (final isWebOverride in const [null, false]) {
+        tester.view.physicalSize = const Size(390, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        await tester.pumpWidget(_buildHomeApp(isWebOverride: isWebOverride, failOnFetch: true));
+        await tester.pumpAndSettle();
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -1500));
+        await tester.pumpAndSettle();
+        final reason = 'isWebOverride=$isWebOverride';
+        expect(find.byKey(const ValueKey('home-appRelease')), findsNothing, reason: reason);
+        expect(find.byKey(const ValueKey('home-app-release-section')), findsNothing, reason: reason);
+        expect(find.byKey(const ValueKey('app-release-card')), findsNothing, reason: reason);
       }
-
+    },
+  );
+  testWidgets(
+    'HomePage hides home-appRelease on desktop/tablet web (>= 600) and shows it on mobile web (< 600)',
+    (tester) async {
+      addTearDown(tester.view.reset);
       for (final width in const [1280.0, 768.0, 600.0]) {
         tester.view.physicalSize = Size(width, 2400);
         tester.view.devicePixelRatio = 1.0;
-        await tester.pumpWidget(buildHome());
+        await tester.pumpWidget(_buildHomeApp(isWebOverride: true, failOnFetch: true));
         await tester.pumpAndSettle();
         await tester.drag(find.byType(CustomScrollView), const Offset(0, -1500));
         await tester.pumpAndSettle();
@@ -390,7 +446,7 @@ void _registerHomePageVisibilityTests() {
 
       tester.view.physicalSize = const Size(390, 2400);
       tester.view.devicePixelRatio = 1.0;
-      await tester.pumpWidget(buildHome());
+      await tester.pumpWidget(_buildHomeApp(isWebOverride: true));
       await tester.pumpAndSettle();
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -1500));
       await tester.pumpAndSettle();

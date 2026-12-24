@@ -1,6 +1,7 @@
 // Deferred public "آخر إصدار التطبيق" section for HomePage (Golden Rule 12).
 // Reads strictly from `/app/android/version.json` via [appReleaseManifestProvider].
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -22,20 +23,25 @@ const Map<String, List<String>> _appReleaseSectionStrings = {
 };
 
 /// Public website app-download / latest-release section.
-/// Hidden when `Sections.appRelease` or `installPrompt` is switched off in `/admin`.
+/// Shown only on mobile web (`kIsWeb` and width `< 600`), and hidden when
+/// `Sections.appRelease` or `installPrompt` is switched off in `/admin`.
 class AppLatestReleaseSection extends ConsumerWidget {
   final ReleaseDownloadHandler? onDownload;
+  @visibleForTesting
+  final bool? isWebOverride;
 
   const AppLatestReleaseSection({
     super.key,
     this.onDownload,
+    this.isWebOverride,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     registerStrings(_appReleaseSectionStrings);
     registerStrings(appLatestReleaseStrings);
-    if (MediaQuery.sizeOf(context).width >= 600) return const SizedBox.shrink();
+    final isWeb = isWebOverride ?? kIsWeb;
+    if (!isWeb || MediaQuery.sizeOf(context).width >= 600) return const SizedBox.shrink();
     final sectionOn = ref.watch(featuresProvider.select((f) => f.enabled(Sections.appRelease)));
     final installEnabled = ref.watch(installSettingsProvider.select((s) => s.enabled));
     if (!sectionOn || !installEnabled) return const SizedBox.shrink();
