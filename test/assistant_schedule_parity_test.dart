@@ -89,6 +89,7 @@ void main() {
       final prompt = _buildPrompt(
         now: DateTime.parse(c['nowUtc'] as String),
         seasons: [season],
+        liturgies: [Liturgy.fromMap('hw-1', {'nameAr': 'بصخة', 'nameEn': 'Pascha', 'type': 'other', 'seasonKey': 'holy_week', 'date': '2027-04-02', 'start': '18:00', 'end': '20:00'})],
       );
       expect(prompt, contains(c['expectedHeaderSubstring'] as String));
     });
@@ -102,7 +103,7 @@ void main() {
         seasons: [season],
       );
       expect(prompt, isNot(contains(c['forbiddenSubstring'] as String)));
-      expect(prompt, contains('No season services are listed yet (see the weekday replacement rules below).'));
+      expect(prompt, contains('No season services are listed yet: regular services continue.'));
     });
 
     test('season program metadata is rendered and invalidates assistantProgrammeSignature', () {

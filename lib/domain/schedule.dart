@@ -286,7 +286,7 @@ bool isEffectiveSeasonPrayer(Season s, Liturgy l, {bool includeSample = false}) 
 int countEffectiveSeasonPrayers(Season s, Iterable<Liturgy> liturgies) =>
     liturgies.where((l) => isEffectiveSeasonPrayer(s, l)).length;
 
-bool _seasonHasVisibleWindowPrayer(Season s, ScheduleIndex index) =>
+bool seasonHasVisibleWindowPrayer(Season s, ScheduleIndex index) =>
     index.seasonalByKey[s.key]?.all.any((l) => isEffectiveSeasonPrayer(s, l, includeSample: true)) ?? false;
 
 Set<Season> _collectReplacingSeasonsForDay(
@@ -297,7 +297,7 @@ Set<Season> _collectReplacingSeasonsForDay(
 ) {
   final replacing = <Season>{
     for (final s in active)
-      if (s.replacesOn(dayStart) && _isBoundedSeason(s) && _seasonHasVisibleWindowPrayer(s, index)) s,
+      if (s.replacesOn(dayStart) && _isBoundedSeason(s) && seasonHasVisibleWindowPrayer(s, index)) s,
   };
   for (final c in candidates) {
     if (!c.occ.liturgy.visible) continue;

@@ -318,10 +318,13 @@ void main() {
 // CodeRabbit on PR #47.
 void reviewFixes() {
   group('CodeRabbit on PR #47', () {
-    test('prompt: a bounded full-override season with no service listed is named with its dates', () {
+    test('prompt: a bounded full-override season with no visible in-window prayer keeps regulars, and replaces once one exists', () {
       final p = prompt(regular, [hw27], cairo(2027, 4, 20, 10));
-      expect(p, contains('[REPLACES regular schedule]'));
-      expect(p, contains('- No season services are listed yet: regular services are NOT held between these dates.'));
+      expect(p, contains('[ADDITIVE — regular services continue]'));
+      expect(p, contains('- No season services are listed yet: regular services continue.'));
+      expect(p, isNot(contains('[REPLACES regular schedule]')));
+      final withPrayer = prompt([...regular, lit('hw1', date: DateTime(2027, 4, 26), start: '08:00', end: '10:00', season: 'holy_week')], [hw27], cairo(2027, 4, 20, 10));
+      expect(withPrayer, contains('[REPLACES regular schedule]'));
     });
 
     test('prompt: an open-ended full-override season is labelled as replacing only on its service days', () {
