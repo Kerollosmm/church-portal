@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -35,7 +36,10 @@ const Map<String, List<String>> _homeStrings = {
 };
 
 class HomePage extends ConsumerWidget {
-  const HomePage({super.key});
+  @visibleForTesting
+  final bool? isWebOverride;
+
+  const HomePage({super.key, this.isWebOverride});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -45,6 +49,7 @@ class HomePage extends ConsumerWidget {
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 900;
     final isMobile = width < 600;
+    final isWeb = isWebOverride ?? kIsWeb;
     final blocks = features.visibleHomeBlocks;
 
     // The verse of the day lives in the hero ([HeroVerse]). The top event of
@@ -103,11 +108,11 @@ class HomePage extends ConsumerWidget {
       children.add(const KeyedSubtree(key: ValueKey('home-featuredPages'), child: _FeaturedPages()));
     }
     if (!patronsPlaced) children.add(const KeyedSubtree(key: ValueKey('home-patrons'), child: _PatronsTeaser()));
-    if (isMobile && features.enabled(Sections.appRelease) && features.install.enabled) {
+    if (isWeb && isMobile && features.enabled(Sections.appRelease) && features.install.enabled) {
       children.add(
-        const KeyedSubtree(
-          key: ValueKey('home-appRelease'),
-          child: _DeferredAppReleaseSection(),
+        KeyedSubtree(
+          key: const ValueKey('home-appRelease'),
+          child: _DeferredAppReleaseSection(isWebOverride: isWebOverride),
         ),
       );
     }
@@ -267,13 +272,14 @@ class _DeferredTopEvent extends StatelessWidget {
 }
 
 class _DeferredAppReleaseSection extends StatelessWidget {
-  const _DeferredAppReleaseSection();
+  final bool? isWebOverride;
+  const _DeferredAppReleaseSection({this.isWebOverride});
 
   @override
   Widget build(BuildContext context) => _DeferredHomeSection(
         storageKey: 'appRelease',
         placeholder: const SizedBox(height: 160),
-        builder: (_) => buildAppReleaseSectionSlot(),
+        builder: (_) => buildAppReleaseSectionSlot(isWebOverride: isWebOverride),
       );
 }
 
