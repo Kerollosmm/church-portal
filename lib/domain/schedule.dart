@@ -273,16 +273,21 @@ bool _prayerInSeasonWindow(Season s, Liturgy l, int m) {
   return t.isBefore(end);
 }
 
-bool isEffectiveSeasonPrayer(Season s, Liturgy l) {
+bool isEffectiveSeasonPrayer(Season s, Liturgy l, {bool includeSample = false}) {
   final key = s.key.trim(), m = l.startMinutes;
-  return key.isNotEmpty && l.visible && !l.sample && m != null && (l.seasonKey ?? '').trim() == key && _prayerInSeasonWindow(s, l, m);
+  return key.isNotEmpty &&
+      l.visible &&
+      (includeSample || !l.sample) &&
+      m != null &&
+      (l.seasonKey ?? '').trim() == key &&
+      _prayerInSeasonWindow(s, l, m);
 }
 
 int countEffectiveSeasonPrayers(Season s, Iterable<Liturgy> liturgies) =>
     liturgies.where((l) => isEffectiveSeasonPrayer(s, l)).length;
 
-bool _seasonHasEffectivePrayer(Season s, ScheduleIndex index) =>
-    index.seasonalByKey[s.key]?.all.any((l) => isEffectiveSeasonPrayer(s, l)) ?? false;
+bool _seasonHasVisibleWindowPrayer(Season s, ScheduleIndex index) =>
+    index.seasonalByKey[s.key]?.all.any((l) => isEffectiveSeasonPrayer(s, l, includeSample: true)) ?? false;
 
 Set<Season> _collectReplacingSeasonsForDay(
   List<Season> active,
@@ -292,10 +297,10 @@ Set<Season> _collectReplacingSeasonsForDay(
 ) {
   final replacing = <Season>{
     for (final s in active)
-      if (s.replacesOn(dayStart) && _isBoundedSeason(s) && _seasonHasEffectivePrayer(s, index)) s,
+      if (s.replacesOn(dayStart) && _isBoundedSeason(s) && _seasonHasVisibleWindowPrayer(s, index)) s,
   };
   for (final c in candidates) {
-    if (!c.occ.liturgy.visible || c.occ.liturgy.sample) continue;
+    if (!c.occ.liturgy.visible) continue;
     for (final s in c.windows) {
       if (s.replacesOn(dayStart)) replacing.add(s);
     }

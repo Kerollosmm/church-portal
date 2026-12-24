@@ -383,13 +383,13 @@ void reviewFixes() {
       expect(occIds(lits, [replacing, additive], cairo(2027, 4, 30)), ['fri-early']);
     });
 
-    test('active replace seasons with 0 effective prayers do not wipe regular masses', () {
+    test('active replace seasons with 0 visible in-window prayers do not wipe regular masses', () {
       final full = Season(id: 'f', key: 'pascha', nameAr: 'ق', nameEn: 'P', startsAt: cairo(2027, 4, 25), endsAt: cairo(2027, 5, 1), replacesRegular: true);
       final weekdays = Season(id: 'w', key: 'great_lent', nameAr: 'ص', nameEn: 'L', startsAt: cairo(2027, 4, 25), endsAt: cairo(2027, 5, 1), replacesRegular: false, replaceWeekdays: const [4, 5]);
       final dates = Season(id: 'd', key: 'apostles', nameAr: 'ر', nameEn: 'A', startsAt: cairo(2027, 4, 25), endsAt: cairo(2027, 5, 1), replacesRegular: false, replaceDates: const ['2027-04-29']);
-      final lits = [...regular, lit('p-s', date: DateTime(2027, 4, 29), start: '08:00', end: '10:00', season: 'pascha', sample: true), Liturgy(id: 'w-h', type: 'mass', nameAr: 'h', nameEn: 'h', date: DateTime(2027, 4, 29), start: '08:00', end: '10:00', seasonKey: 'great_lent', visible: false), lit('d-o', date: DateTime(2027, 5, 1), start: '00:00', end: '02:00', season: 'apostles')];
+      final lits = [...regular, Liturgy(id: 'w-h', type: 'mass', nameAr: 'h', nameEn: 'h', date: DateTime(2027, 4, 29), start: '08:00', end: '10:00', seasonKey: 'great_lent', visible: false), lit('d-o', date: DateTime(2027, 5, 1), start: '00:00', end: '02:00', season: 'apostles')];
       expect([occIds(lits, [full], cairo(2027, 4, 30)), occIds(lits, [weekdays], cairo(2027, 4, 30)), occIds(lits, [dates], cairo(2027, 4, 29))], [['fri-1', 'fri-2', 'fri-kids'], ['fri-1', 'fri-2', 'fri-kids'], ['thu-1']]);
-      expect(countEffectiveSeasonPrayers(full, [...lits, lit('ok-start', date: DateTime(2027, 4, 25), start: '00:00', end: '02:00', season: 'pascha'), lit('before', date: DateTime(2027, 4, 24), start: '07:00', end: '09:00', season: 'pascha')]), 1);
+      expect(countEffectiveSeasonPrayers(full, [...lits, lit('p-s', date: DateTime(2027, 4, 29), start: '08:00', end: '10:00', season: 'pascha', sample: true), lit('ok-start', date: DateTime(2027, 4, 25), start: '00:00', end: '02:00', season: 'pascha'), lit('before', date: DateTime(2027, 4, 24), start: '07:00', end: '09:00', season: 'pascha')]), 1);
     });
   });
 }
