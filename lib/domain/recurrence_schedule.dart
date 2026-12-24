@@ -92,7 +92,8 @@ DateTime? _pickEarliest(DateTime? current, DateTime? candidate) {
 }
 
 /// Whether [instant] falls in computed Holy Week (Palm Sunday–Bright Saturday, Cairo).
-bool isHolyWeekDate(DateTime instant) => holyWeekDayName(CairoTime.calendarDate(instant), arabic: true) != null;
+bool isHolyWeekDate(DateTime instant) =>
+    holyWeekDayName(CairoTime.calendarDate(CairoTime.fromInstant(instant)), arabic: true) != null;
 
 /// Whether meetings are paused at [instant] (computed Holy Week or active `hideMeetings` preset).
 bool isMeetingsPausedAt(DateTime instant, {SeasonPreset? preset}) {

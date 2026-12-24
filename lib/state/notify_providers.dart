@@ -96,34 +96,27 @@ List<LiturgyOccurrence> computeLiturgyOccurrences(
       now: cNow,
     );
 
-/// Computes meeting occurrences for up to 60 days in Cairo time, skipping
-/// dates when meetings are paused (computed Holy Week or active `hideMeetings`).
+/// Computes meeting occurrences for up to 60 days in Cairo time.
 List<MeetingOccurrence> computeMeetingOccurrences(
   List<Meeting> meetings,
-  tz.TZDateTime cNow, {
-  FeatureSettings? features,
-}) {
-  final preset = features?.seasonPreset;
-  return [
-    for (final m in meetings.where((m) => m.weekday != null))
-      ..._meetingOccurrencesFor(m, cNow, preset),
-  ];
-}
-
-List<MeetingOccurrence> _meetingOccurrencesFor(
-  Meeting m, tz.TZDateTime cNow, SeasonPreset? preset,
+  tz.TZDateTime cNow,
 ) {
   final list = <MeetingOccurrence>[];
-  final sMin = parseHm(m.start) ?? 0;
-  final eMin = parseHm(m.end) ?? (sMin + 60);
-  for (var d = 0; d < 60; d++) {
-    final targetDay = CairoTime.at(cNow.year, cNow.month, cNow.day + d);
-    final start = CairoTime.at(targetDay.year, targetDay.month, targetDay.day, sMin);
-    if (m.weekday == targetDay.weekday &&
-        isWithinValidityDates(m.validFrom, m.validUntil, targetDay) &&
-        !isMeetingsPausedAt(start, preset: preset)) {
-      final end = CairoTime.at(targetDay.year, targetDay.month, targetDay.day, eMin);
-      list.add(MeetingOccurrence(m, start, end, d));
+  for (final m in meetings) {
+    if (m.weekday == null) continue;
+    for (var d = 0; d < 60; d++) {
+      final targetDay = CairoTime.at(cNow.year, cNow.month, cNow.day + d);
+      if (m.weekday == targetDay.weekday &&
+          isWithinValidityDates(m.validFrom, m.validUntil, targetDay)) {
+        final sMin = parseHm(m.start) ?? 0;
+        final eMin = parseHm(m.end) ?? (sMin + 60);
+        list.add(MeetingOccurrence(
+          m,
+          CairoTime.at(targetDay.year, targetDay.month, targetDay.day, sMin),
+          CairoTime.at(targetDay.year, targetDay.month, targetDay.day, eMin),
+          d,
+        ));
+      }
     }
   }
   return list;
@@ -576,7 +569,7 @@ class NotifyPlanner {
       final exactAllowed = await notifier.canScheduleExactAlarms();
 
       final liturgyOccurrences = computeLiturgyOccurrences(liturgies, seasons, cNow);
-      final meetingOccurrences = computeMeetingOccurrences(meetings, cNow, features: features);
+      final meetingOccurrences = computeMeetingOccurrences(meetings, cNow);
 
       final cachedReadings = loadCachedReadingsFromStorage(sp, cNow);
 
@@ -716,7 +709,7 @@ Future<bool> executeReplenishmentTask({
 
   final cNow = CairoTime.fromInstant(effectiveNow);
   final liturgyOccurrences = computeLiturgyOccurrences(snapshot.liturgies, snapshot.seasons, cNow);
-  final meetingOccurrences = computeMeetingOccurrences(snapshot.meetings, cNow, features: snapshot.features);
+  final meetingOccurrences = computeMeetingOccurrences(snapshot.meetings, cNow);
   final cachedReadings = loadCachedReadingsFromStorage(sp, cNow);
 
   // The worker runs in its own isolate: the plugin there has not been initialised yet.
