@@ -176,7 +176,11 @@ Future<GoRouter> _pumpAsk(WidgetTester tester, [_AskOptions? options]) async {
       overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
         settingsProvider.overrideWithValue(const AsyncData(_church)),
-        featuresStreamProvider.overrideWithValue(AsyncData(cfg.features)),
+        featuresStreamProvider.overrideWithValue(AsyncData(
+          cfg.activeSeasonKeys.isEmpty
+              ? cfg.features
+              : FeatureSettings.fromMap({'seasonPreset': {'seasonId': 's', 'seasonKey': cfg.activeSeasonKeys, 'startsAt': DateTime.utc(2020), 'endsAt': DateTime.utc(2030)}}),
+        )),
         assistantSettingsProvider.overrideWithValue(AsyncData(cfg.assistantSettings)),
         assistantVisibleProvider.overrideWithValue(true),
         activeSeasonKeysProvider.overrideWithValue(cfg.activeSeasonKeys),

@@ -4,7 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/launch.dart';
 import '../../core/theme.dart';
-import '../../domain/bidi.dart' show ltrIsolate, stripBidiMarks;
+import '../../domain/bidi.dart' show formatWesternBidi, ltrIsolate, stripBidiMarks;
+import '../../domain/rules.dart' show normalizeDigits;
 import '../../domain/simple_markdown.dart';
 
 /// Renders the assistant's reply as the safe Markdown subset of
@@ -19,7 +20,8 @@ import '../../domain/simple_markdown.dart';
 class SafeMarkdown extends StatefulWidget {
   final String data;
   final TextStyle style;
-  const SafeMarkdown(this.data, {super.key, required this.style});
+  final bool westernBidi;
+  const SafeMarkdown(this.data, {super.key, required this.style, this.westernBidi = false});
 
   @override
   State<SafeMarkdown> createState() => _SafeMarkdownState();
@@ -28,6 +30,9 @@ class SafeMarkdown extends StatefulWidget {
 typedef _SafeLinkEntry = ({String target, String label});
 
 final _hasThreeDigitsRe = RegExp(r'(?:[0-9٠-٩].*){3}');
+final _westernBidiTokenRe = RegExp(
+  r'\u2066([^\u2069]*)\u2069|\+?[0-9٠-٩۰-۹]+(?:[:./\-–—][0-9٠-٩۰-۹]+|[\s\-][0-9٠-٩۰-۹]+)*',
+);
 
 class _SafeMarkdownState extends State<SafeMarkdown> {
   final List<TapGestureRecognizer> _recognizers = [];
@@ -94,7 +99,15 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
     ];
   }
 
-  InlineSpan _span(MdInline r, Color linkColor) {
+  String _formatText(String text, TextDirection dir) {
+    if (!widget.westernBidi || text.isEmpty) return text;
+    if (dir == TextDirection.rtl) {
+      return text.replaceAllMapped(_westernBidiTokenRe, (m) => formatWesternBidi(m[1] ?? m[0]!));
+    }
+    return normalizeDigits(text);
+  }
+
+  InlineSpan _span(MdInline r, Color linkColor, TextDirection dir) {
     var style = TextStyle(
       fontWeight: r.bold ? FontWeight.w700 : null,
       fontStyle: r.italic ? FontStyle.italic : null,
@@ -114,24 +127,23 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
       rec = t;
     }
     return TextSpan(
-      text: r.text,
+      text: _formatText(r.text, dir),
       style: style,
       recognizer: rec,
       mouseCursor: rec == null ? null : SystemMouseCursors.click,
     );
   }
 
-  String _pillLabel(_SafeLinkEntry entry) {
+  String _pillLabel(_SafeLinkEntry entry, TextDirection dir) {
     final target = entry.target;
     if (target.toLowerCase().startsWith('tel:')) {
       final number = target.substring(4).trim();
       final cleanLabel = stripBidiMarks(entry.label).trim();
-      if (_hasThreeDigitsRe.hasMatch(cleanLabel)) {
-        return ltrIsolate(cleanLabel);
-      }
-      return '$cleanLabel · ${ltrIsolate(number)}';
+      final iso = widget.westernBidi ? formatWesternBidi : ltrIsolate;
+      if (_hasThreeDigitsRe.hasMatch(cleanLabel)) return iso(cleanLabel);
+      return '$cleanLabel · ${iso(number)}';
     }
-    return entry.label;
+    return _formatText(entry.label, dir);
   }
 
   (IconData leading, IconData? trailing) _pillIcons(String target) {
@@ -164,7 +176,7 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
     return (Icons.link_rounded, Icons.open_in_new_rounded);
   }
 
-  Widget _buildLinkPill(BuildContext context, int index, _SafeLinkEntry entry) {
+  Widget _buildLinkPill(BuildContext context, int index, _SafeLinkEntry entry, TextDirection dir) {
     final pal = context.pal;
     final poster = pal.poster;
     final (leading, trailing) = _pillIcons(entry.target);
@@ -172,7 +184,7 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
     final bg = pal.dark ? pal.surfaceAlt : pal.surface;
     final border = pal.dark ? pal.controlBorder : poster.goldBorder;
     final radius = BorderRadius.circular(999);
-    final label = _pillLabel(entry);
+    final label = _pillLabel(entry, dir);
     final lowerTarget = entry.target.toLowerCase();
     final isExternal = lowerTarget.startsWith('http://') || lowerTarget.startsWith('https://');
     return Semantics(
@@ -241,7 +253,7 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
     for (var i = 0; i < blocks.length; i++) {
       final b = blocks[i];
       final text = Text.rich(
-        TextSpan(children: b.spans.map((s) => _span(s, linkColor)).toList()),
+        TextSpan(children: b.spans.map((s) => _span(s, linkColor, dir)).toList()),
         style: widget.style,
       );
       final gap = i == 0 ? 0.0 : (b.kind == MdBlockKind.paragraph || b.kind == MdBlockKind.heading ? 8.0 : 4.0);
@@ -253,7 +265,7 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
               constraints: BoxConstraints(minWidth: b.kind == MdBlockKind.bullet ? 16 : 24),
               child: Padding(
                 padding: const EdgeInsetsDirectional.only(end: 6),
-                child: Text(b.kind == MdBlockKind.bullet ? '•' : b.marker, style: widget.style),
+                child: Text(b.kind == MdBlockKind.bullet ? '•' : _formatText(b.marker, dir), style: widget.style),
               ),
             ),
             Expanded(child: text),
@@ -280,7 +292,7 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (var i = 0; i < links.length; i++) _buildLinkPill(context, i, links[i]),
+                for (var i = 0; i < links.length; i++) _buildLinkPill(context, i, links[i], dir),
               ],
             ),
           ],
