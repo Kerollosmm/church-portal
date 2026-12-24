@@ -773,6 +773,12 @@ class DocEditorState extends State<DocEditor> {
     _loadSeasonProgramDrafts(key);
   }
 
+  List<Liturgy> _effectivePrayerCandidates(String key) {
+    if (!_isSeasonWorkspace) return [for (final s in widget.linkedServices) if (!isSoftDeleted(s.data)) Liturgy.fromMap(s.id, s.data)];
+    final sampleIds = {for (final s in widget.linkedServices) if (s.data['sample'] == true) s.id};
+    return [for (var i = 0; i < _wsProgramDrafts.length; i++) Liturgy.fromMap(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, {..._wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: key, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null)), if (sampleIds.contains(_wsProgramDrafts[i].docId)) 'sample': true})];
+  }
+
   List<AdminDoc> _stagedSeasonServices(String key) {
     final trimmed = key.trim();
     if (trimmed.isEmpty) {
@@ -2220,18 +2226,7 @@ class DocEditorState extends State<DocEditor> {
     if (widget.def?.name == 'seasons') {
       final draft = _draftSeason(data);
       if (draft.active) {
-        final key = draft.key.trim();
-        final prayerCount = _isSeasonWorkspace
-            ? _wsProgramDrafts.where((d) => d.visible).length
-            : (key.isEmpty
-                ? 0
-                : [
-                    for (final s in widget.linkedServices)
-                      if (!isSoftDeleted(s.data) &&
-                          s.data['visible'] != false &&
-                          '${s.data['seasonKey'] ?? ''}'.trim() == key)
-                        s,
-                  ].length);
+        final prayerCount = countEffectiveSeasonPrayers(draft, _effectivePrayerCandidates(draft.key.trim()));
         final guard = evaluateSeasonReplaceGuardrails(
           season: draft,
           replacesRegular: data['replacesRegular'] == true,

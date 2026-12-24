@@ -82,6 +82,7 @@ Future<void> _verifySeasonOverlapSaves(WidgetTester tester, CollectionDef def, L
     fields: def.fields,
     def: def,
     existingDocs: siblings,
+    linkedServices: [AdminDoc('rm1', {'type': 'mass', 'nameAr': 'قداس', 'seasonKey': 'revival_moses', 'date': CairoTime.at(2027, 7, 1, 0).toUtc(), 'start': '07:00'})],
     data: {
       'key': 'revival_moses',
       'nameAr': 'نهضة الأنبا موسى',
