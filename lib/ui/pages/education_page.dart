@@ -39,10 +39,8 @@ String _filterLabel(BuildContext context, String key) {
   return context.tr('otherStages');
 }
 
-SeasonPreset? _hideMeetingsPreset(FeatureSettings f) {
-  final p = f.seasonPreset;
-  return p != null && p.has(PresetOption.hideMeetings) ? p : null;
-}
+SeasonPreset? _hideMeetingsPreset(FeatureSettings f) =>
+    f.seasonPreset?.has(PresetOption.hideMeetings) == true ? f.seasonPreset : null;
 
 class EducationPage extends ConsumerStatefulWidget {
   final String? initialFilter;
@@ -146,26 +144,17 @@ class _EducationPageState extends ConsumerState<EducationPage> {
     ];
   }
 
-  Widget _buildPausedNotice(BuildContext context, {required bool holyWeek}) {
+  Widget _buildPausedNotice(BuildContext context) {
     final pal = context.pal;
-    final text = holyWeek
-        ? context.pick(
-            'الاجتماعات ومدارس الأحد متوقفة مؤقتًا خلال أسبوع الآلام، وتُستأنف بمشيئة الله في الأسبوع التالي.',
-            'Sunday school & meetings are paused during Holy Week and will resume the following week.',
-          )
-        : context.pick(
-            'الاجتماعات ومدارس الأحد متوقفة مؤقتًا خلال الموسم الحالي، وتُستأنف بمشيئة الله بعد انتهاء الموسم.',
-            'Sunday school & meetings are paused during the current season and will resume once it ends.',
-          );
+    final text = context.pick(
+      'الاجتماعات ومدارس الأحد متوقفة مؤقتًا خلال أسبوع الآلام، وتُستأنف بمشيئة الله في الأسبوع التالي.',
+      'Sunday school & meetings are paused during Holy Week and will resume the following week.',
+    );
     return Container(
       key: const Key('educationMeetingsPausedNotice'),
       margin: const EdgeInsets.only(bottom: Space.m),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: pal.surfaceAlt,
-        borderRadius: BorderRadius.circular(14),
-        border: BorderDirectional(start: BorderSide(color: pal.primary, width: 4)),
-      ),
+      decoration: BoxDecoration(color: pal.surfaceAlt, borderRadius: BorderRadius.circular(14), border: BorderDirectional(start: BorderSide(color: pal.primary, width: 4))),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Icon(Icons.info_outline_rounded, color: pal.primary, size: 20),
         const SizedBox(width: 10),
@@ -179,11 +168,6 @@ class _EducationPageState extends ConsumerState<EducationPage> {
     final cairoDate = ref.watch(cairoDateProvider);
     final cairoNow = CairoTime.fromInstant(cairoDate);
     final meetings = ref.watch(meetingsProvider).value;
-    final pausePreset = ref.watch(featuresProvider.select(_hideMeetingsPreset));
-    final inHolyWeek = isHolyWeekDate(cairoNow);
-    final isPaused = inHolyWeek ||
-        (pausePreset != null &&
-            ref.watch(nowProvider.select((n) => isMeetingsPausedAt(n.value ?? cairoDate, preset: pausePreset))));
     // FR-E-03: meetings held today (Cairo calendar) get a "Today" badge.
     final todayWeekday = cairoNow.weekday;
     bool isCurrent(Meeting m) => isMeetingCurrent(m, cairoNow);
@@ -198,7 +182,7 @@ class _EducationPageState extends ConsumerState<EducationPage> {
       ),
       children: [
         const PageIntro(pageKey: CustomizablePages.education),
-        if (isPaused) _buildPausedNotice(context, holyWeek: inHolyWeek),
+        if (isHolyWeekDate(cairoNow)) _buildPausedNotice(context),
         AsyncSection<List<Meeting>>(
           provider: meetingsProvider,
           retry: meetingsProvider,

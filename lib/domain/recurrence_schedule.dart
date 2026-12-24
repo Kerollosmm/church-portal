@@ -91,14 +91,10 @@ DateTime? _pickEarliest(DateTime? current, DateTime? candidate) {
   return current;
 }
 
-/// Whether [instant] falls in computed Holy Week (Palm Sunday through
-/// Bright/Joyous Saturday, inclusive in Cairo calendar dates).
-bool isHolyWeekDate(DateTime instant) =>
-    holyWeekDayName(CairoTime.calendarDate(instant), arabic: true) != null;
+/// Whether [instant] falls in computed Holy Week (Palm Sunday–Bright Saturday, Cairo).
+bool isHolyWeekDate(DateTime instant) => holyWeekDayName(CairoTime.calendarDate(instant), arabic: true) != null;
 
-/// Whether meetings are paused at [instant] in Cairo time: during computed
-/// Holy Week (Palm Sunday through Bright Saturday, inclusive) or an active
-/// `hideMeetings` season preset.
+/// Whether meetings are paused at [instant] (computed Holy Week or active `hideMeetings` preset).
 bool isMeetingsPausedAt(DateTime instant, {SeasonPreset? preset}) {
   if (isHolyWeekDate(instant)) return true;
   if (preset == null || !preset.has(PresetOption.hideMeetings)) return false;
@@ -135,9 +131,7 @@ DateTime? nextValidWeeklyStart(
       final next = CairoTime.at(t.year, t.month, t.day + 7, startMinutes);
       t = (untilEnd != null && !next.isBefore(untilEnd)) ? null : next;
     }
-    if (t != null && (isAllowed == null || isAllowed(t))) {
-      target = _pickEarliest(target, t);
-    }
+    if (t != null && (isAllowed == null || isAllowed(t))) target = _pickEarliest(target, t);
   }
   return target;
 }
