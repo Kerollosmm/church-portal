@@ -1063,6 +1063,61 @@ void main() {
       expect(scheduledDates, isNot(contains('2026-04-10')));
       expect(scheduledDates, contains('2026-04-17'));
     });
+
+    test('computeMeetingOccurrences and planNotifications pause during computed Holy Week without preset', () {
+      // 2026 Coptic Easter = Apr 12 -> Holy Week is Palm Sunday Apr 5 .. Bright Saturday Apr 11 (inclusive).
+      final now = CairoTime.at(2026, 4, 3, 8 * 60).toUtc();
+      const satMeeting = Meeting(id: 'sat', stage: 'youth', nameAr: 'اجتماع السبت', nameEn: 'Sat', weekday: 6, start: '19:00', end: '20:30');
+      const sunMeeting = Meeting(id: 'sun', stage: 'youth', nameAr: 'اجتماع الأحد', nameEn: 'Sun', weekday: 7, start: '19:00', end: '20:30');
+      const friMeeting = Meeting(id: 'fri', stage: 'youth', nameAr: 'اجتماع الجمعة', nameEn: 'Fri', weekday: 5, start: '19:00', end: '20:30');
+      final occs = computeMeetingOccurrences([satMeeting, sunMeeting, friMeeting], CairoTime.fromInstant(now));
+      final occDates = {for (final o in occs) '${o.meeting.id}:${isoDate(CairoTime.fromInstant(o.start))}'};
+      expect(occDates, containsAll(['sat:2026-04-04', 'sun:2026-04-12', 'fri:2026-04-17']));
+      expect(occDates, isNot(contains('sun:2026-04-05')));
+      expect(occDates, isNot(contains('fri:2026-04-10')));
+      expect(occDates, isNot(contains('sat:2026-04-11')));
+
+      final rawFeatures = FeatureSettings.fromMap({'push': true, 'pushTypes': ['reminders']});
+      final recurring = Reminder(
+        eventKey: 'meeting-fri', lead: 30, every: true,
+        title: const {'ar': 'اجتماع الجمعة', 'en': 'Fri'},
+        startsAt: CairoTime.at(2026, 4, 10, 19 * 60).toUtc(), createdAt: now,
+      );
+      final oneOff = Reminder(
+        eventKey: 'meeting-sat', occurrence: '2026-04-11', lead: 15, every: false,
+        title: const {'ar': 'اجتماع السبت', 'en': 'Sat'},
+        startsAt: CairoTime.at(2026, 4, 11, 19 * 60).toUtc(), createdAt: now,
+      );
+      final plan = planNotifications(
+        now: now, prefs: PushPrefs(types: const {NotifyType.reminders}, updatedAt: now),
+        features: rawFeatures, reminders: [recurring, oneOff],
+        verseConfig: DailyVerseConfig.defaults, verses: const [], liturgies: const [],
+        meetings: occs, dayEvents: const [], cachedReadings: const {}, computedFeasts: const [],
+      );
+      final dates = plan.map((n) => isoDate(CairoTime.fromInstant(n.scheduledAt))).toList();
+      expect(dates, isNot(contains('2026-04-10')));
+      expect(dates, isNot(contains('2026-04-11')));
+      expect(dates, contains('2026-04-17'));
+    });
+
+    test('computeMeetingOccurrences skips active hideMeetings season outside Holy Week', () {
+      final now = CairoTime.at(2026, 6, 1, 8 * 60).toUtc();
+      const friMeeting = Meeting(id: 'fri', stage: 'youth', nameAr: 'اجتماع', nameEn: 'Fri', weekday: 5, start: '19:00', end: '20:30');
+      final features = FeatureSettings.fromMap({
+        'seasonPreset': {
+          'seasonId': 'rev-1', 'seasonKey': 'revival_moses',
+          'startsAt': CairoTime.at(2026, 6, 4, 0).toUtc().toIso8601String(),
+          'endsAt': CairoTime.at(2026, 6, 11, 0).toUtc().toIso8601String(),
+          'options': [PresetOption.hideMeetings],
+          'previous': {PresetPrev.meetings: true},
+          'staged': const <String, dynamic>{},
+        },
+      });
+      final occDates = computeMeetingOccurrences([friMeeting], CairoTime.fromInstant(now), features: features)
+          .map((o) => isoDate(CairoTime.fromInstant(o.start)));
+      expect(occDates, isNot(contains('2026-06-05')));
+      expect(occDates, contains('2026-06-12'));
+    });
   });
 }
 

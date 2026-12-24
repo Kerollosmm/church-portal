@@ -7,8 +7,10 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/education_page.dart';
+import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -36,11 +38,12 @@ const _sampleMeetings = [
 List<Override> _baseOverrides({
   required DateTime nowUtc,
   required Override meetingsOverride,
+  FeatureSettings features = FeatureSettings.defaults,
 }) =>
     [
       repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
       settingsProvider.overrideWithValue(const AsyncData(_church)),
-      featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings.defaults)),
+      featuresStreamProvider.overrideWithValue(AsyncData(features)),
       customPagesProvider.overrideWithValue(const AsyncData(<CustomPage>[])),
       nowProvider.overrideWithValue(AsyncData(nowUtc)),
       meetingsOverride,
@@ -60,6 +63,7 @@ Future<void> _pumpEducation(
   });
 
   await tester.pumpWidget(ProviderScope(
+    key: UniqueKey(),
     overrides: overrides,
     child: MaterialApp(
       locale: locale,
@@ -80,6 +84,7 @@ void main() {
   setUpAll(CairoTime.ensureInitialized);
   group('EducationPage stage-group & today filter chips', _registerChipTests);
   group('EducationPage responsive & locale layout', _registerLayoutTests);
+  group('EducationPage meeting pauses & reminders', _registerPauseTests);
 }
 
 void _registerChipTests() {
@@ -222,4 +227,66 @@ Future<void> _testResponsiveLocale(
   expect(find.byKey(const Key('educationFilter-today')), findsOneWidget);
   final dir = Directionality.of(tester.element(find.byKey(const Key('educationFilter-all'))));
   expect(dir, locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr);
+}
+
+void _registerPauseTests() {
+  testWidgets('shows calm Arabic notice during Holy Week and skips paused date for RemindMeButton', _testHolyWeekPause);
+  testWidgets('shows calm Arabic notice during active hideMeetings season and hides outside', _testHideMeetingsPause);
+}
+
+Future<void> _testHolyWeekPause(WidgetTester tester) async {
+  // Holy Wednesday 2026-04-08 10:00 Cairo; Friday meeting skips Good Friday Apr 10 -> resumes Apr 17.
+  final holyWed = CairoTime.at(2026, 4, 8, 10 * 60).toUtc();
+  final features = FeatureSettings.fromMap({'push': true, 'pushTypes': ['reminders']});
+  const meeting = Meeting(id: 'm_fri', stage: 'youth', nameAr: 'اجتماع الشباب', nameEn: 'Youth', weekday: 5, start: '19:00');
+  await _pumpEducation(
+    tester,
+    locale: const Locale('ar'),
+    overrides: _baseOverrides(
+      nowUtc: holyWed,
+      meetingsOverride: meetingsProvider.overrideWithValue(const AsyncData([meeting])),
+      features: features,
+    ),
+  );
+  expect(find.byKey(const Key('educationMeetingsPausedNotice')), findsOneWidget);
+  expect(find.textContaining('أسبوع الآلام'), findsOneWidget);
+  final btn = tester.widget<RemindMeButton>(find.byType(RemindMeButton));
+  expect(CairoTime.calendarDate(btn.startsAt), DateTime(2026, 4, 17));
+}
+
+Future<void> _testHideMeetingsPause(WidgetTester tester) async {
+  final during = CairoTime.at(2026, 6, 4, 10 * 60).toUtc();
+  final features = FeatureSettings.fromMap({
+    'push': true,
+    'pushTypes': ['reminders'],
+    'seasonPreset': {
+      'seasonId': 'rev-1', 'seasonKey': 'revival_moses',
+      'startsAt': CairoTime.at(2026, 6, 4, 0).toUtc().toIso8601String(),
+      'endsAt': CairoTime.at(2026, 6, 11, 0).toUtc().toIso8601String(),
+      'options': [PresetOption.hideMeetings],
+      'previous': {PresetPrev.meetings: true},
+      'staged': const <String, dynamic>{},
+    },
+  });
+  const meeting = Meeting(id: 'm_fri', stage: 'youth', nameAr: 'اجتماع الشباب', nameEn: 'Youth', weekday: 5, start: '19:00');
+  await _pumpEducation(
+    tester,
+    locale: const Locale('ar'),
+    overrides: _baseOverrides(
+      nowUtc: during,
+      meetingsOverride: meetingsProvider.overrideWithValue(const AsyncData([meeting])),
+      features: features,
+    ),
+  );
+  expect(find.byKey(const Key('educationMeetingsPausedNotice')), findsOneWidget);
+  expect(find.textContaining('الموسم الحالي'), findsOneWidget);
+  final btn = tester.widget<RemindMeButton>(find.byType(RemindMeButton));
+  expect(CairoTime.calendarDate(btn.startsAt), DateTime(2026, 6, 12));
+
+  await _pumpEducation(
+    tester,
+    locale: const Locale('ar'),
+    overrides: _baseOverrides(nowUtc: _fridayCairo, meetingsOverride: meetingsProvider.overrideWithValue(const AsyncData([meeting]))),
+  );
+  expect(find.byKey(const Key('educationMeetingsPausedNotice')), findsNothing);
 }

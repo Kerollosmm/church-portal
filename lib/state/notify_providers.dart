@@ -96,12 +96,15 @@ List<LiturgyOccurrence> computeLiturgyOccurrences(
       now: cNow,
     );
 
-/// Computes meeting occurrences for up to 60 days in Cairo time.
+/// Computes meeting occurrences for up to 60 days in Cairo time, skipping
+/// dates when meetings are paused (computed Holy Week or active `hideMeetings`).
 List<MeetingOccurrence> computeMeetingOccurrences(
   List<Meeting> meetings,
-  tz.TZDateTime cNow,
-) {
+  tz.TZDateTime cNow, {
+  FeatureSettings? features,
+}) {
   final list = <MeetingOccurrence>[];
+  final preset = features?.seasonPreset;
   for (final m in meetings) {
     if (m.weekday == null) continue;
     for (var d = 0; d < 60; d++) {
@@ -109,10 +112,12 @@ List<MeetingOccurrence> computeMeetingOccurrences(
       if (m.weekday == targetDay.weekday &&
           isWithinValidityDates(m.validFrom, m.validUntil, targetDay)) {
         final sMin = parseHm(m.start) ?? 0;
+        final start = CairoTime.at(targetDay.year, targetDay.month, targetDay.day, sMin);
+        if (isMeetingsPausedAt(start, preset: preset)) continue;
         final eMin = parseHm(m.end) ?? (sMin + 60);
         list.add(MeetingOccurrence(
           m,
-          CairoTime.at(targetDay.year, targetDay.month, targetDay.day, sMin),
+          start,
           CairoTime.at(targetDay.year, targetDay.month, targetDay.day, eMin),
           d,
         ));
@@ -569,7 +574,7 @@ class NotifyPlanner {
       final exactAllowed = await notifier.canScheduleExactAlarms();
 
       final liturgyOccurrences = computeLiturgyOccurrences(liturgies, seasons, cNow);
-      final meetingOccurrences = computeMeetingOccurrences(meetings, cNow);
+      final meetingOccurrences = computeMeetingOccurrences(meetings, cNow, features: features);
 
       final cachedReadings = loadCachedReadingsFromStorage(sp, cNow);
 
@@ -709,7 +714,7 @@ Future<bool> executeReplenishmentTask({
 
   final cNow = CairoTime.fromInstant(effectiveNow);
   final liturgyOccurrences = computeLiturgyOccurrences(snapshot.liturgies, snapshot.seasons, cNow);
-  final meetingOccurrences = computeMeetingOccurrences(snapshot.meetings, cNow);
+  final meetingOccurrences = computeMeetingOccurrences(snapshot.meetings, cNow, features: snapshot.features);
   final cachedReadings = loadCachedReadingsFromStorage(sp, cNow);
 
   // The worker runs in its own isolate: the plugin there has not been initialised yet.
