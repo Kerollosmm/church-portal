@@ -34,7 +34,7 @@ Future<void> _pumpPage(
   double width = 400,
   bool reminders = false,
 }) async {
-  tester.view.physicalSize = Size(width, 2400);
+  tester.view.physicalSize = Size(width, 3200);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -249,26 +249,32 @@ Future<void> _testEmptyAndWesternBidi(WidgetTester tester) async {
 Future<void> _testDayGroupingAndResponsiveCard(WidgetTester tester) async {
   final now = CairoTime.at(2027, 3, 11, 6 * 60); // Thursday
   const thu1 = Liturgy(id: 'f1', type: 'mass', nameAr: 'قداس أول', nameEn: 'First Mass', weekday: 4, start: '07:00', end: '09:00', placeAr: 'المذبح الرئيسي');
-  const thu2 = Liturgy(id: 'f2', type: 'mass', nameAr: 'قداس ثاني', nameEn: 'Second Mass', weekday: 4, start: '09:30', end: '11:30');
+  const vigil = Liturgy(id: 'f2', type: 'mass', nameAr: 'سهرة تسبحة كيهكية', nameEn: 'Kiahk Vigil', weekday: 4, start: '21:00', end: '01:00');
   final week = [for (final w in [1, 2, 3, 5, 6, 7]) Liturgy(id: 'd$w', type: 'mass', nameAr: 'قداس $w', nameEn: 'Mass $w', weekday: w, start: '08:00', end: '10:00')];
-  final sDay1 = Liturgy(id: 's1', type: 'mass', nameAr: 'قداس موسمي ١', nameEn: 'Season 1', seasonKey: 'hw', date: DateTime.utc(2027, 3, 11, 6), start: '08:00', end: '10:00');
+  final sDay1 = Liturgy(id: 's1', type: 'praise', nameAr: 'تسبحة نصف الليل', nameEn: 'Midnight Praise', seasonKey: 'hw', date: DateTime.utc(2027, 3, 11, 6), start: '22:00', end: '01:00');
   final sDay2 = Liturgy(id: 's2', type: 'mass', nameAr: 'قداس موسمي ٢', nameEn: 'Season 2', seasonKey: 'hw', date: DateTime.utc(2027, 3, 12, 6), start: '08:00', end: '10:00');
   final hw = Season(id: 'hw', key: 'hw', nameAr: 'أسبوع الآلام', nameEn: 'Holy Week', startsAt: DateTime.utc(2027, 3, 11), endsAt: DateTime.utc(2027, 3, 20), replacesRegular: false);
-  for (final width in [390.0, 800.0]) {
-    await _pumpPage(tester, liturgies: [thu1, thu2, ...week, sDay1, sDay2], seasons: [hw], now: now, locale: const Locale('ar'), width: width, reminders: true);
+  for (final width in [320.0, 390.0, 800.0]) {
+    await _pumpPage(tester, liturgies: [thu1, vigil, ...week, sDay1, sDay2], seasons: [hw], now: now, locale: const Locale('ar'), width: width, reminders: true);
     final ys = [for (final w in [4, 5, 6, 7, 1, 2, 3]) tester.getTopLeft(find.byKey(ValueKey('scheduleDay-w-$w'))).dy];
     for (var i = 1; i < ys.length; i++) { expect(ys[i], greaterThan(ys[i - 1])); }
     expect(find.byKey(const Key('scheduleTodayBadge')), findsAtLeastNWidgets(1));
     expect(find.descendant(of: find.byKey(const ValueKey('liturgy-f1')), matching: find.text('الخميس')), findsNothing);
     expect(find.byKey(ValueKey(width >= 720 ? 'liturgyDesktopRow-f1' : 'liturgyMobileLayout-f1')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('liturgyTime-f1')), matching: find.byIcon(Icons.church_rounded)), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('liturgyTime-f2')), matching: find.byIcon(Icons.nightlight_round)), findsOneWidget);
+    expect(find.byIcon(Icons.music_note_rounded), findsNothing);
+    if (width == 390.0) {
+      final (t, s) = (tester.getRect(find.byKey(const ValueKey('liturgyTime-f1'))), tester.getRect(find.byKey(const ValueKey('liturgyShare-f1'))));
+      expect((t.center.dy - s.center.dy).abs() < 12 && t.left - s.right > 40, isTrue);
+    }
     final timeText = tester.widget<Text>(find.descendant(of: find.byKey(const ValueKey('liturgyTime-f1')), matching: find.byType(Text))).data!;
-    expect(timeText, allOf(contains('\u206607:00\u2069'), contains('\u206609:00\u2069')));
-    expect(RegExp(r'[\u0660-\u0669]').hasMatch(timeText), isFalse);
+    expect(timeText, allOf(contains('\u206607:00\u2069'), contains('\u206609:00\u2069'), isNot(matches(RegExp(r'[\u0660-\u0669]')))));
     expect(tester.getSize(find.byKey(const ValueKey('liturgyShare-f1'))).height, greaterThanOrEqualTo(48));
     expect(tester.getSize(find.descendant(of: find.byKey(const ValueKey('liturgy-f1')), matching: find.byType(RemindMeButton))).height, greaterThanOrEqualTo(48));
   }
   await tester.tap(find.byKey(const Key('scheduleModeSeasons')));
   await tester.pumpAndSettle();
-  expect(find.byKey(const ValueKey('scheduleDay-d-2027-3-11')), findsOneWidget);
-  expect(find.byKey(const ValueKey('scheduleDay-d-2027-3-12')), findsOneWidget);
+  expect(find.descendant(of: find.byKey(const ValueKey('liturgyTime-s1')), matching: find.byIcon(Icons.nightlight_round)), findsOneWidget);
+  for (final d in [11, 12]) { expect(find.byKey(ValueKey('scheduleDay-d-2027-3-$d')), findsOneWidget); }
 }

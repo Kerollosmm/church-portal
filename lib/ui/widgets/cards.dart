@@ -293,8 +293,8 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
   DateTime? _cachedOcc;
 
   IconData get _icon => switch (widget.liturgy.type) {
-        'vespers' => Icons.nightlight_round,
-        'praise' => Icons.music_note_rounded,
+        'vespers' || 'praise' || 'vigil' => Icons.nightlight_round,
+        _ when widget.liturgy.nameAr.contains('سهرة') || widget.liturgy.nameEn.toLowerCase().contains('vigil') => Icons.nightlight_round,
         'other' => Icons.menu_book_rounded,
         _ => Icons.church_rounded,
       };
@@ -320,18 +320,14 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
     final pal = context.pal;
     return Container(
       key: ValueKey('liturgyTime-${widget.liturgy.id}'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
       decoration: BoxDecoration(
-        color: pal.surfaceAlt,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: pal.poster.goldBorder),
+        color: pal.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: pal.poster.goldBorder),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
         ExcludeSemantics(child: Icon(_icon, size: 16, color: pal.primary)),
         Flexible(
-          child: Text(timeText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+          child: Text(timeText, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: TextStyle(color: pal.primary, fontWeight: FontWeight.w800, fontSize: 13)),
         ),
       ]),
@@ -401,10 +397,8 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
         statusPill(context.tr('notHeldOn', {'d': widget.notHeldOn}), const Key('notHeldOn'), maxLines: null),
       if (l.seasonKey == null && isWeekly && l.validUntil != null &&
           isWithinValidityDates(l.validFrom, l.validUntil, CairoTime.fromInstant(cairoDate)))
-        statusPill(
-          context.tr('validUntilPill', {'d': formatDate(CairoTime.calendarDate(l.validUntil!), arabic: context.isAr)}),
-          ValueKey('validUntilPill-${l.id}'), icon: Icons.date_range_outlined,
-        ),
+        statusPill(context.tr('validUntilPill', {'d': formatDate(CairoTime.calendarDate(l.validUntil!), arabic: context.isAr)}),
+            ValueKey('validUntilPill-${l.id}'), icon: Icons.date_range_outlined),
     ];
     final meta = Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
       if (pills.isNotEmpty) Wrap(spacing: 6, runSpacing: 4, children: pills),
@@ -435,13 +429,15 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
           ? Row(key: ValueKey('liturgyDesktopRow-${l.id}'), spacing: 12, children: [?timeBadge, Expanded(child: meta), actions])
           : Column(key: ValueKey('liturgyMobileLayout-${l.id}'), crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 6, children: [
               meta,
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                runSpacing: 6,
-                children: [?timeBadge, actions],
-              ),
+              LayoutBuilder(builder: (context, box) => box.maxWidth < 290 || MediaQuery.textScalerOf(context).scale(1) > 1.25
+                  ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 6, children: [
+                      if (timeBadge != null) Align(alignment: AlignmentDirectional.centerStart, child: timeBadge),
+                      Align(alignment: AlignmentDirectional.centerEnd, child: actions),
+                    ])
+                  : Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, spacing: 8, children: [
+                      if (timeBadge != null) Flexible(child: timeBadge) else const SizedBox.shrink(),
+                      actions,
+                    ])),
             ]),
     );
     return EventCardLongPress(onLongPress: openCardMenu, child: card);
