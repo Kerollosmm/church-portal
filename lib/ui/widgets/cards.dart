@@ -34,11 +34,7 @@ import 'styled_image.dart';
 export 'program_details.dart' show ProgramDetails, parallelSummary, parallelThenLine;
 export 'styled_image.dart';
 
-bool _sameCairoDay(DateTime a, DateTime b) {
-  if (a.year != b.year) return false;
-  if (a.month != b.month) return false;
-  return a.day == b.day;
-}
+bool _sameCairoDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
 
 DateTime _seasonSearchStart(DateTime now, Season? season) {
   final sStart = season?.startsAt;
@@ -46,16 +42,10 @@ DateTime _seasonSearchStart(DateTime now, Season? season) {
   return now;
 }
 
-bool _isPastSeasonEnd(DateTime t, Season? season) {
-  final sEnd = season?.endsAt;
-  return sEnd != null && !t.isBefore(sEnd);
-}
+bool _isPastSeasonEnd(DateTime t, Season? season) => season?.endsAt != null && !t.isBefore(season!.endsAt!);
 
-bool _shouldAdvanceSeasonalWeek(DateTime candidate, DateTime effectiveNow, DateTime now, {required bool skipToday}) {
-  if (candidate.isBefore(effectiveNow)) return true;
-  if (!skipToday) return false;
-  return _sameCairoDay(candidate, CairoTime.fromInstant(now));
-}
+bool _shouldAdvanceSeasonalWeek(DateTime candidate, DateTime effectiveNow, DateTime now, {required bool skipToday}) =>
+    candidate.isBefore(effectiveNow) || (skipToday && _sameCairoDay(candidate, CairoTime.fromInstant(now)));
 
 DateTime? _nextSeasonalWeeklyStart(Liturgy l, DateTime now, Season? season, {required bool skipToday}) {
   final effectiveNow = _seasonSearchStart(now, season);
@@ -301,7 +291,6 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
   Season? _cachedSeason;
   DateTime? _cachedCairoDate;
   DateTime? _cachedOcc;
-  bool _hasCachedOcc = false;
 
   IconData get _icon => switch (widget.liturgy.type) {
         'vespers' => Icons.nightlight_round,
@@ -311,8 +300,7 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       };
 
   DateTime? _resolveOccurrence(Liturgy l, DateTime instant, DateTime cairoDate, Season? season) {
-    final sameInputs = _hasCachedOcc &&
-        identical(_cachedLiturgy, l) &&
+    final sameInputs = identical(_cachedLiturgy, l) &&
         _cachedNotHeldToday == widget.notHeldToday &&
         identical(_cachedHeldOn, widget.heldOn) &&
         identical(_cachedSeason, season) &&
@@ -325,7 +313,6 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
     _cachedSeason = season;
     _cachedCairoDate = cairoDate;
     _cachedOcc = nextLiturgyOccurrence(l, instant, skipToday: widget.notHeldToday, heldOn: widget.heldOn, season: season);
-    _hasCachedOcc = true;
     return _cachedOcc;
   }
 
@@ -334,10 +321,19 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
     return Container(
       key: ValueKey('liturgyTime-${widget.liturgy.id}'),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(color: pal.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: pal.poster.goldBorder)),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: pal.poster.goldBorder),
+      ),
       child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
         ExcludeSemantics(child: Icon(_icon, size: 16, color: pal.primary)),
-        Flexible(child: Text(timeText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: pal.primary, fontWeight: FontWeight.w800, fontSize: 13))),
+        Flexible(
+          child: Text(timeText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: pal.primary, fontWeight: FontWeight.w800, fontSize: 13)),
+        ),
       ]),
     );
   }
@@ -397,12 +393,18 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
             Flexible(child: Text(text, style: TextStyle(color: pal.muted, fontSize: 13, fontWeight: FontWeight.w600))),
           ]),
     ];
+    Pill statusPill(String text, Key key, {IconData icon = Icons.event_busy, int? maxLines = 2}) =>
+        Pill(text, key: key, icon: icon, color: pal.muted, maxLines: maxLines);
     final pills = [
-      if (widget.notHeldToday) Pill(context.tr('notHeldToday'), key: const Key('notHeldToday'), icon: Icons.event_busy, color: pal.muted),
-      if (widget.notHeldOn.isNotEmpty) Pill(context.tr('notHeldOn', {'d': widget.notHeldOn}), key: const Key('notHeldOn'), icon: Icons.event_busy, color: pal.muted, maxLines: null),
-      if (l.seasonKey == null && l.date == null && l.validUntil != null && isWithinValidityDates(l.validFrom, l.validUntil, CairoTime.fromInstant(cairoDate)))
-        Pill(context.tr('validUntilPill', {'d': formatDate(CairoTime.calendarDate(l.validUntil!), arabic: context.isAr)}),
-            key: ValueKey('validUntilPill-${l.id}'), icon: Icons.date_range_outlined, color: pal.muted),
+      if (widget.notHeldToday) statusPill(context.tr('notHeldToday'), const Key('notHeldToday')),
+      if (widget.notHeldOn.isNotEmpty)
+        statusPill(context.tr('notHeldOn', {'d': widget.notHeldOn}), const Key('notHeldOn'), maxLines: null),
+      if (l.seasonKey == null && isWeekly && l.validUntil != null &&
+          isWithinValidityDates(l.validFrom, l.validUntil, CairoTime.fromInstant(cairoDate)))
+        statusPill(
+          context.tr('validUntilPill', {'d': formatDate(CairoTime.calendarDate(l.validUntil!), arabic: context.isAr)}),
+          ValueKey('validUntilPill-${l.id}'), icon: Icons.date_range_outlined,
+        ),
     ];
     final meta = Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
       if (pills.isNotEmpty) Wrap(spacing: 6, runSpacing: 4, children: pills),
@@ -413,23 +415,33 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
     final actions = Row(mainAxisSize: MainAxisSize.min, children: [
       if (next != null && !nextState.past)
         RemindMeButton(
-          eventKey: EventKey.liturgy(l.id), occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
-          title: {'ar': l.nameAr, 'en': l.nameEn}, startsAt: next,
+          eventKey: EventKey.liturgy(l.id),
+          occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
+          title: {'ar': l.nameAr, 'en': l.nameEn},
+          startsAt: next,
           endsAt: l.startMinutes == null ? null : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
-          recurring: isWeekly, recurUntil: effectiveRecurUntil,
+          recurring: isWeekly,
+          recurUntil: effectiveRecurUntil,
         ),
       CompactShareButton(key: ValueKey('liturgyShare-${l.id}'), title: title, onTap: shareLiturgy),
     ]);
     final timeBadge = timeText.isEmpty ? null : _timeBadge(context, timeText);
     final isDesktop = MediaQuery.sizeOf(context).width >= 720;
     final card = PosterSurfaceCard(
-      variant: PosterSurfaceVariant.parchment, elevated: false,
+      variant: PosterSurfaceVariant.parchment,
+      elevated: false,
       padding: EdgeInsets.symmetric(horizontal: isDesktop ? 14 : 12, vertical: 10),
       child: isDesktop
           ? Row(key: ValueKey('liturgyDesktopRow-${l.id}'), spacing: 12, children: [?timeBadge, Expanded(child: meta), actions])
           : Column(key: ValueKey('liturgyMobileLayout-${l.id}'), crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 6, children: [
               meta,
-              Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 6, children: [?timeBadge, actions]),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
+                children: [?timeBadge, actions],
+              ),
             ]),
     );
     return EventCardLongPress(onLongPress: openCardMenu, child: card);
