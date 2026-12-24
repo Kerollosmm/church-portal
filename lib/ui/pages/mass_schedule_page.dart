@@ -195,29 +195,31 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         child: card,
       );
 
-  Widget _groupedLiturgies(
-    BuildContext context,
-    DateTime now,
-    List<(Liturgy, Widget)> entries, {
-    required bool groupByDay,
-  }) {
+  static int _dayRank(DateTime? d, int? weekday, DateTime today) {
+    if (d != null) {
+      final diff = DateTime.utc(d.year, d.month, d.day).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+      return diff < 0 ? 100000 + diff : diff;
+    }
+    return weekday != null ? (weekday - today.weekday + 7) % 7 : 999999;
+  }
+
+  Widget _groupedLiturgies(BuildContext context, DateTime now, List<(Liturgy, Widget)> entries, {required bool groupByDay}) {
     if (!groupByDay) return _liturgyList([for (final (l, c) in entries) _liturgyItem(l, c)]);
     final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
     final pal = context.pal;
-    final groups = <String, ({String label, bool isToday, List<Widget> items})>{};
+    final groups = <String, ({int rank, String label, List<Widget> items})>{};
     for (final (l, c) in entries) {
       final d = l.date == null ? null : CairoTime.calendarDate(l.date!);
       final key = d != null ? 'd-${d.year}-${d.month}-${d.day}' : (l.weekday != null ? 'w-${l.weekday}' : '');
       final label = d != null
           ? '${weekdayLabel(context, d.weekday)} • ${_westernBidiScheduleText(formatDate(d, arabic: context.isAr))}'
           : weekdayLabel(context, l.weekday);
-      final isToday = d != null
-          ? (d.year == today.year && d.month == today.month && d.day == today.day)
-          : l.weekday == today.weekday;
-      groups.putIfAbsent(key, () => (label: label, isToday: isToday, items: <Widget>[])).items.add(_liturgyItem(l, c));
+      final rank = _dayRank(d, l.weekday, today);
+      groups.putIfAbsent(key, () => (rank: rank, label: label, items: <Widget>[])).items.add(_liturgyItem(l, c));
     }
+    final ordered = groups.entries.toList()..sort((a, b) => a.value.rank.compareTo(b.value.rank));
     return _liturgyList([
-      for (final e in groups.entries) ...[
+      for (final e in ordered) ...[
         if (e.value.label.isNotEmpty)
           Padding(
             key: ValueKey('scheduleDay-${e.key}'),
@@ -227,11 +229,8 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                 decoration: BoxDecoration(color: pal.primary, borderRadius: BorderRadius.circular(2)),
                 child: const SizedBox(width: 4, height: 18),
               ),
-              Flexible(
-                child: Text(e.value.label, style: TextStyle(color: pal.ink, fontWeight: FontWeight.w800, fontSize: 15)),
-              ),
-              if (e.value.isToday)
-                Pill(context.tr('today'), key: const Key('scheduleTodayBadge'), color: pal.primary),
+              Flexible(child: Text(e.value.label, style: TextStyle(color: pal.ink, fontWeight: FontWeight.w800, fontSize: 15))),
+              if (e.value.rank == 0) Pill(context.tr('today'), key: const Key('scheduleTodayBadge'), color: pal.primary),
             ]),
           ),
         ...e.value.items,

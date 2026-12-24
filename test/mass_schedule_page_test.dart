@@ -247,19 +247,19 @@ Future<void> _testEmptyAndWesternBidi(WidgetTester tester) async {
 }
 
 Future<void> _testDayGroupingAndResponsiveCard(WidgetTester tester) async {
-  final now = CairoTime.at(2027, 3, 12, 6 * 60); // Friday
-  const fri1 = Liturgy(id: 'f1', type: 'mass', nameAr: 'قداس أول', nameEn: 'First Mass', weekday: 5, start: '07:00', end: '09:00', placeAr: 'المذبح الرئيسي');
-  const fri2 = Liturgy(id: 'f2', type: 'mass', nameAr: 'قداس ثاني', nameEn: 'Second Mass', weekday: 5, start: '09:30', end: '11:30');
-  const mon = Liturgy(id: 'm1', type: 'mass', nameAr: 'قداس الاثنين', nameEn: 'Mon Mass', weekday: 1, start: '08:00', end: '10:00');
-  final sDay1 = Liturgy(id: 's1', type: 'mass', nameAr: 'قداس موسمي ١', nameEn: 'Season 1', seasonKey: 'hw', date: DateTime.utc(2027, 3, 12, 6), start: '08:00', end: '10:00');
-  final sDay2 = Liturgy(id: 's2', type: 'mass', nameAr: 'قداس موسمي ٢', nameEn: 'Season 2', seasonKey: 'hw', date: DateTime.utc(2027, 3, 13, 6), start: '08:00', end: '10:00');
+  final now = CairoTime.at(2027, 3, 11, 6 * 60); // Thursday
+  const thu1 = Liturgy(id: 'f1', type: 'mass', nameAr: 'قداس أول', nameEn: 'First Mass', weekday: 4, start: '07:00', end: '09:00', placeAr: 'المذبح الرئيسي');
+  const thu2 = Liturgy(id: 'f2', type: 'mass', nameAr: 'قداس ثاني', nameEn: 'Second Mass', weekday: 4, start: '09:30', end: '11:30');
+  final week = [for (final w in [1, 2, 3, 5, 6, 7]) Liturgy(id: 'd$w', type: 'mass', nameAr: 'قداس $w', nameEn: 'Mass $w', weekday: w, start: '08:00', end: '10:00')];
+  final sDay1 = Liturgy(id: 's1', type: 'mass', nameAr: 'قداس موسمي ١', nameEn: 'Season 1', seasonKey: 'hw', date: DateTime.utc(2027, 3, 11, 6), start: '08:00', end: '10:00');
+  final sDay2 = Liturgy(id: 's2', type: 'mass', nameAr: 'قداس موسمي ٢', nameEn: 'Season 2', seasonKey: 'hw', date: DateTime.utc(2027, 3, 12, 6), start: '08:00', end: '10:00');
   final hw = Season(id: 'hw', key: 'hw', nameAr: 'أسبوع الآلام', nameEn: 'Holy Week', startsAt: DateTime.utc(2027, 3, 11), endsAt: DateTime.utc(2027, 3, 20), replacesRegular: false);
   for (final width in [390.0, 800.0]) {
-    await _pumpPage(tester, liturgies: [fri1, fri2, mon, sDay1, sDay2], seasons: [hw], now: now, locale: const Locale('ar'), width: width, reminders: true);
-    expect(find.byKey(const ValueKey('scheduleDay-w-5')), findsOneWidget);
-    expect(find.byKey(const ValueKey('scheduleDay-w-1')), findsOneWidget);
+    await _pumpPage(tester, liturgies: [thu1, thu2, ...week, sDay1, sDay2], seasons: [hw], now: now, locale: const Locale('ar'), width: width, reminders: true);
+    final ys = [for (final w in [4, 5, 6, 7, 1, 2, 3]) tester.getTopLeft(find.byKey(ValueKey('scheduleDay-w-$w'))).dy];
+    for (var i = 1; i < ys.length; i++) { expect(ys[i], greaterThan(ys[i - 1])); }
     expect(find.byKey(const Key('scheduleTodayBadge')), findsAtLeastNWidgets(1));
-    expect(find.descendant(of: find.byKey(const ValueKey('liturgy-f1')), matching: find.text('الجمعة')), findsNothing);
+    expect(find.descendant(of: find.byKey(const ValueKey('liturgy-f1')), matching: find.text('الخميس')), findsNothing);
     expect(find.byKey(ValueKey(width >= 720 ? 'liturgyDesktopRow-f1' : 'liturgyMobileLayout-f1')), findsOneWidget);
     final timeText = tester.widget<Text>(find.descendant(of: find.byKey(const ValueKey('liturgyTime-f1')), matching: find.byType(Text))).data!;
     expect(timeText, allOf(contains('\u206607:00\u2069'), contains('\u206609:00\u2069')));
@@ -269,6 +269,6 @@ Future<void> _testDayGroupingAndResponsiveCard(WidgetTester tester) async {
   }
   await tester.tap(find.byKey(const Key('scheduleModeSeasons')));
   await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('scheduleDay-d-2027-3-11')), findsOneWidget);
   expect(find.byKey(const ValueKey('scheduleDay-d-2027-3-12')), findsOneWidget);
-  expect(find.byKey(const ValueKey('scheduleDay-d-2027-3-13')), findsOneWidget);
 }
