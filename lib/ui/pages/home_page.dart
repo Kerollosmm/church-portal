@@ -42,7 +42,9 @@ class HomePage extends ConsumerWidget {
     registerStrings(_homeStrings);
     final settings = ref.watch(settingsProvider);
     final features = ref.watch(featuresProvider);
-    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = width >= 900;
+    final isMobile = width < 600;
     final blocks = features.visibleHomeBlocks;
 
     // The verse of the day lives in the hero ([HeroVerse]). The top event of
@@ -101,7 +103,7 @@ class HomePage extends ConsumerWidget {
       children.add(const KeyedSubtree(key: ValueKey('home-featuredPages'), child: _FeaturedPages()));
     }
     if (!patronsPlaced) children.add(const KeyedSubtree(key: ValueKey('home-patrons'), child: _PatronsTeaser()));
-    if (features.enabled(Sections.appRelease) && features.install.enabled) {
+    if (isMobile && features.enabled(Sections.appRelease) && features.install.enabled) {
       children.add(
         const KeyedSubtree(
           key: ValueKey('home-appRelease'),
