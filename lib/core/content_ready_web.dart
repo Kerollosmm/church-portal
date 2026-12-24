@@ -70,6 +70,28 @@ void yieldIdle(void Function() f) {
   Timer(const Duration(milliseconds: 16), run);
 }
 
+const _deferEvents = ['pointerdown', 'touchstart', 'scroll', 'keydown'];
+void Function()? _cancelDeferred;
+void afterDeferredIdle(void Function() f) {
+  _cancelDeferred?.call();
+  Timer? timer;
+  late final JSFunction onEvent;
+  void run([bool invoke = true]) {
+    if (_cancelDeferred == null) return;
+    _cancelDeferred = null;
+    timer?.cancel();
+    for (final e in _deferEvents) {
+      web.window.removeEventListener(e, onEvent, true.toJS);
+    }
+    if (invoke) f();
+  }
+  onEvent = ((web.Event _) => run()).toJS;
+  _cancelDeferred = () => run(false);
+  for (final e in _deferEvents) {
+    web.window.addEventListener(e, onEvent, web.AddEventListenerOptions(passive: true, capture: true));
+  }
+  timer = Timer(const Duration(milliseconds: 4500), run);
+}
 Timer? _capTimer;
 
 void cap(Duration after, void Function() f) {
@@ -80,4 +102,5 @@ void cap(Duration after, void Function() f) {
 void cancelCap() {
   _capTimer?.cancel();
   _capTimer = null;
+  _cancelDeferred?.call();
 }
