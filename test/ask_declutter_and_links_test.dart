@@ -17,7 +17,6 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
-import 'package:church_portal/ui/widgets/coptic_cross.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:church_portal/ui/widgets/safe_markdown.dart';
 import 'package:church_portal/ui/widgets/today_widgets.dart';
@@ -277,19 +276,17 @@ Future<void> _testKatamerosInternalNavigation(WidgetTester tester) async {
 Future<void> _testEmptyAndActiveDeclutter(WidgetTester tester) async {
   await _pumpAsk(tester, const _AskHarnessOpts(suggestions: ['متى القداس؟']));
 
-  final headerFinder = find.descendant(
-    of: find.byKey(const Key('askChatSurface')),
-    matching: find.byType(PageHeader),
-  );
-  expect(headerFinder, findsOneWidget);
-  final headerWidget = tester.widget<PageHeader>(headerFinder);
-  expect(headerWidget.compact && headerWidget.embedded, isTrue);
-  expect(find.byType(CopticCross), findsWidgets);
+  expect(find.byType(PageHeader), findsNothing);
+  expect(find.byType(PosterSurfaceCard), findsNothing);
+  expect(find.byKey(const Key('askChatSurface')), findsNothing);
+  expect(find.byKey(const Key('askCompactHeader')), findsNothing);
+  expect(find.byKey(const Key('askNewConversationButton')), findsNothing);
+  final listView = tester.widget<ListView>(find.byKey(const Key('askChatList')));
+  expect(listView.keyboardDismissBehavior, ScrollViewKeyboardDismissBehavior.onDrag);
   expect(
     find.descendant(of: find.byType(AssistantPage), matching: find.byIcon(Icons.auto_awesome_rounded)),
     findsNothing,
   );
-  expect(find.byKey(const Key('askCompactHeader')), findsNothing);
   expect(find.byKey(const Key('askStarterReadingsButton')), findsOneWidget);
   expect(find.byKey(const Key('askSuggestedHeading')), findsOneWidget);
   expect(find.text('أسئلة مقترحة'), findsOneWidget);
@@ -312,15 +309,14 @@ Future<void> _testEmptyAndActiveDeclutter(WidgetTester tester) async {
   expect(find.byType(PageHeader), findsNothing);
   expect(find.byType(PageIntro), findsNothing);
   expect(find.byKey(const Key('askSuggestedHeading')), findsNothing);
-  expect(find.byKey(const Key('askCompactHeader')), findsOneWidget);
+  expect(find.byKey(const Key('askCompactHeader')), findsNothing);
+  expect(find.byType(PosterSurfaceCard), findsNothing);
   expect(
-    find.descendant(of: find.byKey(const Key('askCompactHeader')), matching: find.byType(CopticCross)),
+    find.descendant(of: find.byKey(const Key('askChatList')), matching: find.byKey(const Key('askNewConversationButton'))),
     findsOneWidget,
   );
-  expect(find.byKey(const Key('askNewConversationButton')), findsOneWidget);
   expect(find.byKey(const Key('askStarterReadingsButton')), findsNothing);
   expect(find.byType(ActionChip), findsNothing);
-  expect(find.byType(PosterSurfaceCard), findsOneWidget);
   expect(find.byType(SafeMarkdown), findsOneWidget);
   expect(find.byKey(const Key('safeMarkdownLinksBar')), findsOneWidget);
   final userAlign = tester.widget<Align>(
@@ -332,15 +328,27 @@ Future<void> _testEmptyAndActiveDeclutter(WidgetTester tester) async {
 
 Future<void> _testComposerPlacement(WidgetTester tester) async {
   await _pumpAsk(tester, const _AskHarnessOpts(size: Size(390, 844), suggestions: ['متى القداس؟']));
+  expect(tester.getSize(find.byKey(const Key('askChatList'))).width, 390);
+  expect(tester.getRect(find.byKey(const Key('askChatContent'))).left, 16);
   expect(
-    find.descendant(of: find.byKey(const Key('askChatSurface')), matching: find.byKey(const Key('askInput'))),
+    find.descendant(of: find.byKey(const Key('askChatList')), matching: find.byKey(const Key('askInput'))),
     findsNothing,
+  );
+  expect(
+    find.descendant(of: find.byKey(const Key('askComposer')), matching: find.byType(SafeArea)),
+    findsOneWidget,
   );
 
   await _pumpAsk(tester, const _AskHarnessOpts(size: Size(1366, 900), locale: Locale('en'), suggestions: ['Times?']));
   expect(find.text('Suggested questions'), findsOneWidget);
+  expect(tester.getSize(find.byKey(const Key('askChatList'))).width, 1366);
+  expect(tester.getSize(find.byKey(const Key('askChatContent'))).width, 928);
   expect(
-    find.descendant(of: find.byKey(const Key('askChatSurface')), matching: find.byKey(const Key('askInput'))),
+    find.descendant(of: find.byKey(const Key('askChatList')), matching: find.byKey(const Key('askInput'))),
+    findsNothing,
+  );
+  expect(
+    find.descendant(of: find.byKey(const Key('askComposer')), matching: find.byType(SafeArea)),
     findsOneWidget,
   );
 }
@@ -363,10 +371,10 @@ void _registerAskKatamerosAndDeclutterTests() {
   testWidgets('assistant reply with Katameros URL navigates internally via GoRouter', _testKatamerosInternalNavigation);
   testWidgets('assistant reply with /reading or /readings routes to today date', _testAssistantReadingAliasNav);
   testWidgets(
-    'hides large header/intro/suggestions after first question and removes nested cards',
+    'renders unboxed full-page chat without redundant headers and keeps new-conversation inside scroll',
     _testEmptyAndActiveDeclutter,
   );
-  testWidgets('anchors composer inside askChatSurface on desktop and outside on mobile', _testComposerPlacement);
+  testWidgets('pins composer in SafeArea and centers 928 desktop / 16px mobile content', _testComposerPlacement);
 }
 
 void _expectMinContrast(ButtonStyle? style, {double min = 4.5, Color? fallbackBg}) {
@@ -416,7 +424,7 @@ void _registerResponsiveAndContrastTests() {
     final ctx = tester.element(find.byKey(const Key('askNewConversationButton')));
     _expectMinContrast(
       tester.widget<TextButton>(find.byKey(const Key('askNewConversationButton'))).style,
-      fallbackBg: ctx.pal.poster.parchmentSurface,
+      fallbackBg: ctx.pal.background,
     );
     for (var i = 0; i < 3; i++) {
       final pill = find.byKey(Key('safeMarkdownLink_$i'));

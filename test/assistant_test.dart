@@ -1871,9 +1871,7 @@ Future<void> _testPr4ActiveAsk(WidgetTester tester) async {
     ),
   ));
   await tester.pumpAndSettle();
-  final box = tester.widget<ConstrainedBox>(
-    find.ancestor(of: find.byKey(const Key('askChatSurface')), matching: find.byType(ConstrainedBox)).first,
-  );
+  final box = tester.widget<ConstrainedBox>(find.byKey(const Key('askChatContent')));
   expect((spy.seasonsCalls, box.constraints.maxWidth), (0, 928));
   expect(find.text(formatWesternBidi('0/500')), findsOneWidget);
   expect(find.byType(ActionChip), findsWidgets);

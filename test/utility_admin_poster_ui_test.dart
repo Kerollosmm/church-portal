@@ -250,14 +250,19 @@ void main() {
           }
 
           expect(tester.takeException(), isNull, reason: 'Unexpected error/overflow on $routeName (${viewport.label})');
-          expect(
-            find.byType(PosterSurfaceCard, skipOffstage: false).evaluate().isNotEmpty ||
-                find.byType(PosterStateCard, skipOffstage: false).evaluate().isNotEmpty ||
-                find.byType(PosterSectionHeader, skipOffstage: false).evaluate().isNotEmpty ||
-                find.byType(PosterDateTab, skipOffstage: false).evaluate().isNotEmpty,
-            isTrue,
-            reason: '$routeName should render Poster system widgets',
-          );
+          if (routeName == '/ask') {
+            expect(find.byKey(const Key('askChatList')), findsOneWidget);
+            expect(find.byKey(const Key('askComposer')), findsOneWidget);
+          } else {
+            expect(
+              find.byType(PosterSurfaceCard, skipOffstage: false).evaluate().isNotEmpty ||
+                  find.byType(PosterStateCard, skipOffstage: false).evaluate().isNotEmpty ||
+                  find.byType(PosterSectionHeader, skipOffstage: false).evaluate().isNotEmpty ||
+                  find.byType(PosterDateTab, skipOffstage: false).evaluate().isNotEmpty,
+              isTrue,
+              reason: '$routeName should render Poster system widgets',
+            );
+          }
         });
       }
     }
