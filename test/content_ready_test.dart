@@ -274,4 +274,65 @@ void main() {
       expect(pendingYields, isEmpty);
     });
   });
+
+  _registerDeferredIdleTests();
+}
+
+void _registerDeferredIdleTests() {
+  group('deferred ambient/background idle gate', () {
+    test('drains interactive immediately while deferring ambient/background until gate fires', () async {
+      ContentReady.resetForTest();
+      ContentReady.debugIsWebOverride = true;
+      addTearDown(ContentReady.resetForTest);
+
+      final order = <String>[];
+      void Function()? releaseDeferred;
+      ContentReady.debugAfterIdleOverride = (fn) => fn();
+      ContentReady.debugYieldIdleOverride = (fn) => fn();
+      ContentReady.debugAfterDeferredIdleOverride = (fn) => releaseDeferred = fn;
+
+      unawaited(ContentReady.whenIdlePriority(IdlePriority.background).then((_) => order.add('bg')));
+      unawaited(ContentReady.whenIdlePriority(IdlePriority.ambient).then((_) => order.add('amb')));
+      unawaited(ContentReady.whenIdlePriority(IdlePriority.interactive).then((_) => order.add('int')));
+
+      ContentReady.signal();
+      await Future<void>.delayed(Duration.zero);
+      expect(order, ['int']);
+      expect(releaseDeferred, isNotNull);
+
+      // Late interactive runs immediately; late ambient still waits for deferred gate.
+      unawaited(ContentReady.whenIdlePriority(IdlePriority.interactive).then((_) => order.add('int-2')));
+      unawaited(ContentReady.whenIdlePriority(IdlePriority.ambient).then((_) => order.add('amb-2')));
+      await Future<void>.delayed(Duration.zero);
+      expect(order, ['int', 'int-2']);
+
+      releaseDeferred!();
+      releaseDeferred!(); // idempotent / no duplicate flush
+      await Future<void>.delayed(Duration.zero);
+      expect(order, ['int', 'int-2', 'amb', 'amb-2', 'bg']);
+    });
+
+    test('late ambient/background on empty queue still waits until deferred gate fires', () async {
+      ContentReady.resetForTest();
+      ContentReady.debugIsWebOverride = true;
+      addTearDown(ContentReady.resetForTest);
+
+      void Function()? releaseDeferred;
+      ContentReady.debugAfterIdleOverride = (fn) => fn();
+      ContentReady.debugAfterDeferredIdleOverride = (fn) => releaseDeferred = fn;
+
+      ContentReady.signal();
+      var ambientDone = false;
+      var interactiveDone = false;
+      unawaited(ContentReady.whenIdlePriority(IdlePriority.ambient).then((_) => ambientDone = true));
+      unawaited(ContentReady.whenIdlePriority(IdlePriority.interactive).then((_) => interactiveDone = true));
+      await Future<void>.delayed(Duration.zero);
+      expect(interactiveDone, isTrue);
+      expect(ambientDone, isFalse);
+
+      releaseDeferred!();
+      await Future<void>.delayed(Duration.zero);
+      expect(ambientDone, isTrue);
+    });
+  });
 }
