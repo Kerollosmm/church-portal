@@ -1830,7 +1830,7 @@ class DocEditorState extends State<DocEditor> {
     }
     setState(() {
       _wsProgramManualEdit = true;
-      _wsProgramDrafts = reindexSeasonDrafts(generated);
+      _wsProgramDrafts = applyScheduleDrafts(_wsProgramDrafts, generated, ScheduleApplyMode.append);
       _wsProgramError = null;
       _saveError = null;
       _dirty = _computeDirty;
@@ -2219,31 +2219,33 @@ class DocEditorState extends State<DocEditor> {
     }
     if (widget.def?.name == 'seasons') {
       final draft = _draftSeason(data);
-      final key = draft.key.trim();
-      final prayerCount = _isSeasonWorkspace
-          ? _wsProgramDrafts.where((d) => d.visible).length
-          : (key.isEmpty
-              ? 0
-              : [
-                  for (final s in widget.linkedServices)
-                    if (!isSoftDeleted(s.data) &&
-                        s.data['visible'] != false &&
-                        '${s.data['seasonKey'] ?? ''}'.trim() == key)
-                      s,
-                ].length);
-      final guard = evaluateSeasonReplaceGuardrails(
-        season: draft,
-        replacesRegular: data['replacesRegular'] == true,
-        linkedPrayerCount: prayerCount,
-        now: _wsNow(),
-      );
-      if (guard.zeroPrayersBlocked) {
-        await _showZeroPrayersBlockedDialog(context, draft);
-        return false;
-      }
-      if (guard.hasConfirmableWarning) {
-        final confirmed = await _confirmSeasonReplaceGuardrails(context, guard);
-        if (!confirmed || !mounted) return false;
+      if (draft.active) {
+        final key = draft.key.trim();
+        final prayerCount = _isSeasonWorkspace
+            ? _wsProgramDrafts.where((d) => d.visible).length
+            : (key.isEmpty
+                ? 0
+                : [
+                    for (final s in widget.linkedServices)
+                      if (!isSoftDeleted(s.data) &&
+                          s.data['visible'] != false &&
+                          '${s.data['seasonKey'] ?? ''}'.trim() == key)
+                        s,
+                  ].length);
+        final guard = evaluateSeasonReplaceGuardrails(
+          season: draft,
+          replacesRegular: data['replacesRegular'] == true,
+          linkedPrayerCount: prayerCount,
+          now: _wsNow(),
+        );
+        if (guard.zeroPrayersBlocked) {
+          await _showZeroPrayersBlockedDialog(context, draft);
+          return false;
+        }
+        if (guard.hasConfirmableWarning) {
+          final confirmed = await _confirmSeasonReplaceGuardrails(context, guard);
+          if (!confirmed || !mounted) return false;
+        }
       }
     }
     setState(() => _saving = true);

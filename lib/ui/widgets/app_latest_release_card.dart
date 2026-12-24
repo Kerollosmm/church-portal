@@ -11,6 +11,7 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/app_install.dart' show resolveInstallUrl;
 import '../../domain/app_update.dart';
+import '../../domain/bidi.dart' show formatWesternBidi;
 import 'poster_system.dart';
 
 /// String table owned by the app-release widgets (registered before build so
@@ -27,13 +28,10 @@ const Map<String, List<String>> appLatestReleaseStrings = {
     'Read-only — loaded directly from /app/android/version.json with no new permissions or writes.',
   ],
   'appReleaseVersionBadge': ['الإصدار {v}', 'Version {v}'],
-  'appReleaseBuildBadge': ['البناء {b}', 'Build {b}'],
   'appReleasePublishedAt': ['تاريخ النشر: {d}', 'Published: {d}'],
   'appReleasePublishedUnknown': ['تاريخ النشر غير متاح', 'Publish date unavailable'],
-  'appReleaseDownloadArm64': ['تحميل {abi}', 'Download {abi}'],
-  'appReleaseArm64Hint': ['للهواتف الحديثة (٦٤ بت)', 'Modern phones (64-bit)'],
-  'appReleaseDownloadArm32': ['تحميل {abi}', 'Download {abi}'],
-  'appReleaseArm32Hint': ['للهواتف الأقدم (٣٢ بت)', 'Older phones (32-bit)'],
+  'appReleaseDownloadArm64': ['هاتف جديد', 'New phone'],
+  'appReleaseDownloadArm32': ['هاتف قديم', 'Older phone'],
   'appReleaseLoading': ['جارٍ قراءة بيانات آخر إصدار…', 'Loading latest release info…'],
   'appReleaseErrorTitle': ['تعذر تحميل بيانات الإصدار', 'Unable to load release info'],
   'appReleaseErrorBody': [
@@ -121,13 +119,7 @@ class AppLatestReleaseCard extends StatelessWidget {
         key: const ValueKey('app-release-version'),
         icon: Icons.new_releases_outlined,
         tone: PosterBadgeTone.espresso,
-        label: context.tr('appReleaseVersionBadge', {'v': posterIsolateBidi(m.version)}),
-      ),
-      PosterStatusBadge(
-        key: const ValueKey('app-release-build'),
-        icon: Icons.layers_outlined,
-        tone: PosterBadgeTone.gold,
-        label: context.tr('appReleaseBuildBadge', {'b': posterIsolateBidi('${m.build}')}),
+        label: context.tr('appReleaseVersionBadge', {'v': formatWesternBidi(m.version)}),
       ),
       if (readOnlyNote)
         PosterStatusBadge(
@@ -142,9 +134,7 @@ class AppLatestReleaseCard extends StatelessWidget {
       if (arm64 != null)
         _ReleaseDownloadButton(
           buttonKey: const ValueKey('app-release-download-arm64'),
-          abi: kArm64Abi,
-          label: context.tr('appReleaseDownloadArm64', {'abi': posterIsolateBidi(kArm64Abi)}),
-          hint: context.tr('appReleaseArm64Hint'),
+          label: context.tr('appReleaseDownloadArm64'),
           sizeBytes: arm64.size,
           primary: true,
           onPressed: () => _handleDownload(arm64.url),
@@ -152,9 +142,7 @@ class AppLatestReleaseCard extends StatelessWidget {
       if (arm32 != null)
         _ReleaseDownloadButton(
           buttonKey: const ValueKey('app-release-download-arm32'),
-          abi: kArm32Abi,
-          label: context.tr('appReleaseDownloadArm32', {'abi': posterIsolateBidi(kArm32Abi)}),
-          hint: context.tr('appReleaseArm32Hint'),
+          label: context.tr('appReleaseDownloadArm32'),
           sizeBytes: arm32.size,
           primary: arm64 == null,
           onPressed: () => _handleDownload(arm32.url),
@@ -305,18 +293,14 @@ class AppLatestReleaseCard extends StatelessWidget {
 
 class _ReleaseDownloadButton extends StatelessWidget {
   final Key buttonKey;
-  final String abi;
   final String label;
-  final String hint;
   final int sizeBytes;
   final bool primary;
   final VoidCallback onPressed;
 
   const _ReleaseDownloadButton({
     required this.buttonKey,
-    required this.abi,
     required this.label,
-    required this.hint,
     required this.sizeBytes,
     required this.primary,
     required this.onPressed,
@@ -327,9 +311,8 @@ class _ReleaseDownloadButton extends StatelessWidget {
     final poster = context.pal.poster;
     final sizeMb = releaseApkSizeMb(sizeBytes);
     final sizeText = sizeMb > 0
-        ? context.tr('sizeMb', {'mb': posterIsolateBidi(sizeMb.toStringAsFixed(1))})
+        ? context.tr('sizeMb', {'mb': formatWesternBidi(sizeMb.toStringAsFixed(1))})
         : '';
-    final subline = sizeText.isNotEmpty ? '$hint • $sizeText' : hint;
 
     final child = Row(
       mainAxisSize: MainAxisSize.min,
@@ -351,10 +334,11 @@ class _ReleaseDownloadButton extends StatelessWidget {
                 label,
                 style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, height: 1.3),
               ),
-              Text(
-                subline,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, height: 1.35),
-              ),
+              if (sizeText.isNotEmpty)
+                Text(
+                  sizeText,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, height: 1.35),
+                ),
             ],
           ),
         ),

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -222,12 +223,15 @@ final featuresLiveProvider = Provider<bool>((ref) {
 const featuresSeedPatience = Duration(seconds: 30);
 
 /// False until [featuresSeedPatience] after it is first read.
-final _seedPatienceProvider = NotifierProvider<_SeedPatience, bool>(_SeedPatience.new);
+final _seedPatienceProvider = NotifierProvider<_DelayNotifier, bool>(() => _DelayNotifier(featuresSeedPatience));
 
-class _SeedPatience extends Notifier<bool> {
+class _DelayNotifier extends Notifier<bool> {
+  final Duration _delay;
+  _DelayNotifier(this._delay);
+
   @override
   bool build() {
-    final t = Timer(featuresSeedPatience, () => state = true);
+    final t = Timer(_delay, () => state = true);
     ref.onDispose(t.cancel);
     return false;
   }
@@ -258,16 +262,7 @@ final seasonsGateWaitingProvider = Provider<bool>((ref) {
 });
 
 final _seasonsGateTimedOutProvider =
-    NotifierProvider.autoDispose<_SeasonsGateTimedOut, bool>(_SeasonsGateTimedOut.new);
-
-class _SeasonsGateTimedOut extends Notifier<bool> {
-  @override
-  bool build() {
-    final t = Timer(seasonsGateTimeout, () => state = true);
-    ref.onDispose(t.cancel);
-    return false;
-  }
-}
+    NotifierProvider.autoDispose<_DelayNotifier, bool>(() => _DelayNotifier(seasonsGateTimeout));
 
 final alertsProvider = StreamProvider<List<Alert>>((ref) => _public(ref.watch(repositoryProvider).alerts()));
 final seasonsProvider = StreamProvider<List<Season>>((ref) => ref.watch(repositoryProvider).seasons());
@@ -308,8 +303,12 @@ final rawPagesProvider = StreamProvider<List<CustomPage>>((ref) => ref.watch(rep
 /// Boundary-aware clock for custom pages only (ADR-202): watches
 /// [rawPagesProvider] without opening an [entriesProvider] subscription on
 /// built-in or `/page/<slug>` routes.
+/// Shared selector for a single public section flag.
+ProviderListenable<bool> sectionEnabled(String section) =>
+    featuresProvider.select((f) => f.enabled(section));
+
 final customPagesScheduleNowProvider = Provider<DateTime>((ref) {
-  final enabled = ref.watch(featuresProvider.select((f) => f.enabled(Sections.customPages)));
+  final enabled = ref.watch(sectionEnabled(Sections.customPages));
   final pages = enabled ? (ref.watch(rawPagesProvider).value ?? const <CustomPage>[]) : const <CustomPage>[];
   ref.watch(nowProvider.select((n) => (
         hasValue: n.hasValue,
@@ -321,7 +320,7 @@ final customPagesScheduleNowProvider = Provider<DateTime>((ref) {
 /// Boundary-aware clock for custom category entries only (ADR-202): watches
 /// [entriesProvider] without opening a [rawPagesProvider] subscription.
 final customEntriesScheduleNowProvider = Provider<DateTime>((ref) {
-  final enabled = ref.watch(featuresProvider.select((f) => f.enabled(Sections.customSections)));
+  final enabled = ref.watch(sectionEnabled(Sections.customSections));
   final entries = enabled ? (ref.watch(entriesProvider).value ?? const <CategoryEntry>[]) : const <CategoryEntry>[];
   ref.watch(nowProvider.select((n) => (
         hasValue: n.hasValue,
@@ -333,9 +332,10 @@ final customEntriesScheduleNowProvider = Provider<DateTime>((ref) {
 /// Combined boundary-aware clock for views that watch both custom pages and
 /// category entries (#164, ADR-202).
 final customScheduleNowProvider = Provider<DateTime>((ref) {
-  final f = ref.watch(featuresProvider);
-  if (f.enabled(Sections.customPages)) ref.watch(customPagesScheduleNowProvider);
-  if (f.enabled(Sections.customSections)) ref.watch(customEntriesScheduleNowProvider);
+  final pagesOn = ref.watch(sectionEnabled(Sections.customPages));
+  final sectionsOn = ref.watch(sectionEnabled(Sections.customSections));
+  if (pagesOn) ref.watch(customPagesScheduleNowProvider);
+  if (sectionsOn) ref.watch(customEntriesScheduleNowProvider);
   return ref.read(nowProvider).value ?? DateTime.now();
 });
 
@@ -462,6 +462,7 @@ final scheduleIndexProvider = Provider<ScheduleIndex>((ref) {
 final nextMassProvider = Provider<NextMassResult>((ref) {
   final liturgies = ref.watch(liturgiesProvider).value ?? const <Liturgy>[];
   final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
+  if (liturgies.isEmpty && seasons.isEmpty) return const NextMassResult();
   final index = ref.watch(scheduleIndexProvider);
   final now = ref.watch(nowProvider).value ?? DateTime.now();
   return computeNextMass(liturgies: liturgies, seasons: seasons, now: now, index: index);
@@ -493,7 +494,7 @@ bool isAssistantAvailableForPlatform(AssistantPlatformConfig config) =>
 final assistantVisibleProvider = Provider<bool>((ref) {
   final fb = ref.watch(firebaseStatusProvider);
   final s = ref.watch(settingsProvider).value;
-  if (!ref.watch(featuresProvider).enabled(Sections.assistant)) return false;
+  if (!ref.watch(sectionEnabled(Sections.assistant))) return false;
   // Firebase AI Logic is App Check-enforced on web; Android routes through the
   // Cloudflare Worker and requires ASSISTANT_WORKER_URL.
   final configured = isAssistantAvailableForPlatform(
@@ -791,58 +792,43 @@ class PushPrefsNotifier extends Notifier<PushPrefs> {
 
   void toggleType(NotifyType type) {
     final nextTypes = Set<NotifyType>.of(state.types);
-    if (nextTypes.contains(type)) {
-      nextTypes.remove(type);
-    } else {
-      nextTypes.add(type);
-    }
-    _update(state.copyWith(types: nextTypes, updatedAt: DateTime.now().toUtc()));
+    if (!nextTypes.remove(type)) nextTypes.add(type);
+    _update(state.copyWith(types: nextTypes));
   }
 
-  void setAllTypes(Set<NotifyType> types) {
-    _update(state.copyWith(types: types, updatedAt: DateTime.now().toUtc()));
-  }
+  void setAllTypes(Set<NotifyType> types) => _update(state.copyWith(types: types));
 
   void firstOptIn() {
     final offered = ref.read(pushSettingsProvider).offered;
-    final defaultTypes = PushPrefs.firstOptInTypes.where(offered.contains).toSet();
-    _update(state.copyWith(types: defaultTypes, updatedAt: DateTime.now().toUtc()));
+    _update(state.copyWith(types: PushPrefs.firstOptInTypes.where(offered.contains).toSet()));
   }
 
   /// Unsubscribe from everything, including types not offered right now.
-  void clearAll() {
-    _update(
-      state.copyWith(types: const {}, updatedAt: DateTime.now().toUtc()),
-      unoffered: _UnofferedTypes.drop,
-    );
-  }
+  void clearAll() => _update(state.copyWith(types: const {}), unoffered: _UnofferedTypes.drop);
 
-  void setLang(String lang) {
-    _update(state.copyWith(lang: lang, updatedAt: DateTime.now().toUtc()));
-  }
+  void setLang(String lang) => _update(state.copyWith(lang: lang));
 
-  void setQuietHoursEnabled(bool enabled) =>
-      _update(state.copyWith(quietHoursEnabled: enabled, updatedAt: DateTime.now().toUtc()));
+  void setQuietHoursEnabled(bool enabled) => _update(state.copyWith(quietHoursEnabled: enabled));
 
-  void setQuietHours(QuietHours quiet) =>
-      _update(state.copyWith(quiet: quiet, updatedAt: DateTime.now().toUtc()));
+  void setQuietHours(QuietHours quiet) => _update(state.copyWith(quiet: quiet));
 
   void setRemindersRespectQuietHours(bool respect) =>
-      _update(state.copyWith(remindersRespectQuietHours: respect, updatedAt: DateTime.now().toUtc()));
+      _update(state.copyWith(remindersRespectQuietHours: respect));
 
   /// Publishes [next] and stores it. The state only holds offered types, so
   /// with [_UnofferedTypes.keep] the stored choices for types an admin has
   /// hidden for now are carried over, and come back when the type is offered
   /// again.
   void _update(PushPrefs next, {_UnofferedTypes unoffered = _UnofferedTypes.keep}) {
-    state = next;
+    final stamped = next.copyWith(updatedAt: DateTime.now().toUtc());
+    state = stamped;
     try {
       final env = ref.read(installEnvProvider);
-      var stored = next;
+      var stored = stamped;
       if (unoffered == _UnofferedTypes.keep) {
         final offered = ref.read(pushSettingsProvider).offered;
         final hidden = PushPrefs.fromJson(env.readJson(pushStorageKey)).types.where((t) => !offered.contains(t));
-        if (hidden.isNotEmpty) stored = next.copyWith(types: {...next.types, ...hidden});
+        if (hidden.isNotEmpty) stored = stamped.copyWith(types: {...stamped.types, ...hidden});
       }
       env.writeJson(pushStorageKey, stored.toJson());
     } catch (_) {}

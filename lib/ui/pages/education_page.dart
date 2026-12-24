@@ -234,9 +234,8 @@ class _MeetingCard extends ConsumerWidget {
     final label = stageLabels[m.stage];
     final name = context.pick(m.nameAr, m.nameEn);
     final detail = cardDetailPath(DetailKind.meeting, m.id, m.details, hasContent: itemHasDetailOnlyContent(m));
-    final features = ref.watch(featuresProvider);
     // The meeting's own Facebook / WhatsApp links are "socials" (ADR-020).
-    final socials = itemSocialsShown(m.details, features);
+    final socials = ref.watch(featuresProvider.select((f) => itemSocialsShown(m.details, f)));
     final startMin = parseHm(m.start);
     final hasWeeklySchedule = m.weekday != null && m.weekday! >= 1 && m.weekday! <= 7 && startMin != null;
     final remindsEnabled = ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.meeting(m.id))));
@@ -254,7 +253,8 @@ class _MeetingCard extends ConsumerWidget {
           }));
     final showRemind = remindsEnabled && nextStart != null;
     final showCalendar = nextStart != null;
-    final settings = showCalendar && features.enabled(Sections.contactInfo) ? ref.watch(settingsProvider).value : null;
+    final contactInfoOn = showCalendar && ref.watch(sectionEnabled(Sections.contactInfo));
+    final settings = contactInfoOn ? ref.watch(settingsProvider).value : null;
     final calendarData = !showCalendar ? null : CalendarExportData(
       uid: 'meeting-${m.id}@maximos-domadios', title: name, startsAt: nextStart,
       endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(m.end)), recurringWeekly: true, recurUntil: m.validUntil,

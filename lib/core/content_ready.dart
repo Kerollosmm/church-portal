@@ -36,6 +36,7 @@ class ContentReady {
   static int _nextSeq = 0;
   static bool _draining = false;
   static bool _idleStarted = false;
+  static bool _deferredReady = false;
   static Completer<void> _signalledCompleter = Completer<void>();
   static Completer<void> _idle = Completer<void>();
   static final List<_IdleWaiter> _waiters = [];
@@ -51,6 +52,8 @@ class ContentReady {
   /// Override per-task `yieldIdle` scheduling in tests (`null` uses platform impl).
   @visibleForTesting
   static void Function(void Function())? debugYieldIdleOverride;
+  @visibleForTesting
+  static void Function(void Function())? debugAfterDeferredIdleOverride;
 
   /// Effective web platform check for readiness gating.
   static bool get isWeb => debugIsWebOverride ?? kIsWeb;
@@ -82,10 +85,11 @@ class ContentReady {
     return _signalledCompleter.future;
   }
 
+  static bool _canRun(IdlePriority p) => p == IdlePriority.interactive || _deferredReady;
   /// Completes after [signal] once the browser reaches idle and all higher-priority
   /// (and earlier same-priority) queued tasks have run in separate yielded turns.
   static Future<void> whenIdlePriority(IdlePriority priority) {
-    if (_idleStarted && !_draining && _waiters.isEmpty) {
+    if (_idleStarted && _canRun(priority) && !_draining && _waiters.isEmpty) {
       return Future<void>.value();
     }
     if (!_signalled) _armCap();
@@ -95,7 +99,7 @@ class ContentReady {
       completer: Completer<void>(),
     );
     _waiters.add(waiter);
-    if (_idleStarted && !_draining) {
+    if (_idleStarted && _canRun(priority) && !_draining) {
       _scheduleDrain(_generation);
     }
     return waiter.completer.future;
@@ -132,9 +136,10 @@ class ContentReady {
       final byTier = a.priority.index.compareTo(b.priority.index);
       return byTier != 0 ? byTier : a.seq.compareTo(b.seq);
     });
+    _draining = true;
     final next = _waiters.removeAt(0);
     if (!next.completer.isCompleted) next.completer.complete();
-    if (_waiters.isEmpty) {
+    if (_waiters.isEmpty || !_canRun(_waiters.first.priority)) {
       _draining = false;
       return;
     }
@@ -155,9 +160,12 @@ class ContentReady {
       if (gen != _generation) return;
       _idleStarted = true;
       if (!_idle.isCompleted) _idle.complete();
-      if (_waiters.isEmpty) return;
-      _draining = true;
-      _drainNext(gen);
+      (debugAfterDeferredIdleOverride ?? impl.afterDeferredIdle)(() {
+        if (gen != _generation) return;
+        _deferredReady = true;
+        if (_waiters.isNotEmpty && !_draining) _drainNext(gen);
+      });
+      if (!_draining && _waiters.any((w) => _canRun(w.priority))) _drainNext(gen);
     });
   }
 
@@ -174,6 +182,7 @@ class ContentReady {
     _nextSeq = 0;
     _draining = false;
     _idleStarted = false;
+    _deferredReady = false;
     _capArmed = false;
     _waiters.clear();
     _signalledCompleter = Completer<void>();
@@ -181,6 +190,7 @@ class ContentReady {
     debugIsWebOverride = null;
     debugAfterIdleOverride = null;
     debugYieldIdleOverride = null;
+    debugAfterDeferredIdleOverride = null;
   }
 }
 

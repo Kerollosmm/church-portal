@@ -239,18 +239,16 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      final header = tester.widget<PageHeader>(find.byType(PageHeader));
-      expect(header.compact, isTrue);
-
-      final chatSurface = find.byKey(const Key('askChatSurface'));
-      expect(chatSurface, findsOneWidget);
-      expect(tester.widget<PosterSurfaceCard>(chatSurface).variant, PosterSurfaceVariant.parchment);
+      expect(find.byType(PageHeader), findsNothing);
+      expect(find.byType(PosterSurfaceCard), findsNothing);
+      expect(find.byKey(const Key('askChatList')), findsOneWidget);
+      expect(find.byKey(const Key('askComposer')), findsOneWidget);
 
       await tester.enterText(find.byKey(const Key('askInput')), 'ما مواعيد القداسات؟');
       await tester.tap(find.byTooltip('إرسال'));
       await tester.pump();
 
-      expect(find.text('جارٍ البحث في بيانات الكنيسة…'), findsOneWidget);
+      expect(find.text('جارٍ تجهيز الإجابة'), findsOneWidget);
       pending.complete('الجمعة الساعة ٧:٠٠ صباحًا');
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);

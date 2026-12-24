@@ -91,24 +91,6 @@ enum NotifyType {
     }
   }
 
-  /// Identifier used for Material icon glyphs.
-  String get iconKey {
-    switch (this) {
-      case NotifyType.announcements:
-        return 'campaign_outlined';
-      case NotifyType.verse_daily:
-        return 'menu_book_outlined';
-      case NotifyType.katameros_daily:
-        return 'auto_stories_outlined';
-      case NotifyType.seasons:
-        return 'church_outlined';
-      case NotifyType.feasts:
-        return 'celebration_outlined';
-      case NotifyType.reminders:
-        return 'notifications_active_outlined';
-    }
-  }
-
   static NotifyType? tryParse(String? name) {
     if (name == null) return null;
     for (final t in NotifyType.values) {
@@ -1310,27 +1292,6 @@ class WebTopicPlan {
     this.drop = '',
     this.prevToken,
   });
-
-  Map<String, dynamic> toQueueData({
-    required String token,
-    required dynamic serverTimestamp,
-  }) {
-    final data = <String, dynamic>{
-      'token': token,
-      'want': want,
-      'createdAt': serverTimestamp,
-    };
-    if (prevToken != null && prevToken!.isNotEmpty) {
-      data['prevToken'] = prevToken;
-    }
-    if (rem.isNotEmpty) {
-      data['rem'] = rem;
-    }
-    if (drop.isNotEmpty) {
-      data['drop'] = drop;
-    }
-    return data;
-  }
 }
 
 /// Computes the Web Push topic synchronization plan based on current preferences,

@@ -175,6 +175,103 @@ Future<void> _testZeroPrayersHardBlockAndRecovery(WidgetTester tester) async {
   expect(repo.batchCalls.single.updates, hasLength(13));
 }
 
+Future<void> _pumpSeasonWorkspace(WidgetTester tester, TestAdminBackend repo, {List<AdminDoc> linked = const []}) async {
+  tester.view.physicalSize = const Size(1200, 2600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: _seasons().labelAr, fields: _seasons().fields, def: _seasons(), repo: repo, docId: 'hw26',
+      linkedServices: linked, now: () => CairoTime.at(2026, 4, 1, 10).toUtc(),
+      data: Map<String, dynamic>.from(repo.collections['seasons']!.single.data), popOnSave: false,
+      onSave: (m) => repo.update('seasons', 'hw26', m),
+    ),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+}
+
+Map<String, dynamic> _hw26Draft() => {
+      'key': 'holy_week', 'nameAr': 'مسودة أسبوع الآلام',
+      'startsAt': CairoTime.at(2026, 4, 5).toUtc(), 'endsAt': CairoTime.at(2026, 4, 11, 23 * 60 + 59).toUtc(),
+      'replacesRegular': true, 'active': false,
+    };
+
+Future<void> _testInactiveDraftSavesAndActivationBlocks(WidgetTester tester) async {
+  final repo = TestAdminBackend(initialCollections: {'seasons': [AdminDoc('hw26', _hw26Draft())]});
+  await _pumpSeasonWorkspace(tester, repo);
+
+  // Inactive draft with 0 prayers + replacesRegular saves cleanly with zero public impact.
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'مسودة أسبوع الآلام ٢٠٢٦');
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsNothing);
+  expect(repo.updates, hasLength(1));
+  expect(repo.collections['seasons']!.single.data['nameAr'], 'مسودة أسبوع الآلام ٢٠٢٦');
+  expect(repo.docs.keys, isNot(contains('settings/features')));
+
+  // Turning active ON with 0 visible prayers stays hard-blocked at activation only.
+  final activeToggle = find.byKey(const ValueKey('field-active'));
+  await tester.ensureVisible(activeToggle);
+  await tester.tap(activeToggle);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+}
+
+Future<void> _testDateAndBehaviorChangeWarnsWithoutDeleting(WidgetTester tester) async {
+  final linked = [
+    AdminDoc('p1', {'type': 'mass', 'nameAr': 'أحد الشعانين', 'seasonKey': 'holy_week', 'date': CairoTime.at(2026, 4, 5).toUtc(), 'start': '07:00', 'order': 10, 'visible': true}),
+    AdminDoc('p2', {'type': 'mass', 'nameAr': 'قداس عيد القيامة', 'seasonKey': 'holy_week', 'date': CairoTime.at(2026, 4, 11).toUtc(), 'start': '19:00', 'order': 20, 'visible': true}),
+  ];
+  final repo = TestAdminBackend(initialCollections: {'seasons': [AdminDoc('hw26', _hw26Draft())], 'liturgies': linked});
+  await _pumpSeasonWorkspace(tester, repo, linked: linked);
+  expect(find.byKey(const Key('sp-out-of-range-warn')), findsNothing);
+
+  // Narrow endsAt and toggle replacesRegular: warns non-destructively, never deletes prayers.
+  await tester.enterText(find.byKey(const ValueKey('field-endsAt')), '2026-04-08 23:59');
+  await tester.pumpAndSettle();
+  final repSwitch = find.byKey(const ValueKey('field-replacesRegular'));
+  await tester.ensureVisible(repSwitch);
+  await tester.tap(repSwitch);
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const Key('sp-out-of-range-warn')), findsOneWidget);
+  expect(find.text('قداس عيد القيامة'), findsOneWidget);
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+  expect(repo.batchCalls, isEmpty);
+}
+
+Future<void> _testTemplateRecoveryPreservesHiddenPrayerIdentity(WidgetTester tester) async {
+  final hidden = AdminDoc('hidden1', {
+    'type': 'mass', 'nameAr': 'صلاة مخفية', 'seasonKey': 'holy_week',
+    'date': CairoTime.at(2026, 4, 5).toUtc(), 'start': '06:00', 'order': 10, 'visible': false,
+  });
+  final activeHw = {..._hw26Draft(), 'active': true};
+  final repo = TestAdminBackend(initialCollections: {'seasons': [AdminDoc('hw26', activeHw)], 'liturgies': [hidden]});
+  await _pumpSeasonWorkspace(tester, repo, linked: [hidden]);
+
+  // 0 visible prayers (1 hidden) blocks save; 1-click template appends while preserving hidden1 docId/visible.
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'أسبوع الآلام ٢٠٢٦');
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+
+  await tester.tap(find.byKey(const Key('seasonZeroPrayersApplyTemplate')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+
+  expect(repo.batchCalls, hasLength(1));
+  expect(repo.batchCalls.single.deletes, isEmpty);
+  expect(repo.batchCalls.single.updates.values.where((m) => m['nameAr'] == 'صلاة مخفية'), isEmpty);
+  expect(repo.collections['liturgies']!.any((d) => d.id == 'hidden1' && d.data['visible'] == false), isTrue);
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
 
@@ -227,5 +324,14 @@ void main() {
 
     testWidgets('0 visible seasonal prayers hard-blocks save with no bypass and recovers via 1-click template',
         _testZeroPrayersHardBlockAndRecovery);
+
+    testWidgets('inactive draft with 0 prayers saves without public impact and blocks only at activation',
+        _testInactiveDraftSavesAndActivationBlocks);
+
+    testWidgets('narrowing season dates or toggling behavior shows warning without auto-deleting prayers',
+        _testDateAndBehaviorChangeWarnsWithoutDeleting);
+
+    testWidgets('1-click template recovery preserves existing hidden prayer docId without deletion',
+        _testTemplateRecoveryPreservesHiddenPrayerIdentity);
   });
 }

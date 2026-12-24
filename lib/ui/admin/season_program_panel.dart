@@ -48,8 +48,20 @@ class SeasonProgramPanel extends StatelessWidget {
           const SizedBox(height: 8),
           _toolbar(context),
           if (errorText != null) _banner(context, const Key('sp-error-banner'), errorText!, context.pal.alert),
-          if (items.isEmpty) _banner(context, const Key('sp-zero-guardrail'), context.tr('spZeroGuardrail'), context.pal.goldText)
-          else LayoutBuilder(builder: (ctx, c) => Padding(padding: const EdgeInsets.only(top: 10), child: Column(children: [for (var i = 0; i < items.length; i++) _rowCard(ctx, i, c.maxWidth >= 840)]))),
+          if (countOutOfRangeSeasonDrafts(items, startsAt, endsAt) case final outOfRange when outOfRange > 0)
+            _banner(
+              context,
+              const Key('sp-out-of-range-warn'),
+              context.pick(
+                'تنبيه: توجد ${localDigits(context, '$outOfRange')} صلاة خارج تواريخ الموسم الحالية — لم يتم حذف أي صلاة؛ يمكنك تعديل التواريخ أو تحديث القالب يدويًا.',
+                'Warning: $outOfRange prayer(s) fall outside the current season dates — no prayers were deleted; adjust their dates or re-apply a template manually.',
+              ),
+              context.pal.goldText,
+            ),
+          if (!items.any((d) => d.visible))
+            _banner(context, const Key('sp-zero-guardrail'), context.tr('spZeroGuardrail'), context.pal.goldText),
+          if (items.isNotEmpty)
+            LayoutBuilder(builder: (ctx, c) => Padding(padding: const EdgeInsets.only(top: 10), child: Column(children: [for (var i = 0; i < items.length; i++) _rowCard(ctx, i, c.maxWidth >= 840)]))),
         ]),
       ),
     );

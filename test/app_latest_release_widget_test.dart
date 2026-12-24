@@ -1,15 +1,19 @@
 import 'dart:async';
 
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/app_update.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/advanced_owner_screen.dart';
+import 'package:church_portal/ui/pages/home_page.dart';
 import 'package:church_portal/ui/widgets/app_latest_release_card.dart';
 import 'package:church_portal/ui/widgets/app_latest_release_section.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'admin/admin_test_helpers.dart';
@@ -62,6 +66,7 @@ void main() {
   _registerCardStateTests();
   _registerCardResponsiveTests();
   _registerSectionTests();
+  _registerHomePageVisibilityTests();
   _registerAdminTests();
 }
 
@@ -69,7 +74,8 @@ void _registerCardStateTests() {
   group('AppLatestReleaseCard states', () {
     testWidgets('shows loading skeleton while fetching', _testLoadingState);
     testWidgets('shows calm error state with 48px retry button and recovers callback', _testErrorState);
-    testWidgets('renders version, build, Cairo publish date, and ABI download buttons', _testLoadedState);
+    testWidgets('renders version without build badge, Cairo publish date, and simplified download buttons with sizes', _testLoadedState);
+    testWidgets('renders English version without build badge and simplified download buttons with sizes', _testLoadedStateEnglish);
     testWidgets('shows calm notice when apks map has no safe URLs', (tester) async {
       await _pumpCardWithApks(tester, const {
         'arm64-v8a': ApkAsset(url: 'javascript:alert(1)', sha256: '', size: 100),
@@ -130,8 +136,11 @@ Future<void> _testLoadedState(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   expect(find.byKey(const ValueKey('app-release-card')), findsOneWidget);
+  expect(find.byKey(const ValueKey('app-release-version')), findsOneWidget);
   expect(find.textContaining('1.5.2'), findsOneWidget);
-  expect(find.textContaining('19'), findsOneWidget);
+  expect(find.byKey(const ValueKey('app-release-build')), findsNothing);
+  expect(find.textContaining('البناء'), findsNothing);
+  expect(find.textContaining('19'), findsNothing);
   expect(find.textContaining('٢٣ ديسمبر ٢٠٢٦'), findsOneWidget);
   expect(find.byKey(const ValueKey('app-release-readonly-badge')), findsOneWidget);
 
@@ -139,6 +148,13 @@ Future<void> _testLoadedState(WidgetTester tester) async {
   final arm32Btn = find.byKey(const ValueKey('app-release-download-arm32'));
   expect(arm64Btn, findsOneWidget);
   expect(arm32Btn, findsOneWidget);
+  expect(find.descendant(of: arm64Btn, matching: find.text('هاتف جديد')), findsOneWidget);
+  expect(find.descendant(of: arm32Btn, matching: find.text('هاتف قديم')), findsOneWidget);
+  expect(find.descendant(of: arm64Btn, matching: find.textContaining('15.0')), findsOneWidget);
+  expect(find.descendant(of: arm32Btn, matching: find.textContaining('14.6')), findsOneWidget);
+  expect(find.textContaining('م.ب'), findsNWidgets(2));
+  expect(find.textContaining('arm64-v8a'), findsNothing);
+  expect(find.textContaining('armeabi-v7a'), findsNothing);
   expect(tester.getSize(arm64Btn).height, greaterThanOrEqualTo(48));
   expect(tester.getSize(arm32Btn).height, greaterThanOrEqualTo(48));
   expect(tester.getSize(find.byKey(const ValueKey('app-release-refresh'))).height, greaterThanOrEqualTo(48));
@@ -146,6 +162,26 @@ Future<void> _testLoadedState(WidgetTester tester) async {
   await tester.tap(arm64Btn);
   await tester.tap(arm32Btn);
   expect(downloaded, [m.apks['arm64-v8a']!.url, m.apks['armeabi-v7a']!.url]);
+}
+
+Future<void> _testLoadedStateEnglish(WidgetTester tester) async {
+  await tester.pumpWidget(_app(
+    AppLatestReleaseCard(manifest: _testManifest()),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const ValueKey('app-release-version')), findsOneWidget);
+  expect(find.textContaining('1.5.2'), findsOneWidget);
+  expect(find.byKey(const ValueKey('app-release-build')), findsNothing);
+  expect(find.textContaining('Build'), findsNothing);
+  expect(find.text('New phone'), findsOneWidget);
+  expect(find.text('Older phone'), findsOneWidget);
+  expect(find.textContaining('15.0'), findsOneWidget);
+  expect(find.textContaining('14.6'), findsOneWidget);
+  expect(find.textContaining('MB'), findsNWidgets(2));
+  expect(find.textContaining('arm64-v8a'), findsNothing);
+  expect(find.textContaining('armeabi-v7a'), findsNothing);
 }
 
 void _registerCardResponsiveTests() {
@@ -189,7 +225,51 @@ void _registerSectionTests() {
       'hides when Sections.appRelease is false',
       (tester) => _expectSectionHidden(tester, sectionEnabled: false),
     );
-    testWidgets('transitions loading -> error -> retry -> loaded cleanly', _testSectionLifecycle);
+    testWidgets(
+      'hides completely on tablet and desktop widths (>= 600) without fetching',
+      (tester) async {
+        addTearDown(tester.view.reset);
+        for (final width in const [600.0, 768.0, 1024.0, 1400.0]) {
+          tester.view.physicalSize = Size(width, 900);
+          tester.view.devicePixelRatio = 1.0;
+          await tester.pumpWidget(ProviderScope(
+            overrides: [
+              installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+              appReleaseLoaderProvider.overrideWithValue(() async => throw StateError('should not fetch at $width')),
+            ],
+            child: _app(const AppLatestReleaseSection()),
+          ));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('home-app-release-section')), findsNothing, reason: 'width=$width');
+          expect(find.byKey(const ValueKey('app-release-card')), findsNothing, reason: 'width=$width');
+        }
+      },
+    );
+    testWidgets(
+      'shows on mobile widths (< 600) with simplified labels and no build badge',
+      (tester) async {
+        addTearDown(tester.view.reset);
+        for (final width in const [320.0, 390.0, 599.0]) {
+          tester.view.physicalSize = Size(width, 900);
+          tester.view.devicePixelRatio = 1.0;
+          await tester.pumpWidget(ProviderScope(
+            overrides: [
+              installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+              appReleaseLoaderProvider.overrideWithValue(() async => _testManifest()),
+            ],
+            child: _app(const AppLatestReleaseSection()),
+          ));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('home-app-release-section')), findsOneWidget, reason: 'width=$width');
+          expect(find.byKey(const ValueKey('app-release-card')), findsOneWidget, reason: 'width=$width');
+          expect(find.byKey(const ValueKey('app-release-version')), findsOneWidget, reason: 'width=$width');
+          expect(find.byKey(const ValueKey('app-release-build')), findsNothing, reason: 'width=$width');
+          expect(find.text('هاتف جديد'), findsOneWidget, reason: 'width=$width');
+          expect(find.text('هاتف قديم'), findsOneWidget, reason: 'width=$width');
+        }
+      },
+    );
+    testWidgets('transitions loading -> error -> retry -> loaded cleanly on mobile', _testSectionLifecycle);
   });
 }
 
@@ -198,6 +278,9 @@ Future<void> _expectSectionHidden(
   bool installEnabled = true,
   bool sectionEnabled = true,
 }) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(ProviderScope(
     overrides: [
       featuresProvider.overrideWithValue(FeatureSettings.fromMap({
@@ -214,6 +297,9 @@ Future<void> _expectSectionHidden(
 }
 
 Future<void> _testSectionLifecycle(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
   var calls = 0;
   final completer = Completer<UpdateManifest>();
   await tester.pumpWidget(ProviderScope(
@@ -239,6 +325,84 @@ Future<void> _testSectionLifecycle(WidgetTester tester) async {
   expect(find.byKey(const ValueKey('app-release-card')), findsOneWidget);
   expect(find.textContaining('1.5.2'), findsOneWidget);
   expect(calls, 2);
+}
+
+void _registerHomePageVisibilityTests() {
+  testWidgets(
+    'HomePage hides home-appRelease on desktop and tablet (>= 600) and shows it on mobile (< 600)',
+    (tester) async {
+      addTearDown(tester.view.reset);
+      final seed = SeedData(const {
+        'settings': {
+          'church': {
+            'nameAr': 'كنيسة القديسين مكسيموس ودوماديوس',
+            'nameEn': 'Sts. Maximus & Domadius Church',
+          },
+          'features': {
+            'heroMotion': false,
+            'installPrompt': true,
+            'sections': {'appRelease': true},
+            'homeOrder': <String>[],
+          },
+        },
+      });
+
+      Widget buildHome() {
+        final router = GoRouter(
+          initialLocation: '/',
+          routes: [
+            GoRoute(path: '/', builder: (_, _) => const Scaffold(body: HomePage())),
+          ],
+        );
+        return ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(seed)),
+            featuresProvider.overrideWithValue(FeatureSettings.fromMap({
+              'heroMotion': false,
+              'installPrompt': true,
+              'sections': {Sections.appRelease: true},
+              'homeOrder': const <String>[],
+            })),
+            installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+            appReleaseLoaderProvider.overrideWithValue(() async => _testManifest()),
+          ],
+          child: MaterialApp.router(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            routerConfig: router,
+          ),
+        );
+      }
+
+      for (final width in const [1280.0, 768.0, 600.0]) {
+        tester.view.physicalSize = Size(width, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        await tester.pumpWidget(buildHome());
+        await tester.pumpAndSettle();
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -1500));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('home-appRelease')), findsNothing, reason: 'width=$width');
+        expect(find.byKey(const ValueKey('home-app-release-section')), findsNothing, reason: 'width=$width');
+        expect(find.byKey(const ValueKey('app-release-card')), findsNothing, reason: 'width=$width');
+      }
+
+      tester.view.physicalSize = const Size(390, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(buildHome());
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -1500));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home-appRelease')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-app-release-section')), findsOneWidget);
+      expect(find.byKey(const ValueKey('app-release-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('app-release-version')), findsOneWidget);
+      expect(find.byKey(const ValueKey('app-release-build')), findsNothing);
+      expect(find.text('هاتف جديد'), findsOneWidget);
+      expect(find.text('هاتف قديم'), findsOneWidget);
+    },
+  );
 }
 
 void _registerAdminTests() {
@@ -273,11 +437,16 @@ void _registerAdminTests() {
       await tester.tap(find.byKey(const ValueKey('adv-tab-apk')));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('app-release-card')), findsOneWidget);
-      expect(find.textContaining('1.5.2'), findsOneWidget);
-      expect(find.textContaining('19'), findsOneWidget);
+      final card = find.byKey(const ValueKey('app-release-card'));
+      expect(card, findsOneWidget);
+      expect(find.byKey(const ValueKey('app-release-version')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.textContaining('1.5.2')), findsOneWidget);
+      expect(find.byKey(const ValueKey('app-release-build')), findsNothing);
+      expect(find.descendant(of: card, matching: find.textContaining('البناء')), findsNothing);
       expect(find.byKey(const ValueKey('app-release-download-arm64')), findsOneWidget);
       expect(find.byKey(const ValueKey('app-release-download-arm32')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('هاتف جديد')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('هاتف قديم')), findsOneWidget);
       expect(repo.savedPaths, isEmpty);
 
       await tester.tap(find.byKey(const ValueKey('app-release-refresh')));

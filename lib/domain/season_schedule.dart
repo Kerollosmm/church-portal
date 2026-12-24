@@ -267,67 +267,8 @@ bool undatedSuppressedOn(Season s, Liturgy l, Iterable<Liturgy> all, tz.TZDateTi
   return _hasSuppressingDatedReal(s, l, all, dayStart);
 }
 
-bool _sampleHiddenByOtherSeason(
-  Liturgy l,
-  Season s,
-  Iterable<Liturgy> all,
-  Iterable<Season> seasons,
-  tz.TZDateTime dayStart,
-) =>
-    otherSeasonServiceHiding(l, s, all, seasons, dayStart) != null;
-
-bool _isOtherSeasonRealCandidate(Liturgy d, Season s, tz.TZDateTime dayStart) {
-  if (d.sample || d.seasonKey == null || d.seasonKey == s.key) return false;
-  return matchesLiturgyDay(d, dayStart);
-}
-
 bool _occurrencesOverlap(LiturgyOccurrence a, LiturgyOccurrence b) =>
     a.start.isBefore(b.end) && b.start.isBefore(a.end);
-
-/// The real service of another active season that hides the sample [l] of
-/// [s] on [dayStart], or null (ADR-054: the lists name it beside the sample's
-/// exception date).
-Liturgy? otherSeasonServiceHiding(
-  Liturgy l,
-  Season s,
-  Iterable<Liturgy> all,
-  Iterable<Season> seasons,
-  tz.TZDateTime dayStart,
-) {
-  if (!l.sample) return null;
-  final mine = buildLiturgyOccurrence(l, dayStart, 0);
-  if (mine == null) return null;
-  for (final d in all) {
-    if (!_isOtherSeasonRealCandidate(d, s, dayStart)) continue;
-    final o = buildLiturgyOccurrence(d, dayStart, 0);
-    if (o == null || !_occurrencesOverlap(o, mine)) continue;
-    if (_hasActiveUnSuppressedSeason(d, o.start, all, seasons, dayStart)) return d;
-  }
-  return null;
-}
-
-bool _hasActiveUnSuppressedSeason(
-  Liturgy d,
-  tz.TZDateTime start,
-  Iterable<Liturgy> all,
-  Iterable<Season> seasons,
-  tz.TZDateTime dayStart,
-) {
-  for (final s2 in seasons) {
-    if (s2.key == d.seasonKey && isSeasonActiveAt(s2, start) && !undatedSuppressedOn(s2, d, all, dayStart)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-bool _datedLiturgyInSeason(Liturgy l, Season s, Iterable<Liturgy> all, Iterable<Season> seasons) {
-  if (!_dateInSeason(l.date!, s)) return false;
-  if (l.sample && seasonHasRealServices(s, all)) return false;
-  final d = CairoTime.calendarDate(l.date!);
-  final day = CairoTime.at(d.year, d.month, d.day);
-  return !undatedSuppressedOn(s, l, all, day) && !_sampleHiddenByOtherSeason(l, s, all, seasons, day);
-}
 
 bool _isActiveOnWeekdayDay(Liturgy l, Season s, tz.TZDateTime day) {
   if (day.weekday != l.weekday) return false;
@@ -420,34 +361,6 @@ Liturgy? _otherSeasonServiceHidingIndexed(
   return best;
 }
 
-bool _hasVisibleWeekdayInWindow(
-  Liturgy l,
-  Season s,
-  Iterable<Liturgy> all,
-  Iterable<Season> seasons,
-  bool crossCheck,
-) {
-  final first = CairoTime.calendarDate(s.startsAt!);
-  final last = CairoTime.calendarDate(s.endsAt!);
-  final startDay = CairoTime.at(first.year, first.month, first.day);
-  final lastDay = CairoTime.at(last.year, last.month, last.day);
-  final cutoffDay = CairoTime.at(first.year, first.month, first.day + 399);
-  final limitDay = lastDay.isAfter(cutoffDay) ? cutoffDay : lastDay;
-  final offset = (l.weekday! - startDay.weekday + 7) % 7;
-  var day = CairoTime.at(startDay.year, startDay.month, startDay.day + offset);
-  var sawWeekday = false;
-
-  while (!day.isAfter(limitDay)) {
-    if (_isActiveOnWeekdayDay(l, s, day)) {
-      sawWeekday = true;
-      if (_isDayVisibleForUndatedSample(l, s, all, seasons, day, crossCheck)) return true;
-    }
-    day = CairoTime.at(day.year, day.month, day.day + 7);
-  }
-  if (lastDay.isAfter(cutoffDay)) return true;
-  return !sawWeekday;
-}
-
 bool _hasVisibleWeekdayInWindowIndexed(
   Liturgy l,
   Season s,
@@ -538,45 +451,6 @@ bool _liturgyInSeasonIndexed(
   if (!ownDated && !crossCheck) return true;
   return _hasVisibleWeekdayInWindowIndexed(l, s, index, overlappingByKey, crossCheck);
 }
-
-bool _isDayVisibleForUndatedSample(
-  Liturgy l,
-  Season s,
-  Iterable<Liturgy> all,
-  Iterable<Season> seasons,
-  tz.TZDateTime day,
-  bool crossCheck,
-) {
-  if (undatedSuppressedOn(s, l, all, day)) return false;
-  if (!crossCheck) return true;
-  return !_sampleHiddenByOtherSeason(l, s, all, seasons, day);
-}
-
-bool _hasOwnDatedRealService(Season s, Iterable<Liturgy> all) =>
-    all.any((d) => d.seasonKey == s.key && d.date != null && !d.sample && _dateInSeason(d.date!, s));
-
-/// [l] is one of [s]'s services for the season lists: its key, and a dated
-/// one inside the window, or an undated one that still applies on at least
-/// one day of the window with its weekday ([undatedSuppressedOn]).
-bool liturgyInSeason(Liturgy l, Season s, Iterable<Liturgy> all, [Iterable<Season> seasons = const []]) {
-  if (l.seasonKey != s.key) return false;
-  if (l.date != null) return _datedLiturgyInSeason(l, s, all, seasons);
-  if (l.sample && seasonHasRealServices(s, all)) return false;
-  if (s.startsAt == null || s.endsAt == null || l.weekday == null) return true;
-
-  final ownDated = _hasOwnDatedRealService(s, all);
-  final crossCheck = _crossSeasonCheck(l, s, all, seasons);
-  if (!ownDated && !crossCheck) return true;
-  return _hasVisibleWeekdayInWindow(l, s, all, seasons, crossCheck);
-}
-
-bool _crossSeasonCheck(Liturgy l, Season s, Iterable<Liturgy> all, Iterable<Season> seasons) =>
-    l.sample &&
-    all.any((d) =>
-        !d.sample &&
-        d.seasonKey != null &&
-        d.seasonKey != s.key &&
-        seasons.any((s2) => s2.active && s2.key == d.seasonKey));
 
 /// A day on which a listed undated sample is NOT held because a real
 /// service of another season ([by]) takes its time (ADR-054).
@@ -710,7 +584,7 @@ final List<DateTime> _weekdaySortDates = List<DateTime>.generate(8, (w) => DateT
 
 DateTime _seasonSortDate(Liturgy l) {
   final d = l.date;
-  if (d != null) return d;
+  if (d != null) return CairoTime.calendarDate(d);
   final w = l.weekday ?? 0;
   return (w >= 0 && w <= 7) ? _weekdaySortDates[w] : DateTime(2000, 1, w);
 }

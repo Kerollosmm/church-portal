@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
+import '../../domain/bidi.dart' show formatWesternBidi;
 import '../../domain/custom_content.dart' show BuiltInSections;
 import '../../domain/features.dart';
 import '../../domain/image_style.dart';
@@ -17,6 +18,11 @@ import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
+
+final RegExp _scheduleNumericTokenRe = RegExp(r'[0-9٠-٩۰-۹]+(?:[:./\-][0-9٠-٩۰-۹]+)*');
+
+String _westernBidiScheduleText(String text) =>
+    text.replaceAllMapped(_scheduleNumericTokenRe, (m) => formatWesternBidi(m[0]!));
 
 class MassSchedulePage extends ConsumerStatefulWidget {
   final String? initialDay;
@@ -41,7 +47,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   void initState() {
     super.initState();
     _applyRouteParams();
-    _syncInitialSeasonDefault();
+    _applySeasonDefault(notify: false);
   }
 
   @override
@@ -49,7 +55,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialDay != widget.initialDay || oldWidget.initialSeason != widget.initialSeason) {
       _applyRouteParams();
-      _syncInitialSeasonDefault();
+      _applySeasonDefault(notify: false);
     }
   }
 
@@ -67,25 +73,16 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     return activeSeasonsAt(seasons, now).any((s) => s.replacesOn(today));
   }
 
-  void _syncInitialSeasonDefault() {
-    final seasonList = ref.read(seasonsProvider).value;
-    final now = ref.read(nowProvider).value;
-    if (_seasonDefaultApplied || seasonList == null || now == null) return;
-    _seasonDefaultApplied = true;
-    if (_hasActiveReplacingSeason(seasonList, now)) {
-      _seasons = true;
-    }
-  }
-
-  void _tryApplySeasonDefault() {
+  void _applySeasonDefault({required bool notify}) {
     final seasonList = ref.read(seasonsProvider).value;
     final now = ref.read(nowProvider).value;
     if (_seasonDefaultApplied || seasonList == null || now == null) return;
     final openSeasons = _hasActiveReplacingSeason(seasonList, now);
-    setState(() {
+    void apply() {
       _seasonDefaultApplied = true;
       if (openSeasons) _seasons = true;
-    });
+    }
+    notify ? setState(apply) : apply();
   }
 
   void _syncScheduleUrl({required bool seasonal, required ScheduleTab tab}) {
@@ -119,6 +116,13 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   Widget _scheduleModeToggle(BuildContext context) {
     final pal = context.pal;
+    ButtonSegment<bool> segment(bool value, String keyName, String labelKey) => ButtonSegment<bool>(
+          value: value,
+          label: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(context.tr(labelKey), key: Key(keyName), maxLines: 1, softWrap: false, textAlign: TextAlign.center),
+          ),
+        );
     final button = SizedBox(
       width: double.infinity,
       child: SegmentedButton<bool>(
@@ -142,46 +146,16 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
           minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
         ),
         segments: [
-          ButtonSegment<bool>(
-            value: false,
-            label: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                context.tr('regularSchedule'),
-                key: const Key('scheduleModeWeekly'),
-                maxLines: 1,
-                softWrap: false,
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ),
-          ButtonSegment<bool>(
-            value: true,
-            label: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                context.tr('churchSeasons'),
-                key: const Key('scheduleModeSeasons'),
-                maxLines: 1,
-                softWrap: false,
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ),
+          segment(false, 'scheduleModeWeekly', 'regularSchedule'),
+          segment(true, 'scheduleModeSeasons', 'churchSeasons'),
         ],
         selected: {_seasons},
         onSelectionChanged: (selection) => _selectMode(selection.first),
       ),
     );
-    if (MediaQuery.sizeOf(context).width >= 600) {
-      return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
-          child: button,
-        ),
-      );
-    }
-    return button;
+    return MediaQuery.sizeOf(context).width >= 600
+        ? Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480), child: button))
+        : button;
   }
 
   ScheduleIndex? _heldOnIndex;
@@ -212,11 +186,53 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     );
   }
 
+  Widget _liturgyList(List<Widget> children) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Space.s, children: children);
+
   Widget _liturgyItem(Liturgy l, Widget card) => HighlightTarget(
         key: ValueKey('liturgy-${l.id}'),
         highlighted: widget.highlightId != null && widget.highlightId == l.id,
         child: card,
       );
+
+  static int _dayRank(DateTime? d, int? weekday, DateTime today) {
+    if (d != null) {
+      final diff = DateTime.utc(d.year, d.month, d.day).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+      return diff < 0 ? 100000 + diff : diff;
+    }
+    return weekday != null ? (weekday - today.weekday + 7) % 7 : 999999;
+  }
+
+  Widget _groupedLiturgies(BuildContext context, DateTime now, List<(Liturgy, Widget)> entries, {required bool groupByDay}) {
+    if (!groupByDay) return _liturgyList([for (final (l, c) in entries) _liturgyItem(l, c)]);
+    final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
+    final pal = context.pal;
+    final groups = <String, ({int rank, String label, List<Widget> items})>{};
+    for (final (l, c) in entries) {
+      final d = l.date == null ? null : CairoTime.calendarDate(l.date!);
+      final key = d != null ? 'd-${d.year}-${d.month}-${d.day}' : (l.weekday != null ? 'w-${l.weekday}' : '');
+      final label = d != null
+          ? '${weekdayLabel(context, d.weekday)} • ${_westernBidiScheduleText(formatDate(d, arabic: context.isAr))}'
+          : weekdayLabel(context, l.weekday);
+      groups.putIfAbsent(key, () => (rank: _dayRank(d, l.weekday, today), label: label, items: <Widget>[])).items.add(_liturgyItem(l, c));
+    }
+    final ordered = groups.entries.toList()..sort((a, b) => a.value.rank.compareTo(b.value.rank));
+    return _liturgyList([
+      for (final e in ordered) ...[
+        if (e.value.label.isNotEmpty)
+          Padding(
+            key: ValueKey('scheduleDay-${e.key}'),
+            padding: const EdgeInsets.only(top: Space.s),
+            child: Row(spacing: Space.s, children: [
+              Container(width: 4, height: 18, decoration: BoxDecoration(color: pal.primary, borderRadius: BorderRadius.circular(2))),
+              Flexible(child: Text(e.value.label, style: TextStyle(color: pal.ink, fontWeight: FontWeight.w800, fontSize: 15))),
+              if (e.value.rank == 0) Pill(context.tr('today'), key: const Key('scheduleTodayBadge'), color: pal.primary),
+            ]),
+          ),
+        ...e.value.items,
+      ],
+    ]);
+  }
 
   static const _displayScheduleTabs = [
     ScheduleTab.all,
@@ -241,8 +257,8 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     // Open the seasonal view by default once seasons and clock resolve while a
     // season that REPLACES the regular schedule is in effect (ADR-172: reactive
     // listeners so state never mutates during build).
-    ref.listen<AsyncValue<List<Season>>>(seasonsProvider, (_, _) => _tryApplySeasonDefault());
-    ref.listen<AsyncValue<DateTime>>(nowProvider, (_, _) => _tryApplySeasonDefault());
+    ref.listen<AsyncValue<List<Season>>>(seasonsProvider, (_, _) => _applySeasonDefault(notify: true));
+    ref.listen<AsyncValue<DateTime>>(nowProvider, (_, _) => _applySeasonDefault(notify: true));
     final lits = ref.watch(liturgiesProvider);
     final seasons = ref.watch(seasonsProvider);
     final waitingSeasons = ref.watch(seasonsGateWaitingProvider);
@@ -266,7 +282,8 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         ((!seasons.hasValue && seasons.hasError) || noNextMass);
 
     return PageBody(
-      eager: (widget.highlightId ?? '').isNotEmpty,
+      eager: [widget.highlightId, widget.initialDay, widget.initialSeason].any((s) => (s ?? '').isNotEmpty),
+      maxContentWidth: 928,
       header: CustomizablePageHeader(
         pageKey: CustomizablePages.schedule,
         title: context.tr('massSchedule'),
@@ -432,6 +449,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
           now: now,
           scheduleIndex: scheduleIndex,
         );
+    List<(Liturgy, Widget)> weeklyEntries(List<Liturgy> items) => [
+          for (final l in items)
+            (l, LiturgyCard(liturgy: l, parallelText: parallelOf(l), notHeldToday: offToday(l), heldOn: l.date == null ? heldOn(l) : null)),
+        ];
     return [
       for (final e in revivals.entries) ...[
         SectionTitle(
@@ -448,19 +469,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       // Year's Eve), which the weekly tabs cannot show.
       if (special.isNotEmpty) ...[
         SectionTitle(context.tr('specialServices'), icon: Icons.event_available_rounded),
-        ResponsiveGrid(children: [
-          for (final l in special)
-            _liturgyItem(
-              l,
-              LiturgyCard(
-                liturgy: l,
-                showDate: true,
-                parallelText: parallelOf(l),
-                notHeldToday: offToday(l),
-                heldOn: l.date == null ? heldOn(l) : null,
-              ),
-            ),
-        ]),
+        _groupedLiturgies(context, now, weeklyEntries(special), groupByDay: true),
       ],
       if (revivals.isNotEmpty || special.isNotEmpty)
         SectionTitle(context.tr('regularSchedule'), icon: Icons.calendar_month_rounded)
@@ -484,34 +493,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       if (list.isEmpty)
         const EmptyState(icon: Icons.event_busy)
       else
-        ResponsiveGrid(children: [
-          for (final l in list)
-            _liturgyItem(
-              l,
-              LiturgyCard(
-                liturgy: l,
-                showWeekday: showWeekday,
-                parallelText: parallelOf(l),
-                notHeldToday: offToday(l),
-                heldOn: l.date == null ? heldOn(l) : null,
-              ),
-            ),
-        ]),
+        _groupedLiturgies(context, now, weeklyEntries(list), groupByDay: showWeekday),
       if (vespers.isNotEmpty) ...[
         SectionTitle(context.tr('vespersPraise'), icon: Icons.nightlight_round),
-        ResponsiveGrid(children: [
-          for (final l in vespers)
-            _liturgyItem(
-              l,
-              LiturgyCard(
-                  liturgy: l,
-                  showWeekday: true,
-                  showDate: true,
-                  parallelText: parallelOf(l),
-                  notHeldToday: offToday(l),
-                  heldOn: l.date == null ? heldOn(l) : null),
-            ),
-        ]),
+        _groupedLiturgies(context, now, weeklyEntries(vespers), groupByDay: showWeekday || vespers.any((l) => l.date != null)),
       ],
     ];
   }
@@ -578,7 +563,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     for (final e in entries) {
       final s = e.key;
       final active = isSeasonActiveAt(s, now);
-      final range = formatSeasonDateRange(s, arabic: context.isAr);
+      final range = _westernBidiScheduleText(formatSeasonDateRange(s, arabic: context.isAr));
       out.add(SectionTitle(
         context.pick(s.nameAr, s.nameEn),
         icon: Icons.auto_awesome_rounded,
@@ -619,17 +604,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     if (special.isNotEmpty) {
       final specialParallel = parallelServices(special, opts);
       out.add(SectionTitle(context.tr('specialServices'), icon: Icons.event_available_rounded));
-      out.add(ResponsiveGrid(children: [
+      out.add(_groupedLiturgies(context, now, [
         for (final l in special)
-          _liturgyItem(
-            l,
-            LiturgyCard(
-              liturgy: l,
-              showDate: true,
-              parallelText: parallelSummary(context, opts, specialParallel[l.id] ?? const []),
-            ),
-          ),
-      ]));
+          (l, LiturgyCard(liturgy: l, parallelText: parallelSummary(context, opts, specialParallel[l.id] ?? const []))),
+      ], groupByDay: true));
     }
 
     if (activeNow.isEmpty) {
@@ -655,7 +633,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            seasonModeBannerText(activeSeasons, arabic: context.isAr),
+            _westernBidiScheduleText(seasonModeBannerText(activeSeasons, arabic: context.isAr)),
             style: TextStyle(color: pal.ink, height: 1.55, fontWeight: FontWeight.w600),
           ),
           if (showWeeklyLink) ...[
@@ -681,7 +659,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   Widget _seasonPendingCard(BuildContext context, Season s) {
     final pal = context.pal;
-    final range = formatSeasonDateRange(s, arabic: context.isAr);
+    final range = _westernBidiScheduleText(formatSeasonDateRange(s, arabic: context.isAr));
     return PosterSurfaceCard(
       key: ValueKey('seasonPendingNotice-${s.id}'),
       variant: PosterSurfaceVariant.parchment,
@@ -844,13 +822,12 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       ];
     }
     return [
-      ResponsiveGrid(children: [
+      _groupedLiturgies(context, now ?? DateTime.now(), [
         for (final l in shown)
-          _liturgyItem(
+          (
             l,
             LiturgyCard(
               liturgy: l,
-              showDate: true,
               season: season,
               parallelText: parallelSummary(context, opts, parallel[l.id] ?? const []),
               recurUntil: liturgyRecurUntil(l, season: season, seasons: seasons, now: now),
@@ -861,7 +838,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                       .join(context.isAr ? '، ' : ', '),
             ),
           ),
-      ]),
+      ], groupByDay: shown.any((l) => l.date != null || l.weekday != null)),
     ];
   }
 }

@@ -35,6 +35,7 @@ class AppLatestReleaseSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     registerStrings(_appReleaseSectionStrings);
     registerStrings(appLatestReleaseStrings);
+    if (MediaQuery.sizeOf(context).width >= 600) return const SizedBox.shrink();
     final sectionOn = ref.watch(featuresProvider.select((f) => f.enabled(Sections.appRelease)));
     final installEnabled = ref.watch(installSettingsProvider.select((s) => s.enabled));
     if (!sectionOn || !installEnabled) return const SizedBox.shrink();
@@ -50,7 +51,7 @@ class AppLatestReleaseSection extends ConsumerWidget {
             title: context.tr('appReleaseTitle'),
             accent: context.tr('appReleaseAccent'),
             subtitle: context.tr('appReleaseSubtitle'),
-            titleSize: MediaQuery.sizeOf(context).width >= 600 ? 28 : 24,
+            titleSize: 24,
           ),
           const SizedBox(height: 12),
           AppLatestReleaseCard(

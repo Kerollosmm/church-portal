@@ -571,6 +571,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
 
     var shouldClearInput = false;
     var activeNow = ref.read(nowProvider).value ?? DateTime.now();
+    final seasonsSub = ref.read(assistantClientGroundingProvider) ? ref.listen(seasonsProvider, (_, _) {}) : null;
     try {
       await _ensurePrecheckReady();
       final s = _settings;
@@ -642,6 +643,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         replyOutcome: typed,
       );
     } finally {
+      seasonsSub?.close();
       if (!_disposed) {
         state = state.copyWith(
           busy: false,
