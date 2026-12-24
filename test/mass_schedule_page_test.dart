@@ -10,6 +10,7 @@ import 'package:church_portal/domain/schedule.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/mass_schedule_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -21,6 +22,7 @@ void main() {
   test('Cairo chronological ordering handles same-day UTC timestamps, midnight vigils, and dated vespers', _testCairoChronologicalOrdering);
   test('computeNextMass agrees across the 23:59-00:01 Cairo midnight boundary for vigils', _testMidnightBoundaryAgreement);
   testWidgets('/mass-schedule renders empty state cleanly and formats season dates with Western BiDi isolation', _testEmptyAndWesternBidi);
+  testWidgets('groups days with Today badge, removes card day badge, and switches desktop/mobile LiturgyCard layouts', _testDayGroupingAndResponsiveCard);
 }
 
 Future<void> _pumpPage(
@@ -29,8 +31,10 @@ Future<void> _pumpPage(
   required List<Season> seasons,
   required DateTime now,
   Locale locale = const Locale('en'),
+  double width = 400,
+  bool reminders = false,
 }) async {
-  tester.view.physicalSize = const Size(400, 2400);
+  tester.view.physicalSize = Size(width, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -44,6 +48,7 @@ Future<void> _pumpPage(
         settingsProvider.overrideWithValue(
             const AsyncData(ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'أ', addressEn: 'A'))),
         featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings.defaults)),
+        if (reminders) pushSettingsProvider.overrideWithValue(const PushSettings(enabled: true)),
         customPagesProvider.overrideWithValue(const AsyncData(<CustomPage>[])),
       ],
       child: MaterialApp(
@@ -239,4 +244,31 @@ Future<void> _testEmptyAndWesternBidi(WidgetTester tester) async {
   expect(bannerText, contains('\u206616\u2069'));
   expect(bannerText, contains('\u206618\u2069'));
   expect(RegExp(r'[\u0660-\u0669]').hasMatch(bannerText), isFalse);
+}
+
+Future<void> _testDayGroupingAndResponsiveCard(WidgetTester tester) async {
+  final now = CairoTime.at(2027, 3, 12, 6 * 60); // Friday
+  const fri1 = Liturgy(id: 'f1', type: 'mass', nameAr: 'قداس أول', nameEn: 'First Mass', weekday: 5, start: '07:00', end: '09:00', placeAr: 'المذبح الرئيسي');
+  const fri2 = Liturgy(id: 'f2', type: 'mass', nameAr: 'قداس ثاني', nameEn: 'Second Mass', weekday: 5, start: '09:30', end: '11:30');
+  const mon = Liturgy(id: 'm1', type: 'mass', nameAr: 'قداس الاثنين', nameEn: 'Mon Mass', weekday: 1, start: '08:00', end: '10:00');
+  final sDay1 = Liturgy(id: 's1', type: 'mass', nameAr: 'قداس موسمي ١', nameEn: 'Season 1', seasonKey: 'hw', date: DateTime.utc(2027, 3, 12, 6), start: '08:00', end: '10:00');
+  final sDay2 = Liturgy(id: 's2', type: 'mass', nameAr: 'قداس موسمي ٢', nameEn: 'Season 2', seasonKey: 'hw', date: DateTime.utc(2027, 3, 13, 6), start: '08:00', end: '10:00');
+  final hw = Season(id: 'hw', key: 'hw', nameAr: 'أسبوع الآلام', nameEn: 'Holy Week', startsAt: DateTime.utc(2027, 3, 11), endsAt: DateTime.utc(2027, 3, 20), replacesRegular: false);
+  for (final width in [390.0, 800.0]) {
+    await _pumpPage(tester, liturgies: [fri1, fri2, mon, sDay1, sDay2], seasons: [hw], now: now, locale: const Locale('ar'), width: width, reminders: true);
+    expect(find.byKey(const ValueKey('scheduleDay-w-5')), findsOneWidget);
+    expect(find.byKey(const ValueKey('scheduleDay-w-1')), findsOneWidget);
+    expect(find.byKey(const Key('scheduleTodayBadge')), findsAtLeastNWidgets(1));
+    expect(find.descendant(of: find.byKey(const ValueKey('liturgy-f1')), matching: find.text('الجمعة')), findsNothing);
+    expect(find.byKey(ValueKey(width >= 720 ? 'liturgyDesktopRow-f1' : 'liturgyMobileLayout-f1')), findsOneWidget);
+    final timeText = tester.widget<Text>(find.descendant(of: find.byKey(const ValueKey('liturgyTime-f1')), matching: find.byType(Text))).data!;
+    expect(timeText, allOf(contains('\u206607:00\u2069'), contains('\u206609:00\u2069')));
+    expect(RegExp(r'[\u0660-\u0669]').hasMatch(timeText), isFalse);
+    expect(tester.getSize(find.byKey(const ValueKey('liturgyShare-f1'))).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(find.descendant(of: find.byKey(const ValueKey('liturgy-f1')), matching: find.byType(RemindMeButton))).height, greaterThanOrEqualTo(48));
+  }
+  await tester.tap(find.byKey(const Key('scheduleModeSeasons')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('scheduleDay-d-2027-3-12')), findsOneWidget);
+  expect(find.byKey(const ValueKey('scheduleDay-d-2027-3-13')), findsOneWidget);
 }

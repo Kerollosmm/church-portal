@@ -7,6 +7,7 @@ import '../../core/document_lang.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
+import '../../domain/bidi.dart' show formatWesternBidi;
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart' show customLinkTargets, isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart';
@@ -328,6 +329,28 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
     return _cachedOcc;
   }
 
+  Widget _timeBadge(BuildContext context, String timeText) {
+    final pal = context.pal;
+    return Container(
+      key: ValueKey('liturgyTime-${widget.liturgy.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: pal.poster.goldBorder),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
+        ExcludeSemantics(child: Icon(_icon, size: 16, color: pal.primary)),
+        Flexible(
+          child: Text(timeText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: pal.primary, fontWeight: FontWeight.w800, fontSize: 13)),
+        ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = widget.liturgy;
@@ -341,10 +364,9 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       final occ = _resolveOccurrence(l, instant, cairoDate, effectiveSeason);
       return (occ: occ, past: occ == null || occ.isBefore(instant));
     }));
-    final dayText = widget.showDate && l.date != null
-        ? formatDate(CairoTime.calendarDate(l.date!), arabic: context.isAr)
-        : (widget.showWeekday || widget.showDate) ? weekdayLabel(context, l.weekday) : '';
     final title = context.pick(l.nameAr, l.nameEn);
+    final timeText = _liturgyTimeText(context, l.start, l.end)
+        .replaceAllMapped(RegExp(r'\d{1,2}:\d{2}'), (m) => formatWesternBidi(m[0]!));
     final next = nextState.occ;
     final isWeekly = l.date == null;
     final hasCalendar = next != null && l.startMinutes != null && (l.date != null || (l.weekday != null && l.weekday! >= 1 && l.weekday! <= 7));
@@ -371,88 +393,72 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       showEventCardMenu(context, title: title, calendar: cal, onShare: shareLiturgy);
     }
 
+    final pal = context.pal;
+    final metaChips = [
+      for (final (icon, text) in [
+        (Icons.place_outlined, context.pick(l.placeAr, l.placeEn)),
+        (Icons.people_outline, context.pick(l.audienceAr, l.audienceEn)),
+        if (effectiveSeason != null) (Icons.auto_awesome_rounded, context.pick(effectiveSeason.nameAr, effectiveSeason.nameEn)),
+      ])
+        if (text.isNotEmpty)
+          Row(mainAxisSize: MainAxisSize.min, spacing: 4, children: [
+            ExcludeSemantics(child: Icon(icon, size: 15, color: pal.muted)),
+            Flexible(child: Text(text, style: TextStyle(color: pal.muted, fontSize: 13, fontWeight: FontWeight.w600))),
+          ]),
+    ];
+    final pills = [
+      if (widget.notHeldToday)
+        Pill(context.tr('notHeldToday'), key: const Key('notHeldToday'), icon: Icons.event_busy, color: pal.muted),
+      if (widget.notHeldOn.isNotEmpty)
+        Pill(context.tr('notHeldOn', {'d': widget.notHeldOn}),
+            key: const Key('notHeldOn'), icon: Icons.event_busy, color: pal.muted, maxLines: null),
+      if (l.seasonKey == null &&
+          l.date == null &&
+          l.validUntil != null &&
+          isWithinValidityDates(l.validFrom, l.validUntil, CairoTime.fromInstant(cairoDate)))
+        Pill(
+          context.tr('validUntilPill', {'d': formatDate(CairoTime.calendarDate(l.validUntil!), arabic: context.isAr)}),
+          key: ValueKey('validUntilPill-${l.id}'),
+          icon: Icons.date_range_outlined,
+          color: pal.muted,
+        ),
+    ];
+    final meta = Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
+      if (pills.isNotEmpty) Wrap(spacing: 6, runSpacing: 4, children: pills),
+      Text(title, style: TextStyle(color: pal.ink, fontWeight: FontWeight.w800, fontSize: 15)),
+      if (metaChips.isNotEmpty) Wrap(spacing: 10, runSpacing: 4, children: metaChips),
+      ProgramDetails(l.program, parallelText: widget.parallelText),
+    ]);
+    final actions = Row(mainAxisSize: MainAxisSize.min, children: [
+      if (next != null && !nextState.past)
+        RemindMeButton(
+          eventKey: EventKey.liturgy(l.id),
+          occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
+          title: {'ar': l.nameAr, 'en': l.nameEn},
+          startsAt: next,
+          endsAt: l.startMinutes == null ? null : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
+          recurring: isWeekly,
+          recurUntil: effectiveRecurUntil,
+        ),
+      CompactShareButton(key: ValueKey('liturgyShare-${l.id}'), title: title, onTap: shareLiturgy),
+    ]);
+    final timeBadge = timeText.isEmpty ? null : _timeBadge(context, timeText);
+    final isDesktop = MediaQuery.sizeOf(context).width >= 720;
     final card = PosterSurfaceCard(
       variant: PosterSurfaceVariant.parchment,
       elevated: false,
-      padding: const EdgeInsets.all(14),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          ExcludeSemantics(
-            child: Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: context.pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
-              ),
-              child: Icon(_icon, color: context.pal.onBarAccent, size: 22),
+      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 14 : 12, vertical: 10),
+      child: isDesktop
+          ? Row(key: ValueKey('liturgyDesktopRow-${l.id}'), spacing: 12, children: [?timeBadge, Expanded(child: meta), actions])
+          : Column(
+              key: ValueKey('liturgyMobileLayout-${l.id}'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 6,
+              children: [
+                meta,
+                Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 6, children: [?timeBadge, actions]),
+              ],
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (dayText.isNotEmpty)
-                Text(dayText,
-                    style: TextStyle(color: context.pal.goldText, fontWeight: FontWeight.w800, fontSize: 12)),
-              if (widget.notHeldToday)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Pill(context.tr('notHeldToday'),
-                      key: const Key('notHeldToday'), icon: Icons.event_busy, color: context.pal.muted),
-                ),
-              if (widget.notHeldOn.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  // Every date stays readable (no line limit; CodeRabbit on PR #48).
-                  child: Pill(context.tr('notHeldOn', {'d': widget.notHeldOn}),
-                      key: const Key('notHeldOn'), icon: Icons.event_busy, color: context.pal.muted, maxLines: null),
-                ),
-              if (l.seasonKey == null &&
-                  l.date == null &&
-                  l.validUntil != null &&
-                  isWithinValidityDates(l.validFrom, l.validUntil, CairoTime.fromInstant(cairoDate)))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Pill(
-                    context.tr('validUntilPill', {
-                      'd': formatDate(CairoTime.calendarDate(l.validUntil!), arabic: context.isAr),
-                    }),
-                    key: ValueKey('validUntilPill-${l.id}'),
-                    icon: Icons.date_range_outlined,
-                    color: context.pal.muted,
-                  ),
-                ),
-              Text(context.pick(l.nameAr, l.nameEn),
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-              const SizedBox(height: 6),
-              TimeRangeText(l.start, l.end),
-              const SizedBox(height: 6),
-              IconLine(Icons.place_outlined, context.pick(l.placeAr, l.placeEn)),
-              IconLine(Icons.people_outline, context.pick(l.audienceAr, l.audienceEn)),
-              ProgramDetails(l.program, parallelText: widget.parallelText),
-              if (next != null)
-                Builder(builder: (context) {
-                  final showRemind =
-                      ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.liturgy(l.id)))) &&
-                          !nextState.past;
-                  return Padding(
-                    padding: EdgeInsets.only(top: showRemind ? 8 : 0),
-                    child: RemindMeButton(
-                      eventKey: EventKey.liturgy(l.id),
-                      occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
-                      title: {'ar': l.nameAr, 'en': l.nameEn},
-                      startsAt: next,
-                      endsAt: l.startMinutes == null
-                          ? null
-                          : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
-                      recurring: isWeekly,
-                      recurUntil: effectiveRecurUntil,
-                    ),
-                  );
-                }),
-            ]),
-          ),
-          CompactShareButton(key: ValueKey('liturgyShare-${l.id}'), title: title, onTap: shareLiturgy),
-        ]),
     );
     return EventCardLongPress(onLongPress: openCardMenu, child: card);
   }
