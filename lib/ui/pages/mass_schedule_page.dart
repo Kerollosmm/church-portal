@@ -207,31 +207,53 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     if (!groupByDay) return _liturgyList([for (final (l, c) in entries) _liturgyItem(l, c)]);
     final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
     final pal = context.pal;
-    final groups = <String, ({int rank, String label, List<Widget> items})>{};
+    final groups = <DateTime?, ({int rank, DateTime? dated, int? weekday, List<(Liturgy, Widget)> items})>{};
     for (final (l, c) in entries) {
       final d = l.date == null ? null : CairoTime.calendarDate(l.date!);
-      final key = d != null ? 'd-${d.year}-${d.month}-${d.day}' : (l.weekday != null ? 'w-${l.weekday}' : '');
+      final rank = _dayRank(d, l.weekday, today);
+      final groupDate = d != null
+          ? DateTime.utc(d.year, d.month, d.day)
+          : (l.weekday != null ? DateTime.utc(today.year, today.month, today.day + rank) : null);
+      final existing = groups[groupDate];
+      if (existing == null) {
+        groups[groupDate] = (rank: rank, dated: d, weekday: l.weekday, items: [(l, c)]);
+      } else {
+        existing.items.add((l, c));
+        if (d != null && existing.dated == null) {
+          groups[groupDate] = (rank: existing.rank, dated: d, weekday: existing.weekday, items: existing.items);
+        }
+      }
+    }
+    final ordered = groups.values.toList()..sort((a, b) => a.rank.compareTo(b.rank));
+    final children = <Widget>[];
+    for (final g in ordered) {
+      if (g.items.length > 1) {
+        g.items.sort((a, b) {
+          final t = (a.$1.startMinutes ?? 0).compareTo(b.$1.startMinutes ?? 0);
+          return t != 0 ? t : a.$1.order.compareTo(b.$1.order);
+        });
+      }
+      final d = g.dated;
+      final key = d != null ? 'd-${d.year}-${d.month}-${d.day}' : (g.weekday != null ? 'w-${g.weekday}' : '');
       final label = d != null
           ? '${weekdayLabel(context, d.weekday)} • ${_westernBidiScheduleText(formatDate(d, arabic: context.isAr))}'
-          : weekdayLabel(context, l.weekday);
-      groups.putIfAbsent(key, () => (rank: _dayRank(d, l.weekday, today), label: label, items: <Widget>[])).items.add(_liturgyItem(l, c));
+          : weekdayLabel(context, g.weekday);
+      if (label.isNotEmpty) {
+        children.add(Padding(
+          key: ValueKey('scheduleDay-$key'),
+          padding: const EdgeInsets.only(top: Space.s),
+          child: Row(spacing: Space.s, children: [
+            Container(width: 4, height: 18, decoration: BoxDecoration(color: pal.primary, borderRadius: BorderRadius.circular(2))),
+            Flexible(child: Text(label, style: TextStyle(color: pal.ink, fontWeight: FontWeight.w800, fontSize: 15))),
+            if (g.rank == 0) Pill(context.tr('today'), key: const Key('scheduleTodayBadge'), color: pal.primary),
+          ]),
+        ));
+      }
+      for (final (l, c) in g.items) {
+        children.add(_liturgyItem(l, c));
+      }
     }
-    final ordered = groups.entries.toList()..sort((a, b) => a.value.rank.compareTo(b.value.rank));
-    return _liturgyList([
-      for (final e in ordered) ...[
-        if (e.value.label.isNotEmpty)
-          Padding(
-            key: ValueKey('scheduleDay-${e.key}'),
-            padding: const EdgeInsets.only(top: Space.s),
-            child: Row(spacing: Space.s, children: [
-              Container(width: 4, height: 18, decoration: BoxDecoration(color: pal.primary, borderRadius: BorderRadius.circular(2))),
-              Flexible(child: Text(e.value.label, style: TextStyle(color: pal.ink, fontWeight: FontWeight.w800, fontSize: 15))),
-              if (e.value.rank == 0) Pill(context.tr('today'), key: const Key('scheduleTodayBadge'), color: pal.primary),
-            ]),
-          ),
-        ...e.value.items,
-      ],
-    ]);
+    return _liturgyList(children);
   }
 
   static const _displayScheduleTabs = [

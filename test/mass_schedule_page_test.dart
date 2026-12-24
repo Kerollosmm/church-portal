@@ -23,6 +23,7 @@ void main() {
   test('computeNextMass agrees across the 23:59-00:01 Cairo midnight boundary for vigils', _testMidnightBoundaryAgreement);
   testWidgets('/mass-schedule renders empty state cleanly and formats season dates with Western BiDi isolation', _testEmptyAndWesternBidi);
   testWidgets('groups days with Today badge, removes card day badge, and switches desktop/mobile LiturgyCard layouts', _testDayGroupingAndResponsiveCard);
+  testWidgets('merges dated and weekly entries on the same Cairo day without duplicating headers or Today badges', _testMixedDatedAndWeeklyDeduplication);
 }
 
 Future<void> _pumpPage(
@@ -277,4 +278,45 @@ Future<void> _testDayGroupingAndResponsiveCard(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(find.descendant(of: find.byKey(const ValueKey('liturgyTime-s1')), matching: find.byIcon(Icons.nightlight_round)), findsOneWidget);
   for (final d in [11, 12]) { expect(find.byKey(ValueKey('scheduleDay-d-2027-3-$d')), findsOneWidget); }
+}
+
+Future<void> _testMixedDatedAndWeeklyDeduplication(WidgetTester tester) async {
+  final now = CairoTime.at(2027, 3, 11, 6 * 60); // Thursday 2027-03-11
+  final season = Season(
+    id: 'lent-mix', key: 'lent-mix', nameAr: 'صوم مختلط', nameEn: 'Mixed Season',
+    startsAt: CairoTime.at(2027, 3, 10), endsAt: CairoTime.at(2027, 3, 25), replacesRegular: false,
+  );
+  // 1) Mixed dated (07:00) + weekly (19:00) on today Thu 2027-03-11 + multi-week dated Thu 2027-03-18.
+  final datedThuToday = Liturgy(id: 'dated-thu-11', type: 'mass', nameAr: 'قداس الخميس المؤرخ', nameEn: 'Dated Thu Mass', seasonKey: 'lent-mix', date: DateTime.utc(2027, 3, 11, 6), start: '07:00', end: '09:00');
+  const weeklyThu = Liturgy(id: 'weekly-thu', type: 'vespers', nameAr: 'عشية الخميس الأسبوعية', nameEn: 'Weekly Thu Vespers', seasonKey: 'lent-mix', weekday: 4, start: '19:00', end: '20:30');
+  final datedThuNext = Liturgy(id: 'dated-thu-18', type: 'mass', nameAr: 'قداس الخميس القادم', nameEn: 'Next Thu Mass', seasonKey: 'lent-mix', date: DateTime.utc(2027, 3, 18, 6), start: '08:00', end: '10:00');
+  // 2) Mixed dated (18:00) + weekly (20:00) on single-day Saturday tab (Sat 2027-03-13).
+  final datedSatV = Liturgy(id: 'dated-sat-v', type: 'vespers', nameAr: 'عشية السبت المؤرخة', nameEn: 'Dated Sat Vespers', date: DateTime.utc(2027, 3, 13, 12), start: '18:00', end: '19:30');
+  const weeklySatV = Liturgy(id: 'weekly-sat-v', type: 'vespers', nameAr: 'عشية السبت الأسبوعية', nameEn: 'Weekly Sat Vespers', weekday: 6, start: '20:00', end: '21:30');
+  const weeklySatM = Liturgy(id: 'weekly-sat-m', type: 'mass', nameAr: 'قداس السبت', nameEn: 'Sat Mass', weekday: 6, start: '07:00', end: '09:00');
+
+  await _pumpPage(tester, liturgies: [datedThuToday, weeklyThu, datedThuNext, datedSatV, weeklySatV, weeklySatM], seasons: [season], now: now, locale: const Locale('ar'), width: 390);
+
+  // Weekly view: >= 4 day tabs + single-day Saturday tab merges dated + weekly into 1 Saturday header.
+  expect(tester.widgetList<ChoiceChip>(find.byType(ChoiceChip)).length, greaterThanOrEqualTo(4));
+  await tester.tap(find.widgetWithText(ChoiceChip, 'السبت'));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('scheduleDay-d-2027-3-13')), findsOneWidget);
+  expect(find.byKey(const ValueKey('scheduleDay-w-6')), findsNothing);
+  expect(tester.getTopLeft(find.byKey(const ValueKey('liturgy-weekly-sat-v'))).dy, greaterThan(tester.getTopLeft(find.byKey(const ValueKey('liturgy-dated-sat-v'))).dy));
+
+  // Seasonal view: today merges dated + weekly into 1 header & 1 Today badge, time-sorted; next Thu stays separate.
+  await tester.tap(find.byKey(const Key('scheduleModeSeasons')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('scheduleDay-d-2027-3-11')), findsOneWidget);
+  expect(find.byKey(const ValueKey('scheduleDay-w-4')), findsNothing);
+  expect(find.byKey(const Key('scheduleTodayBadge')), findsOneWidget);
+  expect(find.byKey(const ValueKey('scheduleDay-d-2027-3-18')), findsOneWidget);
+  final ys = [
+    for (final k in const ['scheduleDay-d-2027-3-11', 'liturgy-dated-thu-11', 'liturgy-weekly-thu', 'scheduleDay-d-2027-3-18', 'liturgy-dated-thu-18'])
+      tester.getTopLeft(find.byKey(ValueKey(k))).dy,
+  ];
+  for (var i = 1; i < ys.length; i++) {
+    expect(ys[i], greaterThan(ys[i - 1]));
+  }
 }
