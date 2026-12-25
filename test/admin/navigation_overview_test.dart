@@ -1133,19 +1133,125 @@ void main() {
       expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en&section=meetings');
       expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-meetings'))).selected, isTrue);
 
-      // PopScope / system back steps back to Liturgies instead of exiting /admin.
+      // PopScope / system back steps back to Liturgies instead of exiting /admin (clean: no dialog).
       final nav = tester.state<NavigatorState>(find.byType(Navigator).last);
       nav.maybePop();
       await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
       expect(find.byType(AdminDashboard), findsOneWidget);
       expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-liturgies'))).selected, isTrue);
       expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en&section=liturgies');
 
-      // Browser back (router URL change back to /admin?lang=en) returns to Overview inside /admin.
+      // Browser back (router URL change back to /admin?lang=en) returns to Overview without dialog when clean.
       router.go('/admin?lang=en');
       await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
       expect(find.byType(AdminDashboard), findsOneWidget);
       expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-overview'))).selected, isTrue);
+    });
+
+    testWidgets('admin back navigation guards unsaved changes and restores URL when cancelled', (tester) async {
+      tester.view.physicalSize = const Size(1280, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repo = TestAdminBackend(initialDocs: {
+        'settings/church': {'nameAr': 'كنيسة'},
+      });
+      final router = GoRouter(
+        initialLocation: '/admin?lang=en',
+        routes: [
+          GoRoute(path: '/', builder: (_, _) => const Scaffold(body: Text('Public Home'))),
+          GoRoute(
+            path: '/admin',
+            builder: (_, _) => AdminDashboard(
+              repo: repo,
+              uid: 'u-owner',
+              email: 'owner@church.org',
+              role: AdminRoles.owner,
+              onSignOut: () {},
+            ),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(ProviderScope(
+        child: MaterialApp.router(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          routerConfig: router,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Navigate Overview -> Liturgies -> Church Info and make Church Info dirty.
+      await tester.tap(find.byKey(const ValueKey('nav-liturgies')));
+      await tester.pumpAndSettle();
+      final navChurch = find.byKey(const ValueKey('nav-church'));
+      await tester.scrollUntilVisible(
+        navChurch,
+        100,
+        scrollable: find.descendant(
+          of: find.byKey(const PageStorageKey<String>('admin-sidebar-scroll')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(navChurch);
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en&section=church');
+
+      final guard = UnsavedGuardScope.of(tester.element(find.byType(ChurchInfoScreen)));
+      guard.register('church');
+      await tester.pump();
+
+      // Browser back while dirty prompts discard; cancelling keeps section, history, and restores URL.
+      router.go('/admin?lang=en&section=liturgies');
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(ChurchInfoScreen), findsOneWidget);
+
+      // Re-entrant router change while dialog is open must not spawn a second dialog.
+      router.go('/admin?lang=en');
+      await tester.pump();
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('discard-keep')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(ChurchInfoScreen), findsOneWidget);
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en&section=church');
+
+      // Browser back while dirty and confirming discard navigates to Liturgies and preserves history to Overview.
+      router.go('/admin?lang=en&section=liturgies');
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ChurchInfoScreen), findsNothing);
+      expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-liturgies'))).selected, isTrue);
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en&section=liturgies');
+
+      // PopScope back while dirty prompts discard; cancelling keeps section/history, confirming returns to Overview.
+      final listGuard = UnsavedGuardScope.of(tester.element(find.byType(CollectionListScreen)));
+      listGuard.register('liturgies');
+      await tester.pump();
+      final nav = tester.state<NavigatorState>(find.byType(Navigator).last);
+      nav.maybePop();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('discard-keep')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-liturgies'))).selected, isTrue);
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en&section=liturgies');
+
+      nav.maybePop();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-overview'))).selected, isTrue);
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en');
     });
   });
 }

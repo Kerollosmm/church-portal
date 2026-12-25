@@ -1125,12 +1125,17 @@ class _AdminDashboardState extends State<AdminDashboard> {
     }
   }
 
-  void _onRouterChanged() {
+  Future<void> _onRouterChanged() async {
     if (_syncingUrl || !mounted) return;
     final uri = _routerDelegate?.currentConfiguration.uri;
     if (uri == null || uri.path != AppConfig.adminPath) return;
     final target = AdminSection.parse(uri.queryParameters['section'] ?? 'overview');
     if (target == _current) return;
+    if (_confirmingDiscard || !await _confirmDiscardIfNeeded()) {
+      if (mounted) _syncUrlForSection(_current);
+      return;
+    }
+    if (!mounted || target == _current) return;
     if (_history.isNotEmpty && _history.last == target) {
       _history.removeLast();
     } else {
@@ -1449,7 +1454,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 if (didPop || _confirmingDiscard) return;
                 if (_history.isNotEmpty) {
                   if (!await _confirmDiscardIfNeeded()) return;
-                  if (!mounted) return;
+                  if (!mounted || _history.isEmpty) return;
                   final prev = _history.removeLast();
                   setState(() => _current = prev);
                   _syncUrlForSection(prev);
