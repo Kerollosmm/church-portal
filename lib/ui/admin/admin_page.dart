@@ -1454,7 +1454,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 if (didPop || _confirmingDiscard) return;
                 if (_history.isNotEmpty || _current != AdminSection.overview) {
                   if (!await _confirmDiscardIfNeeded()) return;
-                  if (!mounted) return;
+                  if (!mounted || (_history.isEmpty && _current == AdminSection.overview)) return;
                   final prev = _history.isNotEmpty ? _history.removeLast() : AdminSection.overview;
                   setState(() => _current = prev);
                   _syncUrlForSection(prev);
