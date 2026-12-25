@@ -188,7 +188,7 @@ void main() {
           'legacyNum': legacyParsed.single.number,
           'arDigits': formatVerseNumber('12', arabic: true),
         },
-        {'inlineCount': 2, 'inlineNums': ['1', '2'], 'legacyNum': null, 'arDigits': '١٢'},
+        {'inlineCount': 2, 'inlineNums': ['1', '2'], 'legacyNum': null, 'arDigits': '12'},
       );
     });
   });
@@ -252,7 +252,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('datePickerConfirmButton')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('٣٠ بابه'), findsOneWidget);
+      expect(find.textContaining('30 بابه'), findsOneWidget);
     });
   });
 
@@ -303,12 +303,12 @@ void main() {
       await tester.pumpWidget(_buildPage(locale: const Locale('ar')));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('١١', findRichText: true), findsWidgets);
+      expect(find.textContaining('11', findRichText: true), findsWidgets);
       await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('readingSpacingToggle')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('١٢', findRichText: true), findsWidgets);
+      expect(find.textContaining('12', findRichText: true), findsWidgets);
     });
 
     testWidgets('long reading day jump reaches Liturgy Gospel and upward jump preserves focus mode', (tester) async {

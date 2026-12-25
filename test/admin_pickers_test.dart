@@ -569,7 +569,7 @@ void main() {
       await tester.pump();
       final preview = find.byKey(const ValueKey('replacesDayPreview'));
       expect(preview, findsOneWidget);
-      expect(find.descendant(of: preview, matching: find.textContaining('الأحد ٢٥ أبريل ٢٠٢٧')), findsOneWidget);
+      expect(find.descendant(of: preview, matching: find.textContaining('الأحد 25 أبريل 2027')), findsOneWidget);
       expect(find.descendant(of: preview, matching: find.textContaining('قداس الأحد المعتاد')), findsOneWidget);
     });
 

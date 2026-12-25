@@ -14,6 +14,8 @@ import 'models.dart' show Liturgy, Season;
 import 'schedule.dart' show occurrencesForDay;
 import 'season_keys.dart';
 
+export 'schedule.dart' show countEffectiveSeasonPrayers, isEffectiveSeasonPrayer;
+
 DateTime? _date(Object? v) {
   if (v is DateTime) return v;
   if (v is String) return DateTime.tryParse(v);
@@ -644,10 +646,11 @@ SeasonReplaceGuardrailResult evaluateSeasonReplaceGuardrails({
   required int linkedPrayerCount,
   required DateTime now,
 }) {
-  if (!replacesRegular) return const SeasonReplaceGuardrailResult();
+  final partialReplace = season.replaceWeekdays.isNotEmpty || season.replaceDates.isNotEmpty;
+  if (!replacesRegular && !partialReplace) return const SeasonReplaceGuardrailResult();
   return SeasonReplaceGuardrailResult(
     zeroPrayersBlocked: linkedPrayerCount <= 0,
-    longReplaceDays: presetReplaceDays(season, const {PresetOption.replaceRegular}, now),
+    longReplaceDays: replacesRegular ? presetReplaceDays(season, const {PresetOption.replaceRegular}, now) : null,
   );
 }
 

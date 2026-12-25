@@ -17,7 +17,6 @@
 
 import 'cairo_time.dart';
 import 'occasion_theme.dart' show orthodoxEaster;
-import 'rules.dart' show toArabicDigits;
 import 'sun.dart';
 import 'time_format.dart' show weekdayNamesAr, weekdayNamesEn;
 
@@ -81,9 +80,9 @@ class CopticDate {
 
   String monthName({required bool arabic}) => arabic ? copticMonthsAr[month] : copticMonthsEn[month];
 
-  /// «٢٥ بابه ١٧٤٣ ش» / "25 Baba 1743 AM".
+  /// «25 بابه 1743 ش» / "25 Baba 1743 AM".
   String format({required bool arabic}) => arabic
-      ? '${toArabicDigits('$day')} ${copticMonthsAr[month]} ${toArabicDigits('$year')} ش'
+      ? '$day ${copticMonthsAr[month]} $year ش'
       : '$day ${copticMonthsEn[month]} $year AM';
 
   @override

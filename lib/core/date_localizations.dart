@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/date_input.dart';
-import '../domain/rules.dart' show toArabicDigits;
 import 'date_localizations_cupertino_io.dart'
     if (dart.library.js_interop) 'date_localizations_cupertino_web.dart';
 
@@ -80,8 +79,8 @@ class ArabicMaterialLocalizations extends DefaultMaterialLocalizations {
     'ح', 'ن', 'ث', 'ر', 'خ', 'ج', 'س',
   ];
 
-  static String _twoDigitArabic(int number) =>
-      toArabicDigits(number.toString().padLeft(2, '0'));
+  static String _twoDigitWestern(int number) =>
+      number.toString().padLeft(2, '0');
 
   @override ScriptCategory get scriptCategory => ScriptCategory.tall;
   @override String get backButtonTooltip => 'رجوع';
@@ -189,36 +188,32 @@ class ArabicMaterialLocalizations extends DefaultMaterialLocalizations {
   }
 
   @override
-  String formatDecimal(int number) =>
-      toArabicDigits(super.formatDecimal(number)).replaceAll(',', '٬');
-
-  @override
   String formatHour(TimeOfDay timeOfDay, {bool alwaysUse24HourFormat = false}) =>
       alwaysUse24HourFormat
-          ? _twoDigitArabic(timeOfDay.hour)
+          ? _twoDigitWestern(timeOfDay.hour)
           : formatDecimal(timeOfDay.hourOfPeriod == 0 ? 12 : timeOfDay.hourOfPeriod);
 
   @override
-  String formatMinute(TimeOfDay timeOfDay) => _twoDigitArabic(timeOfDay.minute);
+  String formatMinute(TimeOfDay timeOfDay) => _twoDigitWestern(timeOfDay.minute);
 
   @override
-  String formatYear(DateTime date) => toArabicDigits(date.year.toString());
+  String formatYear(DateTime date) => date.year.toString();
 
   @override
   String formatCompactDate(DateTime date) =>
-      '${_twoDigitArabic(date.day)}/${_twoDigitArabic(date.month)}/${toArabicDigits(date.year.toString().padLeft(4, '0'))}';
+      '${_twoDigitWestern(date.day)}/${_twoDigitWestern(date.month)}/${date.year.toString().padLeft(4, '0')}';
 
   @override
   String formatShortDate(DateTime date) =>
-      '${toArabicDigits('${date.day}')} ${_arMonths[date.month - 1]} ${formatYear(date)}';
+      '${date.day} ${_arMonths[date.month - 1]} ${formatYear(date)}';
 
   @override
   String formatMediumDate(DateTime date) =>
-      '${_arWeekdays[date.weekday - 1]}، ${toArabicDigits('${date.day}')} ${_arMonths[date.month - 1]}';
+      '${_arWeekdays[date.weekday - 1]}، ${date.day} ${_arMonths[date.month - 1]}';
 
   @override
   String formatFullDate(DateTime date) =>
-      '${_arWeekdays[date.weekday - 1]}، ${toArabicDigits('${date.day}')} ${_arMonths[date.month - 1]} ${formatYear(date)}';
+      '${_arWeekdays[date.weekday - 1]}، ${date.day} ${_arMonths[date.month - 1]} ${formatYear(date)}';
 
   @override
   String formatMonthYear(DateTime date) =>
@@ -226,7 +221,7 @@ class ArabicMaterialLocalizations extends DefaultMaterialLocalizations {
 
   @override
   String formatShortMonthDay(DateTime date) =>
-      '${toArabicDigits('${date.day}')} ${_arMonths[date.month - 1]}';
+      '${date.day} ${_arMonths[date.month - 1]}';
 
   @override
   DateTime? parseCompactDate(String? inputString) =>

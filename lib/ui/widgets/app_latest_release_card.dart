@@ -35,12 +35,12 @@ const Map<String, List<String>> appLatestReleaseStrings = {
   'appReleaseLoading': ['جارٍ قراءة بيانات آخر إصدار…', 'Loading latest release info…'],
   'appReleaseErrorTitle': ['تعذر تحميل بيانات الإصدار', 'Unable to load release info'],
   'appReleaseErrorBody': [
-    'لم نتمكن من قراءة ملف \u2066/app/android/version.json\u2069 حاليًا. حاول مرة أخرى بعد قليل.',
-    'Could not read /app/android/version.json right now. Please try again shortly.',
+    'لم نتمكن من جلب تفاصيل تحميل التطبيق حاليًا. يرجى المحاولة مرة أخرى بعد قليل.',
+    'We could not load the app download details right now. Please try again in a moment.',
   ],
   'appReleaseNoLinks': [
-    'لا تتوفر روابط تحميل APK صالحة في هذا الإصدار حاليًا.',
-    'No valid APK download links are currently listed for this release.',
+    'لا تتوفر روابط تحميل صالحة لهذا الإصدار حاليًا.',
+    'No valid download links are currently available for this release.',
   ],
   'appReleaseRefresh': ['تحديث بيانات الإصدار', 'Refresh release info'],
   'appReleaseSourceChip': ['المصدر: \u2066/app/android/version.json\u2069', 'Source: /app/android/version.json'],

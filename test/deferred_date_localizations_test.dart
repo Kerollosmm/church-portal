@@ -418,21 +418,21 @@ void main() {
         'rem12': loc.remainingTextFieldCharacterCount(12),
         'rem100': loc.remainingTextFieldCharacterCount(100),
       }, <String, Object>{
-        'dec0': '٠',
-        'dec12': '١٢',
-        'dec1234': '١٬٢٣٤',
-        'hour12': '٧',
-        'hour24': '٠٧',
-        'min05': '٠٥',
-        'time': '١٠:٠٥ م',
+        'dec0': '0',
+        'dec12': '12',
+        'dec1234': '1,234',
+        'hour12': '7',
+        'hour24': '07',
+        'min05': '05',
+        'time': '10:05 م',
         'scrim': 'إغلاق "بطاقة سفلية"',
-        'tab': 'علامة التبويب ١ من ٣',
+        'tab': 'علامة التبويب 1 من 3',
         'rem0': 'لا أحرف متبقية',
         'rem1': 'حرف واحد متبقٍ',
-        'rem2': 'حرفان (٢) متبقيان',
-        'rem5': '٥ أحرف متبقية',
-        'rem12': '١٢ حرفًا متبقيًا',
-        'rem100': '١٠٠ حرف متبقٍ',
+        'rem2': 'حرفان (2) متبقيان',
+        'rem5': '5 أحرف متبقية',
+        'rem12': '12 حرفًا متبقيًا',
+        'rem100': '100 حرف متبقٍ',
       });
     });
 
@@ -476,19 +476,19 @@ void main() {
           .map((t) => t.data ?? '')
           .toList();
       expect(<String, bool>{
-        'hasArabicHour10': texts.contains('١٠'),
-        'hasArabicMin00': texts.contains('٠٠'),
+        'hasWesternHour10': texts.contains('10'),
+        'hasWesternMin00': texts.contains('00'),
         'hasArabicPm': texts.contains('م'),
         'hasArabicHelp': texts.contains('اختيار الوقت'),
-        'hasNoLatinHour10': !texts.contains('10'),
-        'hasNoLatinMin00': !texts.contains('00'),
+        'hasNoEasternHour10': !texts.contains('١٠'),
+        'hasNoEasternMin00': !texts.contains('٠٠'),
       }, <String, bool>{
-        'hasArabicHour10': true,
-        'hasArabicMin00': true,
+        'hasWesternHour10': true,
+        'hasWesternMin00': true,
         'hasArabicPm': true,
         'hasArabicHelp': true,
-        'hasNoLatinHour10': true,
-        'hasNoLatinMin00': true,
+        'hasNoEasternHour10': true,
+        'hasNoEasternMin00': true,
       });
     });
 

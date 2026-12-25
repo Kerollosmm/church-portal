@@ -403,9 +403,6 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
           ),
           GoRoute(
             path: '/notifications/battery',
-            redirect: (_, s) => (!web && defaultTargetPlatform == TargetPlatform.android)
-                ? null
-                : _redirectWithQuery('/notifications', s),
             pageBuilder: (c, s) => _page(s, pages.notificationHealthPage()),
           ),
           GoRoute(path: '/reading', redirect: (_, s) => _redirectReadingsToday(ref, s)),

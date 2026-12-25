@@ -62,7 +62,7 @@ void main() {
 
     test('formatting', () {
       const c = CopticDate(1743, 2, 25);
-      expect(c.format(arabic: true), '٢٥ بابه ١٧٤٣ ش');
+      expect(c.format(arabic: true), '25 بابه 1743 ش');
       expect(c.format(arabic: false), '25 Baba 1743 AM');
     });
   });
@@ -72,12 +72,12 @@ void main() {
       final before = liturgicalDayAt(cairo(2026, 11, 4, 17, 59));
       expect(before.date, d(2026, 11, 4));
       expect(before.isEve, isFalse);
-      expect(before.label(arabic: true), 'الأربعاء ٢٥ بابه ١٧٤٣ ش');
+      expect(before.label(arabic: true), 'الأربعاء 25 بابه 1743 ش');
       final after = liturgicalDayAt(cairo(2026, 11, 4, 18));
       expect(after.date, d(2026, 11, 5));
       expect(after.civilDate, d(2026, 11, 4));
       expect(after.isEve, isTrue);
-      expect(after.label(arabic: true), 'ليلة الخميس ٢٦ بابه ١٧٤٣ ش');
+      expect(after.label(arabic: true), 'ليلة الخميس 26 بابه 1743 ش');
       expect(after.label(arabic: false), 'Eve of Thursday 26 Baba 1743 AM');
       expect(liturgicalDayAt(cairo(2026, 11, 5, 0, 30)).date, d(2026, 11, 5));
     });

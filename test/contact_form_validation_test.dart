@@ -147,12 +147,12 @@ Future<void> _verifyInvalidAndSharedContactClearing(WidgetTester tester, Finder 
   await tester.enterText(fields.at(2), 'not-an-email');
   await tester.tap(find.byKey(const Key('contactSendButton')));
   await tester.pumpAndSettle();
-  expect(find.text('رقم مصري غير صحيح (مثال: ٠١٠١٢٣٤٥٦٧٨)'), findsOneWidget);
+  expect(find.text('رقم مصري غير صحيح (مثال: 01012345678)'), findsOneWidget);
   expect(find.text('بريد إلكتروني غير صحيح'), findsOneWidget);
 
   await tester.enterText(fields.at(1), '01012345678');
   await tester.pumpAndSettle();
-  expect(find.text('رقم مصري غير صحيح (مثال: ٠١٠١٢٣٤٥٦٧٨)'), findsNothing);
+  expect(find.text('رقم مصري غير صحيح (مثال: 01012345678)'), findsNothing);
   expect(find.text('بريد إلكتروني غير صحيح'), findsOneWidget);
 
   await tester.enterText(fields.at(2), 'mina@example.com');
@@ -335,8 +335,8 @@ Future<void> _verifyBlurValidationAndHelperTexts(WidgetTester tester) async {
   await _pumpContactForm(tester, const _FormPumpConfig(size: Size(400, 2000)));
   final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
 
-  expect(find.text('مثال: ٠١٠١٢٣٤٥٦٧٨ أو رقم أرضي (يقبل \u2066\u200E+\u200E٢٠\u2069)'), findsOneWidget);
-  expect(find.text('على الأقل ٥ أحرف'), findsOneWidget);
+  expect(find.text('مثال: 01012345678 أو رقم أرضي (يقبل \u2066\u200E+\u200E20\u2069)'), findsOneWidget);
+  expect(find.text('على الأقل 5 أحرف'), findsOneWidget);
 
   // Blur name with 1 character -> nameTooShort only, no premature message/contact errors.
   await tester.enterText(fields.at(0), 'أ');
@@ -360,8 +360,8 @@ Future<void> _verifyBlurValidationAndHelperTexts(WidgetTester tester) async {
   await tester.enterText(fields.at(3), 'أهلا');
   await tester.tap(fields.at(0));
   await tester.pump();
-  expect(find.text('رقم مصري غير صحيح (مثال: ٠١٠١٢٣٤٥٦٧٨)'), findsOneWidget);
-  expect(find.text('الرسالة قصيرة جدًا (على الأقل ٥ أحرف)'), findsOneWidget);
+  expect(find.text('رقم مصري غير صحيح (مثال: 01012345678)'), findsOneWidget);
+  expect(find.text('الرسالة قصيرة جدًا (على الأقل 5 أحرف)'), findsOneWidget);
 }
 
 Future<void> _verifySingleSubtypeAutoSelection(WidgetTester tester) async {

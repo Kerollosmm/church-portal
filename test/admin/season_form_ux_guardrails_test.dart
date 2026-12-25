@@ -274,6 +274,40 @@ Future<void> _testPresetScreenReplaceGuardrails(WidgetTester tester) async {
   expect(tester.widget<FilledButton>(find.byKey(const Key('presetApply'))).onPressed, isNull);
 }
 
+Future<void> _testPartialReplaceAndInactiveDraftSafety(WidgetTester tester) async {
+  _setViewport(tester, const Size(1366, 2400));
+  var saveCalls = 0;
+  final start = CairoTime.at(2026, 4, 12, 0).toUtc(), end = CairoTime.at(2026, 4, 17, 0).toUtc();
+  DateTime clk() => CairoTime.at(2026, 4, 1, 10).toUtc();
+  final nonEffective = [
+    AdminDoc('s1', {'type': 'mass', 'nameAr': 'عينة', 'seasonKey': SeasonKeys.greatLent, 'date': start, 'start': '07:00', 'sample': true}),
+    AdminDoc('s2', {'type': 'mass', 'nameAr': 'مخفي', 'seasonKey': SeasonKeys.greatLent, 'date': start, 'start': '07:00', 'visible': false}),
+    AdminDoc('s3', {'type': 'mass', 'nameAr': 'خارج', 'seasonKey': SeasonKeys.greatLent, 'date': end, 'start': '00:00'}),
+  ];
+  Future<void> editAndSave(Map<String, dynamic> data, {List<AdminDoc> linked = const []}) async {
+    await tester.pumpWidget(adminTestApp(DocEditor(key: UniqueKey(), title: _seasons().labelAr, fields: _seasons().fields, def: _seasons(), now: clk, linkedServices: linked, data: data, popOnSave: false, onSave: (_) async => saveCalls++), locale: const Locale('ar')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('field-nameAr')), '${data['nameAr']} ٢٠٢٦');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+    await tester.pumpAndSettle();
+  }
+  await editAndSave({'key': SeasonKeys.greatLent, 'nameAr': 'الصوم الكبير', 'startsAt': start, 'endsAt': end, 'active': true, 'replacesRegular': false, 'replaceWeekdays': const [1, 2, 3, 4, 5]}, linked: nonEffective);
+  expect((find.byKey(const Key('seasonZeroPrayersBlockedDialog')).evaluate().length, saveCalls), (1, 0));
+  await tester.tap(find.byKey(const Key('seasonZeroPrayersBlockedClose')));
+  await tester.pumpAndSettle();
+  await editAndSave({'key': SeasonKeys.greatLent, 'nameAr': 'مسودة الصوم', 'startsAt': start, 'endsAt': end, 'active': false, 'replacesRegular': false, 'replaceWeekdays': const [1, 2, 3, 4, 5]});
+  expect(saveCalls, 1);
+  final repo = TestAdminBackend(initialCollections: {'seasons': [AdminDoc('ap-2026', {'key': SeasonKeys.apostles, 'nameAr': 'صوم الرسل', 'startsAt': start, 'endsAt': end, 'replacesRegular': false, 'replaceDates': const ['2026-04-14']})], 'liturgies': [AdminDoc('l1', {'type': 'mass', 'nameAr': 'عينة', 'seasonKey': SeasonKeys.apostles, 'date': start, 'start': '07:00', 'sample': true})]});
+  await tester.pumpWidget(MaterialApp(locale: const Locale('ar'), supportedLocales: const [Locale('ar'), Locale('en')], localizationsDelegates: GlobalMaterialLocalizations.delegates, home: Scaffold(body: SeasonPresetScreen(repo: repo, now: clk))));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('presetSeason')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('presetSeasonItem-ap-2026')).last);
+  await tester.pumpAndSettle();
+  expect((find.byKey(const Key('seasonZeroPrayersBlocked')).evaluate().length, tester.widget<FilledButton>(find.byKey(const Key('presetApply'))).onPressed), (1, null));
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
 
@@ -293,6 +327,10 @@ void main() {
     testWidgets(
       'SeasonPresetScreen shows both 0-prayer and >3-day red confirmation warnings for 5-day Resurrection preset',
       _testPresetScreenReplaceGuardrails,
+    );
+    testWidgets(
+      'blocks 0-effective-prayer partial-replace activation in DocEditor & SeasonPresetScreen while allowing inactive drafts',
+      _testPartialReplaceAndInactiveDraftSafety,
     );
   });
 }

@@ -5,8 +5,6 @@ import 'rules.dart' show normalizeDigits;
 
 final RegExp _bidiControlMarksRe = RegExp(r'[\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]');
 final RegExp _trailingScriptureRange = RegExp(r'([0-9٠-٩۰-۹][0-9٠-٩۰-۹\s:,\-–—./]*)$');
-final RegExp _arabicIndicDigitsRe = RegExp(r'[٠-٩۰-۹]');
-final RegExp _rangeDashRe = RegExp(r'[\-–—]');
 
 /// Strips invisible Unicode BiDi control marks (e.g. LRM/RLM/ALM/isolates
 /// commonly pasted from WhatsApp or RTL text fields).
@@ -30,26 +28,21 @@ String ltrIsolate(String value) {
 String formatWesternBidi(String value) => ltrIsolate(normalizeDigits(value));
 
 String _formatBidiScriptureSegment(String segment) {
-  final m = _trailingScriptureRange.firstMatch(segment);
-  if (m == null) return segment;
-  final prefix = segment.substring(0, m.start);
-  var range = m.group(1)!;
-  // In Unicode UAX #9 (Rule W4/N1), a hyphen between Arabic-Indic digits (AN)
-  // resolves to the embedding direction (R inside RTL), flipping `٢٤:٤٢-٤٧` to
-  // `٤٧-٢٤:٤٢` in Skwasm. Flanking each dash with LRM (`\u200E`) forces LTR
-  // resolution around the dash while keeping Western-digit refs unchanged.
-  if (_arabicIndicDigitsRe.hasMatch(range)) {
-    range = range.replaceAll(',', '،').replaceAllMapped(_rangeDashRe, (d) => '\u200E${d[0]}\u200E');
-  }
+  final normalized = normalizeDigits(segment);
+  final m = _trailingScriptureRange.firstMatch(normalized);
+  if (m == null) return normalized;
+  final prefix = normalized.substring(0, m.start);
+  final range = m.group(1)!;
   return '$prefix\u2066$range\u2069';
 }
 
 /// Isolates the trailing chapter/verse range LTR (`\u2066...\u2069`) in RTL text
 /// for each `;`-separated passage segment so `متى 10:24-33`,
 /// `1 كورنثوس 12: 1-11`, and multi-passage refs keep book names RTL and
-/// numeric ranges LTR.
+/// numeric ranges LTR using Western digits.
 String formatBidiScriptureRef(String ref, {required bool isRtl}) {
-  if (!isRtl || ref.isEmpty) return ref;
+  if (ref.isEmpty) return ref;
+  if (!isRtl) return normalizeDigits(ref);
   if (!ref.contains(';')) return _formatBidiScriptureSegment(ref);
   return ref
       .split(';')

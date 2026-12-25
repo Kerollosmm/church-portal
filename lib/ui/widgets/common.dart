@@ -1044,7 +1044,7 @@ class TimeRangeText extends StatelessWidget {
     if (start.trim().isEmpty) return const SizedBox.shrink();
     final ar = context.isAr;
     final raw = ar ? formatRangeArabic(start, end) : formatRangeLatin(start, end);
-    final formatted = (ar && arabicIndic) ? toArabicDigits(raw) : raw;
+    final formatted = toWesternDigits(raw);
     final text = formatted.isEmpty ? '' : (ar ? '\u2067$formatted\u2069' : '\u2066$formatted\u2069');
     return Text(
       text,
@@ -1056,8 +1056,8 @@ class TimeRangeText extends StatelessWidget {
 
 String weekdayLabel(BuildContext context, int? wd) => weekdayName(wd, arabic: context.isAr);
 
-/// Localised digits for small numbers in running text.
-String localDigits(BuildContext context, String s) => context.isAr ? toArabicDigits(s) : s;
+/// Localised digits for small numbers in running text (Western 0–9).
+String localDigits(BuildContext context, String s) => toWesternDigits(s);
 
 /// Converts ASCII digits to Arabic-Indic in Arabic prose while preserving URLs
 /// and email addresses.

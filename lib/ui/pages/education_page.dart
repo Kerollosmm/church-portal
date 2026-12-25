@@ -11,7 +11,8 @@ import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart';
-import '../../domain/schedule.dart' show ValidityWindow, nextValidWeeklyStart;
+import '../../domain/schedule.dart' show ValidityWindow, isHolyWeekDate, isMeetingsPausedAt, nextValidWeeklyStart;
+import '../../domain/season_preset.dart' show PresetOption, SeasonPreset;
 import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
@@ -37,6 +38,9 @@ String _filterLabel(BuildContext context, String key) {
   }
   return context.tr('otherStages');
 }
+
+SeasonPreset? _hideMeetingsPreset(FeatureSettings f) =>
+    f.seasonPreset?.has(PresetOption.hideMeetings) == true ? f.seasonPreset : null;
 
 class EducationPage extends ConsumerStatefulWidget {
   final String? initialFilter;
@@ -140,6 +144,25 @@ class _EducationPageState extends ConsumerState<EducationPage> {
     ];
   }
 
+  Widget _buildPausedNotice(BuildContext context) {
+    final pal = context.pal;
+    final text = context.pick(
+      'الاجتماعات ومدارس الأحد متوقفة مؤقتًا خلال أسبوع الآلام، وتُستأنف بمشيئة الله في الأسبوع التالي.',
+      'Sunday school & meetings are paused during Holy Week and will resume the following week.',
+    );
+    return Container(
+      key: const Key('educationMeetingsPausedNotice'),
+      margin: const EdgeInsets.only(bottom: Space.m),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(color: pal.surfaceAlt, borderRadius: BorderRadius.circular(14), border: BorderDirectional(start: BorderSide(color: pal.primary, width: 4))),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(Icons.info_outline_rounded, color: pal.primary, size: 20),
+        const SizedBox(width: 10),
+        Expanded(child: Text(text, style: TextStyle(color: pal.ink, height: 1.55, fontWeight: FontWeight.w600))),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cairoDate = ref.watch(cairoDateProvider);
@@ -159,6 +182,7 @@ class _EducationPageState extends ConsumerState<EducationPage> {
       ),
       children: [
         const PageIntro(pageKey: CustomizablePages.education),
+        if (isHolyWeekDate(cairoNow)) _buildPausedNotice(context),
         AsyncSection<List<Meeting>>(
           provider: meetingsProvider,
           retry: meetingsProvider,
@@ -239,6 +263,7 @@ class _MeetingCard extends ConsumerWidget {
     final startMin = parseHm(m.start);
     final hasWeeklySchedule = m.weekday != null && m.weekday! >= 1 && m.weekday! <= 7 && startMin != null;
     final remindsEnabled = ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.meeting(m.id))));
+    final pausePreset = ref.watch(featuresProvider.select(_hideMeetingsPreset));
     final nextStart = !hasWeeklySchedule
         ? null
         : ref.watch(nowProvider.select((n) {
@@ -248,6 +273,7 @@ class _MeetingCard extends ConsumerWidget {
               startMin,
               now,
               window: ValidityWindow(validFrom: m.validFrom, validUntil: m.validUntil),
+              isAllowed: (t) => !isMeetingsPausedAt(t, preset: pausePreset),
             );
             return next != null && !next.isBefore(now) ? next : null;
           }));

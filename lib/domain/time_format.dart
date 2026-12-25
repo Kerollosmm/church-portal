@@ -63,22 +63,22 @@ const fullMonthNamesEn = [
 const _monthsAr = monthNamesAr;
 const _monthsEn = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/// "6 يناير 2027" / "6 Jan 2027" (Arabic version uses Arabic-Indic digits).
+/// "6 يناير 2027" / "6 Jan 2027" (Western digits).
 String formatDate(DateTime d, {required bool arabic}) {
-  if (arabic) return '${toArabicDigits('${d.day}')} ${_monthsAr[d.month]} ${toArabicDigits('${d.year}')}';
+  if (arabic) return '${d.day} ${_monthsAr[d.month]} ${d.year}';
   return '${d.day} ${_monthsEn[d.month]} ${d.year}';
 }
 
-/// "23 يونيو" / "23 Jun" (no year; Arabic-Indic digits in Arabic, ADR-054).
+/// "23 يونيو" / "23 Jun" (no year; Western digits).
 String formatDayMonth(DateTime d, {required bool arabic}) =>
-    arabic ? '${toArabicDigits('${d.day}')} ${_monthsAr[d.month]}' : '${d.day} ${_monthsEn[d.month]}';
+    arabic ? '${d.day} ${_monthsAr[d.month]}' : '${d.day} ${_monthsEn[d.month]}';
 
 /// Formats a stored ISO date-ish string ("1987-06-14" or "1987").
 String formatLooseDate(String s, {required bool arabic}) {
   if (s.isEmpty) return '';
   final d = DateTime.tryParse(s);
   if (d != null && s.length >= 8) return formatDate(d, arabic: arabic);
-  return arabic ? toArabicDigits(s) : s;
+  return toWesternDigits(s);
 }
 
 /// "١٤ مايو ٢٠٢٦ · 06:30 م" / "14 May 2026 · 06:30 PM" in Africa/Cairo time.

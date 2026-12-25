@@ -1,5 +1,5 @@
 import 'coptic_calendar.dart';
-import 'rules.dart' show toArabicDigits;
+import 'rules.dart' show toWesternDigits;
 
 export 'bidi.dart' show formatBidiScriptureRef;
 
@@ -18,10 +18,7 @@ class ReadingVerse {
 
 final RegExp _inlineVerseRe = RegExp(r'(?:^|\s)(?:\(([0-9٠-٩]{1,3})\)|\[([0-9٠-٩]{1,3})\])\s*');
 
-String formatVerseNumber(String number, {required bool arabic}) {
-  final latin = number.trim().replaceAllMapped(RegExp(r'[٠-٩]'), (m) => '${m.group(0)!.codeUnitAt(0) - 0x0660}');
-  return arabic ? toArabicDigits(latin) : latin;
-}
+String formatVerseNumber(String number, {required bool arabic}) => toWesternDigits(number.trim());
 
 ReadingVerse? _verseAt(String raw, List<RegExpMatch> matches, int i) {
   final m = matches[i];
