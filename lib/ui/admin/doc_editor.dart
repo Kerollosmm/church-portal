@@ -544,6 +544,7 @@ class DocEditorState extends State<DocEditor> {
     return AdminDraftStore.activeUid == _boundDraftUid ? _boundDraftUid : null;
   }
   String get _draftCollection => widget.def?.name ?? '';
+  String? get _draftDocId => (_createdDocId != null && _createdDocId!.isNotEmpty) ? _createdDocId : widget.docId;
 
   void _initDraftAutosave() {
     _boundDraftUid = widget.draftUid ?? AdminDraftStore.activeUid;
@@ -551,12 +552,28 @@ class DocEditorState extends State<DocEditor> {
     final uid = _draftUid;
     final col = _draftCollection;
     if (uid == null || uid.isEmpty || col.isEmpty) return;
-    if (!isDraftEligible(collection: col, docId: widget.docId, values: _initialValues)) {
-      _draftStore.clearDraft(uid, col, widget.docId);
+    final docId = _draftDocId;
+    if (!isDraftEligible(collection: col, docId: docId, values: _initialValues)) {
+      _draftStore.clearDraft(uid, col, docId);
       return;
     }
-    final draft = _draftStore.loadDraft(uid: uid, collection: col, docId: widget.docId);
+    final draft = _draftStore.loadDraft(uid: uid, collection: col, docId: docId);
     if (draft != null) _pendingDraft = draft;
+  }
+
+  void _rekeyDraftToCreatedId(String newId) {
+    final uid = _draftUid;
+    final col = _draftCollection;
+    if (uid == null || uid.isEmpty || col.isEmpty) return;
+    _draftStore.clearDraft(uid, col, widget.docId);
+    _draftStore.saveDraft(uid: uid, collection: col, docId: newId, values: collect());
+  }
+
+  void _revalidatePendingDraft(Map<String, dynamic> docValues) {
+    if (_pendingDraft == null) return;
+    if (!isDraftEligible(collection: _draftCollection, docId: _draftDocId, values: docValues)) {
+      _clearCurrentDraft();
+    }
   }
 
   void _scheduleDraftSave() {
@@ -569,11 +586,12 @@ class DocEditorState extends State<DocEditor> {
     final uid = _draftUid;
     final col = _draftCollection;
     if (uid == null || uid.isEmpty || col.isEmpty) return;
+    final docId = _draftDocId;
     if (!_dirty) {
-      if (_pendingDraft == null) _draftStore.clearDraft(uid, col, widget.docId);
+      if (_pendingDraft == null) _draftStore.clearDraft(uid, col, docId);
       return;
     }
-    _draftStore.saveDraft(uid: uid, collection: col, docId: widget.docId, values: collect());
+    _draftStore.saveDraft(uid: uid, collection: col, docId: docId, values: collect());
   }
 
   void _clearCurrentDraft() {
@@ -583,12 +601,19 @@ class DocEditorState extends State<DocEditor> {
     final col = _draftCollection;
     if (uid != null && uid.isNotEmpty && col.isNotEmpty) {
       _draftStore.clearDraft(uid, col, widget.docId);
+      final docId = _draftDocId;
+      if (docId != widget.docId) _draftStore.clearDraft(uid, col, docId);
     }
   }
 
   void _restorePendingDraft() {
     final draft = _pendingDraft;
     if (draft == null) return;
+    if (!isDraftEligible(collection: _draftCollection, docId: _draftDocId, values: _initialValues)) {
+      _clearCurrentDraft();
+      setState(() {});
+      return;
+    }
     final baseline = Map<String, dynamic>.of(_initialValues);
     final merged = <String, dynamic>{...baseline, ...draft.values};
     _pendingDraft = null;
@@ -685,6 +710,7 @@ class DocEditorState extends State<DocEditor> {
       if (!_saving) _loadedUpdatedAt = latest.updatedAt;
       _latestRemote = latest;
       if (!echo) {
+        _revalidatePendingDraft(latest.data);
         _reloadFromData(latest.data, refreshRevision: true);
       } else if (_remoteStale) {
         setState(() => _remoteStale = false);
@@ -702,6 +728,7 @@ class DocEditorState extends State<DocEditor> {
     if (doc == null || _saving) return;
     _shown = doc;
     _loadedUpdatedAt = doc.updatedAt;
+    _revalidatePendingDraft(doc.data);
     _reloadFromData(doc.data, refreshRevision: true);
   }
 
@@ -2493,7 +2520,10 @@ class DocEditorState extends State<DocEditor> {
           liveEnd: _workspaceLiveEnd(draft),
           now: _wsNow(),
         );
-        if (!_persisted) _createdDocId = targetId;
+        if (!_persisted) {
+          _createdDocId = targetId;
+          _rekeyDraftToCreatedId(targetId);
+        }
         _persisted = true;
         _initialValues = {..._initialValues, ...payload};
         _wsInitialOptions = Set.of(_wsOptions);
@@ -2541,7 +2571,10 @@ class DocEditorState extends State<DocEditor> {
             }
           } else if (widget.onSaveWithId != null) {
             final savedId = await widget.onSaveWithId!(chunk);
-            if (savedId != null && savedId.isNotEmpty) _createdDocId = savedId;
+            if (savedId != null && savedId.isNotEmpty) {
+              _createdDocId = savedId;
+              _rekeyDraftToCreatedId(savedId);
+            }
           } else {
             await widget.onSave(chunk);
           }
