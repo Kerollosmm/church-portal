@@ -176,6 +176,82 @@ Future<void> _testRevocationWipesAllDrafts(WidgetTester tester) async {
   expect(storage.data, isEmpty);
 }
 
+Future<void> _testPopOnSaveConfirmedDiscardClearsDraft(WidgetTester tester) async {
+  final storage = _TestDraftStorage();
+  final store = AdminDraftStore(storage: storage);
+  final def = collectionById('priests')!;
+
+  await tester.pumpWidget(adminTestApp(
+    Builder(
+      builder: (context) => Scaffold(
+        body: TextButton(
+          key: const ValueKey('open-editor'),
+          onPressed: () => pushAdminRoute<void>(
+            context,
+            builder: (_) => DocEditor(
+              title: 'Priest',
+              help: '',
+              fields: def.fields,
+              def: def,
+              docId: 'p-pop',
+              data: const {'name': 'الأصل', 'status': 'serving'},
+              draftUid: 'u1',
+              draftStore: store,
+              onSave: (_) async {},
+            ),
+          ),
+          child: const Text('Open'),
+        ),
+      ),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.tap(find.byKey(const ValueKey('open-editor')));
+  await tester.pumpAndSettle();
+
+  await tester.enterText(find.byKey(const Key('field-name')), 'Temp Edit');
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+  expect(store.loadDraft(uid: 'u1', collection: 'priests', docId: 'p-pop')?.values['name'], 'Temp Edit');
+
+  await tester.pageBack();
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('discard-confirm')), findsOneWidget);
+  await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+  await tester.pumpAndSettle();
+
+  expect(store.loadDraft(uid: 'u1', collection: 'priests', docId: 'p-pop'), isNull);
+}
+
+Future<void> _testBoolMutationSchedulesDraftSave(WidgetTester tester) async {
+  final storage = _TestDraftStorage();
+  final store = AdminDraftStore(storage: storage);
+  final def = collectionById('alerts')!;
+
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: 'Alert',
+      help: '',
+      fields: def.fields,
+      def: def,
+      docId: 'a-bool',
+      data: const {'titleAr': 'خبر', 'active': true},
+      draftUid: 'u1',
+      draftStore: store,
+      onSave: (_) async {},
+      popOnSave: false,
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  final toggle = find.byKey(const Key('field-active'));
+  await tester.ensureVisible(toggle);
+  await tester.tap(toggle);
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+
+  expect(store.loadDraft(uid: 'u1', collection: 'alerts', docId: 'a-bool')?.values['active'], isFalse);
+}
+
 void main() {
   setUpAll(() {
     CairoTime.ensureInitialized();
@@ -185,4 +261,6 @@ void main() {
   testWidgets('Restore/Discard banner wraps at 320/400/1400 px RTL/LTR 200% scale', _testRestoreDiscardBannerResponsive);
   testWidgets('beforeunload flushes draft before debounce and Discard removes it', _testDebounceFlushAndDiscardClears);
   testWidgets('live AdminCheckGate revocation wipes all drafts synchronously', _testRevocationWipesAllDrafts);
+  testWidgets('confirmed route discard clears autosaved draft on popOnSave editor', _testPopOnSaveConfirmedDiscardClearsDraft);
+  testWidgets('boolean toggle schedules debounced draft save without unload event', _testBoolMutationSchedulesDraftSave);
 }

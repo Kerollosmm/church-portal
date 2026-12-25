@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:church_portal/domain/custom_content.dart' show BlockTypes;
+import 'package:church_portal/domain/custom_content.dart' show BlockTypes, PageBlock;
 import 'package:church_portal/ui/admin/admin_draft_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -78,6 +78,28 @@ void _testDonationPagesExcluded() {
           {'type': BlockTypes.paragraph, 'textAr': 'hi'},
           {'type': BlockTypes.donation, 'titleAr': 'give'},
         ],
+      },
+    ),
+    isFalse,
+  );
+  final encodedDonation = PageBlock.donation((
+    bank: 'CIB',
+    account: '123456',
+    iban: 'EG1234567890',
+    instapay: 'church@instapay',
+    wallet: '01000000000',
+    notesAr: '',
+    notesEn: '',
+    warningAr: '',
+    warningEn: '',
+  )).encode();
+  expect(
+    isDraftEligible(
+      collection: 'pages',
+      docId: 'p2',
+      values: {
+        'slug': 'support',
+        'blocks': [encodedDonation],
       },
     ),
     isFalse,

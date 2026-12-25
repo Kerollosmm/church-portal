@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
-import '../../domain/custom_content.dart' show BlockTypes;
+import '../../domain/custom_content.dart' show PageBlock;
+import 'admin_draft_codec.dart';
 import 'admin_draft_store_stub.dart' if (dart.library.js_interop) 'admin_draft_store_web.dart' as impl;
 
 /// Prefix shared by every scoped admin draft key in `sessionStorage`.
@@ -33,10 +33,6 @@ const Set<String> kDraftAllowedCollections = {
   'pages',
 };
 
-const String _dateTagKey = '__draftType';
-const String _dateTagVal = 'datetime';
-const String _dateIsoKey = 'iso';
-
 /// Minimal key/value storage contract backed by `window.sessionStorage` on web.
 abstract interface class DraftKeyValueStorage {
   String? getItem(String key);
@@ -51,12 +47,13 @@ String draftStorageKey(String uid, String collection, String? docId) {
   return '$kDraftPrefix$uid:$collection:$id';
 }
 
-bool _containsDonationBlock(Object? blocks) {
-  if (blocks is! List) return false;
-  for (final item in blocks) {
-    if (item is Map && item['type'] == BlockTypes.donation) return true;
-  }
-  return false;
+bool _containsDonationBlock(Object? blocks) =>
+    blocks is List && blocks.any((item) => PageBlock.fromStored(item)?.isDonation == true);
+
+bool _isDonationPage(String? docId, Map<String, dynamic> values) {
+  final slug = '${values['slug'] ?? ''}'.trim();
+  if (docId == 'donations' || slug == 'donations') return true;
+  return _containsDonationBlock(values['blocks']);
 }
 
 /// Returns `true` only when the document belongs to the strict Gate 3
@@ -67,60 +64,7 @@ bool isDraftEligible({
   required Map<String, dynamic> values,
 }) {
   if (!kDraftAllowedCollections.contains(collection)) return false;
-  if (collection == 'pages') {
-    final slug = '${values['slug'] ?? ''}'.trim();
-    if (docId == 'donations' || slug == 'donations') return false;
-    if (_containsDonationBlock(values['blocks'])) return false;
-  }
-  return true;
-}
-
-bool _isJsonScalar(Object? value) {
-  if (value == null || value is bool) return true;
-  return value is num || value is String;
-}
-
-Map<String, dynamic>? _encodeDraftMap(Map<Object?, Object?> value) {
-  if (value['pending'] == true) return null;
-  final out = <String, dynamic>{};
-  for (final entry in value.entries) {
-    final key = '${entry.key}';
-    if (!key.startsWith('_pending')) {
-      out[key] = _encodeDraftValue(entry.value);
-    }
-  }
-  return out;
-}
-
-Object? _encodeDraftValue(Object? value) {
-  if (_isJsonScalar(value)) return value;
-  if (value is Uint8List) return null;
-  if (value is DateTime) {
-    return <String, String>{_dateTagKey: _dateTagVal, _dateIsoKey: value.toUtc().toIso8601String()};
-  }
-  if (value is List) return [for (final item in value) _encodeDraftValue(item)];
-  if (value is Map) return _encodeDraftMap(value);
-  return null;
-}
-
-DateTime? _tryDecodeDraftDate(Map<Object?, Object?> value) {
-  if (value[_dateTagKey] != _dateTagVal) return null;
-  final iso = value[_dateIsoKey];
-  return iso is String ? DateTime.tryParse(iso) : null;
-}
-
-Object? _decodeDraftMap(Map<Object?, Object?> value) {
-  final date = _tryDecodeDraftDate(value);
-  if (date != null) return date;
-  return <String, dynamic>{
-    for (final entry in value.entries) '${entry.key}': _decodeDraftValue(entry.value),
-  };
-}
-
-Object? _decodeDraftValue(Object? value) {
-  if (value is List) return [for (final item in value) _decodeDraftValue(item)];
-  if (value is Map) return _decodeDraftMap(value);
-  return value;
+  return collection != 'pages' || !_isDonationPage(docId, values);
 }
 
 /// Decoded unsaved draft record scoped to one `(uid, collection, docId)`.
@@ -168,7 +112,7 @@ class AdminDraftStore {
       return false;
     }
     try {
-      final sanitized = _encodeDraftValue(values);
+      final sanitized = encodeDraftValue(values);
       if (sanitized is! Map<String, dynamic>) return false;
       final payload = jsonEncode({
         'uid': uid,
@@ -203,7 +147,7 @@ class AdminDraftStore {
     final rawValues = decoded['values'];
     if (savedAtMs is! int || rawValues is! Map) return null;
     if (!_isDraftFresh(savedAtMs)) return null;
-    final values = _decodeDraftValue(rawValues) as Map<String, dynamic>;
+    final values = decodeDraftValue(rawValues) as Map<String, dynamic>;
     if (!isDraftEligible(collection: collection, docId: docId, values: values)) return null;
     return AdminDraftRecord(
       uid: uid,

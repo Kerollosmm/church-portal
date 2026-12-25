@@ -283,7 +283,14 @@ class DocEditorState extends State<DocEditor> {
   final Map<String, List<_Row>> _rows = {};
   final AdminActionGuard _actionGuard = AdminActionGuard();
   bool _saving = false;
-  bool _dirty = false;
+  bool _dirtyState = false;
+  bool get _dirty => _dirtyState;
+  set _dirty(bool value) {
+    _dirtyState = value;
+    if (!_initializing && _hasInitialValues && !_saving) {
+      _scheduleDraftSave();
+    }
+  }
 
   void _onGuardChanged() {
     if (mounted) setState(() {});
@@ -5050,6 +5057,7 @@ class DocEditorState extends State<DocEditor> {
       dirty: _dirty,
       handlePop: widget.popOnSave,
       onBrowserBackDiscard: widget.popOnSave ? null : _resetToInitial,
+      onConfirmedDiscard: _clearCurrentDraft,
       child: Scaffold(
         backgroundColor: context.pal.background,
         appBar: embedded
