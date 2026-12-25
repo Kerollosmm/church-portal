@@ -108,11 +108,7 @@ class HomePage extends ConsumerWidget {
       children.add(const KeyedSubtree(key: ValueKey('home-featuredPages'), child: _FeaturedPages()));
     }
     if (!patronsPlaced) children.add(const KeyedSubtree(key: ValueKey('home-patrons'), child: _PatronsTeaser()));
-    final env = isWeb && isMobile && features.enabled(Sections.appRelease) && features.install.enabled
-        ? ref.watch(installEnvProvider)
-        : null;
-    if (env != null &&
-        detectInstallOs(userAgent: env.userAgent, platform: env.platform, maxTouchPoints: env.maxTouchPoints).os != InstallOs.ios) {
+    if (isWeb && isMobile && features.enabled(Sections.appRelease) && features.install.enabled) {
       children.add(
         KeyedSubtree(
           key: const ValueKey('home-appRelease'),

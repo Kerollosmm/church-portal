@@ -12,7 +12,6 @@ import 'package:church_portal/ui/admin/advanced_owner_screen.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
 import 'package:church_portal/ui/widgets/app_latest_release_card.dart';
 import 'package:church_portal/ui/widgets/app_latest_release_section.dart';
-import 'package:church_portal/ui/widgets/common.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -453,7 +452,7 @@ Future<void> _testSectionLifecycle(WidgetTester tester) async {
   expect(calls, 2);
 }
 
-Widget _buildHomeApp({bool? isWebOverride, bool failOnFetch = false, InstallEnv? installEnv}) {
+Widget _buildHomeApp({bool? isWebOverride, bool failOnFetch = false}) {
   final seed = SeedData(const {
     'settings': {
       'church': {
@@ -477,7 +476,6 @@ Widget _buildHomeApp({bool? isWebOverride, bool failOnFetch = false, InstallEnv?
   return ProviderScope(
     key: UniqueKey(),
     overrides: [
-      if (installEnv != null) installEnvProvider.overrideWithValue(installEnv),
       repositoryProvider.overrideWithValue(SeedRepository(seed)),
       featuresProvider.overrideWithValue(FeatureSettings.fromMap({
         'heroMotion': false,
@@ -548,67 +546,6 @@ void _registerHomePageVisibilityTests() {
       expect(find.byKey(const ValueKey('app-release-build')), findsNothing);
       expect(find.text('هاتف جديد'), findsOneWidget);
       expect(find.text('هاتف قديم'), findsOneWidget);
-    },
-  );
-  testWidgets(
-    'HomePage omits home-appRelease and 160px deferred placeholder on iPhone, iPad, and iPadOS desktop-mode Safari while rendering on Android',
-    (tester) async {
-      addTearDown(tester.view.reset);
-      const iosEnvs = [
-        _FakeInstallEnv(
-          userAgent:
-              'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
-          platform: 'iPhone',
-          maxTouchPoints: 5,
-        ),
-        _FakeInstallEnv(
-          userAgent:
-              'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
-          platform: 'iPad',
-          maxTouchPoints: 5,
-        ),
-        _FakeInstallEnv(
-          userAgent:
-              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.4 Safari/605.1.15',
-          platform: 'MacIntel',
-          maxTouchPoints: 5,
-        ),
-      ];
-      for (final env in iosEnvs) {
-        tester.view.physicalSize = const Size(390, 2400);
-        tester.view.devicePixelRatio = 1.0;
-        await tester.pumpWidget(_buildHomeApp(isWebOverride: true, failOnFetch: true, installEnv: env));
-        await tester.pumpAndSettle();
-        // Before scrolling: HomePage does not even add the deferred slot (no 160px CLS placeholder).
-        final body = tester.widget<PageBody>(find.byType(PageBody));
-        expect(body.children.any((w) => w.key == const ValueKey('home-appRelease')), isFalse, reason: env.userAgent);
-        expect(find.byKey(const ValueKey('home-appRelease')), findsNothing, reason: env.userAgent);
-        await tester.drag(find.byType(CustomScrollView), const Offset(0, -1500));
-        await tester.pumpAndSettle();
-        // After scrolling: still absent and never fetched.
-        expect(find.byKey(const ValueKey('home-appRelease')), findsNothing, reason: env.userAgent);
-        expect(find.byKey(const ValueKey('home-app-release-section')), findsNothing, reason: env.userAgent);
-        expect(find.byKey(const ValueKey('app-release-card')), findsNothing, reason: env.userAgent);
-      }
-
-      // Non-iOS (Android) still mounts the deferred slot and renders the card on scroll.
-      const androidEnv = _FakeInstallEnv(
-        userAgent:
-            'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
-        platform: 'Linux armv8l',
-        maxTouchPoints: 5,
-      );
-      tester.view.physicalSize = const Size(390, 2400);
-      tester.view.devicePixelRatio = 1.0;
-      await tester.pumpWidget(_buildHomeApp(isWebOverride: true, installEnv: androidEnv));
-      await tester.pumpAndSettle();
-      final androidBody = tester.widget<PageBody>(find.byType(PageBody));
-      expect(androidBody.children.any((w) => w.key == const ValueKey('home-appRelease')), isTrue);
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -1500));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('home-appRelease')), findsOneWidget);
-      expect(find.byKey(const ValueKey('home-app-release-section')), findsOneWidget);
-      expect(find.byKey(const ValueKey('app-release-card')), findsOneWidget);
     },
   );
 }
