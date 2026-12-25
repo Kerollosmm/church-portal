@@ -285,6 +285,22 @@ void main() {
       expect(res.defaults['image'], {'source': MediaSource.url, 'url': 'https://example.com/trip.jpg'});
       expect(res.defaults['order'], 10);
     });
+
+    test('donations: preserves external URL cover and drops owned inline cover with flag', () {
+      final urlRes = buildDuplicateDocDefaults('donations', {
+        'titleAr': 'حساب الكنيسة',
+        'image': {'source': MediaSource.url, 'url': 'https://example.com/donate.jpg'},
+      });
+      expect(urlRes.droppedOwnedImage, isFalse);
+      expect(urlRes.defaults['image'], {'source': MediaSource.url, 'url': 'https://example.com/donate.jpg'});
+
+      final inlineRes = buildDuplicateDocDefaults('donations', {
+        'titleAr': 'حساب الكنيسة',
+        'image': {'source': MediaSource.inline, 'mediaId': 'm-don-1'},
+      });
+      expect(inlineRes.droppedOwnedImage, isTrue);
+      expect(inlineRes.defaults['image'], isNull);
+    });
   });
 
   group('CollectionListScreen duplicate widget tests', () {

@@ -2,10 +2,10 @@
 import '../../../data/admin_repository.dart' show AdminDoc;
 import '../../../domain/cairo_time.dart';
 import '../../../domain/custom_content.dart' show PagePlacements, isValidSlug, slugMaxLength;
-import '../../../domain/media.dart' show MediaImage, MediaSource;
+import '../../../domain/media.dart' show MediaImage, MediaSource, allMediaContentCollections;
 import '../../../domain/models.dart' show isSoftDeleted;
 import '../../../domain/rules.dart' show normalizeDigits;
-import '../admin_schema.dart' show collectionById, imageCollections;
+import '../admin_schema.dart' show collectionById;
 import 'admin_editor_helpers.dart' show deepCopyValue;
 import 'admin_input_parsers.dart' show dateRe, daysInMonth, formatPickedDate, isValidDate;
 
@@ -249,7 +249,7 @@ DuplicatePageResult buildDuplicatePageDefaults(
 
 bool _copyDuplicateCover(Map<String, dynamic> data, String collection) {
   if (!data.containsKey('image')) return false;
-  if (!imageCollections.contains(collection)) {
+  if (!allMediaContentCollections.contains(collection)) {
     data.remove('image');
     return false;
   }

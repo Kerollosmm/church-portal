@@ -8,16 +8,15 @@ import '../../domain/media.dart';
 import '../../domain/media_audit.dart';
 import '../../domain/revisions.dart';
 import '../widgets/item_image.dart';
-import 'admin_schema.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 
 /// Owner-only «تنظيف الصور غير المستخدمة» card inside [AdvancedOwnerScreen]
-/// (#165): scans all 10 [imageCollections] (including 30-day trash),
-/// `admin_revisions`, and `media/` in pages of 20, protects uploads younger
-/// than 15 minutes, batch-deletes confirmed orphans, and offers `refs` backfill
-/// for legacy media docs.
+/// (#165): scans all 11 [allMediaContentCollections] (including `donations`
+/// and 30-day trash), `admin_revisions`, and `media/` in pages of 20, protects
+/// uploads younger than 15 minutes, batch-deletes confirmed orphans, and offers
+/// `refs` backfill for legacy media docs.
 class MediaSweepCard extends StatefulWidget {
   final AdminBackend repo;
   final DateTime Function()? clock;
@@ -66,7 +65,7 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
   Future<({List<({String collection, String docId, Map<String, dynamic> data})> allDocs, List<Map<String, dynamic>> allRevisions})>
       _scanLiveDocsAndRevisions() async {
     final colSnapshots = await Future.wait([
-      for (final col in imageCollections) widget.repo.getCollectionOnce(col),
+      for (final col in allMediaContentCollections) widget.repo.getCollectionOnce(col),
     ]);
     // Read revisions strictly after content collections so a concurrent save
     // that atomically moves a media reference from a content document into its
@@ -74,8 +73,8 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
     final revDocs = await widget.repo.getCollectionOnce(adminRevisionsCollection);
 
     final allDocs = <({String collection, String docId, Map<String, dynamic> data})>[];
-    for (var i = 0; i < imageCollections.length; i++) {
-      final col = imageCollections[i];
+    for (var i = 0; i < allMediaContentCollections.length; i++) {
+      final col = allMediaContentCollections[i];
       for (final d in colSnapshots[i]) {
         allDocs.add((collection: col, docId: d.id, data: d.data));
       }
@@ -152,6 +151,8 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        _result = null;
+        _auditedMediaItems = null;
         _scanning = false;
         _error = context.tr('adv_sweepScanFailed', {'e': formatAdminError(e, isAr: context.isAr)});
       });
@@ -211,10 +212,17 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
       for (var i = 0; i < stillDeletable.length; i += 20) {
         final end = (i + 20) > stillDeletable.length ? stillDeletable.length : i + 20;
         final chunk = stillDeletable.sublist(i, end);
-        final res = await media.deleteUnreferencedBatch(
-          [for (final item in chunk) item.id],
-          committedRefsSnapshot: freshCommittedRefs,
-        );
+        final chunkIds = [for (final item in chunk) item.id];
+        final res = media is FirestoreMediaRepository
+            ? await media.deleteUnreferencedBatch(
+                chunkIds,
+                committedRefsSnapshot: freshCommittedRefs,
+                committedRefsComplete: true,
+              )
+            : await media.deleteUnreferencedBatch(
+                chunkIds,
+                committedRefsSnapshot: freshCommittedRefs,
+              );
         deletedIds.addAll(res.deleted);
         skippedReferenced += res.skippedReferenced.length;
         for (final id in res.deleted) {
