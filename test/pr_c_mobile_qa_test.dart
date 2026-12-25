@@ -270,7 +270,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('cardCover')), findsNothing);
       expect(find.byKey(const Key('coverLoadingPlaceholder')), findsNothing);
-      expect(find.text('١٩٨٠'), findsOneWidget);
+      expect(find.text('1980'), findsOneWidget);
     });
   });
 }

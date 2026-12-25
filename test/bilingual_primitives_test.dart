@@ -436,7 +436,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('إشعار A خلال ١٥ ثانية'), findsOneWidget);
+      expect(find.text('إشعار A خلال 15 ثانية'), findsOneWidget);
 
       locale.value = const Locale('en');
       await tester.pumpAndSettle();

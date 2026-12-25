@@ -133,7 +133,6 @@ class CardLead extends ConsumerWidget {
                 size: size,
                 label: label,
                 enlargeOnTap: enlargeOnTap,
-                placeholder: placeholder,
                 showRetryOnError: collection != 'priests',
                 alignment: _usesPortraitAlignment(collection) ? kPortraitAlignment : Alignment.center,
               )

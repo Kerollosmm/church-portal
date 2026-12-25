@@ -117,8 +117,8 @@ void main() {
       expect(find.byIcon(Icons.refresh_rounded), findsNothing);
       expect(find.byKey(const Key('itemImageTap')), findsNothing);
       expect(find.byType(HaloPortrait), findsOneWidget);
-      expect(find.byType(CircleAvatar), findsOneWidget);
-      expect(find.byIcon(Icons.person), findsOneWidget);
+      expect(find.byType(HaloCrossFill), findsOneWidget);
+      expect(find.byIcon(Icons.person), findsNothing);
     });
 
     for (final style in const ['card', 'banner']) {

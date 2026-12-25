@@ -470,7 +470,7 @@ void main() {
       scrollable: find.byType(Scrollable).last,
     );
     expect(find.text('مسح التذكيرات المنتهية'), findsNothing);
-    expect(find.textContaining('٨'), findsWidgets);
+    expect(find.textContaining('8'), findsWidgets);
     expect(find.byIcon(Icons.event_busy), findsNothing);
   });
 
