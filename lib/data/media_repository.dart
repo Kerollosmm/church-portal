@@ -608,8 +608,9 @@ class FirestoreMediaRepository implements MediaRepository {
 
   /// Releases [mediaIdsByDocPath] across multiple documents while sharing a
   /// single 11-collection `_scanCommittedMediaRefsWithStatus` pass across all
-  /// candidates whose `refs` became empty (ADR-204). Aborts deletion and
-  /// partial `refs` rewrites when the scan is incomplete.
+  /// candidates whose `refs` became empty (ADR-204). An incomplete scan
+  /// prevents deletion and subsequent backfill rewrites, but does not roll back
+  /// `refs` removals already applied by `_detachDocMediaRefs`.
   Future<Set<String>> releaseMultiDocMediaRefs(Map<String, Iterable<String>> mediaIdsByDocPath) async {
     final emptyByDoc = <String, List<String>>{};
     for (final entry in mediaIdsByDocPath.entries) {
