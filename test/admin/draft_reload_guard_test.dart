@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
-import 'package:church_portal/domain/custom_content.dart' show PageBlock;
+import 'package:church_portal/domain/custom_content.dart' show BlockTypes, PageBlock;
 import 'package:church_portal/ui/admin/admin_draft_store.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -144,6 +144,106 @@ Future<void> _testIneligibleCurrentPagePurgesStaleDraft(WidgetTester tester) asy
   expect(store.loadDraft(uid: 'u1', collection: 'pages', docId: 'p-now-donation'), isNull);
 }
 
+Future<void> _testRemoteRefreshToDonationPurgesPendingDraft(WidgetTester tester) async {
+  final storage = _MemStorage();
+  final store = AdminDraftStore(storage: storage);
+  store.saveDraft(
+    uid: 'u1',
+    collection: 'pages',
+    docId: 'p-remote',
+    values: const {'slug': 'support', 'titleAr': 'stale regular draft'},
+  );
+  final remoteCtrl = StreamController<AdminDoc?>.broadcast();
+  addTearDown(remoteCtrl.close);
+
+  final donationBlock = PageBlock.donation((
+    bank: 'CIB',
+    account: '123456',
+    iban: 'EG1234567890',
+    instapay: 'church@instapay',
+    wallet: '01000000000',
+    notesAr: '',
+    notesEn: '',
+    warningAr: '',
+    warningEn: '',
+  )).encode();
+
+  final def = collectionById('pages')!;
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: def.id,
+      help: '',
+      fields: def.fields,
+      def: def,
+      docId: 'p-remote',
+      data: const {'slug': 'support', 'titleAr': 'Regular Page'},
+      watchDoc: () => remoteCtrl.stream,
+      draftUid: 'u1',
+      draftStore: store,
+      onSave: (_) async {},
+      popOnSave: false,
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+
+  remoteCtrl.add(AdminDoc('p-remote', {
+    'slug': 'support',
+    'titleAr': 'Donation Page',
+    'blocks': [donationBlock],
+    'updatedAt': DateTime.utc(2026, 12, 25, 12, 0),
+  }));
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsNothing);
+  expect(store.loadDraft(uid: 'u1', collection: 'pages', docId: 'p-remote'), isNull);
+}
+
+Future<void> _testPartialChunkedNewDocRekeysDraft(WidgetTester tester) async {
+  final storage = _MemStorage();
+  final store = AdminDraftStore(storage: storage);
+  final def = collectionById('pages')!;
+  var calls = 0;
+  final paragraphBlock = const PageBlock(type: BlockTypes.paragraph, textAr: 'محتوى').encode();
+
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: def.id,
+      help: '',
+      fields: def.fields,
+      def: def,
+      newDefaults: {
+        'slug': 'fresh-page',
+        'titleAr': 'صفحة جديدة',
+        'blocks': [paragraphBlock],
+      },
+      draftUid: 'u1',
+      draftStore: store,
+      onSave: (_) async {},
+      onSaveWithId: (_) async {
+        calls++;
+        if (calls == 1) return 'created-42';
+        throw StateError('second chunk failed');
+      },
+      popOnSave: false,
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.enterText(find.byKey(const Key('field-titleAr')), 'عنوان محدث');
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+  expect(store.loadDraft(uid: 'u1', collection: 'pages', docId: null), isNotNull);
+
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+
+  expect(calls, 2);
+  expect(store.loadDraft(uid: 'u1', collection: 'pages', docId: null), isNull);
+  expect(store.loadDraft(uid: 'u1', collection: 'pages', docId: 'created-42')?.values['titleAr'], 'عنوان محدث');
+}
+
 void main() {
   setUpAll(() {
     CairoTime.ensureInitialized();
@@ -152,4 +252,6 @@ void main() {
 
   testWidgets('initial _syncRepo preserves drafts saved before page reload', _testInitialRepoSyncPreservesDraft);
   testWidgets('reopening page converted to donation purges stale draft', _testIneligibleCurrentPagePurgesStaleDraft);
+  testWidgets('remote refresh converting page to donation purges pending draft', _testRemoteRefreshToDonationPurgesPendingDraft);
+  testWidgets('partial chunked new doc save re-keys draft to created doc id', _testPartialChunkedNewDocRekeysDraft);
 }
