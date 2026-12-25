@@ -137,8 +137,10 @@ void main() {
       );
     });
 
-    test('allows release Android only when sentryEnvironment is production', () {
+    test('allows release Android only with an explicit SENTRY_ENVIRONMENT=production define', () {
       expect(isProdAdminEnvironment(isWeb: false, isRelease: true, sentryEnv: 'production'), isTrue);
+      expect(isProdAdminEnvironment(isWeb: false, isRelease: true, sentryEnv: ''), isFalse);
+      expect(isProdAdminEnvironment(isWeb: false, isRelease: true), isFalse);
       expect(isProdAdminEnvironment(isWeb: false, isRelease: true, sentryEnv: 'staging'), isFalse);
       expect(isProdAdminEnvironment(isWeb: false, isRelease: false, sentryEnv: 'production'), isFalse);
     });

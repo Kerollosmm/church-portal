@@ -48,9 +48,11 @@ bool _isProdWebOrigin(Uri uri) =>
 
 /// Returns `true` only for verified production admin runtimes.
 ///
-/// On web, requires HTTPS and an exact host match in
-/// [kProdNotificationWebHosts] so local `--release` builds (which default
-/// `SENTRY_ENVIRONMENT` to `'production'`) and preview hosts stay blocked.
+/// Requires an explicit `--dart-define=SENTRY_ENVIRONMENT=production`
+/// ([AppConfig.sentryEnvironmentDefine], not the release fallback in
+/// [AppConfig.sentryEnvironment]) so local `--release` Android/web builds stay
+/// blocked. On web, also requires HTTPS and an exact host match in
+/// [kProdNotificationWebHosts].
 bool isProdAdminEnvironment({
   bool? isWeb,
   bool? isRelease,
@@ -62,7 +64,7 @@ bool isProdAdminEnvironment({
     return override;
   }
   final release = isRelease ?? kReleaseMode;
-  final env = sentryEnv ?? AppConfig.sentryEnvironment;
+  final env = sentryEnv ?? AppConfig.sentryEnvironmentDefine;
   if (!release || env != 'production') return false;
   return !(isWeb ?? kIsWeb) || _isProdWebOrigin(baseUri ?? Uri.base);
 }
