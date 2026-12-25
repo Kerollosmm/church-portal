@@ -151,9 +151,10 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
 
   void _syncRepo(AdminRepository? repo) {
     if (identical(repo, _repo)) return;
+    final hadRepo = _repo != null;
     _repo = repo;
     _authStream = repo?.authChanges();
-    _clearUser();
+    _clearUser(clearDrafts: hadRepo);
     _onSignOut = repo == null ? null : () => _handleSignOut(repo);
     _onSignOutWithReason = repo == null ? null : (reason) => _handleSignOut(repo, reason: reason);
   }
@@ -242,8 +243,10 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
     } catch (_) {}
   }
 
-  void _clearUser() {
-    AdminDraftStore.instance.clearAllDrafts();
+  void _clearUser({bool clearDrafts = true}) {
+    if (clearDrafts) {
+      AdminDraftStore.instance.clearAllDrafts();
+    }
     AdminDraftStore.activeUid = null;
     _stopTokenRefresher();
     _accessUid = null;
