@@ -537,11 +537,16 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
+  String? _boundDraftUid;
   AdminDraftStore get _draftStore => widget.draftStore ?? AdminDraftStore.instance;
-  String? get _draftUid => widget.draftUid ?? AdminDraftStore.activeUid;
+  String? get _draftUid {
+    if (widget.draftUid != null) return widget.draftUid;
+    return AdminDraftStore.activeUid == _boundDraftUid ? _boundDraftUid : null;
+  }
   String get _draftCollection => widget.def?.name ?? '';
 
   void _initDraftAutosave() {
+    _boundDraftUid = widget.draftUid ?? AdminDraftStore.activeUid;
     _removeDraftFlush = addBeforeUnloadFlush(_flushDraftNow);
     final uid = _draftUid;
     final col = _draftCollection;

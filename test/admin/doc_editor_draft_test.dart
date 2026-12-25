@@ -248,6 +248,40 @@ Future<void> _testBoolMutationSchedulesDraftSave(WidgetTester tester) async {
   expect(store.loadDraft(uid: 'u1', collection: 'alerts', docId: 'a-bool')?.values['active'], isFalse);
 }
 
+Future<void> _testUidSwitchDoesNotWriteUnderNewUid(WidgetTester tester) async {
+  final storage = _TestDraftStorage();
+  final store = AdminDraftStore(storage: storage);
+  final prevUid = AdminDraftStore.activeUid;
+  AdminDraftStore.activeUid = 'uid-a';
+  addTearDown(() => AdminDraftStore.activeUid = prevUid);
+  final def = collectionById('priests')!;
+
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: def.id,
+      help: '',
+      fields: def.fields,
+      def: def,
+      docId: 'p-uid',
+      data: const {'name': 'الأصل', 'status': 'serving'},
+      draftStore: store,
+      onSave: (_) async {},
+      popOnSave: false,
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.enterText(find.byKey(const Key('field-name')), 'User A Draft');
+  // Simulate direct auth switch from uid-a -> uid-b before debounce fires.
+  store.clearAllDrafts();
+  AdminDraftStore.activeUid = 'uid-b';
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+
+  expect(store.loadDraft(uid: 'uid-b', collection: 'priests', docId: 'p-uid'), isNull);
+  expect(store.loadDraft(uid: 'uid-a', collection: 'priests', docId: 'p-uid'), isNull);
+}
+
 void main() {
   setUpAll(() {
     CairoTime.ensureInitialized();
@@ -259,4 +293,5 @@ void main() {
   testWidgets('live AdminCheckGate revocation wipes all drafts synchronously', _testRevocationWipesAllDrafts);
   testWidgets('confirmed route discard clears autosaved draft on popOnSave editor', _testPopOnSaveConfirmedDiscardClearsDraft);
   testWidgets('boolean toggle schedules debounced draft save without unload event', _testBoolMutationSchedulesDraftSave);
+  testWidgets('direct UID switch does not flush prior editor draft under new UID', _testUidSwitchDoesNotWriteUnderNewUid);
 }
