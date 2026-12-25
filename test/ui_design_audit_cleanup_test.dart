@@ -148,6 +148,10 @@ void main() {
         localizeArabicDisplayDigits('الرابط https://example.com/123 والبريد a1@b.com وكود sun-1 في ٢٠٢٦'),
         'الرابط https://example.com/123 والبريد a1@b.com وكود sun-1 في 2026',
       );
+      expect(
+        localizeArabicDisplayDigits('الرابط https://example.com/١٢٣ و www.example.com/٤٥٦ والبريد a١@b.com في ٢٠٢٦'),
+        'الرابط https://example.com/١٢٣ و www.example.com/٤٥٦ والبريد a١@b.com في 2026',
+      );
     });
 
     test('formatArabicProse normalizes 408م to 408 م in Arabic', () {

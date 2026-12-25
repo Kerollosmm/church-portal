@@ -469,8 +469,22 @@ void main() {
       300,
       scrollable: find.byType(Scrollable).last,
     );
+    final remindersSection = find.byType(MyRemindersSection);
     expect(find.text('مسح التذكيرات المنتهية'), findsNothing);
-    expect(find.textContaining('8'), findsWidgets);
+    expect(
+      find.descendant(
+        of: remindersSection,
+        matching: find.textContaining('8 نوفمبر 2026'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: remindersSection,
+        matching: find.textContaining('1 نوفمبر 2026'),
+      ),
+      findsNothing,
+    );
     expect(find.byIcon(Icons.event_busy), findsNothing);
   });
 
