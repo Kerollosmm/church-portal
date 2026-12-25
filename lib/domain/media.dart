@@ -81,6 +81,15 @@ const ownerMediaContentCollections = <String>[
   'donations',
 ];
 
+/// Full 11-collection union of public and owner-only media content collections.
+/// Use ONLY in owner-scoped code (orphan sweep, media ref validation, duplicate
+/// cover copying); keep [mediaContentCollections] at 10 so non-owner editors
+/// never query `donations`.
+const allMediaContentCollections = <String>[
+  ...mediaContentCollections,
+  ...ownerMediaContentCollections,
+];
+
 /// Canonical reference string stored in `media/{id}.refs` (`<collection>/<docId>`).
 String canonicalMediaRef(String collection, String docId) => '$collection/$docId';
 

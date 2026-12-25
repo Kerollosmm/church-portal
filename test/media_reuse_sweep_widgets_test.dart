@@ -13,6 +13,7 @@ import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/advanced_owner_screen.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/media_picker_dialog.dart';
+import 'package:church_portal/ui/admin/media_sweep_card.dart';
 import 'package:church_portal/ui/admin/pending_delete.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -189,6 +190,7 @@ class _SweepAdminBackend extends AdminBackend {
   final _TrackedMediaRepo trackedMedia;
   final Map<String, List<AdminDoc>> collections;
   final Map<String, Map<String, dynamic>> docs;
+  final Set<String> failCollections;
   final List<String> deletedDocs = [];
   final List<String> deletedRevisions = [];
 
@@ -196,8 +198,18 @@ class _SweepAdminBackend extends AdminBackend {
     required this.trackedMedia,
     Map<String, List<AdminDoc>>? initialCollections,
     Map<String, Map<String, dynamic>>? initialDocs,
+    Set<String>? failCollections,
   })  : collections = initialCollections ?? {},
-        docs = initialDocs ?? {};
+        docs = initialDocs ?? {},
+        failCollections = failCollections ?? {};
+
+  @override
+  Future<List<AdminDoc>> getCollectionOnce(String collection) async {
+    if (failCollections.contains(collection)) {
+      throw StateError('failed-$collection');
+    }
+    return collections[collection] ?? const [];
+  }
 
   @override
   String get actor => 'owner@church.org';
@@ -798,6 +810,69 @@ void main() {
 
       await scrollAndTap(find.byKey(const ValueKey('adv-media-backfill')));
       expect(media.refsById['m-live-legacy'], containsAll(['saints/s1', 'meetings/m-new']));
+    });
+
+    testWidgets('Owner sweep protects donations inline media, backfills donations/<id>, and fails closed when donations read fails',
+        (tester) async {
+      final now = DateTime.utc(2026, 11, 29, 12, 0);
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final media = _TrackedMediaRepo(initialItems: [
+        MediaListItem(
+          id: 'm-don-cover',
+          w: 800,
+          h: 600,
+          bytes: 14000,
+          createdAt: now.subtract(const Duration(days: 10)),
+          refs: null,
+          previewBytes: _tinyPng,
+        ),
+        MediaListItem(
+          id: 'm-orphan-ok',
+          w: 640,
+          h: 480,
+          bytes: 10000,
+          createdAt: now.subtract(const Duration(days: 10)),
+          refs: const [],
+          previewBytes: _tinyPng,
+        ),
+      ]);
+      final repo = _SweepAdminBackend(
+        trackedMedia: media,
+        initialCollections: {
+          'donations': [
+            AdminDoc('d1', {
+              'titleAr': 'تبرع',
+              'image': {'source': 'inline', 'mediaId': 'm-don-cover'},
+            }),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(_app(SingleChildScrollView(child: MediaSweepCard(repo: repo, clock: () => now))));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('adv-media-scan')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('adv-orphan-m-don-cover')), findsNothing);
+      expect(find.byKey(const ValueKey('adv-orphan-m-orphan-ok')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('adv-media-backfill')));
+      await tester.pumpAndSettle();
+      expect(media.refsById['m-don-cover'], ['donations/d1']);
+
+      // Subsequent scan failure on donations must clear stale results and disable delete.
+      repo.failCollections.add('donations');
+      await tester.tap(find.byKey(const ValueKey('adv-media-scan')));
+      await tester.pumpAndSettle();
+
+      final deleteBtn = tester.widget<FilledButton>(find.byKey(const ValueKey('adv-media-delete')));
+      expect(deleteBtn.onPressed, isNull);
+      expect(find.byKey(const ValueKey('adv-orphan-m-orphan-ok')), findsNothing);
+      expect(find.byKey(const ValueKey('adv-media-backfill')), findsNothing);
     });
   });
 

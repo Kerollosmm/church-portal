@@ -116,7 +116,7 @@ class FirestoreMediaRepository implements MediaRepository {
   final Duration readTimeout;
   final Duration writeTimeout;
   final Map<String, DocumentSnapshot<Map<String, dynamic>>> _pageCursors = {};
-  Future<({Map<String, List<String>> refs, bool complete})>? _inFlightRefsScan;
+  Future<({Map<String, List<String>> refs, Set<String> protectedIds, bool complete})>? _inFlightRefsScan;
   FirestoreMediaRepository(
     this.db,
     this.actor, {
@@ -181,12 +181,11 @@ class FirestoreMediaRepository implements MediaRepository {
 
   /// Scans all 10 [mediaContentCollections], best-effort
   /// [ownerMediaContentCollections], and `admin_revisions` once and returns
-  /// deduplicated committed references keyed by `mediaId`. Concurrent callers
-  /// share the same in-flight scan (ADR-204).
-  Future<Map<String, List<String>>> _scanCommittedMediaRefs() async =>
-      (await _scanCommittedMediaRefsWithStatus()).refs;
-
-  Future<({Map<String, List<String>> refs, bool complete})> _scanCommittedMediaRefsWithStatus() async {
+  /// deduplicated committed references keyed by `mediaId`, protected IDs
+  /// (including unattributable revisions), and scan completeness. Concurrent
+  /// callers share the same in-flight scan (ADR-204).
+  Future<({Map<String, List<String>> refs, Set<String> protectedIds, bool complete})>
+      _scanCommittedMediaRefsWithStatus() async {
     final inFlight = _inFlightRefsScan;
     if (inFlight != null) return inFlight;
     final scan = _runCommittedMediaRefsScan();
@@ -225,10 +224,13 @@ class FirestoreMediaRepository implements MediaRepository {
     }
   }
 
-  Future<({Map<String, List<String>> refs, bool complete})> _runCommittedMediaRefsScan() async {
+  Future<({Map<String, List<String>> refs, Set<String> protectedIds, bool complete})>
+      _runCommittedMediaRefsScan() async {
     final found = <String, List<String>>{};
     final seen = <String, Set<String>>{};
+    final protectedIds = <String>{};
     void record(String mediaId, String ref) {
+      protectedIds.add(mediaId);
       final set = seen.putIfAbsent(mediaId, () => <String>{});
       if (set.add(ref)) {
         found.putIfAbsent(mediaId, () => <String>[]).add(ref);
@@ -280,14 +282,22 @@ class FirestoreMediaRepository implements MediaRepository {
       if (mediaIds.isEmpty) continue;
       final col = data['collection'];
       final docId = data['docId'];
-      final ref = (col is String && col.isNotEmpty && docId is String && docId.isNotEmpty)
-          ? canonicalMediaRef(col, docId)
-          : 'admin_revisions/${r.id}';
-      for (final mid in mediaIds) {
-        record(mid, ref);
+      final validOwnerRef = col is String &&
+          allMediaContentCollections.contains(col) &&
+          docId is String &&
+          docId.isNotEmpty;
+      if (validOwnerRef) {
+        final ref = canonicalMediaRef(col, docId);
+        for (final mid in mediaIds) {
+          record(mid, ref);
+        }
+      } else {
+        // Protect unattributable revision media from deletion without emitting
+        // invalid 'admin_revisions/<id>' backfill refs (disallowed by rules).
+        protectedIds.addAll(mediaIds);
       }
     }
-    return (refs: found, complete: complete);
+    return (refs: found, protectedIds: protectedIds, complete: complete);
   }
 
   @override
@@ -305,7 +315,9 @@ class FirestoreMediaRepository implements MediaRepository {
     if (!needsScan) return;
 
     final scan = await _scanCommittedMediaRefsWithStatus();
-    if (!scan.complete || (scan.refs[mediaId] ?? const <String>[]).isNotEmpty) {
+    if (!scan.complete ||
+        scan.protectedIds.contains(mediaId) ||
+        (scan.refs[mediaId] ?? const <String>[]).isNotEmpty) {
       throw MediaReferencedException(mediaId);
     }
 
@@ -330,6 +342,7 @@ class FirestoreMediaRepository implements MediaRepository {
   Future<({Set<String> deleted, Set<String> skippedReferenced})> deleteUnreferencedBatch(
     Iterable<String> mediaIds, {
     Map<String, List<String>>? committedRefsSnapshot,
+    bool committedRefsComplete = false,
   }) async {
     final uniqueIds = <String>[];
     final seen = <String>{};
@@ -341,14 +354,14 @@ class FirestoreMediaRepository implements MediaRepository {
     }
 
     final scan = committedRefsSnapshot != null
-        ? (refs: committedRefsSnapshot, complete: true)
+        ? (refs: committedRefsSnapshot, protectedIds: const <String>{}, complete: committedRefsComplete)
         : await _scanCommittedMediaRefsWithStatus();
     final committedRefs = scan.refs;
     final deleted = <String>{};
     final skippedReferenced = <String>{};
     final toDelete = <String>[];
     for (final mediaId in uniqueIds) {
-      if (committedRefs[mediaId]?.isNotEmpty == true) {
+      if (scan.protectedIds.contains(mediaId) || committedRefs[mediaId]?.isNotEmpty == true) {
         skippedReferenced.add(mediaId);
       } else {
         toDelete.add(mediaId);
@@ -539,14 +552,16 @@ class FirestoreMediaRepository implements MediaRepository {
   Future<Set<String>> _deleteEmptyMediaCandidates(
     List<String> emptyCandidates,
     Map<String, List<String>> committedRefsMap,
-    DocumentReference<Map<String, dynamic>>? revRef,
-  ) async {
+    DocumentReference<Map<String, dynamic>>? revRef, {
+    Set<String> protectedIds = const <String>{},
+  }) async {
     final deleted = <String>{};
     await Future.wait([
       for (final mediaId in emptyCandidates)
         () async {
           final mediaRef = db.doc('media/$mediaId');
           final committedRefs = committedRefsMap[mediaId] ?? const <String>[];
+          final isProtected = protectedIds.contains(mediaId);
           final didDelete = await _txWrite<bool>(
             (tx) async {
               final snap = await tx.get(mediaRef);
@@ -564,6 +579,7 @@ class FirestoreMediaRepository implements MediaRepository {
                 }
                 return false;
               }
+              if (isProtected) return false;
               if (revRef != null) {
                 final revSnap = await tx.get(revRef);
                 if (revSnap.exists && _revisionDataReferencesMedia(revSnap.data(), mediaId)) {
@@ -591,8 +607,9 @@ class FirestoreMediaRepository implements MediaRepository {
       releaseMultiDocMediaRefs({docPath: mediaIds});
 
   /// Releases [mediaIdsByDocPath] across multiple documents while sharing a
-  /// single 11-collection `_scanCommittedMediaRefs` pass across all candidates
-  /// whose `refs` became empty (ADR-204).
+  /// single 11-collection `_scanCommittedMediaRefsWithStatus` pass across all
+  /// candidates whose `refs` became empty (ADR-204). Aborts deletion and
+  /// partial `refs` rewrites when the scan is incomplete.
   Future<Set<String>> releaseMultiDocMediaRefs(Map<String, Iterable<String>> mediaIdsByDocPath) async {
     final emptyByDoc = <String, List<String>>{};
     for (final entry in mediaIdsByDocPath.entries) {
@@ -611,14 +628,16 @@ class FirestoreMediaRepository implements MediaRepository {
     }
     if (emptyByDoc.isEmpty) return <String>{};
 
-    final committedRefsMap = await _scanCommittedMediaRefs();
+    final scan = await _scanCommittedMediaRefsWithStatus();
+    if (!scan.complete) return <String>{};
     final deleted = <String>{};
     for (final entry in emptyByDoc.entries) {
       deleted.addAll(
         await _deleteEmptyMediaCandidates(
           entry.value,
-          committedRefsMap,
+          scan.refs,
           _revisionRefForDocPath(entry.key),
+          protectedIds: scan.protectedIds,
         ),
       );
     }
