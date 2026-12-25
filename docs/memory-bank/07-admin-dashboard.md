@@ -232,7 +232,7 @@ budget in one write).
 
 ### App & notifications («التطبيق والإشعارات», `AppAndNotificationsScreen`, `lib/ui/admin/notifications_admin.dart`) → `settings/features` & `settings/notifications` (ADR-057, ADR-059; UX rework PR #55)
 
-Two tabs: «الإشعارات» (`NotificationsAdminSection`, kept alive across tab switches) and «تثبيت التطبيق»
+Two tabs: «الإشعارات» (`NotificationsAdminSection`, kept alive across tab switches) and «تثبيت التطبيق». Outside production (`isProdAdminEnvironment()` in `lib/ui/admin/admin_env_guard.dart`), `/admin` renders a persistent red `NonProdAdminBanner` warning that other screens still write live `asafra-church-portal`, and `NotificationsAdminSection` plus `AdvancedOwnerScreen._saveVapid` show a scoped blocked banner and hard-block `settings/notifications` and all 7 push keys on `settings/features`.
 (`ChurchInfoScreen` over `appInstallDoc`). The notifications tab is one list of cards, Arabic first:
 1. **Status** — master switch (`push`) with on/off explanation and a «متوقفة» banner; while `_notificationsStream` is in `ConnectionState.waiting` with `!notifSnap.hasData`, `_statusCard` renders a neutral loading indicator (`sender-health-loading`, `nm_senderLoading`, ADR-132) instead of flashing stopped/never-run status; once loaded, sender health from
    `health.lastRunAt` in plain words: ok (≤ 1 h, «آخر فحص منذ …» in Cairo time), late (> 1 h), stopped (> 3 h or

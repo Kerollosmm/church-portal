@@ -25,6 +25,7 @@ import '../../domain/rules.dart' show normalizeDigits;
 import '../../domain/time_format.dart';
 import '../../domain/today.dart';
 import 'admin_action_guard.dart';
+import 'admin_env_guard.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -81,14 +82,6 @@ const Map<String, List<String>> _notificationsAdminStrings = {
     'اكتب إعلانًا (نهضة، قداس، اجتماع…) واختر موعد إرساله؛ يصل كإشعار لكل من فعّل «تنويهات وأخبار».',
     'Write an announcement (revival, liturgy, meeting…) and choose when it goes out; it reaches everyone who turned on “Announcements”.',
   ],
-  'nm_vapidHint': [
-    'من Firebase Console ← Project settings ← Cloud Messaging ← Web Push certificates. اتركه فارغًا إن لم يتوفر بعد (لن تعمل إشعارات المتصفح و iPhone بدونه).',
-    'From Firebase Console → Project settings → Cloud Messaging → Web Push certificates. Leave empty if not available yet (browser & iPhone push need it).',
-  ],
-  'nm_errVapid': [
-    'المفتاح غير صحيح: يجب أن يكون 80–100 حرف إنجليزي/رقم أو - و _ فقط (انسخه كاملًا).',
-    'Invalid key: 80–100 letters, digits, - or _ (copy it whole).',
-  ],
   'nm_errPast': [
     'هذا الموعد مرّ بالفعل. اختر موعدًا قادمًا أو «في أقرب وقت».',
     'That time has passed. Pick a future time or “As soon as possible”.',
@@ -96,10 +89,6 @@ const Map<String, List<String>> _notificationsAdminStrings = {
   'nm_errFull': [
     'القائمة ممتلئة (20). احذف إعلانًا قديمًا أولًا.',
     'The list is full (20). Delete an old one first.',
-  ],
-  'nm_webHealthCapBanner': [
-    'تنبيه: وصلت تذكيرات اليوم إلى الحد الأقصى (1000 تذكير) — قد لا تصل بعض التذكيرات الإضافية اليوم.',
-    'Warning: Daily reminder limit reached (1,000 reminders) — additional reminders may not be sent today.',
   ],
   'nm_webPlannerDelayNotice': [
     'ملاحظة: تعديلات منتصف اليوم على القداسات والصلوات تستغرق نحو ساعتين إلى 6 ساعات لتنعكس في تذكيرات المتصفح (يعمل المجدول 4 مرات يوميًا: 2:03 و 8:03 و 14:03 و 20:03 بتوقيت القاهرة).',
@@ -495,6 +484,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       }
       final currentPush = _collectPushMap();
       final payload = changedFields(_initialPush, currentPush);
+      if (isBlockedNonProdWrite('settings/features', payload.keys)) {
+        _snack(context.tr('admin_nonProdWriteBlocked'), error: true);
+        return;
+      }
       // validPushCore in firestore.rules requires reminderDefaultLead in reminderLeads.
       if (payload.containsKey('reminderDefaultLead') &&
           !payload.containsKey('reminderLeads') &&
@@ -696,6 +689,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   Future<void> _saveDraft() async {
     await _actionGuard.runExclusive(() async {
+      if (isBlockedNonProdWrite('settings/notifications', const ['schedule'])) {
+        _snack(context.tr('admin_nonProdWriteBlocked'), error: true);
+        return;
+      }
       final row = ScheduledNotification(
         id: _draft.id,
         atUtc: _draftAtUtc,
@@ -819,6 +816,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   Future<void> _deleteRow(ScheduledNotification row) async {
     await _actionGuard.runExclusive(() async {
+      if (isBlockedNonProdWrite('settings/notifications', const ['schedule'])) {
+        _snack(context.tr('admin_nonProdWriteBlocked'), error: true);
+        return;
+      }
       if (!_schedule.canDeleteRow(row.id)) {
         _snack(context.tr('err_cannot_delete_sending'), error: true);
         return;
@@ -857,6 +858,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   Future<void> _clearSentLog() async {
     await _actionGuard.runExclusive(() async {
+      if (isBlockedNonProdWrite('settings/notifications', const ['sentLog'])) {
+        _snack(context.tr('admin_nonProdWriteBlocked'), error: true);
+        return;
+      }
       final ok = await _confirm(
         title: context.tr('clearSentLog'),
         body: context.tr('clearLogConfirm'),
@@ -1204,6 +1209,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
+                                if (!isProdAdminEnvironment()) ...[
+                                  const NonProdAdminBanner(scopedToNotifications: true),
+                                  const SizedBox(height: 12),
+                                ],
                                 _statusCard(context, loading: notifLoading),
                                 const SizedBox(height: 16),
                                 _scheduledSection(context),
@@ -1228,7 +1237,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                 bottomNavigationBar: UnsavedBar(
                   dirty: _dirty,
                   saving: _saving,
-                  disabled: _actionGuard.isBusy,
+                  disabled: _actionGuard.isBusy || !isProdAdminEnvironment(),
                   onSave: _saveSettings,
                   onCancel: _discardSettings,
                   saveKey: const ValueKey('save-settings'),
@@ -1558,7 +1567,9 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                 key: ValueKey('delete-${row.id}'),
                 icon: Icon(Icons.delete_outline, size: 18, color: context.pal.alert),
                 label: Text(context.tr('deleteRow'), style: TextStyle(color: context.pal.alert)),
-                onPressed: (_saving || _actionGuard.isBusy) ? null : () => _deleteRow(row),
+                onPressed: (_saving || _actionGuard.isBusy || !isProdAdminEnvironment())
+                    ? null
+                    : () => _deleteRow(row),
               ),
           ]),
         ),
@@ -1873,7 +1884,9 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                       )
                     : const Icon(Icons.check),
                 label: Text(context.tr(_editingExisting ? 'nm_saveChanges' : 'nm_schedule')),
-                onPressed: (_saving || _actionGuard.isBusy) ? null : _saveDraft,
+                onPressed: (_saving || _actionGuard.isBusy || !isProdAdminEnvironment())
+                    ? null
+                    : _saveDraft,
               ),
             ]),
           ],
@@ -2282,7 +2295,9 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                 key: const ValueKey('clear-log'),
                 icon: Icon(Icons.delete_sweep_outlined, size: 18, color: context.pal.alert),
                 label: Text(context.tr('clearSentLog'), style: TextStyle(color: context.pal.alert)),
-                onPressed: (_saving || _actionGuard.isBusy) ? null : _clearSentLog,
+                onPressed: (_saving || _actionGuard.isBusy || !isProdAdminEnvironment())
+                    ? null
+                    : _clearSentLog,
               ),
             )
           : null,
