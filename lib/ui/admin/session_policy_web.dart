@@ -7,17 +7,17 @@ import 'session_policy.dart' show RememberMeStorage;
 import 'web_guards_port.dart';
 
 class _DomStoragePort implements WebStoragePort {
-  final web.Storage _storage;
-  const _DomStoragePort(this._storage);
+  final web.Storage Function() _resolveStorage;
+  const _DomStoragePort(this._resolveStorage);
 
   @override
-  String? getItem(String key) => _storage.getItem(key);
+  String? getItem(String key) => _resolveStorage().getItem(key);
 
   @override
-  void setItem(String key, String value) => _storage.setItem(key, value);
+  void setItem(String key, String value) => _resolveStorage().setItem(key, value);
 
   @override
-  void removeItem(String key) => _storage.removeItem(key);
+  void removeItem(String key) => _resolveStorage().removeItem(key);
 }
 
 class _SessionWindowPort implements WebWindowPort {
@@ -60,6 +60,6 @@ VoidCallback addWindowFocusListener(VoidCallback onFocus) =>
     attachWindowFocusListener(const _SessionWindowPort(), onFocus);
 
 RememberMeStorage getRememberMeStorage() => buildRememberMeStorage(
-      local: _DomStoragePort(web.window.localStorage),
-      session: _DomStoragePort(web.window.sessionStorage),
+      local: _DomStoragePort(() => web.window.localStorage),
+      session: _DomStoragePort(() => web.window.sessionStorage),
     );
