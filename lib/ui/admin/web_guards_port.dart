@@ -176,7 +176,7 @@ class UnsavedWebGuardController {
   void debugTriggerBeforeUnload() => _runFlushCallbacks();
 
   Future<bool> debugSimulatePopState() async {
-    if (_dirtyCount <= 0 || _discardHandlers.isEmpty || _handlingPop) return false;
+    if (_dirtyCount <= 0) return false;
     return triggerPopGuard();
   }
 }
