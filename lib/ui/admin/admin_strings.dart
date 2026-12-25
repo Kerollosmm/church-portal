@@ -1466,6 +1466,24 @@ const Map<String, List<String>> adminStrings = {
   ],
   // Wave 4C: OverviewScreen post-login loading skeleton
   'overviewLoading': ['جارٍ تحميل لوحة التحكم…', 'Loading dashboard overview…'],
+  // Phase 23 (PR-23.4): Actionable admin auth errors (Spark MFA catch, no enumeration)
+  'adminAuthErrInvalidEmail': ['أدخل بريدًا إلكترونيًا صحيحًا.', 'Enter a valid email address.'],
+  'adminAuthErrTooManyRequests': [
+    'محاولات كثيرة متتالية. انتظر قليلًا ثم حاول مرة أخرى.',
+    'Too many attempts. Please wait a moment and try again.',
+  ],
+  'adminAuthErrNetwork': [
+    'تعذّر الاتصال بالإنترنت. تحقق من الشبكة وحاول مرة أخرى.',
+    'Network error. Check your connection and try again.',
+  ],
+  'adminAuthErrMfaRequired': [
+    'يتطلب هذا الحساب التحقق بخطوتين. تواصل مع مسؤول التقنية بالكنيسة.',
+    'This account requires two-factor verification. Contact the parish tech owner.',
+  ],
+  'adminAuthErrUnknown': [
+    'تعذّر إتمام الطلب الآن. حاول مرة أخرى بعد قليل.',
+    'Could not complete the request right now. Please try again shortly.',
+  ],
 };
 
 
