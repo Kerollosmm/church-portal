@@ -101,6 +101,7 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
   AdminSignOutReason? _lastSignOutReason;
   int? _sessionAuthTimeMs;
   String? _sessionMetaUid;
+  int _sessionMetaGen = 0;
   SessionAgeAnchor? _sessionAgeAnchor;
   void Function(AdminSignOutReason reason)? _onSignOutWithReason;
 
@@ -176,13 +177,14 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
   Future<void> _hydrateSessionMeta(AdminRepository repo, String uid) async {
     if (_sessionMetaUid == uid) return;
     _sessionMetaUid = uid;
+    final gen = ++_sessionMetaGen;
     try {
       final user = repo.auth.currentUser;
       if (user == null || user.uid != uid) return;
       final token = await user.getIdTokenResult(false).timeout(const Duration(seconds: 10));
       final authTime = token.authTime;
       final issuedAt = token.issuedAtTime;
-      if (!mounted || _accessUid != uid || authTime == null || issuedAt == null) return;
+      if (!mounted || gen != _sessionMetaGen || _accessUid != uid || authTime == null || issuedAt == null) return;
       final authTimeMs = authTime.toUtc().millisecondsSinceEpoch;
       final resolved = focus_impl.getRememberMeStorage().resolveForSession(uid: uid, authTimeMs: authTimeMs);
       setState(() {
@@ -196,13 +198,14 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
       });
     } catch (_) {
       // Fail closed to shared-PC mode if token metadata cannot be read.
-      if (mounted && _accessUid == uid && _rememberMe) {
+      if (mounted && gen == _sessionMetaGen && _accessUid == uid && _rememberMe) {
         setState(() => _rememberMe = false);
       }
     }
   }
 
   Future<void> _recordSignedInPersistence(AdminRepository repo, bool rememberMe) async {
+    final gen = ++_sessionMetaGen;
     if (mounted) {
       setState(() {
         _rememberMe = rememberMe;
@@ -218,11 +221,13 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
       final issuedAt = token.issuedAtTime;
       if (authTime == null || issuedAt == null) return;
       final authTimeMs = authTime.toUtc().millisecondsSinceEpoch;
+      if (gen != _sessionMetaGen) return;
       focus_impl.getRememberMeStorage().recordSignIn(uid: user.uid, authTimeMs: authTimeMs, rememberMe: rememberMe);
-      if (!mounted) return;
+      if (!mounted || gen != _sessionMetaGen) return;
       setState(() {
         _sessionMetaUid = user.uid;
         _sessionAuthTimeMs = authTimeMs;
+        _rememberMe = rememberMe;
         _sessionAgeAnchor = SessionAgeAnchor(
           authTime: authTime,
           issuedAtTime: issuedAt,
@@ -238,6 +243,7 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
     _watchAccess = null;
     _retryWatchAccess = null;
     _sessionMetaUid = null;
+    _sessionMetaGen++;
     _sessionAgeAnchor = null;
   }
 

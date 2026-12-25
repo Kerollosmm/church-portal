@@ -77,6 +77,63 @@ class _FailingSignOutAuth implements FirebaseAuth {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _RaceAuth implements FirebaseAuth {
+  final StreamController<User?> _controller = StreamController<User?>.broadcast();
+  User? _currentUser;
+  final User _nextUser;
+
+  _RaceAuth(this._nextUser);
+
+  @override
+  User? get currentUser => _currentUser;
+
+  @override
+  Stream<User?> authStateChanges() => _controller.stream;
+
+  @override
+  Future<void> setPersistence(Persistence persistence) async {}
+
+  @override
+  Future<UserCredential> signInWithEmailAndPassword({required String email, required String password}) async {
+    _currentUser = _nextUser;
+    _controller.add(_nextUser);
+    return _FakeUserCredential();
+  }
+
+  Future<void> dispose() => _controller.close();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeUserCredential implements UserCredential {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _DelayedTokenUser implements User {
+  @override
+  final String uid;
+  @override
+  String? get email => 'owner@church.org';
+  final List<Completer<IdTokenResult>> pending = [];
+
+  _DelayedTokenUser({required this.uid});
+
+  @override
+  Future<IdTokenResult> getIdTokenResult([bool forceRefresh = false]) {
+    final c = Completer<IdTokenResult>();
+    pending.add(c);
+    return c.future;
+  }
+
+  @override
+  Future<String?> getIdToken([bool forceRefresh = false]) async => 'fake-token';
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _FakeSnapshotMetadata implements SnapshotMetadata {
   @override
   bool get isFromCache => false;
@@ -433,6 +490,42 @@ Future<void> _testFailedSignOutLocksUi(WidgetTester tester) async {
   expect(find.byType(AdminLoginForm), findsOneWidget);
 }
 
+Future<void> _testSubmittedRememberMeBeatsLateHydration(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 1400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final now = DateTime.utc(2026, 12, 25, 10, 0);
+  final user = _DelayedTokenUser(uid: 'u-race');
+  final auth = _RaceAuth(user);
+  addTearDown(auth.dispose);
+  final repo = AdminRepository(_FakeFirestore(), auth);
+
+  await tester.pumpWidget(ProviderScope(
+    overrides: [adminRepositoryProvider.overrideWithValue(repo)],
+    child: adminTestApp(const AdminPage(), locale: const Locale('en')),
+  ));
+  await tester.pump();
+  auth._controller.add(null);
+  await tester.pumpAndSettle();
+
+  await tester.enterText(find.byKey(const ValueKey('login-email')), 'owner@church.org');
+  await tester.enterText(find.byKey(const ValueKey('login-password')), 'secret123');
+  await tester.tap(find.byKey(const ValueKey('login-submit')));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 50));
+
+  // Complete both hydration and sign-in token reads out of order.
+  final token = _FakeIdTokenResult(authTime: now, issuedAtTime: now);
+  for (final c in user.pending) {
+    if (!c.isCompleted) c.complete(token);
+  }
+  await tester.pumpAndSettle();
+
+  final dash = tester.widget<AdminDashboard>(find.byType(AdminDashboard));
+  expect(dash.rememberMe, isFalse);
+}
+
 void main() {
   setUpAll(() {
     CairoTime.ensureInitialized();
@@ -451,5 +544,6 @@ void main() {
     testWidgets('enforces 8h shared ceiling and 14d personal ceiling', _testCeilingsAndChunkedTimers);
     testWidgets('AdminLoginForm renders signOutReason notices cleanly', _testLoginReasonNoticeAndWrap);
     testWidgets('failed repo.signOut locks UI with retry instead of remounting dashboard', _testFailedSignOutLocksUi);
+    testWidgets('submitted rememberMe=false beats late token hydration', _testSubmittedRememberMeBeatsLateHydration);
   });
 }
