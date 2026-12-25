@@ -188,6 +188,32 @@ class AdminDraftStore {
     }
   }
 
+  bool _isDraftFresh(int savedAtMs) {
+    final ageMs = _now().toUtc().millisecondsSinceEpoch - savedAtMs;
+    return ageMs >= 0 && ageMs <= kDraftTtl.inMilliseconds;
+  }
+
+  AdminDraftRecord? _buildDraftRecord(
+    Map<Object?, Object?> decoded, {
+    required String uid,
+    required String collection,
+    required String? docId,
+  }) {
+    final savedAtMs = decoded['savedAtMs'];
+    final rawValues = decoded['values'];
+    if (savedAtMs is! int || rawValues is! Map) return null;
+    if (!_isDraftFresh(savedAtMs)) return null;
+    final values = _decodeDraftValue(rawValues) as Map<String, dynamic>;
+    if (!isDraftEligible(collection: collection, docId: docId, values: values)) return null;
+    return AdminDraftRecord(
+      uid: uid,
+      collection: collection,
+      docId: docId,
+      savedAtMs: savedAtMs,
+      values: values,
+    );
+  }
+
   /// Loads a valid non-expired draft, deleting corrupt or expired entries.
   AdminDraftRecord? loadDraft({
     required String uid,
@@ -199,33 +225,11 @@ class AdminDraftStore {
       final raw = storage.getItem(key);
       if (raw == null || raw.isEmpty) return null;
       final decoded = jsonDecode(raw);
-      if (decoded is! Map) {
-        _safeRemove(key);
-        return null;
-      }
-      final savedAtMs = decoded['savedAtMs'];
-      final rawValues = decoded['values'];
-      if (savedAtMs is! int || rawValues is! Map) {
-        _safeRemove(key);
-        return null;
-      }
-      final ageMs = _now().toUtc().millisecondsSinceEpoch - savedAtMs;
-      if (ageMs < 0 || ageMs > kDraftTtl.inMilliseconds) {
-        _safeRemove(key);
-        return null;
-      }
-      final values = _decodeDraftValue(rawValues) as Map<String, dynamic>;
-      if (!isDraftEligible(collection: collection, docId: docId, values: values)) {
-        _safeRemove(key);
-        return null;
-      }
-      return AdminDraftRecord(
-        uid: uid,
-        collection: collection,
-        docId: docId,
-        savedAtMs: savedAtMs,
-        values: values,
-      );
+      final record = decoded is Map
+          ? _buildDraftRecord(decoded, uid: uid, collection: collection, docId: docId)
+          : null;
+      if (record == null) _safeRemove(key);
+      return record;
     } catch (_) {
       _safeRemove(key);
       return null;
