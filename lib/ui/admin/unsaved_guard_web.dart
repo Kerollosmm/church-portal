@@ -69,7 +69,7 @@ class _UnsavedWindowPort implements WebWindowPort {
   @override
   VoidCallback addPopStateListener(void Function(void Function() stopImmediate) listener) {
     final jsListener = ((web.Event event) {
-      listener(event.stopImmediatePropagation);
+      listener(() => event.stopImmediatePropagation());
     }).toJS;
     web.window.addEventListener('popstate', jsListener, true.toJS);
     return () => web.window.removeEventListener('popstate', jsListener, true.toJS);
