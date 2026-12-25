@@ -532,7 +532,7 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
     _reportGateError(error, stackTrace, source: source);
     return _AdminFrame(
       child: Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 440),
