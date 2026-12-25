@@ -43,12 +43,10 @@ class AppLatestReleaseSection extends ConsumerWidget {
     final isWeb = isWebOverride ?? kIsWeb;
     if (!isWeb || MediaQuery.sizeOf(context).width >= 600) return const SizedBox.shrink();
     final env = ref.watch(installEnvProvider);
-    final os = detectInstallOs(
-      userAgent: env.userAgent,
-      platform: env.platform,
-      maxTouchPoints: env.maxTouchPoints,
-    ).os;
-    if (os == InstallOs.ios) return const SizedBox.shrink();
+    if (detectInstallOs(userAgent: env.userAgent, platform: env.platform, maxTouchPoints: env.maxTouchPoints).os ==
+        InstallOs.ios) {
+      return const SizedBox.shrink();
+    }
     final sectionOn = ref.watch(featuresProvider.select((f) => f.enabled(Sections.appRelease)));
     final installEnabled = ref.watch(installSettingsProvider.select((s) => s.enabled));
     if (!sectionOn || !installEnabled) return const SizedBox.shrink();
