@@ -6,6 +6,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/revisions.dart';
+import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
@@ -426,7 +427,11 @@ Widget _app(Widget child, {Locale locale = const Locale('en')}) => MaterialApp(
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
-  setUp(registerAdminStrings);
+  setUp(() {
+    registerAdminStrings();
+    AdminEnvGuard.debugOverride = true;
+  });
+  tearDown(() => AdminEnvGuard.debugOverride = null);
 
   group('AdminRepository updatedAt-guarded transactions', () {
     test('saveFresh succeeds when updatedAt matches, chains multi-chunk updatedAt, and rejects stale writes', () async {

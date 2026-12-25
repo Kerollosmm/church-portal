@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
@@ -24,6 +25,8 @@ import 'admin_test_helpers.dart';
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
+  setUp(() => AdminEnvGuard.debugOverride = true);
+  tearDown(() => AdminEnvGuard.debugOverride = null);
 
   group('PR 3E: P2-18 grouped navigation, badge, season hub & owner guards', () {
     testWidgets('shows 7 editor groups (20 entries) for editor and all 8 groups (25 entries) for owner', (tester) async {

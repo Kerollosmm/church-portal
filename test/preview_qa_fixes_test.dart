@@ -8,6 +8,7 @@ import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/data/local_notifications.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -222,6 +223,8 @@ Future<(GoRouter, ProviderContainer)> _pumpTestApp(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => AdminEnvGuard.debugOverride = true);
+  tearDown(() => AdminEnvGuard.debugOverride = null);
 
   group('Medium #9: AppShell Header Responsive Across Breakpoints', () {
     const breakpoints = [

@@ -8,6 +8,7 @@ import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/app_updater.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/assistant_conversation.dart';
@@ -398,8 +399,10 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     await _loadFonts();
   });
+  tearDown(() => AdminEnvGuard.debugOverride = null);
 
   setUp(() async {
+    AdminEnvGuard.debugOverride = true;
     SharedPreferences.setMockInitialValues({
       'church_portal_readings_2026-11-08': jsonEncode(_sampleKatamerosFixture),
       'church_portal_readings_2026-11-07': jsonEncode(_sampleKatamerosFixture),
