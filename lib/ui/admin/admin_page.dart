@@ -1449,13 +1449,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
           child: ListenableBuilder(
             listenable: _unsaved,
             builder: (context, child) => PopScope(
-              canPop: !_unsaved.isDirty && _history.isEmpty,
+              canPop: !_unsaved.isDirty && _history.isEmpty && _current == AdminSection.overview,
               onPopInvokedWithResult: (didPop, result) async {
                 if (didPop || _confirmingDiscard) return;
-                if (_history.isNotEmpty) {
+                if (_history.isNotEmpty || _current != AdminSection.overview) {
                   if (!await _confirmDiscardIfNeeded()) return;
-                  if (!mounted || _history.isEmpty) return;
-                  final prev = _history.removeLast();
+                  if (!mounted) return;
+                  final prev = _history.isNotEmpty ? _history.removeLast() : AdminSection.overview;
                   setState(() => _current = prev);
                   _syncUrlForSection(prev);
                   return;

@@ -1253,5 +1253,75 @@ void main() {
       expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-overview'))).selected, isTrue);
       expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en');
     });
+
+    testWidgets('deep-linked /admin?section=<id> steps back to Overview on system Back instead of exiting /admin',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repo = TestAdminBackend();
+      final router = GoRouter(
+        initialLocation: '/admin?lang=en&section=liturgies',
+        routes: [
+          GoRoute(path: '/', builder: (_, _) => const Scaffold(body: Text('Public Home'))),
+          GoRoute(
+            path: '/admin',
+            builder: (_, _) => AdminDashboard(
+              repo: repo,
+              uid: 'u-owner',
+              email: 'owner@church.org',
+              role: AdminRoles.owner,
+              onSignOut: () {},
+            ),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(ProviderScope(
+        child: MaterialApp.router(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          routerConfig: router,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-liturgies'))).selected, isTrue);
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en&section=liturgies');
+      final popScopeFinder = find
+          .descendant(of: find.byType(AdminDashboard), matching: find.byWidgetPredicate((w) => w is PopScope))
+          .first;
+      // Even when clean with empty history, PopScope must block exiting /admin from a non-Overview deep link.
+      expect(tester.widget<PopScope>(popScopeFinder).canPop, isFalse);
+
+      // Dirty deep-linked section: system Back prompts discard; cancelling stays on section and URL.
+      final guard = UnsavedGuardScope.of(tester.element(find.byType(CollectionListScreen)));
+      guard.register('liturgies');
+      await tester.pump();
+      final nav = tester.state<NavigatorState>(find.byType(Navigator).last);
+      nav.maybePop();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('discard-keep')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminDashboard), findsOneWidget);
+      expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-liturgies'))).selected, isTrue);
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en&section=liturgies');
+
+      // Clear dirty state -> clean system Back steps back to Overview without dialog and syncs URL.
+      guard.unregister('liturgies');
+      await tester.pump();
+      expect(tester.widget<PopScope>(popScopeFinder).canPop, isFalse);
+      nav.maybePop();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(AdminDashboard), findsOneWidget);
+      expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-overview'))).selected, isTrue);
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en');
+      // Now on clean Overview with empty history, PopScope allows popping /admin.
+      expect(tester.widget<PopScope>(popScopeFinder).canPop, isTrue);
+    });
   });
 }
