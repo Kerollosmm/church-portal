@@ -29,11 +29,32 @@ class _TestDraftStorage implements DraftKeyValueStorage {
 
   @override
   List<String> keys() => data.keys.toList();
+}
 
-  void seed(String uid, String col, String? id, Map<String, dynamic> values) {
-    final store = AdminDraftStore(storage: this);
-    store.saveDraft(uid: uid, collection: col, docId: id, values: values);
-  }
+Future<void> _pumpEditor(
+  WidgetTester tester,
+  AdminDraftStore store,
+  CollectionDef def,
+  Map<String, dynamic> data, {
+  bool popOnSave = false,
+  Locale locale = const Locale('en'),
+  String? docId,
+}) {
+  return tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: def.id,
+      help: '',
+      fields: def.fields,
+      def: def,
+      docId: docId,
+      data: data,
+      draftUid: 'u1',
+      draftStore: store,
+      onSave: (_) async {},
+      popOnSave: popOnSave,
+    ),
+    locale: locale,
+  ));
 }
 
 Future<void> _testRestoreDiscardBannerResponsive(WidgetTester tester) async {
@@ -48,8 +69,9 @@ Future<void> _testRestoreDiscardBannerResponsive(WidgetTester tester) async {
     tester.view.physicalSize = Size(width, 900);
     tester.view.devicePixelRatio = 1.0;
 
-    final storage = _TestDraftStorage()..seed('u1', 'priests', 'p1', {'name': 'أبونا المسودة'});
-    final store = AdminDraftStore(storage: storage);
+    final storage = _TestDraftStorage();
+    final store = AdminDraftStore(storage: storage)
+      ..saveDraft(uid: 'u1', collection: 'priests', docId: 'p1', values: const {'name': 'أبونا المسودة'});
 
     await tester.pumpWidget(KeyedSubtree(
       key: ValueKey('$width-${locale.languageCode}'),
@@ -94,21 +116,13 @@ Future<void> _testDebounceFlushAndDiscardClears(WidgetTester tester) async {
   final store = AdminDraftStore(storage: storage);
   final def = collectionById('priests')!;
 
-  await tester.pumpWidget(adminTestApp(
-    DocEditor(
-      title: 'Priest',
-      help: '',
-      fields: def.fields,
-      def: def,
-      docId: 'p2',
-      data: const {'name': 'الأصل', 'status': 'serving'},
-      draftUid: 'u1',
-      draftStore: store,
-      onSave: (_) async {},
-      popOnSave: false,
-    ),
-    locale: const Locale('en'),
-  ));
+  await _pumpEditor(
+    tester,
+    store,
+    def,
+    const {'name': 'الأصل', 'status': 'serving'},
+    docId: 'p2',
+  );
   await tester.pumpAndSettle();
 
   await tester.enterText(find.byKey(const Key('field-name')), 'Draft Edit');
@@ -227,21 +241,13 @@ Future<void> _testBoolMutationSchedulesDraftSave(WidgetTester tester) async {
   final store = AdminDraftStore(storage: storage);
   final def = collectionById('alerts')!;
 
-  await tester.pumpWidget(adminTestApp(
-    DocEditor(
-      title: 'Alert',
-      help: '',
-      fields: def.fields,
-      def: def,
-      docId: 'a-bool',
-      data: const {'titleAr': 'خبر', 'active': true},
-      draftUid: 'u1',
-      draftStore: store,
-      onSave: (_) async {},
-      popOnSave: false,
-    ),
-    locale: const Locale('en'),
-  ));
+  await _pumpEditor(
+    tester,
+    store,
+    def,
+    const {'titleAr': 'خبر', 'active': true},
+    docId: 'a-bool',
+  );
   await tester.pumpAndSettle();
 
   final toggle = find.byKey(const Key('field-active'));
