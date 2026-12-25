@@ -457,7 +457,7 @@ void main() {
       );
       expect(
         formatBidiScriptureRef('يوحنا ٣: ١٦; رومية ٨: ٢٨', isRtl: true),
-        'يوحنا \u2066٣: ١٦\u2069; رومية \u2066٨: ٢٨\u2069',
+        'يوحنا \u20663: 16\u2069; رومية \u20668: 28\u2069',
       );
       expect(formatBidiScriptureRef('1 كورنثوس', isRtl: true), '1 كورنثوس');
       expect(

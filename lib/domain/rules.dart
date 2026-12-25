@@ -88,38 +88,21 @@ String toWesternDigits(String input) => normalizeDigits(input);
 /// Converts ASCII digits to Arabic-Indic digits.
 String toArabicDigits(String input) => input.replaceAllMapped(RegExp(r'\d'), (m) => _arabicIndic[int.parse(m[0]!)]);
 
-final _skipDigitLocalizeRe = RegExp(
-  r'https?://\S+|www\.\S+|\S+@\S+\.\S+|[A-Za-z][A-Za-z0-9._/-]*\d[A-Za-z0-9._/-]*',
-  caseSensitive: false,
-);
 final _latinGpsRe = RegExp(r'\bGPS\b');
 final _attachedGpsRe = RegExp(r'بالـ\s*GPS\b');
 final _plus20Re = RegExp(r'\+(?:20|٢٠)');
 final _yearAdAttachRe = RegExp(r'(\d+)\s*م(?=$|[\s،.,؛!؟:)\]])');
 
-/// Standardizes Arabic prose/UI text to Arabic-Indic digits (`٠١٢٣٤٥٦٧٨٩`)
-/// without corrupting embedded URLs, emails, or Latin alphanumeric codes.
-String localizeArabicDisplayDigits(String input) {
-  if (input.isEmpty) return input;
-  final matches = _skipDigitLocalizeRe.allMatches(input).toList();
-  if (matches.isEmpty) return toArabicDigits(input);
-  final buf = StringBuffer();
-  var cursor = 0;
-  for (final m in matches) {
-    if (m.start > cursor) buf.write(toArabicDigits(input.substring(cursor, m.start)));
-    buf.write(input.substring(m.start, m.end));
-    cursor = m.end;
-  }
-  if (cursor < input.length) buf.write(toArabicDigits(input.substring(cursor)));
-  return buf.toString();
-}
+/// Standardizes Arabic prose/UI text to Western ASCII digits (`0–9`) without
+/// corrupting embedded URLs, emails, or Latin alphanumeric codes.
+String localizeArabicDisplayDigits(String input) => input.isEmpty ? input : toWesternDigits(input);
 
-/// Normalizes Arabic saint/history prose spacing (e.g. `408م` -> `٤٠٨ م`) and
-/// standardizes numerals to Arabic-Indic when [arabic] is true.
+/// Normalizes Arabic saint/history prose spacing (e.g. `408م` / `٤٠٨م` -> `408 م`)
+/// and standardizes numerals to Western digits (`0–9`).
 String formatArabicProse(String raw, {required bool arabic}) {
   if (!arabic || raw.isEmpty) return raw;
-  var s = raw.replaceAllMapped(_yearAdAttachRe, (m) => '${m[1]} م');
-  s = localizeArabicDisplayDigits(s);
+  var s = localizeArabicDisplayDigits(raw);
+  s = s.replaceAllMapped(_yearAdAttachRe, (m) => '${m[1]} م');
   return s;
 }
 

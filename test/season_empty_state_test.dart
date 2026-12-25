@@ -103,7 +103,7 @@ void main() {
       await pumpSeasonal(tester, now, [ended, nayrouz, kiahk, nativityFast]);
       expect(find.byKey(const Key('noCurrentSeasons')), findsOneWidget);
       expect(find.text('لا توجد مواسم حالية'), findsOneWidget);
-      expect(find.text('الموسم القادم: صوم الميلاد — يبدأ ٢٥ نوفمبر'), findsOneWidget);
+      expect(find.text('الموسم القادم: صوم الميلاد — يبدأ 25 نوفمبر'), findsOneWidget);
       expect(find.text('لا يوجد محتوى هنا حاليًا'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -137,14 +137,14 @@ void main() {
 
     testWidgets('a next season in another year carries its year', (tester) async {
       await pumpSeasonal(tester, now, [ended, greatLent]);
-      expect(find.text('الموسم القادم: الصوم الكبير — يبدأ ١٥ فبراير ٢٠٢٧'), findsOneWidget);
+      expect(find.text('الموسم القادم: الصوم الكبير — يبدأ 15 فبراير 2027'), findsOneWidget);
     });
 
     testWidgets('an upcoming season with services renders above the compact notice (ADR-173)', (tester) async {
       await pumpSeasonal(tester, now, [ended, nativityFast],
           lits: [lit('nf1', date: cairo(2026, 11, 26), seasonKey: 'nativity_fast')]);
       expect(find.text('لا توجد مواسم حالية'), findsOneWidget);
-      expect(find.text('الموسم القادم: صوم الميلاد — يبدأ ٢٥ نوفمبر'), findsOneWidget);
+      expect(find.text('الموسم القادم: صوم الميلاد — يبدأ 25 نوفمبر'), findsOneWidget);
       expect(find.text('صوم الميلاد'), findsWidgets);
       expect(find.text('خدمة nf1'), findsOneWidget);
       final notice = tester.getTopLeft(find.byKey(const Key('noCurrentSeasons'))).dy;

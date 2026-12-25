@@ -130,7 +130,7 @@ final intl.DateSymbols _arDateSymbols = intl.DateSymbols(
   WEEKENDRANGE: const <int>[4, 5],
   FIRSTWEEKCUTOFFDAY: 4,
   DATETIMEFORMATS: const <String>['{1}، {0}', '{1}، {0}', '{1}، {0}', '{1}، {0}'],
-  ZERODIGIT: '٠',
+  ZERODIGIT: '0',
 );
 
 const Map<String, String> _arDatePatterns = <String, String>{

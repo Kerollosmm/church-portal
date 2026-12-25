@@ -156,7 +156,7 @@ void main() {
         ),
         features: const FeatureSettings(),
       );
-      expect(oneOffLiturgy, contains('١٠ ديسمبر ٢٠٢٦'));
+      expect(oneOffLiturgy, contains('10 ديسمبر 2026'));
 
       final priestMsg = formatAdminWhatsAppMessage(
         const AdminShareItem(
@@ -305,7 +305,7 @@ void main() {
         features: const FeatureSettings(),
       );
       expect(seasonAr, contains('نهضة السيدة العذراء'));
-      expect(seasonAr, contains('٧ أغسطس ٢٠٢٧ – ٢١ أغسطس ٢٠٢٧'));
+      expect(seasonAr, contains('7 أغسطس 2027 – 21 أغسطس 2027'));
       expect(seasonAr, contains('المتكلم: الأنبا إرميا'));
       expect(seasonAr, contains('الموضوع: العذراء قدوة الطهارة'));
       expect(seasonAr, contains('https://maximos-domadios-church.web.app/mass-schedule?src=wa'));
@@ -395,7 +395,7 @@ void main() {
         now: baseDay,
       );
       expect(msg, contains('نهضة السيدة العذراء'));
-      expect(msg, contains('٧ أغسطس ٢٠٢٧ – ٢١ أغسطس ٢٠٢٧'));
+      expect(msg, contains('7 أغسطس 2027 – 21 أغسطس 2027'));
       expect(msg, isNot(contains('بروفة داخلية مخفية')));
       expect(msg, contains('المتكلم: القمص بولا'));
       expect(msg, contains('الموضوع: قوة التوبة'));

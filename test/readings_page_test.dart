@@ -1011,11 +1011,11 @@ void main() {
       );
       expect(
         formatBidiScriptureRef('يوحنا ٣: ١٦', isRtl: true),
-        'يوحنا \u2066٣: ١٦\u2069',
+        'يوحنا \u20663: 16\u2069',
       );
       expect(
         formatBidiScriptureRef('متى ١٠:٢٤-٣٣', isRtl: true),
-        'متى \u2066١٠:٢٤\u200E-\u200E٣٣\u2069',
+        'متى \u206610:24-33\u2069',
       );
       expect(
         formatBidiScriptureRef('Matthew 10:24-33', isRtl: false),
@@ -1071,8 +1071,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('١ كورنثوس \u2066١٢: ١\u200E-\u200E١١\u2069'), findsOneWidget);
-      expect(find.text('متى \u2066١٠:٢٤\u200E-\u200E٣٣\u2069'), findsOneWidget);
+      expect(find.text('1 كورنثوس \u206612: 1-11\u2069'), findsOneWidget);
+      expect(find.text('متى \u206610:24-33\u2069'), findsOneWidget);
     });
 
     testWidgets('passages are selectable and per-passage copy works cleanly across widths and locales (#121)',

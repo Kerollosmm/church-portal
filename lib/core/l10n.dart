@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../domain/rules.dart' show toArabicDigits;
+import '../domain/rules.dart' show toWesternDigits;
 
 export '../domain/bidi.dart' show ltrIsolate;
 
@@ -202,16 +202,16 @@ const Map<String, List<String>> _strings = {
   'rateLimited': ['برجاء الانتظار {t} ثانية قبل إرسال رسالة أخرى.', 'Please wait {t} seconds before sending another message.'],
   'errNameEmpty': ['اكتب اسمك', 'Please enter your name'],
   'errNameTooShort': ['الاسم قصير جدًا (على الأقل حرفان)', 'Name is too short (at least 2 characters)'],
-  'errNameTooLong': ['الاسم طويل جدًا (بحد أقصى ٨٠ حرفًا)', 'Name is too long (maximum 80 characters)'],
-  'errPhone': ['رقم مصري غير صحيح (مثال: ٠١٠١٢٣٤٥٦٧٨)', 'Invalid Egyptian number (e.g. 01012345678)'],
+  'errNameTooLong': ['الاسم طويل جدًا (بحد أقصى 80 حرفًا)', 'Name is too long (maximum 80 characters)'],
+  'errPhone': ['رقم مصري غير صحيح (مثال: 01012345678)', 'Invalid Egyptian number (e.g. 01012345678)'],
   'errEmail': ['بريد إلكتروني غير صحيح', 'Invalid email address'],
   'errPhoneOrEmail': ['أدخل رقم الموبايل أو البريد الإلكتروني', 'Enter a mobile number or an email'],
   'errFormSummary': ['يرجى مراجعة الحقول المطلوبة أعلاه', 'Please review the required fields above'],
   'errMessageEmpty': ['اكتب رسالتك', 'Please enter your message'],
-  'errMessageTooShort': ['الرسالة قصيرة جدًا (على الأقل ٥ أحرف)', 'Message is too short (at least 5 characters)'],
-  'errMessageTooLong': ['الرسالة طويلة جدًا (بحد أقصى ١٠٠٠ حرف)', 'Message is too long (maximum 1000 characters)'],
-  'phoneHelper': ['مثال: ٠١٠١٢٣٤٥٦٧٨ أو رقم أرضي (يقبل +٢٠)', 'e.g. 01012345678 or landline (+20 accepted)'],
-  'messageHelper': ['على الأقل ٥ أحرف', 'At least 5 characters'],
+  'errMessageTooShort': ['الرسالة قصيرة جدًا (على الأقل 5 أحرف)', 'Message is too short (at least 5 characters)'],
+  'errMessageTooLong': ['الرسالة طويلة جدًا (بحد أقصى 1000 حرف)', 'Message is too long (maximum 1000 characters)'],
+  'phoneHelper': ['مثال: 01012345678 أو رقم أرضي (يقبل +20)', 'e.g. 01012345678 or landline (+20 accepted)'],
+  'messageHelper': ['على الأقل 5 أحرف', 'At least 5 characters'],
   'privacyNotice': [
     'خصوصيتك: اسمك وبيانات التواصل ورسالتك يطّلع عليها فقط الآباء الكهنة وسكرتارية الكنيسة المفوَّضون، لغرض الرد عليك فقط، ولا تتم مشاركتها مع أي جهة أخرى. تُحفَظ الرسائل على خدمة Google Firebase السحابية، وقد تكون خوادمها خارج مصر.',
     'Your privacy: your name, contact details and message are read only by the church\'s authorized clergy and secretariat, solely to reply to you, and are never shared with anyone else. Messages are stored on Google Firebase cloud servers, which may be outside Egypt.'
@@ -288,7 +288,7 @@ const Map<String, List<String>> _strings = {
   'unconfirmed': ['غير مؤكد', 'Unconfirmed'],
   'close': ['إغلاق', 'Close'],
   'enlargeImage': ['تكبير الصورة', 'Enlarge image'],
-  'imageTooLarge': ['الصورة كبيرة جدًا حتى بعد الضغط (الحد ٧٠٠ ك.ب)', 'Image too large even after compression (limit 700 KB)'],
+  'imageTooLarge': ['الصورة كبيرة جدًا حتى بعد الضغط (الحد 700 ك.ب)', 'Image too large even after compression (limit 700 KB)'],
   'imageEmpty': ['ملف فارغ', 'Empty file'],
   'ok': ['موافق', 'OK'],
   'heroTitleAr': ['العنوان الرئيسي (عربي)', 'Hero title (Arabic)'],
@@ -407,11 +407,11 @@ const Map<String, List<String>> _strings = {
   'accentStory': ['محطات', 'Milestones'],
   'accentServices': ['كل ما تحتاجه', 'Everything you need'],
   'accentLocation': ['تعالوا زورونا', 'Come and visit'],
-  'footerSignature': ['كنيسة مكسيموس ودوماديوس والقوي الأنبا موسى الأسود - العصافرة ٤٥',
+  'footerSignature': ['كنيسة مكسيموس ودوماديوس والقوي الأنبا موسى الأسود - العصافرة 45',
       'Church of Sts Maximus & Domadius and the Strong Anba Moussa the Black – El-Asafra 45'],
   'dailyVerse': ['آية اليوم', 'Verse of the day'],
   'dailyVerseText': ['نص الآية (بالعربية)', 'Verse text (Arabic)'],
-  'dailyVerseRef': ['الشاهد (مثال: يوحنا ٣: ١٦)', 'Reference (e.g. يوحنا ٣: ١٦)'],
+  'dailyVerseRef': ['الشاهد (مثال: يوحنا 3: 16)', 'Reference (e.g. يوحنا 3: 16)'],
   'errorReporting': ['إرسال تقارير الأخطاء (Sentry)', 'Send error reports (Sentry)'],
   'heroShowAddress': ['إظهار العنوان في الواجهة', 'Show address in hero'],
   'heroMotion': ['حركة الواجهة والفيديو', 'Hero motion & video'],
@@ -465,7 +465,7 @@ const Map<String, List<String>> _strings = {
   ],
   'errTime': ['اختر الوقت المفضل', 'Choose a preferred time'],
   'errTimePast': ['اختر وقتًا لاحقًا للوقت الحالي', 'Choose a time later than now'],
-  'errDeceasedName': ['اسم المنتقل من ٢ إلى ٨٠ حرفًا', 'Deceased name must be 2–80 characters'],
+  'errDeceasedName': ['اسم المنتقل من 2 إلى 80 حرفًا', 'Deceased name must be 2–80 characters'],
   'labelAr': ['الاسم (عربي)', 'Name (Arabic)'],
   'labelEn': ['الاسم (إنجليزي)', 'Name (English)'],
   'opt_general': ['استفسار عام', 'General inquiry'],
@@ -546,10 +546,8 @@ class LocalizedMessage {
   String resolve(BuildContext context) {
     if (args.isEmpty && numericArgs.isEmpty) return context.tr(key);
     final merged = <String, String>{...args};
-    final ar = context.isAr;
     numericArgs.forEach((k, v) {
-      final raw = '$v';
-      merged[k] = ar ? toArabicDigits(raw) : raw;
+      merged[k] = toWesternDigits('$v');
     });
     return context.tr(key, merged);
   }
@@ -580,7 +578,7 @@ extension L10nX on BuildContext {
     if (n == 2) return tr(keys[1]);
     final mod100 = n % 100;
     final idx = mod100 >= 3 && mod100 <= 10 ? 2 : (mod100 >= 11 ? 3 : 4);
-    return tr(keys[idx], {'n': toArabicDigits('$n')});
+    return tr(keys[idx], {'n': '$n'});
   }
 
   /// «بعد ٣ أيام» for a day [n] days ahead, with the Arabic count rules

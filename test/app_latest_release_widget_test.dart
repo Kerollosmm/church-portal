@@ -153,7 +153,7 @@ Future<void> _testLoadedState(WidgetTester tester) async {
   expect(find.byKey(const ValueKey('app-release-build')), findsNothing);
   expect(find.textContaining('البناء'), findsNothing);
   expect(find.textContaining('19'), findsNothing);
-  expect(find.textContaining('٢٣ ديسمبر ٢٠٢٦'), findsOneWidget);
+  expect(find.textContaining('23 ديسمبر 2026'), findsOneWidget);
   expect(find.byKey(const ValueKey('app-release-readonly-badge')), findsOneWidget);
 
   final arm64Btn = find.byKey(const ValueKey('app-release-download-arm64'));

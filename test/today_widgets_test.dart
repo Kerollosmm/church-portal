@@ -63,11 +63,11 @@ void main() {
   group('Coptic date strip', () {
     testWidgets('shows the liturgical day', (tester) async {
       await pump(tester, const CopticDateStrip(location: '/'), now: cairo(2026, 11, 4, 10));
-      expect(find.text('الأربعاء ٢٥ بابه ١٧٤٣ ش'), findsOneWidget);
+      expect(find.text('الأربعاء 25 بابه 1743 ش'), findsOneWidget);
     });
     testWidgets('after 18:00: the eve of the next day', (tester) async {
       await pump(tester, const CopticDateStrip(location: '/about'), now: cairo(2026, 11, 4, 19));
-      expect(find.text('ليلة الخميس ٢٦ بابه ١٧٤٣ ش'), findsOneWidget);
+      expect(find.text('ليلة الخميس 26 بابه 1743 ش'), findsOneWidget);
     });
 
     test('home only / off', () {

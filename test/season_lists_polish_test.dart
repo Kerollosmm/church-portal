@@ -210,7 +210,7 @@ void main() {
       expect(later.split('\n').firstWhere((l) => l.contains('Service rev-moses-3')), isNot(contains('not on')));
     });
 
-    for (final (loc, text) in [(const Locale('ar'), 'لا يُقام ٢٣ يونيو'), (const Locale('en'), 'Not held 23 Jun')]) {
+    for (final (loc, text) in [(const Locale('ar'), 'لا يُقام 23 يونيو'), (const Locale('en'), 'Not held 23 Jun')]) {
       testWidgets('/mass-schedule seasonal view (${loc.languageCode}): «$text» on the sample card only',
           (tester) async {
         await pump(tester, const MassSchedulePage(), cairo(2027, 6, 22, 11), datedOnce, both,
@@ -230,11 +230,11 @@ void main() {
     testWidgets('/mass-schedule weekly view: the active revival section carries the same note', (tester) async {
       await pump(tester, const MassSchedulePage(), cairo(2027, 6, 22, 11), datedOnce, both, scroll: false);
       expect(find.byKey(const Key('notHeldOn')), findsOneWidget);
-      expect(find.text('لا يُقام ٢٣ يونيو'), findsOneWidget);
+      expect(find.text('لا يُقام 23 يونيو'), findsOneWidget);
     });
 
     test('formatDayMonth', () {
-      expect(formatDayMonth(DateTime(2027, 6, 23), arabic: true), '٢٣ يونيو');
+      expect(formatDayMonth(DateTime(2027, 6, 23), arabic: true), '23 يونيو');
       expect(formatDayMonth(DateTime(2027, 6, 23), arabic: false), '23 Jun');
     });
   });
@@ -259,13 +259,13 @@ void main() {
       final c = await ctx(tester, const Locale('ar'));
       expect(c.inDays(1), 'غدًا');
       expect(c.inDays(2), 'بعد يومين');
-      expect(c.inDays(3), 'بعد ٣ أيام');
-      expect(c.inDays(10), 'بعد ١٠ أيام');
-      expect(c.inDays(11), 'بعد ١١ يومًا');
-      expect(c.inDays(51), 'بعد ٥١ يومًا');
+      expect(c.inDays(3), 'بعد 3 أيام');
+      expect(c.inDays(10), 'بعد 10 أيام');
+      expect(c.inDays(11), 'بعد 11 يومًا');
+      expect(c.inDays(51), 'بعد 51 يومًا');
       expect(c.dayCount(2), 'يومين');
-      expect(c.dayCount(7), '٧ أيام');
-      expect(c.dayCount(51), '٥١ يومًا');
+      expect(c.dayCount(7), '7 أيام');
+      expect(c.dayCount(51), '51 يومًا');
     });
 
     testWidgets('English unchanged', (tester) async {
@@ -362,7 +362,7 @@ void main() {
     });
 
     for (final (loc, text) in [
-      (const Locale('ar'), 'تنبيه: هذا الموسم سيُلغي كل القداسات المعتادة لمدة ٥١ يومًا'),
+      (const Locale('ar'), 'تنبيه: هذا الموسم سيُلغي كل القداسات المعتادة لمدة 51 يومًا'),
       (const Locale('en'), 'Warning: this season will cancel every regular service for 51 days'),
     ]) {
       testWidgets('the apply dialog shows it (${loc.languageCode})', (tester) async {

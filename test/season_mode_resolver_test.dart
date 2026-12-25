@@ -120,7 +120,7 @@ void main() {
       expect(
         bannerAr,
         allOf(
-          contains('١٦ فبراير – ١٨ أبريل'),
+          contains('16 فبراير – 18 أبريل'),
           contains('الاثنين إلى الجمعة'),
           contains('السبت والأحد'),
         ),
@@ -428,7 +428,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('cardMenuAddToCalendar')), findsOneWidget);
         expect(
-          find.text(locale.languageCode == 'ar' ? 'أضف للتقويم (حتى ١٨ أبريل)' : 'Add to calendar (until 18 Apr)'),
+          find.text(locale.languageCode == 'ar' ? 'أضف للتقويم (حتى 18 أبريل)' : 'Add to calendar (until 18 Apr)'),
           findsOneWidget,
         );
         await tester.tapAt(const Offset(10, 10));

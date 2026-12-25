@@ -142,29 +142,29 @@ void main() {
   });
 
   group('P0.8, P0.9, P1.6: Arabic digit, prose & BiDi helpers', () {
-    test('localizeArabicDisplayDigits converts standalone numerals while preserving URLs, emails, and Latin IDs', () {
-      expect(localizeArabicDisplayDigits('تأسست عام 1968 الساعة 07:30'), 'تأسست عام ١٩٦٨ الساعة ٠٧:٣٠');
+    test('localizeArabicDisplayDigits normalizes numerals to Western while preserving URLs, emails, and Latin IDs', () {
+      expect(localizeArabicDisplayDigits('تأسست عام ١٩٦٨ الساعة ٠٧:٣٠'), 'تأسست عام 1968 الساعة 07:30');
       expect(
-        localizeArabicDisplayDigits('الرابط https://example.com/123 والبريد a1@b.com وكود sun-1 في 2026'),
-        'الرابط https://example.com/123 والبريد a1@b.com وكود sun-1 في ٢٠٢٦',
+        localizeArabicDisplayDigits('الرابط https://example.com/123 والبريد a1@b.com وكود sun-1 في ٢٠٢٦'),
+        'الرابط https://example.com/123 والبريد a1@b.com وكود sun-1 في 2026',
       );
     });
 
-    test('formatArabicProse normalizes 408م to ٤٠٨ م in Arabic', () {
-      expect(formatArabicProse('تنيح عام 408م بسلام', arabic: true), 'تنيح عام ٤٠٨ م بسلام');
-      expect(formatArabicProse('استشهد عام 408م.', arabic: true), 'استشهد عام ٤٠٨ م.');
+    test('formatArabicProse normalizes 408م to 408 م in Arabic', () {
+      expect(formatArabicProse('تنيح عام 408م بسلام', arabic: true), 'تنيح عام 408 م بسلام');
+      expect(formatArabicProse('استشهد عام ٤٠٨م.', arabic: true), 'استشهد عام 408 م.');
       expect(formatArabicProse('Died in 408 AD', arabic: false), 'Died in 408 AD');
     });
 
     test('formatTransportDisplay fixes cramped بالـGPS and BiDi-isolates GPS and +20', () {
       final out = formatTransportDisplay('الوصول بالـGPS. اتصل على +201001234567', arabic: true);
       expect(out, contains('بنظام \u2066GPS\u2069.'));
-      expect(out, contains('\u2066\u200E+\u200E٢٠\u2069'));
+      expect(out, contains('\u2066\u200E+\u200E20\u2069'));
       expect(out, isNot(contains('بالـGPS')));
     });
 
     test('isolatePlus20Bidi isolates +20/+٢٠ cleanly in Arabic', () {
-      expect(isolatePlus20Bidi('يقبل +20', arabic: true), 'يقبل \u2066\u200E+\u200E٢٠\u2069');
+      expect(isolatePlus20Bidi('يقبل +20', arabic: true), 'يقبل \u2066\u200E+\u200E20\u2069');
       expect(isolatePlus20Bidi('Accepts +20', arabic: false), 'Accepts +20');
     });
   });
@@ -213,7 +213,7 @@ void main() {
 
       expect(find.text('A test 2026-11-30'), findsNothing);
       expect(find.text('القمص مرقس صادق'), findsOneWidget);
-      expect(find.text('استشهد عام ٤٠٨ م.'), findsOneWidget);
+      expect(find.text('استشهد عام 408 م.'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
