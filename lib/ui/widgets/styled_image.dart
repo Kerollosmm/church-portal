@@ -56,7 +56,9 @@ class CardCover extends ConsumerWidget {
     final img = _shown(ref, image);
     final style = resolveImageStyle(ref, collection, itemStyle);
     if (img == null || style == ImageStyles.avatar) return const SizedBox.shrink();
+    final isPriest = collection == 'priests';
     final align = _usesPortraitAlignment(collection) ? kPortraitAlignment : Alignment.center;
+    final priestFallback = isPriest ? const Center(child: HaloPortrait(size: 72, child: HaloCrossFill())) : null;
     if (style == ImageStyles.banner) {
       return FittedCover(
         key: const Key('cardBanner'),
@@ -67,6 +69,8 @@ class CardCover extends ConsumerWidget {
         radius: 0,
         enlargeOnTap: enlargeOnTap,
         alignment: align,
+        showRetryOnError: !isPriest,
+        placeholder: priestFallback,
       );
     }
     final portrait = _portrait(collection);
@@ -86,6 +90,8 @@ class CardCover extends ConsumerWidget {
         enlargeOnTap: enlargeOnTap,
         alignment: isMilestone ? Alignment.topCenter : align,
         fit: useCover ? BoxFit.cover : BoxFit.contain,
+        showRetryOnError: !isPriest,
+        placeholder: priestFallback,
       ),
     );
   }
@@ -127,6 +133,7 @@ class CardLead extends ConsumerWidget {
                 size: size,
                 label: label,
                 enlargeOnTap: enlargeOnTap,
+                showRetryOnError: collection != 'priests',
                 alignment: _usesPortraitAlignment(collection) ? kPortraitAlignment : Alignment.center,
               )
             : null;
@@ -143,6 +150,7 @@ class HaloAvatar extends ConsumerWidget {
   final bool enlargeOnTap;
   final Widget? placeholder;
   final AlignmentGeometry alignment;
+  final bool showRetryOnError;
   const HaloAvatar({
     super.key,
     required this.image,
@@ -151,6 +159,7 @@ class HaloAvatar extends ConsumerWidget {
     this.enlargeOnTap = true,
     this.placeholder,
     this.alignment = kPortraitAlignment,
+    this.showRetryOnError = true,
   });
 
   @override
@@ -172,7 +181,7 @@ class HaloAvatar extends ConsumerWidget {
           semanticLabel: alt,
           coverCacheSize: coverCache,
           alignment: alignment,
-          showRetryOnError: true,
+          showRetryOnError: showRetryOnError,
           onErrorChanged: onErrorChanged,
           placeholder: placeholder ?? const HaloCrossFill(),
         ),
@@ -195,6 +204,8 @@ class FittedCover extends ConsumerWidget {
   final bool enlargeOnTap;
   final AlignmentGeometry alignment;
   final BoxFit fit;
+  final bool showRetryOnError;
+  final Widget? placeholder;
   const FittedCover({
     super.key,
     required this.image,
@@ -205,6 +216,8 @@ class FittedCover extends ConsumerWidget {
     this.enlargeOnTap = true,
     this.alignment = Alignment.center,
     this.fit = BoxFit.contain,
+    this.showRetryOnError = true,
+    this.placeholder,
   });
 
   @override
@@ -238,14 +251,15 @@ class FittedCover extends ConsumerWidget {
                 alignment: alignment,
                 semanticLabel: alt,
                 cacheWidth: coverCacheW,
-                showRetryOnError: true,
+                showRetryOnError: showRetryOnError,
                 onErrorChanged: onErrorChanged,
-                placeholder: Container(
-                  key: const Key('coverLoadingPlaceholder'),
-                  color: pal.surfaceAlt,
-                  alignment: Alignment.center,
-                  child: Icon(Icons.image_outlined, size: 32, color: pal.muted.withValues(alpha: 0.75)),
-                ),
+                placeholder: placeholder ??
+                    Container(
+                      key: const Key('coverLoadingPlaceholder'),
+                      color: pal.surfaceAlt,
+                      alignment: Alignment.center,
+                      child: Icon(Icons.image_outlined, size: 32, color: pal.muted.withValues(alpha: 0.75)),
+                    ),
               ),
             ),
           ),
@@ -269,13 +283,22 @@ class DetailCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final align = portrait ? kPortraitAlignment : Alignment.center;
+    final portraitFallback = portrait ? const Center(child: HaloPortrait(size: 96, child: HaloCrossFill())) : null;
     return switch (style) {
       ImageStyles.avatar => Align(
           alignment: AlignmentDirectional.centerStart,
-          child: HaloAvatar(image: image, size: narrow ? 148 : 180, label: label, alignment: align),
+          child: HaloAvatar(image: image, size: narrow ? 148 : 180, label: label, alignment: align, showRetryOnError: !portrait),
         ),
-      ImageStyles.banner =>
-        FittedCover(image: image, label: label, aspectRatio: 16 / 7, maxHeight: 360, radius: kPanelRadius, alignment: align),
+      ImageStyles.banner => FittedCover(
+          image: image,
+          label: label,
+          aspectRatio: 16 / 7,
+          maxHeight: 360,
+          radius: kPanelRadius,
+          alignment: align,
+          showRetryOnError: !portrait,
+          placeholder: portraitFallback,
+        ),
       _ => FittedCover(
           image: image,
           label: label,
@@ -284,6 +307,8 @@ class DetailCover extends StatelessWidget {
           radius: kPanelRadius,
           alignment: align,
           fit: portrait ? BoxFit.cover : BoxFit.contain,
+          showRetryOnError: !portrait,
+          placeholder: portraitFallback,
         ),
     };
   }

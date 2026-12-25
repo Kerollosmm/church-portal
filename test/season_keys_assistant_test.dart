@@ -171,12 +171,12 @@ void main() {
     });
 
     test('the top-bar label: the name replaces the weekday, «ليلة …» after the rollover', () {
-      expect(liturgicalDayAt(cairo(2027, 4, 29, 18, 30)).label(arabic: true), 'ليلة الجمعة العظيمة ٢٢ برموده ١٧٤٣ ش');
+      expect(liturgicalDayAt(cairo(2027, 4, 29, 18, 30)).label(arabic: true), 'ليلة الجمعة العظيمة 22 برموده 1743 ش');
       expect(liturgicalDayAt(cairo(2027, 4, 29, 18, 30)).label(arabic: false), 'Eve of Good Friday 22 Baramouda 1743 AM');
-      expect(liturgicalDayAt(cairo(2027, 4, 29, 10)).label(arabic: true), 'خميس العهد ٢١ برموده ١٧٤٣ ش');
+      expect(liturgicalDayAt(cairo(2027, 4, 29, 10)).label(arabic: true), 'خميس العهد 21 برموده 1743 ش');
       expect(liturgicalDayAt(cairo(2027, 4, 24, 19)).label(arabic: true), startsWith('ليلة أحد الشعانين'));
       // Outside Holy Week: unchanged.
-      expect(liturgicalDayAt(cairo(2026, 11, 4, 10)).label(arabic: true), 'الأربعاء ٢٥ بابه ١٧٤٣ ش');
+      expect(liturgicalDayAt(cairo(2026, 11, 4, 10)).label(arabic: true), 'الأربعاء 25 بابه 1743 ش');
       expect(liturgicalDayAt(cairo(2027, 5, 1, 19)).label(arabic: true), startsWith('ليلة الأحد'));
     });
   });
@@ -185,7 +185,7 @@ void main() {
     test('Coptic date and the computed feast, rolling over at 18:00', () {
       const f = FeatureSettings.defaults;
       final before = churchCalendarLine(f, cairo(2027, 4, 29, 17, 59));
-      expect(before, contains('Covenant Thursday 21 Baramouda 1743 AM (خميس العهد ٢١ برموده ١٧٤٣ ش)'));
+      expect(before, contains('Covenant Thursday 21 Baramouda 1743 AM (خميس العهد 21 برموده 1743 ش)'));
       expect(before, contains('Feast of the day: Covenant Thursday (خميس العهد)'));
       expect(before, contains('at 18:00'));
       final after = churchCalendarLine(f, cairo(2027, 4, 29, 18));

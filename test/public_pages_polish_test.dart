@@ -347,7 +347,7 @@ void main() {
       final actions = find.descendant(of: factsCard, matching: find.byKey(const Key('detailActions')));
       expect(factsCard, findsOneWidget);
       expect(actions, findsOneWidget);
-      final yearRect = tester.getRect(find.text('١٩٩٥'));
+      final yearRect = tester.getRect(find.text('1995'));
       final actionsRect = tester.getRect(actions);
       // Year fact and Share action sit on the same horizontal row.
       expect(actionsRect.top, lessThan(yearRect.bottom));

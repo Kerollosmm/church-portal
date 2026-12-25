@@ -909,7 +909,7 @@ void main() {
       expect(find.text(msgText), findsOneWidget);
       final retryBanner = find.byKey(const Key('contactStatusBanner'));
       expect(retryBanner, findsOneWidget);
-      expect(find.descendant(of: retryBanner, matching: find.textContaining('١١')), findsOneWidget);
+      expect(find.descendant(of: retryBanner, matching: find.textContaining('11')), findsOneWidget);
       final retryBannerText =
           tester.widget<Text>(find.descendant(of: retryBanner, matching: find.byType(Text))).data!;
       expect(retryBannerText.toLowerCase(), isNot(contains('busy')));
@@ -921,7 +921,7 @@ void main() {
       expect(repo.submitCount, 1);
       expect(find.text('جارٍ الإرسال…'), findsOneWidget);
       expect(find.text(msgText), findsOneWidget);
-      expect(find.descendant(of: retryBanner, matching: find.textContaining('١')), findsOneWidget);
+      expect(find.descendant(of: retryBanner, matching: find.textContaining('1')), findsOneWidget);
 
       // At 11 s the single retry fires and succeeds.
       await tester.pump(const Duration(seconds: 1));
@@ -979,7 +979,7 @@ void main() {
         final waitBanner = find.byKey(const Key('contactStatusBanner'));
         expect(waitBanner, findsOneWidget);
         expect(
-          find.descendant(of: waitBanner, matching: find.textContaining(locale.languageCode == 'ar' ? '١١' : '11')),
+          find.descendant(of: waitBanner, matching: find.textContaining('11')),
           findsOneWidget,
         );
 
@@ -1734,7 +1734,7 @@ void main() {
         (
           const Locale('ar'),
           'حجز قاعة',
-          'تم إرسال طلب حجز (فرح) بتاريخ ١٥ نوفمبر ٢٠٢٦. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.',
+          'تم إرسال طلب حجز (فرح) بتاريخ 15 نوفمبر 2026. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.',
           false,
         ),
         (

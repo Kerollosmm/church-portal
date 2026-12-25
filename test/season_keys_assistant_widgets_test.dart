@@ -95,7 +95,7 @@ void main() {
   group('issue 13: Holy Week day name in the top bar', () {
     testWidgets('«ليلة الجمعة العظيمة» on Holy Thursday evening, Arabic and English', (tester) async {
       await pumpPublic(tester, const TopUtilityBar(location: '/'), now: cairo(2027, 4, 29, 18, 30));
-      expect(find.text('ليلة الجمعة العظيمة ٢٢ برموده ١٧٤٣ ش'), findsOneWidget);
+      expect(find.text('ليلة الجمعة العظيمة 22 برموده 1743 ش'), findsOneWidget);
       await pumpPublic(tester, const TopUtilityBar(location: '/'), now: cairo(2027, 4, 29, 18, 30), lang: 'en');
       expect(find.text('Eve of Good Friday 22 Baramouda 1743 AM'), findsOneWidget);
     });

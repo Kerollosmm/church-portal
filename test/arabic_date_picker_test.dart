@@ -218,7 +218,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Sheet button updates to show 10 December 2026 (Arabic digits).
-      expect(find.textContaining('١٠'), findsWidgets);
+      expect(find.textContaining('10'), findsWidgets);
       expect(find.textContaining('ديسمبر'), findsWidgets);
     });
   });

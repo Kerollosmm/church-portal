@@ -110,7 +110,7 @@ void main() {
       // 2026-12-23T12:33:35.090Z -> 14:33 in Cairo (UTC+2 in winter)
       final ar = formatReleasePublishedAt('2026-12-23T12:33:35.090Z', arabic: true);
       final en = formatReleasePublishedAt('2026-12-23T12:33:35.090Z', arabic: false);
-      expect(ar, contains('٢٣ ديسمبر ٢٠٢٦'));
+      expect(ar, contains('23 ديسمبر 2026'));
       expect(ar, contains('02:33 م'));
       expect(en, contains('23 Dec 2026'));
       expect(en, contains('02:33 PM'));

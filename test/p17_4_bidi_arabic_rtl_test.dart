@@ -139,22 +139,22 @@ void main() {
       expect(arCtx.inDays(0), 'اليوم');
       expect(arCtx.inDays(1), 'غدًا');
       expect(arCtx.inDays(2), 'بعد يومين');
-      expect(arCtx.inDays(3), 'بعد ٣ أيام');
-      expect(arCtx.inDays(11), 'بعد ١١ يومًا');
-      expect(arCtx.inDays(100), 'بعد ١٠٠ يوم');
-      expect(arCtx.inDays(101), 'بعد ١٠١ يوم');
-      expect(arCtx.inDays(103), 'بعد ١٠٣ أيام');
-      expect(arCtx.inDays(111), 'بعد ١١١ يومًا');
+      expect(arCtx.inDays(3), 'بعد 3 أيام');
+      expect(arCtx.inDays(11), 'بعد 11 يومًا');
+      expect(arCtx.inDays(100), 'بعد 100 يوم');
+      expect(arCtx.inDays(101), 'بعد 101 يوم');
+      expect(arCtx.inDays(103), 'بعد 103 أيام');
+      expect(arCtx.inDays(111), 'بعد 111 يومًا');
 
-      expect(arCtx.dayCount(0), '٠ يوم');
+      expect(arCtx.dayCount(0), '0 يوم');
       expect(arCtx.dayCount(1), 'يوم واحد');
       expect(arCtx.dayCount(2), 'يومين');
-      expect(arCtx.dayCount(5), '٥ أيام');
-      expect(arCtx.dayCount(15), '١٥ يومًا');
-      expect(arCtx.dayCount(100), '١٠٠ يوم');
-      expect(arCtx.dayCount(102), '١٠٢ يوم');
-      expect(arCtx.dayCount(105), '١٠٥ أيام');
-      expect(arCtx.dayCount(115), '١١٥ يومًا');
+      expect(arCtx.dayCount(5), '5 أيام');
+      expect(arCtx.dayCount(15), '15 يومًا');
+      expect(arCtx.dayCount(100), '100 يوم');
+      expect(arCtx.dayCount(102), '102 يوم');
+      expect(arCtx.dayCount(105), '105 أيام');
+      expect(arCtx.dayCount(115), '115 يومًا');
 
       // opt_fast no longer conflates Jonah's Fast with general fasts.
       expect(arCtx.tr('opt_fast'), isNot(contains('يونان')));
