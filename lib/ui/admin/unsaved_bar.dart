@@ -13,6 +13,7 @@ class UnsavedBar extends StatelessWidget {
   final VoidCallback onCancel;
   final bool saving;
   final bool disabled;
+  final bool saveDisabled;
   final Key? saveKey;
   final Key? cancelKey;
   final String? message;
@@ -26,6 +27,7 @@ class UnsavedBar extends StatelessWidget {
     required this.onCancel,
     this.saving = false,
     this.disabled = false,
+    this.saveDisabled = false,
     this.saveKey,
     this.cancelKey,
     this.message,
@@ -37,7 +39,8 @@ class UnsavedBar extends StatelessWidget {
   Widget build(BuildContext context) {
     registerAdminStrings();
     if (!dirty) return const SizedBox.shrink();
-    final isDisabled = saving || disabled;
+    final isCancelDisabled = saving || disabled;
+    final isSaveDisabled = saving || disabled || saveDisabled;
 
     return Material(
       key: const ValueKey('unsaved-bar'),
@@ -80,13 +83,13 @@ class UnsavedBar extends StatelessWidget {
                   TextButton(
                     key: cancelKey ?? const ValueKey('unsaved-bar-cancel'),
                     style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                    onPressed: isDisabled ? null : onCancel,
+                    onPressed: isCancelDisabled ? null : onCancel,
                     child: Text(cancelLabel ?? context.tr('cancel')),
                   ),
                   FilledButton(
                     key: saveKey ?? const ValueKey('unsaved-bar-save'),
                     style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-                    onPressed: isDisabled ? null : onSave,
+                    onPressed: isSaveDisabled ? null : onSave,
                     child: saving
                         ? Row(
                             mainAxisSize: MainAxisSize.min,

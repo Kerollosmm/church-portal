@@ -1237,7 +1237,8 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                 bottomNavigationBar: UnsavedBar(
                   dirty: _dirty,
                   saving: _saving,
-                  disabled: _actionGuard.isBusy || !isProdAdminEnvironment(),
+                  disabled: _actionGuard.isBusy,
+                  saveDisabled: !isProdAdminEnvironment(),
                   onSave: _saveSettings,
                   onCancel: _discardSettings,
                   saveKey: const ValueKey('save-settings'),

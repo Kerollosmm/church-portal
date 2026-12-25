@@ -257,6 +257,21 @@ void main() {
       final delBtn = tester.widget<Widget>(find.byKey(const ValueKey('delete-r1')));
       expect(delBtn is IconButton ? delBtn.onPressed : (delBtn as ButtonStyleButton).onPressed, isNull);
       expect(repo.savedDocs, isEmpty);
+
+      // Flipping a setting makes the bar dirty: Save stays blocked, Discard stays usable.
+      await tester.tap(find.byKey(const ValueKey('push-master-switch')));
+      await tester.pumpAndSettle();
+      final saveBtn = tester.widget<FilledButton>(find.byKey(const ValueKey('save-settings')));
+      final discardBtn = tester.widget<TextButton>(find.byKey(const ValueKey('discard-settings')));
+      expect(saveBtn.onPressed, isNull);
+      expect(discardBtn.onPressed, isNotNull);
+
+      await tester.tap(find.byKey(const ValueKey('discard-settings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('unsaved-bar')), findsNothing);
+      expect(repo.savedDocs, isEmpty);
     });
   });
 }
