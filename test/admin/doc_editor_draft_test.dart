@@ -31,29 +31,23 @@ class _TestDraftStorage implements DraftKeyValueStorage {
   List<String> keys() => data.keys.toList();
 }
 
-Future<void> _pumpEditor(
-  WidgetTester tester,
-  AdminDraftStore store,
-  CollectionDef def,
-  Map<String, dynamic> data, {
-  bool popOnSave = false,
-  Locale locale = const Locale('en'),
-  String? docId,
-}) {
+typedef _EditorCase = ({CollectionDef def, String docId, Map<String, dynamic> data});
+
+Future<void> _pumpEditor(WidgetTester tester, AdminDraftStore store, _EditorCase cfg) {
   return tester.pumpWidget(adminTestApp(
     DocEditor(
-      title: def.id,
+      title: cfg.def.id,
       help: '',
-      fields: def.fields,
-      def: def,
-      docId: docId,
-      data: data,
+      fields: cfg.def.fields,
+      def: cfg.def,
+      docId: cfg.docId,
+      data: cfg.data,
       draftUid: 'u1',
       draftStore: store,
       onSave: (_) async {},
-      popOnSave: popOnSave,
+      popOnSave: false,
     ),
-    locale: locale,
+    locale: const Locale('en'),
   ));
 }
 
@@ -119,9 +113,7 @@ Future<void> _testDebounceFlushAndDiscardClears(WidgetTester tester) async {
   await _pumpEditor(
     tester,
     store,
-    def,
-    const {'name': 'الأصل', 'status': 'serving'},
-    docId: 'p2',
+    (def: def, docId: 'p2', data: const {'name': 'الأصل', 'status': 'serving'}),
   );
   await tester.pumpAndSettle();
 
@@ -244,9 +236,7 @@ Future<void> _testBoolMutationSchedulesDraftSave(WidgetTester tester) async {
   await _pumpEditor(
     tester,
     store,
-    def,
-    const {'titleAr': 'خبر', 'active': true},
-    docId: 'a-bool',
+    (def: def, docId: 'a-bool', data: const {'titleAr': 'خبر', 'active': true}),
   );
   await tester.pumpAndSettle();
 
