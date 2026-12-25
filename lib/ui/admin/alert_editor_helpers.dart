@@ -89,7 +89,7 @@ AlertPreviewLinkStatus evaluateAlertPreviewLink(
 }) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return AlertPreviewLinkStatus.none;
-  if (!isValidUrl(trimmed, allowPath: true)) return AlertPreviewLinkStatus.invalid;
+  if (!isValidUrl(trimmed, allowPath: true, publicRouteOnly: true)) return AlertPreviewLinkStatus.invalid;
   if (!isInternalAppLink(trimmed)) return AlertPreviewLinkStatus.valid;
   if (canonicalRoute(trimmed) == null) return AlertPreviewLinkStatus.invalid;
   final resolved = resolvePublicLink(

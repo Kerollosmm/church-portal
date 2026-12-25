@@ -4,6 +4,7 @@
 
 import 'dart:convert';
 
+import 'custom_content.dart' show BlockTypes;
 import 'media.dart';
 import 'models.dart' show parseDate;
 
@@ -39,18 +40,28 @@ const ownerOnlyAssistantRevisionKeys = {
 };
 
 /// Keys on `settings/features` whose revisions require owner role.
-/// Combines plan-specified keys and Firestore `validFeatures` owner-only keys.
+/// Matches `ownerOnlyFeaturesKeys()` in `firestore.rules`.
 const ownerOnlyFeaturesRevisionKeys = {
   'englishEnabled',
   'errorReporting',
-  'assistantEnabled',
   'push',
   'pushVapidKey',
   'venues',
   'audiences',
   'seasonVerses',
+  'installPrompt',
+  'installTitleAr',
+  'installTitleEn',
+  'installBodyAr',
+  'installBodyEn',
   'installAndroidUrl',
   'installAndroidUrl32',
+  'installApkVersion',
+  'installApkBuild',
+  'installApkSizeMb',
+  'installApkSize32Mb',
+  'installReshowDays',
+  'installRemindDays',
 };
 
 /// Top-level `settings/features` keys managed by `BannerScreen`.
@@ -228,6 +239,28 @@ class AdminRevision {
       };
 }
 
+bool _hasDonationBlock(Object? rawBlocks) {
+  if (rawBlocks is! List) return false;
+  for (final block in rawBlocks) {
+    if (block is Map && block['type'] == BlockTypes.donation) return true;
+  }
+  return false;
+}
+
+bool _isDonationPageRevision(
+  String collection,
+  String docId,
+  Map<String, dynamic> before,
+  Map<String, dynamic> after,
+) {
+  if (collection != 'pages') return false;
+  return docId == 'donations' ||
+      before['slug'] == 'donations' ||
+      after['slug'] == 'donations' ||
+      _hasDonationBlock(before['blocks']) ||
+      _hasDonationBlock(after['blocks']);
+}
+
 /// Computes a compact changed-fields revision from [before] to [after].
 /// Returns `null` if nothing changed or the serialized snapshot exceeds limits.
 AdminRevision? buildRevisionPayload(
@@ -269,6 +302,7 @@ AdminRevision? buildRevisionPayload(
   final affected = {...previous.keys, ...removedKeys};
   final isOwnerOnly = ownerOnlyRevisionPaths.contains(docPath) ||
       ownerOnlyRevisionCollections.contains(collection) ||
+      _isDonationPageRevision(collection, docId, before, after) ||
       (docPath == 'settings/features' && affected.any(ownerOnlyFeaturesRevisionKeys.contains)) ||
       (docPath == 'settings/assistant' && affected.any(ownerOnlyAssistantRevisionKeys.contains)) ||
       (ownerOnlyKeys.isNotEmpty && affected.any(ownerOnlyKeys.contains));

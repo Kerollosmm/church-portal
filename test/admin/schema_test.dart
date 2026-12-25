@@ -233,6 +233,11 @@ void main() {
         // Today form (ADR-044): 20 church events go after the other Today keys.
         ({'liveEnabled': true, 'dayEvents': ['e'], 'liveBadgeHideOnHome': false}, [{'liveEnabled': true, 'liveBadgeHideOnHome': false}, {'dayEvents': ['e']}]),
         ({'liveEnabled': false, 'dayEvents': []}, [{'liveEnabled': false, 'dayEvents': []}]),
+        // Church form (PR-23.3): phones and altars (<= 10 each) save separately.
+        (
+          {'nameAr': 'c', 'phones': [{'number': '035368888'}], 'altars': [{'nameAr': 'm'}]},
+          [{'nameAr': 'c'}, {'phones': [{'number': '035368888'}]}, {'altars': [{'nameAr': 'm'}]}],
+        ),
         // Empty or cleared lists cost almost nothing: they stay in the first write.
         ({'nameAr': 'x', 'gallery': [], 'extraFields': null}, [{'nameAr': 'x', 'gallery': [], 'extraFields': null}]),
       ];

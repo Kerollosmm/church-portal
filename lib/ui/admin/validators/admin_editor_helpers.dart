@@ -80,11 +80,12 @@ String searchableText(Map<String, dynamic> data) =>
 /// validGallery / validExtraFields; ADR-020). `dayEvents` (settings/features,
 /// «اليوم والبث المباشر»): 20 events with end dates plus any other changed
 /// Today key (strip, live switch…) in one write exceeds it too (ADR-044).
-const separatelySavedKeys = ['gallery', 'extraFields', 'blocks', 'dayEvents'];
+const separatelySavedKeys = ['gallery', 'extraFields', 'blocks', 'dayEvents', 'phones', 'altars'];
 
 /// Splits a save [payload] into writes made one after the other: everything
 /// else first (it creates a new document), then each non-empty list in
-/// [separatelySavedKeys] order (`gallery`, `extraFields`, `blocks`, `dayEvents`).
+/// [separatelySavedKeys] order (`gallery`, `extraFields`, `blocks`,
+/// `dayEvents`, `phones`, `altars`).
 /// Empty or cleared lists cost almost nothing and stay in the first write.
 /// Empty writes are dropped.
 List<Map<String, dynamic>> splitSavePayload(Map<String, dynamic> payload) {
