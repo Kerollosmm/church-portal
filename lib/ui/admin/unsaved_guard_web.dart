@@ -1,153 +1,88 @@
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
+
 import 'package:flutter/foundation.dart';
 import 'package:web/web.dart' as web;
 
-typedef DiscardHandler = Future<bool> Function();
+import 'web_guards_port.dart';
 
-int _dirtyCount = 0;
-final List<VoidCallback> _flushCallbacks = [];
-final List<DiscardHandler> _discardHandlers = [];
-bool _beforeUnloadAttached = false;
-bool _popstateAttached = false;
-JSFunction? _beforeUnloadJsListener;
-JSFunction? _pageHideJsListener;
-JSFunction? _visHideJsListener;
-JSFunction? _popstateJsListener;
+export 'web_guards_port.dart' show DiscardHandler;
 
-void _runFlushCallbacks() {
-  for (final cb in List<VoidCallback>.of(_flushCallbacks)) {
+class _UnsavedWindowPort implements WebWindowPort {
+  const _UnsavedWindowPort();
+
+  @override
+  String get visibilityState => web.document.visibilityState;
+
+  @override
+  bool get isSentinelOnTop {
     try {
-      cb();
+      final state = web.window.history.state;
+      if (state == null || !state.isA<JSObject>()) return false;
+      final val = (state as JSObject)['_unsavedGuard'];
+      return val != null && val.isA<JSBoolean>() && (val as JSBoolean).toDart;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  void pushSentinel() {
+    try {
+      final stateObj = JSObject();
+      stateObj['_unsavedGuard'] = true.toJS;
+      web.window.history.pushState(stateObj, '', web.window.location.href);
     } catch (_) {}
   }
-}
 
-bool _ignoringInternalPop = false;
-bool _handlingPop = false;
+  @override
+  void historyBack() => web.window.history.back();
 
-bool _isSentinelOnTop() {
-  try {
-    final state = web.window.history.state;
-    if (state == null) return false;
-    if (state.isA<JSObject>()) {
-      final obj = state as JSObject;
-      final val = obj['_unsavedGuard'];
-      return val != null && val.isA<JSBoolean>() && (val as JSBoolean).toDart;
-    }
-  } catch (_) {}
-  return false;
-}
+  @override
+  VoidCallback addWindowListener(String type, WebEventListener listener, {bool capture = false}) {
+    final jsListener = ((web.Event _) => listener()).toJS;
+    web.window.addEventListener(type, jsListener, capture.toJS);
+    return () => web.window.removeEventListener(type, jsListener, capture.toJS);
+  }
 
-void _pushSentinel() {
-  try {
-    final stateObj = JSObject();
-    stateObj['_unsavedGuard'] = true.toJS;
-    web.window.history.pushState(stateObj, '', web.window.location.href);
-  } catch (_) {}
-}
+  @override
+  VoidCallback addDocumentListener(String type, WebEventListener listener) {
+    final jsListener = ((web.Event _) => listener()).toJS;
+    web.document.addEventListener(type, jsListener);
+    return () => web.document.removeEventListener(type, jsListener);
+  }
 
-void _ensureListeners() {
-  if (!_beforeUnloadAttached) {
-    _beforeUnloadAttached = true;
-    _beforeUnloadJsListener = ((web.Event event) {
-      _runFlushCallbacks();
-      if (_dirtyCount > 0) {
+  @override
+  VoidCallback addBeforeUnloadListener(void Function(void Function() preventDefault) listener) {
+    final jsListener = ((web.Event event) {
+      listener(() {
         try {
           event.preventDefault();
           (event as web.BeforeUnloadEvent).returnValue = '';
         } catch (_) {}
-      }
+      });
     }).toJS;
-    web.window.addEventListener('beforeunload', _beforeUnloadJsListener);
-    _pageHideJsListener = ((web.Event _) => _runFlushCallbacks()).toJS;
-    web.window.addEventListener('pagehide', _pageHideJsListener);
-    _visHideJsListener = ((web.Event _) {
-      if (web.document.visibilityState == 'hidden') _runFlushCallbacks();
+    web.window.addEventListener('beforeunload', jsListener);
+    return () => web.window.removeEventListener('beforeunload', jsListener);
+  }
+
+  @override
+  VoidCallback addPopStateListener(void Function(void Function() stopImmediate) listener) {
+    final jsListener = ((web.Event event) {
+      listener(event.stopImmediatePropagation);
     }).toJS;
-    web.document.addEventListener('visibilitychange', _visHideJsListener);
-  }
-
-  if (!_popstateAttached) {
-    _popstateAttached = true;
-    _popstateJsListener = ((web.Event event) {
-      if (_ignoringInternalPop) {
-        _ignoringInternalPop = false;
-        event.stopImmediatePropagation();
-        return;
-      }
-      if (_dirtyCount <= 0 || _discardHandlers.isEmpty) return;
-
-      event.stopImmediatePropagation();
-      if (_handlingPop) return;
-
-      _triggerPopGuard();
-    }).toJS;
-    web.window.addEventListener('popstate', _popstateJsListener, true.toJS);
+    web.window.addEventListener('popstate', jsListener, true.toJS);
+    return () => web.window.removeEventListener('popstate', jsListener, true.toJS);
   }
 }
 
-Future<bool> _triggerPopGuard() async {
-  if (_discardHandlers.isEmpty || _handlingPop) return false;
-  _handlingPop = true;
-  try {
-    final handler = _discardHandlers.last;
-    final discard = await handler();
-    if (!discard) {
-      _pushSentinel();
-    }
-    return discard;
-  } finally {
-    _handlingPop = false;
-  }
-}
+final UnsavedWebGuardController _controller = UnsavedWebGuardController(const _UnsavedWindowPort());
 
-void registerDirtyToken() {
-  final wasZero = _dirtyCount == 0;
-  _dirtyCount++;
-  _ensureListeners();
-  if (wasZero) {
-    _pushSentinel();
-  }
-}
-
-void unregisterDirtyToken() {
-  if (_dirtyCount > 0) {
-    _dirtyCount--;
-    if (_dirtyCount == 0) {
-      if (_isSentinelOnTop()) {
-        _ignoringInternalPop = true;
-        web.window.history.back();
-      }
-    }
-  }
-}
-
-void registerDiscardHandler(DiscardHandler handler) {
-  _discardHandlers.add(handler);
-}
-
-void unregisterDiscardHandler(DiscardHandler handler) {
-  _discardHandlers.remove(handler);
-}
-
-VoidCallback addBeforeUnloadFlush(VoidCallback callback) {
-  _flushCallbacks.add(callback);
-  _ensureListeners();
-  return () => _flushCallbacks.remove(callback);
-}
-
-int get debugDirtyTokenCount => _dirtyCount;
-
-void debugTriggerBeforeUnload() {
-  for (final cb in List<VoidCallback>.of(_flushCallbacks)) {
-    try {
-      cb();
-    } catch (_) {}
-  }
-}
-
-Future<bool> debugSimulatePopState() async {
-  if (_dirtyCount <= 0 || _discardHandlers.isEmpty || _handlingPop) return false;
-  return _triggerPopGuard();
-}
+void registerDirtyToken() => _controller.registerDirtyToken();
+void unregisterDirtyToken() => _controller.unregisterDirtyToken();
+void registerDiscardHandler(DiscardHandler handler) => _controller.registerDiscardHandler(handler);
+void unregisterDiscardHandler(DiscardHandler handler) => _controller.unregisterDiscardHandler(handler);
+VoidCallback addBeforeUnloadFlush(VoidCallback callback) => _controller.addBeforeUnloadFlush(callback);
+int get debugDirtyTokenCount => _controller.dirtyTokenCount;
+void debugTriggerBeforeUnload() => _controller.debugTriggerBeforeUnload();
+Future<bool> debugSimulatePopState() => _controller.debugSimulatePopState();

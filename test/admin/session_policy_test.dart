@@ -72,12 +72,14 @@ void main() {
                 enabled: enabled,
                 unsaved: unsaved,
                 onSignOut: () => signedOut++,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: const [
-                    Text('Dashboard Content'),
-                    TextField(key: ValueKey('guard-draft-input')),
-                  ],
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: const [
+                      Text('Dashboard Content'),
+                      TextField(key: ValueKey('guard-draft-input')),
+                    ],
+                  ),
                 ),
               ),
             ),
