@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../domain/app_install.dart' show InstallOs;
-import '../../domain/rules.dart' show toArabicDigits;
 
 /// Strings only this deferred chunk uses (registered before it builds).
 const Map<String, List<String>> installGuideStrings = {
@@ -52,7 +51,7 @@ const Map<String, List<String>> installGuideStrings = {
   'apkGuideStep4Title': ['تحذير Google Play Protect', 'Google Play Protect'],
   'apkGuideStep4Body': ['قد يقترح فحص التطبيق — اسمح بالفحص. إذا قال إنه لا يعرف المطوّر: «مزيد من التفاصيل» ← «التثبيت على أي حال». هذا طبيعي لتطبيق من خارج المتجر', 'Google Play Protect may offer to scan the app — allow the scan. If it says the developer is unknown: "More details" → "Install anyway". Normal for an app from outside the store'],
   'apkGuideStep5Title': ['افتح التطبيق وأعد الأمان', 'Open the app & restore security'],
-  'apkGuideStep5Body': ['افتح التطبيق، ثم (اختياري وأكثر أمانًا) ارجع إلى الإعدادات ← التطبيقات ← نفس التطبيق الذي سمحت له في الخطوة ٣ (المتصفح أو مدير الملفات) ← «تثبيت التطبيقات غير المعروفة» وأوقف «السماح من هذا المصدر»', 'Open the app, then (optional, safer) go to Settings → Apps → the same app you allowed in step 3 (browser or file manager) → "Install unknown apps" and switch "Allow from this source" off again'],
+  'apkGuideStep5Body': ['افتح التطبيق، ثم (اختياري وأكثر أمانًا) ارجع إلى الإعدادات ← التطبيقات ← نفس التطبيق الذي سمحت له في الخطوة 3 (المتصفح أو مدير الملفات) ← «تثبيت التطبيقات غير المعروفة» وأوقف «السماح من هذا المصدر»', 'Open the app, then (optional, safer) go to Settings → Apps → the same app you allowed in step 3 (browser or file manager) → "Install unknown apps" and switch "Allow from this source" off again'],
   'apkGuidePlaceholderCaption': ['صورة توضيحية للخطوة {n}', 'Illustration for step {n}'],
   'apkGuideSafetyBoxTitle': ['للأمان والسلامة', 'For your safety'],
   'apkGuideSafetyBox1': ['حمّل التطبيق من موقع الكنيسة فقط، لا من ملفات مرسلة على واتساب أو فيسبوك', 'Only download the app from the church website, never from forwarded files on WhatsApp or Facebook'],
@@ -174,8 +173,8 @@ class _ApkInstallGuideSheetState extends State<_ApkInstallGuideSheet> {
                   // Step indicator text
                   Text(
                     context.tr('apkGuideStep', {
-                      'current': context.isAr ? toArabicDigits('${_currentStep + 1}') : '${_currentStep + 1}',
-                      'total': context.isAr ? toArabicDigits('$_totalSteps') : '$_totalSteps',
+                      'current': '${_currentStep + 1}',
+                      'total': '$_totalSteps',
                     }),
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
@@ -421,7 +420,7 @@ class _ApkInstallGuideSheetState extends State<_ApkInstallGuideSheet> {
           Icon(Icons.touch_app_outlined, size: 40, color: pal.goldText.withValues(alpha: 0.7)),
           const SizedBox(height: 8),
           Text(
-            context.tr('apkGuidePlaceholderCaption', {'n': context.isAr ? toArabicDigits('$stepNum') : '$stepNum'}),
+            context.tr('apkGuidePlaceholderCaption', {'n': '$stepNum'}),
             style: TextStyle(
               fontSize: 13,
               color: pal.muted,
@@ -633,7 +632,7 @@ Widget _buildIosStep({
         ),
         alignment: Alignment.center,
         child: Text(
-          context.isAr ? toArabicDigits('$number') : '$number',
+          '$number',
           style: TextStyle(
             color: pal.onBar,
             fontWeight: FontWeight.bold,

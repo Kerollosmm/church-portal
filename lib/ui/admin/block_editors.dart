@@ -4,7 +4,6 @@ import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../domain/custom_content.dart'
     show ListStyles, detailsBodyMax, detailsSummaryMax, listBlockMaxItems, listItemMax;
-import '../../domain/rules.dart' show toArabicDigits;
 
 /// Mutable editor state for a single bilingual item inside a list block.
 class ListItemDraft {
@@ -71,7 +70,7 @@ class ListBlockEditor extends StatelessWidget {
   Widget build(BuildContext context) {
     final ar = context.isAr;
     final countText = ar
-        ? '${toArabicDigits('${items.length}')} من ${toArabicDigits('$listBlockMaxItems')}'
+        ? '${items.length} من $listBlockMaxItems'
         : '${items.length} / $listBlockMaxItems';
 
     return Column(
@@ -158,7 +157,7 @@ class ListBlockEditor extends StatelessWidget {
                       maxLines: null,
                       textDirection: TextDirection.rtl,
                       decoration: InputDecoration(
-                        labelText: '${context.tr('listItemArLabel')} ${ar ? toArabicDigits('${i + 1}') : '${i + 1}'}',
+                        labelText: '${context.tr('listItemArLabel')} ${i + 1}',
                         errorText: itemErrorText?.call(i, false),
                       ),
                       onChanged: (_) => onChanged(),

@@ -890,7 +890,7 @@ void main() {
           expect(find.text('Sender One'), findsNothing);
           expect(
             find.text(isAr
-                ? 'تم نقل «Sender One» إلى المحذوفات مؤخرًا (يُحذف نهائيًا بعد ٣٠ يومًا)'
+                ? 'تم نقل «Sender One» إلى المحذوفات مؤخرًا (يُحذف نهائيًا بعد 30 يومًا)'
                 : 'Moved "Sender One" to Recently Deleted (permanently deleted after 30 days)'),
             findsOneWidget,
           );

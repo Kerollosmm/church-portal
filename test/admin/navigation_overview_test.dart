@@ -329,14 +329,14 @@ void main() {
       expect(find.text('مفعّل ✓'), findsOneWidget);
       expect(find.byKey(const ValueKey('adv-vapid-queues')), findsOneWidget);
       // Cap reached banner appears when cronQueue.capReached == true
-      expect(find.textContaining('١٠٠٠ تذكير'), findsOneWidget);
+      expect(find.textContaining('1000 تذكير'), findsOneWidget);
 
       // Invalid VAPID key shows validation error without saving
       await tester.enterText(find.byKey(const ValueKey('vapid')), 'short-bad-key');
       await tester.tap(find.byKey(const ValueKey('adv-save-vapid')));
       await tester.pumpAndSettle();
       expect(repo.savedPaths, isNot(contains('settings/features')));
-      expect(find.textContaining('٨٠–١٠٠'), findsOneWidget);
+      expect(find.textContaining('80–100'), findsOneWidget);
 
       // Valid VAPID key saves to settings/features
       final validKey = 'B' * 87;
@@ -419,8 +419,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // First (stale cache) snapshot shows both rows late.
-      expect(find.text('تأخر تفريغ طابور الاشتراكات (أكثر من ٤٥ دقيقة)'), findsOneWidget);
-      expect(find.text('تأخر مجدول التذكيرات (أكثر من ٧ ساعات)'), findsOneWidget);
+      expect(find.text('تأخر تفريغ طابور الاشتراكات (أكثر من 45 دقيقة)'), findsOneWidget);
+      expect(find.text('تأخر مجدول التذكيرات (أكثر من 7 ساعات)'), findsOneWidget);
       expect(find.text('تفريغ طابور الاشتراكات يعمل بانتظام'), findsNothing);
       expect(find.text('مجدول التذكيرات يعمل بانتظام'), findsNothing);
 
@@ -433,8 +433,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('تفريغ طابور الاشتراكات يعمل بانتظام'), findsOneWidget);
-      expect(find.text('تأخر تفريغ طابور الاشتراكات (أكثر من ٤٥ دقيقة)'), findsNothing);
-      expect(find.text('تأخر مجدول التذكيرات (أكثر من ٧ ساعات)'), findsOneWidget);
+      expect(find.text('تأخر تفريغ طابور الاشتراكات (أكثر من 45 دقيقة)'), findsNothing);
+      expect(find.text('تأخر مجدول التذكيرات (أكثر من 7 ساعات)'), findsOneWidget);
 
       // Fresh meta/push_plan arrives -> plan row flips from late to OK.
       repo.emitDoc('meta/push_plan', {
@@ -443,7 +443,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('مجدول التذكيرات يعمل بانتظام'), findsOneWidget);
-      expect(find.text('تأخر مجدول التذكيرات (أكثر من ٧ ساعات)'), findsNothing);
+      expect(find.text('تأخر مجدول التذكيرات (أكثر من 7 ساعات)'), findsNothing);
     });
 
     testWidgets('WebPushHealthRows refreshes age every minute, re-binds on repo change, and fits 320px RTL/LTR',
@@ -488,7 +488,7 @@ void main() {
       currentUtc = currentUtc.add(const Duration(minutes: 1));
       await tester.pump(const Duration(minutes: 1));
 
-      expect(find.text('تأخر تفريغ طابور الاشتراكات (أكثر من ٤٥ دقيقة)'), findsOneWidget);
+      expect(find.text('تأخر تفريغ طابور الاشتراكات (أكثر من 45 دقيقة)'), findsOneWidget);
 
       // Swapping repo re-binds subscriptions and resets stale cached data (English LTR check).
       final repoB = StreamingDocBackend(initialDocs: {

@@ -11,7 +11,6 @@ import '../../core/theme.dart';
 import '../../domain/custom_content.dart';
 import '../../domain/features.dart' show Sections;
 import '../../domain/media.dart';
-import '../../domain/rules.dart' show toArabicDigits;
 import '../../state/providers.dart';
 import '../widgets/cards.dart' show ShareLinkButton;
 import '../widgets/common.dart';
@@ -323,7 +322,6 @@ class _ListBlockView extends StatelessWidget {
     if (items.isEmpty) return const SizedBox.shrink();
 
     final numbered = block.listStyle == ListStyles.numbered;
-    final ar = context.isAr;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -335,7 +333,7 @@ class _ListBlockView extends StatelessWidget {
               children: [
                 if (numbered)
                   Text(
-                    ar ? '${toArabicDigits('${i + 1}')}.' : '${i + 1}.',
+                    '${i + 1}.',
                     style: TextStyle(
                       fontSize: 16,
                       height: 1.75,

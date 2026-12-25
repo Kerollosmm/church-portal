@@ -10,7 +10,6 @@ import '../../data/media_repository.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart';
 import '../../domain/features.dart' show FeatureSettings;
-import '../../domain/rules.dart' show toArabicDigits;
 import '../../state/providers.dart';
 import '../pages/custom_page.dart' show PageBlockView;
 import '../widgets/common.dart' show kMaxContentWidth;
@@ -196,7 +195,7 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
                   _PreviewStatusPill(
                     key: const Key('preview-hidden-blocks-badge'),
                     label: context.tr('previewHiddenBlocksBadge', {
-                      'n': context.isAr ? toArabicDigits('$hiddenBlockCount') : '$hiddenBlockCount',
+                      'n': '$hiddenBlockCount',
                     }),
                     bg: context.pal.surface,
                     fg: context.pal.goldText,

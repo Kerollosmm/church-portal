@@ -37,7 +37,7 @@ import '../../domain/item_detail.dart' show facilityHasDetailContent;
 import '../../domain/media.dart';
 import '../../domain/models.dart';
 import '../../domain/revisions.dart';
-import '../../domain/rules.dart' show normalizeDigits, toArabicDigits;
+import '../../domain/rules.dart' show normalizeDigits;
 import '../../domain/schedule.dart' show liturgiesHiddenBy;
 import '../../domain/season_preset.dart';
 import '../../domain/season_schedule_templates.dart';
@@ -4104,8 +4104,8 @@ class DocEditorState extends State<DocEditor> {
   String _addObjectRowLabel(FieldDef f, int count) {
     if (f.key == 'blocks') {
       return context.tr('addBlockCount', {
-        'n': context.isAr ? toArabicDigits('$count') : '$count',
-        'max': context.isAr ? toArabicDigits('${f.maxRows}') : '${f.maxRows}',
+        'n': '$count',
+        'max': '${f.maxRows}',
       });
     }
     return context.tr(f.key == 'methods' ? 'addMethod' : 'addRow');
@@ -5640,7 +5640,7 @@ class _LooseDatePickerDialogState extends State<_LooseDatePickerDialog> {
                       DropdownMenuItem<int?>(
                         key: ValueKey('looseDate-day-$d'),
                         value: d,
-                        child: Text(ar ? toArabicDigits('$d') : '$d'),
+                        child: Text('$d'),
                       ),
                   ],
                   onChanged: (v) => setState(() => _day = v),
@@ -5693,8 +5693,7 @@ String? blockSnippetSummary({
     final first = _clipSnippet(items.first);
     if (items.length == 1) return first;
     final rest = items.length - 1;
-    final countStr = isAr ? toArabicDigits('$rest') : '$rest';
-    return '$first (+$countStr)';
+    return '$first (+$rest)';
   }
   String raw = '';
   if (type == BlockTypes.image) {

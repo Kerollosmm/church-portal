@@ -752,7 +752,7 @@ void main() {
           textAr: 'تجربة أول\u001eتجربة ثانٍ\u001eتجربة ثالث',
           isAr: true,
         ),
-        'تجربة أول (+٢)',
+        'تجربة أول (+2)',
       );
       expect(
         blockSnippetSummary(
@@ -767,7 +767,7 @@ void main() {
         textAr: '$longText\u001eتجربة ثانٍ',
         isAr: true,
       );
-      expect(longListSnippet, '${longText.substring(0, 40)}… (+١)');
+      expect(longListSnippet, '${longText.substring(0, 40)}… (+1)');
     });
 
     testWidgets('CollectionListScreen displays "فاضي، مش ظاهر للزوار" chip for categories without visible entries or visible section pages', (tester) async {

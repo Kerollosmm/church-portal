@@ -116,14 +116,14 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      final initialFound = find.text('إضافة فقرة (٠/٢٠)').evaluate().isNotEmpty;
-      await tester.ensureVisible(find.text('إضافة فقرة (٠/٢٠)'));
-      await tester.tap(find.text('إضافة فقرة (٠/٢٠)'));
+      final initialFound = find.text('إضافة فقرة (0/20)').evaluate().isNotEmpty;
+      await tester.ensureVisible(find.text('إضافة فقرة (0/20)'));
+      await tester.tap(find.text('إضافة فقرة (0/20)'));
       await tester.pumpAndSettle();
 
       expect({
         'initial': initialFound,
-        'afterAdd': find.text('إضافة فقرة (١/٢٠)').evaluate().isNotEmpty,
+        'afterAdd': find.text('إضافة فقرة (1/20)').evaluate().isNotEmpty,
         'noJargon': !adminStrings['detailsErrorSummaryLabel']![0].contains('بلوك'),
         'usesFaqra': adminStrings['detailsErrorSummaryLabel']![0].contains('فقرة'),
       }, {

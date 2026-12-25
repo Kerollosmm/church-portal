@@ -343,7 +343,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(DropdownButtonFormField<int?>, 'بدون يوم'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('٨').last);
+      await tester.tap(find.text('8').last);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('looseDate-ok')));
       await tester.pumpAndSettle();
