@@ -7,6 +7,7 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/error_privacy.dart';
+import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/ui/admin/notifications_admin.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -204,6 +205,8 @@ void _testScrubTextIsIdempotent() {
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
+  setUp(() => AdminEnvGuard.debugOverride = true);
+  tearDown(() => AdminEnvGuard.debugOverride = null);
 
   test('scrubText is idempotent for labeled and bearer tokens', _testScrubTextIsIdempotent);
   testWidgets('pending stream shows neutral loading instead of stopped flash', _testPendingStreamShowsNeutralLoading);

@@ -51,6 +51,11 @@
 
 يستخدم الموقع قياسًا خفيفًا للزيارات بدون ملفات تعريف ارتباط (cookies) عبر Cloudflare Web Analytics في `web/index.html` بعد اكتمال تحميل الصفحة (`window.load`):
 - لا يجمع أي بيانات شخصية أو سلاسل استعلام (query strings)، ولا يضيف أي كود إلى حزمة Dart، ويعمل فقط على النطاق الإنتاجي الأساسي (`maximos-domadios-church.web.app`) مع تجاهل `.firebaseapp.com` و`localhost` وروابط المعاينة والمسار الابتدائي `/admin`.
+
+### حماية بيئات المعاينة والتطوير داخل `/admin`
+
+- خارج النطاقين الرسميين (`https://maximos-domadios-church.web.app` و`https://maximos-domadios-church.pages.dev`) أو نسخ أندرويد الإنتاجية (`SENTRY_ENVIRONMENT=production`)، يُعرض شريط تحذيري أحمر (`NonProdAdminBanner`) يوضّح أن البيئة غير إنتاجية وأن باقي الشاشات ما زالت تكتب مباشرةً على `asafra-church-portal`.
+- تُحظر كتابة `settings/notifications` ومفاتيح الإشعارات الـ 7 داخل `settings/features` (`push`, `pushVapidKey`, `pushTypes`, `reminderLeads`, `reminderDefaultLead`, `reminderSources`, `notifyTypes`) في شاشة **«الإعلانات والإشعارات»** وبطاقة مفتاح VAPID في **«متقدم»**، بما يشمل نطاق `.firebaseapp.com` وروابط معاينة `pr-*.pages.dev` و`localhost`.
 - **إعداد المالك المطلوب:**
   1. أضف المتغير `CF_WEB_ANALYTICS_TOKEN` في **GitHub ← Settings ← Secrets and variables ← Actions ← Variables** بقيمة رمز الموقع من Cloudflare لـ `maximos-domadios-church.web.app`، ثم ادمج أي تغيير إلى `main` لتشغيل بناء الإنتاج وحقن الرمز في الموقع الحي.
   2. لأن الاستضافة على Firebase وليست خلف وكيل Cloudflare، لا تتوفر قواعد حظر الجمع (Rules) الخاصة بالوكيل؛ لذلك يظل التنقل الداخلي (SPA) إلى `/admin` بعد الدخول من صفحة عامة محسوبًا في البيانات الخام، ويُستبعد عند العرض بإضافة فلتر `/admin*` في لوحة Cloudflare Web Analytics.

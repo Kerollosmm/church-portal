@@ -4,6 +4,7 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/revisions.dart';
+import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
@@ -184,6 +185,8 @@ AdminRevision _featuresRevision() => AdminRevision(
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
+  setUp(() => AdminEnvGuard.debugOverride = true);
+  tearDown(() => AdminEnvGuard.debugOverride = null);
 
   group('1. FeaturesDocShell (_handleRevert)', () {
     testWidgets('rapid double tap opens 1 dialog, issues 1 revert, cancel shows no spinner, error releases lock',
