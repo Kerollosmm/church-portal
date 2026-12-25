@@ -354,7 +354,7 @@ void main() {
       expect(find.text('مارمرقس'), findsNothing);
       expect(repo.deletedIds, isEmpty);
       expect(isSoftDeleted(repo.collections['saints']!.firstWhere((d) => d.id == 's1').data), isTrue);
-      expect(find.text('تم نقل «مارمرقس» إلى المحذوفات مؤخرًا (يُحذف نهائيًا بعد ٣٠ يومًا)'), findsOneWidget);
+      expect(find.text('تم نقل «مارمرقس» إلى المحذوفات مؤخرًا (يُحذف نهائيًا بعد 30 يومًا)'), findsOneWidget);
       expect(find.byType(SnackBarAction), findsOneWidget);
 
       // Tap Undo -> restores row and clears deletedAt

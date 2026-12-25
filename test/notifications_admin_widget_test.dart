@@ -334,7 +334,7 @@ void main() {
     await tapKey(tester, 'src-day');
     await tapKey(tester, 'lead-1440');
     await tapKey(tester, 'lead-30');
-    expect(find.text('يمكن اختيار ٤ مدد على الأكثر. ألغِ واحدة أولًا.'), findsOneWidget);
+    expect(find.text('يمكن اختيار 4 مدد على الأكثر. ألغِ واحدة أولًا.'), findsOneWidget);
     await tapKey(tester, 'save-settings');
 
     final saved = repo.lastSave('settings/features')!;
@@ -712,8 +712,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // First (stale cache) snapshot renders late status for both rows.
-    expect(find.text('تأخر تفريغ طابور الاشتراكات (أكثر من ٤٥ دقيقة)'), findsOneWidget);
-    expect(find.text('تأخر مجدول التذكيرات (أكثر من ٧ ساعات)'), findsOneWidget);
+    expect(find.text('تأخر تفريغ طابور الاشتراكات (أكثر من 45 دقيقة)'), findsOneWidget);
+    expect(find.text('تأخر مجدول التذكيرات (أكثر من 7 ساعات)'), findsOneWidget);
     expect(find.text('تفريغ طابور الاشتراكات يعمل بانتظام'), findsNothing);
     expect(find.text('مجدول التذكيرات يعمل بانتظام'), findsNothing);
 
@@ -726,8 +726,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('تفريغ طابور الاشتراكات يعمل بانتظام'), findsOneWidget);
-    expect(find.text('تأخر تفريغ طابور الاشتراكات (أكثر من ٤٥ دقيقة)'), findsNothing);
-    expect(find.text('تأخر مجدول التذكيرات (أكثر من ٧ ساعات)'), findsOneWidget);
+    expect(find.text('تأخر تفريغ طابور الاشتراكات (أكثر من 45 دقيقة)'), findsNothing);
+    expect(find.text('تأخر مجدول التذكيرات (أكثر من 7 ساعات)'), findsOneWidget);
 
     // Fresh meta/push_plan flips plan row to OK.
     repo.emitDoc('meta/push_plan', {
@@ -736,7 +736,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('مجدول التذكيرات يعمل بانتظام'), findsOneWidget);
-    expect(find.text('تأخر مجدول التذكيرات (أكثر من ٧ ساعات)'), findsNothing);
+    expect(find.text('تأخر مجدول التذكيرات (أكثر من 7 ساعات)'), findsNothing);
   });
 
   testWidgets('ADR-162: seasons send time inside quiet hours (22:00-05:59) shows error and blocks save', (tester) async {
