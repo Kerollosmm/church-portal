@@ -4,6 +4,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/push.dart';
 import 'package:church_portal/domain/time_format.dart';
+import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/contact_admin.dart';
@@ -28,6 +29,8 @@ void main() {
     CairoTime.ensureInitialized();
     registerAdminStrings();
   });
+  setUp(() => AdminEnvGuard.debugOverride = true);
+  tearDown(() => AdminEnvGuard.debugOverride = null);
 
   group('admin_strings.dart Arabic slots', () {
     testWidgets(

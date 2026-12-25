@@ -7,6 +7,7 @@ import '../../data/app_release_source.dart';
 import '../../data/error_reporting.dart';
 import '../../domain/app_update.dart';
 import '../widgets/app_latest_release_card.dart';
+import 'admin_env_guard.dart';
 import 'admin_schema.dart';
 import 'admin_screens.dart';
 import 'admin_stream_error.dart';
@@ -163,6 +164,10 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
   }
 
   Future<void> _saveVapid() async {
+    if (isBlockedNonProdWrite('settings/features', const ['pushVapidKey'])) {
+      setState(() => _vapidError = context.tr('admin_nonProdWriteBlocked'));
+      return;
+    }
     final key = _vapidCtrl.text.trim();
     if (!isValidVapidKey(key)) {
       setState(() => _vapidError = context.tr('nm_errVapid'));
@@ -440,11 +445,21 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
                           alignment: AlignmentDirectional.centerStart,
                           child: FilledButton.icon(
                             key: const ValueKey('adv-save-vapid'),
-                            onPressed: _savingVapid ? null : _saveVapid,
+                            onPressed: (_savingVapid ||
+                                    isBlockedNonProdWrite('settings/features', const ['pushVapidKey']))
+                                ? null
+                                : _saveVapid,
                             icon: const Icon(Icons.save_outlined),
                             label: Text(context.tr('adv_saveVapid')),
                           ),
                         ),
+                        if (!isProdAdminEnvironment()) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            context.tr('admin_nonProdWriteBlocked'),
+                            style: TextStyle(color: context.pal.alert, fontSize: 12),
+                          ),
+                        ],
                         const Divider(height: 24),
                         Text(
                           context.tr('adv_queuesTitle'),

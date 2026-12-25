@@ -22,6 +22,7 @@ import '../widgets/offline_banner.dart';
 import '../widgets/poster_system.dart';
 import 'admin_access.dart';
 import 'admin_action_guard.dart';
+import 'admin_env_guard.dart';
 import 'admin_schema.dart';
 import 'admin_screens.dart';
 import 'admin_strings.dart';
@@ -338,7 +339,12 @@ class _AdminFrame extends ConsumerWidget {
         ),
         actions: [const LanguageToggle()],
       ),
-      body: child,
+      body: Column(
+        children: [
+          const NonProdAdminBanner(),
+          Expanded(child: child),
+        ],
+      ),
     );
   }
 }
@@ -1495,6 +1501,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
               drawer: wide ? null : Drawer(child: _nav(context, inDrawer: true)),
               body: Column(
                 children: [
+                  const NonProdAdminBanner(),
                   OfflineBanner(message: context.tr('adminOfflineBanner')),
                   Expanded(
                     child: wide

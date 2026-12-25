@@ -9,6 +9,7 @@ import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/push.dart';
+import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/ui/admin/notifications_admin.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -180,8 +181,14 @@ void main() {
         },
       };
 
-  setUp(() => repo = _FakeAdminRepo(seed()));
-  tearDown(() => repo.dispose());
+  setUp(() {
+    AdminEnvGuard.debugOverride = true;
+    repo = _FakeAdminRepo(seed());
+  });
+  tearDown(() {
+    AdminEnvGuard.debugOverride = null;
+    repo.dispose();
+  });
 
   Future<void> pump(WidgetTester tester, {Size size = const Size(1000, 4000), String role = 'owner', PushEnv? env, double textScale = 1}) async {
     tester.view.physicalSize = size;

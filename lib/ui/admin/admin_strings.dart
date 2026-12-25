@@ -286,6 +286,18 @@ const Map<String, List<String>> adminStrings = {
   'adv_sweepScanFailed': ['تعذر فحص الصور: {e}', 'Photo scan failed: {e}'],
   'adv_sweepDeleteFailed': ['تعذر حذف بعض الصور: {e}', 'Failed to delete some photos: {e}'],
   'adv_sweepBackfillFailed': ['تعذر تحديث روابط الصور: {e}', 'Failed to repair photo links: {e}'],
+  'admin_nonProdBannerGlobal': [
+    'بيئة غير إنتاجية: تم حظر حفظ الإشعارات ومفاتيح الإرسال هنا، لكن أي تعديل في باقي الشاشات يكتب مباشرةً على قاعدة البيانات الحية (asafra-church-portal).',
+    'Non-production environment: notification and push saves are blocked here, but edits on other screens still write directly to live asafra-church-portal.',
+  ],
+  'admin_nonProdBannerNotifications': [
+    'تم حظر حفظ الإشعارات ومفاتيح الإرسال خارج النطاقين الرسميين (maximos-domadios-church.web.app و maximos-domadios-church.pages.dev).',
+    'Notification and push saves are blocked outside maximos-domadios-church.web.app and maximos-domadios-church.pages.dev.',
+  ],
+  'admin_nonProdWriteBlocked': [
+    'لا يمكن حفظ إعدادات الإشعارات أو الإرسال من بيئة غير إنتاجية.',
+    'Cannot save notification or push settings from a non-production environment.',
+  ],
   'nm_vapidHint': [
     'من Firebase Console ← Project settings ← Cloud Messaging ← Web Push certificates. اتركه فارغًا إن لم يتوفر بعد (لن تعمل إشعارات المتصفح و iPhone بدونه).',
     'From Firebase Console → Project settings → Cloud Messaging → Web Push certificates. Leave empty if not available yet (browser & iPhone push need it).',
