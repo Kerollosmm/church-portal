@@ -208,28 +208,56 @@ void main() {
     }
 
     testWidgets(
-      'redirects /notifications/battery to /notifications on web (preserving query)',
+      'keeps /notifications/battery on web (preserving query) instead of redirecting',
       variant: const TargetPlatformVariant({TargetPlatform.android}),
       (tester) async {
       final router = await pumpRoutedApp(tester, isWeb: true);
       router.go('/notifications/battery?lang=en');
-      for (var i = 0; i < 20; i++) {
+      for (var i = 0; i < 35; i++) {
         await tester.pump(const Duration(milliseconds: 50));
+        if (find.byType(NotificationHealthPage).evaluate().isNotEmpty) break;
       }
-      expect(router.routerDelegate.currentConfiguration.uri.path, '/notifications');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/notifications/battery');
       expect(router.routerDelegate.currentConfiguration.uri.queryParameters['lang'], 'en');
+      expect(find.byType(NotificationHealthPage), findsOneWidget);
     });
 
     testWidgets(
-      'redirects /notifications/battery to /notifications on iOS',
+      'keeps /notifications/battery on iOS and renders Android-only notice',
       variant: const TargetPlatformVariant({TargetPlatform.iOS}),
       (tester) async {
       final router = await pumpRoutedApp(tester, isWeb: false);
       router.go('/notifications/battery');
-      for (var i = 0; i < 20; i++) {
+      for (var i = 0; i < 35; i++) {
         await tester.pump(const Duration(milliseconds: 50));
+        if (find.byType(NotificationHealthPage).evaluate().isNotEmpty) break;
       }
-      expect(router.routerDelegate.currentConfiguration.uri.path, '/notifications');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/notifications/battery');
+      expect(find.byType(NotificationHealthPage), findsOneWidget);
+      expect(find.byKey(const Key('healthWebOnlyNotice')), findsOneWidget);
+    });
+
+    testWidgets('renders Android-only notice on web in Arabic and English', (tester) async {
+      for (final locale in const [Locale('ar'), Locale('en')]) {
+        await tester.pumpWidget(ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+            featuresProvider.overrideWithValue(FeatureSettings.defaults),
+            featuresReadyProvider.overrideWithValue(true),
+          ],
+          child: MaterialApp(
+            locale: locale,
+            theme: buildTheme(locale),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(body: NotificationHealthPage(isWeb: true)),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('healthWebOnlyNotice')), findsOneWidget);
+      }
     });
 
     testWidgets(
@@ -245,6 +273,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(router.routerDelegate.currentConfiguration.uri.path, '/notifications/battery');
       expect(find.byType(NotificationHealthPage), findsOneWidget);
+      expect(find.byKey(const Key('healthWebOnlyNotice')), findsNothing);
     });
   });
 }
