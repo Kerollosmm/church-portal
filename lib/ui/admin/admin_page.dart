@@ -23,6 +23,7 @@ import '../widgets/poster_system.dart';
 import 'admin_access.dart';
 import 'admin_action_guard.dart';
 import 'admin_auth_errors.dart';
+import 'admin_draft_store.dart';
 import 'admin_env_guard.dart';
 import 'admin_schema.dart';
 import 'admin_screens.dart';
@@ -159,8 +160,12 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
 
   void _syncUser(AdminRepository repo, String uid) {
     if (_accessUid == uid && _watchAccess != null) return;
+    if (_accessUid != null && _accessUid != uid) {
+      AdminDraftStore.instance.clearAllDrafts();
+    }
     _stopTokenRefresher();
     _accessUid = uid;
+    AdminDraftStore.activeUid = uid;
     _watchAccess = () => repo.accessChanges(uid);
     _retryWatchAccess = () => repo.accessChanges(uid, forceRefreshToken: true);
     _hydrateSessionMeta(repo, uid);
@@ -238,6 +243,8 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
   }
 
   void _clearUser() {
+    AdminDraftStore.instance.clearAllDrafts();
+    AdminDraftStore.activeUid = null;
     _stopTokenRefresher();
     _accessUid = null;
     _watchAccess = null;
@@ -252,6 +259,7 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
     AdminSignOutReason reason = AdminSignOutReason.manual,
   }) async {
     if (_signingOut) return;
+    AdminDraftStore.instance.clearAllDrafts();
     runBeforeForceSignOut();
     final uid = _accessUid ?? repo.auth.currentUser?.uid;
     final authTimeMs = _sessionAuthTimeMs;
@@ -732,6 +740,7 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
         if (live.hasError) {
           final retained = _lastLiveAccess;
           if (_shouldDropRetainedAccess(live.error, retained)) {
+            AdminDraftStore.instance.clearAllDrafts();
             _lastLiveAccess = null;
             if (_wasAllowed) {
               _wasAllowed = false;
@@ -816,6 +825,7 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
     _ensureExpiryTimer(access);
 
     if (!access.isAllowed) {
+      AdminDraftStore.instance.clearAllDrafts();
       if (_wasAllowed) {
         _wasAllowed = false;
         _schedulePopAboveAdmin();
@@ -1418,6 +1428,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
       _navigateTo(section, inDrawer: inDrawer);
 
   void _handleSessionSignOut([AdminSignOutReason reason = AdminSignOutReason.manual]) {
+    AdminDraftStore.instance.clearAllDrafts();
     popRoutesAboveAdmin(context);
     final withReason = widget.onSignOutWithReason;
     if (withReason != null) {

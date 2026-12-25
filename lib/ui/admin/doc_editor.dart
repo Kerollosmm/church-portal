@@ -45,6 +45,7 @@ import '../../domain/time_format.dart';
 import '../../domain/today.dart' show DayEvent;
 import '../widgets/item_image.dart';
 import 'admin_action_guard.dart';
+import 'admin_draft_store.dart';
 import 'admin_schema.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -217,6 +218,11 @@ class DocEditor extends StatefulWidget {
   /// one unified page instead of pinning large cards above the form).
   final Widget? header;
 
+  /// Optional draft scoping overrides (defaults to [AdminDraftStore.activeUid]
+  /// and [AdminDraftStore.instance]).
+  final String? draftUid;
+  final AdminDraftStore? draftStore;
+
   const DocEditor({
     super.key,
     required this.title,
@@ -257,6 +263,8 @@ class DocEditor extends StatefulWidget {
     this.now,
     this.onClean,
     this.header,
+    this.draftUid,
+    this.draftStore,
   });
 
   @override
@@ -288,6 +296,9 @@ class DocEditorState extends State<DocEditor> {
   int _pendingFocusSteps = 0;
   double? _lastMaxScrollExtent;
   Timer? _errorFocusTimer;
+  Timer? _draftTimer;
+  VoidCallback? _removeDraftFlush;
+  AdminDraftRecord? _pendingDraft;
   String? _saveError;
   late String? _notice = widget.initialNotice;
 
@@ -513,9 +524,66 @@ class DocEditorState extends State<DocEditor> {
       _remoteSub = widget.watchDoc!().listen(_onRemoteDoc, onError: (_) {});
     }
     _bindFeaturesWatch();
+    _initDraftAutosave();
     if (_persisted && widget.docExists && widget.repo != null && _revisionTarget != null) {
       _loadRevision();
     }
+  }
+
+  AdminDraftStore get _draftStore => widget.draftStore ?? AdminDraftStore.instance;
+  String? get _draftUid => widget.draftUid ?? AdminDraftStore.activeUid;
+  String get _draftCollection => widget.def?.name ?? '';
+
+  void _initDraftAutosave() {
+    _removeDraftFlush = addBeforeUnloadFlush(_flushDraftNow);
+    final uid = _draftUid;
+    final col = _draftCollection;
+    if (uid == null || uid.isEmpty || col.isEmpty) return;
+    final draft = _draftStore.loadDraft(uid: uid, collection: col, docId: widget.docId);
+    if (draft != null) _pendingDraft = draft;
+  }
+
+  void _scheduleDraftSave() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(kDraftDebounce, _flushDraftNow);
+  }
+
+  void _flushDraftNow() {
+    if (!mounted || !_hasInitialValues || _saving) return;
+    final uid = _draftUid;
+    final col = _draftCollection;
+    if (uid == null || uid.isEmpty || col.isEmpty) return;
+    if (!_dirty) {
+      if (_pendingDraft == null) _draftStore.clearDraft(uid, col, widget.docId);
+      return;
+    }
+    _draftStore.saveDraft(uid: uid, collection: col, docId: widget.docId, values: collect());
+  }
+
+  void _clearCurrentDraft() {
+    _draftTimer?.cancel();
+    _pendingDraft = null;
+    final uid = _draftUid;
+    final col = _draftCollection;
+    if (uid != null && uid.isNotEmpty && col.isNotEmpty) {
+      _draftStore.clearDraft(uid, col, widget.docId);
+    }
+  }
+
+  void _restorePendingDraft() {
+    final draft = _pendingDraft;
+    if (draft == null) return;
+    final baseline = Map<String, dynamic>.of(_initialValues);
+    final merged = <String, dynamic>{...baseline, ...draft.values};
+    _pendingDraft = null;
+    _reloadFromData(merged);
+    _initialValues = baseline;
+    setState(() => _dirty = _computeDirty);
+  }
+
+  void _discardPendingDraft() {
+    _clearCurrentDraft();
+    setState(() {});
   }
 
   void _bindFeaturesWatch() {
@@ -1084,6 +1152,7 @@ class DocEditorState extends State<DocEditor> {
         widget.onClean?.call();
       }
     }
+    _scheduleDraftSave();
   }
 
   void _syncErrorSummaryAfterChange() {
@@ -1100,6 +1169,9 @@ class DocEditorState extends State<DocEditor> {
     _remoteSub?.cancel();
     _featuresSub?.cancel();
     _errorFocusTimer?.cancel();
+    _draftTimer?.cancel();
+    _removeDraftFlush?.call();
+    _removeDraftFlush = null;
     _scroll.dispose();
     for (final c in _text.values) {
       c.dispose();
@@ -1710,6 +1782,46 @@ class DocEditorState extends State<DocEditor> {
                 icon: Icon(Icons.close, color: context.pal.muted, size: 18),
                 onPressed: () => setState(() => _notice = null),
                 tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _draftRestoreBanner(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: Card(
+        key: const ValueKey('draft-restore-banner'),
+        color: context.pal.goldText.withValues(alpha: 0.1),
+        margin: const EdgeInsets.only(bottom: 14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: context.pal.goldText.withValues(alpha: 0.45)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Icon(Icons.restore_outlined, color: context.pal.goldText, size: 20),
+              Text(
+                context.tr('draftFoundNotice'),
+                style: TextStyle(color: context.pal.ink, fontWeight: FontWeight.w600),
+              ),
+              FilledButton(
+                key: const ValueKey('draft-restore-btn'),
+                onPressed: _restorePendingDraft,
+                child: Text(context.tr('draftRestore')),
+              ),
+              TextButton(
+                key: const ValueKey('draft-discard-btn'),
+                onPressed: _discardPendingDraft,
+                child: Text(context.tr('draftDiscard')),
               ),
             ],
           ),
@@ -2480,6 +2592,7 @@ class DocEditorState extends State<DocEditor> {
         }
       }
       _saveBaseline = null;
+      _clearCurrentDraft();
       targetMessenger()?.showSnackBar(SnackBar(content: Text(savedMsg)));
       if (!mounted) return true;
       setState(() {
@@ -2691,6 +2804,7 @@ class DocEditorState extends State<DocEditor> {
       _loadedUpdatedAt = result.updatedAt ?? _loadedUpdatedAt;
       _revision = result.swappedRevision;
       _shown = AdminDoc(widget.docId ?? rev.docId, result.docData);
+      _clearCurrentDraft();
       _reloadFromData(result.docData);
       messenger?.showSnackBar(SnackBar(content: Text(revertedMsg)));
     } catch (e) {
@@ -2776,6 +2890,7 @@ class DocEditorState extends State<DocEditor> {
         } else {
           final discard = await _confirmDiscard();
           if (discard && mounted) {
+            _clearCurrentDraft();
             _resetToInitial();
           }
         }
@@ -5021,6 +5136,7 @@ class DocEditorState extends State<DocEditor> {
                             ],
                           ),
                         ),
+                      if (_pendingDraft != null) _draftRestoreBanner(context),
                       if (_notice != null && _notice!.isNotEmpty) _noticeBanner(context, _notice!),
                       if (_saveError != null) _saveErrorBanner(context, _saveError!),
                       if (summaryErrors.isNotEmpty) _errorSummaryCard(context, summaryErrors),
