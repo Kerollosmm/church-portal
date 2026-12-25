@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../data/admin_repository.dart';
 import '../../data/content_repository.dart';
+import '../../data/error_reporting.dart';
 
 /// Access state of an `admins/{uid}` record evaluated at a point in time.
 enum AdminAccountStatus { active, stopped, expired, none }
@@ -85,12 +86,40 @@ bool isAdminAuthError(Object? error) {
   return error.code == 'permission-denied' || error.code == 'unauthenticated';
 }
 
+/// Sets Firebase Auth persistence with safe fallback order:
+/// - shared PC (`rememberMe == false`): `SESSION` -> `NONE` (never `LOCAL`).
+/// - personal device (`rememberMe == true`): `LOCAL` -> `SESSION`.
+Future<Persistence> setSafeAuthPersistence(
+  Future<void> Function(Persistence persistence) setter, {
+  required bool rememberMe,
+  void Function(Object error, StackTrace stack, String source)? onError,
+}) async {
+  final candidates = rememberMe
+      ? const [Persistence.LOCAL, Persistence.SESSION]
+      : const [Persistence.SESSION, Persistence.NONE];
+  Object? lastError;
+  StackTrace? lastStack;
+  for (final persistence in candidates) {
+    try {
+      await setter(persistence);
+      return persistence;
+    } catch (e, st) {
+      lastError = e;
+      lastStack = st;
+      onError?.call(e, st, 'set_persistence_${persistence.name.toLowerCase()}');
+    }
+  }
+  Error.throwWithStackTrace(lastError!, lastStack!);
+}
+
 extension AdminRepositoryAccessExt on AdminRepository {
   Future<void> signInWithPersistence(String email, String password, {bool rememberMe = false}) async {
     if (kIsWeb) {
-      try {
-        await auth.setPersistence(rememberMe ? Persistence.LOCAL : Persistence.SESSION);
-      } catch (_) {}
+      await setSafeAuthPersistence(
+        auth.setPersistence,
+        rememberMe: rememberMe,
+        onError: (e, st, source) => ErrorReporting.capture(e, st, section: 'admin_auth', source: source),
+      );
     }
     await signIn(email, password);
   }

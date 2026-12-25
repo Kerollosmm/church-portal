@@ -5,7 +5,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../config/app_config.dart';
 import '../../core/l10n.dart';
@@ -42,8 +41,6 @@ import 'season_preset_admin.dart';
 import 'session_policy.dart';
 import 'session_policy_stub.dart' if (dart.library.js_interop) 'session_policy_web.dart' as focus_impl;
 import 'unsaved_guard.dart';
-
-const _rememberMePrefKey = 'admin_remember_me';
 
 /// Declared in the deferred `/admin` chunk so `firebase_auth`, [auth_loader],
 /// and [AdminRepository] stay out of `main.dart.js`. On web, `firebase-auth.js`
@@ -100,13 +97,18 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
   bool _hadAuthenticatedUser = false;
   bool _popScheduled = false;
   bool _signingOut = false;
+  bool _signOutFailed = false;
+  AdminSignOutReason? _lastSignOutReason;
+  int? _sessionAuthTimeMs;
+  String? _sessionMetaUid;
+  SessionAgeAnchor? _sessionAgeAnchor;
+  void Function(AdminSignOutReason reason)? _onSignOutWithReason;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _removeFocusListener = focus_impl.addWindowFocusListener(_onResume);
-    _loadRememberMe();
   }
 
   @override
@@ -151,6 +153,7 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
     _authStream = repo?.authChanges();
     _clearUser();
     _onSignOut = repo == null ? null : () => _handleSignOut(repo);
+    _onSignOutWithReason = repo == null ? null : (reason) => _handleSignOut(repo, reason: reason);
   }
 
   void _syncUser(AdminRepository repo, String uid) {
@@ -159,6 +162,7 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
     _accessUid = uid;
     _watchAccess = () => repo.accessChanges(uid);
     _retryWatchAccess = () => repo.accessChanges(uid, forceRefreshToken: true);
+    _hydrateSessionMeta(repo, uid);
     _tokenRefresher = AdminTokenRefresher(
       refreshToken: () async {
         final current = repo.auth.currentUser;
@@ -169,49 +173,163 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
     )..start();
   }
 
+  Future<void> _hydrateSessionMeta(AdminRepository repo, String uid) async {
+    if (_sessionMetaUid == uid) return;
+    _sessionMetaUid = uid;
+    try {
+      final user = repo.auth.currentUser;
+      if (user == null || user.uid != uid) return;
+      final token = await user.getIdTokenResult(false).timeout(const Duration(seconds: 10));
+      final authTime = token.authTime;
+      final issuedAt = token.issuedAtTime;
+      if (!mounted || _accessUid != uid || authTime == null || issuedAt == null) return;
+      final authTimeMs = authTime.toUtc().millisecondsSinceEpoch;
+      final resolved = focus_impl.getRememberMeStorage().resolveForSession(uid: uid, authTimeMs: authTimeMs);
+      setState(() {
+        _sessionAuthTimeMs = authTimeMs;
+        _rememberMe = resolved;
+        _sessionAgeAnchor = SessionAgeAnchor(
+          authTime: authTime,
+          issuedAtTime: issuedAt,
+          localNow: widget.now,
+        );
+      });
+    } catch (_) {
+      // Fail closed to shared-PC mode if token metadata cannot be read.
+      if (mounted && _accessUid == uid && _rememberMe) {
+        setState(() => _rememberMe = false);
+      }
+    }
+  }
+
+  Future<void> _recordSignedInPersistence(AdminRepository repo, bool rememberMe) async {
+    if (mounted) {
+      setState(() {
+        _rememberMe = rememberMe;
+        _lastSignOutReason = null;
+        _signOutFailed = false;
+      });
+    }
+    try {
+      final user = repo.auth.currentUser;
+      if (user == null) return;
+      final token = await user.getIdTokenResult(false).timeout(const Duration(seconds: 10));
+      final authTime = token.authTime;
+      final issuedAt = token.issuedAtTime;
+      if (authTime == null || issuedAt == null) return;
+      final authTimeMs = authTime.toUtc().millisecondsSinceEpoch;
+      focus_impl.getRememberMeStorage().recordSignIn(uid: user.uid, authTimeMs: authTimeMs, rememberMe: rememberMe);
+      if (!mounted) return;
+      setState(() {
+        _sessionMetaUid = user.uid;
+        _sessionAuthTimeMs = authTimeMs;
+        _sessionAgeAnchor = SessionAgeAnchor(
+          authTime: authTime,
+          issuedAtTime: issuedAt,
+          localNow: widget.now,
+        );
+      });
+    } catch (_) {}
+  }
+
   void _clearUser() {
     _stopTokenRefresher();
     _accessUid = null;
     _watchAccess = null;
     _retryWatchAccess = null;
+    _sessionMetaUid = null;
+    _sessionAgeAnchor = null;
   }
 
-  Future<void> _loadRememberMe() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getBool(_rememberMePrefKey) ?? false;
-      if (mounted && saved != _rememberMe) {
-        setState(() => _rememberMe = saved);
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _setRememberMe(bool value) async {
-    if (mounted) setState(() => _rememberMe = value);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_rememberMePrefKey, value);
-    } catch (_) {}
-  }
-
-  Future<void> _handleSignOut(AdminRepository repo) async {
+  Future<void> _handleSignOut(
+    AdminRepository repo, {
+    AdminSignOutReason reason = AdminSignOutReason.manual,
+  }) async {
     if (_signingOut) return;
+    runBeforeForceSignOut();
+    final uid = _accessUid ?? repo.auth.currentUser?.uid;
+    final authTimeMs = _sessionAuthTimeMs;
     popRoutesAboveAdmin(context);
     _clearUser();
     _hadAuthenticatedUser = false;
+    _rememberMe = false;
+    _sessionAuthTimeMs = null;
+    if (uid != null && authTimeMs != null) {
+      focus_impl.getRememberMeStorage().clearForSession(uid: uid, authTimeMs: authTimeMs);
+    }
     if (mounted) {
-      setState(() => _signingOut = true);
+      setState(() {
+        _signingOut = true;
+        _signOutFailed = false;
+      });
       // Let AdminCheckGate, AdminDashboard, and mounted collection streams
       // unmount and cancel their Firestore listeners before revoking auth.
       await WidgetsBinding.instance.endOfFrame;
     }
     try {
-      await _setRememberMe(false);
-      await repo.signOut();
+      await repo.signOut().timeout(const Duration(seconds: 15));
+      if (mounted) {
+        setState(() {
+          _signOutFailed = false;
+          _lastSignOutReason = reason == AdminSignOutReason.manual ? null : reason;
+        });
+      }
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'admin_auth', source: 'sign_out');
+      final stillSignedIn = repo.auth.currentUser != null;
+      if (mounted) {
+        setState(() {
+          _signOutFailed = stillSignedIn;
+          _lastSignOutReason = stillSignedIn ? AdminSignOutReason.signOutFailed : reason;
+        });
+      }
     } finally {
       if (mounted) setState(() => _signingOut = false);
     }
   }
+
+  Widget _signOutFailedScreen(BuildContext context, AdminRepository repo) => _AdminFrame(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: PosterSurfaceCard(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.lock_outline, size: 48, color: context.pal.alert),
+                    const SizedBox(height: 10),
+                    Semantics(
+                      liveRegion: true,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            context.tr('signOutFailedTitle'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(context.tr('signOutFailedBody'), textAlign: TextAlign.center),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      key: const ValueKey('retry-sign-out-btn'),
+                      style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                      onPressed: () => _handleSignOut(repo, reason: AdminSignOutReason.signOutFailed),
+                      child: Text(context.tr('retrySignOut')),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) =>
@@ -275,6 +393,9 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
             ),
           );
         }
+        if (_signOutFailed) {
+          return _signOutFailedScreen(context, repo);
+        }
         final user = snap.data ?? repo.auth.currentUser;
         if (snap.connectionState == ConnectionState.waiting && user == null) {
           return _AdminFrame(
@@ -302,7 +423,8 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
                 await repo.sendPasswordResetEmail(email);
                 return true;
               },
-              onRememberMeSignedIn: _setRememberMe,
+              onRememberMeSignedIn: (remember) => _recordSignedInPersistence(repo, remember),
+              signOutReason: _lastSignOutReason,
             ),
           );
         }
@@ -316,7 +438,9 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
           watchAccess: _watchAccess!,
           retryWatchAccess: _retryWatchAccess,
           rememberMe: _rememberMe,
+          sessionAgeAnchor: _sessionAgeAnchor,
           onSignOut: _onSignOut!,
+          onSignOutWithReason: _onSignOutWithReason,
         );
       },
     );
@@ -380,7 +504,9 @@ class AdminCheckGate extends StatefulWidget {
   final Stream<AdminAccess> Function()? watchAccess;
   final Stream<AdminAccess> Function()? retryWatchAccess;
   final bool rememberMe;
+  final SessionAgeAnchor? sessionAgeAnchor;
   final VoidCallback onSignOut;
+  final void Function(AdminSignOutReason reason)? onSignOutWithReason;
   const AdminCheckGate({
     super.key,
     required this.repo,
@@ -392,7 +518,9 @@ class AdminCheckGate extends StatefulWidget {
     this.watchAccess,
     this.retryWatchAccess,
     required this.rememberMe,
+    this.sessionAgeAnchor,
     required this.onSignOut,
+    this.onSignOutWithReason,
   }) : assert(
           accessChanges != null || watchAccess != null,
           'Either accessChanges or watchAccess must be provided',
@@ -734,7 +862,9 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
       email: widget.email.isEmpty ? widget.uid : widget.email,
       role: access.role!,
       rememberMe: widget.rememberMe,
+      sessionAgeAnchor: widget.sessionAgeAnchor,
       onSignOut: widget.onSignOut,
+      onSignOutWithReason: widget.onSignOutWithReason,
     );
   }
 }
@@ -744,12 +874,14 @@ class AdminLoginForm extends StatefulWidget {
   final Future<bool> Function(String email) onResetPassword;
   final bool initialRememberMe;
   final ValueChanged<bool>? onRememberMeSignedIn;
+  final AdminSignOutReason? signOutReason;
   const AdminLoginForm({
     super.key,
     required this.onSignIn,
     required this.onResetPassword,
     this.initialRememberMe = false,
     this.onRememberMeSignedIn,
+    this.signOutReason,
   });
 
   @override
@@ -845,10 +977,18 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
         messenger.showSnackBar(SnackBar(content: Text(context.tr(ok ? 'resetSent' : 'resetFailed'))));
       });
 
+  String? _signOutReasonText(BuildContext context) => switch (widget.signOutReason) {
+        AdminSignOutReason.idleExpired => context.tr('signOutReasonIdle'),
+        AdminSignOutReason.ceilingExpired => context.tr('signOutReasonCeiling'),
+        AdminSignOutReason.signOutFailed => context.tr('signOutFailedBody'),
+        AdminSignOutReason.manual || null => null,
+      };
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
     final busy = _signingIn || _actionGuard.isBusy;
+    final reasonText = _signOutReasonText(context);
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
@@ -864,6 +1004,25 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     PosterSectionHeader(title: context.tr('signIn')),
+                    if (reasonText != null) ...[
+                      const SizedBox(height: 12),
+                      Semantics(
+                        liveRegion: true,
+                        child: Container(
+                          key: const ValueKey('login-signout-reason'),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: context.pal.alert.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: context.pal.alert.withValues(alpha: 0.45)),
+                          ),
+                          child: Text(
+                            reasonText,
+                            style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                   TextField(
                     key: const ValueKey('login-email'),
@@ -1083,9 +1242,11 @@ class AdminDashboard extends StatefulWidget {
   final AdminBackend repo;
   final String uid, email, role;
   final VoidCallback onSignOut;
+  final void Function(AdminSignOutReason reason)? onSignOutWithReason;
   final String initial;
   final bool rememberMe;
-  final SessionPolicy sessionPolicy;
+  final SessionPolicy? sessionPolicy;
+  final SessionAgeAnchor? sessionAgeAnchor;
   const AdminDashboard({
     super.key,
     required this.repo,
@@ -1093,9 +1254,11 @@ class AdminDashboard extends StatefulWidget {
     required this.email,
     required this.role,
     required this.onSignOut,
+    this.onSignOutWithReason,
     this.initial = 'overview',
     this.rememberMe = false,
-    this.sessionPolicy = const SessionPolicy(),
+    this.sessionPolicy,
+    this.sessionAgeAnchor,
   });
 
   @override
@@ -1248,8 +1411,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
   Future<void> _handleNavTap(AdminSection section, bool inDrawer) =>
       _navigateTo(section, inDrawer: inDrawer);
 
-  void _handleSessionSignOut() {
+  void _handleSessionSignOut([AdminSignOutReason reason = AdminSignOutReason.manual]) {
     popRoutesAboveAdmin(context);
+    final withReason = widget.onSignOutWithReason;
+    if (withReason != null) {
+      withReason(reason);
+      return;
+    }
     widget.onSignOut();
   }
 
@@ -1510,10 +1678,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
       child: UnsavedGuardScope(
         registry: _unsaved,
         child: AdminSessionGuard(
-          enabled: !widget.rememberMe,
-          policy: widget.sessionPolicy,
+          enabled: true,
+          policy: widget.sessionPolicy ??
+              (widget.rememberMe ? const SessionPolicy.personal() : const SessionPolicy.shared()),
+          sessionAgeAnchor: widget.sessionAgeAnchor,
           unsaved: _unsaved,
           onSignOut: _handleSessionSignOut,
+          onSignOutWithReason: _handleSessionSignOut,
           child: ListenableBuilder(
             listenable: _unsaved,
             builder: (context, child) => PopScope(
