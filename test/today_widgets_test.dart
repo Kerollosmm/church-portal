@@ -339,7 +339,7 @@ void main() {
       final events = todaySettingsDoc.fields.firstWhere((f) => f.key == 'dayEvents');
       expect(events.subFields.map((f) => f.key).toList(), DayEvent.storedKeys);
       expect(events.maxRows, DayEvent.maxEvents);
-      expect(rules, contains("optList(d, 'dayEvents', ${DayEvent.maxEvents})"));
+      expect(rules, contains('evs is list && evs.size() <= ${DayEvent.maxEvents}'));
       // An end date before the start date is rejected in the form (PR #31 review).
       expect(events.rowNotBefore, const MapEntry('endDate', 'date'));
       expect(validateRowOrder(events, {'date': '2026-11-04', 'endDate': '2026-11-03'}), 'endDateBeforeStart');

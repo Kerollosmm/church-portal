@@ -152,7 +152,8 @@ void main() {
       expect(back['aboutMilestones'], isTrue);
       final rules = File('firestore.rules').readAsStringSync();
       expect(rules.substring(rules.indexOf('function validFeatures(')), contains("'aboutMilestones'"));
-      expect(rules, contains("d.get('aboutMilestones', true) is bool"));
+      expect(rules, contains("d.get('aboutMilestones', true)"));
+      expect(rules, contains(".hasOnly([true, false])"));
     });
   });
 

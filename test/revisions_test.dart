@@ -148,7 +148,6 @@ void main() {
       for (final key in [
         'englishEnabled',
         'errorReporting',
-        'assistantEnabled',
         'push',
         'pushVapidKey',
         'venues',
@@ -324,6 +323,64 @@ void main() {
       );
       final reconstructed = reconstructPreRevertDoc({'subtitleAr': 'فرعي', 'titleAr': 'عنوان'}, rev);
       expect(reconstructed, {'titleAr': 'عنوان'});
+    });
+  });
+
+  group('PR-23.3 owner-only revision parity', () {
+    test('ownerOnlyFeaturesRevisionKeys drops assistantEnabled, keeps push, and covers all 13 install keys', () {
+      expect(ownerOnlyFeaturesRevisionKeys, isNot(contains('assistantEnabled')));
+      expect(ownerOnlyFeaturesRevisionKeys, contains('push'));
+      for (final key in const [
+        'installPrompt',
+        'installTitleAr',
+        'installTitleEn',
+        'installBodyAr',
+        'installBodyEn',
+        'installAndroidUrl',
+        'installAndroidUrl32',
+        'installApkVersion',
+        'installApkBuild',
+        'installApkSizeMb',
+        'installApkSize32Mb',
+        'installReshowDays',
+        'installRemindDays',
+      ]) {
+        expect(ownerOnlyFeaturesRevisionKeys, contains(key), reason: key);
+      }
+    });
+
+    test('buildRevisionPayload marks donation pages ownerOnly by slug or donation block', () {
+      final slugRev = buildRevisionPayload(
+        'pages',
+        'auto-page-1',
+        {'slug': 'donations', 'titleAr': 'قبل'},
+        {'slug': 'donations', 'titleAr': 'بعد'},
+      );
+      expect(slugRev?.ownerOnly, isTrue);
+
+      final blockRev = buildRevisionPayload(
+        'pages',
+        'auto-page-2',
+        {
+          'slug': 'support',
+          'blocks': [
+            {'type': 'donation', 'bank': 'NBE'},
+          ],
+        },
+        {
+          'slug': 'support',
+          'blocks': const [],
+        },
+      );
+      expect(blockRev?.ownerOnly, isTrue);
+
+      final normalRev = buildRevisionPayload(
+        'pages',
+        'auto-page-3',
+        {'slug': 'about-more', 'titleAr': 'قبل'},
+        {'slug': 'about-more', 'titleAr': 'بعد'},
+      );
+      expect(normalRev?.ownerOnly, isFalse);
     });
   });
 }

@@ -1056,7 +1056,7 @@ void main() {
       });
       addTearDown(backend.dispose);
 
-      await tester.pumpWidget(_app(NotificationsAdminSection(repo: backend)));
+      await tester.pumpWidget(_app(NotificationsAdminSection(repo: backend, role: 'owner')));
       await tester.pumpAndSettle();
 
       // Toggle only master push switch -> only 'push' is written.
@@ -1113,7 +1113,7 @@ void main() {
       });
       addTearDown(backend.dispose);
 
-      await tester.pumpWidget(_app(NotificationsAdminSection(repo: backend)));
+      await tester.pumpWidget(_app(NotificationsAdminSection(repo: backend, role: 'owner')));
       await tester.pumpAndSettle();
 
       // Change only default lead from 60 to 15 via the dropdown.

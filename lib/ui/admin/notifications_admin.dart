@@ -50,6 +50,10 @@ const Map<String, List<String>> _notificationsAdminStrings = {
     'متوقفة: لن يُرسل أي إشعار ولن تظهر خيارات الإشعارات للزوار.',
     'Off: nothing is sent and visitors do not see notification options.',
   ],
+  'nm_masterOwnerOnly': [
+    'تشغيل أو إيقاف الإشعارات العامة متاح للمالك فقط.',
+    'Turning all notifications on or off is restricted to owners only.',
+  ],
   'nm_pushOffBanner': [
     'الإشعارات متوقفة الآن. يمكنك تجهيز الإعلانات والنصوص، لكن لن يُرسل شيء حتى تشغّلها وتضغط «حفظ الإعدادات».',
     'Notifications are off. You can prepare announcements and texts, but nothing is sent until you turn them on and press “Save settings”.',
@@ -447,7 +451,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     }
     final leads = _reminderLeads.toList()..sort();
     return {
-      'push': _pushEnabled,
+      if (widget.role == 'owner') 'push': _pushEnabled,
       if (widget.showTechnical) 'pushVapidKey': _vapidCtrl.text.trim(),
       'pushTypes': [for (final t in NotifyType.values) if (_offeredTypes.contains(t)) t.name],
       'reminderLeads': leads,
@@ -1336,14 +1340,20 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           key: const ValueKey('push-master-switch'),
           contentPadding: EdgeInsets.zero,
           title: Text(context.tr('nm_masterSwitch'), style: const TextStyle(fontWeight: FontWeight.bold)),
-          subtitle: Text(context.tr(_pushEnabled ? 'nm_masterOnHint' : 'nm_masterOffHint')),
+          subtitle: Text(
+            widget.role == 'owner'
+                ? context.tr(_pushEnabled ? 'nm_masterOnHint' : 'nm_masterOffHint')
+                : context.tr('nm_masterOwnerOnly'),
+          ),
           value: _pushEnabled,
           onLabel: context.tr('switch_enabled'),
           offLabel: context.tr('switch_disabled'),
-          onChanged: (v) => setState(() {
-            _pushEnabled = v;
-            _markDirty();
-          }),
+          onChanged: widget.role == 'owner'
+              ? (v) => setState(() {
+                    _pushEnabled = v;
+                    _markDirty();
+                  })
+              : null,
         ),
         if (!_pushEnabled) ...[
           const SizedBox(height: 4),

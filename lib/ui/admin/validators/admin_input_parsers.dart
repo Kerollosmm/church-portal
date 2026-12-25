@@ -1,8 +1,11 @@
 // Pure scalar input parsers, validators, and pickers formatting for admin forms.
 import '../../../domain/bidi.dart' show stripBidiMarks;
 import '../../../domain/cairo_time.dart';
+import '../../../domain/custom_content.dart' show canonicalRoute;
 import '../../../domain/date_input.dart' show parseArabicFlexibleDate;
 import '../../../domain/rules.dart' show normalizeDigits;
+
+final _urlBadCharRe = RegExp(r'[\s\\]');
 
 final timeRe = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
 final dateTimeRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$');
@@ -117,11 +120,15 @@ String formatLooseDateValue(int year, [int? month, int? day]) {
 }
 
 /// http(s) URL with a host; with [allowPath] also an in-app path like /about.
-bool isValidUrl(String v, {bool allowPath = false}) {
+/// When [publicRouteOnly] is true, in-app paths must also match [canonicalRoute]
+/// (including `/news`). Relative non-public paths such as `/app/*.apk` stay valid
+/// when [publicRouteOnly] is false.
+bool isValidUrl(String v, {bool allowPath = false, bool publicRouteOnly = false}) {
+  if (_urlBadCharRe.hasMatch(v)) return false;
   if (allowPath && v.startsWith('/')) {
-    return !v.startsWith('//') && !v.contains(' ');
+    if (v.startsWith('//')) return false;
+    return !publicRouteOnly || canonicalRoute(v) != null;
   }
-  if (v.contains(' ')) return false;
   final u = Uri.tryParse(v);
   if (u == null || !u.host.contains('.')) return false;
   return u.scheme == 'https' || u.scheme == 'http';

@@ -24,7 +24,7 @@ String? validateImageBlockUrl(String? raw) =>
 String? validateLinkBlockUrl(String? raw) {
   final v = (raw ?? '').trim();
   if (v.isEmpty) return 'required';
-  return isValidUrl(v, allowPath: true) ? null : 'invalidUrl';
+  return isValidUrl(v, allowPath: true, publicRouteOnly: true) ? null : 'invalidUrl';
 }
 
 /// Validates a heading block in custom pages: Arabic heading text is required.

@@ -473,7 +473,9 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
                               validator: (v) {
                                 final s = (v ?? '').trim();
                                 if (s.length > 500) return context.tr('tooLong');
-                                if (s.isNotEmpty && !isValidUrl(s, allowPath: true)) return context.tr('invalidUrl');
+                                if (s.isNotEmpty && !isValidUrl(s, allowPath: true, publicRouteOnly: true)) {
+                                  return context.tr('invalidUrl');
+                                }
                                 return null;
                               },
                               decoration: InputDecoration(

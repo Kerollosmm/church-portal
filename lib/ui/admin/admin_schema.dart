@@ -1137,7 +1137,8 @@ const churchInfoDoc = DocDef(
         hintEn: 'Optional: search text or coordinates if the map cannot locate the address automatically, e.g. 31.26,30.01'),
     FieldDef('mapsUrl', 'رابط خرائط جوجل', 'Google Maps link', FieldType.url, group: FieldGroup.location),
     // Contacts & social links group
-    FieldDef('phones', 'أرقام التليفون', 'Phone numbers', FieldType.objectList, group: FieldGroup.contacts, subFields: [
+    FieldDef('phones', 'أرقام التليفون', 'Phone numbers', FieldType.objectList,
+        maxRows: 10, group: FieldGroup.contacts, subFields: [
       FieldDef('labelAr', 'الوصف (عربي)', 'Label (Arabic)', FieldType.text, required: true, maxLength: 80),
       FieldDef('labelEn', 'الوصف (إنجليزي)', 'Label (English)', FieldType.text, maxLength: 80, lang: 'en'),
       FieldDef('number', 'الرقم', 'Number', FieldType.phone, required: true),
@@ -1156,7 +1157,8 @@ const churchInfoDoc = DocDef(
         maxLength: 8000, group: FieldGroup.history),
     FieldDef('historyEn', 'التاريخ (إنجليزي)', 'History (English)', FieldType.multiline,
         maxLength: 8000, lang: 'en', group: FieldGroup.history),
-    FieldDef('altars', 'المذابح', 'Altars', FieldType.objectList, group: FieldGroup.history, subFields: [
+    FieldDef('altars', 'المذابح', 'Altars', FieldType.objectList,
+        maxRows: 10, group: FieldGroup.history, subFields: [
       FieldDef('nameAr', 'الاسم (عربي)', 'Name (Arabic)', FieldType.text, required: true, maxLength: 120),
       FieldDef('nameEn', 'الاسم (إنجليزي)', 'Name (English)', FieldType.text, maxLength: 120, lang: 'en'),
       FieldDef('kind', 'النوع', 'Kind', FieldType.choice, options: ['main', 'second', 'annex'], defaultOption: 'annex'),

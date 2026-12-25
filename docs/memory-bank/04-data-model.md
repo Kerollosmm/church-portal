@@ -140,7 +140,7 @@ Public read (`get`), admin `list` (`orderBy('createdAt', descending: true)`), ad
 | `coordinatesApproximate` | bool | allowed key; **bool** (`optBool`, PR 1) | in seed (`false`), not in Dart model/admin form |
 | `mapsQuery` | string | ≤ 200 | used for embed + directions (`"31.260138,30.01129"`) |
 | `mapsUrl` | string | ≤ 500 | "Open in Google Maps" |
-| `phones` | list of `{labelAr, labelEn, number, isMobile}` | list ≤ 20 | `PhoneEntry`; `isMobile` → WhatsApp button. Legacy `label` key read as fallback |
+| `phones` | list of `{labelAr, labelEn, number, isMobile}` | list ≤ 10 | `PhoneEntry`; `isMobile` → WhatsApp button. Legacy `label` key read as fallback; saved in its own write (`separatelySavedKeys`) |
 | `whatsapp` | string | ≤ 20 | chat number (empty — church publishes none) |
 | `whatsappChannel`, `facebook`, `youtube`, `instagram` | string (URL) | ≤ 500 | |
 | `verseAr`, `verseEn` | string | ≤ 300 | Rev 2:10 — **not shown publicly since PR #17** (the hero shows the verse of the day); kept for the admin form and assistant grounding |
@@ -148,7 +148,7 @@ Public read (`get`), admin `list` (`orderBy('createdAt', descending: true)`), ad
 | `heroImageUrl` | string | ≤ 500 | empty → gradient hero; accepts `http(s)://...` or safe relative `/media/...` path (`optMediaUrlOrPath`, normalized on save in `/admin` — ADR-236) |
 | `historyAr`, `historyEn` | string | ≤ 8000 | |
 | `bishopAr`, `bishopEn` | string | ≤ 300 | |
-| `altars` | list of `{nameAr, nameEn, kind: main\|second\|annex}` | list ≤ 20 | `Altar`; empty in seed |
+| `altars` | list of `{nameAr, nameEn, kind: main\|second\|annex}` | list ≤ 10 | `Altar`; empty in seed; saved in its own write (`separatelySavedKeys`) |
 | `assistantEnabled` | bool | | default **false** in model; seed `true` |
 | `sample` | bool | | |
 | `updatedAt`, `updatedBy` | | stampOk | |
@@ -171,7 +171,7 @@ Existence of `settings/church` = "database is seeded" (see `03-architecture.md`)
 | `errorReporting` | bool, default **true** (PR #24, ADR-034) | error reports to Sentry from the web / Android app; off = nothing is sent (`ErrorReportingGate`, SDK closed). Written only once off or already stored; seeded `true` |
 | `bannerEnabled` | bool | false |
 | `bannerAr`, `bannerEn` | string ≤ 500 | banner shows only if enabled **and** some text |
-| `bannerLink` | string ≤ 500 | `''`, in-app path `/…`, or `http(s)://host.tld…` (rules regex mirrors `isValidUrl(allowPath: true)`) |
+| `bannerLink` | string ≤ 500 | `''`, public in-app route (incl. `/news`, via `canonicalRoute` / `optPublicUrlOrPath`), or `http(s)://host.tld…` (no whitespace or `\`) |
 | `theme` | `goldenHour\|holyWeek\|resurrection\|nativity\|epiphany\|fasting\|marian\|navy\|green\|brown\|purple` (PR #17) | missing, legacy `burgundy` and unknown → `goldenHour`. Legacy `purple` (ADR-043) reads as the oxblood accent and is no longer offered. The selected theme applies when no admin range (with `auto`), no active season theme (with `followSeason`) and no Easter date (with `auto` + `easter`) applies — precedence in that order (ADR-043) |
 | `occasions` | map (PR #17, ADR-025) | `{auto: bool (false), easter: bool (true), resurrectionDays: int 1–50 (7), schedule: {r1…r12: 'theme\|YYYY-MM-DD\|YYYY-MM-DD'}, followSeason: bool (true), seasonThemes: {seasonKey: themeKey\|'none'}}` (`OccasionConfig`; `followSeason` / `seasonThemes` ADR-043). Inclusive Cairo dates; invalid / reversed ranges dropped when read. Precedence: first matching range (with `auto`) > the active season's theme (with `followSeason`; first key in `SeasonThemes.seasonKeys` order) > the Easter ranges (with `auto` + `easter`) > `theme`. `seasonThemes` stores only differences from the defaults (holy_week → holyWeek, pascha → resurrection, nativity, epiphany, marian, fast → fasting; revivals / summer → none). Missing = manual + follow the season |
 | `themeColors` | map (PR #17) | per preset key a string of the 10 palette colours in `ThemePalette.keys` order (`primary\|onPrimary\|onPrimaryAccent\|background\|surface\|surfaceAlt\|ink\|muted\|goldText\|script`), each `#RRGGBB` or empty (= the preset's). Saved auto-corrected for contrast and re-corrected when rendered. Its own field (and write) for the rules budget. Missing = presets as built |

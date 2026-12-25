@@ -570,8 +570,19 @@ void _registerEditorAndNotifyTests() {
   });
 
   test('splitSavePayload separates non-empty heavy lists in canonical order', () {
-    final writes = splitSavePayload({'titleAr': 'x', 'dayEvents': ['d'], 'blocks': [], 'extraFields': ['e'], 'gallery': ['g']});
-    expect(writes.map((m) => m.keys.singleOrNull ?? 'base').toList(), ['base', 'gallery', 'extraFields', 'dayEvents']);
+    final writes = splitSavePayload({
+      'titleAr': 'x',
+      'altars': ['a'],
+      'phones': ['p'],
+      'dayEvents': ['d'],
+      'blocks': [],
+      'extraFields': ['e'],
+      'gallery': ['g'],
+    });
+    expect(
+      writes.map((m) => m.keys.singleOrNull ?? 'base').toList(),
+      ['base', 'gallery', 'extraFields', 'dayEvents', 'phones', 'altars'],
+    );
     expect(writes.first.containsKey('blocks'), isTrue);
     expect(splitSavePayload({'gallery': ['g']}), [{'gallery': ['g']}]);
   });

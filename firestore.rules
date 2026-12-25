@@ -32,10 +32,16 @@ service cloud.firestore {
             || (d.expiresAt is timestamp && request.time < d.expiresAt));
     }
 
+    // 14-day interactive sign-in ceiling (14 * 86400 * 1000 ms).
+    // Applied inside isAdmin() only so public / contact flows are unaffected.
+    function sessionFresh() {
+      let t = request.auth.token.get('auth_time', 0);
+      return t is int && t > 0 && request.time.toMillis() <= t * 1000 + 1209600000;
+    }
+
     function isAdmin() {
-      return signedIn()
-        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-        && adminDocActive(get(/databases/$(database)/documents/admins/$(request.auth.uid)).data);
+      let p = /databases/$(database)/documents/admins/$(request.auth.uid);
+      return signedIn() && sessionFresh() && exists(p) && adminDocActive(get(p).data);
     }
 
     function hasOwnerRole() {
@@ -113,7 +119,7 @@ service cloud.firestore {
     function optPublicUrlOrPath(d, k, max) {
       return !(k in d) || d[k] == null
         || (d[k] is string && d[k].size() <= max
-            && d[k].matches('^$|^/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?# ]+|about/(priests|saints|milestones)/[^/?# ]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^ ]*)?$|^[Hh][Tt][Tt][Pp][Ss]?://[^/ ]+[.][^/ ]+([/?#][^ ]*)?$'));
+            && d[k].matches('^$|^/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations|news)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?#\\s\\\\]+|about/(priests|saints|milestones)/[^/?#\\s\\\\]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^\\s\\\\]*)?$|^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s\\\\]+[.][^/\\s\\\\]+([/?#][^\\s\\\\]*)?$'));
     }
 
     // updatedAt / updatedBy (shown in the dashboard) are either untouched or
@@ -412,22 +418,18 @@ service cloud.firestore {
     // donation account <= 240 (may pack account\x1ebank\x1eiban), InstaPay <= 80,
     // wallet <= 30. Display only: nothing is processed.
     function validPageBlock(b) {
-      return b is string && (
-        b.matches('(list|details)\\x1f[\\s\\S]*')
+      return (b.matches('(list|details)\\x1f[\\s\\S]*')
           ? (b < 'l'
               ? b.matches('details\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}\\x1e[^\\s\\x1f\\x1e]([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,499}\\x1f(|[^\\x1f\\x1e]{0,200}\\x1e([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,500})\\x1f\\x1f\\x1f\\x1f')
               : b.matches('list\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}(\\x1e[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}){0,19}\\x1f(|[^\\x1f\\x1e]{0,200}(\\x1e[^\\x1f\\x1e]{0,200}){0,19})\\x1f\\x1f(|bullet|numbered)\\x1f\\x1f'))
-          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(https://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?|/media/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*([?#][^\\s\\x1f]*)?)|(heading|paragraph|button|link)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?# \\x1f]+|about/(priests|saints|milestones)/[^/?# \\x1f]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?))\\x1f[^\\x1f]{0,240}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}')
-      );
+          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(https://[^/\\s\\\\\\x1f]+[.][^/\\s\\\\\\x1f]+([/?#][^\\s\\\\\\x1f]*)?|/media/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*([?#][^\\s\\\\\\x1f]*)?)|(heading|paragraph|button|link)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations|news)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?#\\s\\\\\\x1f]+|about/(priests|saints|milestones)/[^/?#\\s\\\\\\x1f]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^\\s\\\\\\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/\\s\\\\\\x1f]+[.][^/\\s\\\\\\x1f]+([/?#][^\\s\\\\\\x1f]*)?))\\x1f[^\\x1f]{0,240}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}'));
     }
     function validOwnerPageBlock(b) {
-      return b is string && (
-        b.matches('(list|details)\\x1f[\\s\\S]*')
+      return (b.matches('(list|details)\\x1f[\\s\\S]*')
           ? (b < 'l'
               ? b.matches('details\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}\\x1e[^\\s\\x1f\\x1e]([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,499}\\x1f(|[^\\x1f\\x1e]{0,200}\\x1e([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,500})\\x1f\\x1f\\x1f\\x1f')
               : b.matches('list\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}(\\x1e[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}){0,19}\\x1f(|[^\\x1f\\x1e]{0,200}(\\x1e[^\\x1f\\x1e]{0,200}){0,19})\\x1f\\x1f(|bullet|numbered)\\x1f\\x1f'))
-          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(https://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?|/media/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*([?#][^\\s\\x1f]*)?)|(heading|paragraph|button|link|donation)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?# \\x1f]+|about/(priests|saints|milestones)/[^/?# \\x1f]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?))\\x1f[^\\x1f]{0,240}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}')
-      );
+          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(https://[^/\\s\\\\\\x1f]+[.][^/\\s\\\\\\x1f]+([/?#][^\\s\\\\\\x1f]*)?|/media/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*([?#][^\\s\\\\\\x1f]*)?)|(heading|paragraph|button|link|donation)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations|news)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?#\\s\\\\\\x1f]+|about/(priests|saints|milestones)/[^/?#\\s\\\\\\x1f]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^\\s\\\\\\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/\\s\\\\\\x1f]+[.][^/\\s\\\\\\x1f]+([/?#][^\\s\\\\\\x1f]*)?))\\x1f[^\\x1f]{0,240}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}'));
     }
 
     // ---- optional programme details (ADR-041): liturgies, meetings, seasons.
@@ -781,12 +783,15 @@ service cloud.firestore {
       allow get: if isAdmin() && (resource.data.get('collection', '') != 'donations' || hasOwnerRole());
       allow list: if isAdmin() && (hasOwnerRole() || resource.data.collection != 'donations');
       allow create, update: if isAdmin() && validAdminRevision(revId, request.resource.data);
-      allow delete: if isAdmin() && (!revisionNeedsOwner(resource.data) || hasOwnerRole());
+      allow delete: if isAdmin() && (hasOwnerRole() || !revisionNeedsOwner(resource.data));
     }
 
     function ownerOnlyFeaturesKeys() {
-      return ['englishEnabled', 'errorReporting', 'assistantEnabled', 'push', 'pushVapidKey',
-              'venues', 'audiences', 'seasonVerses', 'installAndroidUrl', 'installAndroidUrl32'];
+      return ['englishEnabled', 'errorReporting', 'push', 'pushVapidKey',
+              'venues', 'audiences', 'seasonVerses',
+              'installPrompt', 'installTitleAr', 'installTitleEn', 'installBodyAr', 'installBodyEn',
+              'installAndroidUrl', 'installAndroidUrl32', 'installApkVersion', 'installApkBuild',
+              'installApkSizeMb', 'installApkSize32Mb', 'installReshowDays', 'installRemindDays'];
     }
 
     function ownerOnlyAssistantKeys() {
@@ -800,6 +805,22 @@ service cloud.firestore {
         || (d.get('pendingPreRevert', {}) is map && d.get('pendingPreRevert', {}).keys().hasAny(keys));
     }
 
+    function pageSnapshotNeedsOwner(m) {
+      return m is map
+        && (m.get('slug', '') == 'donations' || pageHasDonationBlock(m));
+    }
+
+    function pageRevisionNeedsOwner(d) {
+      return d.get('collection', '') == 'pages'
+        && (d.get('docId', '') == 'donations'
+            || pageSnapshotNeedsOwner(d.get('previous', null))
+            || pageSnapshotNeedsOwner(d.get('pendingPreRevert', null))
+            || (d.get('docId', '') is string && d.get('docId', '').size() > 0 && !d.get('docId', '').matches('.*[/].*')
+                && exists(/databases/$(database)/documents/pages/$(d.docId))
+                && (get(/databases/$(database)/documents/pages/$(d.docId)).data.get('slug', '') == 'donations'
+                    || pageHasDonationBlock(get(/databases/$(database)/documents/pages/$(d.docId)).data))));
+    }
+
     function revisionNeedsOwner(d) {
       let path = d.get('docPath', '');
       return d.get('ownerOnly', false) == true
@@ -808,7 +829,8 @@ service cloud.firestore {
         || d.get('collection', '') == 'admins'
         || d.get('collection', '') == 'donations'
         || (path == 'settings/features' && revisionTouchesKeys(d, ownerOnlyFeaturesKeys()))
-        || (path == 'settings/assistant' && revisionTouchesKeys(d, ownerOnlyAssistantKeys()));
+        || (path == 'settings/assistant' && revisionTouchesKeys(d, ownerOnlyAssistantKeys()))
+        || pageRevisionNeedsOwner(d);
     }
 
     function validAdminRevision(revId, d) {
@@ -820,8 +842,10 @@ service cloud.firestore {
       return d.keys().hasOnly(['collection', 'docId', 'docPath', 'previous', 'removedKeys', 'ownerOnly',
                                'pendingPreRevert', 'savedAt', 'savedBy'])
         && d.keys().hasAll(['collection', 'docId', 'docPath', 'previous', 'savedAt', 'savedBy'])
-        && d.collection is string && d.collection.matches('^[A-Za-z0-9_-]{1,40}$')
+        && d.collection in contentCollections().concat(['pages', 'settings', 'donations', 'admins'])
         && d.docId is string && d.docId.size() >= 1 && d.docId.size() <= 128 && !d.docId.matches('.*[/].*')
+        && (d.collection != 'settings'
+            || d.docId in ['church', 'features', 'contact', 'assistant', 'notifications'])
         && revId == d.collection + '__' + d.docId
         && d.docPath == d.collection + '/' + d.docId
         && d.previous is map && d.previous.size() <= 80
@@ -829,8 +853,8 @@ service cloud.firestore {
         && (!('pendingPreRevert' in d) || d.pendingPreRevert == null
             || (d.pendingPreRevert is map && d.pendingPreRevert.size() <= 160))
         && optBool(d, 'ownerOnly')
-        && (!revisionNeedsOwner(d) || hasOwnerRole())
-        && (resource == null || !revisionNeedsOwner(resource.data) || hasOwnerRole())
+        && (hasOwnerRole()
+            || (!revisionNeedsOwner(d) && (resource == null || !revisionNeedsOwner(resource.data))))
         && (isLatchPreRevert
             || (d.savedAt == request.time
                 && d.savedBy == request.auth.token.get('email', request.auth.uid)));
@@ -863,31 +887,68 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    function validChurchPhones(p) {
+      return p is list && p.size() <= 10
+        && (p.size() == 0
+            || churchPhoneItems(p, p.size(), '[^\\s\\x1f][^\\x1f]{0,79}\\x1f[^\\x1f]{0,80}\\x1f\\+?[0-9]{5,15}'));
+    }
+    function churchPhoneItems(p, n, rx) {
+      return (n <= 0 || ((p[0].size() == 4 && p[0].isMobile is bool && (p[0].labelAr + '\u001f' + p[0].labelEn + '\u001f' + p[0].number).matches(rx))
+              && (n <= 1 || ((p[1].size() == 4 && p[1].isMobile is bool && (p[1].labelAr + '\u001f' + p[1].labelEn + '\u001f' + p[1].number).matches(rx))
+              && (n <= 2 || ((p[2].size() == 4 && p[2].isMobile is bool && (p[2].labelAr + '\u001f' + p[2].labelEn + '\u001f' + p[2].number).matches(rx))
+              && (n <= 3 || ((p[3].size() == 4 && p[3].isMobile is bool && (p[3].labelAr + '\u001f' + p[3].labelEn + '\u001f' + p[3].number).matches(rx))
+              && (n <= 4 || (p[4].size() == 4 && p[4].isMobile is bool && (p[4].labelAr + '\u001f' + p[4].labelEn + '\u001f' + p[4].number).matches(rx)))))))))))
+        && (n <= 5 || ((p[5].size() == 4 && p[5].isMobile is bool && (p[5].labelAr + '\u001f' + p[5].labelEn + '\u001f' + p[5].number).matches(rx))
+              && (n <= 6 || ((p[6].size() == 4 && p[6].isMobile is bool && (p[6].labelAr + '\u001f' + p[6].labelEn + '\u001f' + p[6].number).matches(rx))
+              && (n <= 7 || ((p[7].size() == 4 && p[7].isMobile is bool && (p[7].labelAr + '\u001f' + p[7].labelEn + '\u001f' + p[7].number).matches(rx))
+              && (n <= 8 || ((p[8].size() == 4 && p[8].isMobile is bool && (p[8].labelAr + '\u001f' + p[8].labelEn + '\u001f' + p[8].number).matches(rx))
+              && (n <= 9 || (p[9].size() == 4 && p[9].isMobile is bool && (p[9].labelAr + '\u001f' + p[9].labelEn + '\u001f' + p[9].number).matches(rx)))))))))));
+    }
+
+    function validChurchAltars(a) {
+      return a is list && a.size() <= 10
+        && (a.size() == 0
+            || churchAltarItems(a, a.size(), '[^\\s\\x1f][^\\x1f]{0,119}\\x1f[^\\x1f]{0,120}\\x1f(main|second|annex)'));
+    }
+    function churchAltarItems(a, n, rx) {
+      return (n <= 0 || ((a[0].size() == 3 && (a[0].nameAr + '\u001f' + a[0].nameEn + '\u001f' + a[0].kind).matches(rx))
+              && (n <= 1 || ((a[1].size() == 3 && (a[1].nameAr + '\u001f' + a[1].nameEn + '\u001f' + a[1].kind).matches(rx))
+              && (n <= 2 || ((a[2].size() == 3 && (a[2].nameAr + '\u001f' + a[2].nameEn + '\u001f' + a[2].kind).matches(rx))
+              && (n <= 3 || ((a[3].size() == 3 && (a[3].nameAr + '\u001f' + a[3].nameEn + '\u001f' + a[3].kind).matches(rx))
+              && (n <= 4 || (a[4].size() == 3 && (a[4].nameAr + '\u001f' + a[4].nameEn + '\u001f' + a[4].kind).matches(rx)))))))))))
+        && (n <= 5 || ((a[5].size() == 3 && (a[5].nameAr + '\u001f' + a[5].nameEn + '\u001f' + a[5].kind).matches(rx))
+              && (n <= 6 || ((a[6].size() == 3 && (a[6].nameAr + '\u001f' + a[6].nameEn + '\u001f' + a[6].kind).matches(rx))
+              && (n <= 7 || ((a[7].size() == 3 && (a[7].nameAr + '\u001f' + a[7].nameEn + '\u001f' + a[7].kind).matches(rx))
+              && (n <= 8 || ((a[8].size() == 3 && (a[8].nameAr + '\u001f' + a[8].nameEn + '\u001f' + a[8].kind).matches(rx))
+              && (n <= 9 || (a[9].size() == 3 && (a[9].nameAr + '\u001f' + a[9].nameEn + '\u001f' + a[9].kind).matches(rx)))))))))));
+    }
+
     function validChurch(d) {
-      return keysAllowed(['nameAr', 'nameEn', 'addressAr', 'addressEn', 'transportAr', 'transportEn', 'lat', 'lng',
+      let changed = changedKeys(d);
+      let u = (d.get('mapsUrl', null) == null ? '' : d.mapsUrl) + '\u001f'
+        + (d.get('whatsappChannel', null) == null ? '' : d.whatsappChannel) + '\u001f'
+        + (d.get('facebook', null) == null ? '' : d.facebook) + '\u001f'
+        + (d.get('youtube', null) == null ? '' : d.youtube) + '\u001f'
+        + (d.get('instagram', null) == null ? '' : d.instagram);
+      return changed.hasOnly(['nameAr', 'nameEn', 'addressAr', 'addressEn', 'transportAr', 'transportEn', 'lat', 'lng',
                           'coordinatesApproximate', 'mapsUrl', 'mapsQuery', 'phones', 'whatsapp', 'whatsappChannel',
                           'facebook', 'youtube', 'instagram', 'verseAr', 'verseEn', 'verseRef', 'verseRefAr',
                           'heroImageUrl', 'historyAr', 'historyEn', 'bishopAr', 'bishopEn', 'altars',
                           'assistantEnabled', 'sample', 'updatedAt', 'updatedBy'])
-        && reqString(d, 'nameAr', 300) && str(d, 'nameEn', 300)
-        && str(d, 'addressAr', 300) && str(d, 'addressEn', 300)
-        && str(d, 'transportAr', 2000) && str(d, 'transportEn', 2000)
+        && (d.nameAr + '\u001f' + d.get('nameEn', '') + '\u001f' + d.get('addressAr', '') + '\u001f' + d.get('addressEn', '')
+            + '\u001f' + d.get('transportAr', '') + '\u001f' + d.get('transportEn', '') + '\u001f' + d.get('mapsQuery', '')
+            + '\u001f' + d.get('whatsapp', '') + '\u001f' + d.get('verseAr', '') + '\u001f' + d.get('verseEn', '')
+            + '\u001f' + d.get('verseRef', '') + '\u001f' + d.get('verseRefAr', '') + '\u001f' + d.get('bishopAr', '')
+            + '\u001f' + d.get('bishopEn', ''))
+             .matches('[^\\x1f]{1,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,1000}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,1000}\\x1f[^\\x1f]{0,200}\\x1f[^\\x1f]{0,20}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,60}\\x1f[^\\x1f]{0,60}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}')
+        && d.get('historyAr', '').size() <= 8000 && d.get('historyEn', '').size() <= 8000
         && optNumber(d, 'lat', -90, 90) && optNumber(d, 'lng', -180, 180)
-        && optBool(d, 'coordinatesApproximate')
-        && d.get('mapsUrl', '') is string && optHttpUrl(d, 'mapsUrl', 500) && str(d, 'mapsQuery', 200)
-        && d.get('phones', []) is list && d.get('phones', []).size() <= 20
-        && d.get('altars', []) is list && d.get('altars', []).size() <= 20
-        && str(d, 'whatsapp', 20)
-        && d.get('whatsappChannel', '') is string && optHttpUrl(d, 'whatsappChannel', 500)
-        && d.get('facebook', '') is string && optHttpUrl(d, 'facebook', 500)
-        && d.get('youtube', '') is string && optHttpUrl(d, 'youtube', 500)
-        && d.get('instagram', '') is string && optHttpUrl(d, 'instagram', 500)
-        && str(d, 'verseAr', 300) && str(d, 'verseEn', 300)
-        && str(d, 'verseRef', 60) && str(d, 'verseRefAr', 60)
-        && d.get('heroImageUrl', '') is string && optMediaUrlOrPath(d, 'heroImageUrl', 500)
-        && str(d, 'historyAr', 8000) && str(d, 'historyEn', 8000)
-        && str(d, 'bishopAr', 300) && str(d, 'bishopEn', 300)
-        && d.get('assistantEnabled', false) is bool && d.get('sample', false) is bool
+        && u.matches('[^\\x1f]{0,500}(\\x1f[^\\x1f]{0,500}){4}')
+        && u.matches('(|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?)(\\x1f(|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?)){4}')
+        && (!('phones' in changed) || validChurchPhones(d.get('phones', [])))
+        && (!('altars' in changed) || validChurchAltars(d.get('altars', [])))
+        && optMediaUrlOrPath(d, 'heroImageUrl', 500)
+        && [d.get('coordinatesApproximate', false), d.get('assistantEnabled', false), d.get('sample', false)].hasOnly([true, false])
         && stampOk(d);
     }
 
@@ -1026,9 +1087,13 @@ service cloud.firestore {
         + (d.get('installBodyAr', null) == null ? '' : d.installBodyAr) + '\u001f'
         + (d.get('installBodyEn', null) == null ? '' : d.installBodyEn) + '\u001f'
         + (d.get('installApkVersion', null) == null ? '' : d.installApkVersion);
-      return optBool(d, 'installPrompt')
+      let urls = (d.get('installAndroidUrl', null) == null ? '' : d.installAndroidUrl) + '\u001f'
+        + (d.get('installAndroidUrl32', null) == null ? '' : d.installAndroidUrl32);
+      return d.get('installPrompt', true) in [true, false]
+        && (d.get('installApkVersion', null) == null || d.installApkVersion.size() <= 20)
         && text.matches('[^\\x1f]{0,120}\\x1f[^\\x1f]{0,120}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f(|[0-9]+([.][0-9]+){0,3})')
-        && optUrlOrPath(d, 'installAndroidUrl', 500) && optUrlOrPath(d, 'installAndroidUrl32', 500)
+        && urls.matches('[^\\x1f]{0,500}\\x1f[^\\x1f]{0,500}')
+        && urls.matches('(|/([^/ \\x1f][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?)\\x1f(|/([^/ \\x1f][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?)')
         && validInstallNumbers(d);
     }
 
@@ -1036,7 +1101,7 @@ service cloud.firestore {
       return !changed.hasAny(['installPrompt', 'installTitleAr', 'installTitleEn', 'installBodyAr', 'installBodyEn',
                               'installAndroidUrl', 'installAndroidUrl32', 'installApkVersion', 'installApkBuild',
                               'installApkSizeMb', 'installApkSize32Mb', 'installReshowDays', 'installRemindDays'])
-        || validInstallCore(d);
+        || (hasOwnerRole() && validInstallCore(d));
     }
 
     function validNotifyTypes(types) {
@@ -1048,7 +1113,7 @@ service cloud.firestore {
     function validPushCore(d) {
       let types = d.get('pushTypes', []);
       let leads = d.get('reminderLeads', []);
-      return optBool(d, 'push') && d.get('pushVapidKey', '').matches('^$|^[A-Za-z0-9_-]{80,100}$')
+      return d.get('push', true) in [true, false] && d.get('pushVapidKey', '').matches('^$|^[A-Za-z0-9_-]{80,100}$')
         && types is list && types.size() <= 6
         && (types.size() == 0
             || types.join('\u001f').matches('^(announcements|verse_daily|katameros_daily|seasons|feasts|reminders)(\\x1f(announcements|verse_daily|katameros_daily|seasons|feasts|reminders)){0,5}$'))
@@ -1064,8 +1129,9 @@ service cloud.firestore {
     // distinct allowed minutes; reminderDefaultLead null or one of the leads;
     // notifyTypes: up to 6 valid rows; reminderSources: subset of lit,mtg,day.
     function validPushSettings(d, changed) {
-      return (!changed.hasAny(['push', 'pushVapidKey', 'pushTypes', 'reminderLeads', 'reminderDefaultLead'])
-              || validPushCore(d))
+      return (!('push' in changed) || hasOwnerRole())
+        && (!changed.hasAny(['push', 'pushVapidKey', 'pushTypes', 'reminderLeads', 'reminderDefaultLead'])
+            || validPushCore(d))
         && (!('notifyTypes' in changed) || validNotifyTypes(d.get('notifyTypes', [])))
         && (!('reminderSources' in changed)
             || d.get('reminderSources', '').matches('^(|lit|mtg|day|lit,mtg|lit,day|mtg,lit|mtg,day|day,lit|day,mtg|lit,mtg,day|lit,day,mtg|mtg,lit,day|mtg,day,lit|day,lit,mtg|day,mtg,lit)$'));
@@ -1082,10 +1148,9 @@ service cloud.firestore {
       // expressions per request). Reusing `changed` instead of calling keysAllowed
       // saves recalculating affectedKeys; ADR-057 keys are checked only when
       // a non-legacy key changes.
-      return (!changed.hasAny(['venues', 'audiences', 'seasonVerses', 'errorReporting', 'pushVapidKey',
-                               'installAndroidUrl', 'installAndroidUrl32']) || hasOwnerRole())
+      return (!changed.hasAny(['venues', 'audiences', 'seasonVerses', 'errorReporting', 'pushVapidKey']) || hasOwnerRole())
         && (changed.hasOnly(legacy) || validInstallPush(d, changed, legacy))
-        && (!('englishEnabled' in changed) || (hasOwnerRole() && optBool(d, 'englishEnabled')))
+        && (!('englishEnabled' in changed) || (hasOwnerRole() && d.get('englishEnabled', true) in [true, false]))
         && (!('sections' in changed) || !('sections' in d) || validSections(d.sections))
         && (!('homeOrder' in changed) || !('homeOrder' in d) || (d.homeOrder is list && d.homeOrder.size() <= 7
               && d.homeOrder.hasOnly(['banner', 'alerts', 'nextMass', 'quickContacts', 'milestones', 'directory', 'map'])))
@@ -1100,15 +1165,14 @@ service cloud.firestore {
                    .matches('[^\\x1f]{0,200}\\x1f[^\\x1f]{0,200}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,500}\\x1f[^\\x1f]{0,500}')))
         && (!('bannerLink' in changed) || optPublicUrlOrPath(d, 'bannerLink', 500))
         && (!('theme' in changed)
-            || (d.get('theme', 'goldenHour') is string
-                && d.get('theme', 'goldenHour').matches('^(goldenHour|holyWeek|resurrection|nativity|epiphany|fasting|marian|navy|green|brown|purple|burgundy)$')))
+            || d.get('theme', 'goldenHour').matches('^(goldenHour|holyWeek|resurrection|nativity|epiphany|fasting|marian|navy|green|brown|purple|burgundy)$'))
         && (!('occasions' in changed) || !('occasions' in d) || validOccasions(d.occasions))
         && (!('themeColors' in changed) || !('themeColors' in d) || validThemeColors(d.themeColors))
         && (!('heroVideos' in changed) || !('heroVideos' in d) || validHeroVideos(d.heroVideos))
         && (!('footer' in changed) || !('footer' in d) || validFooter(d.footer))
         && (!changed.hasAny(['heroMotion', 'heroSeasonTint', 'heroShowAddress', 'aboutMilestones'])
-            || (d.get('heroMotion', true) is bool && d.get('heroSeasonTint', true) is bool
-                && d.get('heroShowAddress', false) is bool && d.get('aboutMilestones', true) is bool))
+            || [d.get('heroMotion', true), d.get('heroSeasonTint', true),
+                d.get('heroShowAddress', false), d.get('aboutMilestones', true)].hasOnly([true, false]))
         && (!('errorReporting' in changed) || d.get('errorReporting', true) is bool)
         && (!('imageStyles' in changed) || !('imageStyles' in d) || (d.imageStyles is map
               && d.imageStyles.keys().hasOnly(['priests', 'saints', 'activities', 'milestones', 'meetings', 'alerts',
@@ -1117,19 +1181,22 @@ service cloud.firestore {
         && (!('pageHeaders' in changed) || !('pageHeaders' in d) || validPageHeaders(d.pageHeaders))
         && (!('dailyVerse' in changed) || !('dailyVerse' in d) || validDailyVerse(d.dailyVerse))
         && (!changed.hasAny(['copticStrip', 'dayStartMode', 'dayStartsAt', 'topEvent', 'commemoration', 'topEventServices'])
-            || (optIn(d, 'copticStrip', ['all', 'home', 'off']) && optIn(d, 'dayStartMode', ['fixed', 'sunset'])
-                && optTime(d, 'dayStartsAt') && optBool(d, 'topEvent') && optBool(d, 'commemoration')
-                && optBool(d, 'topEventServices')))
+            || (d.get('copticStrip', null) in [null, 'all', 'home', 'off']
+                && d.get('dayStartMode', null) in [null, 'fixed', 'sunset']
+                && optTime(d, 'dayStartsAt')
+                && [d.get('topEvent', true), d.get('commemoration', true), d.get('topEventServices', true)].hasOnly([true, false])))
         && (!changed.hasAny(['liveEnabled', 'liveUrl', 'liveLabelAr', 'liveLabelEn', 'liveEndsAt', 'liveBadgeHideOnHome'])
-            || (optBool(d, 'liveEnabled') && optHttpUrl(d, 'liveUrl', 500) && str(d, 'liveLabelAr', 120)
-                && str(d, 'liveLabelEn', 120) && optTimestamp(d, 'liveEndsAt') && optBool(d, 'liveBadgeHideOnHome')))
+            || ([d.get('liveEnabled', false), d.get('liveBadgeHideOnHome', false)].hasOnly([true, false])
+                && optHttpUrl(d, 'liveUrl', 500)
+                && (d.get('liveLabelAr', '') + '\u001f' + d.get('liveLabelEn', '')).matches('[^\\x1f]{0,120}\\x1f[^\\x1f]{0,120}')
+                && optTimestamp(d, 'liveEndsAt')))
         && (!('dayEvents' in changed) || validDayEvents(d))
         && (!('venues' in changed) || validProgramOptions(d, 'venues'))
         && (!('audiences' in changed) || validProgramOptions(d, 'audiences'))
         && (!('seasonVerses' in changed) || validSeasonVerses(d))
         && (!('seasonPreset' in changed) || d.get('seasonPreset', null) == null || validSeasonPreset(d.seasonPreset))
-        && (!('weddingBookingOff' in changed) || optBool(d, 'weddingBookingOff'))
-        && (!changed.hasAny(['updatedAt', 'updatedBy']) || stampOk(d));
+        && (!('weddingBookingOff' in changed) || d.get('weddingBookingOff', false) in [true, false])
+        && (!('updatedAt' in changed) && !('updatedBy' in changed) || stampOk(d));
     }
 
     // Season verse sets (ADR-042): up to 40 'seasonKey␟textAr␟refAr'
@@ -1219,8 +1286,12 @@ service cloud.firestore {
     // a one-day event by the client (DayEvent.lastDay); a split + compare per
     // event here exceeds the expression cap for 20 events (tested).
     function validDayEvents(d) {
-      return optList(d, 'dayEvents', 20)
-        && (d.get('dayEvents', null) == null || dayEventItems(d.dayEvents, d.dayEvents.size()));
+      let evs = d.get('dayEvents', null);
+      return evs == null
+        || (evs is list && evs.size() <= 20
+            && (evs.size() == 0
+                || (evs.join('\u001e').matches('([^\\x1f\\x1e]*\\x1f){12}[^\\x1f\\x1e]*(\\x1f[^\\x1f\\x1e]{0,500}\\x1f[^\\x1f\\x1e]*\\x1f[^\\x1f\\x1e]*(\\x1f[^\\x1f\\x1e]*)?)?(\\x1e([^\\x1f\\x1e]*\\x1f){12}[^\\x1f\\x1e]*(\\x1f[^\\x1f\\x1e]{0,500}\\x1f[^\\x1f\\x1e]*\\x1f[^\\x1f\\x1e]*(\\x1f[^\\x1f\\x1e]*)?)?){0,19}')
+                    && dayEventItems(evs, evs.size()))));
     }
     function dayEventItems(b, n) {
       return (n <= 0 || (validDayEvent(b[0]) && (n <= 1 || (validDayEvent(b[1]) && (n <= 2 || (validDayEvent(b[2]) && (n <= 3 || (validDayEvent(b[3]) && (n <= 4 || (validDayEvent(b[4]) && true))))))))))
@@ -1230,7 +1301,7 @@ service cloud.firestore {
     }
     function validDayEvent(e) {
       return e is string && e.size() <= 4200
-        && e.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])\\x1f([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))?\\x1f(([01][0-9]|2[0-3]):[0-5][0-9])?\\x1f(([01][0-9]|2[0-3]):[0-5][0-9])?\\x1f[^\\x1f]{1,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,500}\\x1f[^\\x1f]{0,500}\\x1f(|/([^/ \\x1f][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?)(\\x1f(|[Hh][Tt][Tt][Pp][Ss]://[^/\\s\\x1f]{1,100}[.][^/\\s\\x1f]{1,100}([/?#][^\\s\\x1f]{0,290})?)\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,80}(\\x1f(|[a-z0-9]{8,10}))?)?');
+        && e.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])\\x1f([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))?\\x1f(([01][0-9]|2[0-3]):[0-5][0-9])?\\x1f(([01][0-9]|2[0-3]):[0-5][0-9])?\\x1f[^\\x1f]{1,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,500}\\x1f[^\\x1f]{0,500}\\x1f(|/([^/ \\x1f][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?)(\\x1f(|[Hh][Tt][Tt][Pp][Ss]://[^/\\s\\x1f]+[.][^/\\s\\x1f]+([/?#][^\\s\\x1f]*)?)\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,80}(\\x1f(|[a-z0-9]{8,10}))?)?');
     }
 
     // ------------------- occasion themes & hero videos -----------------------
@@ -1356,22 +1427,22 @@ service cloud.firestore {
     }
 
     function validVideoSlots(s, ch) {
-      return (!ch.hasAny(['v1']) || !('v1' in s) || validVideo(s.v1))
-        && (!ch.hasAny(['v2']) || !('v2' in s) || validVideo(s.v2))
-        && (!ch.hasAny(['v3']) || !('v3' in s) || validVideo(s.v3))
-        && (!ch.hasAny(['v4']) || !('v4' in s) || validVideo(s.v4))
-        && (!ch.hasAny(['v5']) || !('v5' in s) || validVideo(s.v5))
-        && (!ch.hasAny(['v6']) || !('v6' in s) || validVideo(s.v6))
-        && (!ch.hasAny(['v7']) || !('v7' in s) || validVideo(s.v7))
-        && (!ch.hasAny(['v8']) || !('v8' in s) || validVideo(s.v8))
-        && (!ch.hasAny(['v9']) || !('v9' in s) || validVideo(s.v9))
-        && (!ch.hasAny(['v10']) || !('v10' in s) || validVideo(s.v10))
-        && (!ch.hasAny(['v11']) || !('v11' in s) || validVideo(s.v11))
-        && (!ch.hasAny(['v12']) || !('v12' in s) || validVideo(s.v12));
+      return (!('v1' in ch) || !('v1' in s) || validVideo(s.v1))
+        && (!('v2' in ch) || !('v2' in s) || validVideo(s.v2))
+        && (!('v3' in ch) || !('v3' in s) || validVideo(s.v3))
+        && (!('v4' in ch) || !('v4' in s) || validVideo(s.v4))
+        && (!('v5' in ch) || !('v5' in s) || validVideo(s.v5))
+        && (!('v6' in ch) || !('v6' in s) || validVideo(s.v6))
+        && (!('v7' in ch) || !('v7' in s) || validVideo(s.v7))
+        && (!('v8' in ch) || !('v8' in s) || validVideo(s.v8))
+        && (!('v9' in ch) || !('v9' in s) || validVideo(s.v9))
+        && (!('v10' in ch) || !('v10' in s) || validVideo(s.v10))
+        && (!('v11' in ch) || !('v11' in s) || validVideo(s.v11))
+        && (!('v12' in ch) || !('v12' in s) || validVideo(s.v12));
     }
 
     function validVideo(e) {
-      return e is map && e.size() == 2
+      return e.size() == 2
         && (e.name + '\u001f' + e.url).matches(
              '[^\\x1f]{1,80}\\x1fhttps://(www[.]youtube[.]com/watch[?]v=|youtu[.]be/)[A-Za-z0-9_-]{11}');
     }
@@ -1382,8 +1453,6 @@ service cloud.firestore {
     function validDailyVerse(v) {
       return v is map && v.keys().hasOnly(['mode', 'textAr', 'refAr', 'textEn', 'refEn'])
         && v.get('mode', 'daily') in ['daily', 'fixed']
-        && v.get('textAr', '') is string && v.get('refAr', '') is string
-        && v.get('textEn', '') is string && v.get('refEn', '') is string
         && (v.get('textAr', '') + '\u001f' + v.get('refAr', '') + '\u001f' + v.get('textEn', '') + '\u001f' + v.get('refEn', ''))
              .matches('[^\\x1f]{0,500}\\x1f[^\\x1f]{0,60}\\x1f[^\\x1f]{0,500}\\x1f[^\\x1f]{0,60}');
     }
@@ -1399,28 +1468,36 @@ service cloud.firestore {
     // this write adds or changes are validated (expression budget).
     function validPageHeaders(h) {
       let old = resource == null ? {} : resource.data.get('pageHeaders', {});
-      let changed = old is map ? h.diff(old).affectedKeys() : h.keys().toSet();
+      let rx = '[^\\x1f]{0,200}\\x1f[^\\x1f]{0,200}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,500}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,500}';
       return h is map
         && ((h.size() == 0 && (!(old is map) || old.size() == 0))
             || (h.keys().hasOnly(['about', 'schedule', 'education', 'activities', 'clinics', 'services', 'contact', 'ask', 'notifications'])
-                && (!('about' in changed) || !('about' in h) || validPageHeader(h.about))
-                && (!('schedule' in changed) || !('schedule' in h) || validPageHeader(h.schedule))
-                && (!('education' in changed) || !('education' in h) || validPageHeader(h.education))
-                && (!('activities' in changed) || !('activities' in h) || validPageHeader(h.activities))
-                && (!('clinics' in changed) || !('clinics' in h) || validPageHeader(h.clinics))
-                && (!('services' in changed) || !('services' in h) || validPageHeader(h.services))
-                && (!('contact' in changed) || !('contact' in h) || validPageHeader(h.contact))
-                && (!('ask' in changed) || !('ask' in h) || validPageHeader(h.ask))
-                // Notifications page (ADR-057): `in` on the set, the cheapest gate.
-                && (!('notifications' in changed) || !('notifications' in h) || validPageHeader(h.notifications))));
+                && ((old is map && old.size() > 0)
+                    ? validPageHeadersDiff(h, h.diff(old).affectedKeys(), rx)
+                    : ((!('about' in h) || validPageHeader(h.about, rx))
+                       && (!('schedule' in h) || validPageHeader(h.schedule, rx))
+                       && (!('education' in h) || validPageHeader(h.education, rx))
+                       && (!('activities' in h) || validPageHeader(h.activities, rx))
+                       && (!('clinics' in h) || validPageHeader(h.clinics, rx))
+                       && (!('services' in h) || validPageHeader(h.services, rx))
+                       && (!('contact' in h) || validPageHeader(h.contact, rx))
+                       && (!('ask' in h) || validPageHeader(h.ask, rx))
+                       && (!('notifications' in h) || validPageHeader(h.notifications, rx))))));
     }
-    // Exactly the 6 keys (the admin form always writes all six: size 6 and
-    // each one read), all strings; titles <= 200, subtitles <= 300, intros
-    // <= 1500 chars.
-    function validPageHeader(p) {
+    function validPageHeadersDiff(h, changed, rx) {
+      return (!('about' in changed) || !('about' in h) || validPageHeader(h.about, rx))
+        && (!('schedule' in changed) || !('schedule' in h) || validPageHeader(h.schedule, rx))
+        && (!('education' in changed) || !('education' in h) || validPageHeader(h.education, rx))
+        && (!('activities' in changed) || !('activities' in h) || validPageHeader(h.activities, rx))
+        && (!('clinics' in changed) || !('clinics' in h) || validPageHeader(h.clinics, rx))
+        && (!('services' in changed) || !('services' in h) || validPageHeader(h.services, rx))
+        && (!('contact' in changed) || !('contact' in h) || validPageHeader(h.contact, rx))
+        && (!('ask' in changed) || !('ask' in h) || validPageHeader(h.ask, rx))
+        && (!('notifications' in changed) || !('notifications' in h) || validPageHeader(h.notifications, rx));
+    }
+    function validPageHeader(p, rx) {
       return p.size() == 6
-        && (p.titleAr + '\u001f' + p.titleEn + '\u001f' + p.subtitleAr + '\u001f' + p.subtitleEn + '\u001f' + p.introAr + '\u001f' + p.introEn)
-          .matches('[^\\x1f]{0,200}\\x1f[^\\x1f]{0,200}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,500}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,500}');
+        && (p.titleAr + '\u001f' + p.titleEn + '\u001f' + p.subtitleAr + '\u001f' + p.subtitleEn + '\u001f' + p.introAr + '\u001f' + p.introEn).matches(rx);
     }
 
     // -------------------------------- media ---------------------------------
@@ -1447,9 +1524,9 @@ service cloud.firestore {
     }
 
     function validMediaRefs(r) {
-      return r is list && r.size() <= 20
-        && (r.size() == 0 || (r.join('\u001f').split('\u001f').size() == r.size()
-            && r.join('\u001f').matches('[^\\x1f/]{1,40}/[^\\x1f/]{1,128}(\\x1f[^\\x1f/]{1,40}/[^\\x1f/]{1,128}){0,19}')));
+      return r is list && r.size() <= 20 && r.toSet().size() == r.size()
+        && (r.size() == 0
+            || r.join('\u001f').matches('^(alerts|seasons|meetings|activities|facilities|priests|milestones|saints|entries|pages|donations)/[A-Za-z0-9_-]{1,128}(\\x1f(alerts|seasons|meetings|activities|facilities|priests|milestones|saints|entries|pages|donations)/[A-Za-z0-9_-]{1,128}){0,19}$'));
     }
 
     function validMedia(d) {

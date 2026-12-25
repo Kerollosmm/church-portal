@@ -160,7 +160,8 @@ void main() {
     expect(back['heroShowAddress'], isFalse);
     final rules = File('firestore.rules').readAsStringSync();
     expect(rules.substring(rules.indexOf('function validFeatures(')), contains("'heroShowAddress'"));
-    expect(rules, contains("d.get('heroShowAddress', false) is bool"));
+    expect(rules, contains("d.get('heroShowAddress', false)"));
+    expect(rules, contains(".hasOnly([true, false])"));
   });
 
   // The hero verse's colours are checked on the scene colour at verseScrimAlpha

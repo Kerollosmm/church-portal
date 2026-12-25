@@ -386,6 +386,11 @@ void main() {
 
     await pump(tester, role: 'editor');
     expect(find.byKey(const ValueKey('clear-log')), findsNothing);
+    expect(find.text('تشغيل أو إيقاف الإشعارات العامة متاح للمالك فقط.'), findsOneWidget);
+    final switchWidget = tester.widget<Switch>(
+      find.descendant(of: find.byKey(const ValueKey('push-master-switch')), matching: find.byType(Switch)),
+    );
+    expect(switchWidget.onChanged, isNull);
   });
 
   testWidgets('test on this device uses the draft text', (tester) async {

@@ -32,7 +32,10 @@ const OWNER = 'owner-uid';
 const EDITOR = 'editor-uid';
 const STRANGER = 'stranger-uid';
 
-const db = (uid) => (uid ? env.authenticatedContext(uid, { email: `${uid}@x.test` }) : env.unauthenticatedContext()).firestore();
+const nowAuthTime = () => Math.floor(Date.now() / 1000);
+const db = (uid, token = {}) => (uid
+  ? env.authenticatedContext(uid, { email: `${uid}@x.test`, auth_time: nowAuthTime(), ...token })
+  : env.unauthenticatedContext()).firestore();
 
 const message = () => ({
   name: 'Mina', phone: '01012345678', email: '', message: 'Hello there', lang: 'ar', status: 'new',
@@ -47,6 +50,18 @@ function contactBatch(fs, { rate, msg } = {}) {
   batch.set(doc(fs, 'meta', 'contact_rate'), rate ?? { lastAt: serverTimestamp(), lastMsgId: msgRef.id });
   return batch;
 }
+
+const buildAdminRev = (uid, col, docId, previous = { nameAr: 'قديم' }, overrides = {}) => ({
+  collection: col,
+  docId,
+  docPath: `${col}/${docId}`,
+  previous,
+  removedKeys: [],
+  ownerOnly: false,
+  savedAt: serverTimestamp(),
+  savedBy: `${uid}@x.test`,
+  ...overrides,
+});
 
 before(async () => {
   env = await initializeTestEnvironment({
@@ -97,7 +112,7 @@ const FULL_CHURCH_FIELDS = {
   coordinatesApproximate: false,
   mapsUrl: 'https://www.google.com/maps/search/?api=1&query=test',
   mapsQuery: 'church',
-  phones: ['01000000000'],
+  phones: [{ labelAr: 'تليفون الكنيسة', labelEn: 'Church landline', number: '01000000000', isMobile: false }],
   whatsapp: '01000000000',
   whatsappChannel: 'https://whatsapp.com/channel/test',
   facebook: 'https://facebook.com/test',
@@ -112,7 +127,7 @@ const FULL_CHURCH_FIELDS = {
   historyEn: 'History',
   bishopAr: 'الأنبا',
   bishopEn: 'Bishop',
-  altars: ['المذبح'],
+  altars: [{ nameAr: 'المذبح', nameEn: 'Main altar', kind: 'main' }],
   assistantEnabled: true,
   sample: false,
 };
@@ -693,10 +708,21 @@ describe('P1-12: admin active / expiresAt access control', () => {
       ...stamp(),
     }));
 
-    // 3. Full App & Push save (ADR-057/059) merged onto that stored full settings/features doc:
-    //    first as EDITOR (without owner-only installAndroidUrl/installAndroidUrl32/pushVapidKey),
+    // 3. Full App & Push save (ADR-057/059, PR-23.3) merged onto that stored full settings/features doc:
+    //    first as EDITOR (without owner-only install* / push / pushVapidKey),
     //    then as OWNER with all owner-only install/push keys included.
-    const editorAppPush = {
+    const editorPushFields = {
+      pushTypes: ['announcements', 'verse_daily', 'katameros_daily', 'seasons', 'feasts', 'reminders'],
+      reminderLeads: [0, 15, 60, 1440],
+      reminderDefaultLead: 60,
+      notifyTypes: [
+        ['verse_daily', '07:00', '', 'آية اليوم', 'Verse of the Day', '{verse}', '{verse}'].join('\u001f'),
+        ['seasons', '07:00', '3', 'المواسم', 'Seasons', '{season}', '{season}'].join('\u001f'),
+      ],
+      reminderSources: 'lit,mtg,day',
+    };
+    const ownerInstallPush = {
+      ...editorPushFields,
       installPrompt: true,
       installTitleAr: 'تطبيق الكنيسة',
       installTitleEn: 'Church App',
@@ -709,18 +735,11 @@ describe('P1-12: admin active / expiresAt access control', () => {
       installReshowDays: 30,
       installRemindDays: 3,
       push: true,
-      pushTypes: ['announcements', 'verse_daily', 'katameros_daily', 'seasons', 'feasts', 'reminders'],
-      reminderLeads: [0, 15, 60, 1440],
-      reminderDefaultLead: 60,
-      notifyTypes: [
-        ['verse_daily', '07:00', '', 'آية اليوم', 'Verse of the Day', '{verse}', '{verse}'].join('\u001f'),
-        ['seasons', '07:00', '3', 'المواسم', 'Seasons', '{season}', '{season}'].join('\u001f'),
-      ],
-      reminderSources: 'lit,mtg,day',
     };
-    await assertSucceeds(setDoc(featRef, { ...editorAppPush, ...stamp() }, { merge: true }));
+    await assertSucceeds(setDoc(featRef, { ...editorPushFields, ...stamp() }, { merge: true }));
+    await assertFails(setDoc(featRef, { ...ownerInstallPush, ...stamp() }, { merge: true }));
     await assertSucceeds(setDoc(doc(db(OWNER), 'settings', 'features'), {
-      ...editorAppPush,
+      ...ownerInstallPush,
       installAndroidUrl: 'https://example.org/app.apk',
       installAndroidUrl32: '/app/older.apk',
       pushVapidKey: 'B'.repeat(88),
@@ -1805,7 +1824,7 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
     await assertSucceeds(setDoc(doc(collection(ed, 'categories')), editorCreatePayload(EDITOR, { slug: 'editor-active-true' })));
     await assertSucceeds(setDoc(doc(collection(own, 'categories')), editorCreatePayload(OWNER, { slug: 'owner-active-true' })));
 
-    const noEmailDb = env.authenticatedContext('uid-only-admin', {}).firestore();
+    const noEmailDb = env.authenticatedContext('uid-only-admin', { auth_time: nowAuthTime() }).firestore();
     await assertSucceeds(setDoc(doc(collection(noEmailDb, 'categories')), {
       ...editorCreatePayload('uid-only-admin'),
       slug: 'uid-only-cat',
@@ -3396,9 +3415,15 @@ describe('install banner and push settings (ADR-057)', () => {
     pushVapidKey: 'BKAGkFj27-exampleVapidKey890123456789012345678901234567890123456789012345678901234567890',
   };
 
-  test('owner can save full valid install and push settings; editor can save non-owner fields', async () => {
+  test('owner can save full valid install and push settings; editor can save non-owner push fields only', async () => {
+    const editorPushOnly = {
+      pushTypes: ['announcements', 'verse_daily', 'katameros_daily', 'seasons', 'feasts', 'reminders'],
+      reminderLeads: [0, 15, 60, 1440],
+      reminderDefaultLead: 60,
+    };
     await assertSucceeds(setDoc(featuresRef(OWNER), validInstallAndPush, { merge: true }));
-    await assertSucceeds(setDoc(featuresRef(EDITOR), validEditorInstallAndPush, { merge: true }));
+    await assertSucceeds(setDoc(featuresRef(EDITOR), editorPushOnly, { merge: true }));
+    await assertFails(setDoc(featuresRef(EDITOR), { ...validEditorInstallAndPush, installApkBuild: 99 }, { merge: true }));
   });
 
   test('stranger cannot write install or push settings', async () => {
@@ -3409,12 +3434,8 @@ describe('install banner and push settings (ADR-057)', () => {
     const ownerBadCases = [
       { installAndroidUrl: 'javascript:alert(1)' },
       { installAndroidUrl32: '//evil.com/phish' },
-    ];
-    for (const bad of ownerBadCases) {
-      await assertFails(setDoc(featuresRef(OWNER), bad, { merge: true }), JSON.stringify(bad));
-    }
-    const badCases = [
       { installApkVersion: '1.x' },
+      { installApkVersion: '1.2.3.' + '4'.repeat(15) }, // 21 chars (> 20 cap)
       { installApkBuild: -1 },
       { installApkBuild: 1000000 },
       { installApkSizeMb: 500 },
@@ -3423,9 +3444,10 @@ describe('install banner and push settings (ADR-057)', () => {
       { installRemindDays: 0 },
       { installRemindDays: 61 },
     ];
-    for (const bad of badCases) {
-      await assertFails(setDoc(featuresRef(), bad, { merge: true }), JSON.stringify(bad));
+    for (const bad of ownerBadCases) {
+      await assertFails(setDoc(featuresRef(OWNER), bad, { merge: true }), JSON.stringify(bad));
     }
+    await assertSucceeds(setDoc(featuresRef(OWNER), { installApkVersion: '1.2.3.' + '4'.repeat(14) }, { merge: true })); // exactly 20 chars
   });
 
   test('rejects invalid push fields', async () => {
@@ -3512,14 +3534,20 @@ describe('install banner and push settings (ADR-057)', () => {
     // length, the ADR-057 fields unchanged (they cost nothing then).
     await assertSucceeds(setDoc(featuresRef(), { pageHeaders: headers('a'), ...stamp() }, { merge: true }));
     await assertSucceeds(setDoc(featuresRef(), { pageHeaders: headers('b'), ...stamp() }, { merge: true }));
-    // Editor App & notifications save (excluding owner-only keys) with worst-case headers stored and unchanged.
-    await assertSucceeds(setDoc(featuresRef(), { ...validEditorInstallAndPush, installApkBuild: 43, reminderDefaultLead: 15, ...stamp() }, { merge: true }));
+    // Editor cannot change install* or push; Owner App & notifications save succeeds with worst-case headers stored and unchanged.
+    await assertFails(setDoc(featuresRef(), { ...validEditorInstallAndPush, installApkBuild: 43, reminderDefaultLead: 15, ...stamp() }, { merge: true }));
+    await assertSucceeds(setDoc(featuresRef(OWNER), { ...validEditorInstallAndPush, installApkBuild: 43, reminderDefaultLead: 15, ...stamp(OWNER) }, { merge: true }));
   });
 
   test('reminderDefaultLead may be cleared to null; unknown keys still rejected next to ADR-057 keys', async () => {
-    await assertSucceeds(setDoc(featuresRef(), validEditorInstallAndPush, { merge: true }));
+    const editorPushOnly = {
+      pushTypes: ['announcements', 'verse_daily', 'katameros_daily', 'seasons', 'feasts', 'reminders'],
+      reminderLeads: [0, 15, 60, 1440],
+      reminderDefaultLead: 60,
+    };
+    await assertSucceeds(setDoc(featuresRef(), editorPushOnly, { merge: true }));
     await assertSucceeds(setDoc(featuresRef(), { reminderDefaultLead: null }, { merge: true }));
-    await assertFails(setDoc(featuresRef(), { installPrompt: true, bogusKey: 1 }, { merge: true }));
+    await assertFails(setDoc(featuresRef(OWNER), { installPrompt: true, bogusKey: 1 }, { merge: true }));
     await assertFails(setDoc(featuresRef(), { pushTypes: 'announcements' }, { merge: true }));
     await assertFails(setDoc(featuresRef(), { reminderLeads: null }, { merge: true }));
   });
@@ -3636,23 +3664,26 @@ describe('PR #55: writes exactly as the admin notifications screen makes them', 
   });
 
   test('settings save from the notifications tab (all keys, one seasons template) succeeds', async () => {
-    await assertSucceeds(setDoc(featRef(), {
-      push: false,
+    const editorNotifSettings = {
       pushTypes: ['announcements', 'seasons', 'reminders'],
       reminderLeads: [0, 15, 60, 1440],
       reminderDefaultLead: 60,
       reminderSources: 'lit,mtg',
       notifyTypes: [['seasons', '08:30', '2', 'موسم كنسي: {season}', 'Church Season: {season}', 'يبدأ {season} بعد {days} أيام', 'Season of {season} begins in {days} days'].join(S)],
+    };
+    await assertSucceeds(setDoc(featRef(), {
+      ...editorNotifSettings,
+      ...stamp(),
+    }, { merge: true }));
+    await assertFails(setDoc(featRef(), {
+      push: false,
+      ...editorNotifSettings,
       ...stamp(),
     }, { merge: true }));
     await assertSucceeds(setDoc(doc(db(OWNER), 'settings', 'features'), {
       push: false,
       pushVapidKey: '',
-      pushTypes: ['announcements', 'seasons', 'reminders'],
-      reminderLeads: [0, 15, 60, 1440],
-      reminderDefaultLead: 60,
-      reminderSources: 'lit,mtg',
-      notifyTypes: [['seasons', '08:30', '2', 'موسم كنسي: {season}', 'Church Season: {season}', 'يبدأ {season} بعد {days} أيام', 'Season of {season} begins in {days} days'].join(S)],
+      ...editorNotifSettings,
       updatedAt: serverTimestamp(),
       updatedBy: `${OWNER}@x.test`,
     }, { merge: true }));
@@ -3750,8 +3781,16 @@ describe('ADR-059: settings/features notifyTypes & reminderSources', () => {
       ...stamp(OWNER),
     };
     await assertSucceeds(setDoc(featRef(OWNER), fullPayload, { merge: true }));
-    const { installAndroidUrl, installAndroidUrl32, pushVapidKey, ...editorPayload } = fullPayload;
+    const {
+      installPrompt, installTitleAr, installTitleEn, installBodyAr, installBodyEn,
+      installAndroidUrl, installAndroidUrl32, installApkVersion, installApkBuild,
+      installApkSizeMb, installApkSize32Mb, installReshowDays, installRemindDays,
+      push, pushVapidKey,
+      ...editorPayload
+    } = fullPayload;
     await assertSucceeds(setDoc(featRef(EDITOR), { ...editorPayload, ...stamp(EDITOR) }, { merge: true }));
+    await assertFails(setDoc(featRef(EDITOR), { ...editorPayload, installPrompt: false, ...stamp(EDITOR) }, { merge: true }));
+    await assertFails(setDoc(featRef(EDITOR), { ...editorPayload, push: false, ...stamp(EDITOR) }, { merge: true }));
   });
 });
 
@@ -4020,17 +4059,13 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
 });
 
 describe('admin_revisions (#160)', () => {
-  const revPayload = (uid, overrides = {}) => ({
-    collection: 'liturgies',
-    docId: 'sun-1',
-    docPath: 'liturgies/sun-1',
-    previous: { start: '07:00', nameAr: 'القداس الأول' },
-    removedKeys: ['notes'],
-    ownerOnly: false,
-    savedAt: serverTimestamp(),
-    savedBy: `${uid}@x.test`,
-    ...overrides,
-  });
+  const revPayload = (uid, overrides = {}) => buildAdminRev(
+    uid,
+    'liturgies',
+    'sun-1',
+    { start: '07:00', nameAr: 'القداس الأول' },
+    { removedKeys: ['notes'], ...overrides },
+  );
 
   test('anonymous and signed-in non-admin cannot read or write admin_revisions', async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
@@ -4891,17 +4926,8 @@ describe('ADR-198: key-level editor access on settings/assistant', () => {
     exceptionalSeasons: ['holy_week', 'pascha'],
     perSession: 20,
   };
-  const assistantRev = (uid, overrides = {}) => ({
-    collection: 'settings',
-    docId: 'assistant',
-    docPath: 'settings/assistant',
-    previous: { welcomeAr: 'ترحيب قديم' },
-    removedKeys: [],
-    ownerOnly: false,
-    savedAt: serverTimestamp(),
-    savedBy: `${uid}@x.test`,
-    ...overrides,
-  });
+  const assistantRev = (uid, overrides = {}) =>
+    buildAdminRev(uid, 'settings', 'assistant', { welcomeAr: 'ترحيب قديم' }, overrides);
 
   test('editor can create and update text/prompt/suggestion keys while owner-only keys stay untouched', async () => {
     const edRef = doc(db(EDITOR), 'settings', 'assistant');
@@ -5856,5 +5882,255 @@ describe('Sections.appRelease switch (settings/features.sections.appRelease)', (
     await env.withSecurityRulesDisabled(async (ctx) =>
       setDoc(doc(ctx.firestore(), 'settings', 'features'), { ...convert(seed.settings.features), legacyField: 'x' }));
     await assertSucceeds(setDoc(ref, { ...base, sections: { ...allSections, appRelease: true }, ...stamp }, { merge: true }));
+  });
+});
+
+describe('PR-23.3: sessionFresh, URL parity, validChurch, validMediaRefs, admin_revisions, owner-gated install*/push', () => {
+  const S = '\u001f';
+  const rev = (uid, col, docId, overrides = {}) =>
+    buildAdminRev(uid, col, docId, { nameAr: 'قديم' }, overrides);
+
+  test('Task 1: sessionFresh() enforces 14-day auth_time ceiling inside isAdmin() without affecting public contact writes', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    // Fresh auth_time allowed
+    await assertSucceeds(updateDoc(doc(db(EDITOR, { auth_time: nowSec }), 'facilities', 'f1'), { visible: false }));
+    // 13d23h ago allowed
+    const almostExpired = nowSec - (13 * 86400 + 23 * 3600);
+    await assertSucceeds(updateDoc(doc(db(EDITOR, { auth_time: almostExpired }), 'facilities', 'f1'), { visible: true }));
+    // 14d + 60s ago denied
+    const expired = nowSec - (14 * 86400 + 60);
+    await assertFails(updateDoc(doc(db(EDITOR, { auth_time: expired }), 'facilities', 'f1'), { visible: false }));
+    // Missing auth_time denied for admin
+    const noAuthTime = env.authenticatedContext(EDITOR, { email: `${EDITOR}@x.test` }).firestore();
+    await assertFails(updateDoc(doc(noAuthTime, 'facilities', 'f1'), { visible: false }));
+    // Non-int / zero auth_time denied
+    await assertFails(updateDoc(doc(db(EDITOR, { auth_time: 0 }), 'facilities', 'f1'), { visible: false }));
+    await assertFails(updateDoc(doc(db(EDITOR, { auth_time: String(nowSec) }), 'facilities', 'f1'), { visible: false }));
+    // Public / signed-in contact flow remains unaffected (signedIn() does not call sessionFresh())
+    await assertSucceeds(contactBatch(db(null)).commit());
+  });
+
+  test('Task 2: /news route allowed and whitespace/backslash rejected in public URL validators; dayEvents.attachmentUrl 500-char cap', async () => {
+    const ed = db(EDITOR);
+    const encBlock = (type, url) => [type, 'عنوان', 'Title', url, '', '', ''].join(S);
+
+    // /news accepted in alerts.link, bannerLink, and pages.blocks (editor and owner)
+    await assertSucceeds(setDoc(doc(ed, 'alerts', 'news-alert'), { titleAr: 'أخبار', active: true, link: '/news' }));
+    await assertSucceeds(setDoc(doc(ed, 'settings', 'features'), { bannerLink: '/news?page=1' }, { merge: true }));
+    await assertSucceeds(setDoc(doc(ed, 'pages', 'news-link'), {
+      slug: 'news-link', titleAr: 'صفحة', showInNav: false,
+      blocks: [encBlock('button', '/news'), encBlock('link', '/news/')],
+    }));
+    await assertSucceeds(setDoc(doc(db(OWNER), 'pages', 'news-link-own'), {
+      slug: 'news-link-own', titleAr: 'صفحة', showInNav: false,
+      blocks: [encBlock('button', '/news')],
+    }));
+
+    // Whitespace (\t, \n) and backslash (\\) rejected in optPublicUrlOrPath, validPageBlock, validOwnerPageBlock
+    for (const bad of ['/news\\evil', '/news\t1', '/news\n1', 'https://example.org\\phish', 'https://example.org/a\tb', 'https://example.org/a\nb']) {
+      await assertFails(setDoc(doc(ed, 'alerts', 'bad-url'), { titleAr: 'أخبار', active: true, link: bad }), JSON.stringify(bad));
+      await assertFails(setDoc(doc(ed, 'settings', 'features'), { bannerLink: bad }, { merge: true }), JSON.stringify(bad));
+      await assertFails(setDoc(doc(ed, 'pages', 'bad-ed'), {
+        slug: 'bad-ed', titleAr: 'صفحة', showInNav: false, blocks: [encBlock('button', bad)],
+      }), JSON.stringify(bad));
+      await assertFails(setDoc(doc(db(OWNER), 'pages', 'bad-own'), {
+        slug: 'bad-own', titleAr: 'صفحة', showInNav: false, blocks: [encBlock('button', bad)],
+      }), JSON.stringify(bad));
+    }
+
+    // dayEvents.attachmentUrl: 500-char short-host+long-path allowed; 501-char denied; 20 worst-case events fit < 1,000 exprs
+    const base13 = ['2026-11-05', '2026-11-06', '18:30', '21:30', 'ع', 'e', 'م', 's', 'ض', 't', 'ن', 'n', 'https://fb.com/x'];
+    const url500 = 'https://a.co/' + 'p'.repeat(487);
+    const url501 = 'https://a.co/' + 'p'.repeat(488);
+    assert.equal(url500.length, 500);
+    assert.equal(url501.length, 501);
+    const ev500 = [...base13, url500, 'x'.repeat(80), 'y'.repeat(80)].join(S);
+    const ev501 = [...base13, url501, 'x'.repeat(80), 'y'.repeat(80)].join(S);
+    await assertSucceeds(setDoc(doc(ed, 'settings', 'features'), { dayEvents: [ev500] }, { merge: true }));
+    await assertFails(setDoc(doc(ed, 'settings', 'features'), { dayEvents: [ev501] }, { merge: true }));
+    await assertSucceeds(setDoc(doc(ed, 'settings', 'features'), {
+      dayEvents: Array.from({ length: 20 }, () => ev500),
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    }, { merge: true }));
+  });
+
+  test('Task 3: validChurch validates phones/altars element shapes (cap 10 each), keeps legacy phones[].label editable, and fits split-save & 4+4 budgets', async () => {
+    const ref = doc(db(EDITOR), 'settings', 'church');
+
+    // Malformed phones denied
+    for (const badPhones of [
+      ['01000000000'],
+      [{ label: 'Legacy', number: '01000000000' }],
+      [{ labelAr: '', labelEn: '', number: '01000000000', isMobile: false }],
+      [{ labelAr: ' ', labelEn: '', number: '01000000000', isMobile: false }],
+      [{ labelAr: 'أ'.repeat(81), labelEn: '', number: '01000000000', isMobile: false }],
+      [{ labelAr: 'تليفون', labelEn: 'x'.repeat(81), number: '01000000000', isMobile: false }],
+      [{ labelAr: 'تليفون', labelEn: '', number: 'abc', isMobile: false }],
+      [{ labelAr: 'تليفون', labelEn: '', number: '01000000000', isMobile: 'yes' }],
+      [{ labelAr: 'تليفون', labelEn: '', number: '01000000000', extra: true }],
+    ]) {
+      await assertFails(updateDoc(ref, { phones: badPhones }), JSON.stringify(badPhones));
+    }
+
+    // Malformed altars denied
+    for (const badAltars of [
+      ['المذبح'],
+      [{ nameAr: '', nameEn: '', kind: 'main' }],
+      [{ nameAr: 'م'.repeat(121), nameEn: '', kind: 'main' }],
+      [{ nameAr: 'المذبح', nameEn: 'x'.repeat(121), kind: 'main' }],
+      [{ nameAr: 'المذبح', nameEn: '', kind: 'unknown' }],
+      [{ nameAr: 'المذبح', nameEn: '', kind: 'main', extra: 1 }],
+    ]) {
+      await assertFails(updateDoc(ref, { altars: badAltars }), JSON.stringify(badAltars));
+    }
+
+    const mkPhones = (n) => Array.from({ length: n }, (_, i) => ({
+      labelAr: 'ت'.repeat(80),
+      labelEn: 'P'.repeat(80),
+      number: `+2010${String(i).padStart(8, '0')}`,
+      isMobile: i % 2 === 0,
+    }));
+    const mkAltars = (n) => Array.from({ length: n }, (_, i) => ({
+      nameAr: 'م'.repeat(120),
+      nameEn: 'A'.repeat(120),
+      kind: ['main', 'second', 'annex'][i % 3],
+    }));
+
+    // Length 11 denied for both phones and altars
+    await assertFails(updateDoc(ref, { phones: mkPhones(11) }));
+    await assertFails(updateDoc(ref, { altars: mkAltars(11) }));
+
+    // Legacy phones[].label untouched on unrelated edit remains allowed
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'settings', 'church'), {
+        phones: [{ label: 'تليفون قديم', number: '035368888' }],
+      });
+    });
+    await assertSucceeds(updateDoc(ref, { verseAr: 'آية جديدة' }));
+
+    // Full doc + 10 max-length phones (altars untouched), then separate update of 10 max-length altars
+    const { altars: _omitAltars, ...fullWithoutAltars } = FULL_CHURCH_FIELDS;
+    await assertSucceeds(setDoc(ref, {
+      ...fullWithoutAltars,
+      phones: mkPhones(10),
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    }, { merge: true }));
+    await assertSucceeds(updateDoc(ref, {
+      altars: mkAltars(10),
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    }));
+
+    // Simultaneous 4 phones + 4 altars at max lengths on full doc fits under 1,000 expressions
+    await assertSucceeds(setDoc(ref, {
+      ...FULL_CHURCH_FIELDS,
+      phones: mkPhones(4),
+      altars: mkAltars(4),
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    }));
+  });
+
+  test('Task 4: validMediaRefs enforces uniqueness and 11-collection allow-list', async () => {
+    const own = db(OWNER);
+    const ref = doc(own, 'media', 'm-refs');
+    await assertSucceeds(setDoc(ref, {
+      dataBase64: 'AAAA', contentType: 'image/webp', w: 100, h: 100, bytes: 3,
+      createdAt: serverTimestamp(), createdBy: `${OWNER}@x.test`, refs: [],
+    }));
+    const all11 = [
+      'alerts/a1', 'seasons/s1', 'meetings/m1', 'activities/ac1', 'facilities/f1',
+      'priests/p1', 'milestones/ms1', 'saints/st1', 'entries/e1', 'pages/pg1', 'donations/d1',
+    ];
+    await assertSucceeds(updateDoc(ref, { refs: all11 }));
+    // Duplicates rejected
+    await assertFails(updateDoc(ref, { refs: ['meetings/m1', 'meetings/m1'] }));
+    // Forbidden / unknown prefixes rejected
+    await assertFails(updateDoc(ref, { refs: ['admin_revisions/meetings__m1'] }));
+    await assertFails(updateDoc(ref, { refs: ['settings/church'] }));
+    await assertFails(updateDoc(ref, { refs: ['unknown/x'] }));
+    await assertFails(updateDoc(ref, { refs: ['meetings/a.b'] }));
+  });
+
+  test('Task 5: admin_revisions enforces collection/settings allow-list and donation-page owner checks without breaking list', async () => {
+    const ed = db(EDITOR);
+    const own = db(OWNER);
+
+    // Invalid collection and invalid settings docId rejected even for owner
+    await assertFails(setDoc(doc(own, 'admin_revisions', 'unknown__x'), rev(OWNER, 'unknown', 'x')));
+    await assertFails(setDoc(doc(own, 'admin_revisions', 'settings__bogus'), rev(OWNER, 'settings', 'bogus')));
+    await assertSucceeds(setDoc(doc(own, 'admin_revisions', 'settings__notifications'), rev(OWNER, 'settings', 'notifications', { previous: { schedule: [] } })));
+
+    // Auto-ID page with slug == 'donations' or donation block blocks editor revision writes
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'pages', 'auto-don-slug'), {
+        slug: 'donations', titleAr: 'تبرعات', showInNav: false, visible: true, deletedAt: null,
+      });
+      await setDoc(doc(ctx.firestore(), 'pages', 'auto-don-block'), {
+        slug: 'support', titleAr: 'دعم', showInNav: false, visible: true, deletedAt: null,
+        blocks: [['donation', 'ع', 'e', '', '123', '', ''].join(S)],
+      });
+      await setDoc(doc(ctx.firestore(), 'pages', 'normal-page'), {
+        slug: 'normal', titleAr: 'عادية', showInNav: false, visible: true, deletedAt: null,
+        blocks: [['paragraph', 'نص', 'text', '', '', '', ''].join(S)],
+      });
+    });
+
+    // Live doc is donation page -> editor denied, owner allowed
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'pages__auto-don-slug'), rev(EDITOR, 'pages', 'auto-don-slug')));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'pages__auto-don-block'), rev(EDITOR, 'pages', 'auto-don-block')));
+    await assertSucceeds(setDoc(doc(own, 'admin_revisions', 'pages__auto-don-slug'), rev(OWNER, 'pages', 'auto-don-slug', { ownerOnly: true })));
+    await assertSucceeds(setDoc(doc(own, 'admin_revisions', 'pages__auto-don-block'), rev(OWNER, 'pages', 'auto-don-block', { ownerOnly: true })));
+
+    // Forged / deleted page revision carrying slug == 'donations' or donation block in previous/pendingPreRevert -> editor denied
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'pages__ghost-1'), rev(EDITOR, 'pages', 'ghost-1', {
+      previous: { slug: 'donations' },
+    })));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'pages__ghost-2'), rev(EDITOR, 'pages', 'ghost-2', {
+      previous: { blocks: [['donation', 'ع', 'e', '', '123', '', ''].join(S)] },
+    })));
+    await assertSucceeds(setDoc(doc(ed, 'admin_revisions', 'pages__normal-page'), rev(EDITOR, 'pages', 'normal-page', {
+      previous: { titleAr: 'قديم' },
+    })));
+    await assertFails(updateDoc(doc(ed, 'admin_revisions', 'pages__normal-page'), {
+      pendingPreRevert: { blocks: [['donation', 'ع', 'e', '', '123', '', ''].join(S)] },
+    }));
+
+    // allow list remains get()-free for editor excluding donations
+    await assertSucceeds(getDocs(query(collection(ed, 'admin_revisions'), where('collection', '!=', 'donations'))));
+  });
+
+  test('Task 6: all 13 install* keys and push are owner-only in settings/features and admin_revisions; assistantEnabled removed from features ownerOnly list', async () => {
+    const edFeat = doc(db(EDITOR), 'settings', 'features');
+    const ownFeat = doc(db(OWNER), 'settings', 'features');
+    const edRev = doc(db(EDITOR), 'admin_revisions', 'settings__features');
+
+    const installSamples = {
+      installPrompt: false,
+      installTitleAr: 'عنوان',
+      installTitleEn: 'Title',
+      installBodyAr: 'نص',
+      installBodyEn: 'Body',
+      installAndroidUrl: 'https://example.org/a.apk',
+      installAndroidUrl32: '/app/old.apk',
+      installApkVersion: '1.2.3',
+      installApkBuild: 10,
+      installApkSizeMb: 12.5,
+      installApkSize32Mb: 10.2,
+      installReshowDays: 14,
+      installRemindDays: 5,
+      push: false,
+    };
+
+    for (const [k, v] of Object.entries(installSamples)) {
+      await assertFails(setDoc(edFeat, { [k]: v }, { merge: true }), `editor features ${k}`);
+      await assertFails(setDoc(edRev, rev(EDITOR, 'settings', 'features', { previous: { [k]: v } })), `editor rev ${k}`);
+      await assertSucceeds(setDoc(ownFeat, { [k]: v }, { merge: true }), `owner features ${k}`);
+    }
+
+    // assistantEnabled is no longer in settings/features ownerOnlyFeaturesKeys()
+    await assertSucceeds(setDoc(edRev, rev(EDITOR, 'settings', 'features', { previous: { assistantEnabled: false } })));
   });
 });
