@@ -75,44 +75,51 @@ bool isDraftEligible({
   return true;
 }
 
+bool _isJsonScalar(Object? value) {
+  if (value == null || value is bool) return true;
+  return value is num || value is String;
+}
+
+Map<String, dynamic>? _encodeDraftMap(Map<Object?, Object?> value) {
+  if (value['pending'] == true) return null;
+  final out = <String, dynamic>{};
+  for (final entry in value.entries) {
+    final key = '${entry.key}';
+    if (!key.startsWith('_pending')) {
+      out[key] = _encodeDraftValue(entry.value);
+    }
+  }
+  return out;
+}
+
 Object? _encodeDraftValue(Object? value) {
-  if (value == null || value is bool || value is num || value is String) return value;
+  if (_isJsonScalar(value)) return value;
   if (value is Uint8List) return null;
   if (value is DateTime) {
     return <String, String>{_dateTagKey: _dateTagVal, _dateIsoKey: value.toUtc().toIso8601String()};
   }
-  if (value is List) {
-    return [
-      for (final item in value) _encodeDraftValue(item),
-    ];
-  }
-  if (value is Map) {
-    if (value['pending'] == true) return null;
-    final out = <String, dynamic>{};
-    for (final entry in value.entries) {
-      final k = '${entry.key}';
-      if (k.startsWith('_pending')) continue;
-      out[k] = _encodeDraftValue(entry.value);
-    }
-    return out;
-  }
+  if (value is List) return [for (final item in value) _encodeDraftValue(item)];
+  if (value is Map) return _encodeDraftMap(value);
   return null;
 }
 
+DateTime? _tryDecodeDraftDate(Map<Object?, Object?> value) {
+  if (value[_dateTagKey] != _dateTagVal) return null;
+  final iso = value[_dateIsoKey];
+  return iso is String ? DateTime.tryParse(iso) : null;
+}
+
+Object? _decodeDraftMap(Map<Object?, Object?> value) {
+  final date = _tryDecodeDraftDate(value);
+  if (date != null) return date;
+  return <String, dynamic>{
+    for (final entry in value.entries) '${entry.key}': _decodeDraftValue(entry.value),
+  };
+}
+
 Object? _decodeDraftValue(Object? value) {
-  if (value is List) {
-    return [
-      for (final item in value) _decodeDraftValue(item),
-    ];
-  }
-  if (value is Map) {
-    if (value[_dateTagKey] == _dateTagVal && value[_dateIsoKey] is String) {
-      return DateTime.tryParse(value[_dateIsoKey] as String);
-    }
-    return <String, dynamic>{
-      for (final entry in value.entries) '${entry.key}': _decodeDraftValue(entry.value),
-    };
-  }
+  if (value is List) return [for (final item in value) _decodeDraftValue(item)];
+  if (value is Map) return _decodeDraftMap(value);
   return value;
 }
 
