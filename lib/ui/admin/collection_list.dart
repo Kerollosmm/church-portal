@@ -20,7 +20,6 @@ import '../../domain/donations.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/season_preset.dart' show SeasonPresetPhase;
-import '../../domain/rules.dart' show toArabicDigits;
 import '../../domain/schedule.dart' show isSeasonAnnounced;
 import '../../domain/site_search.dart' show normalizeSearchText;
 import 'admin_schema.dart';
@@ -3229,7 +3228,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
       final msg = restoredEntries > 0
           ? context.tr('catRestoredWithItems', {
-              'n': isAr ? toArabicDigits('$restoredEntries') : '$restoredEntries',
+              'n': '$restoredEntries',
             })
           : restoredMsg;
       _undo.showSnack(

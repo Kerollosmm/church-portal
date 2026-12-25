@@ -21,7 +21,7 @@ import '../../domain/features.dart' show FeatureSettings;
 import '../../domain/item_detail.dart' show DetailKind, detailPathFor;
 import '../../domain/push.dart';
 import '../../domain/reminders.dart' show EventKey, leadLabel;
-import '../../domain/rules.dart' show normalizeDigits, toArabicDigits;
+import '../../domain/rules.dart' show normalizeDigits;
 import '../../domain/time_format.dart';
 import '../../domain/today.dart';
 import 'admin_action_guard.dart';
@@ -54,7 +54,7 @@ const Map<String, List<String>> _notificationsAdminStrings = {
     'Notifications are off. You can prepare announcements and texts, but nothing is sent until you turn them on and press “Save settings”.',
   ],
   'nm_senderOkHint': [
-    'تفحص الخدمة كل ١٥ دقيقة؛ الإعلان المجدول يصل عادةً خلال ١٥–٣٠ دقيقة من موعده.',
+    'تفحص الخدمة كل 15 دقيقة؛ الإعلان المجدول يصل عادةً خلال 15–30 دقيقة من موعده.',
     'It checks every 15 minutes; a scheduled announcement usually arrives 15–30 minutes after its time.',
   ],
   'nm_senderLateHint': [
@@ -62,7 +62,7 @@ const Map<String, List<String>> _notificationsAdminStrings = {
     'It has not run for over an hour. Nothing is lost — it catches up on its next run. Tell the technical admin if this continues.',
   ],
   'nm_senderStoppedHint': [
-    'لم تعمل منذ أكثر من ٣ ساعات، فلن تُرسل الإعلانات. أبلغ المسؤول التقني (راجع دليل التشغيل: مُرسِل الإشعارات).',
+    'لم تعمل منذ أكثر من 3 ساعات، فلن تُرسل الإعلانات. أبلغ المسؤول التقني (راجع دليل التشغيل: مُرسِل الإشعارات).',
     'It has not run for over 3 hours, so announcements are not going out. Tell the technical admin (operations guide: push sender).',
   ],
   'nm_senderNeverHint': [
@@ -86,7 +86,7 @@ const Map<String, List<String>> _notificationsAdminStrings = {
     'From Firebase Console → Project settings → Cloud Messaging → Web Push certificates. Leave empty if not available yet (browser & iPhone push need it).',
   ],
   'nm_errVapid': [
-    'المفتاح غير صحيح: يجب أن يكون ٨٠–١٠٠ حرف إنجليزي/رقم أو - و _ فقط (انسخه كاملًا).',
+    'المفتاح غير صحيح: يجب أن يكون 80–100 حرف إنجليزي/رقم أو - و _ فقط (انسخه كاملًا).',
     'Invalid key: 80–100 letters, digits, - or _ (copy it whole).',
   ],
   'nm_errPast': [
@@ -94,15 +94,15 @@ const Map<String, List<String>> _notificationsAdminStrings = {
     'That time has passed. Pick a future time or “As soon as possible”.',
   ],
   'nm_errFull': [
-    'القائمة ممتلئة (٢٠). احذف إعلانًا قديمًا أولًا.',
+    'القائمة ممتلئة (20). احذف إعلانًا قديمًا أولًا.',
     'The list is full (20). Delete an old one first.',
   ],
   'nm_webHealthCapBanner': [
-    'تنبيه: وصلت تذكيرات اليوم إلى الحد الأقصى (١٠٠٠ تذكير) — قد لا تصل بعض التذكيرات الإضافية اليوم.',
+    'تنبيه: وصلت تذكيرات اليوم إلى الحد الأقصى (1000 تذكير) — قد لا تصل بعض التذكيرات الإضافية اليوم.',
     'Warning: Daily reminder limit reached (1,000 reminders) — additional reminders may not be sent today.',
   ],
   'nm_webPlannerDelayNotice': [
-    'ملاحظة: تعديلات منتصف اليوم على القداسات والصلوات تستغرق نحو ساعتين إلى ٦ ساعات لتنعكس في تذكيرات المتصفح (يعمل المجدول ٤ مرات يوميًا: ٢:٠٣ و ٨:٠٣ و ١٤:٠٣ و ٢٠:٠٣ بتوقيت القاهرة).',
+    'ملاحظة: تعديلات منتصف اليوم على القداسات والصلوات تستغرق نحو ساعتين إلى 6 ساعات لتنعكس في تذكيرات المتصفح (يعمل المجدول 4 مرات يوميًا: 2:03 و 8:03 و 14:03 و 20:03 بتوقيت القاهرة).',
     'Note: Mid-day edits to liturgies take ~2–6 hours to reflect in browser reminders (the planner runs 4 times daily at 02:03, 08:03, 14:03, 20:03 Cairo time).',
   ],
   'nm_errRowGone': [
@@ -1008,7 +1008,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     );
   }
 
-  String _digits(String s) => context.isAr ? toArabicDigits(s) : s;
+  String _digits(String s) => s;
 
   String _hmText(int minutes) {
     final hm = '${(minutes ~/ 60).toString().padLeft(2, '0')}:${(minutes % 60).toString().padLeft(2, '0')}';
@@ -1030,7 +1030,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       if (!context.isAr) return '';
       if (n == 1) return one;
       if (n == 2) return two;
-      return '${toArabicDigits('$n')} ${n <= 10 ? few : many}';
+      return '$n ${n <= 10 ? few : many}';
     }
 
     if (d.inMinutes < 60) {

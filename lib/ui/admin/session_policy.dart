@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
-import '../../domain/rules.dart' show toArabicDigits;
 import 'admin_strings.dart';
 import 'session_policy_stub.dart' if (dart.library.js_interop) 'session_policy_web.dart' as focus_impl;
 import 'unsaved_guard.dart';
@@ -344,7 +343,7 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
         data: theme,
         child: Builder(
           builder: (bannerContext) {
-            final secs = bannerContext.isAr ? toArabicDigits('$_secondsLeft') : '$_secondsLeft';
+            final secs = '$_secondsLeft';
             return SafeArea(
               child: Center(
                 child: ConstrainedBox(

@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../domain/media.dart';
-import '../../domain/rules.dart' show toArabicDigits;
 import 'item_image.dart' show MediaImageView, MediaLoader;
 
 /// Opens the full-screen photo lightbox dialog for a single image or gallery.
@@ -182,8 +181,7 @@ class _ImageViewerDialogState extends State<_ImageViewerDialog> {
             itemBuilder: (_, i) => _buildImageSlide(i),
           )
         : _buildImageSlide(0);
-    final rawCounter = '${_index + 1} / ${widget.images.length}';
-    final counterText = context.isAr ? toArabicDigits(rawCounter) : rawCounter;
+    final counterText = '${_index + 1} / ${widget.images.length}';
     return CallbackShortcuts(
       bindings: _hasGallery
           ? {

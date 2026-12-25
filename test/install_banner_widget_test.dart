@@ -267,14 +267,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('دليل تثبيت تطبيق الكنيسة (APK)'), findsOneWidget);
-    expect(find.text('الخطوة ١ من ٥'), findsOneWidget);
+    expect(find.text('الخطوة 1 من 5'), findsOneWidget);
 
     // Navigate to step 2
     final nextBtn = find.text('التالي');
     await tester.ensureVisible(nextBtn);
     await tester.tap(nextBtn);
     await tester.pumpAndSettle();
-    expect(find.text('الخطوة ٢ من ٥'), findsOneWidget);
+    expect(find.text('الخطوة 2 من 5'), findsOneWidget);
   });
 
   testWidgets('InstallBanner PWA prompt button uses install label instead of Download app (AR & EN)', (tester) async {

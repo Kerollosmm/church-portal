@@ -3843,8 +3843,8 @@ void main() {
         expect(find.byKey(const Key('editor-preview-top')), findsOneWidget);
 
         await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'عنوان تجريبي غير محفوظ');
-        await tester.ensureVisible(find.widgetWithText(OutlinedButton, 'إضافة فقرة (٠/٢٠)'));
-        await tester.tap(find.widgetWithText(OutlinedButton, 'إضافة فقرة (٠/٢٠)'));
+        await tester.ensureVisible(find.widgetWithText(OutlinedButton, 'إضافة فقرة (0/20)'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'إضافة فقرة (0/20)'));
         await tester.pumpAndSettle();
 
         final typeDropdown = find.ancestor(
@@ -4608,10 +4608,10 @@ void main() {
       await tester.pumpWidget(_admin(PageBlockView(block: block), locale: const Locale('ar')));
       await tester.pumpAndSettle();
       expect(Directionality.of(tester.element(find.text('تجربة أ'))), TextDirection.rtl);
-      expect(find.text('${toArabicDigits('1')}.'), findsOneWidget);
-      expect(find.text('${toArabicDigits('2')}.'), findsOneWidget);
-      expect(find.text('${toArabicDigits('3')}.'), findsOneWidget);
-      expect(find.text('1.'), findsNothing);
+      expect(find.text('1.'), findsOneWidget);
+      expect(find.text('2.'), findsOneWidget);
+      expect(find.text('3.'), findsOneWidget);
+      expect(find.text('١.'), findsNothing);
       expect(find.text('تجربة أ'), findsOneWidget);
       expect(find.text('تجربة ب'), findsOneWidget);
       expect(find.text('تجربة ج'), findsOneWidget);
@@ -4739,8 +4739,8 @@ void main() {
             expect(tester.takeException(), isNull, reason: 'width=$width locale=${locale.languageCode}');
 
             if (locale.languageCode == 'ar') {
-              expect(find.text('${toArabicDigits('1')}.'), findsOneWidget);
-              expect(find.text('${toArabicDigits('20')}.'), findsOneWidget);
+              expect(find.text('1.'), findsOneWidget);
+              expect(find.text('20.'), findsOneWidget);
               for (final item in items) {
                 expect(find.text(item.ar), findsOneWidget, reason: 'width=$width ar item missing');
               }
@@ -4785,8 +4785,8 @@ void main() {
         expect(state.dirty, isFalse);
 
         // Add a new block and switch its type to `list`.
-        await tester.ensureVisible(find.text('إضافة فقرة (٠/٢٠)'));
-        await tester.tap(find.text('إضافة فقرة (٠/٢٠)'));
+        await tester.ensureVisible(find.text('إضافة فقرة (0/20)'));
+        await tester.tap(find.text('إضافة فقرة (0/20)'));
         await tester.pumpAndSettle();
         expect(state.dirty, isTrue);
 
@@ -4847,9 +4847,9 @@ void main() {
         expect(find.byType(ListBlockEditor), findsNothing);
 
         // Re-create a 2-item numbered list block and save.
-        await tester.ensureVisible(find.text('إضافة فقرة (٠/٢٠)'));
+        await tester.ensureVisible(find.text('إضافة فقرة (0/20)'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('إضافة فقرة (٠/٢٠)'));
+        await tester.tap(find.text('إضافة فقرة (0/20)'));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.byType(DropdownButtonFormField<String>).first);
         await tester.pumpAndSettle();
@@ -5098,8 +5098,8 @@ void main() {
         expect(find.byType(PagePreviewScreen), findsOneWidget);
         expect(find.text('تجربة معاينة محدثة'), findsOneWidget);
         expect(find.text('تجربة معاينة ثانية'), findsOneWidget);
-        expect(find.text('${toArabicDigits('1')}.'), findsOneWidget);
-        expect(find.text('${toArabicDigits('2')}.'), findsOneWidget);
+        expect(find.text('1.'), findsOneWidget);
+        expect(find.text('2.'), findsOneWidget);
         expect(saveCount, 0);
 
         // Toggle preview language to English and verify EN items + ASCII numbers.

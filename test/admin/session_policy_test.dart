@@ -276,7 +276,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       expect(find.byKey(const ValueKey('session-idle-warning')), findsOneWidget);
-      expect(find.textContaining('٤٠'), findsOneWidget);
+      expect(find.textContaining('40'), findsOneWidget);
       expect(signedOut, 0);
 
       await tester.pump(const Duration(seconds: 40));

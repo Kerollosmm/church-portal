@@ -177,13 +177,13 @@ void main() {
       expect(enCtx.tr('opt_fast'), isNot(contains('Nineveh')));
     });
 
-    test('leadLabel uses Arabic-Indic digits and proper plural nouns for custom lead times', () {
+    test('leadLabel uses Western digits and proper plural nouns for custom lead times', () {
       expect(leadLabel(1, 'ar'), 'قبل دقيقة');
       expect(leadLabel(2, 'ar'), 'قبل دقيقتين');
-      expect(leadLabel(7, 'ar'), 'قبل ٧ دقائق');
-      expect(leadLabel(45, 'ar'), 'قبل ٤٥ دقيقة');
-      expect(leadLabel(240, 'ar'), 'قبل ٤ ساعات');
-      expect(leadLabel(720, 'ar'), 'قبل ١٢ ساعة');
+      expect(leadLabel(7, 'ar'), 'قبل 7 دقائق');
+      expect(leadLabel(45, 'ar'), 'قبل 45 دقيقة');
+      expect(leadLabel(240, 'ar'), 'قبل 4 ساعات');
+      expect(leadLabel(720, 'ar'), 'قبل 12 ساعة');
       expect(leadLabel(1, 'en'), '1 minute before');
       expect(leadLabel(45, 'en'), '45 minutes before');
       expect(leadLabel(240, 'en'), '4 hours before');

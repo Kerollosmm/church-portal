@@ -9,7 +9,7 @@ import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart' show canonicalRoute, isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart' show FeatureSettings;
 import '../../domain/media.dart' show MediaImage, MediaSource, isRelativeMediaPath;
-import '../../domain/rules.dart' show normalizeDigits, toArabicDigits;
+import '../../domain/rules.dart' show normalizeDigits;
 import '../../domain/time_format.dart' show formatDateTime;
 import '../widgets/item_image.dart' show MediaImageView, MediaLoader;
 import 'validators/admin_input_parsers.dart' show formatPickedDateTime, isValidUrl;
@@ -271,7 +271,7 @@ class AlertPriorityPresets extends StatelessWidget {
                 for (final (value, labelKey) in alertUrgencyPresets)
                   ChoiceChip(
                     key: ValueKey('alert-priority-preset-$value'),
-                    label: Text('${context.tr(labelKey)} (${context.isAr ? toArabicDigits('$value') : '$value'})'),
+                    label: Text('${context.tr(labelKey)} ($value)'),
                     selected: current == value,
                     selectedColor: pal.primary,
                     checkmarkColor: pal.onBar,

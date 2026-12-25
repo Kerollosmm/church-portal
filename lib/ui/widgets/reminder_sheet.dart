@@ -29,7 +29,7 @@ const Map<String, List<String>> reminderSheetStrings = {
   'remindOccurrenceSingle': ['هذه المرة فقط', 'This time only'],
   'remindOccurrenceEvery': ['كل مرة (تكرار)', 'Every time (recurring)'],
   'remindWebDelayNotice': [
-    'يصل هذا التذكير عبر الإنترنت من الكنيسة، وقد يتأخر حتى ٣٠ دقيقة تقريبًا عن الموعد المختار. للتنبيه في الموعد بالضبط: «أضف إلى التقويم».',
+    'يصل هذا التذكير عبر الإنترنت من الكنيسة، وقد يتأخر حتى 30 دقيقة تقريبًا عن الموعد المختار. للتنبيه في الموعد بالضبط: «أضف إلى التقويم».',
     'This reminder arrives online from the church and may be delayed up to ~30 minutes. For exact-time alerts: "Add to calendar".'
   ],
   'remindLeadZeroNotice': [
@@ -42,7 +42,7 @@ const Map<String, List<String>> reminderSheetStrings = {
   'remindCancelButton': ['إلغاء التذكير', 'Cancel reminder'],
   'myRemindersTitle': ['تذكيراتي', 'My reminders'],
   'myRemindersEmpty': ['لا توجد تذكيرات مجدولة حاليًا.', 'No scheduled reminders currently.'],
-  'myRemindersMaxReached': ['وصلت للحد الأقصى للتذكيرات (٣٠ تذكيرًا). ألغِ بعض التذكيرات لإضافة غيرها.', 'Maximum limit of 30 reminders reached. Remove some reminders to add more.'],
+  'myRemindersMaxReached': ['وصلت للحد الأقصى للتذكيرات (30 تذكيرًا). ألغِ بعض التذكيرات لإضافة غيرها.', 'Maximum limit of 30 reminders reached. Remove some reminders to add more.'],
   'myRemindersClearExpired': ['مسح التذكيرات المنتهية', 'Clear expired reminders'],
   'remindStorageError': ['تعذّر حفظ التذكير على هذا الجهاز — قد يكون التخزين ممتلئًا أو مقفولًا في وضع التصفح الخاص.', 'Could not save the reminder on this device — storage may be full or blocked in private browsing.'],
   'remindSyncFailed': [

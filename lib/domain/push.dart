@@ -826,15 +826,15 @@ String scheduleIso(DateTime t) {
 /// Sample values used by the admin's template preview.
 const placeholderSamplesAr = {
   'event': 'نهضة السيدة العذراء',
-  'time': '٧:٠٠ م',
+  'time': '7:00 م',
   'place': 'بالكنيسة الكبيرة',
   'lead': 'بعد ساعة',
-  'date': '١٠ نوفمبر',
+  'date': '10 نوفمبر',
   'verse': 'الرب راعيّ فلا يعوزني شيء',
-  'ref': 'مزمور ٢٣: ١',
-  'reading': 'إنجيل القداس: يوحنا ١٠: ١–١٦',
+  'ref': 'مزمور 23: 1',
+  'reading': 'إنجيل القداس: يوحنا 10: 1–16',
   'season': 'صوم الميلاد',
-  'days': '٣',
+  'days': '3',
   'feast': 'رئيس الملائكة ميخائيل',
 };
 const placeholderSamplesEn = {

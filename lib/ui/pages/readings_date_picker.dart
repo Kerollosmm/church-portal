@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
 import '../../domain/coptic_calendar.dart';
-import '../../domain/rules.dart' show toArabicDigits;
 import '../../domain/time_format.dart' show formatDate, fullMonthNamesEn, monthNamesAr;
 import 'readings_widgets.dart' show buildReadingsTheme;
 
@@ -39,7 +38,7 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
   late DateTime _selected = _clampDay(_utcDay(widget.initialDate), _first, _last);
   late CopticDate _coptic = CopticDate.fromGregorian(_selected);
 
-  String _num(int v) => widget.isAr ? toArabicDigits('$v') : '$v';
+  String _num(int v) => '$v';
 
   void _selectDate(int year, int month, int day) {
     final next = _copticMode

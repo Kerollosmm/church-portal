@@ -946,7 +946,7 @@ List<_IndexedSearchEntry> _indexMilestones(SiteSearchInput input) {
         id: m.id,
         titleAr: m.titleAr,
         titleEn: m.titleEn,
-        subtitleAr: yearStr.isNotEmpty ? toArabicDigits(yearStr) : '',
+        subtitleAr: yearStr,
         subtitleEn: yearStr,
         route: hasDetails ? detailPathFor(DetailKind.milestone, m.id) : fallbackRoute,
       ),

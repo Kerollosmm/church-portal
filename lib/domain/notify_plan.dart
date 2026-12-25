@@ -12,6 +12,7 @@ import 'features.dart';
 import 'models.dart';
 import 'readings.dart';
 import 'reminders.dart';
+import 'rules.dart' show normalizeDigits;
 import 'schedule.dart';
 import 'season_verses.dart';
 import 'time_format.dart';
@@ -369,7 +370,7 @@ List<PlannedNotification> planNotifications({
         String verseRefEn = '';
         if (verse != null) {
           final arText = verse.textAr.trim();
-          final arRef = verse.refAr.trim();
+          final arRef = normalizeDigits(verse.refAr.trim());
           final truncatedAr = arText.length > 120 ? '${arText.substring(0, 120).trimRight()}…' : arText;
           verseTextAr = truncatedAr;
           verseRefAr = arRef;
@@ -377,7 +378,7 @@ List<PlannedNotification> planNotifications({
           final enText = verse.textEn.trim().isNotEmpty ? verse.textEn.trim() : arText;
           final enRef = verse.refEn.trim().isNotEmpty
               ? verse.refEn.trim()
-              : (verse.refAr.trim().isNotEmpty ? verse.refAr.trim() : '');
+              : (arRef.isNotEmpty ? arRef : '');
           final truncatedEn = enText.length > 120 ? '${enText.substring(0, 120).trimRight()}…' : enText;
           verseTextEn = truncatedEn;
           verseRefEn = enRef;

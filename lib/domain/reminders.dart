@@ -2,7 +2,6 @@
 // Pure Dart: no Flutter / web imports, so it is fully unit-tested.
 
 import 'cairo_time.dart';
-import 'rules.dart' show toArabicDigits;
 
 /// `yyyy-MM-dd` of a calendar date: the reminder occurrence id.
 String isoDate(DateTime d) =>
@@ -250,7 +249,7 @@ String _arabicCountBefore(int n, String one, String two, String few, String many
   if (n == 1) return 'قبل $one';
   if (n == 2) return 'قبل $two';
   final mod100 = n % 100;
-  final digits = toArabicDigits('$n');
+  final digits = '$n';
   if (mod100 >= 3 && mod100 <= 10) return 'قبل $digits $few';
   return 'قبل $digits $many';
 }

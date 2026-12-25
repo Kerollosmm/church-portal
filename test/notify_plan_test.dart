@@ -161,7 +161,7 @@ void main() {
         expect(cairoTime.hour, equals(7));
         expect(cairoTime.minute, equals(0));
         expect(v.channelId, equals(NotifyType.verse_daily.name));
-        expect(v.bodyAr, contains('يوحنا ٨: ١٢'));
+        expect(v.bodyAr, contains('يوحنا 8: 12'));
       }
 
       // Check katameros times: 06:30 Cairo

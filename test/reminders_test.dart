@@ -112,7 +112,7 @@ void main() {
     test('formats bilingual lead times correctly', () {
       expect(leadLabel(0, 'ar'), 'في الموعد');
       expect(leadLabel(0, 'en'), 'At event time');
-      expect(leadLabel(15, 'ar'), 'قبل ١٥ دقيقة');
+      expect(leadLabel(15, 'ar'), 'قبل 15 دقيقة');
       expect(leadLabel(15, 'en'), '15 minutes before');
       expect(leadLabel(60, 'ar'), 'قبل ساعة');
       expect(leadLabel(60, 'en'), '1 hour before');
