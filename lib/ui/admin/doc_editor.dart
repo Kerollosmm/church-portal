@@ -551,6 +551,10 @@ class DocEditorState extends State<DocEditor> {
     final uid = _draftUid;
     final col = _draftCollection;
     if (uid == null || uid.isEmpty || col.isEmpty) return;
+    if (!isDraftEligible(collection: col, docId: widget.docId, values: _initialValues)) {
+      _draftStore.clearDraft(uid, col, widget.docId);
+      return;
+    }
     final draft = _draftStore.loadDraft(uid: uid, collection: col, docId: widget.docId);
     if (draft != null) _pendingDraft = draft;
   }
