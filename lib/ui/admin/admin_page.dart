@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../config/app_config.dart';
 import '../../core/l10n.dart';
 import '../../core/semantics_scroll_guard.dart';
 import '../../core/theme.dart';
@@ -1039,6 +1040,10 @@ class _AdminDashboardState extends State<AdminDashboard> {
   final ScrollController _sidebarScrollController = ScrollController();
   late AdminSection _current = AdminSection.parse(widget.initial);
   late bool _overviewMounted = _current == AdminSection.overview;
+  final List<AdminSection> _history = <AdminSection>[];
+  GoRouterDelegate? _routerDelegate;
+  bool _routerInitialized = false;
+  bool _syncingUrl = false;
   int _navEpoch = 0;
   bool _confirmingDiscard = false;
   late MessagesFeed _messagesFeed = MessagesFeed(widget.repo);
@@ -1047,6 +1052,28 @@ class _AdminDashboardState extends State<AdminDashboard> {
   void initState() {
     super.initState();
     installWebSemanticsScrollGuard();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final delegate = GoRouter.maybeOf(context)?.routerDelegate;
+    if (!identical(delegate, _routerDelegate)) {
+      _routerDelegate?.removeListener(_onRouterChanged);
+      _routerDelegate = delegate;
+      _routerDelegate?.addListener(_onRouterChanged);
+      if (!_routerInitialized && delegate != null) {
+        _routerInitialized = true;
+        final uri = delegate.currentConfiguration.uri;
+        if (uri.path == AppConfig.adminPath) {
+          final sec = uri.queryParameters['section'];
+          if (sec != null && sec.isNotEmpty) {
+            _current = AdminSection.parse(sec);
+            _overviewMounted = _current == AdminSection.overview;
+          }
+        }
+      }
+    }
   }
 
   @override
@@ -1064,10 +1091,52 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
   @override
   void dispose() {
+    _routerDelegate?.removeListener(_onRouterChanged);
     _sidebarScrollController.dispose();
     _messagesFeed.dispose();
     _unsaved.dispose();
     super.dispose();
+  }
+
+  void _pushHistory(AdminSection section) {
+    if (_history.isNotEmpty && _history.last == section) return;
+    if (_history.length >= 50) _history.removeAt(0);
+    _history.add(section);
+  }
+
+  void _syncUrlForSection(AdminSection target) {
+    final router = GoRouter.maybeOf(context);
+    if (router == null) return;
+    final uri = router.routerDelegate.currentConfiguration.uri;
+    if (uri.path != AppConfig.adminPath) return;
+    final qp = Map<String, String>.from(uri.queryParameters);
+    if (target == AdminSection.overview) {
+      qp.remove('section');
+    } else {
+      qp['section'] = target.id;
+    }
+    final next = Uri(path: uri.path, queryParameters: qp.isEmpty ? null : qp).toString();
+    if (next == uri.toString()) return;
+    _syncingUrl = true;
+    try {
+      router.go(next);
+    } finally {
+      _syncingUrl = false;
+    }
+  }
+
+  void _onRouterChanged() {
+    if (_syncingUrl || !mounted) return;
+    final uri = _routerDelegate?.currentConfiguration.uri;
+    if (uri == null || uri.path != AppConfig.adminPath) return;
+    final target = AdminSection.parse(uri.queryParameters['section'] ?? 'overview');
+    if (target == _current) return;
+    if (_history.isNotEmpty && _history.last == target) {
+      _history.removeLast();
+    } else {
+      _pushHistory(_current);
+    }
+    setState(() => _current = target);
   }
 
   Future<bool> _confirmDiscardIfNeeded() async {
@@ -1094,7 +1163,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
     }
     if (!await _confirmDiscardIfNeeded()) return;
     if (inDrawer && mounted) Navigator.of(context).pop();
-    if (mounted) setState(() => _current = target);
+    if (mounted) {
+      _pushHistory(_current);
+      setState(() => _current = target);
+      _syncUrlForSection(target);
+    }
   }
 
   Future<void> _open(String id) => _navigateTo(AdminSection.parse(id), inDrawer: false);
@@ -1371,9 +1444,17 @@ class _AdminDashboardState extends State<AdminDashboard> {
           child: ListenableBuilder(
             listenable: _unsaved,
             builder: (context, child) => PopScope(
-              canPop: !_unsaved.isDirty,
+              canPop: !_unsaved.isDirty && _history.isEmpty,
               onPopInvokedWithResult: (didPop, result) async {
                 if (didPop || _confirmingDiscard) return;
+                if (_history.isNotEmpty) {
+                  if (!await _confirmDiscardIfNeeded()) return;
+                  if (!mounted) return;
+                  final prev = _history.removeLast();
+                  setState(() => _current = prev);
+                  _syncUrlForSection(prev);
+                  return;
+                }
                 final discard = await _confirmDiscardIfNeeded();
                 if (discard && context.mounted) {
                   final nav = Navigator.of(context);

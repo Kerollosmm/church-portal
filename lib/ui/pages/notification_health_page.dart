@@ -36,12 +36,14 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
   String _manufacturer = '';
   String _brandName = '';
 
+  bool get _isAndroidApp => !(widget.isWeb ?? kIsWeb) && defaultTargetPlatform == TargetPlatform.android;
+
   @override
   void initState() {
     super.initState();
     registerStrings(notificationHealthStrings);
     WidgetsBinding.instance.addObserver(this);
-    if (widget.isWeb ?? kIsWeb) {
+    if (!_isAndroidApp) {
       _isLoading = false;
     } else {
       _runDiagnostics();
@@ -56,7 +58,7 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !(widget.isWeb ?? kIsWeb)) {
+    if (state == AppLifecycleState.resumed && _isAndroidApp) {
       _runDiagnostics();
     }
   }
@@ -139,7 +141,6 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
   Widget build(BuildContext context) {
     final pal = context.pal;
     final isAr = context.isAr;
-    final web = widget.isWeb ?? kIsWeb;
 
     return PageBody(
       header: PageHeader(
@@ -147,7 +148,7 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
         subtitle: context.tr('notifHealthSubtitle'),
         icon: Icons.battery_saver_rounded,
       ),
-      children: web
+      children: !_isAndroidApp
           ? [_buildWebOnlyNotice(pal, isAr)]
           : (_isLoading
               ? const [SkeletonList(count: 3, itemHeight: 110)]
@@ -177,8 +178,8 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
           Expanded(
             child: Text(
               isAr
-                  ? 'فحص البطارية والمنبّهات الدقيقة خاص بتطبيق الهاتف (Android) فقط.'
-                  : 'Battery and exact-alarm diagnostics apply only to the Android phone app.',
+                  ? 'فحص البطارية والمنبّهات الدقيقة خاص بتطبيق أندرويد فقط. يمكنك إدارة تنبيهاتك مباشرة من صفحة الإشعارات.'
+                  : 'Battery optimization and exact-alarm diagnostics are available only in the Android app. You can manage your alerts from the Notifications page.',
               style: TextStyle(fontSize: 13.5, color: pal.ink, height: 1.5),
             ),
           ),

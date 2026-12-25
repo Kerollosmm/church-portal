@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
@@ -115,6 +116,7 @@ Future<void> _testErrorState(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(find.byKey(const ValueKey('app-release-error')), findsOneWidget);
   expect(find.text('تعذر تحميل بيانات الإصدار'), findsOneWidget);
+  expect(find.textContaining('version.json'), findsNothing);
   final retryBtn = find.text('إعادة المحاولة');
   expect(retryBtn, findsOneWidget);
   final btnBox = tester.getSize(find.byType(FilledButton));
@@ -122,6 +124,15 @@ Future<void> _testErrorState(WidgetTester tester) async {
   expect(btnBox.width, greaterThanOrEqualTo(48));
   await tester.tap(retryBtn);
   expect(retried, 1);
+
+  await tester.pumpWidget(_app(
+    AppLatestReleaseCard(error: Exception('SocketException: 503'), onRetry: () {}),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+  expect(find.text('Unable to load release info'), findsOneWidget);
+  expect(find.textContaining('version.json'), findsNothing);
+  expect(find.textContaining('SocketException'), findsNothing);
 }
 
 Future<void> _testLoadedState(WidgetTester tester) async {
@@ -237,8 +248,86 @@ void _registerSectionTests() {
       'shows on mobile web (< 600) with simplified labels and no build badge',
       _testSectionVisibleOnMobileWeb,
     );
+    testWidgets(
+      'hides on iPhone, iPad, and iPadOS desktop-mode Safari browsers without fetching',
+      _testSectionHiddenOnIosBrowsers,
+    );
     testWidgets('transitions loading -> error -> retry -> loaded cleanly on mobile web', _testSectionLifecycle);
   });
+}
+
+class _FakeInstallEnv extends InstallEnv {
+  @override
+  final String userAgent;
+  @override
+  final String platform;
+  @override
+  final int maxTouchPoints;
+
+  const _FakeInstallEnv({
+    required this.userAgent,
+    this.platform = '',
+    this.maxTouchPoints = 0,
+  });
+
+  @override
+  bool get isStandalone => false;
+  @override
+  bool get hasDeferredPrompt => false;
+  @override
+  bool get installedEventReceived => false;
+  @override
+  void clearInstalledSessionFlag() {}
+  @override
+  Future<bool> promptInstall() async => false;
+  @override
+  Map<String, dynamic>? readJson(String key) => null;
+  @override
+  void writeJson(String key, Map<String, dynamic> data) {}
+  @override
+  void remove(String key) {}
+  @override
+  void Function() listenInstallChanges(void Function() onChange) => () {};
+}
+
+Future<void> _testSectionHiddenOnIosBrowsers(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  const iosEnvs = [
+    _FakeInstallEnv(
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+      maxTouchPoints: 5,
+    ),
+    _FakeInstallEnv(
+      userAgent: 'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+      platform: 'iPad',
+      maxTouchPoints: 5,
+    ),
+    _FakeInstallEnv(
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.4 Safari/605.1.15',
+      platform: 'MacIntel',
+      maxTouchPoints: 5,
+    ),
+  ];
+
+  for (final env in iosEnvs) {
+    await tester.pumpWidget(ProviderScope(
+      key: UniqueKey(),
+      overrides: [
+        installEnvProvider.overrideWithValue(env),
+        installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+        appReleaseLoaderProvider.overrideWithValue(() async => throw StateError('should not fetch on iOS')),
+      ],
+      child: _app(const AppLatestReleaseSection(isWebOverride: true)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-app-release-section')), findsNothing, reason: env.userAgent);
+    expect(find.byKey(const ValueKey('app-release-card')), findsNothing, reason: env.userAgent);
+    expect(tester.getSize(find.byType(AppLatestReleaseSection)), Size.zero, reason: env.userAgent);
+  }
 }
 
 Future<void> _testSectionHiddenOnNative(WidgetTester tester) async {

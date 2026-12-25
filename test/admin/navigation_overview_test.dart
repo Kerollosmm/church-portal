@@ -18,6 +18,7 @@ import 'package:church_portal/ui/admin/unsaved_guard.dart';
 import 'package:church_portal/ui/admin/web_push_health.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'admin_test_helpers.dart';
 
@@ -1086,6 +1087,65 @@ void main() {
         ),
       );
       expect(tester.widget<ListTile>(navChurch).selected, isTrue);
+    });
+
+    testWidgets('back navigation returns to previous admin screen before exiting /admin', (tester) async {
+      tester.view.physicalSize = const Size(1280, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repo = TestAdminBackend();
+      final router = GoRouter(
+        initialLocation: '/admin?lang=en',
+        routes: [
+          GoRoute(path: '/', builder: (_, _) => const Scaffold(body: Text('Public Home'))),
+          GoRoute(
+            path: '/admin',
+            builder: (_, _) => AdminDashboard(
+              repo: repo,
+              uid: 'u-owner',
+              email: 'owner@church.org',
+              role: AdminRoles.owner,
+              onSignOut: () {},
+            ),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(ProviderScope(
+        child: MaterialApp.router(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          routerConfig: router,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Overview -> Liturgies -> Meetings syncs URL with ?section= while preserving ?lang=en.
+      await tester.tap(find.byKey(const ValueKey('nav-liturgies')));
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en&section=liturgies');
+      expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-liturgies'))).selected, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('nav-meetings')));
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en&section=meetings');
+      expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-meetings'))).selected, isTrue);
+
+      // PopScope / system back steps back to Liturgies instead of exiting /admin.
+      final nav = tester.state<NavigatorState>(find.byType(Navigator).last);
+      nav.maybePop();
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminDashboard), findsOneWidget);
+      expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-liturgies'))).selected, isTrue);
+      expect(router.routerDelegate.currentConfiguration.uri.toString(), '/admin?lang=en&section=liturgies');
+
+      // Browser back (router URL change back to /admin?lang=en) returns to Overview inside /admin.
+      router.go('/admin?lang=en');
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminDashboard), findsOneWidget);
+      expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-overview'))).selected, isTrue);
     });
   });
 }
