@@ -51,6 +51,18 @@ function contactBatch(fs, { rate, msg } = {}) {
   return batch;
 }
 
+const buildAdminRev = (uid, col, docId, previous = { nameAr: 'قديم' }, overrides = {}) => ({
+  collection: col,
+  docId,
+  docPath: `${col}/${docId}`,
+  previous,
+  removedKeys: [],
+  ownerOnly: false,
+  savedAt: serverTimestamp(),
+  savedBy: `${uid}@x.test`,
+  ...overrides,
+});
+
 before(async () => {
   env = await initializeTestEnvironment({
     projectId: 'demo-church-portal',
@@ -4047,17 +4059,13 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
 });
 
 describe('admin_revisions (#160)', () => {
-  const revPayload = (uid, overrides = {}) => ({
-    collection: 'liturgies',
-    docId: 'sun-1',
-    docPath: 'liturgies/sun-1',
-    previous: { start: '07:00', nameAr: 'القداس الأول' },
-    removedKeys: ['notes'],
-    ownerOnly: false,
-    savedAt: serverTimestamp(),
-    savedBy: `${uid}@x.test`,
-    ...overrides,
-  });
+  const revPayload = (uid, overrides = {}) => buildAdminRev(
+    uid,
+    'liturgies',
+    'sun-1',
+    { start: '07:00', nameAr: 'القداس الأول' },
+    { removedKeys: ['notes'], ...overrides },
+  );
 
   test('anonymous and signed-in non-admin cannot read or write admin_revisions', async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
@@ -4918,17 +4926,8 @@ describe('ADR-198: key-level editor access on settings/assistant', () => {
     exceptionalSeasons: ['holy_week', 'pascha'],
     perSession: 20,
   };
-  const assistantRev = (uid, overrides = {}) => ({
-    collection: 'settings',
-    docId: 'assistant',
-    docPath: 'settings/assistant',
-    previous: { welcomeAr: 'ترحيب قديم' },
-    removedKeys: [],
-    ownerOnly: false,
-    savedAt: serverTimestamp(),
-    savedBy: `${uid}@x.test`,
-    ...overrides,
-  });
+  const assistantRev = (uid, overrides = {}) =>
+    buildAdminRev(uid, 'settings', 'assistant', { welcomeAr: 'ترحيب قديم' }, overrides);
 
   test('editor can create and update text/prompt/suggestion keys while owner-only keys stay untouched', async () => {
     const edRef = doc(db(EDITOR), 'settings', 'assistant');
@@ -5888,17 +5887,8 @@ describe('Sections.appRelease switch (settings/features.sections.appRelease)', (
 
 describe('PR-23.3: sessionFresh, URL parity, validChurch, validMediaRefs, admin_revisions, owner-gated install*/push', () => {
   const S = '\u001f';
-  const rev = (uid, col, docId, overrides = {}) => ({
-    collection: col,
-    docId,
-    docPath: `${col}/${docId}`,
-    previous: { nameAr: 'قديم' },
-    removedKeys: [],
-    ownerOnly: false,
-    savedAt: serverTimestamp(),
-    savedBy: `${uid}@x.test`,
-    ...overrides,
-  });
+  const rev = (uid, col, docId, overrides = {}) =>
+    buildAdminRev(uid, col, docId, { nameAr: 'قديم' }, overrides);
 
   test('Task 1: sessionFresh() enforces 14-day auth_time ceiling inside isAdmin() without affecting public contact writes', async () => {
     const nowSec = Math.floor(Date.now() / 1000);
