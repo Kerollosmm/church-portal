@@ -21,6 +21,18 @@ import 'package:material_ui/material_ui.dart';
 
 final _easternDigitsRe = RegExp(r'[\u0660-\u0669\u06F0-\u06F9]');
 
+const _donationStringKeys = {
+  'donationMethodsTooMany',
+  'donationMethodTooLong',
+  'donationMethodInvalidMobile',
+  'donationMethodInvalidIban',
+};
+
+const _allowedToArabicDigitsFiles = {
+  'lib/domain/rules.dart',
+  'lib/ui/pages/donations_page.dart',
+};
+
 Widget _wrapAr(Widget child) => MaterialApp(
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar'), Locale('en')],
@@ -29,21 +41,57 @@ Widget _wrapAr(Widget child) => MaterialApp(
       home: Scaffold(body: child),
     );
 
+void _expectNoEasternDigits(String value, String reason) {
+  expect(_easternDigitsRe.hasMatch(value), isFalse, reason: reason);
+}
+
+void _expectStringTableWestern(
+  Map<String, List<String>> table,
+  String tableName, {
+  Set<String> skipKeys = const {},
+}) {
+  final entries = table.entries.where((e) => !skipKeys.contains(e.key));
+  for (final entry in entries) {
+    _expectNoEasternDigits(entry.value[0], '$tableName[${entry.key}]');
+  }
+}
+
+void _expectAdminSchemaWestern() {
+  final fields = adminCollections.expand(
+    (col) => col.fields.map((f) => (colId: col.id, field: f)),
+  );
+  for (final item in fields) {
+    _expectNoEasternDigits(item.field.labelAr, '${item.colId}.${item.field.key}.labelAr');
+    _expectNoEasternDigits(item.field.hintAr, '${item.colId}.${item.field.key}.hintAr');
+  }
+}
+
+List<String> _findNonDonationToArabicDigitsCallers() {
+  return Directory('lib')
+      .listSync(recursive: true)
+      .whereType<File>()
+      .where((f) => f.path.endsWith('.dart'))
+      .map((f) => (file: f, rel: f.path.replaceAll('\\', '/')))
+      .where((item) => !_allowedToArabicDigitsFiles.contains(item.rel))
+      .where((item) => item.file.readAsStringSync().contains('toArabicDigits'))
+      .map((item) => item.rel)
+      .toList();
+}
+
 void main() {
   group('PR6 polish: remaining displayed numerals emit Western 0-9', () {
     test('domain helpers (leadLabel, placeholderSamplesAr, site search milestone, blockSnippetSummary) emit Western digits', () {
       for (final lead in const [5, 10, 15, 30, 45, 180, 240, 720]) {
         final label = leadLabel(lead, 'ar');
-        expect(_easternDigitsRe.hasMatch(label), isFalse, reason: 'leadLabel($lead, ar) = "$label"');
+        _expectNoEasternDigits(label, 'leadLabel($lead, ar) = "$label"');
       }
       expect(leadLabel(15, 'ar'), 'قبل 15 دقيقة');
       expect(leadLabel(180, 'ar'), 'قبل 3 ساعات');
 
       for (final entry in placeholderSamplesAr.entries) {
-        expect(
-          _easternDigitsRe.hasMatch(entry.value),
-          isFalse,
-          reason: 'placeholderSamplesAr[${entry.key}] = "${entry.value}"',
+        _expectNoEasternDigits(
+          entry.value,
+          'placeholderSamplesAr[${entry.key}] = "${entry.value}"',
         );
       }
 
@@ -66,28 +114,10 @@ void main() {
     });
 
     test('non-donation UI string tables & admin schema labels/hints contain no Eastern Arabic digits', () {
-      for (final entry in reminderSheetStrings.entries) {
-        expect(_easternDigitsRe.hasMatch(entry.value[0]), isFalse, reason: 'reminderSheetStrings[${entry.key}]');
-      }
-      for (final entry in installGuideStrings.entries) {
-        expect(_easternDigitsRe.hasMatch(entry.value[0]), isFalse, reason: 'installGuideStrings[${entry.key}]');
-      }
-      const donationKeys = {
-        'donationMethodsTooMany',
-        'donationMethodTooLong',
-        'donationMethodInvalidMobile',
-        'donationMethodInvalidIban',
-      };
-      for (final entry in adminStrings.entries) {
-        if (donationKeys.contains(entry.key)) continue;
-        expect(_easternDigitsRe.hasMatch(entry.value[0]), isFalse, reason: 'adminStrings[${entry.key}]');
-      }
-      for (final col in adminCollections) {
-        for (final f in col.fields) {
-          expect(_easternDigitsRe.hasMatch(f.labelAr), isFalse, reason: '${col.id}.${f.key}.labelAr');
-          expect(_easternDigitsRe.hasMatch(f.hintAr), isFalse, reason: '${col.id}.${f.key}.hintAr');
-        }
-      }
+      _expectStringTableWestern(reminderSheetStrings, 'reminderSheetStrings');
+      _expectStringTableWestern(installGuideStrings, 'installGuideStrings');
+      _expectStringTableWestern(adminStrings, 'adminStrings', skipKeys: _donationStringKeys);
+      _expectAdminSchemaWestern();
     });
 
     testWidgets('ReadingsDatePickerDialog, PageBlockView numbered list, and ImageViewerDialog emit Western digits in Arabic', (tester) async {
@@ -103,7 +133,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final pickerTexts = tester.widgetList<Text>(find.byType(Text)).map((t) => t.data ?? '').join(' ');
-      expect(_easternDigitsRe.hasMatch(pickerTexts), isFalse, reason: 'Found Eastern digit in ReadingsDatePickerDialog: $pickerTexts');
+      _expectNoEasternDigits(pickerTexts, 'Found Eastern digit in ReadingsDatePickerDialog: $pickerTexts');
       expect(find.text('1743 ش'), findsOneWidget);
 
       final block = PageBlock.list(
@@ -142,15 +172,7 @@ void main() {
       expect(toArabicDigits('0123456789'), '٠١٢٣٤٥٦٧٨٩');
       expect(normalizeDigits('٠١٢٣٤٥٦٧٨٩'), '0123456789');
 
-      final callers = <String>[];
-      for (final entity in Directory('lib').listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final rel = entity.path.replaceAll('\\', '/');
-        if (rel == 'lib/domain/rules.dart' || rel == 'lib/ui/pages/donations_page.dart') continue;
-        if (entity.readAsStringSync().contains('toArabicDigits')) {
-          callers.add(rel);
-        }
-      }
+      final callers = _findNonDonationToArabicDigitsCallers();
       expect(callers, isEmpty, reason: 'Unexpected non-donation toArabicDigits references: $callers');
     });
   });
