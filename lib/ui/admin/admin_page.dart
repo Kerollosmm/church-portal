@@ -85,6 +85,13 @@ class AdminPage extends ConsumerStatefulWidget {
   ConsumerState<AdminPage> createState() => _AdminPageState();
 }
 
+/// Tracks UIDs whose sign-out failed or timed out while still signed in so
+/// leaving and reopening `/admin` keeps the dashboard locked until sign-out succeeds.
+final Set<String> _pendingSignOutUids = <String>{};
+
+@visibleForTesting
+void debugResetPendingSignOutState() => _pendingSignOutUids.clear();
+
 class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserver {
   bool _rememberMe = false;
   AdminRepository? _repo;
@@ -99,6 +106,8 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
   bool _popScheduled = false;
   bool _signingOut = false;
   bool _signOutFailed = false;
+  bool _pendingSignOutRetryScheduled = false;
+  bool _sessionMetaFailed = false;
   AdminSignOutReason? _lastSignOutReason;
   int? _sessionAuthTimeMs;
   String? _sessionMetaUid;
@@ -180,20 +189,63 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
     )..start();
   }
 
+  void _failSessionMeta(String? uid, int gen) {
+    if (!mounted || gen != _sessionMetaGen) return;
+    setState(() {
+      _rememberMe = false;
+      _sessionAgeAnchor = null;
+      _sessionMetaFailed = true;
+      if (uid != null) _sessionMetaUid = uid;
+    });
+  }
+
+  void _retrySessionMeta(AdminRepository repo, String uid) {
+    setState(() {
+      _sessionMetaUid = null;
+      _sessionMetaFailed = false;
+      _sessionAgeAnchor = null;
+    });
+    _hydrateSessionMeta(repo, uid);
+  }
+
+  void _clearSignOutFailure() {
+    _signOutFailed = false;
+    _pendingSignOutRetryScheduled = false;
+    _pendingSignOutUids.clear();
+  }
+
+  void _schedulePendingSignOutRetry(AdminRepository repo, String uid) {
+    if (_pendingSignOutRetryScheduled || _signingOut) return;
+    _pendingSignOutRetryScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pendingSignOutUids.contains(uid) || _signingOut) return;
+      _handleSignOut(repo, reason: AdminSignOutReason.signOutFailed);
+    });
+  }
+
   Future<void> _hydrateSessionMeta(AdminRepository repo, String uid) async {
     if (_sessionMetaUid == uid) return;
     _sessionMetaUid = uid;
+    _sessionMetaFailed = false;
     final gen = ++_sessionMetaGen;
     try {
       final user = repo.auth.currentUser;
-      if (user == null || user.uid != uid) return;
-      final token = await user.getIdTokenResult(false).timeout(const Duration(seconds: 10));
+      if (user == null || user.uid != uid) {
+        if (gen == _sessionMetaGen) _sessionMetaUid = null;
+        return;
+      }
+      final token = await user.getIdTokenResult(true).timeout(const Duration(seconds: 10));
       final authTime = token.authTime;
       final issuedAt = token.issuedAtTime;
-      if (!mounted || gen != _sessionMetaGen || _accessUid != uid || authTime == null || issuedAt == null) return;
+      if (!mounted || gen != _sessionMetaGen || _accessUid != uid) return;
+      if (authTime == null || issuedAt == null) {
+        _failSessionMeta(uid, gen);
+        return;
+      }
       final authTimeMs = authTime.toUtc().millisecondsSinceEpoch;
       final resolved = focus_impl.getRememberMeStorage().resolveForSession(uid: uid, authTimeMs: authTimeMs);
       setState(() {
+        _sessionMetaFailed = false;
         _sessionAuthTimeMs = authTimeMs;
         _rememberMe = resolved;
         _sessionAgeAnchor = SessionAgeAnchor(
@@ -203,35 +255,44 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
         );
       });
     } catch (_) {
-      // Fail closed to shared-PC mode if token metadata cannot be read.
-      if (mounted && gen == _sessionMetaGen && _accessUid == uid && _rememberMe) {
-        setState(() => _rememberMe = false);
-      }
+      // Fail closed: keep dashboard locked until original session age can be read.
+      _failSessionMeta(uid, gen);
     }
   }
 
   Future<void> _recordSignedInPersistence(AdminRepository repo, bool rememberMe) async {
     final gen = ++_sessionMetaGen;
+    final initialUid = repo.auth.currentUser?.uid;
     if (mounted) {
       setState(() {
         _rememberMe = rememberMe;
         _lastSignOutReason = null;
         _signOutFailed = false;
+        _sessionMetaFailed = false;
+        _sessionAgeAnchor = null;
+        if (initialUid != null) _sessionMetaUid = initialUid;
       });
     }
     try {
       final user = repo.auth.currentUser;
-      if (user == null) return;
-      final token = await user.getIdTokenResult(false).timeout(const Duration(seconds: 10));
+      if (user == null) {
+        _failSessionMeta(_accessUid, gen);
+        return;
+      }
+      final token = await user.getIdTokenResult(true).timeout(const Duration(seconds: 10));
       final authTime = token.authTime;
       final issuedAt = token.issuedAtTime;
-      if (authTime == null || issuedAt == null) return;
+      if (authTime == null || issuedAt == null) {
+        _failSessionMeta(user.uid, gen);
+        return;
+      }
       final authTimeMs = authTime.toUtc().millisecondsSinceEpoch;
       if (gen != _sessionMetaGen) return;
       focus_impl.getRememberMeStorage().recordSignIn(uid: user.uid, authTimeMs: authTimeMs, rememberMe: rememberMe);
       if (!mounted || gen != _sessionMetaGen) return;
       setState(() {
         _sessionMetaUid = user.uid;
+        _sessionMetaFailed = false;
         _sessionAuthTimeMs = authTimeMs;
         _rememberMe = rememberMe;
         _sessionAgeAnchor = SessionAgeAnchor(
@@ -240,7 +301,9 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
           localNow: widget.now,
         );
       });
-    } catch (_) {}
+    } catch (_) {
+      _failSessionMeta(repo.auth.currentUser?.uid ?? _accessUid, gen);
+    }
   }
 
   void _clearUser({bool clearDrafts = true}) {
@@ -253,6 +316,7 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
     _watchAccess = null;
     _retryWatchAccess = null;
     _sessionMetaUid = null;
+    _sessionMetaFailed = false;
     _sessionMetaGen++;
     _sessionAgeAnchor = null;
   }
@@ -285,6 +349,9 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
     }
     try {
       await repo.signOut().timeout(const Duration(seconds: 15));
+      if (uid != null) _pendingSignOutUids.remove(uid);
+      _pendingSignOutUids.clear();
+      _pendingSignOutRetryScheduled = false;
       if (mounted) {
         setState(() {
           _signOutFailed = false;
@@ -293,7 +360,15 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
       }
     } catch (e, st) {
       ErrorReporting.capture(e, st, section: 'admin_auth', source: 'sign_out');
-      final stillSignedIn = repo.auth.currentUser != null;
+      final current = repo.auth.currentUser;
+      final stillSignedIn = current != null;
+      if (stillSignedIn) {
+        _pendingSignOutUids.add(current.uid);
+        if (uid != null) _pendingSignOutUids.add(uid);
+      } else {
+        _pendingSignOutUids.clear();
+        _pendingSignOutRetryScheduled = false;
+      }
       if (mounted) {
         setState(() {
           _signOutFailed = stillSignedIn;
@@ -304,6 +379,62 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
       if (mounted) setState(() => _signingOut = false);
     }
   }
+
+  Widget _loadingAdminFrame(BuildContext context) => _AdminFrame(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: PosterStateCard.loading(semanticLabel: context.tr('loading')),
+            ),
+          ),
+        ),
+      );
+
+  Widget _sessionMetaFailedScreen(BuildContext context, AdminRepository repo, String uid) => _AdminFrame(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: PosterSurfaceCard(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.lock_outline, size: 48, color: context.pal.alert),
+                    const SizedBox(height: 10),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(context.tr('adminCheckFailed'), textAlign: TextAlign.center),
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        FilledButton(
+                          key: const ValueKey('session-meta-retry-btn'),
+                          style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                          onPressed: () => _retrySessionMeta(repo, uid),
+                          child: Text(context.tr('retry')),
+                        ),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                          onPressed: () => _handleSignOut(repo),
+                          child: Text(context.tr('signOut')),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 
   Widget _signOutFailedScreen(BuildContext context, AdminRepository repo) => _AdminFrame(
         child: Center(
@@ -398,36 +529,14 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
       initialData: repo.auth.currentUser,
       builder: (context, snap) {
         if (_signingOut) {
-          return _AdminFrame(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
-                  child: PosterStateCard.loading(semanticLabel: context.tr('loading')),
-                ),
-              ),
-            ),
-          );
-        }
-        if (_signOutFailed) {
-          return _signOutFailedScreen(context, repo);
+          return _loadingAdminFrame(context);
         }
         final user = snap.data ?? repo.auth.currentUser;
         if (snap.connectionState == ConnectionState.waiting && user == null) {
-          return _AdminFrame(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
-                  child: PosterStateCard.loading(semanticLabel: context.tr('loading')),
-                ),
-              ),
-            ),
-          );
+          return _loadingAdminFrame(context);
         }
         if (user == null) {
+          _clearSignOutFailure();
           _clearUser();
           if (_hadAuthenticatedUser) {
             _hadAuthenticatedUser = false;
@@ -445,8 +554,21 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
             ),
           );
         }
+        if (_signOutFailed || _pendingSignOutUids.contains(user.uid)) {
+          // Only auto-retry on re-entry; on the current mount wait for the user's Retry tap.
+          if (!_signOutFailed) {
+            _schedulePendingSignOutRetry(repo, user.uid);
+          }
+          return _signOutFailedScreen(context, repo);
+        }
         _hadAuthenticatedUser = true;
         _syncUser(repo, user.uid);
+        if (_sessionAgeAnchor == null || _sessionMetaUid != user.uid) {
+          if (_sessionMetaFailed && _sessionMetaUid == user.uid) {
+            return _sessionMetaFailedScreen(context, repo, user.uid);
+          }
+          return _loadingAdminFrame(context);
+        }
         return AdminCheckGate(
           key: ValueKey(user.uid),
           repo: repo,

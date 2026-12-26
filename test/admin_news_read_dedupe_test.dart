@@ -195,6 +195,16 @@ class _RecordingFirestore implements FirebaseFirestore {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _FakeIdTokenResult implements IdTokenResult {
+  final DateTime now = DateTime.now().toUtc();
+  @override
+  DateTime? get authTime => now;
+  @override
+  DateTime? get issuedAtTime => now;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _FakeUser implements User {
   final List<String> trace;
   _FakeUser(this.trace);
@@ -202,6 +212,8 @@ class _FakeUser implements User {
   String get uid => 'u-admin';
   @override
   String? get email => 'owner@church.org';
+  @override
+  Future<IdTokenResult> getIdTokenResult([bool forceRefresh = false]) async => _FakeIdTokenResult();
   @override
   Future<String?> getIdToken([bool forceRefresh = false]) async {
     trace.add('getIdToken');

@@ -35,12 +35,18 @@ class _FakeUser implements User {
   final String uid;
   @override
   String? get email => 'owner@church.org';
-  final IdTokenResult tokenResult;
+  IdTokenResult? tokenResult;
+  Object? tokenError;
+  final List<bool> tokenResultRefreshCalls = [];
 
   _FakeUser({required this.uid, required this.tokenResult});
 
   @override
-  Future<IdTokenResult> getIdTokenResult([bool forceRefresh = false]) async => tokenResult;
+  Future<IdTokenResult> getIdTokenResult([bool forceRefresh = false]) async {
+    tokenResultRefreshCalls.add(forceRefresh);
+    if (tokenError != null) throw tokenError!;
+    return tokenResult!;
+  }
 
   @override
   Future<String?> getIdToken([bool forceRefresh = false]) async => 'fake-token';
@@ -63,12 +69,16 @@ class _FailingSignOutAuth implements FirebaseAuth {
   @override
   Stream<User?> authStateChanges() => _controller.stream;
 
+  void emitUser(User? user) {
+    _currentUser = user;
+    _controller.add(user);
+  }
+
   @override
   Future<void> signOut() async {
     signOutCalls++;
     if (signOutError != null) throw signOutError!;
-    _currentUser = null;
-    _controller.add(null);
+    emitUser(null);
   }
 
   Future<void> dispose() => _controller.close();
@@ -526,11 +536,141 @@ Future<void> _testSubmittedRememberMeBeatsLateHydration(WidgetTester tester) asy
   expect(dash.rememberMe, isFalse);
 }
 
+Future<void> _tapSidebarSignOut(WidgetTester tester) async {
+  final signOutTile = find.byKey(const ValueKey('nav-signOut'));
+  final sidebarScroll = find.descendant(
+    of: find.byKey(const PageStorageKey<String>('admin-sidebar-scroll')),
+    matching: find.byType(Scrollable),
+  );
+  await tester.scrollUntilVisible(signOutTile, 300, scrollable: sidebarScroll);
+  await tester.tap(signOutTile);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _testPendingSignOutSurvivesReentry(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 1400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final now = DateTime.utc(2026, 12, 25, 10, 0);
+  final user = _FakeUser(
+    uid: 'u-reentry',
+    tokenResult: _FakeIdTokenResult(authTime: now, issuedAtTime: now),
+  );
+  final auth = _FailingSignOutAuth(user)..signOutError = StateError('offline');
+  addTearDown(auth.dispose);
+  final repo = AdminRepository(_FakeFirestore(), auth);
+
+  await tester.pumpWidget(ProviderScope(
+    overrides: [adminRepositoryProvider.overrideWithValue(repo)],
+    child: adminTestApp(const AdminPage(), locale: const Locale('en')),
+  ));
+  await tester.pumpAndSettle();
+  expect(user.tokenResultRefreshCalls, [true]);
+
+  await _tapSidebarSignOut(tester);
+  expect(find.byType(AdminDashboard), findsNothing);
+  expect(auth.signOutCalls, 1);
+
+  // Simulate navigating away from /admin and reopening it with a new state.
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pumpWidget(ProviderScope(
+    overrides: [adminRepositoryProvider.overrideWithValue(repo)],
+    child: adminTestApp(const AdminPage(), locale: const Locale('en')),
+  ));
+  await tester.pumpAndSettle();
+
+  expect(find.byType(AdminDashboard), findsNothing);
+  expect(find.text(adminStrings['signOutFailedTitle']![1]), findsOneWidget);
+  expect(auth.signOutCalls, 2);
+
+  // When auth ends remotely, the failure lock clears without tapping Retry.
+  auth.emitUser(null);
+  await tester.pumpAndSettle();
+  expect(find.byType(AdminLoginForm), findsOneWidget);
+}
+
+Future<void> _testSessionMetaFailureFailsClosed(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 1400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final now = DateTime.utc(2026, 12, 25, 10, 0);
+  final user = _FakeUser(
+    uid: 'u-meta-fail',
+    tokenResult: _FakeIdTokenResult(authTime: null, issuedAtTime: now),
+  );
+  final auth = _FailingSignOutAuth(user);
+  addTearDown(auth.dispose);
+  final repo = AdminRepository(_FakeFirestore(), auth);
+
+  await tester.pumpWidget(ProviderScope(
+    overrides: [adminRepositoryProvider.overrideWithValue(repo)],
+    child: adminTestApp(const AdminPage(), locale: const Locale('en')),
+  ));
+  await tester.pumpAndSettle();
+
+  expect(find.byType(AdminDashboard), findsNothing);
+  expect(find.byKey(const ValueKey('session-meta-retry-btn')), findsOneWidget);
+
+  // Retry after metadata becomes valid unlocks the dashboard.
+  user.tokenResult = _FakeIdTokenResult(authTime: now, issuedAtTime: now);
+  await tester.tap(find.byKey(const ValueKey('session-meta-retry-btn')));
+  await tester.pumpAndSettle();
+  expect(find.byType(AdminDashboard), findsOneWidget);
+}
+
+class _BuildTimeSignOutParent extends StatefulWidget {
+  final SessionAgeAnchor anchor;
+  const _BuildTimeSignOutParent({required this.anchor});
+
+  @override
+  State<_BuildTimeSignOutParent> createState() => _BuildTimeSignOutParentState();
+}
+
+class _BuildTimeSignOutParentState extends State<_BuildTimeSignOutParent> {
+  AdminSignOutReason? reason;
+
+  @override
+  Widget build(BuildContext context) {
+    if (reason != null) {
+      return Text('signed-out:${reason!.name}');
+    }
+    return AdminSessionGuard(
+      enabled: true,
+      policy: const SessionPolicy.shared(),
+      unsaved: UnsavedGuardRegistry(),
+      sessionAgeAnchor: widget.anchor,
+      onSignOut: () {},
+      onSignOutWithReason: (r) => setState(() => reason = r),
+      child: const Text('Dashboard'),
+    );
+  }
+}
+
+Future<void> _testBuildTimeCeilingSignOutDefersPostFrame(WidgetTester tester) async {
+  final authTime = DateTime.utc(2026, 12, 25, 0, 0);
+  final expiredAnchor = SessionAgeAnchor(
+    authTime: authTime,
+    issuedAtTime: authTime.add(const Duration(hours: 9)),
+  );
+  await tester.pumpWidget(adminTestApp(
+    Scaffold(body: _BuildTimeSignOutParent(anchor: expiredAnchor)),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  expect(tester.takeException(), isNull);
+  expect(find.text('signed-out:ceilingExpired'), findsOneWidget);
+}
+
 void main() {
   setUpAll(() {
     CairoTime.ensureInitialized();
     registerAdminStrings();
   });
+
+  setUp(debugResetPendingSignOutState);
 
   group('Session age, policies, storage & persistence', () {
     test('clock-skew-safe age ignores drifted local PC clocks', _testClockSkewSafeAge);
@@ -545,5 +685,8 @@ void main() {
     testWidgets('AdminLoginForm renders signOutReason notices cleanly', _testLoginReasonNoticeAndWrap);
     testWidgets('failed repo.signOut locks UI with retry instead of remounting dashboard', _testFailedSignOutLocksUi);
     testWidgets('submitted rememberMe=false beats late token hydration', _testSubmittedRememberMeBeatsLateHydration);
+    testWidgets('pending failed sign-out survives /admin re-entry and clears on null auth', _testPendingSignOutSurvivesReentry);
+    testWidgets('missing or failed session metadata fails closed until retry succeeds', _testSessionMetaFailureFailsClosed);
+    testWidgets('build-time expired ceiling defers sign-out until after the frame', _testBuildTimeCeilingSignOutDefersPostFrame);
   });
 }
