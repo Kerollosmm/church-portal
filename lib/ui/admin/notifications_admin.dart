@@ -200,6 +200,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   bool _featuresLoaded = false;
   AdminDoc? _shownFeatures;
   AdminDoc? _lastFeatures;
+  AdminDoc? _shownNotifications;
   Map<String, dynamic> _featuresData = const {};
   FeatureSettings _latestFeatures = const FeatureSettings();
   Map<String, dynamic> _initialPush = const {};
@@ -314,6 +315,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       _featuresLoaded = false;
       _shownFeatures = null;
       _lastFeatures = null;
+      _shownNotifications = null;
       _featuresData = const {};
       _latestFeatures = const FeatureSettings();
       _dirty = false;
@@ -866,6 +868,9 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         _snack(context.tr('admin_nonProdWriteBlocked'), error: true);
         return;
       }
+      final shown = _shownNotifications;
+      final expectedExists = shown != null;
+      final expectedUpdatedAt = shown?.updatedAt;
       final ok = await _confirm(
         title: context.tr('clearSentLog'),
         body: context.tr('clearLogConfirm'),
@@ -875,7 +880,16 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       if (!ok || !mounted) return;
       setState(() => _saving = true);
       try {
-        await widget.repo.saveDoc('settings/notifications', {'sentLog': <String>[]});
+        await widget.repo.saveDocsFresh(['settings/notifications'], (current) {
+          if (isStaleDoc(
+            current['settings/notifications'],
+            expectedExists: expectedExists,
+            expectedUpdatedAt: expectedUpdatedAt,
+          )) {
+            throw const StaleDocumentException('settings/notifications');
+          }
+          return {'settings/notifications': {'sentLog': <String>[]}};
+        });
         if (mounted) _snack(context.tr('nm_logCleared'));
       } catch (e) {
         if (mounted) _snack(context.tr('nm_saveFailed', {'e': formatAdminError(e, isAr: context.isAr)}), error: true);
@@ -1098,6 +1112,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       _featuresLoaded = false;
       _shownFeatures = null;
       _lastFeatures = null;
+      _shownNotifications = null;
       _featuresData = const {};
       _latestFeatures = const FeatureSettings();
       _dirty = false;
@@ -1176,6 +1191,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             }
             final stale = _featuresLoaded && changed && (_dirty || _saving) && !echo;
             final notifLoading = notifSnap.connectionState == ConnectionState.waiting && !notifSnap.hasData;
+            if (!notifLoading && !_saving) _shownNotifications = notifSnap.data;
             _schedule = NotifySchedule.fromDoc(notifSnap.data?.data);
             return UnsavedGuard(
               dirty: _dirty || _isDraftDirty,

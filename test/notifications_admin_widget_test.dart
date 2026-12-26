@@ -798,4 +798,34 @@ void main() {
     final rows = List<String>.from(saved!['notifyTypes'] as List);
     expect(rows.any((r) => r.startsWith('seasons${_s}08:00${_s}5$_sتذكير موسم خاص$_s')), isTrue, reason: 'rows=$rows');
   });
+
+  testWidgets('PR-24.4: clearSentLog rejects stale overwrite when settings/notifications updatedAt advances', (tester) async {
+    final t0 = DateTime.utc(2026, 12, 26, 10);
+    final t1 = DateTime.utc(2026, 12, 26, 10, 5);
+    final initial = seed();
+    initial['settings/notifications'] = {
+      'updatedAt': t0,
+      'sentLog': ['2026-12-26T08:00:00Z${_s}announcements${_s}ok${_s}1${_s}0$_sقديم'],
+    };
+    repo = _FakeAdminRepo(initial);
+    await pump(tester);
+
+    await tapKey(tester, 'clear-log');
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    // Push worker appends a new sentLog entry while the confirmation dialog is open.
+    repo.emitDoc('settings/notifications', {
+      'updatedAt': t1,
+      'sentLog': [
+        '2026-12-26T10:05:00Z${_s}announcements${_s}ok${_s}2${_s}0$_sجديد',
+        '2026-12-26T08:00:00Z${_s}announcements${_s}ok${_s}1${_s}0$_sقديم',
+      ],
+    });
+    await tester.pump();
+
+    await tapKey(tester, 'confirm-ok');
+    expect(repo.saves['settings/notifications'] ?? const [], isEmpty);
+    expect((repo.docs['settings/notifications']!['sentLog'] as List), hasLength(2));
+    expect(find.textContaining('عدّل مشرف آخر هذا العنصر'), findsOneWidget);
+  });
 }

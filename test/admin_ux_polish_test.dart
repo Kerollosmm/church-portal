@@ -11,6 +11,8 @@ import 'package:church_portal/ui/admin/admin_access.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
+import 'package:church_portal/ui/admin/advanced_owner_screen.dart';
+import 'package:church_portal/ui/admin/assistant_admin.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/notifications_admin.dart';
 import 'package:church_portal/ui/admin/state_switch.dart';
@@ -885,4 +887,132 @@ void main() {
       expect(Directionality.of(badgeCtx), TextDirection.rtl);
     });
   });
+
+  group('PR-24.4 freshness checks outside DocEditor', () {
+    testWidgets('AdvancedOwnerScreen calls saveDocFresh with expectedUpdatedAt and shows staleDocError', (tester) async {
+      final t0 = DateTime.utc(2026, 12, 26, 8);
+      final repo = _FreshSettingsRepo({
+        'settings/features': {'errorReporting': true, 'pushVapidKey': '', 'updatedAt': t0},
+      });
+      await tester.pumpWidget(_app(AdvancedOwnerScreen(repo: repo), locale: const Locale('en')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.descendant(
+        of: find.byKey(const ValueKey('features-errorReporting')),
+        matching: find.byType(Switch),
+      ));
+      await tester.pumpAndSettle();
+      expect(repo.freshCalls.single.path, 'settings/features');
+      expect(repo.freshCalls.single.expectedUpdatedAt, t0);
+      expect(repo.freshCalls.single.allowCreate, isFalse);
+
+      repo.nextError = const StaleDocumentException('settings/features');
+      await tester.tap(find.descendant(
+        of: find.byKey(const ValueKey('features-errorReporting')),
+        matching: find.byType(Switch),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Someone else changed this item'), findsOneWidget);
+    });
+
+    testWidgets('AssistantSwitches calls saveDocFresh with allowCreate when missing and merges sibling sections', (tester) async {
+      final t0 = DateTime.utc(2026, 12, 26, 8);
+      final repo = _FreshSettingsRepo({
+        'settings/church': {'assistantEnabled': false, 'updatedAt': t0},
+      });
+      await tester.pumpWidget(_app(Scaffold(body: AssistantSwitches(repo: repo))));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.descendant(
+        of: find.byKey(const Key('assistantSectionSwitch')),
+        matching: find.byType(Switch),
+      ));
+      await tester.pumpAndSettle();
+      expect(repo.freshCalls.single.path, 'settings/features');
+      expect(repo.freshCalls.single.allowCreate, isTrue);
+      expect(repo.freshCalls.single.expectedUpdatedAt, isNull);
+
+      final t1 = DateTime.utc(2026, 12, 26, 9);
+      repo.freshCalls.clear();
+      repo.docs['settings/features'] = {
+        'sections': {'events': false, 'assistant': true},
+        'updatedAt': t1,
+      };
+      await tester.pumpWidget(_app(Scaffold(
+        body: AssistantSwitches(key: const ValueKey('existing-features'), repo: repo),
+      )));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.descendant(
+        of: find.byKey(const Key('assistantSectionSwitch')),
+        matching: find.byType(Switch),
+      ));
+      await tester.pumpAndSettle();
+      expect(repo.freshCalls.single.path, 'settings/features');
+      expect(repo.freshCalls.single.allowCreate, isFalse);
+      expect(repo.freshCalls.single.expectedUpdatedAt, t1);
+      expect(repo.freshCalls.single.data['sections'], {'events': false, 'assistant': false});
+      expect(repo.freshCalls.single.data.containsKey('sections.assistant'), isFalse);
+
+      await tester.tap(find.descendant(
+        of: find.byKey(const Key('assistantEnabledSwitch')),
+        matching: find.byType(Switch),
+      ));
+      await tester.pumpAndSettle();
+      expect(repo.freshCalls.last.path, 'settings/church');
+      expect(repo.freshCalls.last.expectedUpdatedAt, t0);
+    });
+  });
+}
+
+class _FreshSettingsRepo extends AdminBackend {
+  final Map<String, Map<String, dynamic>> docs;
+  final List<({String path, Map<String, dynamic> data, DateTime? expectedUpdatedAt, bool allowCreate})> freshCalls = [];
+  Object? nextError;
+
+  _FreshSettingsRepo(this.docs);
+
+  @override
+  String get actor => 'admin@church.org';
+
+  @override
+  Stream<List<AdminDoc>> watch(String collection) => Stream.value(const []);
+
+  @override
+  Stream<AdminDoc?> watchDoc(String path) =>
+      Stream.value(docs.containsKey(path) ? AdminDoc(path.split('/').last, docs[path]!) : null);
+
+  @override
+  Future<DateTime?> saveDocFresh(
+    String path,
+    Map<String, dynamic> data, {
+    required DateTime? expectedUpdatedAt,
+    bool allowCreate = false,
+  }) async {
+    freshCalls.add((
+      path: path,
+      data: Map<String, dynamic>.from(data),
+      expectedUpdatedAt: expectedUpdatedAt,
+      allowCreate: allowCreate,
+    ));
+    if (nextError != null) throw nextError!;
+    final nextAt = DateTime.utc(2026, 12, 26, 12);
+    docs[path] = {...?docs[path], ...data, 'updatedAt': nextAt};
+    return nextAt;
+  }
+
+  @override
+  Future<String> save(String collection, String? id, Map<String, dynamic> data) async => id ?? 'new';
+  @override
+  Future<void> saveDoc(String path, Map<String, dynamic> data) async {}
+  @override
+  Future<void> update(String collection, String id, Map<String, dynamic> data) async {}
+  @override
+  Future<void> delete(String collection, String id) async {}
+  @override
+  Future<void> reorder(String collection, List<String> ids, {int base = 0}) async {}
+  @override
+  Future<void> setAdmin(String uid, {required String email, required String role}) async {}
+  @override
+  Future<void> removeAdmin(String uid) async {}
 }

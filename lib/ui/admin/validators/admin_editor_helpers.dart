@@ -123,18 +123,30 @@ String _formatFirebaseException(FirebaseException error, {required bool isAr}) {
   return plugin.isNotEmpty ? '[$plugin]' : '[firebase_error]';
 }
 
+const _domainErrorKeys = <Type, String>{
+  StaleDocumentException: 'staleDocError',
+  LastOwnerException: 'adminLastOwnerError',
+  AdminUidExistsException: 'adminUidExistsError',
+};
+
+String _pickAdminError(String key, bool isAr) {
+  final pair = adminStrings[key]!;
+  return isAr ? pair[0] : pair[1];
+}
+
 /// Formats an error for administrative error displays, surfacing structured
 /// Firebase error codes (e.g. `[permission-denied]`) with plain Arabic-first
 /// guidance instead of raw/opaque strings.
 String formatAdminError(Object error, {bool isAr = true}) {
-  if (error is StaleDocumentException) {
-    final pair = adminStrings['staleDocError']!;
-    return isAr ? pair[0] : pair[1];
+  final pairKey = _domainErrorKeys[error.runtimeType];
+  if (pairKey != null) return _pickAdminError(pairKey, isAr);
+  if (error is PartialBatchException) {
+    return _pickAdminError('partialBatchError', isAr)
+        .replaceAll('{done}', '${error.committed}')
+        .replaceAll('{total}', '${error.total}')
+        .replaceAll('{e}', formatAdminError(error.cause, isAr: isAr));
   }
-  if (error is TimeoutException) {
-    final pair = adminStrings['adminTimeoutError']!;
-    return '[timeout] ${isAr ? pair[0] : pair[1]}';
-  }
+  if (error is TimeoutException) return '[timeout] ${_pickAdminError('adminTimeoutError', isAr)}';
   if (error is FirebaseException) return _formatFirebaseException(error, isAr: isAr);
   return scrubText('$error');
 }

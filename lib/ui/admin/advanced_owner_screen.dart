@@ -53,6 +53,7 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
   late Stream<AdminDoc?> _featuresStream = widget.repo.watchDoc('settings/features');
 
   final TextEditingController _vapidCtrl = TextEditingController();
+  AdminDoc? _shownFeatures;
   String _storedVapid = '';
   bool _vapidInitialized = false;
   bool _vapidDirty = false;
@@ -109,6 +110,7 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
     super.didUpdateWidget(oldWidget);
     if (widget.repo != oldWidget.repo) {
       _featuresStream = widget.repo.watchDoc('settings/features');
+      _shownFeatures = null;
       _storedVapid = '';
       _vapidInitialized = false;
       _vapidDirty = false;
@@ -128,6 +130,23 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
     super.dispose();
   }
 
+  Future<DateTime?> _saveFeaturesFresh(Map<String, dynamic> patch) async {
+    final shown = _shownFeatures;
+    final nextUpdatedAt = await widget.repo.saveDocFresh(
+      'settings/features',
+      patch,
+      expectedUpdatedAt: shown?.updatedAt,
+      allowCreate: shown == null,
+    );
+    if (mounted && nextUpdatedAt != null) {
+      _shownFeatures = AdminDoc(
+        shown?.id ?? 'features',
+        {...?shown?.data, ...patch, 'updatedAt': nextUpdatedAt},
+      );
+    }
+    return nextUpdatedAt;
+  }
+
   Future<void> _toggleErrorReporting(bool value) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final savedText = context.tr('saved');
@@ -135,7 +154,7 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
     final isAr = context.isAr;
     setState(() => _savingSentry = true);
     try {
-      await widget.repo.saveDoc('settings/features', {'errorReporting': value});
+      await _saveFeaturesFresh({'errorReporting': value});
       messenger
         ?..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(savedText)));
@@ -182,7 +201,7 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
       _vapidError = null;
     });
     try {
-      await widget.repo.saveDoc('settings/features', {'pushVapidKey': key});
+      await _saveFeaturesFresh({'pushVapidKey': key});
       if (mounted) {
         final stillMatches = _vapidCtrl.text.trim() == key;
         setState(() {
@@ -310,6 +329,7 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
   void _retryFeatures() {
     setState(() {
       _featuresStream = widget.repo.watchDoc('settings/features');
+      _shownFeatures = null;
       _storedVapid = '';
       _vapidInitialized = false;
       _vapidDirty = false;
@@ -333,6 +353,9 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
         }
         if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
           return const Center(child: CircularProgressIndicator());
+        }
+        if (!_vapidDirty && !_savingSentry && !_savingVapid) {
+          _shownFeatures = snap.data;
         }
         final data = snap.data?.data ?? const <String, dynamic>{};
         final errorReporting = data['errorReporting'] != false;

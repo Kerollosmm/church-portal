@@ -67,6 +67,8 @@ class AssistantSwitches extends StatefulWidget {
 class _AssistantSwitchesState extends State<AssistantSwitches> {
   late Stream<AdminDoc?> _church = widget.repo.watchDoc('settings/church');
   late Stream<AdminDoc?> _features = widget.repo.watchDoc('settings/features');
+  AdminDoc? _shownChurch;
+  AdminDoc? _shownFeatures;
   bool _saving = false;
 
   @override
@@ -75,15 +77,33 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
     if (widget.repo != oldWidget.repo) {
       _church = widget.repo.watchDoc('settings/church');
       _features = widget.repo.watchDoc('settings/features');
+      _shownChurch = null;
+      _shownFeatures = null;
     }
   }
 
-  Future<void> _save(String path, Map<String, dynamic> data) async {
+  Future<void> _saveFresh(
+    String path,
+    Map<String, dynamic> data, {
+    required AdminDoc? shown,
+    required void Function(AdminDoc updated) onSaved,
+  }) async {
     final messenger = ScaffoldMessenger.of(context);
     String failed(Object e) => context.tr('saveFailed', {'e': formatAdminError(e, isAr: context.isAr)});
     setState(() => _saving = true);
     try {
-      await widget.repo.saveDoc(path, data);
+      final nextUpdatedAt = await widget.repo.saveDocFresh(
+        path,
+        data,
+        expectedUpdatedAt: shown?.updatedAt,
+        allowCreate: shown == null,
+      );
+      if (mounted && nextUpdatedAt != null) {
+        onSaved(AdminDoc(
+          shown?.id ?? path.split('/').last,
+          {...?shown?.data, ...data, 'updatedAt': nextUpdatedAt},
+        ));
+      }
     } catch (e) {
       if (mounted) messenger.showSnackBar(SnackBar(content: Text(failed(e))));
     } finally {
@@ -91,23 +111,37 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
     }
   }
 
-  Future<void> _update(String collection, String id, Map<String, dynamic> data) async {
-    final messenger = ScaffoldMessenger.of(context);
-    String failed(Object e) => context.tr('saveFailed', {'e': formatAdminError(e, isAr: context.isAr)});
-    setState(() => _saving = true);
-    try {
-      await widget.repo.update(collection, id, data);
-    } catch (e) {
-      if (mounted) messenger.showSnackBar(SnackBar(content: Text(failed(e))));
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+  void _saveSection(bool v) {
+    final shown = _shownFeatures;
+    final rawSections = shown?.data['sections'];
+    final nextSections = rawSections is Map
+        ? <String, dynamic>{for (final e in rawSections.entries) '${e.key}': e.value}
+        : <String, dynamic>{};
+    nextSections[Sections.assistant] = v;
+    _saveFresh(
+      'settings/features',
+      {'sections': nextSections},
+      shown: shown,
+      onSaved: (updated) => _shownFeatures = updated,
+    );
+  }
+
+  void _saveChurchEnabled(bool v) {
+    final shown = _shownChurch;
+    _saveFresh(
+      'settings/church',
+      {'assistantEnabled': v},
+      shown: shown,
+      onSaved: (updated) => _shownChurch = updated,
+    );
   }
 
   void _retry() {
     setState(() {
       _church = widget.repo.watchDoc('settings/church');
       _features = widget.repo.watchDoc('settings/features');
+      _shownChurch = null;
+      _shownFeatures = null;
     });
   }
 
@@ -148,11 +182,15 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
               retryButtonKey: const Key('assistantSwitchesRetry'),
             );
           }
+          final churchReady = church.connectionState != ConnectionState.waiting || church.hasData;
+          final featuresReady = features.connectionState != ConnectionState.waiting || features.hasData;
+          if (churchReady && !_saving) _shownChurch = church.data;
+          if (featuresReady && !_saving) _shownFeatures = features.data;
           final enabled = church.data?.data['assistantEnabled'] == true;
           final rawSections = features.data?.data['sections'];
           // A missing key = on (FeatureSettings.enabled).
           final sectionOn = rawSections is! Map || rawSections[Sections.assistant] != false;
-          final ready = church.hasData && features.hasData && !_saving;
+          final ready = churchReady && featuresReady && !_saving;
           final allLive = sectionOn && enabled && widget.appCheckActive;
           return PosterSurfaceCard(
             padding: const EdgeInsets.symmetric(vertical: 4),
@@ -170,16 +208,10 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
                 value: sectionOn,
                 onLabel: context.tr('switch_visible'),
                 offLabel: context.tr('switch_hidden'),
-                // Only `sections.assistant` is written (a field-path update),
-                // so another admin's concurrent change to a different section
-                // is never reverted by a stale map.
-                onChanged: ready
-                    ? (v) => features.data == null
-                        ? _save('settings/features', {
-                            'sections': {Sections.assistant: v},
-                          })
-                        : _update('settings', 'features', {'sections.${Sections.assistant}': v})
-                    : null,
+                // Uses saveDocFresh against _shownFeatures with the merged
+                // sections map so concurrent changes reject instead of
+                // reverting sibling sections or writing a literal dotted key.
+                onChanged: ready ? _saveSection : null,
               ),
               Divider(height: 1, indent: 16, endIndent: 16, color: context.pal.ornament.withValues(alpha: 0.3)),
               AdminStateSwitch(
@@ -189,9 +221,7 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
                 value: enabled,
                 onLabel: context.tr('switch_enabled'),
                 offLabel: context.tr('switch_disabled'),
-                onChanged: church.data == null || !ready
-                    ? null
-                    : (v) => _save('settings/church', {'assistantEnabled': v}),
+                onChanged: church.data == null || !ready ? null : _saveChurchEnabled,
               ),
               Divider(height: 1, indent: 16, endIndent: 16, color: context.pal.ornament.withValues(alpha: 0.3)),
               _AppCheckGateRow(active: widget.appCheckActive),

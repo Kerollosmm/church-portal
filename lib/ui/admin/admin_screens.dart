@@ -2707,6 +2707,7 @@ class AdminsScreen extends StatefulWidget {
 class _AdminsScreenState extends State<AdminsScreen> {
   static const _addAdminKey = '__add_admin__';
   late Stream<List<AdminDoc>> _stream = widget.repo.watch('admins');
+  List<AdminDoc> _latestAdmins = const [];
   final AdminActionGuard _actionGuard = AdminActionGuard();
 
   void _onGuardChanged() {
@@ -2730,14 +2731,25 @@ class _AdminsScreenState extends State<AdminsScreen> {
   void didUpdateWidget(covariant AdminsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     // A different backend: re-bind the stream.
-    if (widget.repo != oldWidget.repo) _stream = widget.repo.watch('admins');
+    if (widget.repo != oldWidget.repo) {
+      _stream = widget.repo.watch('admins');
+      _latestAdmins = const [];
+    }
   }
 
   void _retry() {
     setState(() {
       _stream = widget.repo.watch('admins');
+      _latestAdmins = const [];
     });
   }
+
+  Set<String> _ownerUids([AdminDoc? target]) => {
+        if (widget.selfUid.isNotEmpty) widget.selfUid,
+        if (target != null && target.data['role'] == AdminRoles.owner) target.id,
+        for (final a in _latestAdmins)
+          if (a.data['role'] == AdminRoles.owner) a.id,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -2761,6 +2773,7 @@ class _AdminsScreenState extends State<AdminsScreen> {
           }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final admins = [...snap.data!]..sort((a, b) => '${a.data['email']}'.compareTo('${b.data['email']}'));
+          _latestAdmins = admins;
           return LayoutBuilder(
             builder: (context, constraints) {
               final hPad = 12 + adminHorizontalInset(constraints.maxWidth);
@@ -2893,7 +2906,7 @@ class _AdminsScreenState extends State<AdminsScreen> {
                 key: ValueKey('admin-clear-expiry-${a.id}'),
                 tooltip: context.tr('clearEndDate'),
                 icon: const Icon(Icons.close, size: 18),
-                onPressed: rowBusy
+                onPressed: (rowBusy || dialogBusy)
                     ? null
                     : () => _guard(
                           context,
@@ -2921,7 +2934,10 @@ class _AdminsScreenState extends State<AdminsScreen> {
               destructive: true,
             ));
         if (ok == true && context.mounted) {
-          await _performGuard(context, () => widget.repo.removeAdmin(a.id));
+          await _performGuard(
+            context,
+            () => widget.repo.removeAdminGuarded(a.id, knownOwnerUids: _ownerUids(a)),
+          );
         }
       });
 
@@ -2938,7 +2954,10 @@ class _AdminsScreenState extends State<AdminsScreen> {
             destructive: currentRole == AdminRoles.owner && nextRole != AdminRoles.owner,
           ));
       if (ok == true && context.mounted) {
-        await _performGuard(context, () => widget.repo.setAdminRole(a, nextRole));
+        await _performGuard(
+          context,
+          () => widget.repo.setAdminRole(a, nextRole, knownOwnerUids: _ownerUids(a)),
+        );
       }
     });
   }
@@ -2952,7 +2971,10 @@ class _AdminsScreenState extends State<AdminsScreen> {
               destructive: !next,
             ));
         if (ok == true && context.mounted) {
-          await _performGuard(context, () => widget.repo.setAdminStatus(a.id, active: next));
+          await _performGuard(
+            context,
+            () => widget.repo.setAdminStatus(a.id, active: next, knownOwnerUids: _ownerUids(a)),
+          );
         }
       });
 
@@ -2969,7 +2991,10 @@ class _AdminsScreenState extends State<AdminsScreen> {
         final endOfDayUtc = CairoTime.at(picked.year, picked.month, picked.day, 23 * 60 + 59)
             .toUtc()
             .add(const Duration(seconds: 59));
-        await _performGuard(context, () => widget.repo.setAdminStatus(a.id, expiresAt: endOfDayUtc));
+        await _performGuard(
+          context,
+          () => widget.repo.setAdminStatus(a.id, expiresAt: endOfDayUtc, knownOwnerUids: _ownerUids(a)),
+        );
       });
 
   Future<void> _guard(BuildContext context, Object key, Future<void> Function() op) =>
@@ -2991,76 +3016,100 @@ class _AdminsScreenState extends State<AdminsScreen> {
   }
 
   Future<void> _addDialog(BuildContext context) => _actionGuard.runForKey(_addAdminKey, () async {
-        final uid = TextEditingController();
-        final email = TextEditingController();
-        var role = AdminRoles.editor;
-        final formKey = GlobalKey<FormState>();
-        try {
-          final result = await _actionGuard.runDialog(() => showDialog<bool>(
-                context: context,
-                builder: (ctx) => StatefulBuilder(
-                  builder: (ctx, setLocal) => AlertDialog(
-                    title: Text(context.tr('addAdmin')),
-                    content: Form(
-                      key: formKey,
-                      child: SizedBox(
-                        width: 420,
-                        child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          TextFormField(
-                            controller: uid,
-                            textDirection: TextDirection.ltr,
-                            decoration: InputDecoration(
-                              labelText: '${context.tr('adminAccountId')} *',
-                              helperText: context.tr('uidHelp'),
-                            ),
-                            validator: (v) => isValidAdminUid(v ?? '') ? null : context.tr('invalid'),
-                          ),
-                          const SizedBox(height: 10),
-                          TextFormField(
-                            controller: email,
-                            textDirection: TextDirection.ltr,
-                            keyboardType: TextInputType.emailAddress,
-                            decoration: InputDecoration(labelText: '${context.tr('emailLabel')} *'),
-                            validator: (v) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch((v ?? '').trim())
-                                ? null
-                                : context.tr('errEmail'),
-                          ),
-                          const SizedBox(height: 10),
-                          DropdownButtonFormField<String>(
-                            initialValue: role,
-                            decoration: InputDecoration(labelText: context.tr('role')),
-                            items: [
-                              for (final r in AdminRoles.all)
-                                DropdownMenuItem(value: r, child: Text(context.tr('role_$r'))),
-                            ],
-                            onChanged: (v) => setLocal(() => role = v ?? AdminRoles.editor),
-                          ),
-                        ]),
-                      ),
-                    ),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.tr('cancel'))),
-                      FilledButton(
-                        onPressed: () {
-                          if (formKey.currentState!.validate()) Navigator.pop(ctx, true);
-                        },
-                        child: Text(context.tr('add')),
-                      ),
-                    ],
-                  ),
-                ),
-              ));
-          if (result == true && context.mounted) {
-            await _performGuard(
-              context,
-              () => widget.repo.setAdmin(uid.text.trim(), email: email.text.trim(), role: role),
-            );
-          }
-        } finally {
-          uid.dispose();
-          email.dispose();
+        final result = await _actionGuard.runDialog(() => showDialog<({String uid, String email, String role})>(
+              context: context,
+              builder: (_) => _AddAdminDialog(
+                selfUid: widget.selfUid,
+                existingUids: {for (final a in _latestAdmins) a.id},
+              ),
+            ));
+        if (result != null && context.mounted) {
+          await _performGuard(
+            context,
+            () => widget.repo.addAdminGuarded(result.uid, email: result.email, role: result.role),
+          );
         }
       });
+}
+
+class _AddAdminDialog extends StatefulWidget {
+  final String selfUid;
+  final Set<String> existingUids;
+  const _AddAdminDialog({required this.selfUid, required this.existingUids});
+
+  @override
+  State<_AddAdminDialog> createState() => _AddAdminDialogState();
+}
+
+class _AddAdminDialogState extends State<_AddAdminDialog> {
+  final _uid = TextEditingController();
+  final _email = TextEditingController();
+  final _formKey = GlobalKey<FormState>();
+  String _role = AdminRoles.editor;
+
+  @override
+  void dispose() {
+    _uid.dispose();
+    _email.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(context.tr('addAdmin')),
+        content: Form(
+          key: _formKey,
+          child: SizedBox(
+            width: 420,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextFormField(
+                controller: _uid,
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(
+                  labelText: '${context.tr('adminAccountId')} *',
+                  helperText: context.tr('uidHelp'),
+                ),
+                validator: (v) {
+                  final trimmed = (v ?? '').trim();
+                  if (!isValidAdminUid(trimmed)) return context.tr('invalid');
+                  if (trimmed == widget.selfUid) return context.tr('adminUidSelfError');
+                  if (widget.existingUids.contains(trimmed)) return context.tr('adminUidExistsError');
+                  return null;
+                },
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _email,
+                textDirection: TextDirection.ltr,
+                keyboardType: TextInputType.emailAddress,
+                decoration: InputDecoration(labelText: '${context.tr('emailLabel')} *'),
+                validator: (v) =>
+                    RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch((v ?? '').trim()) ? null : context.tr('errEmail'),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: _role,
+                decoration: InputDecoration(labelText: context.tr('role')),
+                items: [
+                  for (final r in AdminRoles.all) DropdownMenuItem(value: r, child: Text(context.tr('role_$r'))),
+                ],
+                onChanged: (v) => setState(() => _role = v ?? AdminRoles.editor),
+              ),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(context.tr('cancel'))),
+          FilledButton(
+            onPressed: () {
+              if (_formKey.currentState!.validate()) {
+                Navigator.pop(context, (uid: _uid.text.trim(), email: _email.text.trim(), role: _role));
+              }
+            },
+            child: Text(context.tr('add')),
+          ),
+        ],
+      );
 }
 
 /// Firebase Auth UIDs are 1–128 chars without '/'.
