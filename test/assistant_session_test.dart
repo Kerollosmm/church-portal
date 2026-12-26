@@ -10,7 +10,12 @@ import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/assistant_conversation.dart';
 import 'package:church_portal/domain/assistant_quota.dart';
 import 'package:church_portal/domain/assistant_settings.dart';
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/contact_categories.dart';
+import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/season_keys.dart';
+import 'package:church_portal/state/contact_providers.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -40,7 +45,7 @@ class _TestRepo extends SeedRepository {
 
 class _ScriptedModel implements AssistantModel, AssistantQuotaAware {
   final Future<String?> Function(List<AssistantTurn> history, String prompt) _handler;
-  final List<({List<AssistantTurn> history, String prompt})> calls = [];
+  final List<({List<AssistantTurn> history, String prompt, String instruction})> calls = [];
   final ServerQuotaSnapshot? _quota;
 
   _ScriptedModel(this._handler, {ServerQuotaSnapshot? initialQuota}) : _quota = initialQuota;
@@ -61,7 +66,7 @@ class _ScriptedModel implements AssistantModel, AssistantQuotaAware {
     required List<AssistantTurn> history,
     required String prompt,
   }) {
-    calls.add((history: List.of(history), prompt: prompt));
+    calls.add((history: List.of(history), prompt: prompt, instruction: instruction));
     return _handler(history, prompt);
   }
 }
@@ -86,6 +91,9 @@ Future<GoRouter> _pumpRouterApp(
   bool withWhatsApp = true,
   Locale locale = const Locale('en'),
   Stream<DateTime>? nowStream,
+  FeatureSettings? features,
+  List<Season>? seasons,
+  ContactSettings? contactSettings,
 }) async {
   tester.view.physicalSize = const Size(900, 1400);
   tester.view.devicePixelRatio = 1;
@@ -120,6 +128,9 @@ Future<GoRouter> _pumpRouterApp(
       assistantModelProvider.overrideWithValue(model),
       assistantUsageStoreProvider.overrideWith((_) async => usage ?? MemoryUsageStore()),
       if (nowStream != null) nowProvider.overrideWith((_) => nowStream),
+      if (features != null) featuresStreamProvider.overrideWith((_) => Stream.value(features)),
+      if (seasons != null) seasonsProvider.overrideWith((_) => Stream.value(seasons)),
+      if (contactSettings != null) contactSettingsProvider.overrideWith((_) => Stream.value(contactSettings)),
     ],
     child: MaterialApp.router(
       locale: locale,
@@ -885,6 +896,47 @@ void main() {
 
       expect(find.text('Next day answer works!'), findsOneWidget);
       expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isTrue);
+    });
+
+    testWidgets('loads seasons one-shot when schedule is off and contactForm is on so fasting pauses weddings',
+        (tester) async {
+      final nonFastingNow = CairoTime.at(2026, 10, 8, 12 * 60).toUtc();
+      final marian = Season(
+        id: 'm-ask',
+        key: SeasonKeys.marian,
+        nameAr: 'صوم خاص',
+        nameEn: 'Special Fast',
+        startsAt: CairoTime.at(2026, 10, 1).toUtc(),
+        endsAt: CairoTime.at(2026, 10, 15).toUtc(),
+        active: true,
+      );
+      final scheduleOff = FeatureSettings.fromMap({
+        'sections': {'schedule': false, 'contactForm': true},
+      });
+      final model = _ScriptedModel((_, _) async => 'Condolence bookings remain open.');
+
+      await _pumpRouterApp(
+        tester,
+        model: model,
+        usage: MemoryUsageStore(),
+        nowStream: Stream.value(nonFastingNow),
+        features: scheduleOff,
+        seasons: [marian],
+        contactSettings: ContactSettings.defaults,
+      );
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'Can I book a wedding?');
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+
+      expect(model.calls, hasLength(1));
+      final instr = model.calls.single.instruction;
+      expect(instr, contains('Wedding (فرح) hall bookings are NOT accepted'));
+      expect(instr, contains('occasions: Condolence (عزاء)'));
+      expect(instr, isNot(contains('occasions: Wedding (فرح)')));
+      // Schedule section stays hidden when Sections.schedule is off.
+      expect(instr, isNot(contains('Current church season:')));
+      expect(instr, isNot(contains('## Weekly liturgy schedule')));
     });
   });
 }

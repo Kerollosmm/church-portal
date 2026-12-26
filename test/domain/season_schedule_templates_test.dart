@@ -260,31 +260,36 @@ void _registerApplyDraftsTests() {
 
 void _registerBatchAndValidationTests() {
   group('buildSeasonProgramBatch & validateSeasonProgram', () {
-    test('buildSeasonProgramBatch plans creates, updates, reorders, and deletes with zero orphans', () {
+    test('buildSeasonProgramBatch plans creates, updates, reorders, and soft-deletes with zero hard deletes', () {
       final d1 = SeasonPrayerDraft(uid: 'u1', docId: 'l1', nameAr: 'صلاة ١', date: CairoTime.at(2027, 4, 25), start: '09:00', order: 10);
       final d2 = SeasonPrayerDraft(uid: 'u2', docId: 'l2', nameAr: 'صلاة ٢', date: CairoTime.at(2027, 4, 26), start: '18:00', order: 20);
       final d3 = SeasonPrayerDraft(uid: 'u3', nameAr: 'صلاة جديدة', date: CairoTime.at(2027, 4, 27), start: '19:00', speakerAr: 'أبونا يوحنا', topicAr: 'التوبة');
+      final deletedAt = DateTime.utc(2027, 4, 20, 12);
 
       final plan = buildSeasonProgramBatch(SeasonProgramBatchRequest(
         initial: [d1, d2],
         current: [d2.withPatch(const SeasonPrayerPatch(topicAr: 'المحبة')), d3],
         seasonKey: 'revival_moses',
         idPrefix: 'sp_s1',
+        deletedAt: deletedAt,
       ));
 
       final created = plan.updates[('liturgies', 'sp_s1_1')]!;
+      final softDeleted = plan.updates[('liturgies', 'l1')]!;
       expect(
         {
           'deletes': plan.deletes,
           'updateKeys': plan.updates.keys.toSet(),
+          'l1SoftDelete': softDeleted,
           'l2Order': plan.updates[('liturgies', 'l2')]!['order'],
           'l2Topic': plan.updates[('liturgies', 'l2')]!['topicAr'],
           'committedIds': plan.committed.map((e) => e.docId).toList(),
           'noChangesAfterCommit': !hasSeasonProgramChanges(plan.committed, plan.committed),
         },
         {
-          'deletes': [('liturgies', 'l1')],
-          'updateKeys': {('liturgies', 'l2'), ('liturgies', 'sp_s1_1')},
+          'deletes': const <(String, String)>[],
+          'updateKeys': {('liturgies', 'l1'), ('liturgies', 'l2'), ('liturgies', 'sp_s1_1')},
+          'l1SoftDelete': {'deletedAt': deletedAt, 'visible': false},
           'l2Order': 10,
           'l2Topic': 'المحبة',
           'committedIds': ['l2', 'sp_s1_1'],
@@ -307,6 +312,18 @@ void _registerBatchAndValidationTests() {
           'replacesDay': false,
         },
       );
+    });
+
+    test('detachSeasonDrafts clears docId and prefixes uid without double-prefixing', () {
+      final orig = [
+        SeasonPrayerDraft(uid: 'doc_l1', docId: 'l1', nameAr: 'بصخة', weekday: 1, start: '18:00', order: 10),
+        SeasonPrayerDraft(uid: 'tpl_hw_0', docId: 'l2', nameAr: 'قداس', date: CairoTime.at(2027, 4, 25), start: '09:00', order: 20),
+      ];
+      final detached = detachSeasonDrafts(orig);
+      expect(detached.map((d) => d.docId).toList(), [null, null]);
+      expect(detached.map((d) => d.uid).toList(), ['tpl_doc_l1', 'tpl_hw_0']);
+      expect(detached.map((d) => d.nameAr).toList(), ['بصخة', 'قداس']);
+      expect(orig.first.docId, 'l1');
     });
 
     test('validateSeasonProgram catches empty title and invalid times', () {

@@ -168,6 +168,38 @@ void _registerContactAutoHideTests() {
     final condolenceChip = tester.widget<ChoiceChip>(find.byKey(const ValueKey('subtype-condolence')));
     expect(condolenceChip.selected, isTrue);
   });
+
+  testWidgets('future enabled fasting season blocks wedding date inside its window while leaving today open',
+      (tester) async {
+    final nowThu = CairoTime.at(2026, 10, 8, 12 * 60).toUtc();
+    final futureFast = Season(
+      id: 'future-fast-2026',
+      key: SeasonKeys.marian,
+      nameAr: 'صوم خاص قادم',
+      nameEn: 'Upcoming Special Fast',
+      startsAt: CairoTime.at(2026, 10, 11).toUtc(), // Sun Oct 11
+      endsAt: CairoTime.at(2026, 10, 15, 23 * 60 + 59).toUtc(), // Thu Oct 15
+      active: true,
+    );
+
+    await _pumpContactForm(tester, _ContactPumpOptions.withSeasons([futureFast], now: nowThu));
+
+    // Today is outside the future fast, so wedding stays selectable.
+    expect(find.byKey(const ValueKey('subtype-wedding')), findsOneWidget);
+
+    // Pick Mon Oct 12 under condolence, then switch to wedding -> must show future season block error.
+    await tester.tap(find.byKey(const ValueKey('subtype-condolence')));
+    await tester.pumpAndSettle();
+    await _pickDayFromDialog(tester, '12', 'حسنًا');
+    expect(tester.widget<TextField>(find.byKey(const Key('preferredDate'))).controller?.text, '2026-10-12');
+
+    await tester.tap(find.byKey(const ValueKey('subtype-wedding')));
+    await tester.pumpAndSettle();
+
+    final dateField = tester.widget<TextField>(find.byKey(const Key('preferredDate')));
+    expect(dateField.decoration?.errorText, contains('صوم خاص قادم'));
+    expect(tester.takeException(), isNull);
+  });
 }
 
 void _registerDatePickerTests() {
