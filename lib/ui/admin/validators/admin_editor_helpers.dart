@@ -4,6 +4,7 @@ import 'dart:async' show TimeoutException;
 import 'package:firebase_core/firebase_core.dart';
 
 import '../../../data/admin_repository.dart';
+import '../../../domain/error_privacy.dart' show scrubText;
 import '../../../domain/site_search.dart' show normalizeSearchText;
 import '../admin_strings.dart' show adminStrings;
 
@@ -114,7 +115,7 @@ String _formatFirebaseException(FirebaseException error, {required bool isAr}) {
     final pair = adminStrings[guidanceKey]!;
     return '[$code] ${isAr ? pair[0] : pair[1]}';
   }
-  final message = (error.message ?? '').trim();
+  final message = scrubText((error.message ?? '').trim());
   if (code.isNotEmpty && message.isNotEmpty) return '[$code] $message';
   if (code.isNotEmpty) return '[$code]';
   if (message.isNotEmpty) return message;
@@ -135,5 +136,5 @@ String formatAdminError(Object error, {bool isAr = true}) {
     return '[timeout] ${isAr ? pair[0] : pair[1]}';
   }
   if (error is FirebaseException) return _formatFirebaseException(error, isAr: isAr);
-  return '$error';
+  return scrubText('$error');
 }

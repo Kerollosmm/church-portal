@@ -15,6 +15,7 @@ import '../../data/admin_repository.dart';
 import '../../data/auth_loader.dart';
 import '../../data/error_reporting.dart';
 import '../../domain/cairo_time.dart';
+import '../../domain/error_privacy.dart' show stableErrorType;
 import '../../state/providers.dart';
 import '../widgets/coptic_cross.dart';
 import '../widgets/deferred_date_localizations.dart';
@@ -22,6 +23,7 @@ import '../widgets/offline_banner.dart';
 import '../widgets/poster_system.dart';
 import 'admin_access.dart';
 import 'admin_action_guard.dart';
+import 'admin_auth_errors.dart';
 import 'admin_env_guard.dart';
 import 'admin_schema.dart';
 import 'admin_screens.dart';
@@ -296,7 +298,10 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
           return _AdminFrame(
             child: AdminLoginForm(
               onSignIn: repo.signInWithPersistence,
-              onResetPassword: repo.sendPasswordReset,
+              onResetPassword: (email) async {
+                await repo.sendPasswordResetEmail(email);
+                return true;
+              },
               onRememberMeSignedIn: _setRememberMe,
             ),
           );
@@ -409,6 +414,7 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
   int _expiryGen = 0;
   bool _wasAllowed = false;
   bool _popScheduled = false;
+  String? _lastReportedErrorKey;
 
   Stream<AdminAccess> _openAccessStream({required bool isRetry}) {
     final watcher = isRetry ? (widget.retryWatchAccess ?? widget.watchAccess) : widget.watchAccess;
@@ -433,6 +439,7 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
     _expiredForTarget = null;
     _lastLiveAccess = null;
     _wasAllowed = false;
+    _lastReportedErrorKey = null;
     _expiryGen++;
     _expiryTimer?.cancel();
     _expiryTimer = null;
@@ -507,45 +514,73 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
     });
   }
 
-  Widget _errorScreen(BuildContext context) => _AdminFrame(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: PosterSurfaceCard(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.cloud_off_rounded, size: 48, color: context.pal.alert),
-                    const SizedBox(height: 10),
-                    Text(context.tr('adminCheckFailed'), textAlign: TextAlign.center),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      alignment: WrapAlignment.center,
-                      children: [
-                        FilledButton(
-                          style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-                          onPressed: () => setState(() => _resetAccessCheck(isRetry: true)),
-                          child: Text(context.tr('retry')),
-                        ),
-                        OutlinedButton(
-                          style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-                          onPressed: widget.onSignOut,
-                          child: Text(context.tr('signOut')),
-                        ),
-                      ],
+  void _reportGateError(Object? error, StackTrace? stackTrace, {required String source}) {
+    if (error == null) return;
+    final code = error is FirebaseException ? error.code : '';
+    final key = '$_attempt|$source|${stableErrorType(error)}|$code|${error.hashCode}';
+    if (_lastReportedErrorKey == key) return;
+    _lastReportedErrorKey = key;
+    ErrorReporting.capture(error, stackTrace, section: 'admin_auth', source: source);
+  }
+
+  Widget _errorScreen(
+    BuildContext context, {
+    Object? error,
+    StackTrace? stackTrace,
+    String source = 'access_stream',
+  }) {
+    _reportGateError(error, stackTrace, source: source);
+    return _AdminFrame(
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: PosterSurfaceCard(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.cloud_off_rounded, size: 48, color: context.pal.alert),
+                  const SizedBox(height: 10),
+                  Text(context.tr('adminCheckFailed'), textAlign: TextAlign.center),
+                  if (error != null) ...[
+                    const SizedBox(height: 6),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        formatAdminError(error, isAr: context.isAr),
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.muted),
+                      ),
                     ),
                   ],
-                ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      FilledButton(
+                        style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                        onPressed: () => setState(() => _resetAccessCheck(isRetry: true)),
+                        child: Text(context.tr('retry')),
+                      ),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                        onPressed: widget.onSignOut,
+                        child: Text(context.tr('signOut')),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 
   Widget _buildLiveStream(BuildContext context, {required Stream<AdminAccess> stream, AdminAccess? initialData}) {
     return StreamBuilder<AdminAccess>(
@@ -558,6 +593,7 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
             (live.connectionState == ConnectionState.active || live.connectionState == ConnectionState.done);
         if (isLiveData) {
           _lastLiveAccess = live.data;
+          _lastReportedErrorKey = null;
         }
         if (live.hasError) {
           final retained = _lastLiveAccess;
@@ -567,7 +603,12 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
               _wasAllowed = false;
               _schedulePopAboveAdmin();
             }
-            return _errorScreen(context);
+            return _errorScreen(
+              context,
+              error: live.error,
+              stackTrace: live.stackTrace,
+              source: 'access_stream',
+            );
           }
           return _forAccess(context, retained!);
         }
@@ -617,7 +658,12 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
           );
         }
         if (adm.hasError) {
-          return _errorScreen(context);
+          return _errorScreen(
+            context,
+            error: adm.error,
+            stackTrace: adm.stackTrace,
+            source: 'access_check',
+          );
         }
         // Live access after the authoritative server check: a demoted, stopped,
         // expired, or removed admin loses access at once.
@@ -718,7 +764,7 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
   bool _signingIn = false;
   bool _emailMissing = false;
   bool _passwordMissing = false;
-  String? _error;
+  AdminAuthErrorKind? _errorKind;
 
   void _onGuardChanged() {
     if (mounted) setState(() {});
@@ -746,23 +792,30 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
           setState(() {
             _emailMissing = emailEmpty;
             _passwordMissing = passwordEmpty;
-            _error = null;
+            _errorKind = null;
           });
           return;
         }
-        final failed = context.tr('signInFailed');
+        if (!isValidAdminEmail(_email.text)) {
+          setState(() {
+            _emailMissing = false;
+            _passwordMissing = false;
+            _errorKind = AdminAuthErrorKind.invalidEmail;
+          });
+          return;
+        }
         final remember = _rememberMe;
         setState(() {
           _signingIn = true;
           _emailMissing = false;
           _passwordMissing = false;
-          _error = null;
+          _errorKind = null;
         });
         try {
           await widget.onSignIn(_email.text, _password.text, rememberMe: remember);
           widget.onRememberMeSignedIn?.call(remember);
-        } catch (_) {
-          if (mounted) setState(() => _error = failed);
+        } catch (e) {
+          if (mounted) setState(() => _errorKind = classifySignInError(e));
         } finally {
           if (mounted) setState(() => _signingIn = false);
         }
@@ -770,23 +823,26 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
 
   Future<void> _resetPassword() => _actionGuard.runExclusive(() async {
         final messenger = ScaffoldMessenger.of(context);
-        final need = context.tr('enterEmailFirst');
-        final sent = context.tr('resetSent');
-        final failed = context.tr('resetFailed');
         final email = _email.text.trim();
-        if (!email.contains('@')) {
-          setState(() => _error = need);
+        if (!isValidAdminEmail(email)) {
+          setState(() => _errorKind = AdminAuthErrorKind.invalidEmail);
           return;
         }
-        var ok = false;
+        setState(() => _errorKind = null);
+        bool ok;
         try {
           ok = await widget.onResetPassword(email);
-        } catch (_) {
-          ok = false;
+        } catch (e) {
+          final kind = classifyResetPasswordError(e);
+          if (kind == null) {
+            ok = true;
+          } else {
+            if (mounted) setState(() => _errorKind = kind);
+            return;
+          }
         }
-        if (mounted) {
-          messenger.showSnackBar(SnackBar(content: Text(ok ? sent : failed)));
-        }
+        if (!mounted) return;
+        messenger.showSnackBar(SnackBar(content: Text(context.tr(ok ? 'resetSent' : 'resetFailed'))));
       });
 
   @override
@@ -847,10 +903,16 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                     title: Text(context.tr('rememberMe')),
                     onChanged: busy ? null : (v) => setState(() => _rememberMe = v ?? false),
                   ),
-                  if (_error != null)
+                  if (_errorKind != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 10),
-                      child: Text(_error!, style: TextStyle(color: context.pal.alert)),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          context.tr(adminAuthErrorStringKey(_errorKind!)),
+                          style: TextStyle(color: context.pal.alert),
+                        ),
+                      ),
                     ),
                   const SizedBox(height: 12),
                   FilledButton(

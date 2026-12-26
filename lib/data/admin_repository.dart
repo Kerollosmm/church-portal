@@ -487,6 +487,12 @@ class AdminRepository implements AdminBackend {
 
   Future<void> signOut() => auth.signOut();
 
+  /// Sends a password-reset email and lets [FirebaseAuthException] propagate
+  /// so callers can handle `user-not-found` silently while surfacing network,
+  /// rate-limit, or invalid-email errors.
+  Future<void> sendPasswordResetEmail(String email) =>
+      auth.sendPasswordResetEmail(email: email.trim());
+
   /// Sends a reset email. Returns false only for errors that do not reveal
   /// whether the account exists (network, rate limit, invalid email...).
   Future<bool> sendPasswordReset(String email) async {
