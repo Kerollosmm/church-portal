@@ -19,6 +19,58 @@ class StaleDocumentException implements Exception {
   String toString() => 'StaleDocumentException($path)';
 }
 
+/// Thrown when a multi-chunk batch fails after committing [committed] of [total] ops.
+class PartialBatchException implements Exception {
+  final int committed;
+  final int total;
+  final Object cause;
+  const PartialBatchException({required this.committed, required this.total, required this.cause});
+  @override
+  String toString() => 'PartialBatchException($committed/$total: $cause)';
+}
+
+/// Thrown when an admin action would leave zero active non-expired owners.
+class LastOwnerException implements Exception {
+  const LastOwnerException();
+  @override
+  String toString() => 'LastOwnerException';
+}
+
+/// Thrown when creating an `admins/{uid}` document that already exists.
+class AdminUidExistsException implements Exception {
+  const AdminUidExistsException();
+  @override
+  String toString() => 'AdminUidExistsException';
+}
+
+Never _rethrowPartial(int committed, int total, Object error, StackTrace st) {
+  final done = committed + (error is PartialBatchException ? error.committed : 0);
+  final cause = error is PartialBatchException ? error.cause : error;
+  if (done > 0) Error.throwWithStackTrace(PartialBatchException(committed: done, total: total, cause: cause), st);
+  Error.throwWithStackTrace(error, st);
+}
+
+DateTime? parseAdminExpiresAt(Object? raw) =>
+    raw is DateTime ? raw.toUtc() : (raw is Timestamp ? raw.toDate().toUtc() : null);
+
+bool isActiveOwnerDoc(Map<String, dynamic>? data, DateTime nowUtc) {
+  if (data == null || data['role'] != AdminRoles.owner || data['active'] == false) return false;
+  final expiresAt = parseAdminExpiresAt(data['expiresAt']);
+  return expiresAt == null || nowUtc.toUtc().isBefore(expiresAt);
+}
+
+bool wouldLeaveZeroActiveOwners(
+  Map<String, Map<String, dynamic>?> currentByPath, {
+  required String targetPath,
+  Map<String, dynamic>? patch,
+  bool delete = false,
+  required DateTime nowUtc,
+}) =>
+    !currentByPath.entries.any((e) {
+      final eff = e.key == targetPath ? (delete ? null : {...?e.value, ...?patch}) : e.value;
+      return isActiveOwnerDoc(eff, nowUtc);
+    });
+
 /// True when both [a] and [b] are null or represent the same instant.
 bool sameTimestamp(DateTime? a, DateTime? b) {
   if (a == null || b == null) return a == b;
@@ -385,17 +437,25 @@ Future<void> batchWriteChunked(
   bool existingOnly = false,
 }) async {
   assert(chunkSize > 0);
-  if (updates.isEmpty && deletes.isEmpty) return;
-  if (updates.length + deletes.length <= chunkSize) {
+  final total = updates.length + deletes.length;
+  if (total == 0) return;
+  if (total <= chunkSize) {
     await repo.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
     return;
   }
   var chunkUpdates = <(String, String), Map<String, dynamic>>{};
   var chunkDeletes = <(String, String)>[];
   var count = 0;
+  var committed = 0;
   Future<void> flush() async {
     if (count == 0) return;
-    await repo.batchWrite(updates: chunkUpdates, deletes: chunkDeletes, existingOnly: existingOnly);
+    final chunkCount = count;
+    try {
+      await repo.batchWrite(updates: chunkUpdates, deletes: chunkDeletes, existingOnly: existingOnly);
+    } catch (e, st) {
+      _rethrowPartial(committed, total, e, st);
+    }
+    committed += chunkCount;
     chunkUpdates = <(String, String), Map<String, dynamic>>{};
     chunkDeletes = <(String, String)>[];
     count = 0;
@@ -1051,17 +1111,25 @@ class AdminRepository implements AdminBackend {
       }
     }
 
+    final total = updates.length + deletes.length;
     var batch = db.batch();
     var count = 0;
+    var committed = 0;
     final chunkTargets = <String>[];
     Future<void> flush() async {
       if (count == 0) return;
-      await withFirestoreWriteTimeout(
-        batch.commit(),
-        timeout: writeTimeout,
-        operationId: chunkTargets.join(','),
-        operationLabel: 'batchWrite',
-      );
+      final chunkCount = count;
+      try {
+        await withFirestoreWriteTimeout(
+          batch.commit(),
+          timeout: writeTimeout,
+          operationId: chunkTargets.join(','),
+          operationLabel: 'batchWrite',
+        );
+      } catch (e, st) {
+        _rethrowPartial(committed, total, e, st);
+      }
+      committed += chunkCount;
       batch = db.batch();
       count = 0;
       chunkTargets.clear();
@@ -1093,15 +1161,47 @@ class AdminRepository implements AdminBackend {
 
   @override
   Future<void> reorder(String collection, List<String> ids, {int base = 0}) async {
-    final batch = db.batch();
-    for (var i = 0; i < ids.length; i++) {
-      batch.update(db.collection(collection).doc(ids[i]), _stamp({'order': base + (i + 1) * 10}));
+    if (ids.isEmpty) return;
+    var committed = 0;
+    for (var start = 0; start < ids.length; start += maxBatchOps) {
+      final end = (start + maxBatchOps < ids.length) ? start + maxBatchOps : ids.length;
+      final batch = db.batch();
+      final chunkIds = ids.sublist(start, end);
+      for (var i = start; i < end; i++) {
+        batch.update(db.collection(collection).doc(ids[i]), _stamp({'order': base + (i + 1) * 10}));
+      }
+      try {
+        await withFirestoreWriteTimeout(
+          batch.commit(),
+          timeout: writeTimeout,
+          operationId: '$collection:${chunkIds.join(",")}',
+          operationLabel: 'reorder',
+        );
+      } catch (e, st) {
+        _rethrowPartial(committed, ids.length, e, st);
+      }
+      committed = end;
     }
-    await withFirestoreWriteTimeout(
-      batch.commit(),
-      timeout: writeTimeout,
-      operationId: '$collection:${ids.join(",")}',
-      operationLabel: 'reorder',
+  }
+
+  /// Deletes `admins/{uid}` inside a transaction only if an active owner remains.
+  Future<void> removeAdminGuarded(String uid, {required Iterable<String> knownOwnerUids}) {
+    final targetPath = 'admins/$uid';
+    final paths = {targetPath, for (final id in knownOwnerUids) 'admins/$id'}.toList();
+    return _txWrite<void>(
+      (tx) async {
+        final current = <String, Map<String, dynamic>?>{};
+        for (final p in paths) {
+          final snap = await tx.get(db.doc(p));
+          current[p] = snap.exists ? normalizeDoc(snap.data()) : null;
+        }
+        if (wouldLeaveZeroActiveOwners(current, targetPath: targetPath, delete: true, nowUtc: DateTime.now().toUtc())) {
+          throw const LastOwnerException();
+        }
+        tx.delete(db.doc(targetPath));
+      },
+      operationId: targetPath,
+      operationLabel: 'removeAdminGuarded',
     );
   }
 

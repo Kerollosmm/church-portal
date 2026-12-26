@@ -271,6 +271,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     onBarChanged: (active) => active ? _cancelUndoTapShield() : _startUndoTapShield(),
   );
   final Set<String> _togglingVisibility = {};
+  final Set<String> _restoringTrashKeys = {};
+  final Set<String> _reorderingCollections = {};
   final Map<String, bool> _optimisticVisible = {};
   final Map<String, bool> _latestStreamVisible = {};
   final Map<String, int> _settledAtStreamSeq = {};
@@ -355,6 +357,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _bulkBusy = false;
       _undo.clearTransitionState();
       _togglingVisibility.clear();
+      _restoringTrashKeys.clear();
+      _reorderingCollections.clear();
       _optimisticVisible.clear();
       _latestStreamVisible.clear();
       _settledAtStreamSeq.clear();
@@ -391,6 +395,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _bulkBusy = false;
       _undo.clearTransitionState();
       _togglingVisibility.clear();
+      _restoringTrashKeys.clear();
+      _reorderingCollections.clear();
       _optimisticVisible.clear();
       _latestStreamVisible.clear();
       _settledAtStreamSeq.clear();
@@ -2509,7 +2515,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _settledAtStreamSeq.remove(k);
     });
     try {
-      await repo.update(activeDef.name, d.id, {'visible': visible});
+      await repo.updateFresh(
+        activeDef.name,
+        d.id,
+        {'visible': visible},
+        expectedUpdatedAt: d.updatedAt,
+      );
       if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) {
         return;
       }
@@ -2554,6 +2565,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     CollectionDef? targetDef,
   }) async {
     final activeDef = targetDef ?? def;
+    if (_reorderingCollections.contains(activeDef.name)) return;
     if (from < 0 || from >= docs.length || to < 0 || to >= docs.length || from == to) return;
     if (activeDef.name == 'priests' && priestStatus(docs[from].data) != priestStatus(docs[to].data)) {
       return;
@@ -2568,25 +2580,32 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       for (final d in list)
         if (movedStatus == null || priestStatus(d.data) == movedStatus) d.id,
     ];
+    final repo = widget.repo;
+    final epoch = _screenEpoch;
     final messenger = _messenger;
     final ok = context.tr('orderSaved');
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
+    setState(() => _reorderingCollections.add(activeDef.name));
     try {
-      await widget.repo.reorder(activeDef.name, ids, base: reorderBase(activeDef, status: movedStatus));
-      if (!mounted) return;
+      await repo.reorder(activeDef.name, ids, base: reorderBase(activeDef, status: movedStatus));
+      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
       _undo.showSnack(
         messenger,
         SnackBar(content: Text(ok), duration: const Duration(seconds: 2)),
         deferWhileUndo: true,
       );
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
       _undo.showSnack(
         messenger,
         SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
         deferWhileUndo: true,
       );
+    } finally {
+      if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+        setState(() => _reorderingCollections.remove(activeDef.name));
+      }
     }
   }
 
@@ -3147,6 +3166,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         ? context.tr('trashDaysLeft', {'n': '$daysLeft'})
         : context.tr('trashDueSoon');
     final sub = _subtitle(context, d, activeDef);
+    final restoring = _restoringTrashKeys.contains(_visKey(activeDef.name, d.id));
     return Card(
       key: ValueKey('trash-${activeDef.name}-${d.id}'),
       margin: const EdgeInsets.only(bottom: 8),
@@ -3197,13 +3217,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 children: [
                   TextButton.icon(
                     key: ValueKey('restore-${activeDef.name}-${d.id}'),
-                    onPressed: () => _restoreFromTrash(d, targetDef: activeDef),
+                    onPressed: restoring ? null : () => _restoreFromTrash(d, targetDef: activeDef),
                     icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
                     label: Text(context.tr('restore')),
                   ),
                   TextButton.icon(
                     key: ValueKey('permDelete-${activeDef.name}-${d.id}'),
-                    onPressed: () => _permanentDelete(d, targetDef: activeDef),
+                    onPressed: restoring ? null : () => _permanentDelete(d, targetDef: activeDef),
                     icon: Icon(Icons.delete_forever_outlined, color: context.pal.alert, size: 18),
                     label: Text(
                       context.tr('permanentDelete'),
@@ -3224,8 +3244,45 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           ? (_lastPages ?? const <AdminDoc>[])
           : _lastDocs;
 
+  Future<int?> _restoreCategoryEntries(
+    AdminBackend repo,
+    AdminDoc categoryDoc,
+    List<String> toShow, {
+    required int epoch,
+    required ScaffoldMessengerState? messenger,
+    required String catEntriesFailedTpl,
+    required bool isAr,
+  }) async {
+    if (toShow.isEmpty) {
+      _hiddenEntriesByCategory.remove(categoryDoc.id);
+      return 0;
+    }
+    try {
+      await batchWriteChunked(
+        repo,
+        updates: {for (final id in toShow) ('entries', id): {'visible': true}},
+        existingOnly: true,
+      );
+      _hiddenEntriesByCategory.remove(categoryDoc.id);
+      return toShow.length;
+    } catch (e) {
+      if (e is PartialBatchException && _hiddenEntriesByCategory.containsKey(categoryDoc.id)) {
+        _hiddenEntriesByCategory[categoryDoc.id] = toShow.sublist(e.committed.clamp(0, toShow.length)).toSet();
+      }
+      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return null;
+      _undo.showSnack(
+        messenger,
+        SnackBar(content: Text(catEntriesFailedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+        deferWhileUndo: true,
+      );
+      return null;
+    }
+  }
+
   Future<void> _restoreFromTrash(AdminDoc d, {CollectionDef? targetDef}) async {
     final activeDef = targetDef ?? def;
+    final lockKey = _visKey(activeDef.name, d.id);
+    if (_restoringTrashKeys.contains(lockKey)) return;
     final repo = widget.repo;
     final epoch = _screenEpoch;
     final messenger = _messenger;
@@ -3233,69 +3290,64 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final isAr = context.isAr;
     final restoredMsg = context.tr('restored');
     final failedTpl = context.tr('restoreFailed', {'e': '{e}'});
+    final catEntriesFailedTpl = context.tr('catRestoredEntriesFailed', {'e': '{e}'});
     final undoFailedMsg = context.tr('deleteFailed', {'e': '{e}'});
     final undoLabel = context.tr('undo');
     final undoAllLabel = context.tr('undoAll');
-
-    String? newSlug;
-    if (activeDef.name == 'pages' || activeDef.name == 'categories') {
-      while (true) {
-        final taken = collectTakenSlugs(
-          _liveSlugDocs(activeDef),
-          excludeId: d.id,
-          isPendingDelete: _undo.isPending,
-        );
-        final resolution = resolveRestoreSlug(d.data, takenSlugs: taken);
-        if (!resolution.collided) {
-          newSlug = null;
-          break;
-        }
-        final proposed = resolution.proposedSlug;
-        final ok = await confirmNamedAction(
-          context,
-          title: context.tr('restoreSlugCollisionTitle'),
-          summary: context.tr('restoreSlugCollisionBody', {
-            'old': resolution.originalSlug,
-            'title': title,
-            'newSlug': proposed,
-          }),
-          actionLabel: context.tr('restore'),
-        );
-        if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-        // Re-check against live docs after confirmation in case another doc
-        // claimed the proposed slug while the dialog was open.
-        final latestTaken = collectTakenSlugs(
-          _liveSlugDocs(activeDef),
-          excludeId: d.id,
-          isPendingDelete: _undo.isPending,
-        );
-        if (!latestTaken.contains(proposed)) {
-          newSlug = proposed;
-          break;
+    setState(() => _restoringTrashKeys.add(lockKey));
+    try {
+      String? newSlug;
+      if (activeDef.name == 'pages' || activeDef.name == 'categories') {
+        while (true) {
+          final taken = collectTakenSlugs(
+            _liveSlugDocs(activeDef),
+            excludeId: d.id,
+            isPendingDelete: _undo.isPending,
+          );
+          final resolution = resolveRestoreSlug(d.data, takenSlugs: taken);
+          if (!resolution.collided) {
+            newSlug = null;
+            break;
+          }
+          final proposed = resolution.proposedSlug;
+          final ok = await confirmNamedAction(
+            context,
+            title: context.tr('restoreSlugCollisionTitle'),
+            summary: context.tr('restoreSlugCollisionBody', {
+              'old': resolution.originalSlug,
+              'title': title,
+              'newSlug': proposed,
+            }),
+            actionLabel: context.tr('restore'),
+          );
+          if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          // Re-check against live docs after confirmation in case another doc
+          // claimed the proposed slug while the dialog was open.
+          final latestTaken = collectTakenSlugs(
+            _liveSlugDocs(activeDef),
+            excludeId: d.id,
+            isPendingDelete: _undo.isPending,
+          );
+          if (!latestTaken.contains(proposed)) {
+            newSlug = proposed;
+            break;
+          }
         }
       }
-    }
 
-    try {
-      var restoredEntries = 0;
+      List<String> toShow = const [];
       if (activeDef.name == 'categories') {
         final entries = await repo.watch('entries').first.timeout(const Duration(seconds: 15));
         final recorded = _hiddenEntriesByCategory[d.id];
-        final toShow = [
+        toShow = [
           for (final e in entries)
             if (_entryHiddenByCategoryDelete(d, e, recorded)) e.id,
         ];
-        if (toShow.isNotEmpty) {
-          await batchWriteChunked(
-            repo,
-            updates: {for (final id in toShow) ('entries', id): {'visible': true}},
-            existingOnly: true,
-          );
-          restoredEntries = toShow.length;
-        }
         if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
       }
-      await _undo.restoreFromTrash(
+      // Restore the parent document first so child entries are never published
+      // under a still-deleted category if the parent restore fails.
+      final restored = await _undo.restoreFromTrash(
         repo: repo,
         collection: activeDef.name,
         id: d.id,
@@ -3306,12 +3358,24 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         undoLabel: undoLabel,
         undoAllLabel: undoAllLabel,
       );
-      if (activeDef.name == 'categories') _hiddenEntriesByCategory.remove(d.id);
-      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+      if (!restored || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+
+      var restoredEntries = 0;
+      if (activeDef.name == 'categories') {
+        final count = await _restoreCategoryEntries(
+          repo,
+          d,
+          toShow,
+          epoch: epoch,
+          messenger: messenger,
+          catEntriesFailedTpl: catEntriesFailedTpl,
+          isAr: isAr,
+        );
+        if (count == null || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        restoredEntries = count;
+      }
       final msg = restoredEntries > 0
-          ? context.tr('catRestoredWithItems', {
-              'n': '$restoredEntries',
-            })
+          ? context.tr('catRestoredWithItems', {'n': '$restoredEntries'})
           : restoredMsg;
       _undo.showSnack(
         messenger,
@@ -3325,6 +3389,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
         deferWhileUndo: true,
       );
+    } finally {
+      if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+        setState(() => _restoringTrashKeys.remove(lockKey));
+      }
     }
   }
 

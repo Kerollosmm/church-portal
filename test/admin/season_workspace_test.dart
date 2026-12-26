@@ -936,7 +936,13 @@ Future<void> _testSeasonWorkspaceAtomicityAndRollback() async {
     rbErr = e;
   }
   expect(rbErr, isNotNull);
-  expect(rbErr!.cause, isA<StateError>());
+  expect(
+    rbErr!.cause,
+    isA<PartialBatchException>()
+        .having((e) => e.committed, 'committed', 400)
+        .having((e) => e.total, 'total', 405)
+        .having((e) => e.cause, 'cause', isA<StateError>()),
+  );
   expect(rbErr.recoveredUpdatedAt, t4);
   expect(chunkFailRepo.atomicBatches, hasLength(2));
   final rollback = chunkFailRepo.atomicBatches.last;

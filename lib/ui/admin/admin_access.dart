@@ -29,13 +29,7 @@ AdminAccess evaluateAdminAccess(Map<String, dynamic>? data, DateTime now) {
   }
   final role = data['role'] == AdminRoles.owner ? AdminRoles.owner : AdminRoles.editor;
   final active = data['active'] is bool ? data['active'] as bool : true;
-  final rawExpires = data['expiresAt'];
-  DateTime? expiresAt;
-  if (rawExpires is DateTime) {
-    expiresAt = rawExpires;
-  } else if (rawExpires is Timestamp) {
-    expiresAt = rawExpires.toDate().toUtc();
-  }
+  final expiresAt = parseAdminExpiresAt(data['expiresAt']);
   if (!active) {
     return AdminAccess(role: role, status: AdminAccountStatus.stopped, expiresAt: expiresAt);
   }
@@ -51,31 +45,90 @@ extension AdminDocStatusExt on AdminDoc {
 }
 
 extension AdminBackendStatusExt on AdminBackend {
+  Future<bool> _guardAdminWrite(
+    String uid, {
+    required Iterable<String>? knownOwnerUids,
+    Map<String, dynamic>? patch,
+    bool delete = false,
+  }) async {
+    if (knownOwnerUids == null || knownOwnerUids.isEmpty) return false;
+    final targetPath = 'admins/$uid';
+    final paths = {targetPath, for (final id in knownOwnerUids) 'admins/$id'}.toList();
+    void check(Map<String, Map<String, dynamic>?> current) {
+      if (!delete && this is AdminRepository && current[targetPath] == null) {
+        throw StaleDocumentException(targetPath);
+      }
+      if (wouldLeaveZeroActiveOwners(current, targetPath: targetPath, patch: patch, delete: delete, nowUtc: DateTime.now().toUtc())) {
+        throw const LastOwnerException();
+      }
+    }
+    if (this is AdminRepository) {
+      if (delete) {
+        await (this as AdminRepository).removeAdminGuarded(uid, knownOwnerUids: knownOwnerUids);
+      } else {
+        await saveDocsFresh(paths, (current) {
+          check(current);
+          return {targetPath: patch!};
+        });
+      }
+      return true;
+    }
+    if (knownOwnerUids.contains(uid)) {
+      final docs = await Future.wait([for (final p in paths) watchDoc(p).first]);
+      check({for (var i = 0; i < paths.length; i++) paths[i]: docs[i]?.data});
+    }
+    return false;
+  }
+
+  /// Creates `admins/{uid}` without overwriting an existing doc on [AdminRepository].
+  Future<void> addAdminGuarded(String uid, {required String email, required String role}) async {
+    final trimmedEmail = email.trim();
+    if (this is AdminRepository) {
+      final targetPath = 'admins/$uid';
+      await saveDocsFresh([targetPath], (current) {
+        if (current[targetPath] != null) throw const AdminUidExistsException();
+        return {targetPath: {'email': trimmedEmail, 'role': role}};
+      });
+      return;
+    }
+    await setAdmin(uid, email: trimmedEmail, role: role);
+  }
+
+  /// Removes `admins/{uid}` only if at least one active owner remains.
+  Future<void> removeAdminGuarded(String uid, {Iterable<String>? knownOwnerUids}) async {
+    if (await _guardAdminWrite(uid, knownOwnerUids: knownOwnerUids, delete: true)) return;
+    await removeAdmin(uid);
+  }
+
   Future<void> setAdminStatus(
     String uid, {
     bool? active,
     DateTime? expiresAt,
     bool clearExpiresAt = false,
-  }) {
+    Iterable<String>? knownOwnerUids,
+  }) async {
     final patch = <String, dynamic>{
       'active': ?active,
       if (clearExpiresAt) 'expiresAt': null else 'expiresAt': ?expiresAt,
     };
-    if (patch.isEmpty) return Future.value();
+    if (patch.isEmpty) return;
+    final mayDisable = active == false || (expiresAt != null && !clearExpiresAt);
+    if (mayDisable && await _guardAdminWrite(uid, knownOwnerUids: knownOwnerUids, patch: patch)) return;
     if (this is AdminRepository) return saveDoc('admins/$uid', patch);
-    return update('admins', uid, patch);
+    await update('admins', uid, patch);
   }
 
-  Future<void> setAdminRole(AdminDoc a, String role) async {
+  Future<void> setAdminRole(AdminDoc a, String role, {Iterable<String>? knownOwnerUids}) async {
     final email = '${a.data['email'] ?? ''}'.trim();
-    if (role == AdminRoles.owner && a.expiresAt != null && this is AdminRepository) {
-      await saveDoc('admins/${a.id}', {'email': email, 'role': role, 'expiresAt': null});
+    if (role != AdminRoles.owner &&
+        await _guardAdminWrite(a.id, knownOwnerUids: knownOwnerUids, patch: {'email': email, 'role': role})) {
       return;
     }
-    await setAdmin(a.id, email: email, role: role);
-    if (role == AdminRoles.owner && a.expiresAt != null) {
-      await setAdminStatus(a.id, clearExpiresAt: true);
+    if (role == AdminRoles.owner && a.expiresAt != null && this is AdminRepository) {
+      return saveDoc('admins/${a.id}', {'email': email, 'role': role, 'expiresAt': null});
     }
+    await setAdmin(a.id, email: email, role: role);
+    if (role == AdminRoles.owner && a.expiresAt != null) await setAdminStatus(a.id, clearExpiresAt: true);
   }
 }
 

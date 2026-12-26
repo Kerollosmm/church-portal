@@ -433,6 +433,7 @@ const Map<String, List<String>> adminStrings = {
   'blockRemovedUndo': ['تم حذف الفقرة', 'Block removed'],
   'listItemRemovedUndo': ['تم حذف العنصر', 'Item removed'],
   'catRestoredWithItems': ['تمت استعادة القسم وإظهار {n} عنصر', 'Restored section and showed {n} item(s)'],
+  'catRestoredEntriesFailed': ['تمت استعادة القسم، لكن تعذّر إعادة إظهار بعض العناصر: {e}', 'Section restored, but some items could not be shown again: {e}'],
   'blockParagraphRequired': ['اكتب نص الفقرة (عربي أو إنجليزي).', 'Enter paragraph text (Arabic or English).'],
   'blockDonationRequired': [
     'أدخل وسيلة تبرع واحدة على الأقل أو ملاحظات.',
@@ -854,6 +855,10 @@ const Map<String, List<String>> adminStrings = {
     'عدّل مشرف آخر هذا العنصر — أعد التحميل لرؤية آخر التعديلات قبل الحفظ.',
     'Someone else changed this item — reload to see their changes before saving.',
   ],
+  'partialBatchError': ['تم تنفيذ {done} من {total} قبل حدوث خطأ: {e}', 'Completed {done} of {total} before an error occurred: {e}'],
+  'adminUidSelfError': ['لا يمكنك إضافة معرّف حسابك الحالي.', 'You cannot add your own account ID.'],
+  'adminUidExistsError': ['هذا المعرّف موجود بالفعل ضمن المشرفين.', 'This account ID is already in the admins list.'],
+  'adminLastOwnerError': ['لا يمكن إزالة أو إيقاف أو تخفيض صلاحية آخر مالك نشط.', 'Cannot remove, pause, or demote the last active owner.'],
   'reload': ['إعادة التحميل', 'Reload'],
   'resetSent': ['إن كان الحساب موجودًا فسيصلك بريد لإعادة تعيين كلمة المرور.', 'If the account exists, a password-reset email is on its way.'],
   'opt_serving': ['يخدم', 'Serving'],

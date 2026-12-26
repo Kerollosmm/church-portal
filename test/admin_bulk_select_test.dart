@@ -598,4 +598,121 @@ void main() {
       }
     });
   });
+
+  group('PR-24.4 collection list freshness, restore ordering & locks', () {
+    testWidgets('_setVisible calls updateFresh with expectedUpdatedAt', (tester) async {
+      final t0 = DateTime.utc(2026, 12, 26, 9);
+      final repo = _UpdateFreshBackend({
+        'liturgies': [
+          AdminDoc('l1', {'nameAr': 'القداس الأول', 'weekday': 7, 'start': '07:00', 'visible': true, 'updatedAt': t0}),
+        ],
+      });
+      await tester.pumpWidget(_app(CollectionListScreen(repo: repo, def: collectionById('liturgies')!)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('visibility-l1')));
+      await tester.pumpAndSettle();
+      expect(repo.updateFreshCalls, [(collection: 'liturgies', id: 'l1', expectedUpdatedAt: t0)]);
+    });
+
+    testWidgets('category _restoreFromTrash restores parent first, skips child updates on parent failure, and locks double-tap', (tester) async {
+      final deletedAt = DateTime.utc(2026, 12, 20, 10);
+      final failParentRepo = _UpdateFreshBackend({
+        'categories': [
+          AdminDoc('c1', {'nameAr': 'قسم محذوف', 'slug': 'cat-1', 'visible': false, 'deletedAt': deletedAt, 'updatedAt': deletedAt}),
+        ],
+        'entries': [
+          AdminDoc('e1', {'categoryId': 'c1', 'titleAr': 'عنصر 1', 'visible': false, 'updatedAt': deletedAt}),
+        ],
+      })..failCategoryUpdate = true;
+
+      await tester.pumpWidget(_app(CollectionListScreen(repo: failParentRepo, def: collectionById('categories')!)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('filter-deleted')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('restore-categories-c1')));
+      await tester.pumpAndSettle();
+
+      expect(failParentRepo.batchCalls, isEmpty);
+      expect(failParentRepo.callLog, ['update:categories/c1']);
+
+      // Now allow parent restore to succeed but fail child batch with PartialBatchException.
+      final gate = Completer<void>();
+      final partialRepo = _UpdateFreshBackend({
+        'categories': [
+          AdminDoc('c1', {'nameAr': 'قسم محذوف', 'slug': 'cat-1', 'visible': false, 'deletedAt': deletedAt, 'updatedAt': deletedAt}),
+        ],
+        'entries': [
+          AdminDoc('e1', {'categoryId': 'c1', 'titleAr': 'عنصر 1', 'visible': false, 'updatedAt': deletedAt}),
+        ],
+      })
+        ..updateGate = gate
+        ..batchError = PartialBatchException(committed: 400, total: 450, cause: StateError('quota'));
+
+      await tester.pumpWidget(_app(
+        CollectionListScreen(key: const ValueKey('partial-cat'), repo: partialRepo, def: collectionById('categories')!),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('filter-deleted')));
+      await tester.pumpAndSettle();
+
+      final restoreBtn = find.byKey(const ValueKey('restore-categories-c1'));
+      await tester.tap(restoreBtn);
+      await tester.tap(restoreBtn, warnIfMissed: false);
+      await tester.pump();
+      expect(restoreBtn, findsNothing);
+      expect(partialRepo.callLog, ['update:categories/c1']);
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(partialRepo.callLog, ['update:categories/c1', 'batch:entries']);
+      expect(find.textContaining('Completed 400 of 450'), findsOneWidget);
+      expect(find.textContaining('Section restored, but some items could not be shown again'), findsOneWidget);
+    });
+  });
+}
+
+class _UpdateFreshBackend extends _BulkTestBackend {
+  final List<({String collection, String id, DateTime? expectedUpdatedAt})> updateFreshCalls = [];
+  final List<String> callLog = [];
+  bool failCategoryUpdate = false;
+  Completer<void>? updateGate;
+  Object? batchError;
+
+  _UpdateFreshBackend(super.initial);
+
+  @override
+  Future<void> updateFresh(
+    String collection,
+    String id,
+    Map<String, dynamic> data, {
+    required DateTime? expectedUpdatedAt,
+  }) async {
+    updateFreshCalls.add((collection: collection, id: id, expectedUpdatedAt: expectedUpdatedAt));
+    await update(collection, id, data);
+  }
+
+  @override
+  Future<void> update(String collection, String id, Map<String, dynamic> data) async {
+    callLog.add('update:$collection/$id');
+    final g = updateGate;
+    if (g != null && !g.isCompleted) await g.future;
+    if (failCategoryUpdate && collection == 'categories') {
+      throw StateError('parent restore failed');
+    }
+    await super.update(collection, id, data);
+  }
+
+  @override
+  Future<void> batchWrite({
+    Map<(String, String), Map<String, dynamic>> updates = const {},
+    List<(String, String)> deletes = const [],
+    bool existingOnly = false,
+  }) async {
+    callLog.add('batch:${updates.keys.isEmpty ? 'empty' : updates.keys.first.$1}');
+    if (batchError != null) throw batchError!;
+    await super.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
+  }
 }

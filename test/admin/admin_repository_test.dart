@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/ui/admin/admin_access.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -62,6 +63,7 @@ class _FakeDocSnapshot extends Fake implements DocumentSnapshot<Map<String, dyna
 
 class _RecordedBatch {
   final List<String> updates = [];
+  final List<Map<String, dynamic>> updateData = [];
   final List<String> sets = [];
   final List<String> deletes = [];
   bool committed = false;
@@ -69,11 +71,14 @@ class _RecordedBatch {
 
 class _FakeWriteBatch extends Fake implements WriteBatch {
   final _RecordedBatch record;
-  _FakeWriteBatch(this.record);
+  final int batchIndex;
+  final int? failBatchIndex;
+  _FakeWriteBatch(this.record, {required this.batchIndex, this.failBatchIndex});
 
   @override
   void update<T>(DocumentReference<T> document, T data) {
     record.updates.add(document.path);
+    if (data is Map<String, dynamic>) record.updateData.add(Map<String, dynamic>.from(data));
   }
 
   @override
@@ -88,6 +93,7 @@ class _FakeWriteBatch extends Fake implements WriteBatch {
 
   @override
   Future<void> commit() async {
+    if (failBatchIndex == batchIndex) throw StateError('commit failed at batch $batchIndex');
     record.committed = true;
   }
 }
@@ -123,10 +129,50 @@ class _FakeCollectionRef extends Fake implements CollectionReference<Map<String,
   DocumentReference<Map<String, dynamic>> doc([String? path]) => _FakeDocRef(_db, '$name/${path ?? 'auto'}');
 }
 
+class _FakeTransaction extends Fake implements Transaction {
+  final _FakeFirestore _db;
+  final List<void Function()> _pendingWrites = [];
+  final void Function(String path)? onAfterRead;
+
+  _FakeTransaction(this._db, {this.onAfterRead});
+
+  @override
+  Future<DocumentSnapshot<T>> get<T extends Object?>(DocumentReference<T> documentReference) async {
+    final raw = _db.existingDocs[documentReference.path];
+    final snap = _FakeDocSnapshot(documentReference.id, raw == null ? null : Map<String, dynamic>.from(raw));
+    onAfterRead?.call(documentReference.path);
+    return snap as DocumentSnapshot<T>;
+  }
+
+  @override
+  Transaction set<T>(DocumentReference<T> documentReference, T data, [SetOptions? options]) {
+    _pendingWrites.add(() {
+      final map = Map<String, dynamic>.from(data as Map);
+      final prev = _db.existingDocs[documentReference.path];
+      _db.existingDocs[documentReference.path] = prev == null ? map : {...prev, ...map};
+    });
+    return this;
+  }
+
+  @override
+  Transaction delete(DocumentReference<Object?> documentReference) {
+    _pendingWrites.add(() => _db.existingDocs.remove(documentReference.path));
+    return this;
+  }
+
+  void apply() {
+    for (final w in _pendingWrites) {
+      w();
+    }
+  }
+}
+
 class _FakeFirestore extends Fake implements FirebaseFirestore {
   final Map<String, StreamController<DocumentSnapshot<Map<String, dynamic>>>> docStreams = {};
   final Map<String, Map<String, dynamic>> existingDocs = {};
   final List<_RecordedBatch> batches = [];
+  int? failBatchIndex;
+  void Function(String path)? onTxRead;
 
   @override
   DocumentReference<Map<String, dynamic>> doc(String path) => _FakeDocRef(this, path);
@@ -137,13 +183,27 @@ class _FakeFirestore extends Fake implements FirebaseFirestore {
   @override
   WriteBatch batch() {
     final rec = _RecordedBatch();
+    final idx = batches.length;
     batches.add(rec);
-    return _FakeWriteBatch(rec);
+    return _FakeWriteBatch(rec, batchIndex: idx, failBatchIndex: failBatchIndex);
+  }
+
+  @override
+  Future<T> runTransaction<T>(
+    TransactionHandler<T> transactionHandler, {
+    Duration timeout = const Duration(seconds: 30),
+    int maxAttempts = 5,
+  }) async {
+    final tx = _FakeTransaction(this, onAfterRead: onTxRead);
+    final result = await transactionHandler(tx);
+    tx.apply();
+    return result;
   }
 }
 
 class _RecordingBackend extends Fake implements AdminBackend {
   final List<({Map<(String, String), Map<String, dynamic>> updates, List<(String, String)> deletes})> calls = [];
+  int? failCallIndex;
 
   @override
   Future<void> batchWrite({
@@ -151,7 +211,9 @@ class _RecordingBackend extends Fake implements AdminBackend {
     List<(String, String)> deletes = const [],
     bool existingOnly = false,
   }) async {
+    final idx = calls.length;
     calls.add((updates: Map.of(updates), deletes: List.of(deletes)));
+    if (failCallIndex == idx) throw StateError('chunk $idx failed');
   }
 }
 
@@ -271,10 +333,96 @@ void _testBatchFlush() {
     await repo.batchWrite(deletes: del402);
     expect(committed().map((b) => b.deletes.length).toList(), [400, 2]);
   });
+
+  test('AdminRepository.reorder chunks > 500 items with global order indices and PartialBatchException', () async {
+    final db = _FakeFirestore();
+    final auth = _FakeAuth()..user = _FakeUser(uid: 'owner-1', email: 'owner@church.org');
+    final repo = AdminRepository(db, auth);
+    final ids = [for (var i = 0; i < 850; i++) 'p$i'];
+
+    await repo.reorder('priests', ids, base: 1000);
+    expect(db.batches.map((b) => b.updates.length).toList(), [400, 400, 50]);
+    expect(db.batches.first.updateData.first['order'], 1010);
+    expect(db.batches.first.updateData.last['order'], 5000);
+    expect(db.batches[1].updateData.first['order'], 5010);
+    expect(db.batches.last.updateData.last['order'], 9500);
+    expect(db.batches.first.updateData.first['updatedBy'], 'owner@church.org');
+    expect(db.batches.first.updateData.first.containsKey('updatedAt'), isTrue);
+
+    db.batches.clear();
+    db.failBatchIndex = 1;
+    await expectLater(
+      repo.reorder('priests', ids),
+      throwsA(
+        isA<PartialBatchException>()
+            .having((e) => e.committed, 'committed', 400)
+            .having((e) => e.total, 'total', 850),
+      ),
+    );
+  });
+
+  test('batchWriteChunked and AdminRepository.batchWrite report PartialBatchException after chunk 1', () async {
+    final backend = _RecordingBackend()..failCallIndex = 1;
+    final updates = {for (var i = 0; i < 450; i++) ('alerts', 'u$i'): {'visible': false}};
+    await expectLater(
+      batchWriteChunked(backend, updates: updates),
+      throwsA(
+        isA<PartialBatchException>()
+            .having((e) => e.committed, 'committed', 400)
+            .having((e) => e.total, 'total', 450),
+      ),
+    );
+
+    final db = _FakeFirestore()..failBatchIndex = 1;
+    final repo = AdminRepository(db, _FakeAuth());
+    await expectLater(
+      repo.batchWrite(updates: updates, existingOnly: true),
+      throwsA(
+        isA<PartialBatchException>()
+            .having((e) => e.committed, 'committed', 400)
+            .having((e) => e.total, 'total', 450),
+      ),
+    );
+  });
+}
+
+void _testAdminGuards() {
+  test('AdminRepository transactional owner guards block concurrent zero-owner lockout and duplicate add', () async {
+    final db = _FakeFirestore();
+    db.existingDocs['admins/o1'] = {'email': 'a@church.org', 'role': 'owner', 'active': false};
+    db.existingDocs['admins/o2'] = {'email': 'b@church.org', 'role': 'owner', 'active': true};
+    final auth = _FakeAuth()..user = _FakeUser(uid: 'o2', email: 'b@church.org');
+    final repo = AdminRepository(db, auth);
+
+    await expectLater(
+      repo.addAdminGuarded('o2', email: 'dup@church.org', role: 'editor'),
+      throwsA(isA<AdminUidExistsException>()),
+    );
+    await expectLater(
+      repo.removeAdminGuarded('o2', knownOwnerUids: {'o1', 'o2'}),
+      throwsA(isA<LastOwnerException>()),
+    );
+    await expectLater(
+      repo.setAdminStatus('o2', active: false, knownOwnerUids: {'o1', 'o2'}),
+      throwsA(isA<LastOwnerException>()),
+    );
+    await expectLater(
+      repo.setAdminRole(const AdminDoc('o2', {'email': 'b@church.org', 'role': 'owner'}), 'editor', knownOwnerUids: {'o1', 'o2'}),
+      throwsA(isA<LastOwnerException>()),
+    );
+    expect(db.existingDocs['admins/o2']?['role'], 'owner');
+    expect(db.existingDocs['admins/o2']?['active'], isTrue);
+
+    // Enabling o1 allows removing o2 cleanly.
+    db.existingDocs['admins/o1'] = {'email': 'a@church.org', 'role': 'owner', 'active': true};
+    await repo.removeAdminGuarded('o2', knownOwnerUids: {'o1', 'o2'});
+    expect(db.existingDocs.containsKey('admins/o2'), isFalse);
+  });
 }
 
 void main() {
   group('AdminRepository auth & actor', _testAuthActorAndReset);
   group('AdminRepository watchDoc', _testWatchDoc);
   group('batchWrite / batchWriteChunked flush', _testBatchFlush);
+  group('AdminRepository owner guards', _testAdminGuards);
 }

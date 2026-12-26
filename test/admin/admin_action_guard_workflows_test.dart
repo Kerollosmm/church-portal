@@ -620,7 +620,9 @@ void main() {
       expect(find.byType(AlertDialog), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
+      // saveDocsFresh delegates to saveDocs -> saveDoc on TestAdminBackend (failed delete threw before super).
       expect(repo.saveDocCalls, 1);
+      expect(repo.saveDocsFreshCalls, 2);
     });
   });
 
