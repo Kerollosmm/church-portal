@@ -264,8 +264,11 @@ void main() {
       // PR #12: an open page-header row and the footer card reflow too.
       final pageRow = find.byKey(const ValueKey('page-education'));
       await tester.scrollUntilVisible(pageRow, 300, scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(pageRow);
+      await tester.pumpAndSettle();
       await tester.tap(pageRow);
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('features-page-education-titleAr')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.scrollUntilVisible(find.byKey(const ValueKey('footer-noteEn')), 300,
           scrollable: find.byType(Scrollable).first);
