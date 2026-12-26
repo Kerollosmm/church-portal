@@ -266,6 +266,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   late final _undo = SoftDeleteUndo(
     isMounted: () => mounted,
     onChanged: () {
+      if (mounted && def.name == 'donations' && _donationsLoaded) {
+        _hasDonationDoc.value = _lastDonationDocs.any((x) => def.matches(x.data) && _isVisibleDoc(x));
+      }
       if (mounted) setState(() {});
     },
     onBarChanged: (active) => active ? _cancelUndoTapShield() : _startUndoTapShield(),
@@ -303,6 +306,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   /// The list as last shown (slug uniqueness checks in the editor).
   List<AdminDoc> _lastDocs = const [];
   bool _donationsLoaded = false;
+  List<AdminDoc> _lastDonationDocs = const [];
   final ValueNotifier<bool> _hasDonationDoc = ValueNotifier<bool>(true);
 
   /// Latest `pages` snapshot on the categories screen (reused by `_openEditor`
@@ -351,6 +355,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _lastDocs = const [];
       _lastPages = null;
       _donationsLoaded = false;
+      _lastDonationDocs = const [];
       _hasDonationDoc.value = true;
       _selectionMode = false;
       _selectedIds.clear();
@@ -389,6 +394,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _lastDocs = const [];
       _lastPages = null;
       _donationsLoaded = false;
+      _lastDonationDocs = const [];
       _hasDonationDoc.value = true;
       _selectionMode = false;
       _selectedIds.clear();
@@ -1376,6 +1382,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _streamSeqByCollection[collection] = seq;
       if (collection == 'donations') {
         _donationsLoaded = true;
+        _lastDonationDocs = docs;
         _hasDonationDoc.value = docs.any((d) => def.matches(d.data) && _isVisibleDoc(d));
       }
       return (seq: seq, docs: docs);
@@ -3296,6 +3303,15 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final undoAllLabel = context.tr('undoAll');
     setState(() => _restoringTrashKeys.add(lockKey));
     try {
+      if (activeDef.name == 'donations' &&
+          _lastDocs.any((x) => x.id != d.id && activeDef.matches(x.data) && _isVisibleDoc(x))) {
+        _undo.showSnack(
+          messenger,
+          SnackBar(content: Text(context.tr('restoreDonationsConflict'))),
+          deferWhileUndo: true,
+        );
+        return;
+      }
       String? newSlug;
       if (activeDef.name == 'pages' || activeDef.name == 'categories') {
         while (true) {

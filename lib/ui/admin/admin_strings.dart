@@ -75,16 +75,16 @@ const Map<String, List<String>> adminStrings = {
   'opt_vodafone_cash': ['فودافون كاش', 'Vodafone Cash'],
   'opt_wallet': ['محفظة إلكترونية', 'Mobile wallet'],
   'opt_other': ['أخرى', 'Other'],
-  'donationMethodsTooMany': ['الحد الأقصى ١٢ وسيلة تحويل في الجهة الواحدة', 'Maximum 12 transfer methods per category'],
-  'donationMethodTooLong': ['إحدى وسائل التحويل أطول من الحد المسموح (٤٠٠٠ حرف)', 'A transfer method exceeds the 4000-character limit'],
+  'donationMethodsTooMany': ['الحد الأقصى 12 وسيلة تحويل في الجهة الواحدة', 'Maximum 12 transfer methods per category'],
+  'donationMethodTooLong': ['إحدى وسائل التحويل أطول من الحد المسموح (4000 حرف)', 'A transfer method exceeds the 4000-character limit'],
   'donationMethodFieldTooLong': ['أحد حقول وسيلة التحويل يتجاوز الحد المسموح', 'A transfer method field exceeds its maximum length'],
   'donationMethodInvalid': ['تأكد من اختيار نوع الوسيلة وإدخال رقم الحساب أو المحفظة', 'Check the method type and enter an account or wallet value'],
   'donationMethodInvalidMobile': [
-    'أدخل رقم موبايل مصري صحيح (١١ رقم يبدأ بـ 010 أو 011 أو 012 أو 015)',
+    'أدخل رقم موبايل مصري صحيح (11 رقم يبدأ بـ 010 أو 011 أو 012 أو 015)',
     'Enter a valid Egyptian mobile number (11 digits starting with 010, 011, 012, or 015)',
   ],
   'donationMethodInvalidIban': [
-    'الـ IBAN المصري يجب أن يكون ٢٩ حرفًا يبدأ بـ EG ويجتاز فحص التحقق',
+    'الـ IBAN المصري يجب أن يكون 29 حرفًا يبدأ بـ EG ويجتاز فحص التحقق',
     'Egyptian IBAN must be 29 characters starting with EG and pass checksum validation',
   ],
   'donationMethodInvalidInstapay': [
@@ -1255,6 +1255,10 @@ const Map<String, List<String>> adminStrings = {
   'restoreSlugCollisionBody': [
     'الرابط «{old}» مستخدم الآن لعنصر آخر. سيتم استرجاع «{title}» بالرابط الجديد «{newSlug}».',
     'The address "{old}" is currently used by another item. "{title}" will be restored with "{newSlug}" instead.',
+  ],
+  'restoreDonationsConflict': [
+    'لا يمكن استرجاع هذا المستند لأن هناك مستند تبرعات نشط بالفعل. احذف المستند الحالي أولًا ثم أعد المحاولة.',
+    'Cannot restore this item because an active donations document already exists. Delete the current one first and try again.',
   ],
   // #159: preview the public schedule as of a chosen Cairo date
   'previewScheduleDate': ['معاينة الجدول في تاريخ', 'Preview schedule on a date'],

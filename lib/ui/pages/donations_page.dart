@@ -9,7 +9,6 @@ import '../../core/launch.dart' show openUrl, shareOrCopy;
 import '../../core/theme.dart';
 import '../../domain/donations.dart';
 import '../../domain/media.dart';
-import '../../domain/rules.dart' show toArabicDigits;
 import '../../domain/share.dart' show canonicalShareUrl;
 import '../../state/donations_providers.dart';
 import '../../state/providers.dart';
@@ -228,8 +227,7 @@ class _DonationShareButton extends StatelessWidget {
 
 String _formatMethodCount(BuildContext context, int count) {
   final key = donationMethodCountKey(count);
-  final numStr = context.isAr ? toArabicDigits(count.toString()) : count.toString();
-  return context.tr(key, {'n': numStr});
+  return context.tr(key, {'n': count.toString()});
 }
 
 class _DonationDetailView extends StatelessWidget {
