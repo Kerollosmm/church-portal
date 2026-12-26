@@ -16,6 +16,16 @@ import 'admin_test_helpers.dart';
 
 // ignore_for_file: subtype_of_sealed_class
 
+class _RetryIdTokenResult implements IdTokenResult {
+  final DateTime now = DateTime.now().toUtc();
+  @override
+  DateTime? get authTime => now;
+  @override
+  DateTime? get issuedAtTime => now;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _RetryFakeUser implements User {
   final List<bool> tokenRefreshCalls = [];
 
@@ -24,6 +34,9 @@ class _RetryFakeUser implements User {
 
   @override
   String? get email => 'admin@church.org';
+
+  @override
+  Future<IdTokenResult> getIdTokenResult([bool forceRefresh = false]) async => _RetryIdTokenResult();
 
   @override
   Future<String?> getIdToken([bool forceRefresh = false]) async {
@@ -442,6 +455,8 @@ void main() {
       };
 
       await _pumpAdminPage(tester, AdminRepository(db, auth));
+      // Let fail-closed session metadata hydration mount AdminCheckGate before backoff timers.
+      await tester.pump();
       // Exhaust accessChanges internal 2x retry backoff (400ms + 800ms).
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 900));

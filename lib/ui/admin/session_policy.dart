@@ -409,6 +409,14 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
     if (!widget.enabled || _forceSigningOut) return;
     final remaining = widget.policy.absoluteCeiling - _currentSessionAge();
     if (remaining <= Duration.zero) {
+      if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+        final gen = _ceilingGen;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !widget.enabled || _forceSigningOut || gen != _ceilingGen) return;
+          _forceSignOut(AdminSignOutReason.ceilingExpired);
+        });
+        return;
+      }
       _forceSignOut(AdminSignOutReason.ceilingExpired);
       return;
     }

@@ -16,6 +16,16 @@ import 'admin_test_helpers.dart';
 
 // ignore_for_file: subtype_of_sealed_class
 
+class _TokenIdTokenResult implements IdTokenResult {
+  final DateTime now = DateTime.now().toUtc();
+  @override
+  DateTime? get authTime => now;
+  @override
+  DateTime? get issuedAtTime => now;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _TokenFakeUser implements User {
   final List<bool> tokenCalls = [];
   bool failForceRefresh = false;
@@ -25,6 +35,9 @@ class _TokenFakeUser implements User {
 
   @override
   String? get email => 'admin@church.org';
+
+  @override
+  Future<IdTokenResult> getIdTokenResult([bool forceRefresh = false]) async => _TokenIdTokenResult();
 
   @override
   Future<String?> getIdToken([bool forceRefresh = false]) async {
