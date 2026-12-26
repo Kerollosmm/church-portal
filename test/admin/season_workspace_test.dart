@@ -555,6 +555,8 @@ void _registerWorkspaceWidgetTests() {
 
     testWidgets('new season auto-loaded undated liturgy stays detached when deleted and existing season removes via soft-delete', _testDetachedNewSeasonAndSoftDelete);
 
+    testWidgets('new replacing season with only detached sample weekday prayer blocks activation', _testDetachedSamplePrayerBlocksActivation);
+
     for (final width in [390.0, 1366.0]) {
       testWidgets('RTL Arabic layout renders draft-only notice without overflow at ${width.toInt()}px', (tester) async {
         final repo = _AtomicBackend();
@@ -772,6 +774,27 @@ Future<void> _testDetachedNewSeasonAndSoftDelete(WidgetTester tester) async {
   expect(existingRepo.batchCalls, hasLength(1));
   final batch = existingRepo.batchCalls.single;
   expect(batch.deletes, isEmpty);
-  expect(batch.updates[('liturgies', 'l1')]?['visible'], isFalse);
+  expect(batch.updates[('liturgies', 'l1')]?.containsKey('visible'), isFalse);
   expect(batch.updates[('liturgies', 'l1')]?['deletedAt'], isA<DateTime>());
+}
+
+Future<void> _testDetachedSamplePrayerBlocksActivation(WidgetTester tester) async {
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'liturgies': [
+        AdminDoc('s1', {'nameAr': 'بصخة تجريبية', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': true, 'sample': true}),
+      ],
+    },
+  );
+  await _openNewSeasonWorkspace(tester, repo, locale: const Locale('ar'));
+  await _selectSeasonKey(tester, 'أسبوع الآلام');
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'أسبوع الآلام التجريبي');
+  await tester.pumpAndSettle();
+
+  await _tapKey(tester, const ValueKey('field-active'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+  expect(repo.atomicBatches, isEmpty);
+  expect(repo.batchCalls, isEmpty);
 }

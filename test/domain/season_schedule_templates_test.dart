@@ -289,7 +289,7 @@ void _registerBatchAndValidationTests() {
         {
           'deletes': const <(String, String)>[],
           'updateKeys': {('liturgies', 'l1'), ('liturgies', 'l2'), ('liturgies', 'sp_s1_1')},
-          'l1SoftDelete': {'deletedAt': deletedAt, 'visible': false},
+          'l1SoftDelete': {'deletedAt': deletedAt},
           'l2Order': 10,
           'l2Topic': 'المحبة',
           'committedIds': ['l2', 'sp_s1_1'],
@@ -314,15 +314,18 @@ void _registerBatchAndValidationTests() {
       );
     });
 
-    test('detachSeasonDrafts clears docId and prefixes uid without double-prefixing', () {
+    test('detachSeasonDrafts clears docId, preserves sample provenance, and prefixes uid without double-prefixing', () {
       final orig = [
-        SeasonPrayerDraft(uid: 'doc_l1', docId: 'l1', nameAr: 'بصخة', weekday: 1, start: '18:00', order: 10),
+        SeasonPrayerDraft(uid: 'doc_l1', docId: 'l1', nameAr: 'بصخة', weekday: 1, start: '18:00', order: 10, sample: true),
         SeasonPrayerDraft(uid: 'tpl_hw_0', docId: 'l2', nameAr: 'قداس', date: CairoTime.at(2027, 4, 25), start: '09:00', order: 20),
       ];
       final detached = detachSeasonDrafts(orig);
       expect(detached.map((d) => d.docId).toList(), [null, null]);
       expect(detached.map((d) => d.uid).toList(), ['tpl_doc_l1', 'tpl_hw_0']);
       expect(detached.map((d) => d.nameAr).toList(), ['بصخة', 'قداس']);
+      expect(detached.map((d) => d.sample).toList(), [true, false]);
+      expect(detached.first.withPatch(const SeasonPrayerPatch(nameAr: 'بصخة معدّلة')).sample, isTrue);
+      expect(detached.first.toFirestoreMap(const SeasonWriteContext(seasonKey: 'holy_week', order: 10, isCreate: true)).containsKey('sample'), isFalse);
       expect(orig.first.docId, 'l1');
     });
 

@@ -43,19 +43,20 @@ class SeasonPrayerDraft {
   final int? weekday;
   final int order;
   final bool visible;
+  final bool sample;
 
-  const SeasonPrayerDraft({required this.uid, this.docId, this.type = 'vespers', this.nameAr = '', this.date, this.weekday, this.start = '18:00', this.end = '', this.placeAr = '', this.speakerAr = '', this.topicAr = '', this.order = 0, this.visible = true});
+  const SeasonPrayerDraft({required this.uid, this.docId, this.type = 'vespers', this.nameAr = '', this.date, this.weekday, this.start = '18:00', this.end = '', this.placeAr = '', this.speakerAr = '', this.topicAr = '', this.order = 0, this.visible = true, this.sample = false});
 
   factory SeasonPrayerDraft.fromDoc(String id, Map<String, dynamic> m) {
     final l = Liturgy.fromMap(id, m);
-    return SeasonPrayerDraft(uid: 'doc_$id', docId: id, type: l.type, nameAr: l.nameAr, date: l.date, weekday: l.date == null ? l.weekday : null, start: l.start, end: l.end, placeAr: l.placeAr, speakerAr: l.program.speakerAr, topicAr: l.program.topicAr, order: l.order, visible: l.visible);
+    return SeasonPrayerDraft(uid: 'doc_$id', docId: id, type: l.type, nameAr: l.nameAr, date: l.date, weekday: l.date == null ? l.weekday : null, start: l.start, end: l.end, placeAr: l.placeAr, speakerAr: l.program.speakerAr, topicAr: l.program.topicAr, order: l.order, visible: l.visible, sample: l.sample);
   }
 
   SeasonPrayerDraft withPatch(SeasonPrayerPatch p) => SeasonPrayerDraft(
     uid: uid, docId: p.docId ?? docId, type: p.type ?? type, nameAr: p.nameAr ?? nameAr,
     date: p.date ?? date, weekday: p.clearWeekday ? null : (p.weekday ?? weekday),
     start: p.start ?? start, end: p.end ?? end, placeAr: p.placeAr ?? placeAr,
-    speakerAr: p.speakerAr ?? speakerAr, topicAr: p.topicAr ?? topicAr, order: p.order ?? order, visible: p.visible ?? visible,
+    speakerAr: p.speakerAr ?? speakerAr, topicAr: p.topicAr ?? topicAr, order: p.order ?? order, visible: p.visible ?? visible, sample: sample,
   );
 
   Map<String, dynamic> toFirestoreMap(SeasonWriteContext ctx) => {
@@ -182,6 +183,7 @@ SeasonPrayerDraft _cloneDetachedDraft(SeasonPrayerDraft it, {required String uid
       topicAr: it.topicAr,
       order: it.order,
       visible: it.visible,
+      sample: it.sample,
     );
 
 SeasonPrayerDraft _rebaseSingleDraft(SeasonPrayerDraft it, DateTime firstDay, DateTime anchor, DateTime? endDay) {
@@ -434,7 +436,7 @@ void _appendSoftDeletes(
   final kept = current.map((d) => d.docId).whereType<String>().toSet();
   for (final id in initById.keys) {
     if (!kept.contains(id)) {
-      updates[('liturgies', id)] = {'deletedAt': deletedAt, 'visible': false};
+      updates[('liturgies', id)] = {'deletedAt': deletedAt};
     }
   }
 }

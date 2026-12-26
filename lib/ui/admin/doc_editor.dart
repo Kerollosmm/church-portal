@@ -891,7 +891,7 @@ class DocEditorState extends State<DocEditor> {
   List<Liturgy> _effectivePrayerCandidates(String key) {
     if (!_isSeasonWorkspace) return [for (final s in widget.linkedServices) if (!isSoftDeleted(s.data)) Liturgy.fromMap(s.id, s.data)];
     final sampleIds = {for (final s in widget.linkedServices) if (s.data['sample'] == true) s.id};
-    return [for (var i = 0; i < _wsProgramDrafts.length; i++) Liturgy.fromMap(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, {..._wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: key, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null)), if (sampleIds.contains(_wsProgramDrafts[i].docId)) 'sample': true})];
+    return [for (var i = 0; i < _wsProgramDrafts.length; i++) Liturgy.fromMap(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, {..._wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: key, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null)), if (_wsProgramDrafts[i].sample || sampleIds.contains(_wsProgramDrafts[i].docId)) 'sample': true})];
   }
 
   List<AdminDoc> _stagedSeasonServices(String key) {
