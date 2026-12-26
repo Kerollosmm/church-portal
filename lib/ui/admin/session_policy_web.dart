@@ -20,31 +20,31 @@ VoidCallback addWindowFocusListener(VoidCallback onFocus) {
   };
 }
 
-String? _safeRead(web.Storage storage, String key) {
+String? _safeRead(web.Storage Function() resolve, String key) {
   try {
-    return storage.getItem(key);
+    return resolve().getItem(key);
   } catch (_) {
     return null;
   }
 }
 
-void _safeWrite(web.Storage storage, String key, String value) {
+void _safeWrite(web.Storage Function() resolve, String key, String value) {
   try {
-    storage.setItem(key, value);
+    resolve().setItem(key, value);
   } catch (_) {}
 }
 
-void _safeRemove(web.Storage storage, String key) {
+void _safeRemove(web.Storage Function() resolve, String key) {
   try {
-    storage.removeItem(key);
+    resolve().removeItem(key);
   } catch (_) {}
 }
 
 RememberMeStorage getRememberMeStorage() => RememberMeStorage(
-      readLocal: (k) => _safeRead(web.window.localStorage, k),
-      writeLocal: (k, v) => _safeWrite(web.window.localStorage, k, v),
-      removeLocal: (k) => _safeRemove(web.window.localStorage, k),
-      readSession: (k) => _safeRead(web.window.sessionStorage, k),
-      writeSession: (k, v) => _safeWrite(web.window.sessionStorage, k, v),
-      removeSession: (k) => _safeRemove(web.window.sessionStorage, k),
+      readLocal: (k) => _safeRead(() => web.window.localStorage, k),
+      writeLocal: (k, v) => _safeWrite(() => web.window.localStorage, k, v),
+      removeLocal: (k) => _safeRemove(() => web.window.localStorage, k),
+      readSession: (k) => _safeRead(() => web.window.sessionStorage, k),
+      writeSession: (k, v) => _safeWrite(() => web.window.sessionStorage, k, v),
+      removeSession: (k) => _safeRemove(() => web.window.sessionStorage, k),
     );

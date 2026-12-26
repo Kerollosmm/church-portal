@@ -338,6 +338,16 @@ class _FakeTransaction implements Transaction {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _FakeIdTokenResult implements IdTokenResult {
+  final DateTime now = DateTime.now().toUtc();
+  @override
+  DateTime? get authTime => now;
+  @override
+  DateTime? get issuedAtTime => now;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _FakeUser implements User {
   final List<String>? trace;
   _FakeUser({this.trace});
@@ -347,6 +357,9 @@ class _FakeUser implements User {
 
   @override
   String? get email => 'admin@church.org';
+
+  @override
+  Future<IdTokenResult> getIdTokenResult([bool forceRefresh = false]) async => _FakeIdTokenResult();
 
   @override
   Future<String?> getIdToken([bool forceRefresh = false]) async {
@@ -725,11 +738,13 @@ void main() {
         ),
       );
 
-      // Even before authStateChanges() emits, currentUser is used and no login form flashes.
+      // Even before authStateChanges() emits, no login form flashes and AdminCheckGate
+      // waits fail-closed until session metadata hydration completes (PR-23.5).
       expect(find.byType(AdminLoginForm), findsNothing);
-      expect(find.byType(AdminCheckGate), findsOneWidget);
+      expect(find.byType(AdminCheckGate), findsNothing);
 
       await tester.pumpAndSettle();
+      expect(find.byType(AdminCheckGate), findsOneWidget);
       expect(find.byType(AdminDashboard), findsOneWidget);
       expect(find.byType(AdminLoginForm), findsNothing);
 
