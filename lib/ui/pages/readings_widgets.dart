@@ -355,17 +355,16 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 3),
+                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
                   child: Center(
                     widthFactor: 1.0,
                     child: Text(
                       entry.label(widget.isAr),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 14,
                         fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
                         color: selected ? pal.onBar : pal.ink,
+                        height: 1.45,
                       ),
                     ),
                   ),
@@ -607,9 +606,10 @@ class ReadingPassageCard extends StatelessWidget {
             formattedRef,
             textDirection: item.isReferenceRtl(isAr) ? TextDirection.rtl : TextDirection.ltr,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: 14,
               fontWeight: FontWeight.w600,
               color: pal.dark ? pal.goldText : readingsNoteColor(pal),
+              height: 1.45,
             ),
           ),
       ],
@@ -624,7 +624,7 @@ class ReadingPassageCard extends StatelessWidget {
         cleaned,
         textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
         style: TextStyle(
-          fontSize: 13.5,
+          fontSize: 14,
           fontWeight: FontWeight.w500,
           fontStyle: isRtl ? FontStyle.normal : FontStyle.italic,
           color: pal.dark ? pal.goldText : readingsNoteColor(pal),

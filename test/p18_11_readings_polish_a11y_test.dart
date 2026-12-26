@@ -517,7 +517,7 @@ void main() {
       expect({
         'hasArabicStepLabels': minusLabel.evaluate().isNotEmpty && plusLabel.evaluate().isNotEmpty,
         'hasTabularFigures': resetText.style?.fontFeatures?.contains(const FontFeature.tabularFigures()) ?? false,
-        'fixedResetWidth': resetRect.width == 36.0,
+        'minResetWidth48': resetRect.width >= 48.0,
         'controlsSingleRow': (controlsTop - moreTop).abs() < 4.0,
         'tabsAndControlsSameRow': (katamerosRect.center.dy - resetRect.center.dy).abs() < 8.0 &&
             (verseRect.center.dy - resetRect.center.dy).abs() < 8.0,
@@ -527,7 +527,7 @@ void main() {
       }, {
         'hasArabicStepLabels': true,
         'hasTabularFigures': true,
-        'fixedResetWidth': true,
+        'minResetWidth48': true,
         'controlsSingleRow': true,
         'tabsAndControlsSameRow': true,
         'noDanglingDot': true,
@@ -568,10 +568,10 @@ void main() {
 
       final label = 'w=$width dark=$dark scale=$scale';
       final resetRect = tester.getRect(find.byKey(const Key('fontSizeReset')));
-      expect(resetRect.width, width < 394 ? 36.0 : 48.0, reason: 'reset width ($label)');
+      expect(resetRect.width, greaterThanOrEqualTo(48.0), reason: 'reset width >= 48 ($label)');
       expect(resetRect.height, greaterThanOrEqualTo(48.0), reason: 'reset height >= 48 ($label)');
 
-      final darkMovedToMenu = width < 356;
+      final darkMovedToMenu = width < 374;
       if (darkMovedToMenu) {
         expect(find.byKey(const Key('readingDarkModeToggle')), findsNothing, reason: 'dark toggle moved to menu ($label)');
       }
