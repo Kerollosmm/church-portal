@@ -11,7 +11,17 @@ final List<DiscardHandler> _discardHandlers = [];
 bool _beforeUnloadAttached = false;
 bool _popstateAttached = false;
 JSFunction? _beforeUnloadJsListener;
+JSFunction? _pageHideJsListener;
+JSFunction? _visHideJsListener;
 JSFunction? _popstateJsListener;
+
+void _runFlushCallbacks() {
+  for (final cb in List<VoidCallback>.of(_flushCallbacks)) {
+    try {
+      cb();
+    } catch (_) {}
+  }
+}
 
 bool _ignoringInternalPop = false;
 bool _handlingPop = false;
@@ -41,11 +51,7 @@ void _ensureListeners() {
   if (!_beforeUnloadAttached) {
     _beforeUnloadAttached = true;
     _beforeUnloadJsListener = ((web.Event event) {
-      for (final cb in List<VoidCallback>.of(_flushCallbacks)) {
-        try {
-          cb();
-        } catch (_) {}
-      }
+      _runFlushCallbacks();
       if (_dirtyCount > 0) {
         try {
           event.preventDefault();
@@ -54,6 +60,12 @@ void _ensureListeners() {
       }
     }).toJS;
     web.window.addEventListener('beforeunload', _beforeUnloadJsListener);
+    _pageHideJsListener = ((web.Event _) => _runFlushCallbacks()).toJS;
+    web.window.addEventListener('pagehide', _pageHideJsListener);
+    _visHideJsListener = ((web.Event _) {
+      if (web.document.visibilityState == 'hidden') _runFlushCallbacks();
+    }).toJS;
+    web.document.addEventListener('visibilitychange', _visHideJsListener);
   }
 
   if (!_popstateAttached) {

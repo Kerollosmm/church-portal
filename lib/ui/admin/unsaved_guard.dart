@@ -187,6 +187,7 @@ class UnsavedGuard extends StatefulWidget {
   final Widget child;
   final bool handlePop;
   final VoidCallback? onBrowserBackDiscard;
+  final VoidCallback? onConfirmedDiscard;
 
   const UnsavedGuard({
     super.key,
@@ -194,6 +195,7 @@ class UnsavedGuard extends StatefulWidget {
     required this.child,
     this.handlePop = true,
     this.onBrowserBackDiscard,
+    this.onConfirmedDiscard,
   });
 
   @override
@@ -256,6 +258,7 @@ class _UnsavedGuardState extends State<UnsavedGuard> {
     if (!mounted) return true;
     final discard = await confirmDiscardChanges(context);
     if (discard && mounted) {
+      widget.onConfirmedDiscard?.call();
       if (widget.handlePop) {
         final nav = Navigator.of(context);
         if (nav.canPop()) {
@@ -295,6 +298,7 @@ class _UnsavedGuardState extends State<UnsavedGuard> {
         if (didPop) return;
         final discard = await confirmDiscardChanges(context);
         if (discard && context.mounted) {
+          widget.onConfirmedDiscard?.call();
           final nav = Navigator.of(context);
           if (nav.canPop()) {
             nav.pop(result);

@@ -1502,6 +1502,13 @@ const Map<String, List<String>> adminStrings = {
     'The dashboard is locked for safety. Check your connection and retry signing out.',
   ],
   'retrySignOut': ['إعادة محاولة الخروج', 'Retry sign-out'],
+  // Phase 23 (PR-23.6): Scoped DocEditor draft restore / discard copy
+  'draftFoundNotice': [
+    'وجدنا مسودة غير محفوظة من جلستك الأخيرة. هل تريد استرجاعها؟',
+    'An unsaved draft from your last session was found. Restore it?',
+  ],
+  'draftRestore': ['استرجاع المسودة', 'Restore draft'],
+  'draftDiscard': ['تجاهل المسودة', 'Discard draft'],
 };
 
 
