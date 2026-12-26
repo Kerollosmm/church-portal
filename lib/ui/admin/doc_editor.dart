@@ -370,6 +370,7 @@ class DocEditorState extends State<DocEditor> {
   List<SeasonPrayerDraft> _wsProgramInitial = const [];
   List<SeasonPrayerDraft> _wsProgramDrafts = const [];
   bool _wsProgramManualEdit = false;
+  bool _wsProgramAutoUnrebased = false;
   String? _wsProgramError;
   final GlobalKey _wsProgramPanelKey = GlobalKey();
 
@@ -860,6 +861,7 @@ class DocEditorState extends State<DocEditor> {
     if (trimmed.isEmpty) {
       _wsProgramInitial = const [];
       _wsProgramDrafts = [];
+      _wsProgramAutoUnrebased = false;
       _wsProgramError = null;
       return;
     }
@@ -867,13 +869,15 @@ class DocEditorState extends State<DocEditor> {
     if (isNew && loaded.isNotEmpty) {
       final draft = _draftSeason(collect());
       final res = rebaseSeasonDraftsToWindow(loaded, SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt, fallbackAnchor: _wsNow()));
-      _wsProgramInitial = res.rebased ? const [] : loaded;
-      _wsProgramDrafts = List.of(res.items);
+      _wsProgramInitial = const [];
+      _wsProgramDrafts = res.rebased ? List.of(res.items) : detachSeasonDrafts(res.items);
+      _wsProgramAutoUnrebased = !res.rebased;
       _wsProgramError = null;
       return;
     }
     _wsProgramInitial = loaded;
     _wsProgramDrafts = List.of(loaded);
+    _wsProgramAutoUnrebased = false;
     _wsProgramError = null;
   }
 
@@ -1142,7 +1146,13 @@ class DocEditorState extends State<DocEditor> {
     _pendingFocusSteps = 0;
   }
 
-  bool get _seasonProgramDirty => _isSeasonWorkspace && hasSeasonProgramChanges(_wsProgramInitial, _wsProgramDrafts);
+  bool get _seasonProgramDirty {
+    if (!_isSeasonWorkspace) return false;
+    // Untouched auto-loaded new seasons stay clean so saving the draft emits
+    // zero duplicate liturgy writes.
+    if (_wsProgramAutoUnrebased && !_wsProgramManualEdit) return false;
+    return hasSeasonProgramChanges(_wsProgramInitial, _wsProgramDrafts);
+  }
 
   bool get _seasonWorkspaceDirty {
     if (!_isSeasonWorkspace) return false;
@@ -2529,10 +2539,11 @@ class DocEditorState extends State<DocEditor> {
         _wsInitialOptions = Set.of(_wsOptions);
         _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
         if (_seasonProgramDirty) {
-          final plan = buildSeasonProgramBatch(SeasonProgramBatchRequest(initial: _wsProgramInitial, current: _wsProgramDrafts, seasonKey: draft.key, idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}'));
+          final plan = buildSeasonProgramBatch(SeasonProgramBatchRequest(initial: _wsProgramInitial, current: _wsProgramDrafts, seasonKey: draft.key, idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}', deletedAt: _wsNow().toUtc()));
           await batchWriteChunked(widget.repo!, updates: plan.updates, deletes: plan.deletes);
           _wsProgramInitial = plan.committed;
           _wsProgramDrafts = List.of(plan.committed);
+          _wsProgramAutoUnrebased = false;
         }
         await attachCommittedChunkRefs();
         if (blocked && mounted) {

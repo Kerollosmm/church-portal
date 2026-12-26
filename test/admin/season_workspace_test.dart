@@ -553,6 +553,8 @@ void _registerWorkspaceWidgetTests() {
 
     testWidgets('draft to active transition enforces >3-day replace guardrail before staging preset', _testDraftToActiveLongReplaceGuardrail);
 
+    testWidgets('new season auto-loaded undated liturgy stays detached when deleted and existing season removes via soft-delete', _testDetachedNewSeasonAndSoftDelete);
+
     for (final width in [390.0, 1366.0]) {
       testWidgets('RTL Arabic layout renders draft-only notice without overflow at ${width.toInt()}px', (tester) async {
         final repo = _AtomicBackend();
@@ -722,4 +724,54 @@ Future<void> _testDraftToActiveLongReplaceGuardrail(WidgetTester tester) async {
   final staged = SeasonPreset.fromMap(batch['settings/features']?['seasonPreset'])!;
   expect((batch['seasons/pas27']?['active'], staged.seasonId, staged.isStaged), (true, 'pas27', true));
   expect(staged.options, containsAll([PresetOption.replaceRegular, PresetOption.theme]));
+}
+
+Future<void> _testDetachedNewSeasonAndSoftDelete(WidgetTester tester) async {
+  // 1) New season auto-loads undated liturgy l1 detached: deleting it emits zero writes to l1.
+  final newRepo = _AtomicBackend(
+    initialCollections: {
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'بصخة مسائية', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': true}),
+      ],
+    },
+  );
+  await _openNewSeasonWorkspace(tester, newRepo, locale: const Locale('ar'));
+  await _selectSeasonKey(tester, 'أسبوع الآلام');
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'أسبوع الآلام الجديد');
+  await tester.pumpAndSettle();
+
+  await _tapKey(tester, const Key('sp-del-0'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(newRepo.atomicBatches, hasLength(1));
+  expect(newRepo.batchCalls, isEmpty);
+  expect(newRepo.collections['liturgies']!.single.data['deletedAt'], isNull);
+
+  // 2) Existing season removing its own liturgy emits soft-delete update with empty deletes.
+  final existingRepo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('hw27', {
+          'key': 'holy_week',
+          'nameAr': 'أسبوع الآلام ٢٠٢٧',
+          'startsAt': _start,
+          'endsAt': _end,
+          'active': false,
+          'replacesRegular': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'بصخة مسائية', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': true}),
+      ],
+    },
+  );
+  await _openExistingSeasonWorkspace(tester, existingRepo, 'أسبوع الآلام ٢٠٢٧');
+  await _tapKey(tester, const Key('sp-del-0'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(existingRepo.batchCalls, hasLength(1));
+  final batch = existingRepo.batchCalls.single;
+  expect(batch.deletes, isEmpty);
+  expect(batch.updates[('liturgies', 'l1')]?['visible'], isFalse);
+  expect(batch.updates[('liturgies', 'l1')]?['deletedAt'], isA<DateTime>());
 }

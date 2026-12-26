@@ -111,15 +111,19 @@ Future<void> _testHolyWeekFlow(WidgetTester tester) async {
   expect(
     {
       'deletes': batch.deletes,
+      'old1Visible': batch.updates[('liturgies', 'old1')]?['visible'],
+      'old1SoftDeleted': batch.updates[('liturgies', 'old1')]?['deletedAt'] is DateTime,
       'updateCount': batch.updates.length,
-      'seasonKey': batch.updates.values.first['seasonKey'],
-      'order': batch.updates.values.first['order'],
+      'createdSeasonKey': batch.updates.entries.firstWhere((e) => e.key.$2 != 'old1').value['seasonKey'],
+      'createdOrder': batch.updates.entries.firstWhere((e) => e.key.$2 != 'old1').value['order'],
     },
     {
-      'deletes': [('liturgies', 'old1')],
-      'updateCount': 13,
-      'seasonKey': 'holy_week',
-      'order': 10,
+      'deletes': const <(String, String)>[],
+      'old1Visible': false,
+      'old1SoftDeleted': true,
+      'updateCount': 14,
+      'createdSeasonKey': 'holy_week',
+      'createdOrder': 10,
     },
   );
 }

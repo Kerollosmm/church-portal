@@ -597,6 +597,7 @@ Bottom bar anchored to the bottom of the viewport whenever an editor is dirty:
   an inline card showing the date/weekday heading and every regular mass overridden by it via `liturgiesHiddenBy`
   (matching `occurrencesForDay` semantics exactly), formatted with 12-hour Cairo time (e.g. «07:00 ص – 09:00 ص»).
 - «الأقسام والصفحة الرئيسية» → theme card: switch **«لون الموسم على صورة الواجهة»** (`heroSeasonTint`, default on).
+- **New-season draft detachment & soft-delete (`PR-24.2`):** When creating a new season in `DocEditor`, `_wsProgramInitial` is always `const []` even when `rebaseSeasonDraftsToWindow` returns `rebased: false` (undated weekday-only or same-year drafts); `detachSeasonDrafts` clears `docId` (prefixing `uid` with `tpl_` if absent) so editing or deleting auto-loaded drafts never mutates or deletes another season's liturgies, and `_wsProgramAutoUnrebased` keeps `_seasonProgramDirty == false` until `_wsProgramManualEdit` so untouched new-season saves emit zero duplicate liturgy writes. Removing an existing liturgy from the season program panel emits a soft-delete update (`deletedAt`, `visible: false`) via `buildSeasonProgramBatch` with `deletes: const []` (30-day Trash retention).
 
 ### Written-state switches & row status badges (PR 3B, Packet P1-09)
 - **`AdminStateSwitch` (`lib/ui/admin/state_switch.dart`):** Standard switch across all `/admin` screens replacing raw

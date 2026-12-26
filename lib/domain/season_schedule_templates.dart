@@ -168,23 +168,37 @@ DateTime _rebaseAnchor(SeasonDateWindow w, DateTime? endDay, int spanDays) {
   return _cairoDay(w.fallbackAnchor!);
 }
 
+SeasonPrayerDraft _cloneDetachedDraft(SeasonPrayerDraft it, {required String uid, required DateTime? date}) =>
+    SeasonPrayerDraft(
+      uid: uid,
+      type: it.type,
+      nameAr: it.nameAr,
+      date: date,
+      weekday: it.weekday,
+      start: it.start,
+      end: it.end,
+      placeAr: it.placeAr,
+      speakerAr: it.speakerAr,
+      topicAr: it.topicAr,
+      order: it.order,
+      visible: it.visible,
+    );
+
 SeasonPrayerDraft _rebaseSingleDraft(SeasonPrayerDraft it, DateTime firstDay, DateTime anchor, DateTime? endDay) {
   final shifted = it.date == null ? null : _clampDay(CairoTime.at(anchor.year, anchor.month, anchor.day + _calendarDayDiff(firstDay, _cairoDay(it.date!))), endDay);
-  return SeasonPrayerDraft(
-    uid: 'tpl_${it.uid}',
-    type: it.type,
-    nameAr: it.nameAr,
-    date: shifted,
-    weekday: it.weekday,
-    start: it.start,
-    end: it.end,
-    placeAr: it.placeAr,
-    speakerAr: it.speakerAr,
-    topicAr: it.topicAr,
-    order: it.order,
-    visible: it.visible,
-  );
+  return _cloneDetachedDraft(it, uid: 'tpl_${it.uid}', date: shifted);
 }
+
+/// Clears `docId` from auto-populated seasonal drafts so saving a new season
+/// creates new liturgy docs instead of binding to or overwriting another season.
+List<SeasonPrayerDraft> detachSeasonDrafts(List<SeasonPrayerDraft> drafts) => [
+      for (final it in drafts)
+        _cloneDetachedDraft(
+          it,
+          uid: it.uid.startsWith('tpl_') ? it.uid : 'tpl_${it.uid}',
+          date: it.date,
+        ),
+    ];
 
 /// Rebases auto-populated seasonal drafts into [window] whenever any dated item
 /// falls outside the current season's `[startsAt, endsAt]` range (or outside
@@ -405,14 +419,24 @@ String? _validateDraftRow(SeasonPrayerDraft it) {
 class SeasonProgramBatchRequest {
   final List<SeasonPrayerDraft> initial, current;
   final String seasonKey, idPrefix;
-  const SeasonProgramBatchRequest({required this.initial, required this.current, required this.seasonKey, required this.idPrefix});
+  final DateTime? deletedAt;
+  const SeasonProgramBatchRequest({required this.initial, required this.current, required this.seasonKey, required this.idPrefix, this.deletedAt});
 }
 
 Map<String, SeasonPrayerDraft> _indexByDocId(List<SeasonPrayerDraft> drafts) => {for (final d in drafts) if (d.docId != null) d.docId!: d};
 
-List<(String, String)> _deletedLiturgyRefs(Map<String, SeasonPrayerDraft> initById, List<SeasonPrayerDraft> current) {
+void _appendSoftDeletes(
+  Map<(String, String), Map<String, dynamic>> updates,
+  Map<String, SeasonPrayerDraft> initById,
+  List<SeasonPrayerDraft> current,
+  DateTime deletedAt,
+) {
   final kept = current.map((d) => d.docId).whereType<String>().toSet();
-  return [for (final id in initById.keys) if (!kept.contains(id)) ('liturgies', id)];
+  for (final id in initById.keys) {
+    if (!kept.contains(id)) {
+      updates[('liturgies', id)] = {'deletedAt': deletedAt, 'visible': false};
+    }
+  }
 }
 
 bool _needsWrite(SeasonPrayerDraft next, SeasonPrayerDraft? orig) {
@@ -423,8 +447,8 @@ bool _needsWrite(SeasonPrayerDraft next, SeasonPrayerDraft? orig) {
 
 ({Map<(String, String), Map<String, dynamic>> updates, List<(String, String)> deletes, List<SeasonPrayerDraft> committed}) buildSeasonProgramBatch(SeasonProgramBatchRequest req) {
   final initById = _indexByDocId(req.initial);
-  final deletes = _deletedLiturgyRefs(initById, req.current);
   final updates = <(String, String), Map<String, dynamic>>{};
+  _appendSoftDeletes(updates, initById, req.current, (req.deletedAt ?? DateTime.now()).toUtc());
   final committed = <SeasonPrayerDraft>[];
   for (var i = 0; i < req.current.length; i++) {
     final item = req.current[i], order = (i + 1) * 10, id = item.docId ?? '${req.idPrefix}_$i';
@@ -433,7 +457,7 @@ bool _needsWrite(SeasonPrayerDraft next, SeasonPrayerDraft? orig) {
     if (_needsWrite(next, orig)) updates[('liturgies', id)] = next.toFirestoreMap(SeasonWriteContext(seasonKey: req.seasonKey, order: order, isCreate: orig == null));
     committed.add(next);
   }
-  return (updates: updates, deletes: deletes, committed: committed);
+  return (updates: updates, deletes: const [], committed: committed);
 }
 
 bool hasSeasonProgramChanges(List<SeasonPrayerDraft> initial, List<SeasonPrayerDraft> current) {

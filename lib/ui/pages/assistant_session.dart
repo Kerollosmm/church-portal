@@ -18,6 +18,7 @@ import '../../domain/assistant_context.dart';
 import '../../domain/assistant_conversation.dart';
 import '../../domain/assistant_quota.dart';
 import '../../domain/assistant_settings.dart';
+import '../../domain/booking_policy.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/contact_categories.dart';
 import '../../domain/custom_content.dart';
@@ -286,12 +287,15 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     return s.withSeasonLimit(_activeSeasonKeys(now));
   }
 
-  static ContactSettings _withoutWeddingIf(bool off, ContactSettings c) => off ? c.withoutWedding() : c;
-
   ({ContactSettings contact, List<CustomCategory> categories, List<CategoryEntry> entries, List<CustomPage> pages})
-      _customInputs(FeatureSettings f) => (
+      _customInputs(FeatureSettings f, DateTime now) => (
             contact: f.enabled(Sections.contactForm)
-                ? _withoutWeddingIf(f.weddingBookingOff, ref.read(contactSettingsProvider).value ?? ContactSettings.defaults)
+                ? effectiveContactSettings(
+                    stored: ref.read(contactSettingsProvider).value,
+                    weddingBookingOff: f.weddingBookingOff,
+                    seasons: ref.read(seasonsProvider).value ?? const <Season>[],
+                    now: now,
+                  )
                 : ContactSettings.defaults,
             categories: f.enabled(Sections.customSections) ? (ref.read(categoriesProvider).value ?? const []) : const [],
             entries: f.enabled(Sections.customSections) ? (ref.read(entriesProvider).value ?? const []) : const [],
@@ -307,7 +311,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     }
 
     addIf(Sections.schedule, f.enabled(Sections.schedule), () => ref.read(liturgiesProvider.future));
-    addIf('seasons', f.enabled(Sections.schedule), () => ref.read(seasonsProvider.future));
+    addIf('seasons', f.enabled(Sections.schedule) || f.enabled(Sections.contactForm), () => ref.read(seasonsProvider.future));
     addIf(Sections.meetings, f.enabled(Sections.meetings), () => ref.read(meetingsProvider.future));
     addIf(Sections.activities, f.enabled(Sections.activities), () => ref.read(activitiesProvider.future));
     addIf(Sections.services, f.enabled(Sections.services), () => ref.read(facilitiesProvider.future));
@@ -359,13 +363,13 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
 
   String _buildInstruction(DateTime now) {
     final f = ref.read(featuresProvider);
-    final c = _customInputs(f);
+    final c = _customInputs(f, now);
     final scheduleOn = f.enabled(Sections.schedule);
     final priestsOn = f.enabled(Sections.priests) || f.enabled(Sections.departedPriests);
     return buildAssistantInstruction(AssistantPromptData(
       settings: ref.read(settingsProvider).requireValue,
       liturgies: _readListIf(scheduleOn, liturgiesProvider),
-      seasons: _readListIf(scheduleOn, seasonsProvider),
+      seasons: _readListIf(scheduleOn || f.enabled(Sections.contactForm), seasonsProvider),
       meetings: _readListIf(f.enabled(Sections.meetings), meetingsProvider),
       activities: _readListIf(f.enabled(Sections.activities), activitiesProvider),
       facilities: _readListIf(f.enabled(Sections.services), facilitiesProvider),

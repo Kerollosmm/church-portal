@@ -11,8 +11,11 @@ import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/rules.dart';
+import 'package:church_portal/domain/season_keys.dart';
 import 'package:church_portal/router.dart';
+import 'package:church_portal/state/contact_providers.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
@@ -331,6 +334,75 @@ void _registerCtaAndQueryTests() {
       expect(find.byKey(const ValueKey('subtype-wedding')), findsNothing);
       expect(find.byKey(const ValueKey('subtype-condolence')), findsOneWidget);
       expect(find.byKey(const Key('deceasedName')), findsOneWidget);
+    });
+
+    testWidgets('/public-services applies effectiveContactSettings during active fasting season and ignores 30s ticks',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      MediaCache.instance.clear();
+
+      final nowCtrl = StreamController<DateTime>.broadcast();
+      addTearDown(nowCtrl.close);
+      final fastNow = CairoTime.at(2026, 10, 8, 12 * 60).toUtc();
+      final activeMarian = Season(
+        id: 'marian-services',
+        key: SeasonKeys.marian,
+        nameAr: 'صوم العذراء',
+        nameEn: 'St. Mary Fast',
+        startsAt: CairoTime.at(2026, 10, 1).toUtc(),
+        endsAt: CairoTime.at(2026, 10, 15).toUtc(),
+        active: true,
+      );
+      const weddingOnly = ContactSettings([
+        ContactCategory(
+          slot: 'c2',
+          labelAr: 'حجز أفراح',
+          labelEn: 'Wedding hall',
+          kind: ContactKinds.booking,
+          order: 10,
+          subtypes: [ContactSubtype('wedding', 'فرح', 'Wedding')],
+        ),
+      ]);
+
+      final container = ProviderContainer(overrides: [
+        repositoryProvider.overrideWithValue(_FakeHallRepo(_seedWithHalls())),
+        mediaRepositoryProvider.overrideWithValue(null),
+        nowProvider.overrideWith((_) => nowCtrl.stream),
+        seasonsProvider.overrideWith((_) => Stream.value([activeMarian])),
+        contactSettingsProvider.overrideWith((_) => Stream.value(weddingOnly)),
+        featuresProvider.overrideWithValue(FeatureSettings.defaults),
+        localeProvider.overrideWith(() => _FixedLocale(const Locale('ar'))),
+      ]);
+      addTearDown(container.dispose);
+      final router = container.read(routerProvider);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: appLocalizationsDelegates,
+            theme: buildTheme(const Locale('ar')),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      router.go('/public-services');
+      nowCtrl.add(fastNow);
+      await tester.pumpAndSettle();
+
+      // Active fasting season hides the wedding-only hall CTA even when weddingBookingOff is false.
+      expect(find.byKey(const ValueKey('bookHall-halls')), findsNothing);
+
+      // 30s tick inside the same Cairo day keeps the widget stable with zero errors.
+      final beforeKey = container.read(seasonsScheduleNowProvider);
+      nowCtrl.add(fastNow.add(const Duration(seconds: 30)));
+      await tester.pumpAndSettle();
+      expect(container.read(seasonsScheduleNowProvider), beforeKey);
+      expect(tester.takeException(), isNull);
     });
   });
 }

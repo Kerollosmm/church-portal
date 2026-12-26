@@ -9,6 +9,7 @@
 // - Condolences (`عزاء`) are never restricted or hidden in any season.
 
 import 'cairo_time.dart';
+import 'contact_categories.dart' show ContactSettings;
 import 'coptic_feasts.dart';
 import 'models.dart' show Season;
 import 'season_keys.dart';
@@ -89,4 +90,23 @@ bool isWeddingBookingEffectivelyOff({
   if (activeSeasonsAt(seasons, now).any((s) => isFastingSeasonKey(s.key))) return true;
   final cairo = CairoTime.fromInstant(now);
   return copticMultiDayFastOn(DateTime(cairo.year, cairo.month, cairo.day)) != null;
+}
+
+/// Returns visitor-facing contact settings with condolence protection always
+/// applied and wedding bookings removed whenever [isWeddingBookingEffectivelyOff]
+/// is `true` at [now] (in `Africa/Cairo` time).
+ContactSettings effectiveContactSettings({
+  ContactSettings? stored,
+  required bool weddingBookingOff,
+  Iterable<Season> seasons = const [],
+  required DateTime now,
+}) {
+  final safe = (stored ?? ContactSettings.defaults).withCondolenceSafety();
+  return isWeddingBookingEffectivelyOff(
+    weddingBookingOff: weddingBookingOff,
+    seasons: seasons,
+    now: now,
+  )
+      ? safe.withoutWedding()
+      : safe;
 }
