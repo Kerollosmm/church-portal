@@ -2525,6 +2525,7 @@ class DocEditorState extends State<DocEditor> {
       }
 
       var skipFreshCheck = false;
+      var remoteMismatched = false;
       var revSavedInBatch = false;
       AdminRevision? activeRevAfterSave = priorRev;
       final candidateRev = wasPersisted
@@ -2578,6 +2579,9 @@ class DocEditorState extends State<DocEditor> {
         );
         if (result.updatedAt != null) {
           _loadedUpdatedAt = result.updatedAt;
+        } else if (result.mismatched) {
+          skipFreshCheck = true;
+          remoteMismatched = true;
         } else {
           skipFreshCheck = true;
         }
@@ -2653,7 +2657,7 @@ class DocEditorState extends State<DocEditor> {
         _shown?.id ?? _effectiveDocId ?? '',
         {...?_shown?.data, ...data, if (_loadedUpdatedAt != null) 'updatedAt': _loadedUpdatedAt},
       );
-      _remoteStale = false;
+      _remoteStale = remoteMismatched;
       for (final f in widget.fields) {
         if (f.type == FieldType.time && data[f.key] is String) {
           _rawInitialTimeText[f.key] = (data[f.key] as String).trim();
@@ -2661,7 +2665,7 @@ class DocEditorState extends State<DocEditor> {
       }
       // Record the previous snapshot in `admin_revisions/{col}__{docId}` (#160),
       // best effort so revision tracking never fails a successful save.
-      if (!revSavedInBatch && canWriteRev && widget.repo != null) {
+      if (!revSavedInBatch && !remoteMismatched && canWriteRev && widget.repo != null) {
         try {
           final savedRev = await widget.repo!.saveRevision(
             candidateRev,
@@ -2721,13 +2725,22 @@ class DocEditorState extends State<DocEditor> {
       if (willPop()) nav.pop();
       return true;
     } catch (e) {
+      final recoveredSeasonAt =
+          e is SeasonWorkspaceRollbackException ? e.recoveredUpdatedAt : null;
+      if (recoveredSeasonAt != null) {
+        _loadedUpdatedAt = recoveredSeasonAt;
+        if (_shown != null) {
+          _shown = AdminDoc(_shown!.id, {..._shown!.data, 'updatedAt': recoveredSeasonAt});
+        }
+      }
+      final cause = e is SeasonWorkspaceRollbackException ? e.cause : e;
       // The failed write (and those after it) did not save: remove the images
       // uploaded for them and keep the picked files so the admin can retry.
       // Images an earlier write of this save already stored stay. A timeout or
       // stale-doc readback error is different: the write may have committed
       // (or stay queued offline) pointing at those images, so keep them (BUG-13).
       final stored = extractDocMediaIds(_initialValues);
-      if (e is! TimeoutException && e is! StaleDocumentException) {
+      if (cause is! TimeoutException && cause is! StaleDocumentException) {
         _deleteMedia(
           [for (final id in uploaded) if (!stored.contains(id)) id],
           releaseDocPath: initialRefPath,
@@ -2755,9 +2768,9 @@ class DocEditorState extends State<DocEditor> {
           ..image = null;
       }
       if (mounted) {
-        final errText = e is MediaRefLimitException
+        final errText = cause is MediaRefLimitException
             ? context.tr('mediaRefLimitReached')
-            : context.tr('saveFailed', {'e': formatAdminError(e, isAr: context.isAr)});
+            : context.tr('saveFailed', {'e': formatAdminError(cause, isAr: context.isAr)});
         messenger?.showSnackBar(SnackBar(content: Text(errText)));
         setState(() {
           _saving = false;

@@ -19,6 +19,7 @@ import '../../domain/custom_content.dart';
 import '../../domain/donations.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
+import '../../domain/revisions.dart' show RevisionDeleteField, sameRevisionValue;
 import '../../domain/season_preset.dart' show SeasonPresetPhase;
 import '../../domain/schedule.dart' show isSeasonAnnounced;
 import '../../domain/site_search.dart' show normalizeSearchText;
@@ -180,22 +181,61 @@ bool _entryHiddenByCategoryDelete(AdminDoc cat, AdminDoc entry, Set<String>? rec
   return entryUpdatedAt.difference(catUpdatedAt).abs() <= const Duration(seconds: 5);
 }
 
+/// Result of reading back a document's post-commit `updatedAt` stamp.
+typedef FreshCommitStamp = ({DateTime? updatedAt, bool mismatched});
+
+/// True when [doc] matches every field written in [expectedFields] (ignoring
+/// `updatedAt`/`updatedBy`) and, when present, matches [expectedUpdatedBy].
+bool docMatchesWrittenFields(
+  Map<String, dynamic>? doc,
+  Map<String, dynamic> expectedFields, {
+  String? expectedUpdatedBy,
+}) {
+  if (doc == null) return false;
+  if (expectedUpdatedBy != null &&
+      expectedUpdatedBy.isNotEmpty &&
+      doc.containsKey('updatedBy') &&
+      doc['updatedBy'] != expectedUpdatedBy) {
+    return false;
+  }
+  for (final entry in expectedFields.entries) {
+    final k = entry.key;
+    if (k == 'updatedAt' || k == 'updatedBy') continue;
+    final expected = entry.value;
+    if (expected is RevisionDeleteField) {
+      if (doc.containsKey(k)) return false;
+    } else if (!doc.containsKey(k) || !sameRevisionValue(doc[k], expected)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// Reads the post-commit `updatedAt` stamp of [path] after
-/// [AdminBackend.saveDocsFresh] finishes, returning `null` if unavailable,
-/// unchanged from [previousUpdatedAt], or timed out.
-Future<DateTime?> readFreshUpdatedAt(
+/// [AdminBackend.saveDocsFresh] finishes. Returns `mismatched: true` when the
+/// readback does not match [expectedFields] or [expectedUpdatedBy] (another
+/// commit raced in), so callers never adopt a foreign freshness token.
+Future<FreshCommitStamp> readFreshUpdatedAt(
   AdminBackend repo,
   String path, {
   DateTime? previousUpdatedAt,
+  Map<String, dynamic>? expectedFields,
+  String? expectedUpdatedBy,
 }) async {
   try {
     final doc = await repo.watchDoc(path).first.timeout(const Duration(seconds: 5));
     final next = doc?.updatedAt;
-    if (next == null) return null;
-    if (previousUpdatedAt != null && sameTimestamp(next, previousUpdatedAt)) return null;
-    return next;
+    if (next == null) return (updatedAt: null, mismatched: false);
+    if (previousUpdatedAt != null && sameTimestamp(next, previousUpdatedAt)) {
+      return (updatedAt: null, mismatched: false);
+    }
+    if (expectedFields != null &&
+        !docMatchesWrittenFields(doc?.data, expectedFields, expectedUpdatedBy: expectedUpdatedBy)) {
+      return (updatedAt: null, mismatched: true);
+    }
+    return (updatedAt: next, mismatched: false);
   } catch (_) {
-    return null;
+    return (updatedAt: null, mismatched: false);
   }
 }
 
@@ -3036,7 +3076,17 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     };
                   },
                 );
-                return readFreshUpdatedAt(repo, seasonPath, previousUpdatedAt: expectedUpdatedAt);
+                final stamp = await readFreshUpdatedAt(
+                  repo,
+                  seasonPath,
+                  previousUpdatedAt: expectedUpdatedAt,
+                  expectedFields: seasonData,
+                  expectedUpdatedBy: repo.actor,
+                );
+                if (stamp.mismatched) {
+                  throw StaleDocumentException(seasonPath);
+                }
+                return stamp.updatedAt;
               }
             : null,
         englishEnabled: englishEnabled,

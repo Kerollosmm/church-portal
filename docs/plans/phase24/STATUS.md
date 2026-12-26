@@ -27,7 +27,7 @@
 | `PR-24.8` | Wave 0 | Docs | `docs/phase24-plan` | docs | `0 B` | `0` | In Progress | local | — | Plan packet + re-baselined `ROADMAP.md` + archive |
 | `PR-24.1` | Wave 1 | Lane A | `fix/p24-1-public-leaks-updater-assets` | ~105L | `-389,982 B` static | `0` | In Review | — | at merge | `b66562a0` (`+30be3bf9`), `4fee59d6`, `d5fbafc4` |
 | `PR-24.2` | Wave 1 | Lane A | `fix/p24-2-seasons-safety-wedding-lockouts` | ~115L | `0 B` | `0` | In Review | — | at merge | `d2087574`, `15dbbb4e` (client), `70571845` (`+f8fea6a9`) |
-| `PR-24.3` | Wave 1 | Lane A | `fix/p24-3-admin-revisions-drafts-seasons` | ~120L | `0 B` | `0` | In Review | — | at merge | Depends on `PR-24.2`; MUST merge before `PR-24.6` |
+| `PR-24.3` | Wave 1 | Lane A | `fix/p24-3-admin-revisions-drafts-seasons` | ~120L | `0 B` | `+1+N` move, `+1` rb | In Review | #544 | at merge | Depends on `PR-24.2`; MUST merge before `PR-24.6`; `>400` fallback rollback covers `plan.docs` only (not earlier liturgy chunks) |
 | `PR-24.4` | Wave 2 | Lane A | `fix/p24-4-admin-concurrency-lockout-restore` | ~150L | `0 B` | `0` | Planned | — | at merge | `c142d541`, `033bbdc9`, `208600e5` |
 | `PR-24.5` | Wave 2 | Lane B | `fix/p24-5-donations-numerals-trash-guard` | ~35L | `0 B` | `0` | Planned | — | at merge | Depends on `PR-24.4`; owner-approved zero data edit |
 | `PR-24.6` | Wave 3 | Lane B | `fix/p24-6-firestore-rules-hardening` | ~85L | `0 B` | `+0` (`<= 7/10`) | Planned | — | at merge | Depends on `PR-24.3`; merge auto-deploys rules |

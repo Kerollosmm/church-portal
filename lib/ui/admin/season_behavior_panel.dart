@@ -310,7 +310,23 @@ String? _expiredOtherSeasonId(SeasonPreset? existing, String seasonId, DateTime 
 }
 
 /// Result returned by [commitSeasonWorkspaceSave].
-typedef SeasonWorkspaceSaveResult = ({bool blockedByOtherPreset, DateTime? updatedAt});
+typedef SeasonWorkspaceSaveResult = ({
+  bool blockedByOtherPreset,
+  DateTime? updatedAt,
+  bool mismatched,
+});
+
+/// Thrown when `liturgies/*` chunk writes fail after the season/settings
+/// transaction committed. [recoveredUpdatedAt] is non-null only when the
+/// compensating rollback restored `seasons/{id}` and readback confirmed it.
+class SeasonWorkspaceRollbackException implements Exception {
+  final Object cause;
+  final DateTime? recoveredUpdatedAt;
+  const SeasonWorkspaceRollbackException(this.cause, {this.recoveredUpdatedAt});
+
+  @override
+  String toString() => '$cause';
+}
 
 bool _shouldFoldSeasonLiturgies({
   required Map<(String, String), Map<String, dynamic>> liturgyUpdates,
@@ -321,51 +337,111 @@ bool _shouldFoldSeasonLiturgies({
     liturgyUpdates.isNotEmpty &&
     liturgyUpdates.length + (hasExpiredOther ? 3 : 2) <= AdminRepository.maxBatchOps;
 
-Future<void> _rollbackSeasonWorkspaceWrite(
+Map<String, dynamic>? _restoredFieldsFor(
+  Map<String, dynamic>? pre,
+  Map<String, dynamic> written,
+) {
+  if (pre == null) return null;
+  final fields = <String, dynamic>{
+    for (final k in written.keys)
+      if (k != 'updatedAt' && k != 'updatedBy')
+        k: pre.containsKey(k) ? pre[k] : revisionDeleteField,
+  };
+  return fields.isEmpty ? null : fields;
+}
+
+Future<Map<String, FreshCommitStamp>> _readCommittedStamps(
+  AdminBackend repo,
+  Map<String, Map<String, dynamic>> writtenDocs,
+  Map<String, Map<String, dynamic>?> preSave,
+) async {
+  final entries = await Future.wait([
+    for (final e in writtenDocs.entries)
+      readFreshUpdatedAt(
+        repo,
+        e.key,
+        previousUpdatedAt: preSave[e.key]?['updatedAt'] is DateTime
+            ? preSave[e.key]!['updatedAt'] as DateTime
+            : null,
+        expectedFields: e.value,
+        expectedUpdatedBy: repo.actor,
+      ).then((stamp) => MapEntry(e.key, stamp)),
+  ]);
+  return Map<String, FreshCommitStamp>.fromEntries(entries);
+}
+
+Future<DateTime?> _rollbackSeasonWorkspaceWrite(
   AdminBackend repo, {
   required String seasonPath,
-  required String seasonId,
   required bool seasonExistedBefore,
-  required Map<String, Set<String>> writtenKeysByPath,
+  required Map<String, Map<String, dynamic>> writtenDocs,
   required Map<String, Map<String, dynamic>?> preSave,
-  required DateTime? committedSeasonUpdatedAt,
+  required Map<String, FreshCommitStamp> committedStamps,
+  required DateTime rollbackAt,
 }) async {
+  final skippedPaths = <String>[];
+  Map<String, dynamic>? restoredSeasonFields;
   try {
-    final paths = writtenKeysByPath.keys.toList();
-    if (!paths.contains(seasonPath)) paths.add(seasonPath);
+    final paths = writtenDocs.keys.toList();
     await repo.saveDocsFresh(paths, (current) {
-      if (committedSeasonUpdatedAt != null &&
-          isStaleDoc(current[seasonPath], expectedExists: true, expectedUpdatedAt: committedSeasonUpdatedAt)) {
-        return const {};
-      }
+      skippedPaths.clear();
+      restoredSeasonFields = null;
       final restore = <String, Map<String, dynamic>>{};
-      for (final entry in writtenKeysByPath.entries) {
+      for (final entry in writtenDocs.entries) {
         final path = entry.key;
-        if (path == seasonPath && !seasonExistedBefore) continue;
-        final pre = preSave[path];
-        if (pre == null) continue;
-        final fields = <String, dynamic>{
-          for (final k in entry.value)
-            if (k != 'updatedAt' && k != 'updatedBy')
-              k: pre.containsKey(k) ? pre[k] : revisionDeleteField,
-        };
-        if (fields.isNotEmpty) restore[path] = fields;
+        final stamp = committedStamps[path];
+        final expectedStamp = (stamp == null || stamp.mismatched) ? null : stamp.updatedAt;
+        if (expectedStamp == null ||
+            isStaleDoc(current[path], expectedExists: true, expectedUpdatedAt: expectedStamp) ||
+            !docMatchesWrittenFields(current[path], entry.value, expectedUpdatedBy: repo.actor)) {
+          skippedPaths.add(path);
+          continue;
+        }
+        if (path == seasonPath && !seasonExistedBefore) {
+          restore[path] = {'active': false, 'deletedAt': rollbackAt};
+          continue;
+        }
+        final fields = _restoredFieldsFor(preSave[path], entry.value);
+        if (fields == null) {
+          skippedPaths.add(path);
+          continue;
+        }
+        restore[path] = fields;
+        if (path == seasonPath) restoredSeasonFields = fields;
       }
       return restore;
     });
-    if (!seasonExistedBefore && writtenKeysByPath.containsKey(seasonPath)) {
-      await repo.delete('seasons', seasonId);
+    if (skippedPaths.isNotEmpty) {
+      ErrorReporting.capture(
+        StateError('Incomplete season rollback; skipped: ${skippedPaths.join(', ')}'),
+        StackTrace.current,
+        section: 'admin.seasons',
+      );
     }
+    if (seasonExistedBefore && restoredSeasonFields != null) {
+      final recovered = await readFreshUpdatedAt(
+        repo,
+        seasonPath,
+        previousUpdatedAt: committedStamps[seasonPath]?.updatedAt,
+        expectedFields: restoredSeasonFields,
+        expectedUpdatedBy: repo.actor,
+      );
+      return recovered.mismatched ? null : recovered.updatedAt;
+    }
+    return null;
   } catch (e, st) {
     ErrorReporting.capture(e, st, section: 'admin.seasons');
+    return null;
   }
 }
 
 /// Commits `seasons/{id}`, staged `settings/features.seasonPreset`, and any
 /// linked `liturgies/*` writes atomically when total ops fit in
-/// [AdminRepository.maxBatchOps], or chunks `liturgies/*` with a best-effort
-/// compensating rollback on failure. Rejects stale concurrent edits on
-/// `seasons/{id}` with [StaleDocumentException].
+/// [AdminRepository.maxBatchOps], or chunks `liturgies/*` with a per-document
+/// freshness-guarded compensating rollback on failure (earlier committed
+/// liturgy chunks are not reverted; unedited new seasons are soft-deleted
+/// atomically inside the rollback transaction). Rejects stale concurrent edits
+/// on `seasons/{id}` with [StaleDocumentException].
 Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   AdminBackend repo,
   Season season,
@@ -385,7 +461,7 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   final ownsPreset = existing?.seasonId == season.id;
   final isUnownedDraft = !season.active && !ownsPreset;
   if (isUnownedDraft && seasonPayload.isEmpty && !hasLiturgies) {
-    return (blockedByOtherPreset: false, updatedAt: expectedUpdatedAt);
+    return (blockedByOtherPreset: false, updatedAt: expectedUpdatedAt, mismatched: false);
   }
   final expiredOther = season.active ? _expiredOtherSeasonId(existing, season.id, now) : null;
   final foldLiturgies = _shouldFoldSeasonLiturgies(
@@ -395,7 +471,7 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   );
   var blocked = false;
   final preSave = <String, Map<String, dynamic>?>{};
-  final writtenKeysByPath = <String, Set<String>>{};
+  final writtenDocs = <String, Map<String, dynamic>>{};
   await repo.saveDocsFresh(
     ['settings/features', seasonPath, if (expiredOther != null) 'seasons/$expiredOther'],
     (cur) {
@@ -420,9 +496,9 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
       preSave
         ..clear()
         ..addAll({for (final e in cur.entries) e.key: e.value == null ? null : Map<String, dynamic>.of(e.value!)});
-      writtenKeysByPath
+      writtenDocs
         ..clear()
-        ..addAll({for (final e in docs.entries) e.key: Set<String>.of(e.value.keys)});
+        ..addAll({for (final e in docs.entries) e.key: Map<String, dynamic>.of(e.value)});
       if (foldLiturgies) {
         for (final e in liturgyUpdates.entries) {
           docs['${e.key.$1}/${e.key.$2}'] = e.value;
@@ -431,28 +507,48 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
       return docs;
     },
   );
-  final committedUpdatedAt = writtenKeysByPath.containsKey(seasonPath)
-      ? await readFreshUpdatedAt(repo, seasonPath, previousUpdatedAt: expectedUpdatedAt)
-      : expectedUpdatedAt;
   if (!foldLiturgies && hasLiturgies) {
+    final stamps = await _readCommittedStamps(repo, writtenDocs, preSave);
+    if (stamps[seasonPath]?.mismatched == true) {
+      throw StaleDocumentException(seasonPath);
+    }
     try {
       await batchWriteChunked(repo, updates: liturgyUpdates, deletes: liturgyDeletes);
-    } catch (_) {
-      if (writtenKeysByPath.isNotEmpty) {
-        await _rollbackSeasonWorkspaceWrite(
-          repo,
-          seasonPath: seasonPath,
-          seasonId: season.id,
-          seasonExistedBefore: expectedExists,
-          writtenKeysByPath: writtenKeysByPath,
-          preSave: preSave,
-          committedSeasonUpdatedAt: committedUpdatedAt,
-        );
-      }
-      rethrow;
+    } catch (err) {
+      final recovered = writtenDocs.isEmpty
+          ? null
+          : await _rollbackSeasonWorkspaceWrite(
+              repo,
+              seasonPath: seasonPath,
+              seasonExistedBefore: expectedExists,
+              writtenDocs: writtenDocs,
+              preSave: preSave,
+              committedStamps: stamps,
+              rollbackAt: now.toUtc(),
+            );
+      throw SeasonWorkspaceRollbackException(err, recoveredUpdatedAt: recovered);
     }
+    final seasonStamp = stamps[seasonPath];
+    return (
+      blockedByOtherPreset: blocked,
+      updatedAt: writtenDocs.containsKey(seasonPath) ? seasonStamp?.updatedAt : expectedUpdatedAt,
+      mismatched: seasonStamp?.mismatched ?? false,
+    );
   }
-  return (blockedByOtherPreset: blocked, updatedAt: committedUpdatedAt);
+  final seasonStamp = writtenDocs.containsKey(seasonPath)
+      ? await readFreshUpdatedAt(
+          repo,
+          seasonPath,
+          previousUpdatedAt: expectedUpdatedAt,
+          expectedFields: writtenDocs[seasonPath],
+          expectedUpdatedBy: repo.actor,
+        )
+      : (updatedAt: expectedUpdatedAt, mismatched: false);
+  return (
+    blockedByOtherPreset: blocked,
+    updatedAt: seasonStamp.updatedAt,
+    mismatched: seasonStamp.mismatched,
+  );
 }
 
 /// Restores an applied preset for [seasonId] atomically.
