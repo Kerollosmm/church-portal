@@ -11,30 +11,184 @@ import 'admin_strings.dart';
 import 'session_policy_stub.dart' if (dart.library.js_interop) 'session_policy_web.dart' as focus_impl;
 import 'unsaved_guard.dart';
 
-/// Pure idle-timeout policy for shared office admin sessions (P1-13, D1).
+/// Shared office PC idle limit (PR-23.5).
+const Duration kSharedIdleLimit = Duration(minutes: 30);
+
+/// Shared office PC hard absolute session lifetime (PR-23.5).
+const Duration kSharedAbsoluteCeiling = Duration(hours: 8);
+
+/// Personal device ("Remember me") hard absolute session lifetime (PR-23.5).
+/// Mirrors the server-side `sessionFresh()` 14-day `auth_time` rule.
+const Duration kPersonalAbsoluteCeiling = Duration(days: 14);
+
+/// Upper bound for a single JS `setTimeout` step so 32-bit delays never overflow.
+const Duration kMaxTimerChunk = Duration(days: 24);
+
+/// Per-tab `sessionStorage` marker preventing another tab from upgrading a
+/// shared-PC tab into personal-device persistence.
+const String kSharedTabSessionKey = 'admin_shared_tab';
+
+/// Why an admin session ended.
+enum AdminSignOutReason {
+  manual,
+  idleExpired,
+  ceilingExpired,
+  signOutFailed,
+}
+
+VoidCallback? _beforeForceSignOutHook;
+
+/// Registers a synchronous pre-sign-out hook (used by draft storage to wipe
+/// cached edits before network sign-out without introducing circular imports).
+void registerBeforeForceSignOut(VoidCallback? callback) => _beforeForceSignOutHook = callback;
+
+/// Invokes the registered pre-sign-out cleanup hook if present.
+void runBeforeForceSignOut() => _beforeForceSignOutHook?.call();
+
+/// Versioned `localStorage` key scoped to one Auth session `(uid, authTimeMs)`.
+String rememberMeStorageKey(String uid, int authTimeMs) => 'admin_remember_v2:$uid:$authTimeMs';
+
+/// Cross-tab safe storage for personal-device opt-in (PR-23.5).
+///
+/// Personal opt-in survives browser restarts via `(uid, authTimeMs)` in
+/// `localStorage`, while a per-tab `sessionStorage` marker keeps a shared-PC
+/// tab isolated if another tab signs in with "Remember me".
+class RememberMeStorage {
+  final String? Function(String key) readLocal;
+  final void Function(String key, String value) writeLocal;
+  final void Function(String key) removeLocal;
+  final String? Function(String key) readSession;
+  final void Function(String key, String value) writeSession;
+  final void Function(String key) removeSession;
+
+  const RememberMeStorage({
+    required this.readLocal,
+    required this.writeLocal,
+    required this.removeLocal,
+    required this.readSession,
+    required this.writeSession,
+    required this.removeSession,
+  });
+
+  /// Records the user's persistence choice for the newly signed-in session.
+  void recordSignIn({required String uid, required int authTimeMs, required bool rememberMe}) {
+    final key = rememberMeStorageKey(uid, authTimeMs);
+    if (rememberMe) {
+      removeSession(kSharedTabSessionKey);
+      writeLocal(key, '1');
+      return;
+    }
+    writeSession(kSharedTabSessionKey, '1');
+    removeLocal(key);
+  }
+
+  /// Resolves whether the current tab should treat `(uid, authTimeMs)` as a
+  /// personal device, keeping shared tabs isolated from other tabs' opt-ins.
+  bool resolveForSession({required String uid, required int authTimeMs}) {
+    if (readSession(kSharedTabSessionKey) == '1') return false;
+    return readLocal(rememberMeStorageKey(uid, authTimeMs)) == '1';
+  }
+
+  /// Clears stored markers for the specified session on sign-out.
+  void clearForSession({required String uid, required int authTimeMs}) {
+    removeSession(kSharedTabSessionKey);
+    removeLocal(rememberMeStorageKey(uid, authTimeMs));
+  }
+}
+
+/// Computes clock-skew-safe session age without comparing server [authTime]
+/// directly against the local PC wall clock.
+Duration computeSessionAge({
+  required DateTime authTime,
+  required DateTime issuedAtTime,
+  required Duration stopwatchElapsed,
+  required DateTime tokenLoadedLocalWall,
+  required DateTime localWallNow,
+}) {
+  final rawServerAge = issuedAtTime.toUtc().difference(authTime.toUtc());
+  final serverAge = rawServerAge.isNegative ? Duration.zero : rawServerAge;
+  final rawWallElapsed = localWallNow.difference(tokenLoadedLocalWall);
+  final wallElapsed = rawWallElapsed.isNegative ? Duration.zero : rawWallElapsed;
+  final elapsed = stopwatchElapsed > wallElapsed ? stopwatchElapsed : wallElapsed;
+  return serverAge + elapsed;
+}
+
+/// Anchors session age to server `(authTime, issuedAtTime)` plus monotonic
+/// stopwatch and local wall-clock delta across OS sleep.
+class SessionAgeAnchor {
+  final DateTime authTime;
+  final DateTime issuedAtTime;
+  final DateTime loadedLocalWall;
+  final Stopwatch _stopwatch;
+  final DateTime Function() _localNow;
+
+  SessionAgeAnchor({
+    required this.authTime,
+    required this.issuedAtTime,
+    DateTime Function()? localNow,
+    Stopwatch? stopwatch,
+  })  : _localNow = localNow ?? DateTime.now,
+        _stopwatch = stopwatch ?? (Stopwatch()..start()),
+        loadedLocalWall = (localNow ?? DateTime.now)();
+
+  /// Returns the current clock-skew-safe session age.
+  Duration currentAge() => computeSessionAge(
+        authTime: authTime,
+        issuedAtTime: issuedAtTime,
+        stopwatchElapsed: _stopwatch.elapsed,
+        tokenLoadedLocalWall: loadedLocalWall,
+        localWallNow: _localNow(),
+      );
+}
+
+/// Idle and absolute-lifetime policy for admin sessions (P1-13, PR-23.5).
 class SessionPolicy {
-  final Duration idleLimit;
+  final Duration? idleLimit;
+  final Duration absoluteCeiling;
   final Duration warnBefore;
   final Duration confirmTimeout;
 
   const SessionPolicy({
-    this.idleLimit = const Duration(minutes: 30),
+    this.idleLimit = kSharedIdleLimit,
+    this.absoluteCeiling = kSharedAbsoluteCeiling,
     this.warnBefore = const Duration(seconds: 60),
     this.confirmTimeout = const Duration(seconds: 60),
   });
 
-  Duration get warnAt => idleLimit > warnBefore ? idleLimit - warnBefore : Duration.zero;
+  /// Shared office PC policy: 30-minute idle limit and 8-hour ceiling.
+  const SessionPolicy.shared()
+      : idleLimit = kSharedIdleLimit,
+        absoluteCeiling = kSharedAbsoluteCeiling,
+        warnBefore = const Duration(seconds: 60),
+        confirmTimeout = const Duration(seconds: 60);
+
+  /// Personal device policy: no idle limit and 14-day ceiling.
+  const SessionPolicy.personal()
+      : idleLimit = null,
+        absoluteCeiling = kPersonalAbsoluteCeiling,
+        warnBefore = const Duration(seconds: 60),
+        confirmTimeout = const Duration(seconds: 60);
+
+  Duration get warnAt {
+    final limit = idleLimit;
+    if (limit == null) return Duration.zero;
+    return limit > warnBefore ? limit - warnBefore : Duration.zero;
+  }
 }
 
-/// Tracks pointer and keyboard activity around the dashboard when [enabled] is
-/// true (shared device / "Remember me" unticked), warns [SessionPolicy.warnBefore]
-/// before [SessionPolicy.idleLimit], and signs out cleanly after checking
-/// [unsaved] edits.
+/// Tracks activity and absolute session lifetime for `/admin`.
+///
+/// On expiry (idle or ceiling, including wake from OS sleep with dirty edits),
+/// this guard skips `confirmDiscardChanges`, invokes [onBeforeForceSignOut] and
+/// [runBeforeForceSignOut], and calls [onSignOutWithReason] (or [onSignOut]).
 class AdminSessionGuard extends StatefulWidget {
   final bool enabled;
   final SessionPolicy policy;
   final UnsavedGuardRegistry unsaved;
   final VoidCallback onSignOut;
+  final void Function(AdminSignOutReason reason)? onSignOutWithReason;
+  final VoidCallback? onBeforeForceSignOut;
+  final SessionAgeAnchor? sessionAgeAnchor;
   final DateTime Function()? now;
   final Widget child;
 
@@ -45,6 +199,9 @@ class AdminSessionGuard extends StatefulWidget {
     required this.onSignOut,
     required this.child,
     this.policy = const SessionPolicy(),
+    this.onSignOutWithReason,
+    this.onBeforeForceSignOut,
+    this.sessionAgeAnchor,
     this.now,
   });
 
@@ -55,27 +212,35 @@ class AdminSessionGuard extends StatefulWidget {
 class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindingObserver {
   Timer? _warnTimer;
   Timer? _signOutTimer;
+  Timer? _ceilingTimer;
   Timer? _countdownTimer;
-  Timer? _confirmTimer;
   DateTime? _lastActivityAt;
-  DateTime? _confirmShownAt;
-  void Function(bool discard)? _dismissConfirmDialog;
+  late DateTime _sessionStartedAt = _now();
   VoidCallback? _removeFocusListener;
   OverlayEntry? _warningOverlay;
   bool _overlayInsertScheduled = false;
   bool _warning = false;
-  bool _confirmingUnsaved = false;
   bool _listenersAttached = false;
+  bool _forceSigningOut = false;
+  int _timerGen = 0;
+  int _ceilingGen = 0;
   int _secondsLeft = 0;
 
   DateTime _now() => (widget.now ?? DateTime.now)();
+
+  Duration _currentSessionAge() {
+    final anchor = widget.sessionAgeAnchor;
+    if (anchor != null) return anchor.currentAge();
+    final elapsed = _now().difference(_sessionStartedAt);
+    return elapsed.isNegative ? Duration.zero : elapsed;
+  }
 
   @override
   void initState() {
     super.initState();
     if (widget.enabled) {
       _attachListeners();
-      _resetTimers();
+      _resetAllTimers();
     }
   }
 
@@ -83,25 +248,27 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
   void didUpdateWidget(covariant AdminSessionGuard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.enabled && !oldWidget.enabled) {
+      _forceSigningOut = false;
+      _sessionStartedAt = _now();
       _attachListeners();
-      _resetTimers();
+      _resetAllTimers();
     } else if (!widget.enabled && oldWidget.enabled) {
       _detachListeners();
-      _cancelTimers();
+      _cancelAllTimers();
       _lastActivityAt = null;
-      _dismissConfirmDialog?.call(false);
       _setWarning(false);
-    } else if (widget.enabled && widget.policy != oldWidget.policy) {
-      _resetTimers();
+    } else if (widget.enabled &&
+        (widget.policy != oldWidget.policy || widget.sessionAgeAnchor != oldWidget.sessionAgeAnchor)) {
+      _forceSigningOut = false;
+      _resetAllTimers();
     }
   }
 
   @override
   void dispose() {
     _detachListeners();
-    _cancelTimers();
+    _cancelAllTimers();
     _removeWarningOverlay();
-    _dismissConfirmDialog = null;
     super.dispose();
   }
 
@@ -146,15 +313,25 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
     return false;
   }
 
-  void _cancelTimers() {
+  void _cancelIdleTimers() {
+    _timerGen++;
     _warnTimer?.cancel();
     _warnTimer = null;
     _signOutTimer?.cancel();
     _signOutTimer = null;
     _countdownTimer?.cancel();
     _countdownTimer = null;
-    _confirmTimer?.cancel();
-    _confirmTimer = null;
+  }
+
+  void _cancelCeilingTimer() {
+    _ceilingGen++;
+    _ceilingTimer?.cancel();
+    _ceilingTimer = null;
+  }
+
+  void _cancelAllTimers() {
+    _cancelIdleTimers();
+    _cancelCeilingTimer();
   }
 
   void _setWarning(bool visible, {int? secondsLeft}) {
@@ -207,81 +384,135 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
   }
 
   void _recordActivity() {
-    if (!mounted || !widget.enabled || _confirmingUnsaved) return;
+    if (!mounted || !widget.enabled || _forceSigningOut) return;
+    if (_checkCeilingExpired()) return;
+    final limit = widget.policy.idleLimit;
+    if (limit == null) return;
     final last = _lastActivityAt;
-    if (last != null && _now().difference(last) >= widget.policy.idleLimit) {
-      _onIdleLimit();
+    if (last != null && _now().difference(last) >= limit) {
+      _forceSignOut(AdminSignOutReason.idleExpired);
       return;
     }
     if (_warning) {
       _setWarning(false);
     }
-    _resetTimers();
+    _resetIdleTimers();
   }
 
-  void _resetTimers() {
-    _cancelTimers();
-    if (!widget.enabled) {
+  void _resetAllTimers() {
+    _resetCeilingTimer();
+    _resetIdleTimers();
+  }
+
+  void _resetCeilingTimer() {
+    _cancelCeilingTimer();
+    if (!widget.enabled || _forceSigningOut) return;
+    final remaining = widget.policy.absoluteCeiling - _currentSessionAge();
+    if (remaining <= Duration.zero) {
+      if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+        final gen = _ceilingGen;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !widget.enabled || _forceSigningOut || gen != _ceilingGen) return;
+          _forceSignOut(AdminSignOutReason.ceilingExpired);
+        });
+        return;
+      }
+      _forceSignOut(AdminSignOutReason.ceilingExpired);
+      return;
+    }
+    _scheduleCeilingStep(remaining, _ceilingGen);
+  }
+
+  void _scheduleCeilingStep(Duration remaining, int gen) {
+    if (!mounted || !widget.enabled || _forceSigningOut || gen != _ceilingGen) return;
+    final isChunk = remaining > kMaxTimerChunk;
+    final step = isChunk ? kMaxTimerChunk : remaining;
+    _ceilingTimer = Timer(step, () {
+      if (!mounted || !widget.enabled || _forceSigningOut || gen != _ceilingGen) return;
+      final nextRemaining = widget.policy.absoluteCeiling - _currentSessionAge();
+      if (nextRemaining <= Duration.zero) {
+        _forceSignOut(AdminSignOutReason.ceilingExpired);
+        return;
+      }
+      _scheduleCeilingStep(nextRemaining, gen);
+    });
+  }
+
+  bool _checkCeilingExpired() {
+    if (_currentSessionAge() >= widget.policy.absoluteCeiling) {
+      _forceSignOut(AdminSignOutReason.ceilingExpired);
+      return true;
+    }
+    return false;
+  }
+
+  void _resetIdleTimers() {
+    _cancelIdleTimers();
+    final limit = widget.policy.idleLimit;
+    if (!widget.enabled || _forceSigningOut || limit == null) {
       _lastActivityAt = null;
+      if (_warning) _setWarning(false);
       return;
     }
     _lastActivityAt = _now();
-    _scheduleFromElapsed(Duration.zero);
+    _scheduleIdleFromElapsed(Duration.zero);
   }
 
-  void _scheduleFromElapsed(Duration elapsed) {
-    _warnTimer?.cancel();
-    _warnTimer = null;
-    _signOutTimer?.cancel();
-    _signOutTimer = null;
-    _countdownTimer?.cancel();
-    _countdownTimer = null;
-
-    final policy = widget.policy;
-    if (elapsed >= policy.idleLimit) {
-      _onIdleLimit();
+  void _scheduleIdleFromElapsed(Duration elapsed) {
+    _cancelIdleTimers();
+    final limit = widget.policy.idleLimit;
+    if (limit == null) return;
+    if (elapsed >= limit) {
+      _forceSignOut(AdminSignOutReason.idleExpired);
       return;
     }
-    final untilSignOut = policy.idleLimit - elapsed;
-    if (elapsed >= policy.warnAt) {
-      final remaining = untilSignOut.inSeconds;
-      _setWarning(true, secondsLeft: remaining);
+    final gen = _timerGen;
+    final untilSignOut = limit - elapsed;
+    if (elapsed >= widget.policy.warnAt) {
+      _setWarning(true, secondsLeft: untilSignOut.inSeconds);
       _startCountdown();
-      _signOutTimer = Timer(untilSignOut, _onIdleLimit);
+      _signOutTimer = _chunkedDelay(untilSignOut, gen, () => _forceSignOut(AdminSignOutReason.idleExpired));
       return;
     }
-    if (_warning) {
-      _setWarning(false);
-    }
-    _secondsLeft = policy.warnBefore.inSeconds;
-    _warnTimer = Timer(policy.warnAt - elapsed, _showWarning);
-    _signOutTimer = Timer(untilSignOut, _onIdleLimit);
+    if (_warning) _setWarning(false);
+    _secondsLeft = widget.policy.warnBefore.inSeconds;
+    _warnTimer = _chunkedDelay(widget.policy.warnAt - elapsed, gen, _showWarning);
+    _signOutTimer = _chunkedDelay(untilSignOut, gen, () => _forceSignOut(AdminSignOutReason.idleExpired));
+  }
+
+  Timer _chunkedDelay(Duration delay, int gen, VoidCallback onDone) {
+    final isChunk = delay > kMaxTimerChunk;
+    final step = isChunk ? kMaxTimerChunk : delay;
+    return Timer(step, () {
+      if (!mounted || !widget.enabled || _forceSigningOut || gen != _timerGen) return;
+      if (!isChunk) {
+        onDone();
+        return;
+      }
+      _checkWallClock();
+    });
   }
 
   void _checkWallClock() {
-    if (!mounted || !widget.enabled) return;
-    if (_confirmingUnsaved) {
-      final shownAt = _confirmShownAt;
-      if (shownAt != null && _now().difference(shownAt) >= widget.policy.confirmTimeout) {
-        _confirmTimer?.cancel();
-        _confirmTimer = null;
-        _dismissConfirmDialog?.call(true);
-      }
-      return;
-    }
+    if (!mounted || !widget.enabled || _forceSigningOut) return;
+    if (_checkCeilingExpired()) return;
+    _resetCeilingTimer();
+    final limit = widget.policy.idleLimit;
     final last = _lastActivityAt;
-    if (last == null) return;
+    if (limit == null || last == null) return;
     final elapsed = _now().difference(last);
     if (elapsed.isNegative) {
-      _resetTimers();
+      _resetIdleTimers();
       return;
     }
-    _scheduleFromElapsed(elapsed);
+    _scheduleIdleFromElapsed(elapsed);
   }
 
   void _showWarning() {
-    if (!mounted || !widget.enabled || _confirmingUnsaved) return;
-    final remaining = (widget.policy.idleLimit - widget.policy.warnAt).inSeconds;
+    if (!mounted || !widget.enabled || _forceSigningOut) return;
+    final limit = widget.policy.idleLimit;
+    if (limit == null) return;
+    final remaining = (limit - widget.policy.warnAt).inSeconds;
     _setWarning(true, secondsLeft: remaining);
     _startCountdown();
   }
@@ -297,40 +528,19 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
     });
   }
 
-  Future<void> _onIdleLimit() async {
-    _warnTimer?.cancel();
-    _warnTimer = null;
-    _signOutTimer?.cancel();
-    _signOutTimer = null;
-    _countdownTimer?.cancel();
-    _countdownTimer = null;
-    if (!mounted || !widget.enabled || _confirmingUnsaved) return;
+  void _forceSignOut(AdminSignOutReason reason) {
+    if (_forceSigningOut) return;
+    _forceSigningOut = true;
+    _cancelAllTimers();
     if (_warning) _setWarning(false);
-    if (!widget.unsaved.isDirty) {
-      widget.onSignOut();
+    widget.onBeforeForceSignOut?.call();
+    runBeforeForceSignOut();
+    final withReason = widget.onSignOutWithReason;
+    if (withReason != null) {
+      withReason(reason);
       return;
     }
-    _confirmingUnsaved = true;
-    _confirmShownAt = _now();
-    _confirmTimer?.cancel();
-    _confirmTimer = Timer(widget.policy.confirmTimeout, () {
-      _dismissConfirmDialog?.call(true);
-    });
-    final discard = await confirmDiscardChanges(
-      context,
-      onOpen: (dismiss) => _dismissConfirmDialog = dismiss,
-    );
-    _confirmTimer?.cancel();
-    _confirmTimer = null;
-    _confirmShownAt = null;
-    _dismissConfirmDialog = null;
-    _confirmingUnsaved = false;
-    if (!mounted || !widget.enabled) return;
-    if (discard) {
-      widget.onSignOut();
-    } else {
-      _resetTimers();
-    }
+    widget.onSignOut();
   }
 
   Widget _buildWarningBanner(BuildContext overlayContext) {

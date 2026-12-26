@@ -1484,6 +1484,24 @@ const Map<String, List<String>> adminStrings = {
     'تعذّر إتمام الطلب الآن. حاول مرة أخرى بعد قليل.',
     'Could not complete the request right now. Please try again shortly.',
   ],
+  // Phase 23 (PR-23.5): Session lifetime bounds & fail-closed sign-out copy (Western digits)
+  'signOutReasonIdle': [
+    'تم تسجيل الخروج تلقائيًا بعد 30 دقيقة من عدم النشاط لحماية الحساب.',
+    'Signed out automatically after 30 minutes of inactivity.',
+  ],
+  'signOutReasonCeiling': [
+    'انتهت مدة الجلسة المسموح بها. يرجى تسجيل الدخول مرة أخرى.',
+    'Your session reached its maximum lifetime. Please sign in again.',
+  ],
+  'signOutFailedTitle': [
+    'تعذّر إنهاء الجلسة على الخادم',
+    'Could not complete sign-out',
+  ],
+  'signOutFailedBody': [
+    'تم إغلاق لوحة التحكم مؤقتًا لحماية البيانات. تحقق من الاتصال وأعد المحاولة لإنهاء الجلسة.',
+    'The dashboard is locked for safety. Check your connection and retry signing out.',
+  ],
+  'retrySignOut': ['إعادة محاولة الخروج', 'Retry sign-out'],
 };
 
 

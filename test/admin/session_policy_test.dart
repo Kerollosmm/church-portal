@@ -151,7 +151,7 @@ void main() {
       expect(signedOut, 0);
     });
 
-    testWidgets('AdminSessionGuard asks before signing out when form is dirty and warning fits 320px at 200%', (tester) async {
+    testWidgets('AdminSessionGuard skips discard dialog on dirty idle expiry and warning fits 320px at 200%', (tester) async {
       tester.view.physicalSize = const Size(320, 600);
       tester.view.devicePixelRatio = 1;
       tester.platformDispatcher.textScaleFactorTestValue = 2.0;
@@ -159,14 +159,15 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
       final unsaved = UnsavedGuardRegistry()..register('doc-1');
-      var signedOut = 0;
+      final events = <String>[];
 
       await tester.pumpWidget(adminTestApp(
         Scaffold(
           body: AdminSessionGuard(
             enabled: true,
             unsaved: unsaved,
-            onSignOut: () => signedOut++,
+            onBeforeForceSignOut: () => events.add('wipe'),
+            onSignOut: () => events.add('signout'),
             child: const Center(child: Text('Dirty Form')),
           ),
         ),
@@ -178,26 +179,14 @@ void main() {
       expect(find.byKey(const ValueKey('session-idle-warning')), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      // Advance past 30m limit -> shows unsaved edits confirmation instead of signing out immediately
+      // Advance past 30m limit -> skips confirmDiscardChanges, wipes drafts, and signs out immediately
       await tester.pump(const Duration(minutes: 1));
       await tester.pumpAndSettle();
-      expect(signedOut, 0);
-      expect(find.text('متابعة التعديل'), findsOneWidget);
-
-      // Choosing «متابعة التعديل» keeps user signed in and resets timer
-      await tester.tap(find.text('متابعة التعديل'));
-      await tester.pumpAndSettle();
-      expect(signedOut, 0);
-
-      // Let 30m elapse again and choose «تجاهل» -> signs out
-      await tester.pump(const Duration(minutes: 30));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('تجاهل'));
-      await tester.pumpAndSettle();
-      expect(signedOut, 1);
+      expect(find.text('متابعة التعديل'), findsNothing);
+      expect(events, ['wipe', 'signout']);
     });
 
-    testWidgets('AdminSessionGuard auto-signs out after 60s when dirty discard dialog goes unanswered', (tester) async {
+    testWidgets('AdminSessionGuard forces immediate sign-out on dirty idle expiry without waiting 60s', (tester) async {
       final unsaved = UnsavedGuardRegistry()..register('doc-1');
       var signedOut = 0;
 
@@ -214,17 +203,6 @@ void main() {
       ));
 
       await tester.pump(const Duration(minutes: 30));
-      await tester.pumpAndSettle();
-      expect(signedOut, 0);
-      expect(find.text('متابعة التعديل'), findsOneWidget);
-
-      // Still waiting before 60s elapses
-      await tester.pump(const Duration(seconds: 58));
-      expect(signedOut, 0);
-      expect(find.text('متابعة التعديل'), findsOneWidget);
-
-      // At 60s unanswered, dialog is dismissed and sign-out fires
-      await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(signedOut, 1);
       expect(find.text('متابعة التعديل'), findsNothing);
@@ -305,12 +283,6 @@ void main() {
       fakeNow = fakeNow.add(const Duration(minutes: 31));
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
-      expect(signedOut, 0);
-      expect(find.text('متابعة التعديل'), findsOneWidget);
-
-      fakeNow = fakeNow.add(const Duration(seconds: 61));
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pumpAndSettle();
       expect(signedOut, 1);
       expect(find.text('متابعة التعديل'), findsNothing);
     });
@@ -326,7 +298,7 @@ void main() {
       _testIdleWarningAbovePushedRoutesAt320x200,
     );
     testWidgets(
-      'idle limit confirms discard above dirty pushed DocEditor, honors Keep editing / Discard, and auto-signs out after 60s',
+      'idle limit skips discard dialog above dirty pushed DocEditor, signs out immediately, and pops DocEditor',
       _testIdleLimitConfirmAndTimeoutOnPushedDocEditor,
     );
     testWidgets(
@@ -517,42 +489,10 @@ Future<void> _testIdleLimitConfirmAndTimeoutOnPushedDocEditor(WidgetTester teste
   await tester.enterText(find.byKey(const Key('field-name')), 'تعديل غير محفوظ');
   await tester.pump();
 
-  // 30m idle on dirty pushed DocEditor opens discard confirmation above the editor
+  // 30m idle on dirty pushed DocEditor skips discard dialog, pops DocEditor, and signs out immediately
   await tester.pump(const Duration(minutes: 30));
   await tester.pumpAndSettle();
-  expect(find.byKey(const ValueKey('discard-keep')), findsOneWidget);
-  expect(find.byType(AdminLoginForm), findsNothing);
-
-  // Keep editing cancels sign-out and preserves draft
-  await tester.tap(find.byKey(const ValueKey('discard-keep')));
-  await tester.pumpAndSettle();
-  expect(find.byType(DocEditor), findsOneWidget);
-
-  // Next 30m idle -> Discard signs out cleanly and pops DocEditor
-  await tester.pump(const Duration(minutes: 30));
-  await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const ValueKey('discard-confirm')));
-  await tester.pumpAndSettle();
-  expect(find.byType(DocEditor), findsNothing);
-  expect(find.byType(AdminLoginForm), findsOneWidget);
-  expect(debugDirtyTokenCount, 0);
-
-  // Sign back in and verify 60s unanswered confirm timeout auto-signs out and pops DocEditor
-  await tester.enterText(find.byKey(const ValueKey('login-email')), 'servant@church.org');
-  await tester.enterText(find.byKey(const ValueKey('login-password')), 'secret123');
-  await tester.tap(find.byKey(const ValueKey('login-submit')));
-  await tester.pumpAndSettle();
-
-  await _openFirstListItem(tester, 'أبونا مرقس');
-  await tester.enterText(find.byKey(const Key('field-name')), 'تعديل مهمل');
-  await tester.pump();
-
-  await tester.pump(const Duration(minutes: 30));
-  await tester.pumpAndSettle();
-  expect(find.byKey(const ValueKey('discard-keep')), findsOneWidget);
-
-  await tester.pump(const Duration(seconds: 60));
-  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('discard-keep')), findsNothing);
   expect(find.byType(DocEditor), findsNothing);
   expect(find.byType(AdminLoginForm), findsOneWidget);
   expect(debugDirtyTokenCount, 0);

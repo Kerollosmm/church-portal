@@ -27,12 +27,25 @@ const _allTaskKeys = [
   'task-donations',
 ];
 
+class _FakeIdTokenResult implements IdTokenResult {
+  final DateTime now = DateTime.now().toUtc();
+  @override
+  DateTime? get authTime => now;
+  @override
+  DateTime? get issuedAtTime => now;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _FakeUser implements User {
   @override
   String get uid => 'u-wave4c';
 
   @override
   String? get email => 'owner@church.org';
+
+  @override
+  Future<IdTokenResult> getIdTokenResult([bool forceRefresh = false]) async => _FakeIdTokenResult();
 
   @override
   Future<String?> getIdToken([bool forceRefresh = false]) async => 'tok';
