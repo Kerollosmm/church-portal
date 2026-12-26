@@ -187,6 +187,7 @@ render with `PageBody` (+ `Footer`). Content comes from Riverpod providers (hidd
 - Priests (`PriestCard`: avatar/photo, name (`nameEn` in English if set), rank «قمص/قس», ordination date, hegumen
   date, repose date «تاريخ النياحة / Departed» (`departedDate`, BUG-08), bio) — section `priests` (status ≠ departed); departed fathers on a cream card — section
   `departedPriests` (shown only if any).
+- **Shared test/draft/placeholder filtering (PR-24.1):** `Alert.fromMap` strips pending placeholders via `stripPendingPlaceholders(...)`. Pure-Dart guards `isTestOrDraftPriest`, `isTestOrDraftSaint`, and `isTestOrDraftAlert` (in `lib/domain/models.dart`) exclude empty, pending-only, and Arabic/English test/draft/WIP records (handling hamza variants and clerical prefixes for priests) across `alertsProvider`, `priestsProvider`, `saintsProvider`, `newsArchivePage` (Firestore and Seed), and `sitemap.dart`, while `/admin` continues to show them and `AboutPage` keeps its `!isTestOrDraftPriest` check as defense-in-depth.
 
 ### `/mass-schedule` — `mass_schedule_page.dart` `MassSchedulePage`
 - `AlertBanner`, `NextMassCard` (no «times pending» banner since ADR-046).
@@ -687,6 +688,7 @@ Accepts Arabic-Indic/Persian digits, spaces, parentheses, dots, hyphens/en-dashe
 - If `currentBuild < minSupportedBuild`, the update is mandatory and non-dismissable.
 - Tapping «تحديث الآن» opens `UpdateSheet` displaying Arabic release notes, file size, download progress bar with speed/percentage, and triggers APK installation via Android `FileProvider`; forced updates wrap the sheet in `PopScope(canPop: false)`, and resuming from Settings in `permissionNeeded` re-checks `canRequestPackageInstalls()`.
 - Streaming download supports HTTP `Range` resume on network dropouts, verifies SHA-256 hash before renaming `.apk.part` to `.apk`, bounds manifest and download connection/response headers by `PlatformAppUpdater.manifestTimeout` (`8 s`), and bounds the download stream by `PlatformAppUpdater.downloadIdleTimeout` (`30 s` per-chunk idle timeout, PR 6F-2 / ADR-092).
+- **Manifest & download validation (PR-24.1):** `_fetchSingleManifest` validates responses with `parseAppReleaseManifestJson`; `_fetchManifestWithFallback` returns the winning manifest `Uri` and `checkForUpdate` binds root-relative `/app/android/...` URLs to that winning host before returning `UpdateDecision` (`resolveReleaseDownloadUri`, with `defaultManifestUrl` origin fallback for direct `downloadUpdate` calls). `decideUpdate` returns `UpdateDecision.none` for unsafe URLs, `size <= 0`, or empty `sha256`, and `downloadUpdate` validates all three before stale cleanup or cached-file checks and guards progress ratio division.
 
 ### Latest App Release Section (`AppLatestReleaseCard`, `AppLatestReleaseSection`, `AppReleaseSource`, ADR-243)
 - Single source of truth: reads strictly from the live `/app/android/version.json` manifest (no hardcoded version numbers anywhere).

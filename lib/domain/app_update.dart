@@ -109,6 +109,11 @@ String resolveReleaseManifestUrl(String origin) {
   return '$base$kAppReleaseManifestPath';
 }
 
+bool _hasHttpOrigin(Uri? uri) {
+  if (uri == null || uri.host.isEmpty) return false;
+  return uri.scheme == 'https' || uri.scheme == 'http';
+}
+
 /// Validates that an APK download link from `version.json` uses `http(s)` with
 /// a host or a safe root-relative path (rejects `javascript:`, `data:`, `//`).
 bool isSafeReleaseDownloadUrl(String url) {
@@ -116,8 +121,26 @@ bool isSafeReleaseDownloadUrl(String url) {
   if (t.isEmpty || t.contains(RegExp(r'\s'))) return false;
   if (t.startsWith('//')) return false;
   if (t.startsWith('/')) return true;
+  return _hasHttpOrigin(Uri.tryParse(t));
+}
+
+/// Resolves [url] from `version.json` to an absolute `http(s)` [Uri], or `null`
+/// when it fails [isSafeReleaseDownloadUrl] or is a root-relative path without
+/// a valid `http(s)` [manifestUri] origin.
+Uri? resolveReleaseDownloadUri(String url, {Uri? manifestUri}) {
+  final t = url.trim();
+  if (!isSafeReleaseDownloadUrl(t)) return null;
+  if (t.startsWith('/')) {
+    return _hasHttpOrigin(manifestUri) ? manifestUri!.resolve(t) : null;
+  }
   final uri = Uri.tryParse(t);
-  return uri != null && (uri.scheme == 'https' || uri.scheme == 'http') && uri.host.isNotEmpty;
+  return _hasHttpOrigin(uri) ? uri : null;
+}
+
+bool _isUsableApkAsset(ApkAsset? asset) {
+  if (asset == null || asset.size <= 0) return false;
+  if (asset.sha256.trim().isEmpty) return false;
+  return isSafeReleaseDownloadUrl(asset.url);
 }
 
 /// Validates and parses a decoded JSON object from `/app/android/version.json`.
@@ -289,7 +312,7 @@ UpdateDecision decideUpdate({
       (key == 'armeabi-v7a' ? null : manifest.apks['arm64-v8a']) ??
       manifest.apks['armeabi-v7a'];
 
-  if (asset == null || asset.url.isEmpty) {
+  if (!_isUsableApkAsset(asset)) {
     return UpdateDecision.none;
   }
 

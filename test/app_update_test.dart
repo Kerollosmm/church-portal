@@ -134,6 +134,48 @@ void main() {
       expect(decision.asset!.url, contains('church-portal-arm32.apk'));
     });
 
+    test('resolveReleaseDownloadUri resolves root-relative paths and rejects unsafe URLs', () {
+      final origin = Uri.parse('https://maximos-domadios-church.web.app/app/android/version.json');
+      expect(
+        {
+          'relative': resolveReleaseDownloadUri('/app/android/app.apk', manifestUri: origin)?.toString(),
+          'absolute': resolveReleaseDownloadUri('https://example.com/app.apk')?.toString(),
+          'noOrigin': resolveReleaseDownloadUri('/app/android/app.apk'),
+          'fileOrigin': resolveReleaseDownloadUri('/app/android/app.apk', manifestUri: Uri.parse('file:///tmp/version.json')),
+          'js': resolveReleaseDownloadUri('javascript:alert(1)', manifestUri: origin),
+          'protoRel': resolveReleaseDownloadUri('//evil.example/app.apk', manifestUri: origin),
+        },
+        {
+          'relative': 'https://maximos-domadios-church.web.app/app/android/app.apk',
+          'absolute': 'https://example.com/app.apk',
+          'noOrigin': null,
+          'fileOrigin': null,
+          'js': null,
+          'protoRel': null,
+        },
+      );
+    });
+
+    test('decideUpdate returns none for unsafe URL, non-positive size, or empty sha256', () {
+      for (final badAsset in const [
+        {'url': 'javascript:alert(1)', 'sha256': 'abc', 'size': 100},
+        {'url': '//evil.example/app.apk', 'sha256': 'abc', 'size': 100},
+        {'url': 'https://example.com/app.apk', 'sha256': 'abc', 'size': 0},
+        {'url': 'https://example.com/app.apk', 'sha256': 'abc', 'size': -5},
+        {'url': 'https://example.com/app.apk', 'sha256': '   ', 'size': 100},
+      ]) {
+        final badManifest = UpdateManifest.fromJson({
+          ...sampleManifest.toJson(),
+          'apks': {'arm64-v8a': badAsset},
+        });
+        expect(
+          decideUpdate(currentBuild: 1, manifest: badManifest),
+          same(UpdateDecision.none),
+          reason: '$badAsset',
+        );
+      }
+    });
+
     group('minSupportedBuild = 8 launch gate', () {
       final release107Manifest = UpdateManifest.fromJson({
         ...sampleManifest.toJson(),

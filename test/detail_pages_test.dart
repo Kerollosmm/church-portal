@@ -144,15 +144,15 @@ SeedData _seed({
     'phone': '034111111', 'order': 999, ...d,
   };
   (raw['priests'] as Map)['d-priest'] = {
-    'name': 'القس تجربة', 'nameEn': 'Fr. Test', 'rank': 'priest', 'status': 'serving', //
+    'name': 'القس مينا', 'nameEn': 'Fr. Mina', 'rank': 'priest', 'status': 'serving', //
     'ordinationDate': '2010-01-01', 'order': 999, ...d,
   };
   (raw['priests'] as Map)['d-departed'] = {
-    'name': 'القمص المتنيح تجربة', 'nameEn': 'Fr. Departed Test', 'rank': 'hegumen', 'status': 'departed', //
+    'name': 'القمص المتنيح يوسف', 'nameEn': 'Fr. Youssef', 'rank': 'hegumen', 'status': 'departed', //
     'departedDate': '1990-05-01', 'order': 1999, ...d,
   };
   (raw['saints'] as Map)['d-saint'] = {
-    'nameAr': 'قديس تجربة', 'nameEn': 'Test saint', 'feastCopticAr': '١ توت', 'feastCopticEn': '1 Thout', //
+    'nameAr': 'القديس مارمرقس', 'nameEn': 'Saint Mark', 'feastCopticAr': '١ توت', 'feastCopticEn': '1 Thout', //
     'bioAr': 'سيرة', 'bioEn': 'Biography', 'order': 999, ...d,
   };
   (raw['milestones'] as Map)['d-milestone'] = {
@@ -218,8 +218,8 @@ const _detailRoutes = {
   DetailKind.meeting: ('/church-education/d-meeting', 'Test meeting', '/church-education'),
   DetailKind.activity: ('/church-activities/d-activity', 'Test activity', '/church-activities'),
   DetailKind.facility: ('/public-services/d-facility', 'Test facility', '/public-services'),
-  DetailKind.priest: ('/about/priests/d-priest', 'Fr. Test', '/about'),
-  DetailKind.saint: ('/about/saints/d-saint', 'Test saint', '/about'),
+  DetailKind.priest: ('/about/priests/d-priest', 'Fr. Mina', '/about'),
+  DetailKind.saint: ('/about/saints/d-saint', 'Saint Mark', '/about'),
   DetailKind.milestone: ('/about/milestones/d-milestone', 'Test milestone', '/about'), // listed on About (ADR-052)
 };
 

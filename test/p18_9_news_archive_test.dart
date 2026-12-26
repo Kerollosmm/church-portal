@@ -356,6 +356,25 @@ void main() {
         'p2More': false,
       });
     });
+
+    test('newsArchivePage excludes test/draft and pending-only alerts in Firestore and Seed', () async {
+      final db = _FakeFirestore([
+        _FakeDocSnap('real', {'titleAr': 'خبر حقيقي', 'active': true, 'visible': true, 'deletedAt': null}),
+        _FakeDocSnap('draft', {'titleAr': 'مسودة خبر', 'active': true, 'visible': true, 'deletedAt': null}),
+        _FakeDocSnap('pending', {'titleAr': 'في انتظار تأكيد الكنيسة.', 'active': true, 'visible': true, 'deletedAt': null}),
+      ]);
+      final fsPage = await FirestoreRepository(db, SeedData(const {})).newsArchivePage();
+      expect(fsPage.items.map((a) => a.id), ['real']);
+
+      final seedPage = await SeedRepository(SeedData({
+        'alerts': {
+          'real': {'titleAr': 'خبر حقيقي', 'active': true, 'visible': true},
+          'test': {'titleAr': 'اختبار 1', 'active': true, 'visible': true},
+          'pending': {'titleAr': 'Pending church confirmation', 'active': true, 'visible': true},
+        },
+      })).newsArchivePage();
+      expect(seedPage.items.map((a) => a.id), ['real']);
+    });
   });
 
   group('P18-9 NewsPage widget behavior', () {

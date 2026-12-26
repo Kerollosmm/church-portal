@@ -81,6 +81,22 @@ class SitemapContent {
 ///
 /// Category items (`entries`) have no page of their own, so only their
 /// category's URL is listed (and used to drop empty categories).
+bool _isDraftDetailItem(Object o) {
+  if (o is Priest) return isTestOrDraftPriest(o);
+  if (o is Saint) return isTestOrDraftSaint(o);
+  return false;
+}
+
+void _appendDetailPaths(SitemapContent c, FeatureSettings f, void Function(String) add) {
+  c.detailItems.forEach((kind, items) {
+    for (final o in items) {
+      if (_isDraftDetailItem(o)) continue;
+      final path = detailPathFor(kind, detailItemId(o));
+      if (f.routeEnabled(path) && detailItemOpens(o, f)) add(path);
+    }
+  });
+}
+
 List<String> sitemapPaths(SitemapContent c, {DateTime? now}) {
   final effectiveNow = now ?? c.now;
   final f = c.features;
@@ -100,12 +116,7 @@ List<String> sitemapPaths(SitemapContent c, {DateTime? now}) {
   for (final page in publicPages(c.pages, now: effectiveNow)) {
     if (f.routeEnabled(page.path)) add(page.path);
   }
-  c.detailItems.forEach((kind, items) {
-    for (final o in items) {
-      final path = detailPathFor(kind, detailItemId(o));
-      if (f.routeEnabled(path) && detailItemOpens(o, f)) add(path);
-    }
-  });
+  _appendDetailPaths(c, f, add);
   return out;
 }
 

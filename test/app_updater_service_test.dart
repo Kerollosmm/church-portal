@@ -196,6 +196,150 @@ void main() {
         throwsA(isA<TimeoutException>()),
       );
     });
+
+    test('downloadUpdate rejects invalid size, empty sha256, and unsafe URL before cache check', () async {
+      final updatesDir = Directory('${tempDir.path}/updates');
+      await updatesDir.create(recursive: true);
+      final cachedFile = File('${updatesDir.path}/church-portal-105.apk');
+      await cachedFile.writeAsBytes(const <int>[]);
+
+      final updater = AppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'https://example.com/app/android/version.json',
+      );
+      for (final badAsset in [
+        ApkAsset(url: 'https://example.com/app.apk', sha256: sampleSha256, size: 0),
+        ApkAsset(url: 'https://example.com/app.apk', sha256: sampleSha256, size: -1),
+        ApkAsset(url: 'https://example.com/app.apk', sha256: '   ', size: samplePayload.length),
+        ApkAsset(url: 'javascript:alert(1)', sha256: sampleSha256, size: samplePayload.length),
+      ]) {
+        await expectLater(
+          updater.downloadUpdate(badAsset, build: 105).drain(),
+          throwsA(isA<UpdateIntegrityException>()),
+          reason: '${badAsset.url}|${badAsset.size}|${badAsset.sha256}',
+        );
+      }
+      // Guard fired before stale cleanup or cached-file read.
+      expect(cachedFile.existsSync(), isTrue);
+    });
+
+    test('checkForUpdate rejects malformed manifest via parseAppReleaseManifestJson', () async {
+      testServer.listen((HttpRequest request) {
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode({
+          'schema': 99,
+          'version': '',
+          'build': 0,
+          'apks': 'invalid',
+        }));
+        request.response.close();
+      });
+
+      final updater = AppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'http://${testServer.address.host}:${testServer.port}/version.json',
+      );
+      final decision = await updater.checkForUpdate(currentBuild: 1);
+      expect(decision, same(UpdateDecision.none));
+    });
+
+    test('downloadUpdate resolves root-relative APK URL against winning manifest origin', () async {
+      testServer.listen((HttpRequest request) {
+        if (request.uri.path == '/app/android/version.json') {
+          request.response.statusCode = HttpStatus.ok;
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(jsonEncode({
+            'schema': 1,
+            'version': '2.0.0',
+            'build': 106,
+            'minSupportedBuild': 1,
+            'publishedAt': '2026-12-20T10:00:00Z',
+            'notesAr': '',
+            'notesEn': '',
+            'certSha256': '',
+            'apks': {
+              'arm64-v8a': {
+                'url': '/app/android/church-portal-arm64.apk',
+                'sha256': sampleSha256,
+                'size': samplePayload.length,
+              },
+            },
+          }));
+        } else if (request.uri.path == '/app/android/church-portal-arm64.apk') {
+          request.response.statusCode = HttpStatus.ok;
+          request.response.add(samplePayload);
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+        }
+        request.response.close();
+      });
+
+      final updater = AppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'http://${testServer.address.host}:${testServer.port}/app/android/version.json',
+      );
+      final decision = await updater.checkForUpdate(currentBuild: 1);
+      expect(decision?.hasUpdate, isTrue);
+      final events = await updater.downloadUpdate(decision!.asset!, build: decision.targetBuild).toList();
+      expect(events.last.isDone, isTrue);
+    });
+
+    test('checkForUpdate binds root-relative APK URL to winning host across later checks', () async {
+      final serverB = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => serverB.close(force: true));
+
+      final hits = {'a': 0, 'b': 0};
+      void bindHost(HttpServer server, String key, int build) {
+        server.listen((request) {
+          if (request.uri.path == '/app/android/version.json') {
+            request.response
+              ..statusCode = HttpStatus.ok
+              ..headers.contentType = ContentType.json
+              ..write(jsonEncode({
+                'schema': 1, 'version': '2.0.$build', 'build': build, 'minSupportedBuild': 1,
+                'publishedAt': '2026-12-20T10:00:00Z', 'notesAr': '', 'notesEn': '', 'certSha256': '',
+                'apks': {
+                  'arm64-v8a': {'url': '/app/android/church-portal-arm64.apk', 'sha256': sampleSha256, 'size': samplePayload.length},
+                },
+              }));
+          } else if (request.uri.path == '/app/android/church-portal-arm64.apk') {
+            hits[key] = hits[key]! + 1;
+            if (key == 'a') {
+              request.response..statusCode = HttpStatus.ok..add(samplePayload);
+            } else {
+              request.response.statusCode = HttpStatus.notFound;
+            }
+          } else {
+            request.response.statusCode = HttpStatus.notFound;
+          }
+          request.response.close();
+        });
+      }
+
+      bindHost(testServer, 'a', 107);
+      bindHost(serverB, 'b', 108);
+      final hostA = 'http://${testServer.address.host}:${testServer.port}';
+      final hostB = 'http://${serverB.address.host}:${serverB.port}';
+      final updater = AppUpdater(cacheDirectory: tempDir, defaultManifestUrl: '$hostA/app/android/version.json');
+      final decisionA = await updater.checkForUpdate(currentBuild: 1, manifestUrl: '$hostA/app/android/version.json');
+      final decisionB = await updater.checkForUpdate(currentBuild: 1, manifestUrl: '$hostB/app/android/version.json');
+      final events = await updater.downloadUpdate(decisionA!.asset!, build: decisionA.targetBuild).toList();
+
+      expect({
+        'assetAOrigin': Uri.parse(decisionA.asset!.url).origin,
+        'assetBOrigin': Uri.parse(decisionB!.asset!.url).origin,
+        'hostADownloads': hits['a'],
+        'hostBDownloads': hits['b'],
+        'done': events.last.isDone,
+      }, {
+        'assetAOrigin': hostA,
+        'assetBOrigin': hostB,
+        'hostADownloads': 1,
+        'hostBDownloads': 0,
+        'done': true,
+      });
+    });
   });
 
   group('Dismiss update persistence tests', () {
