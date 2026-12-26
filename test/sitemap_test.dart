@@ -29,7 +29,7 @@ void main() {
           Facility.fromMap('f 1', {'nameAr': 'حضانة', 'descAr': 'رعاية الأطفال'}),
           Facility.fromMap('empty-fac', {'nameAr': 'توظيف'}),
         ],
-        priests: [Priest.fromMap('p1', {'nameAr': 'أبونا'})],
+        priests: [Priest.fromMap('p1', {'name': 'أبونا'})],
         saints: [Saint.fromMap('s1', {'nameAr': 'القديس'})],
         milestones: [Milestone.fromMap('ms1', {'titleAr': 'تأسيس'})],
       );
@@ -56,8 +56,8 @@ void main() {
 
     test('priests follow the section matching their status', () {
       final priests = [
-        Priest.fromMap('serving', {'nameAr': 'أ'}),
-        Priest.fromMap('departed', {'nameAr': 'ب', 'status': 'departed'}),
+        Priest.fromMap('serving', {'name': 'أ'}),
+        Priest.fromMap('departed', {'name': 'ب', 'status': 'departed'}),
       ];
       final noDeparted = sitemapPaths(SitemapContent(features: _features({Sections.departedPriests: false}), priests: priests));
       expect(noDeparted, contains('/about/priests/serving'));
@@ -275,6 +275,25 @@ void main() {
       expect(paths, isNot(contains('/section/expired-cat')));
       expect(paths, isNot(contains('/page/future-page')));
       expect(paths, isNot(contains('/page/expired-page')));
+    });
+
+    test('sitemap excludes test/draft priests and saints (PR-24.1)', () {
+      final paths = sitemapPaths(SitemapContent(
+        features: _features(),
+        priests: [
+          Priest.fromMap('p-real', {'name': 'القمص بولا كمال'}),
+          Priest.fromMap('p-draft', {'name': 'أبونا إختبار'}),
+          Priest.fromMap('p-empty', {'name': ''}),
+        ],
+        saints: [
+          Saint.fromMap('s-real', {'nameAr': 'الأنبا موسى الأسود'}),
+          Saint.fromMap('s-wip', {'nameAr': 'قديس مسودة'}),
+        ],
+      ));
+      expect(
+        paths.where((p) => p.startsWith('/about/priests/') || p.startsWith('/about/saints/')).toList(),
+        ['/about/priests/p-real', '/about/saints/s-real'],
+      );
     });
   });
 }

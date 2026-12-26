@@ -138,6 +138,52 @@ void main() {
       expect(isTestOrDraftPriest(testPriest), isTrue);
       expect(isTestOrDraftPriest(arabicTestPriest), isTrue);
       expect(isTestOrDraftPriest(realPriest), isFalse);
+
+      // Expanded hamza variants, draft/WIP tokens, and clerical prefixes (PR-24.1).
+      for (final name in [
+        'أبونا إختبار',
+        'القمص أختبار 2',
+        'القس مسودة',
+        'المتنيح القمص قيد الإعداد',
+        'تحت الإنشاء',
+        'Fr. Test',
+        'Father Draft',
+        'Fr.Mina (WIP)',
+        'أبونا مينا - اختبار 1',
+      ]) {
+        expect(isTestOrDraftPriest(Priest(id: 'x', name: name)), isTrue, reason: name);
+      }
+      expect(
+        isTestOrDraftPriest(const Priest(id: 'p-en', name: '', nameEn: 'Fr. Paula Kamal')),
+        isFalse,
+      );
+      expect(isTestOrDraftPriest(const Priest(id: 'p-only-prefix', name: 'أبونا')), isFalse);
+      expect(isTestOrDraftPriest(const Priest(id: 'p-empty', name: '', nameEn: '   ')), isTrue);
+
+      // Saints and alerts guards + Alert.fromMap pending-placeholder stripping.
+      expect(isTestOrDraftSaint(const Saint(id: 's1', nameAr: 'القديس مارجرجس - مسودة', nameEn: '')), isTrue);
+      expect(isTestOrDraftSaint(const Saint(id: 's2', nameAr: 'الأنبا موسى', nameEn: 'St. Moses')), isFalse);
+      expect(isTestOrDraftAlert(const Alert(id: 'a1', titleAr: 'تنويه قيد الإعداد', titleEn: '')), isTrue);
+      expect(isTestOrDraftAlert(const Alert(id: 'a2', titleAr: 'في انتظار تأكيد الكنيسة', titleEn: '')), isTrue);
+      expect(isTestOrDraftAlert(const Alert(id: 'a3', titleAr: 'اجتماع عن تجربة أيوب الصديق', titleEn: '')), isFalse);
+
+      final strippedAlert = Alert.fromMap('al-pending', {
+        'titleAr': 'إعلان قداس (في انتظار تأكيد الكنيسة)',
+        'titleEn': 'Mass notice (pending church confirmation)',
+        'bodyAr': 'التفاصيل غير مُؤكَّدة.',
+        'bodyEn': 'Details not yet confirmed.',
+      });
+      expect(strippedAlert.titleAr, 'إعلان قداس');
+      expect(strippedAlert.titleEn, 'Mass notice');
+      expect(strippedAlert.bodyAr, '');
+      expect(strippedAlert.bodyEn, '');
+      expect(isTestOrDraftAlert(strippedAlert), isFalse);
+
+      final emptyAfterStrip = Alert.fromMap('al-only-pending', {
+        'titleAr': 'في انتظار تأكيد الكنيسة.',
+        'titleEn': 'Pending confirmation',
+      });
+      expect(isTestOrDraftAlert(emptyAfterStrip), isTrue);
     });
   });
 

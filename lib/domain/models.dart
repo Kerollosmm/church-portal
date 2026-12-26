@@ -430,10 +430,10 @@ class Alert implements Hideable {
       visible: m['visible'] is bool ? m['visible'] as bool : true,
       order: _ni(m['order']) ?? 0,
       id: id,
-      titleAr: _s(m['titleAr']),
-      titleEn: _s(m['titleEn']),
-      bodyAr: _s(m['bodyAr']),
-      bodyEn: _s(m['bodyEn']),
+      titleAr: stripPendingPlaceholders(_s(m['titleAr'])),
+      titleEn: stripPendingPlaceholders(_s(m['titleEn'])),
+      bodyAr: stripPendingPlaceholders(_s(m['bodyAr'])),
+      bodyEn: stripPendingPlaceholders(_s(m['bodyEn'])),
       active: _b(m['active']),
       startsAt: parsedStart.instant,
       endsAt: parsedEnd.instant,
@@ -912,21 +912,70 @@ class Priest implements Hideable {
   MediaImage? get displayImage => image ?? (isValidImageUrl(photoUrl) ? MediaImage.url(photoUrl) : null);
 }
 
-final _testPriestNameRe = RegExp(
-  r'^(?:a\s+)?test(?:\b|[\s_\-0-9])|^تجرب[ةه](?:\b|[\s_\-0-9])|^اختبار(?:\b|[\s_\-0-9])|^dummy\b|^placeholder\b|^sample\b',
+final _leadingPunctRe = RegExp(r'^[\s(\[{—–\-:]+');
+
+final _clericalPrefixRe = RegExp(
+  r'^(?:(?:المتنيح\s+)?(?:أبونا|ابونا|القمص|القس)\s+|fr(?:\.\s*|\s+)|father\s+)',
   caseSensitive: false,
 );
 
-/// Pure-Dart public UI guard that filters obvious test/placeholder priest
-/// records (e.g. `A test 2026-11-30`) so they never leak into public views.
-bool isTestOrDraftPriest(Priest p) {
-  final ar = p.name.trim();
-  final en = p.nameEn.trim();
-  if (ar.isEmpty && en.isEmpty) return true;
-  if (ar.isNotEmpty && _testPriestNameRe.hasMatch(ar)) return true;
-  if (en.isNotEmpty && _testPriestNameRe.hasMatch(en)) return true;
-  return false;
+final _testOrDraftStartRe = RegExp(
+  r'^(?:(?:a\s+)?test(?:\b|[\s_\-0-9])|dummy\b|placeholder\b|sample\b|draft\b|wip\b|'
+  r'(?:تجرب[ةه]|[اإأ]ختبار|مسود[ةه]|قيد\s+[اإأ]ل[اإأ]عداد|تحت\s+[اإأ]ل[اإأ]نشاء)'
+  r'(?:$|[\s_\-0-9)\]}.,:;،؛/]))',
+  caseSensitive: false,
+);
+
+final _testOrDraftAnywhereRe = RegExp(
+  r'(?:^|[\s(\[{\-_—–:|/،؛])'
+  r'(?:draft\b|wip\b|dummy\b|placeholder\b|'
+  r'(?:مسود[ةه]|قيد\s+[اإأ]ل[اإأ]عداد|تحت\s+[اإأ]ل[اإأ]نشاء)(?:$|[\s)\]}\-_—–:|/.,;،؛]))',
+  caseSensitive: false,
+);
+
+final _testOrDraftDelimitedRe = RegExp(
+  r'(?:[(\[{]|[\-_—–:|/]\s*)(?:test|تجرب[ةه]|[اإأ]ختبار)(?=$|[\s_\-0-9)\]}.,:;،؛/])',
+  caseSensitive: false,
+);
+
+bool _looksLikeTestOrDraftName(String raw, {required bool stripClericalPrefix}) {
+  if (stripPendingPlaceholders(raw).isEmpty) return true;
+  var s = raw.trim().replaceFirst(_leadingPunctRe, '');
+  if (stripClericalPrefix) {
+    s = s.replaceFirst(_clericalPrefixRe, '').trimLeft();
+  }
+  if (s.isEmpty) return true;
+  return _testOrDraftStartRe.hasMatch(s) ||
+      _testOrDraftAnywhereRe.hasMatch(s) ||
+      _testOrDraftDelimitedRe.hasMatch(s);
 }
+
+bool _isTestOrDraftRecord(Iterable<String> names, {bool stripClericalPrefix = false}) {
+  var hasAny = false;
+  for (final raw in names) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) continue;
+    hasAny = true;
+    if (_looksLikeTestOrDraftName(trimmed, stripClericalPrefix: stripClericalPrefix)) {
+      return true;
+    }
+  }
+  return !hasAny;
+}
+
+/// Pure-Dart public UI guard that filters obvious test/draft/placeholder priest
+/// records (e.g. `A test 2026-11-30`, `أبونا إختبار`, `Fr. Draft`) so they never
+/// leak into public views.
+bool isTestOrDraftPriest(Priest p) =>
+    _isTestOrDraftRecord([p.name, p.nameEn], stripClericalPrefix: true);
+
+/// Pure-Dart public UI guard that filters obvious test/draft/placeholder saint
+/// records so they never leak into public views or the sitemap.
+bool isTestOrDraftSaint(Saint s) => _isTestOrDraftRecord([s.nameAr, s.nameEn]);
+
+/// Pure-Dart public UI guard that filters empty, pending-only, or
+/// test/draft/placeholder alert records from public feeds and archives.
+bool isTestOrDraftAlert(Alert a) => _isTestOrDraftRecord([a.titleAr, a.titleEn]);
 
 class Milestone implements Hideable {
 

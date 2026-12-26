@@ -126,8 +126,8 @@ SeedData _seed({
       },
     };
     (raw['priests'] as Map<String, dynamic>)['test-departed'] = {
-      'name': 'القمص تجربة',
-      'nameEn': 'Fr. Test',
+      'name': 'القمص مينا',
+      'nameEn': 'Fr. Mina',
       'rank': 'hegumen',
       'status': 'departed',
       'departedDate': '1990-05-01',
@@ -135,8 +135,8 @@ SeedData _seed({
     };
     // A serving priest with a stale repose date (status changed in /admin).
     (raw['priests'] as Map<String, dynamic>)['test-serving'] = {
-      'name': 'القس تجربة',
-      'nameEn': 'Fr. Serving',
+      'name': 'القس بطرس',
+      'nameEn': 'Fr. Peter',
       'rank': 'priest',
       'status': 'serving',
       'departedDate': '1991-02-02',

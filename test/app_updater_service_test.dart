@@ -196,6 +196,94 @@ void main() {
         throwsA(isA<TimeoutException>()),
       );
     });
+
+    test('downloadUpdate rejects invalid size, empty sha256, and unsafe URL before cache check', () async {
+      final updatesDir = Directory('${tempDir.path}/updates');
+      await updatesDir.create(recursive: true);
+      final cachedFile = File('${updatesDir.path}/church-portal-105.apk');
+      await cachedFile.writeAsBytes(const <int>[]);
+
+      final updater = AppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'https://example.com/app/android/version.json',
+      );
+      for (final badAsset in [
+        ApkAsset(url: 'https://example.com/app.apk', sha256: sampleSha256, size: 0),
+        ApkAsset(url: 'https://example.com/app.apk', sha256: sampleSha256, size: -1),
+        ApkAsset(url: 'https://example.com/app.apk', sha256: '   ', size: samplePayload.length),
+        ApkAsset(url: 'javascript:alert(1)', sha256: sampleSha256, size: samplePayload.length),
+      ]) {
+        await expectLater(
+          updater.downloadUpdate(badAsset, build: 105).drain(),
+          throwsA(isA<UpdateIntegrityException>()),
+          reason: '${badAsset.url}|${badAsset.size}|${badAsset.sha256}',
+        );
+      }
+      // Guard fired before stale cleanup or cached-file read.
+      expect(cachedFile.existsSync(), isTrue);
+    });
+
+    test('checkForUpdate rejects malformed manifest via parseAppReleaseManifestJson', () async {
+      testServer.listen((HttpRequest request) {
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode({
+          'schema': 99,
+          'version': '',
+          'build': 0,
+          'apks': 'invalid',
+        }));
+        request.response.close();
+      });
+
+      final updater = AppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'http://${testServer.address.host}:${testServer.port}/version.json',
+      );
+      final decision = await updater.checkForUpdate(currentBuild: 1);
+      expect(decision, same(UpdateDecision.none));
+    });
+
+    test('downloadUpdate resolves root-relative APK URL against winning manifest origin', () async {
+      testServer.listen((HttpRequest request) {
+        if (request.uri.path == '/app/android/version.json') {
+          request.response.statusCode = HttpStatus.ok;
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(jsonEncode({
+            'schema': 1,
+            'version': '2.0.0',
+            'build': 106,
+            'minSupportedBuild': 1,
+            'publishedAt': '2026-12-20T10:00:00Z',
+            'notesAr': '',
+            'notesEn': '',
+            'certSha256': '',
+            'apks': {
+              'arm64-v8a': {
+                'url': '/app/android/church-portal-arm64.apk',
+                'sha256': sampleSha256,
+                'size': samplePayload.length,
+              },
+            },
+          }));
+        } else if (request.uri.path == '/app/android/church-portal-arm64.apk') {
+          request.response.statusCode = HttpStatus.ok;
+          request.response.add(samplePayload);
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+        }
+        request.response.close();
+      });
+
+      final updater = AppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'http://${testServer.address.host}:${testServer.port}/app/android/version.json',
+      );
+      final decision = await updater.checkForUpdate(currentBuild: 1);
+      expect(decision?.hasUpdate, isTrue);
+      final events = await updater.downloadUpdate(decision!.asset!, build: decision.targetBuild).toList();
+      expect(events.last.isDone, isTrue);
+    });
   });
 
   group('Dismiss update persistence tests', () {

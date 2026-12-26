@@ -264,19 +264,28 @@ final seasonsGateWaitingProvider = Provider<bool>((ref) {
 final _seasonsGateTimedOutProvider =
     NotifierProvider.autoDispose<_DelayNotifier, bool>(() => _DelayNotifier(seasonsGateTimeout));
 
-final alertsProvider = StreamProvider<List<Alert>>((ref) => _public(ref.watch(repositoryProvider).alerts()));
+final alertsProvider = StreamProvider<List<Alert>>(
+  (ref) => _public(ref.watch(repositoryProvider).alerts())
+      .map((items) => items.where((a) => !isTestOrDraftAlert(a)).toList()),
+);
 final seasonsProvider = StreamProvider<List<Season>>((ref) => ref.watch(repositoryProvider).seasons());
 final liturgiesProvider = StreamProvider<List<Liturgy>>((ref) => _public(ref.watch(repositoryProvider).liturgies()));
 final meetingsProvider = StreamProvider<List<Meeting>>((ref) => _public(ref.watch(repositoryProvider).meetings()));
 final activitiesProvider = StreamProvider<List<Activity>>((ref) => _public(ref.watch(repositoryProvider).activities()));
 final facilitiesProvider = StreamProvider<List<Facility>>((ref) => _public(ref.watch(repositoryProvider).facilities()));
-final priestsProvider = StreamProvider<List<Priest>>((ref) => _public(ref.watch(repositoryProvider).priests()));
+final priestsProvider = StreamProvider<List<Priest>>(
+  (ref) => _public(ref.watch(repositoryProvider).priests())
+      .map((items) => items.where((p) => !isTestOrDraftPriest(p)).toList()),
+);
 final milestonesProvider = StreamProvider<List<Milestone>>(
   (ref) => ref.watch(repositoryProvider).milestones().map(
         (items) => items.where((m) => m.visible).toList()..sort(compareMilestonesByYear),
       ),
 );
-final saintsProvider = StreamProvider<List<Saint>>((ref) => _public(ref.watch(repositoryProvider).saints()));
+final saintsProvider = StreamProvider<List<Saint>>(
+  (ref) => _public(ref.watch(repositoryProvider).saints())
+      .map((items) => items.where((s) => !isTestOrDraftSaint(s)).toList()),
+);
 
 AsyncValue<T> _mapPublic<T>(AsyncValue<T> v, T Function(T) f) =>
     v.hasValue ? AsyncData<T>(f(v.requireValue)) : v;

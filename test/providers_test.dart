@@ -5,6 +5,8 @@
 // ZERO effect before startsAt.
 import 'dart:async';
 
+import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
@@ -41,31 +43,48 @@ ProviderContainer _container(FeatureSettings features, DateTime now) => Provider
       nowProvider.overrideWithValue(AsyncData(now)),
     ]);
 
+Map<String, Object?> _stagedSnapshot(FeatureSettings f) => {
+      'meetings': f.enabled(Sections.meetings),
+      'heroMotion': f.heroMotion,
+      'weddingBookingOff': f.weddingBookingOff,
+      'theme': f.theme,
+      'liveUrl': f.today.liveUrl,
+    };
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
 
   group('featuresProvider staged preset phase (ADR-133)', () {
-    test('before startsAt the staged preset has no effect', () {
-      final c = _container(_stagedFeatures(endsAt: _end), _before);
-      addTearDown(c.dispose);
-      final f = c.read(featuresProvider);
-      expect(f.enabled(Sections.meetings), isTrue);
-      expect(f.heroMotion, isTrue);
-      expect(f.weddingBookingOff, isFalse);
-      expect(f.theme, 'navy');
-      expect(f.today.liveUrl, 'https://youtu.be/regular');
-    });
-
-    test('inside [startsAt, endsAt) the ticked options overlay', () {
-      final c = _container(_stagedFeatures(endsAt: _end), _during);
-      addTearDown(c.dispose);
-      final f = c.read(featuresProvider);
-      expect(f.enabled(Sections.meetings), isFalse);
-      expect(f.heroMotion, isFalse);
-      expect(f.weddingBookingOff, isTrue);
-      expect(f.theme, 'holyWeek');
-      expect(f.today.liveUrl, 'https://youtu.be/staged');
-    });
+    for (final (label, at, expected) in [
+      (
+        'before startsAt the staged preset has no effect',
+        _before,
+        const {
+          'meetings': true,
+          'heroMotion': true,
+          'weddingBookingOff': false,
+          'theme': 'navy',
+          'liveUrl': 'https://youtu.be/regular',
+        },
+      ),
+      (
+        'inside [startsAt, endsAt) the ticked options overlay',
+        _during,
+        const {
+          'meetings': false,
+          'heroMotion': false,
+          'weddingBookingOff': true,
+          'theme': 'holyWeek',
+          'liveUrl': 'https://youtu.be/staged',
+        },
+      ),
+    ]) {
+      test(label, () {
+        final c = _container(_stagedFeatures(endsAt: _end), at);
+        addTearDown(c.dispose);
+        expect(_stagedSnapshot(c.read(featuresProvider)), expected);
+      });
+    }
 
     test('at endsAt the baseline is back', () {
       final c = _container(_stagedFeatures(endsAt: _end), _end);
@@ -164,6 +183,43 @@ void main() {
       ]);
       addTearDown(c.dispose);
       expect(c.read(activeSeasonKeysProvider), '');
+    });
+  });
+
+  group('public providers filter test/draft/placeholder records (PR-24.1)', () {
+    test('alertsProvider, priestsProvider, and saintsProvider drop test/draft records', () async {
+      final seed = SeedData({
+        'alerts': {
+          'a-real': {'titleAr': 'تنويه حقيقي', 'titleEn': 'Real notice', 'visible': true, 'order': 1},
+          'a-draft': {'titleAr': 'مسودة تنويه', 'titleEn': 'Draft notice', 'visible': true, 'order': 2},
+          'a-pending': {'titleAr': 'في انتظار تأكيد الكنيسة.', 'visible': true, 'order': 3},
+        },
+        'priests': {
+          'p-real': {'name': 'القمص بولا كمال', 'nameEn': 'Fr. Paula Kamal', 'visible': true, 'order': 1},
+          'p-test': {'name': 'أبونا إختبار', 'nameEn': '', 'visible': true, 'order': 2},
+          'p-fr-draft': {'name': '', 'nameEn': 'Fr. Draft', 'visible': true, 'order': 3},
+        },
+        'saints': {
+          's-real': {'nameAr': 'الأنبا موسى الأسود', 'nameEn': 'St. Moses', 'visible': true, 'order': 1},
+          's-wip': {'nameAr': 'قديس [WIP]', 'nameEn': '', 'visible': true, 'order': 2},
+        },
+      });
+      final c = ProviderContainer(overrides: [
+        repositoryProvider.overrideWithValue(SeedRepository(seed)),
+      ]);
+      addTearDown(c.dispose);
+      final alertsSub = c.listen(alertsProvider, (_, _) {});
+      final priestsSub = c.listen(priestsProvider, (_, _) {});
+      final saintsSub = c.listen(saintsProvider, (_, _) {});
+      addTearDown(() {
+        alertsSub.close();
+        priestsSub.close();
+        saintsSub.close();
+      });
+
+      expect((await c.read(alertsProvider.future)).map((a) => a.id), ['a-real']);
+      expect((await c.read(priestsProvider.future)).map((p) => p.id), ['p-real']);
+      expect((await c.read(saintsProvider.future)).map((s) => s.id), ['s-real']);
     });
   });
 }

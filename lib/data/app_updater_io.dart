@@ -62,6 +62,7 @@ class PlatformAppUpdater {
   final bool _usesDefaultManifestUrl;
   final Duration timeout;
   final Duration downloadTimeout;
+  Uri? _lastManifestUri;
 
   PlatformAppUpdater({
     MethodChannel? channel,
@@ -170,7 +171,7 @@ class PlatformAppUpdater {
     ];
   }
 
-  Future<UpdateManifest?> _fetchSingleManifest(
+  Future<(UpdateManifest, Uri)?> _fetchSingleManifest(
     HttpClient client,
     String targetUrl,
     Duration attemptTimeout,
@@ -187,15 +188,14 @@ class PlatformAppUpdater {
         }
         final body = await response.transform(utf8.decoder).join();
         final decoded = jsonDecode(body);
-        if (decoded is! Map<String, dynamic>) return null;
-        return UpdateManifest.fromJson(decoded);
+        return (parseAppReleaseManifestJson(decoded), uri);
       }().timeout(attemptTimeout);
     } catch (_) {
       return null;
     }
   }
 
-  Future<UpdateManifest?> _fetchManifestWithFallback(List<String> urls) async {
+  Future<(UpdateManifest, Uri)?> _fetchManifestWithFallback(List<String> urls) async {
     final stopwatch = Stopwatch()..start();
     final HttpClient client;
     try {
@@ -211,8 +211,8 @@ class PlatformAppUpdater {
         final remainingAttempts = urls.length - i;
         final attemptTimeout =
             remainingAttempts > 1 ? Duration(milliseconds: (remaining.inMilliseconds / remainingAttempts).ceil()) : remaining;
-        final manifest = await _fetchSingleManifest(client, urls[i], attemptTimeout);
-        if (manifest != null) return manifest;
+        final result = await _fetchSingleManifest(client, urls[i], attemptTimeout);
+        if (result != null) return result;
       }
       return null;
     } finally {
@@ -229,10 +229,12 @@ class PlatformAppUpdater {
     String? manifestUrl,
   }) async {
     final urls = manifestCandidateUrls(manifestUrl: manifestUrl);
-    final manifest = await _fetchManifestWithFallback(urls);
-    if (manifest == null) {
+    final fetched = await _fetchManifestWithFallback(urls);
+    if (fetched == null) {
       return UpdateDecision.none;
     }
+    final (manifest, manifestUri) = fetched;
+    _lastManifestUri = manifestUri;
 
     int? dismissedBuild;
     try {
@@ -285,6 +287,21 @@ class PlatformAppUpdater {
     required int build,
     void Function()? onCancel,
   }) async* {
+    final expectedHash = asset.sha256.trim().toLowerCase();
+    if (asset.size <= 0) {
+      throw UpdateIntegrityException('Invalid APK size: ${asset.size}');
+    }
+    if (expectedHash.isEmpty) {
+      throw const UpdateIntegrityException('Missing APK SHA-256 checksum');
+    }
+    final uri = resolveReleaseDownloadUri(
+      asset.url,
+      manifestUri: _lastManifestUri ?? Uri.tryParse(defaultManifestUrl),
+    );
+    if (uri == null) {
+      throw UpdateIntegrityException('Invalid APK download URL: ${asset.url}');
+    }
+
     final updatesDir = await getUpdatesDirectory();
     _cleanupStaleFiles(updatesDir, keepBuild: build);
     final partFile = File('${updatesDir.path}/church-portal-$build.apk.part');
@@ -293,7 +310,7 @@ class PlatformAppUpdater {
     // If final verified file is already cached, return immediately
     if (finalFile.existsSync() && finalFile.lengthSync() == asset.size) {
       final calculatedHash = await _calculateFileSha256(finalFile);
-      if (calculatedHash.toLowerCase() == asset.sha256.trim().toLowerCase()) {
+      if (calculatedHash.toLowerCase() == expectedHash) {
         yield UpdateDownloadProgress(
           downloadedBytes: asset.size,
           totalBytes: asset.size,
@@ -325,7 +342,6 @@ class PlatformAppUpdater {
     client.autoUncompress = true;
 
     try {
-      final uri = Uri.parse(asset.url);
       final request = await client.getUrl(uri).timeout(timeout);
       request.followRedirects = true;
 
@@ -359,7 +375,7 @@ class PlatformAppUpdater {
         yield UpdateDownloadProgress(
           downloadedBytes: downloadedBytes,
           totalBytes: asset.size,
-          percent: downloadedBytes / asset.size,
+          percent: asset.size > 0 ? (downloadedBytes / asset.size).clamp(0.0, 1.0) : 0.0,
         );
       } else {
         downloadedBytes = 0;
@@ -374,7 +390,7 @@ class PlatformAppUpdater {
           yield UpdateDownloadProgress(
             downloadedBytes: downloadedBytes,
             totalBytes: asset.size,
-            percent: (downloadedBytes / asset.size).clamp(0.0, 1.0),
+            percent: asset.size > 0 ? (downloadedBytes / asset.size).clamp(0.0, 1.0) : 0.0,
           );
         }
       } finally {
@@ -385,7 +401,6 @@ class PlatformAppUpdater {
 
       final fileLength = await partFile.length();
       final actualHash = digestAccumulator.value.toString().toLowerCase();
-      final expectedHash = asset.sha256.trim().toLowerCase();
 
       if (fileLength != asset.size || actualHash != expectedHash) {
         if (partFile.existsSync()) {

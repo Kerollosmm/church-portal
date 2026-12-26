@@ -84,7 +84,7 @@ NewsArchivePage _paginateSeedAlerts(Iterable<Alert> alerts, {required int limit,
   if (startAfter is _NewsArchiveCursor) {
     return _sliceNewsArchive(startAfter.items, limit: limit, offset: startAfter.offset);
   }
-  final sorted = alerts.where((a) => a.visible).toList()..sort(compareNewsAlerts);
+  final sorted = alerts.where((a) => a.visible && !isTestOrDraftAlert(a)).toList()..sort(compareNewsAlerts);
   return _sliceNewsArchive(sorted, limit: limit, offset: startAfter is int ? startAfter : 0);
 }
 
@@ -1463,7 +1463,9 @@ class FirestoreRepository implements ContentRepository {
     final snap = await publicContentQuery(db.collection('alerts'), 'alerts', limit: 0)
         .get()
         .timeout(streamWatchdogTimeout);
-    final items = _docs(snap, Alert.fromMap, sort: compareNewsAlerts);
+    final items = _docs(snap, Alert.fromMap, sort: compareNewsAlerts)
+        .where((a) => !isTestOrDraftAlert(a))
+        .toList();
     return _sliceNewsArchive(items, limit: pageSize);
   }
   @override

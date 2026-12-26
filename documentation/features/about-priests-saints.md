@@ -35,6 +35,7 @@
   `feastCopticAr/En`، `feastGregorianAr`، `feastGregorian`. التاريخ والمذابح في `settings/church` (`historyAr/En`،
   `bishopAr/En`، `altars`).
 - صفحة الأب المتنيح تحتاج قسم `departedPriests` مفعّلًا، والأب الخادم يحتاج `priests`.
+- يتم تصفية سجلات الآباء والقديسين التجريبية أو المسودات أو الفارغة مركزيًا في `priestsProvider` و`saintsProvider` و`sitemap.dart` (عبر `isTestOrDraftPriest` و`isTestOrDraftSaint` في `lib/domain/models.dart` مع التعامل مع الهمزات والألقاب الكنسية)، مع إبقائها ظاهرة في `/admin` وتصفية إضافية داخل `about_page.dart`.
 - الشفيعان الحاليان يستخدمان لوحات مرسومة (فن رقمي زخرفي) في `web/art/` كصورة رئيسية بطلب المالك — ليست أيقونات تاريخية.
 
 ## الحدود والمشاكل المعروفة
