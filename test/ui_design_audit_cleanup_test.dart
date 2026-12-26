@@ -185,6 +185,22 @@ void main() {
       });
       expect(isTestOrDraftAlert(emptyAfterStrip), isTrue);
     });
+
+    test('preserves Arabic alert titles starting with تجربة/اختبار while rejecting explicit test labels', () {
+      expect({
+        'jobStart': isTestOrDraftAlert(const Alert(id: 'a4', titleAr: 'تجربة أيوب الصديق', titleEn: 'The trial of Job')),
+        'faithTest': isTestOrDraftAlert(const Alert(id: 'a5', titleAr: 'اختبار الإيمان', titleEn: '')),
+        'afterDash': isTestOrDraftAlert(const Alert(id: 'a6', titleAr: 'عظة الجمعة - تجربة أيوب الصديق', titleEn: '')),
+        'numberedLabel': isTestOrDraftAlert(const Alert(id: 'a7', titleAr: 'اختبار 1', titleEn: '')),
+        'dashLabel': isTestOrDraftAlert(const Alert(id: 'a8', titleAr: 'تجربة - تنويه', titleEn: '')),
+      }, {
+        'jobStart': false,
+        'faithTest': false,
+        'afterDash': false,
+        'numberedLabel': true,
+        'dashLabel': true,
+      });
+    });
   });
 
   group('P0.8, P0.9, P1.6: Arabic digit, prose & BiDi helpers', () {

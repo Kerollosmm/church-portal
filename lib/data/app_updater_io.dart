@@ -62,7 +62,6 @@ class PlatformAppUpdater {
   final bool _usesDefaultManifestUrl;
   final Duration timeout;
   final Duration downloadTimeout;
-  Uri? _lastManifestUri;
 
   PlatformAppUpdater({
     MethodChannel? channel,
@@ -234,7 +233,6 @@ class PlatformAppUpdater {
       return UpdateDecision.none;
     }
     final (manifest, manifestUri) = fetched;
-    _lastManifestUri = manifestUri;
 
     int? dismissedBuild;
     try {
@@ -244,12 +242,32 @@ class PlatformAppUpdater {
 
     final abi = await getSupportedAbi();
 
-    return decideUpdate(
+    final decision = decideUpdate(
       currentBuild: currentBuild,
       installApkBuild: installApkBuild,
       manifest: manifest,
       dismissedBuild: dismissedBuild,
       abi: abi,
+    );
+    return _bindDecisionAssetOrigin(decision, manifestUri);
+  }
+
+  UpdateDecision _bindDecisionAssetOrigin(UpdateDecision decision, Uri manifestUri) {
+    final asset = decision.asset;
+    if (!decision.hasUpdate || asset == null) return decision;
+    final resolved = resolveReleaseDownloadUri(asset.url, manifestUri: manifestUri);
+    if (resolved == null) return UpdateDecision.none;
+    final resolvedUrl = resolved.toString();
+    if (resolvedUrl == asset.url) return decision;
+    return UpdateDecision(
+      hasUpdate: decision.hasUpdate,
+      forced: decision.forced,
+      asset: ApkAsset(url: resolvedUrl, sha256: asset.sha256, size: asset.size),
+      targetBuild: decision.targetBuild,
+      targetVersion: decision.targetVersion,
+      notesAr: decision.notesAr,
+      notesEn: decision.notesEn,
+      certSha256: decision.certSha256,
     );
   }
 
@@ -296,7 +314,7 @@ class PlatformAppUpdater {
     }
     final uri = resolveReleaseDownloadUri(
       asset.url,
-      manifestUri: _lastManifestUri ?? Uri.tryParse(defaultManifestUrl),
+      manifestUri: Uri.tryParse(defaultManifestUrl),
     );
     if (uri == null) {
       throw UpdateIntegrityException('Invalid APK download URL: ${asset.url}');

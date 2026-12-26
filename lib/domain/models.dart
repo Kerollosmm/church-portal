@@ -919,10 +919,17 @@ final _clericalPrefixRe = RegExp(
   caseSensitive: false,
 );
 
+const _arTestWord = r'(?:تجرب[ةه]|[اإأ]ختبار)';
+const _arTestTail =
+    r'(?:\s+(?:تجرب[ةه]|[اإأ]ختبار|test|draft|wip|dummy|placeholder|مسود[ةه])){0,3}\s*'
+    r'(?:$|[0-9_\-—–:(\[{)\]}.,;،؛/|])';
+
 final _testOrDraftStartRe = RegExp(
   r'^(?:(?:a\s+)?test(?:\b|[\s_\-0-9])|dummy\b|placeholder\b|sample\b|draft\b|wip\b|'
-  r'(?:تجرب[ةه]|[اإأ]ختبار|مسود[ةه]|قيد\s+[اإأ]ل[اإأ]عداد|تحت\s+[اإأ]ل[اإأ]نشاء)'
-  r'(?:$|[\s_\-0-9)\]}.,:;،؛/]))',
+  r'(?:مسود[ةه]|قيد\s+[اإأ]ل[اإأ]عداد|تحت\s+[اإأ]ل[اإأ]نشاء)'
+  r'(?:$|[\s_\-0-9)\]}.,:;،؛/])|'
+  '$_arTestWord$_arTestTail'
+  r')',
   caseSensitive: false,
 );
 
@@ -934,7 +941,10 @@ final _testOrDraftAnywhereRe = RegExp(
 );
 
 final _testOrDraftDelimitedRe = RegExp(
-  r'(?:[(\[{]|[\-_—–:|/]\s*)(?:test|تجرب[ةه]|[اإأ]ختبار)(?=$|[\s_\-0-9)\]}.,:;،؛/])',
+  r'(?:[(\[{]|[\-_—–:|/]\s*)(?:'
+  r'test(?=$|[\s_\-0-9)\]}.,:;،؛/])|'
+  '$_arTestWord$_arTestTail'
+  r')',
   caseSensitive: false,
 );
 
