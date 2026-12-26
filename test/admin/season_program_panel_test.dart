@@ -106,19 +106,20 @@ Future<void> _testHolyWeekFlow(WidgetTester tester) async {
   // Holy Week is exempt from the >3-day warning when prayers exist: saves directly.
   await _tapKey(tester, const ValueKey('unsaved-bar-save'));
   expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsNothing);
-  expect(repo.batchCalls, hasLength(1));
-  final batch = repo.batchCalls.single;
+  expect(repo.batchCalls, isEmpty);
+  final liturgySaves = {
+    for (final e in repo.docSaves)
+      if (e.$1.startsWith('liturgies/')) e.$1: e.$2,
+  };
   expect(
     {
-      'deletes': batch.deletes,
-      'old1HasVisible': batch.updates[('liturgies', 'old1')]?.containsKey('visible'),
-      'old1SoftDeleted': batch.updates[('liturgies', 'old1')]?['deletedAt'] is DateTime,
-      'updateCount': batch.updates.length,
-      'createdSeasonKey': batch.updates.entries.firstWhere((e) => e.key.$2 != 'old1').value['seasonKey'],
-      'createdOrder': batch.updates.entries.firstWhere((e) => e.key.$2 != 'old1').value['order'],
+      'old1HasVisible': liturgySaves['liturgies/old1']?.containsKey('visible'),
+      'old1SoftDeleted': liturgySaves['liturgies/old1']?['deletedAt'] is DateTime,
+      'updateCount': liturgySaves.length,
+      'createdSeasonKey': liturgySaves.entries.firstWhere((e) => e.key != 'liturgies/old1').value['seasonKey'],
+      'createdOrder': liturgySaves.entries.firstWhere((e) => e.key != 'liturgies/old1').value['order'],
     },
     {
-      'deletes': const <(String, String)>[],
       'old1HasVisible': false,
       'old1SoftDeleted': true,
       'updateCount': 14,
@@ -219,12 +220,12 @@ Future<void> _testRevivalFlow(WidgetTester tester) async {
   await _tapKey(tester, const ValueKey('unsaved-bar-save'));
   expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsOneWidget);
   await _tapKey(tester, const Key('seasonReplaceGuardrailConfirm'));
-  expect(repo.batchCalls, hasLength(1));
-  final updates = repo.batchCalls.single.updates;
-  final day1 = updates.values.first;
+  expect(repo.batchCalls, isEmpty);
+  final liturgySaves = [for (final e in repo.docSaves) if (e.$1.startsWith('liturgies/')) e.$2];
+  final day1 = liturgySaves.first;
   expect(
     {
-      'count': updates.length,
+      'count': liturgySaves.length,
       'speakerAr': day1['speakerAr'],
       'topicAr': day1['topicAr'],
       'start': day1['start'],

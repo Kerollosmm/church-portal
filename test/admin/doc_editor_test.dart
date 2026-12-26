@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/ui/admin/admin_draft_store.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:flutter/services.dart';
@@ -25,6 +26,10 @@ void main() {
     testWidgets(
       'accepts Arabic numerals, d/M/yyyy, and WhatsApp bidi marks on date, dateTime, and looseDate fields',
       _testArabicFlexibleDateFieldsSaveCanonicalValues,
+    );
+    testWidgets(
+      'draft restore preserves cover image on pending upload, clears on null delete, keeps raw time, and wires auto-slug',
+      _testDraftRestoreCoverTimeAndAutoSlug,
     );
   });
 
@@ -337,4 +342,146 @@ Future<void> _testArabicFlexibleDateFieldsSaveCanonicalValues(WidgetTester teste
   expect(saved!['eventDate'], CairoTime.at(2026, 4, 15, 0).toUtc());
   expect(saved!['startsAt'], CairoTime.at(2026, 4, 15, 19 * 60 + 30).toUtc());
   expect(saved!['ordinationDate'], '1998-03-21');
+}
+
+class _MemoryDraftStorage implements DraftKeyValueStorage {
+  final Map<String, String> data = {};
+  @override
+  String? getItem(String key) => data[key];
+  @override
+  void setItem(String key, String value) => data[key] = value;
+  @override
+  void removeItem(String key) => data.remove(key);
+  @override
+  List<String> keys() => data.keys.toList();
+}
+
+Future<void> _pumpDraftEditor(
+  WidgetTester tester, {
+  required Key key,
+  required CollectionDef def,
+  required AdminDraftStore store,
+  String? docId,
+  Map<String, dynamic>? data,
+  required Future<void> Function(Map<String, dynamic>) onSave,
+}) async {
+  tester.view.physicalSize = const Size(1200, 3000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      key: key,
+      title: docId == null ? 'New' : 'Edit',
+      fields: def.fields,
+      def: def,
+      docId: docId,
+      draftUid: 'u1',
+      draftStore: store,
+      data: data,
+      popOnSave: false,
+      onSave: onSave,
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _testDraftRestoreCoverTimeAndAutoSlug(WidgetTester tester) async {
+  final store = AdminDraftStore(storage: _MemoryDraftStorage());
+  await _verifyDraftPendingAndDeleteCover(tester, store);
+  await _verifyDraftRawTimeAndAutoSlug(tester, store);
+}
+
+Future<void> _verifyDraftPendingAndDeleteCover(WidgetTester tester, AdminDraftStore store) async {
+  final alertsDef = collectionById('alerts')!;
+  const savedCover = {'source': 'url', 'url': 'https://example.org/cover.jpg', 'alt': 'old'};
+
+  store.saveDraft(
+    uid: 'u1',
+    collection: 'alerts',
+    docId: 'a1',
+    values: const {
+      'titleAr': 'عنوان محدث',
+      'image': {'source': 'inline', 'pending': true, 'alt': 'new'},
+    },
+  );
+  Map<String, dynamic>? savedPending;
+  await _pumpDraftEditor(
+    tester,
+    key: const ValueKey('ed-pending'),
+    def: alertsDef,
+    store: store,
+    docId: 'a1',
+    data: const {'titleAr': 'أصل', 'bodyAr': 'نص', 'image': savedCover, 'visible': true},
+    onSave: (d) async => savedPending = d,
+  );
+  await triggerDocEditorSave(tester);
+  await tester.pumpAndSettle();
+  expect(savedPending, {'titleAr': 'عنوان محدث'});
+
+  store.saveDraft(
+    uid: 'u1',
+    collection: 'alerts',
+    docId: 'a2',
+    values: const {'titleAr': 'حذف الصورة', 'image': null},
+  );
+  Map<String, dynamic>? savedDelete;
+  await _pumpDraftEditor(
+    tester,
+    key: const ValueKey('ed-delete'),
+    def: alertsDef,
+    store: store,
+    docId: 'a2',
+    data: const {'titleAr': 'أصل', 'bodyAr': 'نص', 'image': savedCover, 'visible': true},
+    onSave: (d) async => savedDelete = d,
+  );
+  await triggerDocEditorSave(tester);
+  await tester.pumpAndSettle();
+  expect(savedDelete, {'titleAr': 'حذف الصورة', 'image': null});
+}
+
+Future<void> _verifyDraftRawTimeAndAutoSlug(WidgetTester tester, AdminDraftStore store) async {
+  final litDef = collectionById('liturgies')!;
+  store.saveDraft(
+    uid: 'u1',
+    collection: 'liturgies',
+    docId: 'l1',
+    values: const {'nameAr': 'قداس معدل', 'start': '8:00'},
+  );
+  Map<String, dynamic>? savedLit;
+  await _pumpDraftEditor(
+    tester,
+    key: const ValueKey('ed-lit'),
+    def: litDef,
+    store: store,
+    docId: 'l1',
+    data: const {'type': 'mass', 'nameAr': 'قداس', 'weekday': 7, 'start': '8:00', 'visible': true},
+    onSave: (d) async => savedLit = d,
+  );
+  await triggerDocEditorSave(tester);
+  await tester.pumpAndSettle();
+  expect(savedLit, {'nameAr': 'قداس معدل'});
+
+  final pageDef = collectionById('pages')!;
+  store.saveDraft(
+    uid: 'u1',
+    collection: 'pages',
+    docId: 'new',
+    values: const {'titleAr': 'Parish News', 'slug': 'parish-news'},
+  );
+  Map<String, dynamic>? savedPage;
+  await _pumpDraftEditor(
+    tester,
+    key: const ValueKey('ed-page-new'),
+    def: pageDef,
+    store: store,
+    onSave: (d) async => savedPage = d,
+  );
+  await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'Church Events');
+  await tester.pumpAndSettle();
+  await triggerDocEditorSave(tester);
+  await tester.pumpAndSettle();
+  expect(savedPage?['slug'], 'church-events');
 }

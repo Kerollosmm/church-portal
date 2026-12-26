@@ -171,8 +171,7 @@ Future<void> _testZeroPrayersHardBlockAndRecovery(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsNothing);
   expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsNothing);
-  expect(repo.batchCalls, hasLength(1));
-  expect(repo.batchCalls.single.updates, hasLength(13));
+  expect((repo.batchCalls.length, repo.docSaves.where((e) => e.$1.startsWith('liturgies/')).length, repo.docSaves.any((e) => e.$1 == 'seasons/hw27')), (0, 13, true));
 }
 
 Future<void> _pumpSeasonWorkspace(WidgetTester tester, TestAdminBackend repo, {List<AdminDoc> linked = const []}) async {
@@ -266,9 +265,10 @@ Future<void> _testTemplateRecoveryPreservesHiddenPrayerIdentity(WidgetTester tes
   await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
   await tester.pumpAndSettle();
 
-  expect(repo.batchCalls, hasLength(1));
-  expect(repo.batchCalls.single.deletes, isEmpty);
-  expect(repo.batchCalls.single.updates.values.where((m) => m['nameAr'] == 'صلاة مخفية'), isEmpty);
+  expect(repo.batchCalls, isEmpty);
+  final liturgySaves = repo.docSaves.where((e) => e.$1.startsWith('liturgies/')).toList();
+  expect(liturgySaves, hasLength(13));
+  expect(liturgySaves.where((e) => e.$2['nameAr'] == 'صلاة مخفية'), isEmpty);
   expect(repo.collections['liturgies']!.any((d) => d.id == 'hidden1' && d.data['visible'] == false), isTrue);
 }
 

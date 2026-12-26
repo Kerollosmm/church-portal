@@ -1,3 +1,4 @@
+import 'package:church_portal/domain/custom_content.dart' show PageBlock;
 import 'package:church_portal/domain/revisions.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -381,6 +382,53 @@ void main() {
         {'slug': 'about-more', 'titleAr': 'بعد'},
       );
       expect(normalRev?.ownerOnly, isFalse);
+    });
+
+    test('buildRevisionPayload marks U+001F-encoded donation blocks ownerOnly', () {
+      final encodedDonation = PageBlock.donation((
+        bank: 'NBE',
+        account: '123456',
+        iban: 'EG1234567890',
+        instapay: 'church@instapay',
+        wallet: '01000000000',
+        notesAr: '',
+        notesEn: '',
+        warningAr: '',
+        warningEn: '',
+      )).encode();
+      final encodedBeforeRev = buildRevisionPayload(
+        'pages',
+        'auto-page-4',
+        {
+          'slug': 'support',
+          'blocks': [encodedDonation],
+        },
+        {'slug': 'support', 'blocks': const []},
+      );
+      expect(encodedBeforeRev?.ownerOnly, isTrue);
+
+      final encodedAfterRev = buildRevisionPayload(
+        'pages',
+        'auto-page-5',
+        {'slug': 'support', 'blocks': const []},
+        {
+          'slug': 'support',
+          'blocks': [encodedDonation],
+        },
+      );
+      expect(encodedAfterRev?.ownerOnly, isTrue);
+
+      final encodedParagraph = const PageBlock(type: 'paragraph', textAr: 'نص').encode();
+      final encodedNormalRev = buildRevisionPayload(
+        'pages',
+        'auto-page-6',
+        {
+          'slug': 'info',
+          'blocks': [encodedParagraph],
+        },
+        {'slug': 'info', 'blocks': const []},
+      );
+      expect(encodedNormalRev?.ownerOnly, isFalse);
     });
   });
 }

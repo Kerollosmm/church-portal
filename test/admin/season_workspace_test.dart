@@ -2,8 +2,11 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/domain/season_preset.dart';
+import 'package:church_portal/ui/admin/collection_list.dart' show readFreshUpdatedAt;
 import 'package:church_portal/ui/admin/schedule_date_preview.dart';
+import 'package:church_portal/ui/admin/season_behavior_panel.dart';
 import 'package:church_portal/ui/admin/season_preset_admin.dart';
 import 'package:church_portal/ui/admin/state_switch.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,13 +22,68 @@ final _after = DateTime.utc(2027, 5, 2, 10);
 
 class _AtomicBackend extends TestAdminBackend {
   final List<Map<String, Map<String, dynamic>>> atomicBatches = [];
+  final List<({AdminRevision rev, DateTime? expectedDocUpdatedAt})> revisionSaves = [];
+  DateTime? stampOnSaveDocs;
+  List<DateTime> stampSequence = const [];
+  int _stampIndex = 0;
+  void Function(Map<String, Map<String, dynamic>> writes)? onAfterSaveDocs;
+  VoidCallback? onBeforeFailBatch;
+  int? failBatchAtCall;
+  int _batchAttempt = 0;
 
   _AtomicBackend({super.initialCollections, super.initialDocs});
 
   @override
   Future<void> saveDocs(Map<String, Map<String, dynamic>> writes) async {
     atomicBatches.add({for (final e in writes.entries) e.key: Map<String, dynamic>.from(e.value)});
-    await super.saveDocs(writes);
+    final stamp = _stampIndex < stampSequence.length ? stampSequence[_stampIndex++] : stampOnSaveDocs;
+    final merged = {
+      for (final e in writes.entries) e.key: _mergeFirestoreDoc(docs[e.key], e.value, stamp),
+    };
+    await super.saveDocs(merged);
+    onAfterSaveDocs?.call(writes);
+  }
+
+  Map<String, dynamic> _mergeFirestoreDoc(
+    Map<String, dynamic>? existing,
+    Map<String, dynamic> patch,
+    DateTime? stamp,
+  ) {
+    final out = <String, dynamic>{...?existing};
+    for (final entry in patch.entries) {
+      if (entry.value is RevisionDeleteField) {
+        out.remove(entry.key);
+      } else {
+        out[entry.key] = entry.value;
+      }
+    }
+    if (stamp != null) {
+      out['updatedAt'] = stamp;
+      out['updatedBy'] = actor;
+    }
+    return out;
+  }
+
+  @override
+  Future<void> batchWrite({
+    Map<(String, String), Map<String, dynamic>> updates = const {},
+    List<(String, String)> deletes = const [],
+    bool existingOnly = false,
+  }) async {
+    if (failBatchAtCall != null && ++_batchAttempt == failBatchAtCall) {
+      onBeforeFailBatch?.call();
+      throw StateError('chunk write failed');
+    }
+    await super.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
+  }
+
+  @override
+  Future<AdminRevision?> saveRevision(
+    AdminRevision revision, {
+    DateTime? expectedDocUpdatedAt,
+  }) async {
+    revisionSaves.add((rev: revision, expectedDocUpdatedAt: expectedDocUpdatedAt));
+    return revision;
   }
 }
 
@@ -557,6 +615,14 @@ void _registerWorkspaceWidgetTests() {
 
     testWidgets('new replacing season with only detached sample weekday prayer blocks activation', _testDetachedSamplePrayerBlocksActivation);
 
+    test('commitSeasonWorkspaceSave rejects stale season, folds <=400 liturgies, and rolls back >400 chunk failure', _testSeasonWorkspaceAtomicityAndRollback);
+
+    test('season rollback guards unknown stamps, independent docs, and new-season soft-delete atomically', _testSeasonRollbackConcurrencyGuards);
+
+    testWidgets('readFreshUpdatedAt rejects foreign commit and DocEditor skips saveRevision on mismatch', _testReadFreshRejectsForeignCommit);
+
+    testWidgets('existing season save refreshes _loadedUpdatedAt before post-save saveRevision', _testSeasonSaveRefreshesUpdatedAtForRevision);
+
     for (final width in [390.0, 1366.0]) {
       testWidgets('RTL Arabic layout renders draft-only notice without overflow at ${width.toInt()}px', (tester) async {
         final repo = _AtomicBackend();
@@ -771,11 +837,353 @@ Future<void> _testDetachedNewSeasonAndSoftDelete(WidgetTester tester) async {
   await _tapKey(tester, const Key('sp-del-0'));
   await _tapKey(tester, const ValueKey('unsaved-bar-save'));
 
-  expect(existingRepo.batchCalls, hasLength(1));
-  final batch = existingRepo.batchCalls.single;
-  expect(batch.deletes, isEmpty);
-  expect(batch.updates[('liturgies', 'l1')]?.containsKey('visible'), isFalse);
-  expect(batch.updates[('liturgies', 'l1')]?['deletedAt'], isA<DateTime>());
+  expect(existingRepo.batchCalls, isEmpty);
+  expect(existingRepo.atomicBatches, hasLength(1));
+  final batch = existingRepo.atomicBatches.single;
+  expect(batch.containsKey('seasons/hw27'), isFalse);
+  expect(batch['liturgies/l1']?.containsKey('visible'), isFalse);
+  expect(batch['liturgies/l1']?['deletedAt'], isA<DateTime>());
+}
+
+Future<void> _testSeasonWorkspaceAtomicityAndRollback() async {
+  final t1 = DateTime.utc(2027, 4, 1, 9);
+  final t2 = DateTime.utc(2027, 4, 1, 10);
+  final t3 = DateTime.utc(2027, 4, 1, 11);
+  final season = Season(
+    id: 'hw',
+    key: 'holy_week',
+    nameAr: 'أسبوع الآلام',
+    nameEn: 'Holy Week',
+    startsAt: _start,
+    endsAt: _end,
+    active: true,
+    replacesRegular: true,
+  );
+  const req = PresetRequest(options: {PresetOption.replaceRegular});
+
+  // 1) Stale expectedUpdatedAt rejects immediately with zero writes.
+  final staleRepo = _AtomicBackend(
+    initialDocs: {
+      'seasons/hw': {'key': 'holy_week', 'nameAr': 'قديم', 'updatedAt': t2},
+      'settings/features': {'theme': 'goldenHour'},
+    },
+  );
+  await expectLater(
+    commitSeasonWorkspaceSave(
+      staleRepo,
+      season,
+      req,
+      seasonPayload: const {'nameAr': 'معدل'},
+      now: _before,
+      expectedExists: true,
+      expectedUpdatedAt: t1,
+      liturgyUpdates: const {('liturgies', 'l1'): {'nameAr': 'صلاة', 'deletedAt': null}},
+    ),
+    throwsA(isA<StaleDocumentException>()),
+  );
+  expect(staleRepo.atomicBatches, isEmpty);
+  expect(staleRepo.batchCalls, isEmpty);
+
+  // 2) <= 400 ops folds liturgies/* into the single saveDocsFresh batch.
+  final foldedRepo = _AtomicBackend(
+    initialDocs: {
+      'seasons/hw': {'key': 'holy_week', 'nameAr': 'قديم', 'updatedAt': t1},
+      'settings/features': {'theme': 'goldenHour'},
+    },
+  )..stampOnSaveDocs = t2;
+  final foldedRes = await commitSeasonWorkspaceSave(
+    foldedRepo,
+    season,
+    req,
+    seasonPayload: const {'nameAr': 'معدل'},
+    now: _before,
+    expectedExists: true,
+    expectedUpdatedAt: t1,
+    liturgyUpdates: const {('liturgies', 'l1'): {'nameAr': 'صلاة', 'deletedAt': null}},
+  );
+  expect(foldedRes.updatedAt, t2);
+  expect(foldedRepo.atomicBatches, hasLength(1));
+  expect(foldedRepo.batchCalls, isEmpty);
+  expect(foldedRepo.atomicBatches.single.keys, containsAll(['settings/features', 'seasons/hw', 'liturgies/l1']));
+
+  // 3) > 400 ops chunks liturgies/* and rolls back pre-save season/settings on chunk failure,
+  // returning recoveredUpdatedAt so the editor can retry.
+  final manyLiturgies = <(String, String), Map<String, dynamic>>{
+    for (var i = 0; i < 405; i++) ('liturgies', 'l$i'): {'nameAr': 'صلاة $i', 'deletedAt': null},
+  };
+  final t4 = DateTime.utc(2027, 4, 1, 12);
+  final chunkFailRepo = _AtomicBackend(
+    initialDocs: {
+      'seasons/hw': {'key': 'holy_week', 'nameAr': 'قديم', 'updatedAt': t1},
+      'settings/features': {'theme': 'goldenHour', 'updatedAt': t1},
+    },
+  )
+    ..stampSequence = [t3, t4]
+    ..failBatchAtCall = 2;
+  SeasonWorkspaceRollbackException? rbErr;
+  try {
+    await commitSeasonWorkspaceSave(
+      chunkFailRepo,
+      season,
+      req,
+      seasonPayload: const {'nameAr': 'معدل'},
+      now: _before,
+      expectedExists: true,
+      expectedUpdatedAt: t1,
+      liturgyUpdates: manyLiturgies,
+    );
+  } on SeasonWorkspaceRollbackException catch (e) {
+    rbErr = e;
+  }
+  expect(rbErr, isNotNull);
+  expect(rbErr!.cause, isA<StateError>());
+  expect(rbErr.recoveredUpdatedAt, t4);
+  expect(chunkFailRepo.atomicBatches, hasLength(2));
+  final rollback = chunkFailRepo.atomicBatches.last;
+  expect(rollback['seasons/hw']?['nameAr'], 'قديم');
+  expect(rollback['seasons/hw']?['replacesRegular'], isA<RevisionDeleteField>());
+  expect(rollback['settings/features']?['seasonPreset'], isA<RevisionDeleteField>());
+}
+
+Future<void> _testSeasonRollbackConcurrencyGuards() async {
+  final season = Season(
+    id: 'hw',
+    key: 'holy_week',
+    nameAr: 'أسبوع الآلام',
+    nameEn: 'Holy Week',
+    startsAt: _start,
+    endsAt: _end,
+    active: true,
+    replacesRegular: true,
+  );
+  const req = PresetRequest(options: {PresetOption.replaceRegular});
+  final many = <(String, String), Map<String, dynamic>>{
+    for (var i = 0; i < 405; i++) ('liturgies', 'l$i'): {'nameAr': 'صلاة $i', 'deletedAt': null},
+  };
+  await _verifySkipRollbackOnUnknownStamp(season, req, many);
+  await _verifyPerDocRollbackGuard(season, req, many);
+  await _verifyNewSeasonAtomicSoftDelete(season, req, many);
+}
+
+Future<void> _verifySkipRollbackOnUnknownStamp(
+  Season season,
+  PresetRequest req,
+  Map<(String, String), Map<String, dynamic>> many,
+) async {
+  final t1 = DateTime.utc(2027, 4, 1, 9);
+  final repo = _AtomicBackend(
+    initialDocs: {
+      'seasons/hw': {'key': 'holy_week', 'nameAr': 'قديم', 'updatedAt': t1},
+      'settings/features': {'theme': 'goldenHour', 'updatedAt': t1},
+    },
+  )..failBatchAtCall = 2; // No stampOnSaveDocs => readFreshUpdatedAt returns null.
+  SeasonWorkspaceRollbackException? err;
+  try {
+    await commitSeasonWorkspaceSave(
+      repo, season, req,
+      seasonPayload: const {'nameAr': 'معدل'},
+      now: _before, expectedExists: true, expectedUpdatedAt: t1, liturgyUpdates: many,
+    );
+  } on SeasonWorkspaceRollbackException catch (e) {
+    err = e;
+  }
+  expect(err?.recoveredUpdatedAt, isNull);
+  expect(repo.atomicBatches.last, isEmpty);
+}
+
+Future<void> _verifyPerDocRollbackGuard(
+  Season season,
+  PresetRequest req,
+  Map<(String, String), Map<String, dynamic>> many,
+) async {
+  final t1 = DateTime.utc(2027, 4, 1, 9);
+  final t2 = DateTime.utc(2027, 4, 1, 10);
+  final t3 = DateTime.utc(2027, 4, 1, 11);
+  final t4 = DateTime.utc(2027, 4, 1, 12);
+  final repo = _AtomicBackend(
+    initialDocs: {
+      'seasons/hw': {'key': 'holy_week', 'nameAr': 'قديم', 'updatedAt': t1},
+      'settings/features': {'theme': 'goldenHour', 'updatedAt': t1},
+    },
+  )
+    ..stampSequence = [t2, t4]
+    ..failBatchAtCall = 2;
+  repo.onBeforeFailBatch = () {
+    // Another admin edits settings/features right before chunk failure.
+    repo.docs['settings/features'] = {
+      ...?repo.docs['settings/features'],
+      'seasonPreset': {'seasonId': 'other', 'seasonKey': 'kiahk'},
+      'updatedAt': t3,
+      'updatedBy': 'other@church.org',
+    };
+  };
+  SeasonWorkspaceRollbackException? err;
+  try {
+    await commitSeasonWorkspaceSave(
+      repo, season, req,
+      seasonPayload: const {'nameAr': 'معدل'},
+      now: _before, expectedExists: true, expectedUpdatedAt: t1, liturgyUpdates: many,
+    );
+  } on SeasonWorkspaceRollbackException catch (e) {
+    err = e;
+  }
+  expect(err?.recoveredUpdatedAt, t4);
+  expect(repo.atomicBatches.last.containsKey('seasons/hw'), isTrue);
+  expect(repo.atomicBatches.last.containsKey('settings/features'), isFalse);
+  expect(repo.docs['settings/features']?['updatedBy'], 'other@church.org');
+}
+
+Future<void> _verifyNewSeasonAtomicSoftDelete(
+  Season season,
+  PresetRequest req,
+  Map<(String, String), Map<String, dynamic>> many,
+) async {
+  final t2 = DateTime.utc(2027, 4, 1, 10);
+  final t3 = DateTime.utc(2027, 4, 1, 11);
+  final cleanRepo = _AtomicBackend(initialDocs: {'settings/features': {'theme': 'goldenHour'}})
+    ..stampSequence = [t2, t3]
+    ..failBatchAtCall = 2;
+  await expectLater(
+    commitSeasonWorkspaceSave(
+      cleanRepo, season, req,
+      seasonPayload: const {'nameAr': 'جديد', 'active': true},
+      now: _before, expectedExists: false, liturgyUpdates: many,
+    ),
+    throwsA(isA<SeasonWorkspaceRollbackException>()),
+  );
+  expect(cleanRepo.deletedIds, isEmpty);
+  expect(cleanRepo.atomicBatches.last['seasons/hw']?['active'], isFalse);
+  expect(cleanRepo.atomicBatches.last['seasons/hw']?['deletedAt'], _before.toUtc());
+
+  final racedRepo = _AtomicBackend(initialDocs: {'settings/features': {'theme': 'goldenHour'}})
+    ..stampSequence = [t2, t3]
+    ..failBatchAtCall = 2;
+  racedRepo.onBeforeFailBatch = () {
+    racedRepo.docs['seasons/hw'] = {
+      ...?racedRepo.docs['seasons/hw'],
+      'nameAr': 'عدلها مشرف آخر',
+      'updatedAt': t3,
+      'updatedBy': 'other@church.org',
+    };
+  };
+  await expectLater(
+    commitSeasonWorkspaceSave(
+      racedRepo, season, req,
+      seasonPayload: const {'nameAr': 'جديد', 'active': true},
+      now: _before, expectedExists: false, liturgyUpdates: many,
+    ),
+    throwsA(isA<SeasonWorkspaceRollbackException>()),
+  );
+  expect(racedRepo.deletedIds, isEmpty);
+  expect(racedRepo.atomicBatches.last.containsKey('seasons/hw'), isFalse);
+  expect(racedRepo.docs['seasons/hw']?['nameAr'], 'عدلها مشرف آخر');
+}
+
+Future<void> _testReadFreshRejectsForeignCommit(WidgetTester tester) async {
+  final t1 = DateTime.utc(2027, 4, 1, 9);
+  final t2 = DateTime.utc(2027, 4, 1, 10);
+  final t3 = DateTime.utc(2027, 4, 1, 11);
+  final directRepo = _AtomicBackend(
+    initialDocs: {
+      'seasons/hw': {'nameAr': 'تعديل مشرف آخر', 'updatedAt': t2, 'updatedBy': 'other@church.org'},
+    },
+  );
+  final stamp = await readFreshUpdatedAt(
+    directRepo,
+    'seasons/hw',
+    previousUpdatedAt: t1,
+    expectedFields: const {'nameAr': 'تعديلي'},
+    expectedUpdatedBy: directRepo.actor,
+  );
+  expect((stamp.updatedAt, stamp.mismatched), (null, true));
+
+  final editorRepo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('hw', {
+          'key': 'holy_week',
+          'nameAr': 'أسبوع الآلام',
+          'startsAt': _start,
+          'endsAt': _start.add(const Duration(days: 2)),
+          'active': true,
+          'replacesRegular': true,
+          'updatedAt': t1,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'بصخة مسائية', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': true}),
+      ],
+    },
+    initialDocs: {
+      'seasons/hw': {
+        'key': 'holy_week',
+        'nameAr': 'أسبوع الآلام',
+        'startsAt': _start,
+        'endsAt': _start.add(const Duration(days: 2)),
+        'active': true,
+        'replacesRegular': true,
+        'updatedAt': t1,
+      },
+      'settings/features': {'theme': 'goldenHour'},
+    },
+  )..stampSequence = [t2];
+  editorRepo.onAfterSaveDocs = (_) {
+    editorRepo.docs['seasons/hw'] = {
+      ...?editorRepo.docs['seasons/hw'],
+      'nameAr': 'تعديل مشرف آخر',
+      'updatedAt': t3,
+      'updatedBy': 'other@church.org',
+    };
+  };
+  await _openExistingSeasonWorkspace(tester, editorRepo, 'أسبوع الآلام');
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'تعديلي');
+  await _tapKey(tester, const ValueKey('ws-opt-hideMeetings'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  expect(editorRepo.revisionSaves, isEmpty);
+}
+
+Future<void> _testSeasonSaveRefreshesUpdatedAtForRevision(WidgetTester tester) async {
+  final t1 = DateTime.utc(2027, 4, 1, 9);
+  final t2 = DateTime.utc(2027, 4, 1, 10);
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('hw', {
+          'key': 'holy_week',
+          'nameAr': 'أسبوع الآلام',
+          'startsAt': _start,
+          'endsAt': _start.add(const Duration(days: 2)),
+          'active': true,
+          'replacesRegular': true,
+          'updatedAt': t1,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'بصخة مسائية', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': true}),
+      ],
+    },
+    initialDocs: {
+      'seasons/hw': {
+        'key': 'holy_week',
+        'nameAr': 'أسبوع الآلام',
+        'startsAt': _start,
+        'endsAt': _start.add(const Duration(days: 2)),
+        'active': true,
+        'replacesRegular': true,
+        'updatedAt': t1,
+      },
+      'settings/features': {'theme': 'goldenHour'},
+    },
+  )..stampOnSaveDocs = t2;
+
+  await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام');
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'أسبوع الآلام المحدث');
+  await _tapKey(tester, const ValueKey('ws-opt-hideMeetings'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  expect(repo.revisionSaves, hasLength(1));
+  expect(repo.revisionSaves.single.expectedDocUpdatedAt, t2);
 }
 
 Future<void> _testDetachedSamplePrayerBlocksActivation(WidgetTester tester) async {

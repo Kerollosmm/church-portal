@@ -165,8 +165,13 @@ class DocEditor extends StatefulWidget {
   final List<AdminDoc> linkedServices;
 
   /// Optional atomic batch save used when moving services on season key change.
-  final Future<void> Function(Map<String, dynamic> seasonData, String fromKey, String toKey, List<String> serviceIds)?
-      onSaveWithMovedServices;
+  final Future<DateTime?> Function(
+    Map<String, dynamic> seasonData,
+    String fromKey,
+    String toKey,
+    List<String> serviceIds, {
+    DateTime? expectedUpdatedAt,
+  })? onSaveWithMovedServices;
 
   /// Whether English translation fields are shown in the form (P2-27b).
   final bool englishEnabled;
@@ -616,10 +621,25 @@ class DocEditorState extends State<DocEditor> {
       return;
     }
     final baseline = Map<String, dynamic>.of(_initialValues);
+    final rawTimeBefore = Map<String, String>.of(_rawInitialTimeText);
     final merged = <String, dynamic>{...baseline, ...draft.values};
     _pendingDraft = null;
     _reloadFromData(merged);
     _initialValues = baseline;
+    _rawInitialTimeText
+      ..clear()
+      ..addAll(rawTimeBefore);
+    if (isNew && !_persisted) {
+      _setupAutoSlug();
+      final slugText = _text['slug']?.text.trim() ?? '';
+      final titleKey = _text.containsKey('nameAr')
+          ? 'nameAr'
+          : (_text.containsKey('titleAr') ? 'titleAr' : null);
+      if (slugText.isNotEmpty && titleKey != null) {
+        final auto = slugFromTitle(_text[titleKey]!.text.trim(), taken: widget.takenSlugs);
+        if (slugText != auto) _slugEdited = true;
+      }
+    }
     setState(() => _dirty = _computeDirty);
   }
 
@@ -2505,6 +2525,7 @@ class DocEditorState extends State<DocEditor> {
       }
 
       var skipFreshCheck = false;
+      var remoteMismatched = false;
       var revSavedInBatch = false;
       AdminRevision? activeRevAfterSave = priorRev;
       final candidateRev = wasPersisted
@@ -2515,21 +2536,55 @@ class DocEditorState extends State<DocEditor> {
       final canWriteRev = candidateRev != null && (widget.isOwner || priorRev?.ownerOnly != true);
 
       if (moveServices) {
-        await widget.onSaveWithMovedServices!(payload, oldSeasonKey, newSeasonKey, affectedServiceIds);
+        final nextUpdatedAt = await widget.onSaveWithMovedServices!(
+          payload,
+          oldSeasonKey,
+          newSeasonKey,
+          affectedServiceIds,
+          expectedUpdatedAt: _loadedUpdatedAt,
+        );
+        if (nextUpdatedAt != null) {
+          _loadedUpdatedAt = nextUpdatedAt;
+        } else {
+          skipFreshCheck = true;
+        }
         _persisted = true;
         _initialValues = {..._initialValues, ...payload};
         await attachCommittedChunkRefs();
       } else if (_shouldCommitSeasonWorkspace(payload)) {
         final targetId = _effectiveDocId ?? 'season_${_wsNow().millisecondsSinceEpoch}';
         final draft = _draftSeason(data, id: targetId);
-        final blocked = await commitSeasonWorkspaceSave(
+        final programPlan = _seasonProgramDirty
+            ? buildSeasonProgramBatch(
+                SeasonProgramBatchRequest(
+                  initial: _wsProgramInitial,
+                  current: _wsProgramDrafts,
+                  seasonKey: draft.key,
+                  idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}',
+                  deletedAt: _wsNow().toUtc(),
+                ),
+              )
+            : null;
+        final result = await commitSeasonWorkspaceSave(
           widget.repo!,
           draft,
           _workspaceRequest(data),
           seasonPayload: !_persisted ? withPresenceKeys('seasons', payload) : payload,
           liveEnd: _workspaceLiveEnd(draft),
           now: _wsNow(),
+          expectedExists: _persisted,
+          expectedUpdatedAt: _persisted ? _loadedUpdatedAt : null,
+          liturgyUpdates: programPlan?.updates ?? const {},
+          liturgyDeletes: programPlan?.deletes ?? const [],
         );
+        if (result.updatedAt != null) {
+          _loadedUpdatedAt = result.updatedAt;
+        } else if (result.mismatched) {
+          skipFreshCheck = true;
+          remoteMismatched = true;
+        } else {
+          skipFreshCheck = true;
+        }
         if (!_persisted) {
           _createdDocId = targetId;
           _rekeyDraftToCreatedId(targetId);
@@ -2538,15 +2593,13 @@ class DocEditorState extends State<DocEditor> {
         _initialValues = {..._initialValues, ...payload};
         _wsInitialOptions = Set.of(_wsOptions);
         _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
-        if (_seasonProgramDirty) {
-          final plan = buildSeasonProgramBatch(SeasonProgramBatchRequest(initial: _wsProgramInitial, current: _wsProgramDrafts, seasonKey: draft.key, idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}', deletedAt: _wsNow().toUtc()));
-          await batchWriteChunked(widget.repo!, updates: plan.updates, deletes: plan.deletes);
-          _wsProgramInitial = plan.committed;
-          _wsProgramDrafts = List.of(plan.committed);
+        if (programPlan != null) {
+          _wsProgramInitial = programPlan.committed;
+          _wsProgramDrafts = List.of(programPlan.committed);
           _wsProgramAutoUnrebased = false;
         }
         await attachCommittedChunkRefs();
-        if (blocked && mounted) {
+        if (result.blockedByOtherPreset && mounted) {
           targetMessenger()?.showSnackBar(SnackBar(content: Text(context.tr('wsOtherPresetWarn'))));
         }
       } else if (_persisted && widget.onSaveFreshBatch != null) {
@@ -2604,7 +2657,7 @@ class DocEditorState extends State<DocEditor> {
         _shown?.id ?? _effectiveDocId ?? '',
         {...?_shown?.data, ...data, if (_loadedUpdatedAt != null) 'updatedAt': _loadedUpdatedAt},
       );
-      _remoteStale = false;
+      _remoteStale = remoteMismatched;
       for (final f in widget.fields) {
         if (f.type == FieldType.time && data[f.key] is String) {
           _rawInitialTimeText[f.key] = (data[f.key] as String).trim();
@@ -2612,11 +2665,11 @@ class DocEditorState extends State<DocEditor> {
       }
       // Record the previous snapshot in `admin_revisions/{col}__{docId}` (#160),
       // best effort so revision tracking never fails a successful save.
-      if (!revSavedInBatch && canWriteRev && widget.repo != null) {
+      if (!revSavedInBatch && !remoteMismatched && canWriteRev && widget.repo != null) {
         try {
           final savedRev = await widget.repo!.saveRevision(
             candidateRev,
-            expectedDocUpdatedAt: (moveServices || skipFreshCheck) ? null : _loadedUpdatedAt,
+            expectedDocUpdatedAt: skipFreshCheck ? null : _loadedUpdatedAt,
           );
           if (savedRev != null) {
             _revision = savedRev;
@@ -2672,13 +2725,22 @@ class DocEditorState extends State<DocEditor> {
       if (willPop()) nav.pop();
       return true;
     } catch (e) {
+      final recoveredSeasonAt =
+          e is SeasonWorkspaceRollbackException ? e.recoveredUpdatedAt : null;
+      if (recoveredSeasonAt != null) {
+        _loadedUpdatedAt = recoveredSeasonAt;
+        if (_shown != null) {
+          _shown = AdminDoc(_shown!.id, {..._shown!.data, 'updatedAt': recoveredSeasonAt});
+        }
+      }
+      final cause = e is SeasonWorkspaceRollbackException ? e.cause : e;
       // The failed write (and those after it) did not save: remove the images
       // uploaded for them and keep the picked files so the admin can retry.
       // Images an earlier write of this save already stored stay. A timeout or
       // stale-doc readback error is different: the write may have committed
       // (or stay queued offline) pointing at those images, so keep them (BUG-13).
       final stored = extractDocMediaIds(_initialValues);
-      if (e is! TimeoutException && e is! StaleDocumentException) {
+      if (cause is! TimeoutException && cause is! StaleDocumentException) {
         _deleteMedia(
           [for (final id in uploaded) if (!stored.contains(id)) id],
           releaseDocPath: initialRefPath,
@@ -2706,9 +2768,9 @@ class DocEditorState extends State<DocEditor> {
           ..image = null;
       }
       if (mounted) {
-        final errText = e is MediaRefLimitException
+        final errText = cause is MediaRefLimitException
             ? context.tr('mediaRefLimitReached')
-            : context.tr('saveFailed', {'e': formatAdminError(e, isAr: context.isAr)});
+            : context.tr('saveFailed', {'e': formatAdminError(cause, isAr: context.isAr)});
         messenger?.showSnackBar(SnackBar(content: Text(errText)));
         setState(() {
           _saving = false;
