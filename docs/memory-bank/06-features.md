@@ -240,7 +240,7 @@ the same day with overlapping times in different venues (`parallelServices`) get
   `meeting-{id}`.
 - **Season verses:** `HeroVerse` uses `resolveSeasonalVerse`: fixed admin verse > the active season's set (rotating by
   liturgical day) > the general list.
-- **Contact form:** `weddingBookingOff` drops the `wedding` subtype of booking categories (`withoutWedding`).
+- **Contact form:** `effectiveContactSettings` (`lib/domain/booking_policy.dart`, `PR-24.2`) enforces `withCondolenceSafety()` and drops the `wedding` subtype (`withoutWedding()`) whenever `isWeddingBookingEffectivelyOff` is true (manual/preset `weddingBookingOff`, active fasting season, or multi-day Coptic fast) across `/contact`, `/public-services` (clock scoped via `seasonsScheduleNowProvider`), and `/ask` (client grounding via `assistant_session.dart` one-shot `ref.read(seasonsProvider.future)` when `Sections.schedule || Sections.contactForm` and `assistant_context.dart`). On `/contact`, `_readEnabledSeasons()` passes all enabled seasons (`s.active`) into `weddingBlockedFastOn` / `nextAllowedWeddingDate` / `ContactFormInput.activeSeasons` so future custom fasting seasons block wedding dates inside their windows.
 - **Assistant:** daily limit `perDaySeason` (default 6) while an active season's key is in
   `settings/assistant.exceptionalSeasons` (default Holy Week, Pascha, Nativity, both revivals, Great Lent, Kiahk,
   Marian — ADR-051); topics of switched-off sections are dropped; the prompt names the current season and the

@@ -172,6 +172,67 @@ void _registerEffectivelyOffTests() {
       isTrue,
     );
   });
+
+  test('effectiveContactSettings applies condolence safety and strips weddings on fasts/flags/active seasons', () {
+    final nonFastingThu = CairoTime.at(2026, 10, 8, 12 * 60).toUtc();
+    final regularWed = CairoTime.at(2026, 10, 7, 12 * 60).toUtc();
+    final stMaryFastDay = CairoTime.at(2026, 8, 10, 12 * 60).toUtc();
+    final activeMarian = Season(
+      id: 'm1',
+      key: SeasonKeys.marian,
+      nameAr: 'صوم السيدة العذراء',
+      nameEn: 'St. Mary\'s Fast',
+      startsAt: CairoTime.at(2026, 10, 1).toUtc(),
+      endsAt: CairoTime.at(2026, 10, 15).toUtc(),
+      active: true,
+    );
+    const legacyHiddenWithWedding = ContactSettings([
+      ContactCategory(
+        slot: 'c2',
+        labelAr: 'حجز قاعة',
+        labelEn: 'Hall booking',
+        kind: ContactKinds.booking,
+        on: false,
+        order: 10,
+        subtypes: [
+          ContactSubtype('wedding', 'فرح', 'Wedding'),
+          ContactSubtype('condolence', 'عزاء', 'Condolence'),
+        ],
+      ),
+      ContactCategory(
+        slot: 'c3',
+        labelAr: 'أفراح فقط',
+        labelEn: 'Weddings only',
+        kind: ContactKinds.booking,
+        order: 20,
+        subtypes: [ContactSubtype('wedding', 'فرح', 'Wedding')],
+      ),
+    ]);
+
+    // Normal non-fasting Thursday: condolence forced ON, wedding kept.
+    final normal = effectiveContactSettings(stored: legacyHiddenWithWedding, weddingBookingOff: false, now: nonFastingThu);
+    expect(normal.bySlot('c2')!.on, isTrue);
+    expect(normal.bySlot('c2')!.subtypes.map((s) => s.key).toList(), ['wedding', 'condolence']);
+    expect(normal.bySlot('c3'), isNotNull);
+
+    // Regular Wed/Fri does not hide wedding choice.
+    final wed = effectiveContactSettings(stored: legacyHiddenWithWedding, weddingBookingOff: false, now: regularWed);
+    expect(wed.bySlot('c2')!.subtypes.map((s) => s.key).toList(), ['wedding', 'condolence']);
+
+    // Manual flag, multi-day fast, and active fasting season all strip weddings and drop wedding-only c3.
+    for (final cfg in [
+      effectiveContactSettings(stored: legacyHiddenWithWedding, weddingBookingOff: true, now: nonFastingThu),
+      effectiveContactSettings(stored: legacyHiddenWithWedding, weddingBookingOff: false, now: stMaryFastDay),
+      effectiveContactSettings(stored: legacyHiddenWithWedding, weddingBookingOff: false, seasons: [activeMarian], now: nonFastingThu),
+    ]) {
+      expect(cfg.bySlot('c2')!.on, isTrue);
+      expect(cfg.bySlot('c2')!.subtypes.map((s) => s.key).toList(), ['condolence']);
+      expect(cfg.bySlot('c3'), isNull);
+    }
+
+    // Null stored falls back to defaults.
+    expect(effectiveContactSettings(weddingBookingOff: true, now: nonFastingThu).bySlot('c2')!.subtypes.map((s) => s.key).toList(), ['condolence']);
+  });
 }
 
 void _registerCondolenceVisibilitySafetyTests() {

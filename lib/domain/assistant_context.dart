@@ -2,6 +2,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'assistant_notices.dart';
 import 'assistant_settings.dart';
+import 'booking_policy.dart';
 import 'cairo_time.dart';
 import 'coptic_calendar.dart' show DayStartModes;
 import 'coptic_feasts.dart';
@@ -550,7 +551,14 @@ void _appendCommunitySections(StringBuffer b, AssistantPromptData d, tz.TZDateTi
   _appendPriests(b, d);
   _appendSaints(b, d);
   _appendMilestones(b, d);
-  _contactForm(b, d.features, d.contact, presetNotice: resolveSeasonPresetNotice(d.features, d.seasons, d.now));
+  _contactForm(
+    b,
+    d.features,
+    d.contact,
+    seasons: d.seasons,
+    now: d.now,
+    presetNotice: resolveSeasonPresetNotice(d.features, d.seasons, d.now),
+  );
   _customContent(
     b,
     d.features,
@@ -703,10 +711,11 @@ String assistantCustomSignature({
   List<CustomCategory> categories = const [],
   List<CategoryEntry> entries = const [],
   List<CustomPage> pages = const [],
+  List<Season> seasons = const [],
   DateTime? now,
 }) {
   final b = StringBuffer();
-  _contactForm(b, features, contact);
+  _contactForm(b, features, contact, seasons: seasons, now: now);
   _customContent(b, features, categories, entries, pages, now);
   return b.toString();
 }
@@ -717,14 +726,31 @@ void _contactForm(
   StringBuffer b,
   FeatureSettings f,
   ContactSettings contact, {
+  List<Season> seasons = const [],
+  DateTime? now,
   SeasonPresetNotice? presetNotice,
 }) {
   if (!f.enabled(Sections.contactForm)) return;
-  final cats = contact.visible;
+  final effectiveOff = now == null
+      ? f.weddingBookingOff
+      : isWeddingBookingEffectivelyOff(
+          weddingBookingOff: f.weddingBookingOff,
+          seasons: seasons,
+          now: now,
+        );
+  final safeContact = now == null
+      ? (effectiveOff ? contact.withCondolenceSafety().withoutWedding() : contact.withCondolenceSafety())
+      : effectiveContactSettings(
+          stored: contact,
+          weddingBookingOff: f.weddingBookingOff,
+          seasons: seasons,
+          now: now,
+        );
+  final cats = safeContact.visible;
   // Paused weddings are announced even when no booking choice is left
   // (`withoutWedding` drops a booking category whose only subtype was the
   // wedding; CodeRabbit).
-  if (cats.isEmpty && !f.weddingBookingOff) return;
+  if (cats.isEmpty && !effectiveOff) return;
   b
     ..writeln()
     ..writeln('## Contact form and bookings (page /contact)')
@@ -747,13 +773,13 @@ void _contactForm(
   // universal condolence availability so `/ask` answers accurately even when
   // `weddingBookingOff` is false.
   final booking = [for (final c in cats) if (c.isBooking) c];
-  if (booking.isNotEmpty || f.weddingBookingOff) {
+  if (booking.isNotEmpty || effectiveOff) {
     b.writeln('- $copticWeddingLockoutPromptRule');
   }
-  // The season preset's «إيقاف حجز الأفراح» (ADR-042) hides the wedding
-  // choice; say so explicitly, so "can I book the hall for a wedding?" gets
-  // a clear answer instead of silence (ADR-045, revival sim B4).
-  if (f.weddingBookingOff) {
+  // The season preset's «إيقاف حجز الأفراح» (ADR-042) or an active fasting
+  // season / multi-day fast hides the wedding choice; say so explicitly so
+  // "can I book the hall for a wedding?" gets a clear answer (ADR-045).
+  if (effectiveOff) {
     final others = [
       for (final c in booking)
         for (final s in c.subtypes)

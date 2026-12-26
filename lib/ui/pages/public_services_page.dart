@@ -6,6 +6,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/bidi.dart';
+import '../../domain/booking_policy.dart';
 import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
@@ -42,6 +43,24 @@ bool _isCompactFacility(BuildContext context, Facility f, {required bool hasHall
   return desc.isEmpty && hours.isEmpty && phone.isEmpty && wa.isEmpty && f.image == null && !hasHallRoute;
 }
 
+String? _resolveHallsRoute(WidgetRef ref, bool weddingBookingOff) {
+  final stored = ref.watch(contactSettingsProvider).value ?? ContactSettings.defaults;
+  final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
+  final now = ref.watch(seasonsScheduleNowProvider);
+  final effectiveOff = isWeddingBookingEffectivelyOff(
+    weddingBookingOff: weddingBookingOff,
+    seasons: seasons,
+    now: now,
+  );
+  final effectiveCfg = effectiveContactSettings(
+    stored: stored,
+    weddingBookingOff: weddingBookingOff,
+    seasons: seasons,
+    now: now,
+  );
+  return resolveHallBookingRoute(effectiveCfg, weddingBookingOff: effectiveOff);
+}
+
 class PublicServicesPage extends ConsumerWidget {
   final String? highlightId;
   const PublicServicesPage({super.key, this.highlightId});
@@ -66,12 +85,7 @@ class PublicServicesPage extends ConsumerWidget {
           isEmpty: (d) => d.isEmpty,
           builder: (context, items) {
             final hasHalls = contactFormOn && items.any((f) => f.type == 'halls');
-            final hallRoute = hasHalls
-                ? resolveHallBookingRoute(
-                    ref.watch(contactSettingsProvider).value ?? ContactSettings.defaults,
-                    weddingBookingOff: weddingBookingOff,
-                  )
-                : null;
+            final hallRoute = hasHalls ? _resolveHallsRoute(ref, weddingBookingOff) : null;
             final fullCards = <Facility>[];
             final compactItems = <Facility>[];
             for (final f in items) {

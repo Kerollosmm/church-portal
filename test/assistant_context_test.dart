@@ -380,7 +380,8 @@ void main() {
       const expected = <String, String>{
         'seed_regular_unconfirmed_on': '66a207f7100f24c1e493183ac629b0c46f4315d1e71d247770c92c059e8e8c72',
         'seed_regular_unconfirmed_off': '161429bea760c01e25d31eb84535dd9c45993a4fc25db703bc0b6e2b9980a0d0',
-        'seed_replacing_nativity': '6fab48ce1d96c8150d6f239d3c7f44f47b416a7fcdddde91712b52f01625e96f',
+        // PR-24.2: 2027-01-06 is Nativity Paramoun/Fast, so effectiveOff pauses weddings in the prompt.
+        'seed_replacing_nativity': '3d2490452d5a540e3c89cddf051309fef7998123bb8e795d91357e976233540b',
         'seed_additive_revival': '3486de7d91eba0109797aee180622b36c5ff48d34eca6d64590f025ef3a4658f',
         'seed_sections_all_off': '74a398d43cb04380036959f6d7eb9e78690d71c78393f1947541ac940e2ae411',
       };
@@ -413,10 +414,61 @@ void main() {
         'offToday_hidesToday_and_exceptions': '9aa2e6e4ff06566f4ac09157a52a5c9103feeb373247fef82bf42287bb2f2ed5',
         'active_and_announced_empty_replacing': '86352b68fda7d248af6dd6ed8fa21fb1b78c48905a6238a5ca8924e3950c3571',
         'custom_topics_and_content_unconfirmed_on': '1129793be2f759cac29c486d6ac20fd56ffc4acd443557d9abe49403b734131d',
-        'contacts_alerts_community_unconfirmed_on': '3b48b4c5b6a28a05abf15eb40db76b4c653ec19c73824f4b06a834683372e822',
-        'contacts_alerts_community_unconfirmed_off': '5543acf73641b824f578ebcde15bfc7f849f16467435a5eaa67e615ad9ffa6b4',
+        // PR-24.2: effectiveContactSettings strips wedding from occasions when weddingBookingOff is true.
+        'contacts_alerts_community_unconfirmed_on': 'c75f3e70c31bfde32a0c3489f786036b08eb5d5c7922af195c6ffda42a5b0be7',
+        'contacts_alerts_community_unconfirmed_off': '2f84554dbced56b797c3779fb0c40dd8d7f3e593a763acca401b6a22fec696b2',
       };
       expect({for (final e in expanded.entries) e.key: sha(e.value)}, expected);
+    });
+
+    test('applies effectiveContactSettings and active fasting season parity in prompt and custom signature', () {
+      const legacyHidden = ContactSettings([
+        ContactCategory(
+          slot: 'c2',
+          labelAr: 'حجز قاعة',
+          labelEn: 'Hall booking',
+          kind: ContactKinds.booking,
+          on: false,
+          subtypes: [
+            ContactSubtype(ContactSettings.weddingSubtype, 'فرح', 'Wedding'),
+            ContactSubtype(ContactSettings.condolenceSubtype, 'عزاء', 'Condolence'),
+          ],
+        ),
+      ]);
+      final marian = Season(
+        id: 'm1',
+        key: 'marian',
+        nameAr: 'صوم السيدة العذراء',
+        nameEn: 'St. Mary Fast',
+        startsAt: CairoTime.at(2026, 10, 1).toUtc(),
+        endsAt: CairoTime.at(2026, 10, 15).toUtc(),
+        active: true,
+      );
+      final duringMarian = CairoTime.at(2026, 10, 8, 12 * 60).toUtc();
+
+      final prompt = buildAssistantInstruction(AssistantPromptData(
+        settings: _settings,
+        liturgies: const [],
+        seasons: [marian],
+        meetings: const [],
+        activities: const [],
+        facilities: const [],
+        contact: legacyHidden,
+        now: duringMarian,
+      ));
+      expect(prompt, contains('occasions: Condolence (عزاء)'));
+      expect(prompt, isNot(contains('occasions: Wedding (فرح)')));
+      expect(prompt, contains('Wedding (فرح) hall bookings are NOT accepted'));
+
+      final sigOff = assistantCustomSignature(
+        features: FeatureSettings.defaults,
+        contact: legacyHidden,
+        seasons: [marian],
+        now: duringMarian,
+      );
+      expect(sigOff, contains('Wedding (فرح) hall bookings are NOT accepted'));
+      expect(sigOff, contains('occasions: Condolence (عزاء)'));
+      expect(sigOff, isNot(contains('occasions: Wedding (فرح)')));
     });
 
     test('admin-authored literal [UNCONFIRMED] text is preserved when mentionUnconfirmed is false', () {

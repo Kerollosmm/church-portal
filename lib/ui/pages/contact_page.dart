@@ -15,7 +15,7 @@ import '../../domain/error_privacy.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/rules.dart';
-import '../../domain/schedule.dart' show activeSeasonsAt, seasonsScheduleStateKey;
+import '../../domain/schedule.dart' show seasonsScheduleStateKey;
 import '../../domain/time_format.dart';
 import '../../state/contact_providers.dart';
 import '../../state/providers.dart';
@@ -389,21 +389,24 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     });
   }
 
-  List<Season> _readActiveSeasons() {
-    final now = ref.read(nowProvider).value ?? DateTime.now();
+  List<Season> _readEnabledSeasons() {
     final seasons = ref.read(seasonsProvider).value ?? const <Season>[];
-    return activeSeasonsAt(seasons, now);
+    return [for (final s in seasons) if (s.active) s];
   }
 
-  bool _readEffectiveWeddingOff() => isWeddingBookingEffectivelyOff(
+  ContactSettings _effectiveSettings(
+    ContactSettings? stored, {
+    List<Season>? seasons,
+    DateTime? now,
+  }) =>
+      effectiveContactSettings(
+        stored: stored,
         weddingBookingOff: ref.read(featuresProvider).weddingBookingOff,
-        seasons: ref.read(seasonsProvider).value ?? const <Season>[],
-        now: ref.read(nowProvider).value ?? DateTime.now(),
+        seasons: seasons ?? (ref.read(seasonsProvider).value ?? const <Season>[]),
+        now: now ?? (ref.read(nowProvider).value ?? DateTime.now()),
       );
 
-  ContactCategory? _currentCategory() => _category(
-        _contactSettings(ref.read(contactSettingsProvider).value, _readEffectiveWeddingOff()),
-      );
+  ContactCategory? _currentCategory() => _category(_effectiveSettings(ref.read(contactSettingsProvider).value));
 
   /// Auto-selects the sole remaining booking subtype (e.g. condolence during
   /// fasts when `weddingBookingOff` hides weddings) without overriding manual
@@ -523,7 +526,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     if (e == null) return null;
     if (e == ContactError.weddingDateForbidden) {
       final parsed = DateTime.tryParse(_date.text.trim());
-      final fast = parsed == null ? null : weddingBlockedFastOn(parsed, activeSeasons: _readActiveSeasons());
+      final fast = parsed == null ? null : weddingBlockedFastOn(parsed, activeSeasons: _readEnabledSeasons());
       if (fast != null) {
         return context.tr('errWeddingDateForbidden', {'reason': context.pick(fast.ar, fast.en)});
       }
@@ -550,25 +553,13 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     });
   }
 
-  /// The contact types, protecting condolence visibility and hiding the
-  /// wedding booking choice while a fast or season preset hides it (ADR-042).
-  static ContactSettings _contactSettings(ContactSettings? stored, bool weddingOff) {
-    final cfg = (stored ?? ContactSettings.defaults).withCondolenceSafety();
-    return weddingOff ? cfg.withoutWedding() : cfg;
-  }
-
   Future<void> _submit() async {
     if (_sending || ref.read(contactQueueProvider).hasPendingWrites) return; // a submission is already in flight or queued
     FocusScope.of(context).unfocus();
     final rawCfg = ref.read(contactSettingsProvider).value ?? ContactSettings.defaults;
     final clockNow = ref.read(nowProvider).value ?? DateTime.now();
     final seasons = ref.read(seasonsProvider).value ?? const <Season>[];
-    final weddingOff = isWeddingBookingEffectivelyOff(
-      weddingBookingOff: ref.read(featuresProvider).weddingBookingOff,
-      seasons: seasons,
-      now: clockNow,
-    );
-    final cfg = _contactSettings(rawCfg, weddingOff);
+    final cfg = _effectiveSettings(rawCfg, seasons: seasons, now: clockNow);
     final cat = _category(cfg);
     final effectiveBookingType = _effectiveBookingType(cat);
     final v = validateContactForm(ContactFormInput(
@@ -584,7 +575,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       preferredTime: _time.text,
       deceasedName: _deceasedName.text,
       now: clockNow,
-      activeSeasons: activeSeasonsAt(seasons, clockNow),
+      activeSeasons: [for (final s in seasons) if (s.active) s],
     ));
     setState(() {
       _errors = v.errors;
@@ -790,7 +781,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final lastDate = DateTime(today.year + 2, 12, 31);
     final parsed = DateTime.tryParse(_date.text);
     final isWedding = _effectiveBookingType(_currentCategory()) == ContactSettings.weddingSubtype;
-    final activeSeasons = isWedding ? _readActiveSeasons() : const <Season>[];
+    final activeSeasons = isWedding ? _readEnabledSeasons() : const <Season>[];
     final DateTime? initial;
     if (isWedding) {
       final parsedAllowed = parsed != null &&
@@ -910,7 +901,12 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       seasons: seasons,
       now: now,
     );
-    final cfg = _contactSettings(rawCfg, effectiveWeddingOff);
+    final cfg = effectiveContactSettings(
+      stored: rawCfg,
+      weddingBookingOff: weddingBookingOff,
+      seasons: seasons,
+      now: now,
+    );
     final queue = ref.watch(contactQueueProvider);
     final hasPendingWrites = queue.hasPendingWrites;
     final String? visibleStatus;
@@ -1070,7 +1066,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                                 if (isValidIsoDate(rawDate) &&
                                     weddingBlockedFastOn(
                                           DateTime.parse(rawDate),
-                                          activeSeasons: _readActiveSeasons(),
+                                          activeSeasons: _readEnabledSeasons(),
                                         ) !=
                                         null) {
                                   next[ContactField.date] = ContactError.weddingDateForbidden;

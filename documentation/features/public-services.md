@@ -19,4 +19,4 @@
 ## الحدود والمشاكل المعروفة
 
 - الحضانة والتوظيف والقاعات والمكتبة بلا مصدر مؤكد بعد؛ أُزيلت الأرقام والمواعيد غير الموثقة.
-- بطاقة القاعات (`type == 'halls'`) وصفحة تفاصيلها تعرضان زر **«حجز قاعة»** (عند تفعيل نموذج المراسلة `contactForm`) للانتقال مباشرةً إلى `/contact?category=c2&subtype=condolence`، انظر [contact-form-and-inbox.md](contact-form-and-inbox.md).
+- بطاقة القاعات (`type == 'halls'`) وصفحة تفاصيلها تعرضان زر **«حجز قاعة»** (عند تفعيل نموذج المراسلة `contactForm`) للانتقال مباشرةً إلى `/contact?category=c2&subtype=condolence`، انظر [contact-form-and-inbox.md](contact-form-and-inbox.md). تعتمد البطاقة في `/public-services` على `effectiveContactSettings` و`isWeddingBookingEffectivelyOff` (مع ساعة `seasonsScheduleNowProvider` المرتبطة بحدود اليوم والمواسم دون إعادة بناء كل 30 ثانية) لإخفاء حجز الأفراح أثناء الأصوام والمواسم الصيامية المفعّلة حتى لو كان مفتاح `weddingBookingOff` مطفأً (`PR-24.2`).
