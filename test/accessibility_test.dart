@@ -55,6 +55,10 @@ import 'package:church_portal/data/assistant_usage_store.dart';
 import 'package:church_portal/data/local_notifications.dart';
 import 'package:church_portal/domain/notify_plan.dart';
 import 'package:church_portal/state/notify_providers.dart';
+import 'package:church_portal/state/readings_providers.dart';
+import 'package:church_portal/ui/pages/readings_date_picker.dart';
+import 'package:church_portal/ui/pages/readings_page.dart';
+import 'package:church_portal/ui/pages/readings_widgets.dart';
 
 // ---------------------------------------------------------------------------
 // WCAG contrast maths (relative luminance, WCAG 2.x definition).
@@ -2908,6 +2912,176 @@ void main() {
       });
     });
 
+  _registerReadingsA11yTests();
+}
+
+Map<String, OccasionColors> _allReadingsPalettes() => {
+      for (final e in ThemePresets.palettes.entries) e.key: OccasionColors(e.value, key: e.key),
+      'readingsDark': kDarkReadingColors,
+    };
+
+Map<String, dynamic> _epiphanyReadingsFixture() => {
+      ..._sampleKatamerosFixture,
+      'date': '2026-01-07',
+      'coptic': '29/4/1742',
+      'titleAr': 'عيد الميلاد المجيد',
+      'titleEn': 'Feast of the Nativity',
+    };
+
+Future<void> _seedJan7Readings() async {
+  final encoded = jsonEncode(_epiphanyReadingsFixture());
+  SharedPreferences.setMockInitialValues({'church_portal_readings_2026-01-07': encoded});
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setString('church_portal_readings_2026-01-07', encoded);
+}
+
+void _expectNoScaleDownOrClamp(WidgetTester tester, Key key) {
+  final finder = find.byKey(key);
+  expect(finder, findsOneWidget, reason: '$key present');
+  expect(find.descendant(of: finder, matching: find.byType(FittedBox)), findsNothing, reason: '$key no FittedBox');
+  for (final text in tester.widgetList<Text>(find.descendant(of: finder, matching: find.byType(Text)))) {
+    expect(text.textScaler, isNull, reason: '$key must not clamp textScaler');
+    expect(text.style?.fontSize ?? 14.0, greaterThanOrEqualTo(14.0), reason: '$key fontSize >= 14');
+  }
+}
+
+Future<void> _verifyReadingsViewportAt200(WidgetTester tester, Size viewport) async {
+  await _seedJan7Readings();
+  final (router, _) = await _pumpApp(tester, size: viewport, textScale: 2.0, locale: const Locale('ar'));
+  router.go('/readings/2026-01-07');
+  await tester.pumpAndSettle();
+
+  expect(tester.takeException(), isNull);
+  expect(kReadingsMaxWidth, lessThanOrEqualTo(660.0));
+
+  for (final key in const [
+    Key('katamerosTabButton'),
+    Key('verseTabButton'),
+    Key('fontSizeMinus'),
+    Key('fontSizeReset'),
+    Key('fontSizePlus'),
+    Key('readingDarkModeToggle'),
+    Key('readingsMoreMenuButton'),
+  ]) {
+    final size = tester.getSize(find.byKey(key));
+    expect(size.width, greaterThanOrEqualTo(48.0), reason: '$key width >= 48 at $viewport');
+    expect(size.height, greaterThanOrEqualTo(48.0), reason: '$key height >= 48 at $viewport');
+  }
+
+  for (final key in const [
+    Key('katamerosTabButton'),
+    Key('verseTabButton'),
+    Key('fontSizeMinus'),
+    Key('fontSizeReset'),
+    Key('fontSizePlus'),
+  ]) {
+    _expectNoScaleDownOrClamp(tester, key);
+  }
+
+  for (final key in const [Key('readingsDateHeaderText'), Key('readingsCopticDateText'), Key('readingsFastingStatus')]) {
+    final t = tester.widget<Text>(find.byKey(key));
+    expect(t.style?.fontSize ?? 0, greaterThanOrEqualTo(14.0), reason: '$key >= 14px');
+    expect(t.style?.height ?? 0, greaterThanOrEqualTo(1.45), reason: '$key height >= 1.45');
+  }
+
+  final jumpChipText = tester.widget<Text>(
+    find.descendant(of: find.byKey(const ValueKey('jumpChip_section_vespers')), matching: find.byType(Text)),
+  );
+  expect(jumpChipText.maxLines, isNull);
+  expect(jumpChipText.overflow, isNull);
+  expect(jumpChipText.style?.fontSize ?? 0, greaterThanOrEqualTo(14.0));
+
+  if (viewport.width >= 1000) {
+    final cardWidth = tester.getSize(find.byKey(const ValueKey('reading_vespers_0'))).width;
+    expect(cardWidth, lessThanOrEqualTo(660.0));
+  }
+}
+
+Future<void> _verifyDisabledDayCellAcrossPalettes(WidgetTester tester, Map<String, OccasionColors> palettes) async {
+  for (final entry in palettes.entries) {
+    final p = entry.value;
+    await tester.pumpWidget(MaterialApp(
+      key: ValueKey('dp-${entry.key}'),
+      locale: const Locale('ar'),
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: buildTheme(const Locale('ar'), palette: p.palette, key: p.key),
+      home: Scaffold(
+        body: ReadingsDatePickerDialog(
+          initialDate: DateTime.utc(2026, 1, 7),
+          firstDate: DateTime.utc(2026, 1, 5),
+          lastDate: DateTime.utc(2026, 1, 10),
+          pal: p,
+          isAr: true,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final disabledCell = find.byKey(const ValueKey('copticDay_1'));
+    final mat = tester.widget<Material>(find.ancestor(of: disabledCell, matching: find.byType(Material)).first);
+    final txt = tester.widget<Text>(find.descendant(of: disabledCell, matching: find.byType(Text)));
+    expect(contrast(txt.style!.color!, mat.color!), greaterThanOrEqualTo(4.5), reason: 'disabled day in ${entry.key}');
+    expect(txt.style?.decoration, TextDecoration.lineThrough, reason: 'disabled day cue in ${entry.key}');
+  }
+}
+
+void _registerReadingsA11yTests() {
+  group('/readings/2026-01-07 elderly a11y: 200% scaling, borders, >=48px targets, <=660px measure', () {
+    for (final viewport in const [Size(390, 844), Size(1366, 900)]) {
+      testWidgets('renders at ${viewport.width.toInt()}x${viewport.height.toInt()} RTL with TextScaler.linear(2.0)',
+          (tester) => _verifyReadingsViewportAt200(tester, viewport));
+    }
+
+    testWidgets('ReadingsToolbar borders are opaque pal.controlBorder (>=3:1) and disabled controls pass >=4.5:1 across all 9 palettes',
+        (tester) async {
+      await _seedJan7Readings();
+      final palettes = _allReadingsPalettes();
+      expect(palettes.length, greaterThanOrEqualTo(9));
+
+      for (final entry in palettes.entries) {
+        final name = entry.key;
+        final pal = entry.value;
+        expect(pal.controlBorder.a, 1.0, reason: '$name controlBorder opaque');
+        expect(contrast(pal.controlBorder, pal.surface), greaterThanOrEqualTo(3.0), reason: '$name border on surface');
+        expect(contrast(pal.controlBorder, pal.background), greaterThanOrEqualTo(3.0), reason: '$name border on bg');
+        expect(contrast(pal.muted, pal.surfaceAlt), greaterThanOrEqualTo(4.5), reason: '$name disabled text >= 4.5:1');
+      }
+
+      final container = ProviderContainer(overrides: [
+        nowProvider.overrideWithValue(AsyncData(CairoTime.at(2026, 1, 7, 12 * 60).toUtc())),
+        dailyVersesProvider.overrideWithValue(const AsyncData([])),
+      ]);
+      addTearDown(container.dispose);
+      container.read(readingTextScaleProvider.notifier).decrease();
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(const Locale('ar')),
+          home: const Scaffold(body: ReadingsPage(dateIso: '2026-01-07')),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final pal = OccasionColors.golden;
+      final pillDec = tester.widget<DecoratedBox>(find.byKey(const Key('fontSizeControl'))).decoration as BoxDecoration;
+      expect((pillDec.border! as Border).top.color, pal.controlBorder);
+      final darkBtn = tester.widget<IconButton>(find.byKey(const Key('readingDarkModeToggle')));
+      expect(darkBtn.style?.side?.resolve({})?.color, pal.controlBorder);
+      final moreBtn = tester.widget<IconButton>(find.byKey(const Key('readingsMoreMenuButton')));
+      expect(moreBtn.style?.side?.resolve({})?.color, pal.controlBorder);
+
+      final minusBtn = tester.widget<IconButton>(find.byKey(const Key('fontSizeMinus')));
+      expect(minusBtn.onPressed, isNull);
+      final minusText = tester.widget<Text>(find.descendant(of: find.byKey(const Key('fontSizeMinus')), matching: find.byType(Text)));
+      final disabledBg = minusBtn.style?.backgroundColor?.resolve({WidgetState.disabled}) ?? pal.surfaceAlt;
+      expect(contrast(minusText.style!.color!, disabledBg), greaterThanOrEqualTo(4.5));
+
+      await _verifyDisabledDayCellAcrossPalettes(tester, palettes);
+    });
+  });
 }
 
 class _OrphanMediaRepo implements MediaRepository {
