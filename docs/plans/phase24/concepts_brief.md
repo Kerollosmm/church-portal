@@ -1,0 +1,130 @@
+# Phase 24 Critical Hardening & Coarse Phase 25–29 Stitch Roadmap
+
+* **Author:** Kerollos
+* **Date:** 2026-12-26
+* **Status:** Locked (4/4 Author Decisions Confirmed on 2026-12-26)
+
+## Overview
+
+This brief defines a tightly scoped **Phase 24 Critical Hardening** release for the St. Maximus & Domadius Church Portal (`church-portal`, anchored on `origin/main` at `e4e2f603`, after PRs `#531`–`#539` shipped all seven Phase 23 PRs; latest ADR: `ADR-243`), paired with a re-baselined, coarse-grained **Phase 25–29** backlog in `docs/plans/ROADMAP.md`.
+
+The candidate pool comes from two verified Stitch Loop sources on workspace `fe2eaa38-1637-4843-928d-1f3019465e99` (`maximos-domadios-church`):
+- **157** agreed insights in `loops-1-19-agreed.zip`: **8** Loop 02 items shipped in Phase 23 (`#533`–`#539`), leaving **149** open items (**7** cross-loop duplicates subsumed, **2** dropped/rejected, **20** canonical in Phase 24, **120** across Phases 25–29).
+- **18** new Dec 25–26 live Stitch insights (**7** verified open in Phase 24, **2** duplicates subsumed, **8** in Phase 28, **1** parked Blaze-only MFA item `344a3c86`).
+- **9** Dec 21 active P0 insights from guard loops (**1** canonical `b66562a0` subsuming `30be3bf9` in `PR-24.1`, **1** covered by open PR `#540` `156a035d`, **1** in Phase 26 `a27ef51b`, **5** in Phase 27).
+- Total distinct tracked insights: **184** (`157 + 18 + 9`). All **120** insights in 11 archived/deleted loops are explicitly excluded.
+
+### Key Terms (Plain-English Glossary)
+- **Lane A / Lane B:** Lane A PRs touch only client code, tests, and docs (auto-deployable after CI). Lane B PRs touch `firestore.rules`, Cloudflare Workers (`tool/*.js`), or protected content («التبرعات» / `/donations`) and require explicit owner approval; `PR-24.6` merge triggers `.github/workflows/deploy.yml` `deploy-rules`, and `npx wrangler deploy` remains a manual owner command after `PR-24.7b`.
+- **ADR-099:** Project rule keeping `firestore.rules` evaluations under Firestore's hard 1,000-expression and 10-document `get()`/`exists()` limits via key-change branching (`'key' in changed` / `changed.hasOnly(...)`) and worst-case emulator tests.
+- **Free-Tier Ceilings:** Firebase Spark (`50,000` reads/day; no Blaze/Identity Platform MFA), Cloudflare Workers Free (`50` subrequests/invocation, `1,000` KV writes/day; no Durable Objects, no extra Workers), and Web bundle ceiling (`main.dart.js` gzip-9 `<= 1,162,000 B`, `0` deferred-chunk leaks in `tool/check_web_bundle.mjs`).
+- **`U+001F` / `U+001E` Encoded Blocks:** Custom-page blocks stored in Firestore as ASCII Unit Separator (`\x1f`) delimited strings (`PageBlock.encode` in `lib/domain/custom_content.dart`), with nested list, details, and ADR-225 donation subfields packed with Record Separator (`\x1e`).
+- **Loop 17:** Stitch competitor-parity loop proposing new devotional features (`/readings/feasts`, verse PNG card generator, keep-screen-awake, 7-day offline readings).
+
+### Goldfish Review Coverage (7 Parallel `flash` Subagents on `origin/main` `e4e2f603`)
+- `egm-design`: completed
+- `egm-codebase-details`: completed
+- `egm-zoom-out`: completed
+- `egm-comprehension`: completed
+- `egm-implementation-readiness`: completed
+- `egm-structural`: completed
+- `egm-inventive-catalyst`: completed
+
+---
+
+## Analysis
+
+### 1. Blocker — `POST /push-queue` Anonymous Firebase Auth (`3127fa3c` / `4e0f1688`) Breaks Public-Boot Isolation, `/admin` Sessions, and Single-Deploy Hygiene
+Six of seven Goldfish lenses flagged Stitch's Solution A for `3127fa3c` (adding anonymous Firebase Auth ID tokens to `POST /push-queue`) as a design and security blocker:
+- **Public-boot and `/admin` session collision (`lib/data/web_push_repository.dart`, `web/index.html`):** `web/index.html` sets `window.flutterfire_ignore_scripts = ['messaging', 'auth']` (`173 KB` transfer / `556 KB` parsed saved). Unlike Android `/ask` (`lib/data/assistant_model_io.dart`), Web `/ask` (`lib/data/assistant_model.dart`) uses App Check + Firebase AI Logic, not Auth. Calling `signInAnonymously()` on Web push opt-in forces loading `firebase-auth.js` via `auth_loader_web.dart` on public sessions and can collide with an active `/admin` Firebase Auth session in the same browser.
+- **Cross-endpoint `/assistant` quota bypass (`tool/assistant_worker.js`):** `validFirebaseClaims` checks only `aud`/`iss`/`sub`/`exp`/`iat`/`auth_time` and does not distinguish anonymous sessions (`firebase.sign_in_provider == 'anonymous'`). Relying on anonymous tokens lets any caller with the public Firebase web config mint unbounded UIDs and bypass per-device quotas (`devicePerDay: 100`) on `/assistant`.
+- **Broken cached-PWA retry loop & deploy contradiction:** `lib/data/web_push_repository.dart` omits `401` from `_permanentRejectionStatuses = {400, 403, 405, 413}`, so cached pre-update web tabs hit by strict `401` responses loop in `_scheduleRetry` with `_pendingSync = true`. Also, `tool/push_queue_http.js:106` only sends `Access-Control-Allow-Headers: Content-Type`, requiring two separate Worker deploys around a 7–14 day client soak — contradicting the "one consolidated Worker deploy" constraint.
+- **Locked resolution:** Drop Anonymous Firebase Auth (`3127fa3c` Solution A). Ship only the synchronous per-isolate quota slot reservation and monotonic `PUSH_KV` commit (`4e0f1688` + quota half of `3127fa3c`) inside Phase 24's single Worker deploy (`PR-24.7a`). Keep stateless HMAC/PoW challenge parked as a Phase 25+ option only if non-browser abuse occurs.
+
+### 2. Blocker — Cloudflare Cron 4 Already Breaches the 50-Subrequest Free Cap Before Pagination (`e95f7937`)
+- **Verified defect on `origin/main` (`tool/cf_push_worker.js:55-69`, `tool/push_daily.js:425,555-652`, `tool/assistant_grounding.js`, `tool/firestore_rest.js:466-503`):** Cron 4 (`runDailyMaintenance`) chains `syncDailyReadingsAndSynaxarium` (up to 4 subrequests) + `purgeExpiredTrash` (`DEFAULT_TRASH_MAX_SUBREQUESTS = 35`) + `runGroundingRefreshSafe` (1 `batchGetDocs` + up to 12 `listCollection` calls = 13 subrequests) with no shared cap — reaching **~52 subrequests**, already above Cloudflare Workers Free's hard 50-subrequest limit.
+- **Code-verified `:batchWrite` preservation:** On `origin/main`, `purgeExpiredTrash` (`tool/push_daily.js:555-652`) **already uses Firestore `:batchWrite`** (non-atomic per-write status so `FAILED_PRECONDITION` skips conflicts cleanly). Do **not** replace `:batchWrite` with `:commit`, which aborts the entire batch on a single `FAILED_PRECONDITION`.
+- **KV write pressure:** `PUSH_QUEUE_LIMITS.globalPerDay` (400) + `ASSISTANT_LIMITS.globalPerDay` (400) + background writes (`oauth_token_*`, `asst:grounding`, `asst:jwks`, `reading:*` ≈ 55+) leave ~145 writes/day of headroom under the 1,000 KV-writes/day cap. Non-atomic KV read-modify-write under concurrency risks losing increments and overshooting the daily cap.
+- **Locked resolution (`PR-24.7b`):**
+  1. Raise `listCollectionPage` default `pageSize` (`tool/firestore_rest.js:466`) and `admin_revisions` listing (`tool/push_daily.js:425`) from `100` to `300`, paginating `nextPageToken` under a bounded budget, plus NDJSON/NaN/field-path escaping and `client_email`-keyed L1 token cache fixes.
+  2. Enforce one **shared 45-subrequest invocation ledger** across Cron 4 steps and **skip `refreshAssistantGrounding` in Cron 4 when `purgeExpiredTrash` executed writes or budget is spent** (Cron 3 already refreshes grounding 4x/day at `3 2,8,14,20 * * *`).
+  3. Ship `PR-24.7b` with the Worker half of `15dbbb4e` (`tool/assistant_grounding.js:880-897` wedding/fasting parity), `\u001e`/`\u001f` block decode (`54d19c25`), and all of `27d29b0b` (`askErrorOverloaded` copy is already live on `origin/main`; Worker `1x` retry + `GEMINI_FALLBACK_MODEL` allowlist and client fallback/cooldown ship together so Android Worker calls never hit `400 bad_model`).
+
+### 3. Blocker — Phase 24 Scope Overload (~38 Items = 14–15 PRs) and Low-ROI / Misplaced Items
+Five Goldfish reviewers flagged that bundling ~38 items produces 14–15 PRs under the `<= ~400` non-test lines/PR rule, stalling urgent P0/P1 data-loss fixes behind P2/perf/polish work. Code inspection confirmed specific trims:
+- **`d4671d32` (`http` web plugin leak) dropped:** All 4 `lib/` callers of `package:http` (`app_release_source.dart`, `synaxarium_source.dart`, `readings_store.dart`, `web_push_repository.dart`) are already deferred out of `main.dart.js`, and `http` is absent from `docs/perf/README.md`'s top-15 `--dump-info` packages. Patching Flutter's generated `web_plugin_registrant.dart` breaks standard `flutter build web`. Keep `d5fbafc4` (`389,982 B` of unused `assets/art/church-*.webp` static payload).
+- **`contact_receipts/{id}` (`68cd44a7` / `334ae13c`) deferred to Phase 25:** Adds +1 Firestore write +1 read per verification, `TRASH_COLLECTIONS` in `tool/push_daily.js` does not purge it, and pairing it with the Phase 24 rules batch crowds `contact_messages` doc accesses and the 1,000-expression cap.
+- **Secondary Worker grounding & perf deferred:** Keep P1 `54d19c25` (`\u001f`/`\u001e` encoded custom-page blocks dropped by `assistant_grounding.js`) in `PR-24.7b`; defer secondary grounding tuning (`94e294be`, `0e29a13d`, `737e2b80`, `ed7bd861`, `db1ddaea`) to Phase 26, secondary perf (`37119cac`, `08627de7`, `1e93b7b8`, `c34f7f77`, `94d41701`) to Phase 25, and `bdfe84c5` to Phase 28.
+- **Wedding lockouts (`15dbbb4e` + `70571845`) simplification:** Propagate existing `isWeddingBookingEffectivelyOff` across `public_services_page.dart`, `assistant_session.dart`, `assistant_context.dart` (client half in `PR-24.2`) and `tool/assistant_grounding.js` (Worker half in `PR-24.7b`), and read all enabled seasons in `contact_page.dart` so future custom fasting seasons block wedding dates — zero Firestore schema changes.
+- **Strict file ordering inside Phase 24:** `PR-24.2 -> PR-24.3` (shared `doc_editor.dart:2512-2540`), `PR-24.3 -> PR-24.6` (`3d7ee988` client revision fix before `6c43f2c1` rules), `PR-24.4 -> PR-24.5` (shared `collection_list.dart:3145-3247` `_restoreFromTrash`), and `PR-24.7a -> PR-24.7b` (split Worker batch under `<= 400L`/PR before ONE `npx wrangler deploy`).
+
+### 4. Blocker — `firestore.rules` Live-Admin Breakage, Budget & Ordering Hazards (`ADR-099`)
+- **`6c43f2c1` allow-list must include `'updatedBy'`:** `AdminRepository.reorder` (`lib/data/admin_repository.dart:1095-1106`) calls `_stamp` (`L561-565`), which writes `['order', 'updatedAt', 'updatedBy']`. Blocking non-owner edits on pages with `pageHasDonationBlock(resource.data)` MUST allow `changed.hasOnly(['order', 'updatedAt', 'updatedBy'])` so editors can still reorder pages without `permission-denied`.
+- **Strict Client-Before-Rules order (`PR-24.3 -> PR-24.6`):** `lib/domain/revisions.dart:242-246` misses `U+001F`-encoded donation blocks (fix by reusing `PageBlock.fromStored(block)?.isDonation == true`). Merge `PR-24.3` before `PR-24.6`.
+- **Safe asymmetric rule for legacy `refs: null` media (`38e1a1ed`):** Expand `mediaHasDonationRef` to include `pages/donations`. Enforce list-type `refs` only when `refs` is created or mutated (`refsMutated`), restrict non-owner updates to `refs`-only (making image bytes immutable for non-owners), gate donation-referenced media to owner-only, and tolerate untouched legacy `refs: null` non-donation records so editors are not locked out before an optional Owner Orphan Sweep.
+- **Expression & `get()` budgeting:** Cache `getAfter(meta/contact_rate)`, `settings/features`, and `settings/contact` in `let` bindings so the 2-doc `contact_messages` batch uses `7` doc accesses (`< 10`), use `'startsAt' in changed || 'endsAt' in changed` (not `changed.hasAny`) per Golden Rule 3, and verify worst-case `< 1,000` expressions in `tool/rules_test/rules.test.mjs`.
+- **Auto-deploy & rollback:** `.github/workflows/deploy.yml` runs `deploy-rules` automatically on merge to `main` (verified live on `PR-23.3` `703c059f` `#535` and `PR-23.7` `e4e2f603` `#539`). Merging `PR-24.6` is the owner-gated rules deploy trigger. Rollback: hotfix branch `git revert <merge-sha>`, squash-merge (auto-redeploy) or manual `firebase deploy --only firestore:rules --project asafra-church-portal --non-interactive`.
+
+### 5. Major — Protected `/donations` Boundary, P0 Deferrals & `ROADMAP.md` Reconciliation
+- **`/donations` boundary:** Zero payment accounts, bank/IBAN/InstaPay numbers, copy text, or seed records are modified. Defensive items stay isolated in Lane B `PR-24.5` (`6a48eb72`, `c6a54506`) and `PR-24.6` (`6c43f2c1`, `38e1a1ed`).
+- **P0 deferral & `#540`:** `156a035d` is fixed by open PR `#540` (`c69d3821`), targeting stale `dev` (`89d65e10`, 15 commits behind `origin/main`). Owner handles `dev` fast-forward and `#540` rebase separately. P0 `5b00c0f5` (`TopUtilityBar` `1.6x` text-scale cap) stays locked in **Phase 27** alongside `4cb7651d` (`48 dp` bar height) and `c15ba995` so scale and geometry change together.
+- **`docs/plans/ROADMAP.md` reconciliation:** Archive `2026-12-14` `ROADMAP.md` and superseded `phase15/`–`phase22/` plans to `docs/plans/_archive/2026-12-26/`, re-baseline `ROADMAP.md` at `origin/main @ e4e2f603` (`ADR-243`), mark Phase 23 (`#533`–`#539`) shipped, and record full 184-ID traceability across Phase 24 and coarse MECE Phases 25–29.
+
+### 6. Ideal Final Result (IFR)
+Every verified P0/P1 data-loss, public-data-leak, rules-bypass, and Worker-quota/truncation bug on `origin/main` (`e4e2f603`) ships in 8 logical PRs (9 execution PRs with `PR-24.7a`/`PR-24.7b` split for `<= 400L`/PR, plus `PR-24.8` docs), with one rules auto-deploy on `PR-24.6` merge, one manual `npx wrangler deploy` after `PR-24.7b` (staying under 45 subrequests and 1,000 KV writes/day with zero `firebase-auth.js` leak), zero live client/admin breakage, and a re-baselined MECE Phase 25–29 `ROADMAP.md`.
+
+---
+
+## Goals vs. Non-Goals
+
+### In-Scope Goals (Locked Phase 24 Cut — 8 Logical PRs / 9 Execution PRs)
+1. **PR-24.1 (Wave 1, Lane A — Public Data-Leak, Updater & Dead-Asset Cleanup):** `b66562a0`+`30be3bf9` (filter test/draft priests, saints, placeholder alerts in shared `providers.dart`, `newsArchivePage`, and `sitemap.dart`, keeping `AboutPage` filter as defense-in-depth), `4fee59d6` (APK updater validation & zero-size checks), `d5fbafc4` (delete `389,982 B` unused `assets/art/church-*.webp` + guard test).
+2. **PR-24.2 (Wave 1, Lane A — Seasons Safety & Wedding Lockout Parity):** `d2087574` (soft-delete + new-season detachment in `season_schedule_templates.dart` + `doc_editor.dart`), `15dbbb4e` client half + `70571845` (dup `f8fea6a9`; propagate `isWeddingBookingEffectivelyOff` across `/contact`, `/public-services`, `/ask` and inspect future fasting seasons in `contact_page.dart`).
+3. **PR-24.3 (Wave 1, Lane A — Post-Phase-23 Admin Data-Loss & Concurrency — Part 1):** `3d7ee988` (`revisions.dart` via `PageBlock.fromStored`), `7a256c36` (omit pending image map keys in `admin_draft_codec.dart` to preserve saved cover image on restore), `f4371fd7` (stale-check + transactional/rollback-safe season workspace saves). *(Depends on `PR-24.2`; MUST merge before `PR-24.6`.)*
+4. **PR-24.4 (Wave 2, Lane A — Post-Phase-23 Admin Concurrency & Lockout — Part 2):** `c142d541` (`saveDocsFresh`/`saveDocFresh`/`updateFresh` in `notifications_admin.dart`, `advanced_owner_screen.dart`, `assistant_admin.dart`, `collection_list.dart`), `033bbdc9` (`AdminsScreen` UID collision, `dialogBusy` guard, transactional zero-owner check), `208600e5` (`_restoreFromTrash` ordering/lock, `_reorder` lock, chunked `AdminRepository.reorder`).
+5. **PR-24.5 (Wave 2, Lane B — Owner-Approved Defensive `/donations` Polish & Guard):** `6a48eb72` (Western numerals on `/donations` badge & 4 `admin_strings.dart` validation messages — zero payment/copy changes) + `c6a54506` (`_restoreFromTrash` single-doc `donations` guard). *(Depends on `PR-24.4`.)*
+6. **PR-24.6 (Wave 3, Lane B — Consolidated `firestore.rules` Batch; Merge Auto-Deploys Rules):** `e0bc3b63` (`contactForm != false`), `3a9b93ea` (condolence safety + subtype + `weddingBookingOff` / staged `seasonPreset` parity via shared `let`-cached `settings/features` & `settings/contact`), `6c43f2c1` (donation-block page updates restricted to owners except `changed.hasOnly(['order', 'updatedAt', 'updatedBy'])`), `38e1a1ed` (safe asymmetric `refsMutated` rule + `pages/donations` in `mediaHasDonationRef`), `29acf943` (`validNotifyRow` `\x1f` guard), `d1f43241` (`priests.photoUrl` scheme check), `validDateOrder` (`startsAt < endsAt` gated on `'startsAt' in changed || 'endsAt' in changed`), worst-case `< 1,000`-expr emulator tests. *(MUST merge strictly after `PR-24.3`.)*
+7. **PR-24.7a & PR-24.7b (Wave 4, Lane B — Split Cloudflare Worker Batch, Single Owner `npx wrangler deploy`):**
+   - `PR-24.7a` (~210L): `eb82b92c` (dup `e7d6a78b`), `3127fa3c` quota half (dup `4e0f1688`, no Auth migration), `20358646` (pre-auth JWKS-only prefetch), `756b97e7` (refresh cooldown lock), `89059a79` (dup `1cbd64cc`, `worker_sentry.js` PII scrub + new `tool/worker_sentry.test.mjs`).
+   - `PR-24.7b` (~255L, depends on `PR-24.7a`): `e95f7937` (`firestore_rest.js` `pageSize = 300`, NDJSON/NaN/escape/token cache fixes, keep `:batchWrite` in `purgeExpiredTrash`, shared 45-subrequest Cron 4 ledger, skip Cron 4 grounding after trash, new `tool/firestore_rest.test.mjs`), `54d19c25` (`\u001f`/`\u001e` block decode in `assistant_grounding.js`), Worker half of `15dbbb4e` (`assistant_grounding.js:880-897` wedding/fasting parity), and all of `27d29b0b` (`1x` Gemini overload retry + `GEMINI_FALLBACK_MODEL` allowlist + client fallback/cooldown).
+8. **PR-24.8 (Wave 0, Docs — `docs/phase24-plan`):** Archive `2026-12-14` `ROADMAP.md` & `phase15/`–`phase22/` to `docs/plans/_archive/2026-12-26/`, re-baseline `ROADMAP.md` at `origin/main @ e4e2f603` (`ADR-243`), publish `docs/plans/phase24/` packet + 184-ID traceability matrix + Owner-Gate table.
+
+### Coarse MECE Phase 25–29 Buckets (For `ROADMAP.md` — No PR Specs Yet)
+- **Phase 25 — Public Reliability, Offline Resilience & Runtime Performance (`23` Zip):** Deferred Wave 1 perf/reliability (`37119cac`, `08627de7`, `1e93b7b8`, `c34f7f77`, `94d41701`), `contact_receipts/{id}` (`334ae13c` with TTL purge; dup `68cd44a7`), Loop 06 perf (`9f4a1788`, `5aacbc25`, `daad765d`, `b73e2379`, `2d16ba19`), Loop 05 public (`e233f25d`), Loop 07 public reliability (`41c576c3`, `3e6d7362`, `d4247d1c`, `3b9c8395`, `d87b44f9`, `7f61e474`, `b86903ae`, `eddafbf9`), native notification tests (`d4009d73`), public silent failures (`1344366d`, `880e2ffa`), plus optional stateless `/push-queue` HMAC/PoW challenge only if abuse occurs.
+- **Phase 26 — Public `/contact`, Seasons UX, Assistant Grounding & Custom Content (`23` Zip + `1` Dec 21 P0 = `24`):** Public `/contact` UX (`36ff7f95`, `ed3a2ce4`, `a27ef51b`), assistant links & secondary Worker grounding (`07924ff2`, `93c1fac4`, `3fde1ddb`, `0668b721`, `ff2c4894`, `94e294be`, `0e29a13d`, `737e2b80`, `ed7bd861`, `db1ddaea`), public seasons UX (`1f4235cf`, `eca43e45`, `e610dc38`, `fe070bcb`, `48fd724d`, `7ef9ee87`), public custom content & recovery (`b7916515`, `5dcac50e`, `0e842004`, `e7bf1c86`, `dec4d008`). Excludes `40d3e695`.
+- **Phase 27 — Web Accessibility (WCAG 2.2), Arabic/RTL/BiDi & Poster Visual Craft (`33` Zip + `5` Dec 21 P0 = `38`):** Loop 09 BiDi/RTL (`0fd1120a` folding `594c0f0a` email BiDi, `1001964e`, `6b27bf0b`, `15d8f445`, `b7f6e437`, `165d93b0`, `7482c425`), Loop 12 WCAG (`fec95a63`, `4a4a42b4`, `90f10d23`, `988185a3`, `71cafd77`, `1fa5ac19`, `0ff5a61d`, `0900b2c9`, `c15ba995`), Loop 15 visual polish (`e6337ff6`, `26e1e2dc`, `4cb7651d`, `225d06f9`, `519614f3`, `58d16ccf`, `8c3f53db`, `1bee64da`, `9ab940c9`, `9e0f85c9`), Loop 18 public craft (`7d6ff4f4`, `35373389`, `a438d307`, `d119ccb7`, `2f7433a4`, `cc1eb009`), donations copy a11y (`feb1e51d`), and 5 Dec 21 P0s (`5b00c0f5` designed with `4cb7651d`/`c15ba995`, `88ce0555`, `63faab3e` post-`#540` chrome, `3950e07d`, `7ecfcfd4`).
+- **Phase 28 — `/admin` Dashboard UX, Unbounded Watches, Code Health & CI/Docs Sync (`37` Zip + `8` Dec 25–26 = `45`):** Loop 04 (`5b87e28c`, `78e6e5ee`, `dfa8a546`, `8479956c`, `ca363637`), `808dfb83`, `4a38613c`, Loop 08 admin (`4a662ae7`, `f3d615f7`, `9b72217a`, `0422ed60`, `418fc852`), Loop 11 admin (`d0371f5f`, `5c3a8ae2`, `3496cdc2`, `6ddb52f2`), Loop 13 admin (`b51f304e`, `d031cea6`, `b7c81937`, `ea1003c1`, `75c6c9ef`), Loop 14 admin UX (`43d96bca`, `edf739ec`, `d1448f26`, `4324fe59`, `f39be9d4`, `71666689`, `7163948d`, `ce38fc94`, `a3721b4c`, `7c7edd7a`, `0ee99cf0`), Loop 16 admin (`bdfe84c5`, `7551fcd4`, `8ab90baa` nav/onboarding only, `31cef76d`), Loop 18 admin (`9c7cde6c`), and 8 Dec 25–26 items (`4533fc4c`, `9b5859ef`, `b0edd2c0` excluding active `dateRe`, `e45ee011`, `350a30ff`, `0a784bb6`, `e2a8dae4`, `0f92d4cd`).
+- **Phase 29 — Deferred Devotional Features (Loop 17, Owner-Gated & Deferred-Loaded) (`4` Zip):** `372646bc` (keep screen awake), `d3320465` (7-day offline readings download), `2e2d2192` (`/readings/feasts` calendar), `1ab00956` (1:1 & 9:16 shareable verse PNG card).
+
+### Out-of-Scope Non-Goals
+- All 120 items in the 11 archived/deleted Stitch loops.
+- Anonymous Firebase Auth on public `/push-queue` (`3127fa3c` Solution A), Durable Objects (`eb82b92c` Solution B), and new Identity Toolkit Workers (`8ab90baa` Solution B).
+- Blaze-only Firebase Auth MFA UI/rules (`344a3c86`).
+- Re-introducing `seasonsProvider` onto `/ask` or `/search` (`40d3e695`).
+- Hacking Flutter's generated `web_plugin_registrant.dart` (`d4671d32`).
+- Replacing `:batchWrite` with `:commit` in `purgeExpiredTrash`.
+- Any `/donations` payment account, copy, or seed data modifications; enabling English; adding a Gallery.
+- PR-by-PR implementation plans for Phases 25–29.
+
+---
+
+## Alternatives Weighed
+
+- **Add Anonymous Firebase Auth to `POST /push-queue` (`3127fa3c` Solution A):** Rejected by author — leaks `firebase-auth.js` onto public web sessions, risks `/admin` session collision, exposes `/assistant` to anonymous-UID quota bypass, strands cached PWAs on `401` retry loops, and forces two Worker deploys across a 7–14 day soak.
+- **Keep all ~38 items in Phase 24 (14–15 PRs across 4 waves):** Rejected by author — blocks P0/P1 data-loss and security fixes behind P2 perf, secondary grounding, and admin UX work.
+- **Block all non-owner mutations on donation-block pages in `6c43f2c1`:** Rejected (`egm-design` + code audit) — breaks `AdminRepository.reorder` (`db.batch()` writing `['order', 'updatedAt', 'updatedBy']`). Narrowed to allow `changed.hasOnly(['order', 'updatedAt', 'updatedBy'])`.
+- **Replace `:batchWrite` with `:commit` in `purgeExpiredTrash` (`e95f7937`):** Rejected after code audit — `tool/push_daily.js:555-652` already uses `:batchWrite`, and `:commit` aborts the entire batch on a single `FAILED_PRECONDITION`.
+- **Bundle `contact_receipts/{id}` (`68cd44a7`/`334ae13c`) into Phase 24 `firestore.rules`:** Deferred to Phase 25 — adds Spark read/write overhead, unbounded storage without `purgeExpiredTrash` support, and extra rule reads/expressions.
+- **Strip Flutter's generated `web_plugin_registrant.dart` for `d4671d32`:** Rejected — all 4 `package:http` callers are already deferred out of `main.dart.js`; patching plugin registration breaks standard `flutter build web`.
+- **Durable Objects (`eb82b92c` Sol. B) / New Identity Toolkit Worker (`8ab90baa` Sol. B) / Blaze MFA UI (`344a3c86`):** Rejected by author — violates Spark Free / Workers Free hard constraints.
+- **Append Phases 24–29 onto stale 2026-12-14 `ROADMAP.md`:** Rejected — leaves obsolete Phase 15–22 tables conflicting with shipped `origin/main @ e4e2f603`; archived to `docs/plans/_archive/2026-12-26/` instead.
+- **Re-add `activeSeasonKeysProvider` / `seasonsProvider` to `/ask` (`40d3e695`):** Rejected by author — would regress `#518`'s stream isolation.
+
+---
+
+## Key Decisions & Staging for Next Steps (Locked by Author — 2026-12-26)
+
+1. **`POST /push-queue` (`3127fa3c` / `4e0f1688`):** Drop Anonymous Firebase Auth (`3127fa3c` Sol. A). Ship only synchronous isolate-local quota reservation + monotonic `PUSH_KV` commit in Phase 24's single Worker deploy (`PR-24.7a`). Park stateless HMAC/PoW challenge for Phase 25+ only if non-browser abuse appears.
+2. **Tightened 8-PR Cut (`PR-24.1`–`PR-24.8`) & `5b00c0f5`:** Lock the tightened 8-PR cut (`PR-24.7` split into `PR-24.7a` + `PR-24.7b` under `<= ~400L`/PR before ONE `npx wrangler deploy`; `PR-24.8` delivered by `docs/phase24-plan`). Drop `d4671d32`; defer `contact_receipts/{id}`, secondary perf (`37119cac`, `08627de7`, `1e93b7b8`, `c34f7f77`, `94d41701`), secondary Worker grounding, `bdfe84c5`, and Loop 17 to Phases 25/26/28/29. Keep `5b00c0f5` (`TopUtilityBar` `1.6x` text-scale cap) in Phase 27 alongside `4cb7651d` and `c15ba995`.
+3. **Owner Sign-Off on Defensive `/donations` & `38e1a1ed`:** Approve isolated Lane B `PR-24.5` (`6a48eb72` Western numerals only + `c6a54506` single-doc trash restore guard) and `PR-24.6` (`6c43f2c1` with `changed.hasOnly(['order', 'updatedAt', 'updatedBy'])` carve-out + `38e1a1ed`) with zero `/donations` payment account, copy, or seed edits. For `38e1a1ed`, use the safe asymmetric rule: enforce list-type `refs` on mutated `refs`, restrict non-owner updates to `refs`-only, and gate donation-referenced media (`donations/*` and `pages/donations`) to owner-only while tolerating untouched legacy `refs: null` non-donation docs (Owner Orphan Sweep noted as optional post-deploy hygiene).
+4. **Live Deploy & Branch Sync:** `PR-23.3` (`703c059f`, `#535`) and `PR-23.7` (`e4e2f603`, `#539`) already deployed live via `Deploy to Firebase and Cloudflare`. Because `.github/workflows/deploy.yml` auto-deploys `firestore.rules` on merge to `main`, merging `PR-24.6` (strictly after `PR-24.3`) is the owner-gated rules deploy trigger; `npx wrangler deploy` remains the single manual Worker deploy after `PR-24.7b`. Owner handles `dev` fast-forward (`89d65e10` -> `e4e2f603`) and PR `#540` (`156a035d`) rebase separately.
