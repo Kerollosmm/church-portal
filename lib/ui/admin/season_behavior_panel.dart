@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../data/error_reporting.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
+import '../../domain/revisions.dart' show revisionDeleteField;
 import '../../domain/season_preset.dart';
 import '../widgets/deferred_date_localizations.dart';
 import 'admin_schema.dart';
@@ -307,25 +309,99 @@ String? _expiredOtherSeasonId(SeasonPreset? existing, String seasonId, DateTime 
   return existing.expiredAt(now) ? existing.seasonId : null;
 }
 
-/// Commits `seasons/{id}` and staged `settings/features.seasonPreset` atomically.
-Future<bool> commitSeasonWorkspaceSave(
+/// Result returned by [commitSeasonWorkspaceSave].
+typedef SeasonWorkspaceSaveResult = ({bool blockedByOtherPreset, DateTime? updatedAt});
+
+bool _shouldFoldSeasonLiturgies({
+  required Map<(String, String), Map<String, dynamic>> liturgyUpdates,
+  required List<(String, String)> liturgyDeletes,
+  required bool hasExpiredOther,
+}) =>
+    liturgyDeletes.isEmpty &&
+    liturgyUpdates.isNotEmpty &&
+    liturgyUpdates.length + (hasExpiredOther ? 3 : 2) <= AdminRepository.maxBatchOps;
+
+Future<void> _rollbackSeasonWorkspaceWrite(
+  AdminBackend repo, {
+  required String seasonPath,
+  required String seasonId,
+  required bool seasonExistedBefore,
+  required Map<String, Set<String>> writtenKeysByPath,
+  required Map<String, Map<String, dynamic>?> preSave,
+  required DateTime? committedSeasonUpdatedAt,
+}) async {
+  try {
+    final paths = writtenKeysByPath.keys.toList();
+    if (!paths.contains(seasonPath)) paths.add(seasonPath);
+    await repo.saveDocsFresh(paths, (current) {
+      if (committedSeasonUpdatedAt != null &&
+          isStaleDoc(current[seasonPath], expectedExists: true, expectedUpdatedAt: committedSeasonUpdatedAt)) {
+        return const {};
+      }
+      final restore = <String, Map<String, dynamic>>{};
+      for (final entry in writtenKeysByPath.entries) {
+        final path = entry.key;
+        if (path == seasonPath && !seasonExistedBefore) continue;
+        final pre = preSave[path];
+        if (pre == null) continue;
+        final fields = <String, dynamic>{
+          for (final k in entry.value)
+            if (k != 'updatedAt' && k != 'updatedBy')
+              k: pre.containsKey(k) ? pre[k] : revisionDeleteField,
+        };
+        if (fields.isNotEmpty) restore[path] = fields;
+      }
+      return restore;
+    });
+    if (!seasonExistedBefore && writtenKeysByPath.containsKey(seasonPath)) {
+      await repo.delete('seasons', seasonId);
+    }
+  } catch (e, st) {
+    ErrorReporting.capture(e, st, section: 'admin.seasons');
+  }
+}
+
+/// Commits `seasons/{id}`, staged `settings/features.seasonPreset`, and any
+/// linked `liturgies/*` writes atomically when total ops fit in
+/// [AdminRepository.maxBatchOps], or chunks `liturgies/*` with a best-effort
+/// compensating rollback on failure. Rejects stale concurrent edits on
+/// `seasons/{id}` with [StaleDocumentException].
+Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   AdminBackend repo,
   Season season,
   PresetRequest request, {
   required Map<String, dynamic> seasonPayload,
   required DateTime now,
   DateTime? liveEnd,
+  bool expectedExists = false,
+  DateTime? expectedUpdatedAt,
+  Map<(String, String), Map<String, dynamic>> liturgyUpdates = const {},
+  List<(String, String)> liturgyDeletes = const [],
 }) async {
-  var blocked = false;
+  final seasonPath = 'seasons/${season.id}';
+  final hasLiturgies = liturgyUpdates.isNotEmpty || liturgyDeletes.isNotEmpty;
   final currentFeatures = (await repo.watchDoc('settings/features').first)?.data;
   final existing = SeasonPreset.fromMap(currentFeatures?['seasonPreset']);
   final ownsPreset = existing?.seasonId == season.id;
   final isUnownedDraft = !season.active && !ownsPreset;
-  if (isUnownedDraft && seasonPayload.isEmpty) return false;
+  if (isUnownedDraft && seasonPayload.isEmpty && !hasLiturgies) {
+    return (blockedByOtherPreset: false, updatedAt: expectedUpdatedAt);
+  }
   final expiredOther = season.active ? _expiredOtherSeasonId(existing, season.id, now) : null;
+  final foldLiturgies = _shouldFoldSeasonLiturgies(
+    liturgyUpdates: liturgyUpdates,
+    liturgyDeletes: liturgyDeletes,
+    hasExpiredOther: expiredOther != null,
+  );
+  var blocked = false;
+  final preSave = <String, Map<String, dynamic>?>{};
+  final writtenKeysByPath = <String, Set<String>>{};
   await repo.saveDocsFresh(
-    ['settings/features', 'seasons/${season.id}', if (expiredOther != null) 'seasons/$expiredOther'],
+    ['settings/features', seasonPath, if (expiredOther != null) 'seasons/$expiredOther'],
     (cur) {
+      if (isStaleDoc(cur[seasonPath], expectedExists: expectedExists, expectedUpdatedAt: expectedUpdatedAt)) {
+        throw StaleDocumentException(seasonPath);
+      }
       final f = FeatureSettings.fromMap(cur['settings/features']);
       final plan = planWorkspaceSave(
         season,
@@ -340,10 +416,43 @@ Future<bool> commitSeasonWorkspaceSave(
         ),
       );
       blocked = plan.blockedByOtherPreset;
-      return plan.docs;
+      final docs = Map<String, Map<String, dynamic>>.of(plan.docs);
+      preSave
+        ..clear()
+        ..addAll({for (final e in cur.entries) e.key: e.value == null ? null : Map<String, dynamic>.of(e.value!)});
+      writtenKeysByPath
+        ..clear()
+        ..addAll({for (final e in docs.entries) e.key: Set<String>.of(e.value.keys)});
+      if (foldLiturgies) {
+        for (final e in liturgyUpdates.entries) {
+          docs['${e.key.$1}/${e.key.$2}'] = e.value;
+        }
+      }
+      return docs;
     },
   );
-  return blocked;
+  final committedUpdatedAt = writtenKeysByPath.containsKey(seasonPath)
+      ? await readFreshUpdatedAt(repo, seasonPath, previousUpdatedAt: expectedUpdatedAt)
+      : expectedUpdatedAt;
+  if (!foldLiturgies && hasLiturgies) {
+    try {
+      await batchWriteChunked(repo, updates: liturgyUpdates, deletes: liturgyDeletes);
+    } catch (_) {
+      if (writtenKeysByPath.isNotEmpty) {
+        await _rollbackSeasonWorkspaceWrite(
+          repo,
+          seasonPath: seasonPath,
+          seasonId: season.id,
+          seasonExistedBefore: expectedExists,
+          writtenKeysByPath: writtenKeysByPath,
+          preSave: preSave,
+          committedSeasonUpdatedAt: committedUpdatedAt,
+        );
+      }
+      rethrow;
+    }
+  }
+  return (blockedByOtherPreset: blocked, updatedAt: committedUpdatedAt);
 }
 
 /// Restores an applied preset for [seasonId] atomically.

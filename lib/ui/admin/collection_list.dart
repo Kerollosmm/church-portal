@@ -180,6 +180,25 @@ bool _entryHiddenByCategoryDelete(AdminDoc cat, AdminDoc entry, Set<String>? rec
   return entryUpdatedAt.difference(catUpdatedAt).abs() <= const Duration(seconds: 5);
 }
 
+/// Reads the post-commit `updatedAt` stamp of [path] after
+/// [AdminBackend.saveDocsFresh] finishes, returning `null` if unavailable,
+/// unchanged from [previousUpdatedAt], or timed out.
+Future<DateTime?> readFreshUpdatedAt(
+  AdminBackend repo,
+  String path, {
+  DateTime? previousUpdatedAt,
+}) async {
+  try {
+    final doc = await repo.watchDoc(path).first.timeout(const Duration(seconds: 5));
+    final next = doc?.updatedAt;
+    if (next == null) return null;
+    if (previousUpdatedAt != null && sameTimestamp(next, previousUpdatedAt)) return null;
+    return next;
+  } catch (_) {
+    return null;
+  }
+}
+
 class CollectionListScreen extends StatefulWidget {
   final AdminBackend repo;
   final CollectionDef def;
@@ -2996,15 +3015,28 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         seasons: seasons,
         linkedServices: linkedServices,
         onSaveWithMovedServices: editDef.name == 'seasons' && d != null
-            ? (seasonData, fromKey, toKey, serviceIds) async {
+            ? (seasonData, fromKey, toKey, serviceIds, {expectedUpdatedAt}) async {
                 final seasonId = id!;
-                await repo.batchWrite(
-                  updates: {
-                    (editDef.name, seasonId): seasonData,
-                    for (final sid in serviceIds) ('liturgies', sid): {'seasonKey': toKey},
+                final seasonPath = '${editDef.name}/$seasonId';
+                final servicePaths = [for (final sid in serviceIds) 'liturgies/$sid'];
+                await repo.saveDocsFresh(
+                  [seasonPath, ...servicePaths],
+                  (current) {
+                    if (isStaleDoc(
+                      current[seasonPath],
+                      expectedExists: true,
+                      expectedUpdatedAt: expectedUpdatedAt,
+                    )) {
+                      throw StaleDocumentException(seasonPath);
+                    }
+                    return {
+                      seasonPath: seasonData,
+                      for (final p in servicePaths)
+                        if (current[p] != null) p: {'seasonKey': toKey},
+                    };
                   },
-                  existingOnly: true,
                 );
+                return readFreshUpdatedAt(repo, seasonPath, previousUpdatedAt: expectedUpdatedAt);
               }
             : null,
         englishEnabled: englishEnabled,

@@ -4,7 +4,7 @@
 
 import 'dart:convert';
 
-import 'custom_content.dart' show BlockTypes;
+import 'custom_content.dart' show PageBlock;
 import 'media.dart';
 import 'models.dart' show parseDate;
 
@@ -241,10 +241,7 @@ class AdminRevision {
 
 bool _hasDonationBlock(Object? rawBlocks) {
   if (rawBlocks is! List) return false;
-  for (final block in rawBlocks) {
-    if (block is Map && block['type'] == BlockTypes.donation) return true;
-  }
-  return false;
+  return rawBlocks.any((block) => PageBlock.fromStored(block)?.isDonation == true);
 }
 
 bool _isDonationPageRevision(

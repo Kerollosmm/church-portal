@@ -118,10 +118,25 @@ class TestAdminBackend extends AdminBackend {
     return Stream.value(collections[collection] ?? const []);
   }
 
+  AdminDoc? _findInCollections(String path) {
+    final slash = path.indexOf('/');
+    if (slash <= 0 || slash == path.length - 1 || path.indexOf('/', slash + 1) != -1) return null;
+    final col = path.substring(0, slash);
+    final id = path.substring(slash + 1);
+    final list = collections[col];
+    if (list == null) return null;
+    for (final doc in list) {
+      if (doc.id == id) return doc;
+    }
+    return null;
+  }
+
   @override
   Stream<AdminDoc?> watchDoc(String path) {
     final d = docs[path];
-    return Stream.value(d == null ? null : AdminDoc(path.split('/').last, d));
+    if (d != null) return Stream.value(AdminDoc(path.split('/').last, d));
+    if (docs.containsKey(path)) return Stream.value(null);
+    return Stream.value(_findInCollections(path));
   }
 
   @override

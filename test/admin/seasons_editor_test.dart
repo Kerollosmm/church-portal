@@ -19,6 +19,10 @@ void main() {
       'changing an existing season key confirms affected service count and moves them in one batch',
       _testSeasonKeyChange,
     );
+    testWidgets(
+      'changing an existing season key rejects stale concurrent season updates without moving services',
+      _testSeasonKeyChangeStaleRejected,
+    );
   });
 }
 
@@ -168,14 +172,45 @@ Future<void> _testSeasonKeyChange(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('seasonKeyChange-move')));
   await tester.pumpAndSettle();
 
-  expect(repo.batchCalls.length, 1);
-  final batch = repo.batchCalls.single;
-  expect(batch.updates, {
-    ('seasons', 's1'): {'key': 'apostles'},
-    ('liturgies', 'l1'): {'seasonKey': 'apostles'},
-    ('liturgies', 'l2'): {'seasonKey': 'apostles'},
+  expect(repo.batchCalls, isEmpty);
+  expect(repo.docSaves, hasLength(3));
+  final savedMap = {for (final e in repo.docSaves) e.$1: e.$2};
+  expect(savedMap, {
+    'seasons/s1': {'key': 'apostles'},
+    'liturgies/l1': {'seasonKey': 'apostles'},
+    'liturgies/l2': {'seasonKey': 'apostles'},
   });
-  expect(batch.deletes, isEmpty);
+}
+
+Future<void> _testSeasonKeyChangeStaleRejected(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(900, 3200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final repo = _seasonKeyChangeBackend();
+  repo.collections['seasons']!.single.data['updatedAt'] = DateTime.utc(2027, 1, 1, 10);
+  await tester.pumpWidget(adminTestApp(CollectionListScreen(repo: repo, def: collectionById('seasons')!)));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.text('صوم الرسل'));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const ValueKey('field-key')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.textContaining('Apostles').last);
+  await tester.pumpAndSettle();
+
+  await triggerDocEditorSave(tester);
+  await tester.pumpAndSettle();
+  // Simulate another admin modifying the season while the confirm dialog is open.
+  repo.collections['seasons']!.single.data['updatedAt'] = DateTime.utc(2027, 1, 1, 11);
+
+  await tester.tap(find.byKey(const Key('seasonKeyChange-move')));
+  await tester.pumpAndSettle();
+
+  expect(repo.docSaves, isEmpty);
+  expect(repo.batchCalls, isEmpty);
+  expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
 }
 
 TestAdminBackend _seasonKeyChangeBackend() => TestAdminBackend(initialCollections: {

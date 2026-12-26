@@ -132,7 +132,44 @@ void _testRoundTripStripAndDateTime() {
   expect(loaded!.values['titleAr'], 'تنبيه هام');
   expect(loaded.values['startsAt'], stamp);
   expect(loaded.values['image'], isNull);
+  expect(loaded.values.containsKey('image'), isFalse);
+  expect(loaded.values['nested'], [null]);
   expect(loaded.values.containsKey('_pendingBytes'), isFalse);
+}
+
+void _testPendingReplacementVsIntentionalDelete() {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage, now: () => DateTime.utc(2026, 12, 25, 10, 0));
+  const baseline = <String, dynamic>{
+    'titleAr': 'قديم',
+    'image': {'source': 'inline', 'mediaId': 'm1', 'alt': 'saved'},
+  };
+
+  store.saveDraft(
+    uid: 'u1',
+    collection: 'alerts',
+    docId: 'a-pending',
+    values: const {
+      'titleAr': 'معدل',
+      'image': {'source': 'inline', 'pending': true, 'alt': 'new'},
+    },
+  );
+  final pendingDraft = store.loadDraft(uid: 'u1', collection: 'alerts', docId: 'a-pending')!;
+  expect(pendingDraft.values.containsKey('image'), isFalse);
+  expect({...baseline, ...pendingDraft.values}['image'], baseline['image']);
+
+  store.saveDraft(
+    uid: 'u1',
+    collection: 'alerts',
+    docId: 'a-delete',
+    values: const {
+      'titleAr': 'معدل',
+      'image': null,
+    },
+  );
+  final deleteDraft = store.loadDraft(uid: 'u1', collection: 'alerts', docId: 'a-delete')!;
+  expect(deleteDraft.values.containsKey('image'), isTrue);
+  expect({...baseline, ...deleteDraft.values}['image'], isNull);
 }
 
 void _testDynamicDonationPurge() {
@@ -212,6 +249,7 @@ void main() {
 
   group('AdminDraftStore encoding, TTL, cap & resilience', () {
     test('round-trips DateTime ISO and strips pending image markers', _testRoundTripStripAndDateTime);
+    test('omits pending replacement map key while preserving intentional null delete', _testPendingReplacementVsIntentionalDelete);
     test('enforces 45m TTL, 128 KB UTF-8 cap, corrupt JSON recovery, and QuotaExceededError', _testTtlCapCorruptAndQuota);
     test('clearAllDrafts removes only admin_draft_v1:* keys', _testClearAllDraftsPrefixOnly);
   });

@@ -9,14 +9,15 @@ bool _isJsonScalar(Object? value) {
   return value is num || value is String;
 }
 
+bool _isPendingUploadMap(Object? value) => value is Map && value['pending'] == true;
+
 Map<String, dynamic>? _encodeDraftMap(Map<Object?, Object?> value) {
   if (value['pending'] == true) return null;
   final out = <String, dynamic>{};
   for (final entry in value.entries) {
     final key = '${entry.key}';
-    if (!key.startsWith('_pending')) {
-      out[key] = encodeDraftValue(entry.value);
-    }
+    if (key.startsWith('_pending') || _isPendingUploadMap(entry.value)) continue;
+    out[key] = encodeDraftValue(entry.value);
   }
   return out;
 }
