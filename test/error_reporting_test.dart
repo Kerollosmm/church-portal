@@ -108,7 +108,10 @@ void main() {
         'localhost',
         'LOCALHOST',
         ' localhost ',
+        'localhost.',
+        'LOCALHOST.',
         'sub.localhost',
+        'sub.localhost.',
         '127.0.0.1',
         '127.0.1.1',
         '::1',
@@ -121,6 +124,9 @@ void main() {
         null,
         '',
         '   ',
+        '.',
+        '.localhost.',
+        'localhost..',
         'maximos-domadios-church.web.app',
         'maximos-domadios-church--pr-42.web.app',
         'example.org',
@@ -137,7 +143,17 @@ void main() {
     test('resolveSentryDsn suppresses loopback web hosts even in release builds', () {
       const fallback = 'https://k@o1.ingest.de.sentry.io/1';
       const defined = 'https://x@o2.ingest.de.sentry.io/2';
-      for (final host in ['localhost', 'sub.localhost', '127.0.0.1', '127.0.1.1', '::1', '[::1]', '0.0.0.0']) {
+      for (final host in [
+        'localhost',
+        'localhost.',
+        'sub.localhost',
+        'sub.localhost.',
+        '127.0.0.1',
+        '127.0.1.1',
+        '::1',
+        '[::1]',
+        '0.0.0.0',
+      ]) {
         expect(
           resolveSentryDsn(hasDefine: false, define: '', release: true, fallback: fallback, webHost: host),
           isNull,
@@ -193,6 +209,7 @@ void main() {
     test('loopback web host suppresses Sentry init and never loads deferred backend', () async {
       addTearDown(ErrorReporting.resetForTesting);
       var loadCalls = 0;
+      ErrorReporting.debugWaitBeforeInit = () async {};
       ErrorReporting.debugLoadBackend = () async {
         loadCalls++;
         throw StateError('backend should not load on loopback');
@@ -206,6 +223,18 @@ void main() {
       );
       expect(ranWithDebugHost, isTrue);
       expect(ErrorReporting.active, isFalse);
+      expect(ErrorReporting.debugInitFuture, isNull);
+      expect(loadCalls, 0);
+
+      var ranWithTrailingDotHost = false;
+      ErrorReporting.debugWebHost = 'localhost.';
+      await ErrorReporting.run(
+        () => ranWithTrailingDotHost = true,
+        dsn: 'https://public@o1.ingest.de.sentry.io/1',
+      );
+      expect(ranWithTrailingDotHost, isTrue);
+      expect(ErrorReporting.active, isFalse);
+      expect(ErrorReporting.debugInitFuture, isNull);
       expect(loadCalls, 0);
 
       var ranWithResolvedNull = false;
@@ -221,6 +250,7 @@ void main() {
       await ErrorReporting.run(() => ranWithResolvedNull = true, dsn: resolved);
       expect(ranWithResolvedNull, isTrue);
       expect(ErrorReporting.active, isFalse);
+      expect(ErrorReporting.debugInitFuture, isNull);
       expect(loadCalls, 0);
     });
   });

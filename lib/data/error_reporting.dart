@@ -403,8 +403,8 @@ class ErrorReporting {
   /// and flushes buffered pre-init captures once active.
   static Future<void> run(FutureOr<void> Function() appRunner, {String? dsn, String? environment, String? release}) async {
     _registerGateListener();
-    final resolvedDsn = dsn ?? AppConfig.sentryDsn;
-    final useDsn = isLoopbackWebHost(debugWebHost) ? null : resolvedDsn;
+    final webHost = debugWebHost ?? (kIsWeb ? Uri.base.host : null);
+    final useDsn = isLoopbackWebHost(webHost) ? null : (dsn ?? AppConfig.sentryDsn);
     if (useDsn == null || useDsn.isEmpty) {
       _abortEarlyInit();
       await appRunner();

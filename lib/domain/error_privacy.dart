@@ -155,6 +155,9 @@ bool isLoopbackWebHost(String? host) {
   if (h.startsWith('[') && h.endsWith(']') && h.length >= 2) {
     h = h.substring(1, h.length - 1).trim();
   }
+  if (h.endsWith('.')) {
+    h = h.substring(0, h.length - 1);
+  }
   if (h.isEmpty) return false;
   return h == 'localhost' ||
       (h.endsWith('.localhost') && h.length > '.localhost'.length) ||
