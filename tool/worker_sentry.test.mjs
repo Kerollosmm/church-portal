@@ -36,15 +36,23 @@ describe('worker_sentry scrubSentryText (ADR-034)', () => {
   });
 
   test('strips URL ?query and #fragment while preserving scheme, host, and path', () => {
-    const raw =
-      'Fetch failed at https://api.example.com/v1/items?key=secretVal&email=a@b.co#fragSecret and http://host.test/p#onlyFrag';
+    const raw = [
+      'Fetch failed at https://api.example.com/v1/items?key=secretVal&email=a@b.co#fragSecret',
+      'http://host.test/p#onlyFrag',
+      'https://host.test/path?token=shortSecret&uid=privateUser',
+      'https://host.test/path?token=shortSecret&amp;uid=privateHtmlUser',
+    ].join(' ');
     const scrubbed = scrubSentryText(raw);
     assert.ok(scrubbed.includes('https://api.example.com/v1/items'));
     assert.ok(scrubbed.includes('http://host.test/p'));
+    assert.ok(scrubbed.includes('https://host.test/path'));
     assert.ok(!scrubbed.includes('secretVal'));
     assert.ok(!scrubbed.includes('a@b.co'));
     assert.ok(!scrubbed.includes('fragSecret'));
     assert.ok(!scrubbed.includes('onlyFrag'));
+    assert.ok(!scrubbed.includes('shortSecret'));
+    assert.ok(!scrubbed.includes('privateUser'));
+    assert.ok(!scrubbed.includes('privateHtmlUser'));
     assert.ok(!scrubbed.includes('?'));
     assert.ok(!scrubbed.includes('#'));
   });
@@ -85,7 +93,7 @@ describe('worker_sentry scrubSentryText (ADR-034)', () => {
 
   test('redacts Arabic-Indic, Persian, and Latin 7+ digit phone numbers while keeping short numbers and ISO dates', () => {
     const raw =
-      'date=2026-12-27 code=503 short=123456 lat=+20 122 345 6789 dash=03-548-1234 plain=1234567 ar=٠١٢٢٣٤٥٦٧٨٩ fa=۰۹۱۲۳۴۵۶۷۸۹';
+      'date=2026-12-27 code=503 short=123456 lat=+20 122 345 6789 intl=+ 20 122 345 6789 dash=03-548-1234 plain=1234567 ar=٠١٢٢٣٤٥٦٧٨٩ fa=۰۹۱۲۳۴۵۶۷۸۹';
     const scrubbed = scrubSentryText(raw);
     assert.ok(scrubbed.includes('2026-12-27'));
     assert.ok(scrubbed.includes('code=503'));
@@ -96,23 +104,38 @@ describe('worker_sentry scrubSentryText (ADR-034)', () => {
     assert.ok(!scrubbed.includes('٠١٢٢٣٤٥٦٧٨٩'));
     assert.ok(!scrubbed.includes('۰۹۱۲۳۴۵۶۷۸۹'));
     assert.ok(scrubbed.includes('[REDACTED_PHONE]'));
+
+    // Guard against quadratic whitespace backtracking (SonarCloud / CodeRabbit).
+    const start = performance.now();
+    scrubSentryText(' '.repeat(16000) + 'end');
+    assert.ok(performance.now() - start < 50, 'scrubSentryText must stay linear on long whitespace');
   });
 
   test('redacts IPv4 and IPv6 addresses while keeping HH:MM:SS timestamps intact', () => {
     const raw = [
       'time=12:34:56',
+      'note:12:34:56',
       'v4=192.0.2.15',
       'full=2001:0db8:85a3:0000:0000:8a2e:0370:7334',
+      'peer:2001:0db8:85a3:0000:0000:8a2e:0370:7334',
       'comp=2001:db8::1',
+      'peer:2001:db8::2',
+      'peer: 2001:db8::3',
+      'peer=2001:db8::4',
+      'peer:::1',
       'loop=::1',
       'zone=fe80::1%eth0',
       'mapped=::ffff:192.0.2.1',
     ].join(' ');
     const scrubbed = scrubSentryText(raw);
     assert.ok(scrubbed.includes('time=12:34:56'));
+    assert.ok(scrubbed.includes('note:12:34:56'));
     assert.ok(!scrubbed.includes('192.0.2.15'));
     assert.ok(!scrubbed.includes('2001:0db8:85a3:0000:0000:8a2e:0370:7334'));
     assert.ok(!scrubbed.includes('2001:db8::1'));
+    assert.ok(!scrubbed.includes('2001:db8::2'));
+    assert.ok(!scrubbed.includes('2001:db8::3'));
+    assert.ok(!scrubbed.includes('2001:db8::4'));
     assert.ok(!scrubbed.includes('::1'));
     assert.ok(!scrubbed.includes('fe80::1%eth0'));
     assert.ok(!scrubbed.includes('::ffff:192.0.2.1'));
@@ -301,6 +324,112 @@ describe('reportWorkerSentryEvent ordering and status handling', () => {
       assert.equal(sentryEvents[0].tags.section, 'contact_admin_alert');
       assert.ok(!sentryEvents[0].message.includes('secretQueryVal'));
       assert.ok(!sentryEvents[0].message.includes('01001234567'));
+    } finally {
+      console.error = origError;
+    }
+  });
+
+  test('push_sender.js skips contact_admin_alert Sentry report when it would exceed MAX_SUBREQUESTS_PER_RUN', async () => {
+    const origError = console.error;
+    const logs = [];
+    console.error = (...args) => logs.push(args.map(String).join(' '));
+    let totalFetches = 0;
+    let sentryFetches = 0;
+    let persistFetches = 0;
+    let retriesUsed = 0;
+
+    // 1 OAuth + 1 batchGet + 1 claim + 16 FCM sends (8 rows x 2 langs) + 12 single retries = 31 before contact lookup.
+    // Contact lookup retries 3x and fails -> count = 34; reservedTrailing = 1 (persist) -> Sentry must be skipped!
+    const failedBodies = new Set();
+    const dueIso = '2026-12-27T11:55:00.000Z';
+    const schedule = Array.from({ length: 8 }, (_, idx) => ({
+      stringValue: `row${idx}\x1f${dueIso}\x1fall\x1fعنوان${idx}\x1fT${idx}\x1fنص${idx}\x1fB${idx}\x1f/news\x1fev${idx}`,
+    }));
+
+    const fetchImpl = async (url, init) => {
+      totalFetches += 1;
+      const u = String(url);
+      if (u.includes('oauth2.googleapis.com')) {
+        return new Response('{"access_token":"mock-oauth-token"}', { status: 200 });
+      }
+      if (u.includes('sentry.io')) {
+        sentryFetches += 1;
+        return new Response('{}', { status: 200 });
+      }
+      if (u.includes('fcm.googleapis.com')) {
+        if (!failedBodies.has(init.body) && retriesUsed < 12) {
+          failedBodies.add(init.body);
+          retriesUsed += 1;
+          return new Response('transient', { status: 503 });
+        }
+        return new Response('{"name":"msg"}', { status: 200 });
+      }
+      if (u.includes(':batchGet')) {
+        const body = JSON.parse(init.body);
+        if (body.documents.some((d) => d.endsWith('contact_messages/msg-cap'))) {
+          return new Response('unavailable', { status: 503 });
+        }
+        return new Response(
+          JSON.stringify([
+            {
+              found: {
+                name: 'projects/asafra-church-portal/databases/(default)/documents/settings/features',
+                fields: {
+                  push: { booleanValue: true },
+                  pushTypes: { arrayValue: { values: [{ stringValue: 'announcements' }] } },
+                },
+              },
+            },
+            {
+              found: {
+                name: 'projects/asafra-church-portal/databases/(default)/documents/settings/notifications',
+                fields: {
+                  schedule: { arrayValue: { values: schedule } },
+                  health: { mapValue: { fields: {} } },
+                },
+                updateTime: '2026-12-27T10:00:00Z',
+              },
+            },
+            {
+              found: {
+                name: 'projects/asafra-church-portal/databases/(default)/documents/meta/contact_rate',
+                fields: { lastMsgId: { stringValue: 'msg-cap' } },
+              },
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (u.includes('settings/notifications') && init?.method === 'PATCH') {
+        persistFetches += 1;
+        return new Response(JSON.stringify({ updateTime: '2026-12-27T12:00:00Z', fields: {} }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+
+    try {
+      const res = await runPushSender(
+        {
+          FIREBASE_PROJECT_ID: 'asafra-church-portal',
+          FIREBASE_SERVICE_ACCOUNT: { project_id: 'asafra-church-portal', client_email: 't@sa.test', private_key: 'unused' },
+          SENTRY_DSN: TEST_DSN,
+        },
+        {
+          mintToken: async (_, f) => {
+            await f('https://oauth2.googleapis.com/token', { method: 'POST' });
+            return 'mock-oauth-token';
+          },
+          dryRun: false,
+          now: new Date('2026-12-27T12:00:00Z'),
+          fetchImpl,
+        },
+      );
+      assert.equal(res.status, 'success');
+      assert.equal(res.summary.fcmSends, 16);
+      assert.ok(logs.some((l) => l.includes('Contact admin alert failed')), 'contact lookup must have reached catch block');
+      assert.equal(totalFetches, 35, `expected exact 35 subrequests, got ${totalFetches}`);
+      assert.equal(sentryFetches, 0, 'must skip Sentry report when no subrequest headroom remains');
+      assert.equal(persistFetches, 2, 'claim PATCH + final persist PATCH must both complete');
     } finally {
       console.error = origError;
     }

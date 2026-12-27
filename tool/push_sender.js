@@ -963,10 +963,12 @@ export async function runPushSender(env, options = {}) {
       } catch (err) {
         const safeErr = scrubSentryText(err?.message || err);
         console.error('Contact admin alert failed (continuing to persist notification state):', safeErr);
-        await reportWorkerSentryEvent(env, err, 'contact_admin_alert', {
-          nowMs: run.nowMs,
-          fetchImpl: run.fetchImpl,
-        });
+        if (fetchTracker.count + reservedTrailing < MAX_SUBREQUESTS_PER_RUN) {
+          await reportWorkerSentryEvent(env, err, 'contact_admin_alert', {
+            nowMs: run.nowMs,
+            fetchImpl: run.fetchImpl,
+          });
+        }
       }
       await _persistNotificationState({ ...ctx, remindersSent });
     }

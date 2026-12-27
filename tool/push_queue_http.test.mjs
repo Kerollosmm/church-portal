@@ -591,4 +591,44 @@ describe('push_queue_http IID validation and throttling', () => {
     assert.equal(saved.i.other_ip, 9, 'must preserve other IP counters from KV');
     assert.equal(saved.t.other_tok, 8, 'must preserve other token counters from KV');
   });
+
+  test('PR-24.7a: skips PUSH_KV.put when final re-read throws so higher cross-isolate counts are not overwritten', async () => {
+    const now = new Date('2026-12-12T12:00:00Z');
+    const dayKey = 'pushq:20261212';
+    const stored = new Map([[dayKey, JSON.stringify({ n: 40, i: {}, t: {}, m: {} })]]);
+    const puts = [];
+    let getCalls = 0;
+    const kv = {
+      puts,
+      async get(k) {
+        getCalls += 1;
+        if (getCalls === 2) {
+          // Simulate another isolate storing n=100 right as our final re-read fails.
+          stored.set(dayKey, JSON.stringify({ n: 100, i: {}, t: {}, m: {} }));
+          throw new Error('transient KV read failure');
+        }
+        return stored.has(k) ? stored.get(k) : null;
+      },
+      async put(k, v) {
+        puts.push({ k, v });
+        stored.set(k, v);
+      },
+    };
+    const fetchImpl = async (url) => {
+      if (String(url).includes('iid.googleapis.com')) {
+        return new Response(JSON.stringify({ results: [{}] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ fields: {} }), { status: 200 });
+    };
+    const env = { FIREBASE_SERVICE_ACCOUNT: FAKE_SA, PUSH_KV: kv };
+
+    const res = await handlePushQueueRequest(
+      makeRequest({ token: VALID_TOKEN, want: ['web_announcements_ar'] }, { ip: '203.0.113.15' }),
+      env,
+      { fetchImpl, mintToken: async () => 'ya29.mock', now },
+    );
+    assert.equal(res.status, 200);
+    assert.equal(puts.length, 0, 'must skip kv.put when final re-read throws');
+    assert.equal(JSON.parse(stored.get(dayKey)).n, 100);
+  });
 });

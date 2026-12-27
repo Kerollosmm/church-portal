@@ -708,7 +708,7 @@ function readBucket(stored) {
 function pruneMinuteMap(minuteMap, minute) {
   const next = {};
   for (const [key, entry] of Object.entries(minuteMap)) {
-    if (isPlainObject(entry) && entry.t === minute && typeof entry.n === 'number') {
+    if (isPlainObject(entry) && typeof entry.t === 'number' && entry.t >= minute && typeof entry.n === 'number') {
       next[key] = entry;
     }
   }
@@ -774,9 +774,12 @@ function getFallbackBucket(day) {
 }
 
 function mergeMinuteEntry(kvMin, memMin, minute) {
-  if (!isPlainObject(memMin) || memMin.t !== minute || typeof memMin.n !== 'number') return kvMin;
-  const kvCount = isPlainObject(kvMin) && kvMin.t === minute && typeof kvMin.n === 'number' ? kvMin.n : 0;
-  return memMin.n > kvCount ? { t: minute, n: memMin.n } : kvMin;
+  const memOk = isPlainObject(memMin) && typeof memMin.t === 'number' && memMin.t >= minute && typeof memMin.n === 'number';
+  const kvOk = isPlainObject(kvMin) && typeof kvMin.t === 'number' && kvMin.t >= minute && typeof kvMin.n === 'number';
+  if (!memOk) return kvOk ? kvMin : undefined;
+  if (!kvOk) return memMin;
+  if (memMin.t !== kvMin.t) return memMin.t > kvMin.t ? memMin : kvMin;
+  return memMin.n > kvMin.n ? memMin : kvMin;
 }
 
 function mergeCountMaps(baseMap, memMap) {
@@ -816,12 +819,15 @@ function syncFallbackBucket(day, bucket, minute) {
 
 function buildIncrementedBucket(bucket, { uid, ipKey, minute }) {
   const nextMinuteMap = pruneMinuteMap(bucket.m, minute);
-  const prevMin = getMinuteCount(bucket, ipKey, minute);
+  const existingMin = nextMinuteMap[ipKey];
+  if (!existingMin || existingMin.t <= minute) {
+    nextMinuteMap[ipKey] = { t: minute, n: getMinuteCount(bucket, ipKey, minute) + 1 };
+  }
   return {
     n: bucket.n + 1,
     d: { ...bucket.d, [uid]: (bucket.d[uid] || 0) + 1 },
     i: { ...bucket.i, [ipKey]: (bucket.i[ipKey] || 0) + 1 },
-    m: { ...nextMinuteMap, [ipKey]: { t: minute, n: prevMin + 1 } },
+    m: nextMinuteMap,
   };
 }
 
@@ -892,9 +898,13 @@ async function checkAssistantQuota(
 
 async function recordAssistantQuota(env, uid, state, { ctx = null, opts = {}, nowMs = Date.now() }) {
   const { key, bucket, day, minute, ipKey, kvReadFailed } = state;
-  const headers = computeQuotaHeaders(bucket, { uid, ipKey, minute });
+  const latestBucket =
+    _quotaFallback && _quotaFallback.day === day
+      ? mergeQuotaBuckets(bucket, _quotaFallback.bucket, { minute })
+      : bucket;
+  const headers = computeQuotaHeaders(latestBucket, { uid, ipKey, minute });
   if (!kvReadFailed) {
-    await scheduleKvWrite(ctx, writeQuotaToKv(env, opts, { key, bucket, day, minute, nowMs }));
+    await scheduleKvWrite(ctx, writeQuotaToKv(env, opts, { key, bucket: latestBucket, day, minute, nowMs }));
   }
   return headers;
 }

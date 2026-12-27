@@ -19,23 +19,28 @@ function isValidIpv6Groups(groups) {
   return hexGroups.every((g) => HEX_GROUP_RE.test(g));
 }
 
-function scrubIpv6Token(candidate) {
-  const addr = candidate.split('%')[0];
-  if (addr.length < 3 || !addr.includes(':')) return candidate;
+function isValidIpv6Addr(addr) {
+  if (addr.length < 3 || !addr.includes(':')) return false;
   if (addr.includes('::')) {
     const halves = addr.split('::');
-    if (halves.length !== 2) return candidate;
+    if (halves.length !== 2) return false;
     const left = halves[0] ? halves[0].split(':') : [];
     const right = halves[1] ? halves[1].split(':') : [];
-    const total = left.length + right.length;
-    if (total <= 7 && isValidIpv6Groups(left) && isValidIpv6Groups(right)) {
-      return '[REDACTED_IP]';
-    }
-    return candidate;
+    return left.length + right.length <= 7 && isValidIpv6Groups(left) && isValidIpv6Groups(right);
   }
   const groups = addr.split(':');
   const isFull = groups.length === 8 || (groups.length === 7 && IPV4_TAIL_RE.test(groups[6]));
-  return isFull && isValidIpv6Groups(groups) ? '[REDACTED_IP]' : candidate;
+  return isFull && isValidIpv6Groups(groups);
+}
+
+function scrubIpv6Token(candidate) {
+  const addr = candidate.split('%')[0];
+  if (isValidIpv6Addr(addr)) return '[REDACTED_IP]';
+  // Preserve a single label separator colon (e.g. `peer:2001:db8::1` or `peer:::1`).
+  if (addr.startsWith(':') && (!addr.startsWith('::') || addr.startsWith(':::'))) {
+    if (isValidIpv6Addr(addr.slice(1))) return ':[REDACTED_IP]';
+  }
+  return candidate;
 }
 
 function scrubPhoneToken(candidate) {
@@ -49,22 +54,22 @@ export function scrubSentryText(raw) {
       '[REDACTED_PRIVATE_KEY]',
     )
     .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(/(https?:\/\/)[^:\s/@]+(?::[^@\s/]+)?@/gi, '$1[REDACTED]@')
+    .replace(/(https?:\/\/[^\s?#<>'"]+)[?#][^\s<>'")\]]*/gi, '$1')
     .replace(
       /\b(x-goog-api-key|api[_-]?key|(?:access|refresh|id)?[_-]?token|password|passwd|secret|authorization)\s*([:=])\s*(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;'"&)}\]]+)/gi,
       '$1$2[REDACTED]',
     )
-    .replace(/(https?:\/\/)[^:\s/@]+(?::[^@\s/]+)?@/gi, '$1[REDACTED]@')
-    .replace(/(https?:\/\/[^\s?#<>'"]+)[?#][^\s<>'")\]]*/gi, '$1')
     .replace(/AIza[A-Za-z0-9_-]{35}/g, '[REDACTED_API_KEY]')
     .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[REDACTED_JWT]')
     .replace(/[A-Z0-9_%+-]+(?:\.[A-Z0-9_%+-]+)*@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi, '[REDACTED_EMAIL]')
     .replace(
-      /(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{0,4}:){2,7}(?:[0-9a-fA-F]{1,4}|(?:\d{1,3}\.){3}\d{1,3}|)(?:%[A-Za-z0-9_.-]+)?(?![0-9a-fA-F:])/g,
+      /(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{0,4}:){2,8}(?:[0-9a-fA-F]{1,4}|(?:\d{1,3}\.){3}\d{1,3}|)(?:%[A-Za-z0-9_.-]+)?(?![0-9a-fA-F:])/g,
       scrubIpv6Token,
     )
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[REDACTED_IP]')
     .replace(/(?:[A-Za-z0-9_-]+:)?APA91b[A-Za-z0-9_-]{20,}|[A-Za-z0-9:_-]{64,}/g, '[REDACTED_TOKEN]')
-    .replace(/(?:\+?\s*)?[\d\u0660-\u0669\u06F0-\u06F9](?:[\s().-]*[\d\u0660-\u0669\u06F0-\u06F9]){6,}/g, scrubPhoneToken)
+    .replace(/(?:\+\s*)?[\d\u0660-\u0669\u06F0-\u06F9](?:[\s().-]*[\d\u0660-\u0669\u06F0-\u06F9]){6,}/g, scrubPhoneToken)
     .slice(0, 1000);
 }
 

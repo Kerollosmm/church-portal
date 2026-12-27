@@ -443,7 +443,7 @@ async function readLatestKvSilent(kv, kvKey) {
   try {
     return readKvBucket(await kv.get(kvKey));
   } catch (_) {
-    return emptyBucket();
+    return null;
   }
 }
 
@@ -453,6 +453,7 @@ async function persistKvQuota(env, kvKey, snapshot, mem, scope, ctx, opts) {
   let toWrite = snapshot;
   if (typeof kv.get === 'function') {
     const freshKv = await readLatestKvSilent(kv, kvKey);
+    if (freshKv === null) return;
     toWrite = mergeBuckets(freshKv, mergeBuckets(mem, snapshot, scope), scope);
     mem.n = toWrite.n;
     mem.i = { ...toWrite.i };
