@@ -352,10 +352,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.submitted, hasLength(1));
-      expect(find.byKey(const Key('contactConfirmationReceipt')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('contactSendAnotherButton')));
-      await tester.pumpAndSettle();
-
       expect(tester.widget<TextField>(fields.at(0)).controller!.text, isEmpty);
       expect(tester.widget<TextField>(fields.at(1)).controller!.text, isEmpty);
       expect(tester.widget<TextField>(fields.at(3)).controller!.text, isEmpty);

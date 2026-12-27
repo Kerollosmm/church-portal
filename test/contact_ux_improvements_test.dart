@@ -294,13 +294,19 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.submitted, hasLength(1));
-      expect(find.byKey(const Key('contactConfirmationReceipt')), findsOneWidget);
-      expect(find.text('تم استلام طلب الحجز'), findsOneWidget);
-      expect(find.text('حجز قاعة'), findsOneWidget);
-      expect(find.text('عزاء'), findsOneWidget);
-      expect(find.byKey(const Key('contactNameField')), findsNothing);
+      final receipt = find.byKey(const Key('contactConfirmationReceipt'));
+      expect(receipt, findsOneWidget);
+      expect(find.descendant(of: receipt, matching: find.text('تم استلام طلب الحجز')), findsOneWidget);
+      expect(find.descendant(of: receipt, matching: find.text('حجز قاعة')), findsOneWidget);
+      expect(find.descendant(of: receipt, matching: find.text('عزاء')), findsOneWidget);
 
-      // Reset button meets >= 48x48dp and returns to a clean form.
+      // Form fields remain mounted and cleared immediately beneath the receipt.
+      expect(find.byKey(const Key('contactNameField')), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(const Key('contactNameField'))).controller?.text, isEmpty);
+      expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value, isFalse);
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c1'))).selected, isTrue);
+
+      // Reset button meets >= 48x48dp and dismisses the receipt while keeping the clean form.
       final sendAnother = find.byKey(const Key('contactSendAnotherButton'));
       expect(sendAnother, findsOneWidget);
       final btnSize = tester.getSize(sendAnother);

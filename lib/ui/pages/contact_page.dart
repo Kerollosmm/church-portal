@@ -640,6 +640,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       _errors = v.errors;
       _status = null;
       _statusSummary = null;
+      _receiptActive = false;
     });
     if (!v.isValid) {
       _scrollToFirstError(v.errors);
@@ -1060,13 +1061,13 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            PosterSectionHeader(title: context.tr('contactForm'), titleSize: 20),
             if (showReceipt) ...[
-              PosterSectionHeader(title: context.tr('contactForm'), titleSize: 20),
               buildReceiptCard(),
-            ] else
+              const SizedBox(height: 12),
+            ],
             AutofillGroup(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          PosterSectionHeader(title: context.tr('contactForm'), titleSize: 20),
             if (queue.hasUnverifiedPrevious) ...[
               const SizedBox(height: 10),
               Semantics(
@@ -1426,7 +1427,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   : Icon(hasPendingWrites ? _kScheduleSendRtlIcon : Icons.send_rounded),
               label: Text(context.tr(_sending ? 'sending' : 'send')),
             ),
-            if (visibleStatus != null)
+            if (visibleStatus != null && !showReceipt)
               ContactStatusBanner(
                 bannerKey: _statusBannerKey,
                 statusText: visibleStatus,
