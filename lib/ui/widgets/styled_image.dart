@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -200,6 +202,7 @@ class FittedCover extends ConsumerWidget {
   final String label;
   final double aspectRatio;
   final double maxHeight;
+  final double? maxWidth;
   final double radius;
   final bool enlargeOnTap;
   final AlignmentGeometry alignment;
@@ -212,6 +215,7 @@ class FittedCover extends ConsumerWidget {
     required this.label,
     this.aspectRatio = 4 / 3,
     this.maxHeight = 280,
+    this.maxWidth,
     this.radius = 14,
     this.enlargeOnTap = true,
     this.alignment = Alignment.center,
@@ -227,7 +231,8 @@ class FittedCover extends ConsumerWidget {
     final pal = context.pal;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final viewportW = MediaQuery.sizeOf(context).width.clamp(200.0, 960.0);
-    final coverCacheW = (viewportW * dpr).round().clamp(1, 1280);
+    final slotW = math.min(viewportW, maxWidth ?? (maxHeight * aspectRatio));
+    final coverCacheW = (slotW * dpr).round().clamp(1, 1280);
     return EnlargeableImage(
       image: image,
       loader: loader,
