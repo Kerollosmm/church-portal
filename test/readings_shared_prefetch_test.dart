@@ -441,6 +441,68 @@ void _registerSynaxariumOfflineAndPrefetchTests() {
       expect(data.days.keys.toSet(), {'2026-12-09'});
     });
 
+    test('synaxariumProvider waits for ContentReady on web and resolves without signal off-web', () async {
+      final fixedNow = CairoTime.at(2026, 12, 10, 10 * 60);
+      SharedPreferences.setMockInitialValues({
+        SynaxariumSource.storeKey: jsonEncode({
+          'days': {
+            '2026-12-10': {
+              'ar': ['تذكار القديس مكسيموس'],
+              'en': ['Commemoration of St. Maximus'],
+            },
+          },
+        }),
+      });
+
+      // Off-web: resolves without ContentReady.signal().
+      ContentReady.resetForTest();
+      final offWebEnv = _FakeConnectivityEnv(false);
+      final offWebContainer = ProviderContainer(
+        overrides: [
+          connectivityEnvProvider.overrideWithValue(offWebEnv),
+          repositoryProvider.overrideWithValue(SeedRepository(_MinimalSeedData())),
+          nowProvider.overrideWith((_) => Stream.value(fixedNow.toUtc())),
+          cairoDateProvider.overrideWithValue(CairoTime.startOfDay(fixedNow)),
+        ],
+      );
+      addTearDown(() {
+        offWebContainer.dispose();
+        offWebEnv.dispose();
+      });
+      final offWebData = await offWebContainer.read(synaxariumProvider.future);
+      expect(offWebData.dayOf(DateTime(2026, 12, 10)), isNotNull);
+
+      // On web: waits for ContentReady.signal() before loading.
+      ContentReady.resetForTest();
+      ContentReady.debugIsWebOverride = true;
+      final webEnv = _FakeConnectivityEnv(false);
+      final webContainer = ProviderContainer(
+        overrides: [
+          connectivityEnvProvider.overrideWithValue(webEnv),
+          repositoryProvider.overrideWithValue(SeedRepository(_MinimalSeedData())),
+          nowProvider.overrideWith((_) => Stream.value(fixedNow.toUtc())),
+          cairoDateProvider.overrideWithValue(CairoTime.startOfDay(fixedNow)),
+        ],
+      );
+      addTearDown(() {
+        webContainer.dispose();
+        webEnv.dispose();
+      });
+
+      var completed = false;
+      final webFuture = webContainer.read(synaxariumProvider.future).then((data) {
+        completed = true;
+        return data;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(completed, isFalse);
+
+      ContentReady.signal();
+      final webData = await webFuture;
+      expect(completed, isTrue);
+      expect(webData.dayOf(DateTime(2026, 12, 10)), isNotNull);
+    });
+
     test('readingsIdlePrefetchProvider warms SynaxariumSource and isolates Synaxarium failures', () async {
       final requestedDates = <String>[];
       final store = _makeStore(

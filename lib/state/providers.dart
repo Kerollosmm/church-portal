@@ -26,7 +26,7 @@ import '../data/firebase_bootstrap.dart';
 import '../data/media_repository.dart';
 import '../data/reminder_store.dart';
 import 'app_release_fetch.dart';
-import '../data/synaxarium_source.dart' deferred as synaxarium_source;
+import 'synaxarium_fetch.dart';
 import 'readings_providers.dart' deferred as readings_providers;
 import '../domain/cairo_time.dart';
 import '../domain/coptic_calendar.dart';
@@ -687,15 +687,16 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
       await ref.read(readings_providers.readingsStoreProvider).prefetchForegroundWindow(todayCairo: today);
   if (!ref.mounted) return prefetched;
   try {
-    await synaxarium_source.loadLibrary();
-    if (!ref.mounted) return prefetched;
-    await synaxarium_source.SynaxariumSource(
+    await loadSynaxariumData(
+      date: today,
+      allowFirestoreFallback: true,
       isOffline: () {
         final currentlyOnline = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
         return !currentlyOnline;
       },
       now: () => today,
-    ).load(today);
+      isMounted: () => ref.mounted,
+    );
   } catch (_) {
     // Best-effort: never fail Katameros prefetch if Synaxarium warming fails.
   }
@@ -708,22 +709,20 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
 final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
   final isLive = ref.watch(repositoryProvider).isLive;
   final date = ref.watch(liturgicalDayProvider.select((d) => d.date));
-  await ContentReady.whenIdlePriority(IdlePriority.background);
-  if (!ref.mounted) return SynaxariumData.empty;
-  try {
-    await synaxarium_source.loadLibrary();
-  } catch (_) {
-    return SynaxariumData.empty;
+  if (ContentReady.isWeb) {
+    await ContentReady.whenIdlePriority(IdlePriority.background);
   }
   if (!ref.mounted) return SynaxariumData.empty;
-  return synaxarium_source.SynaxariumSource(
+  return loadSynaxariumData(
+    date: date,
     allowFirestoreFallback: isLive,
     isOffline: () {
       final online = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
       return !online;
     },
     now: () => ref.read(cairoDateProvider),
-  ).load(date);
+    isMounted: () => ref.mounted,
+  );
 });
 
 /// The home page's top event (church event > today's programme service >
