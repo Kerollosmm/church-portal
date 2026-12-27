@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
 import '../core/bootstrap_cache.dart';
+import '../core/bootstrap_rest_fetch.dart';
 import '../domain/custom_content.dart';
 import '../domain/features.dart';
 import '../domain/models.dart';
@@ -1030,6 +1031,7 @@ class FirestoreRepository implements ContentRepository {
   final Duration contactSubmitTimeout;
   final bool _hasLocalPersistence;
   final WebBootstrapCache? _bootstrapCache;
+  final BootstrapRestFetcher _restFetch;
   FirestoreRepository(
     this.db,
     SeedData? seed, {
@@ -1037,12 +1039,14 @@ class FirestoreRepository implements ContentRepository {
     Future<SeedData> Function()? loadSeed,
     this.contactSubmitTimeout = defaultContactSubmitTimeout,
     WebBootstrapCache? bootstrapCache,
+    BootstrapRestFetcher? bootstrapRestFetch,
   })  : _seed = seed,
         _loadSeed = loadSeed ?? SeedData.load,
         _hasLocalPersistence =
             bootstrapCache == null && (firestoreSettings(isWeb: kIsWeb).persistenceEnabled ?? true),
         _bootstrapCache = bootstrapCache ??
-            ((firestoreSettings(isWeb: kIsWeb).persistenceEnabled ?? true) ? null : const WebBootstrapCache());
+            ((firestoreSettings(isWeb: kIsWeb).persistenceEnabled ?? true) ? null : const WebBootstrapCache()),
+        _restFetch = bootstrapRestFetch ?? fetchBootstrapDocRest;
 
   /// The already-loaded bundled seed, or `null` while no fallback has needed
   /// `assets/seed/seed.json`.
@@ -1269,10 +1273,36 @@ class FirestoreRepository implements ContentRepository {
     return (unchanged: previous != null && bootstrapJsonEquals(previous, next), json: next);
   }
 
+  void _raceBootstrapRest<T>({
+    required BootstrapDoc doc,
+    required BootstrapRestAbort abort,
+    required T Function(Map<String, dynamic> data) parse,
+    required bool Function() canEmit,
+    required void Function(T value, Map<String, dynamic> raw) onWin,
+  }) {
+    unawaited(() async {
+      try {
+        final raw = await _restFetch(doc, abort: abort);
+        if (raw == null || abort.isAborted || !canEmit()) return;
+        final value = parse(raw);
+        if (abort.isAborted || !canEmit()) return;
+        onWin(value, raw);
+      } catch (_) {}
+    }());
+  }
+
   Stream<ChurchSettings> _settingsLive() {
     late final StreamController<ChurchSettings> controller;
     StreamSubscription<ChurchSettings>? sub;
     Map<String, dynamic>? lastJson;
+    var liveArrived = false;
+    var cancelled = false;
+    BootstrapRestAbort? restAbort;
+    void cancelRest() {
+      restAbort?.abort();
+      restAbort = null;
+    }
+
     controller = StreamController<ChurchSettings>(
       onListen: () {
         _onSettingsListener(1);
@@ -1280,8 +1310,24 @@ class FirestoreRepository implements ContentRepository {
         if (cached != null) {
           lastJson = cached.raw;
           controller.add(cached.value);
+        } else if (_bootstrapCache != null && isOffline?.call() != true) {
+          restAbort = BootstrapRestAbort();
+          _raceBootstrapRest<ChurchSettings>(
+            doc: BootstrapDoc.church,
+            abort: restAbort!,
+            parse: ChurchSettings.fromMap,
+            canEmit: () => !liveArrived && !cancelled && !controller.isClosed,
+            onWin: (value, raw) {
+              _gate.markSeeded();
+              final rec = _cacheLiveBootstrapDoc(BootstrapDoc.church, raw, lastJson);
+              lastJson = rec.json;
+              controller.add(value);
+            },
+          );
         }
         sub = db.doc('settings/church').snapshots().asyncExpand<ChurchSettings>((d) async* {
+          liveArrived = true;
+          cancelRest();
           if (d.exists) {
             _gate.markSeeded();
             final normalized = normalizeDoc(d.data());
@@ -1303,6 +1349,8 @@ class FirestoreRepository implements ContentRepository {
             controller.addError(e, st);
           },
           onDone: () {
+            cancelled = true;
+            cancelRest();
             if (sub != null) {
               sub = null;
               _onSettingsListener(-1);
@@ -1314,6 +1362,8 @@ class FirestoreRepository implements ContentRepository {
       onPause: () => sub?.pause(),
       onResume: () => sub?.resume(),
       onCancel: () {
+        cancelled = true;
+        cancelRest();
         final s = sub;
         if (s == null) return null;
         sub = null;
@@ -1328,14 +1378,37 @@ class FirestoreRepository implements ContentRepository {
     late final StreamController<FeatureSettings> controller;
     StreamSubscription<FeatureSettings>? sub;
     Map<String, dynamic>? lastJson;
+    var liveArrived = false;
+    var cancelled = false;
+    BootstrapRestAbort? restAbort;
+    void cancelRest() {
+      restAbort?.abort();
+      restAbort = null;
+    }
+
     controller = StreamController<FeatureSettings>(
       onListen: () {
         final cached = _readBootstrapDoc(BootstrapDoc.features, FeatureSettings.fromMap);
         if (cached != null) {
           lastJson = cached.raw;
           controller.add(cached.value);
+        } else if (_bootstrapCache != null && isOffline?.call() != true) {
+          restAbort = BootstrapRestAbort();
+          _raceBootstrapRest<FeatureSettings>(
+            doc: BootstrapDoc.features,
+            abort: restAbort!,
+            parse: FeatureSettings.fromMap,
+            canEmit: () => !liveArrived && !cancelled && !controller.isClosed,
+            onWin: (value, raw) {
+              final rec = _cacheLiveBootstrapDoc(BootstrapDoc.features, raw, lastJson);
+              lastJson = rec.json;
+              controller.add(value);
+            },
+          );
         }
         sub = db.doc('settings/features').snapshots().asyncExpand<FeatureSettings>((d) async* {
+          liveArrived = true;
+          cancelRest();
           if (d.exists) {
             final normalized = normalizeDoc(d.data());
             final rec = _cacheLiveBootstrapDoc(BootstrapDoc.features, normalized, lastJson);
@@ -1349,12 +1422,20 @@ class FirestoreRepository implements ContentRepository {
         }).listen(
           controller.add,
           onError: controller.addError,
-          onDone: controller.close,
+          onDone: () {
+            cancelled = true;
+            cancelRest();
+            controller.close();
+          },
         );
       },
       onPause: () => sub?.pause(),
       onResume: () => sub?.resume(),
-      onCancel: () => sub?.cancel(),
+      onCancel: () {
+        cancelled = true;
+        cancelRest();
+        return sub?.cancel();
+      },
     );
     return controller.stream;
   }
