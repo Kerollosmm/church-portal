@@ -383,13 +383,26 @@ console.
   before `PUSH_KV.put`) close same-isolate quota races; `POST /assistant` prefetches only `asst:jwks`
   pre-auth (cold-isolate warm-KV = 2 waves; warm-isolate = 1 wave) and serializes `POST /assistant/refresh`
   via `_refreshInFlightPromise` + `_refreshStartedAtMs`; `tool/worker_sentry.js` expands `scrubSentryText`
-  to ADR-034 parity, checks `!dsn` before cooldown, and returns `Boolean(res?.ok)`. KV is eventually
-  consistent; a rare cross-isolate double-count is acceptable. Gemini Developer API free tier; no Blaze.
-- **Model:** default **`gemini-3.1-flash-lite`** (`AppConfig.geminiModel`, build override `GEMINI_MODEL`):
+  to ADR-034 parity, checks `!dsn` before cooldown, and returns `Boolean(res?.ok)`. In `PR-24.7b`, `tool/firestore_rest.js`
+  raises `listCollectionPage` default `pageSize` (and `admin_revisions` in `tool/push_daily.js`) to `300` with
+  `nextPageToken` pagination (`maxPages` / `subrequestBudget`), replaces NDJSON regex parsing with balanced scanning
+  (`_parseFirestoreStreamJson`), rejects `NaN`/`Infinity` in `toFirestoreValue`, escapes `` ` ``/`\` in `escapeFieldPath`,
+  keys the L1 OAuth `Map` cache by `sa.client_email || 'default'`, and keeps `:batchWrite` in `purgeExpiredTrash`; Cron 4
+  (`runDailyMaintenance`, `0 15,16 * * *`) threads a shared `45`-subrequest ledger across readings sync and trash purge and
+  skips `refreshAssistantGrounding` when trash cleanup wrote or remaining headroom `< 13` (Cron 3 runs 4x/day);
+  `tool/assistant_grounding.js` decodes `\u001f`/`\u001e` blocks (including ADR-225 `donation` fields) and matches client
+  `effectiveFeaturesAt` / active fasting season / `copticMultiDayFastOn` wedding lockouts + `copticWeddingLockoutPromptRule`.
+  KV is eventually consistent; a rare cross-isolate double-count is acceptable. Gemini Developer API free tier; no Blaze.
+- **Model:** default **`gemini-3.1-flash-lite`** (`AppConfig.geminiModel`, build override `GEMINI_MODEL`), with secondary
+  overload fallback **`gemini-3.5-flash-lite`** (`AppConfig.geminiFallbackModel`, build override `GEMINI_FALLBACK_MODEL`,
+  allowlisted alongside `GEMINI_MODEL` / `GEMINI_ALLOWED_MODELS` in `wrangler.toml` + `resolveAllowedModels` — `PR-24.7b`):
   the cheapest stable Flash-Lite on <https://firebase.google.com/docs/ai-logic/models> that needs no Blaze
-  (checked 3 Nov 2026; `gemini-3.5-flash-lite` is the newer, pricier one). Gemma is **not** supported by the AI
-  Logic cloud API (FAQ: only in some hybrid / on-device configurations). Admins can set `settings/assistant.model`
-  (`gemini-[a-z0-9][a-z0-9.-]{0,52}`); 1.x / 2.x ids are ignored; a model the API rejects as unknown /
+  (checked 3 Nov 2026; `gemini-3.5-flash-lite` is the newer, pricier one). On the Worker (`callGemini`), `429`/`503`/abort
+  retries at most `1x` with jittered delay when wall budget allows; on the client (`AssistantConversation`), capacity
+  overload switches once to `fallbackModel` with a 5-minute session cooldown while quota/billing errors (`ip_cap_day`,
+  `global_cap`, `upstream_billing`) never switch models, and `error_privacy.dart` infers `FirebaseAiException` from SDK text.
+  Gemma is **not** supported by the AI Logic cloud API (FAQ: only in some hybrid / on-device configurations). Admins can set
+  `settings/assistant.model` (`gemini-[a-z0-9][a-z0-9.-]{0,52}`); 1.x / 2.x ids are ignored; a model the API rejects as unknown /
   unsupported (the error must name the model or "model" **and** say 404 / not found / unsupported / deprecated — an
   unrelated 404 is just an error) is replaced by the default for the rest of the visit.
 - **Visible** only when `assistantVisibleProvider` is true: section `assistant` on **and** Firebase available **and**

@@ -592,5 +592,47 @@ void _registerFailureRenderingTests() {
         );
       }
     });
+
+    test('bounded overload fallback caps retries when both primary and fallback overload, and skips fallback on Worker quota/billing codes', () async {
+      final both = _StubModel(error: Exception('503 Gemini Developer API is overloaded'));
+      final conv = AssistantConversation(
+        both,
+        defaultModel: 'gemini-3.1-flash-lite',
+        fallbackModel: 'gemini-3.5-flash-lite',
+        retryDelay: Duration.zero,
+      );
+      final reply = await conv.ask(
+        'متى القداس؟',
+        settings: AssistantSettings.defaults,
+        instruction: 'INSTR',
+        historyKey: 'k',
+        now: DateTime(2026, 12, 12, 12),
+      );
+      expect(reply.failureKind, AssistantFailureKind.overloaded);
+      // Turn 1 tries primary -> fallback (2); outer 1x retry finds both in cooldown so tries primary once more (3 max).
+      expect(both.calls, 3);
+
+      for (final err in [
+        const AssistantWorkerException(429, 'ip_cap_day'),
+        const AssistantWorkerException(429, 'global_cap'),
+        const AssistantWorkerException(502, 'upstream_billing'),
+      ]) {
+        final stub = _StubModel(error: err);
+        final c = AssistantConversation(
+          stub,
+          defaultModel: 'gemini-3.1-flash-lite',
+          fallbackModel: 'gemini-3.5-flash-lite',
+          retryDelay: Duration.zero,
+        );
+        await c.ask(
+          'متى القداس؟',
+          settings: AssistantSettings.defaults,
+          instruction: 'INSTR',
+          historyKey: 'k',
+          now: DateTime(2026, 12, 12, 12),
+        );
+        expect(stub.calls, 1, reason: '${err.code} must not trigger model fallback');
+      }
+    });
   });
 }

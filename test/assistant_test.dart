@@ -540,6 +540,40 @@ void main() {
       expect(isRetryableAssistantError(Exception('400 INVALID_ARGUMENT')), isFalse);
     });
 
+    test('overload falls back once to fallbackModel and respects session cooldown before recovering primary', () async {
+      var now = DateTime.utc(2026, 12, 12, 12, 0);
+      final m = _FakeModel(errorFor: {'gemini-3.1-flash-lite': Exception('503 Gemini Developer API is overloaded')});
+      final c = AssistantConversation(
+        m,
+        defaultModel: 'gemini-3.1-flash-lite',
+        fallbackModel: 'gemini-3.5-flash-lite',
+        fallbackCooldown: const Duration(minutes: 5),
+        retryDelay: Duration.zero,
+      );
+
+      // Turn 1: primary throws 503 overload -> switches immediately to fallbackModel and succeeds.
+      final r1 = await _ask(c, 'q1', now: now);
+      expect((r1.outcome, r1.text), (AssistantOutcome.answer, 'The Friday liturgy is at 07:00 AM.'));
+      expect(m.calls.map((x) => x.model).toList(), ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite']);
+
+      // Turn 2 (within 5m cooldown): skips primary directly and uses fallbackModel.
+      now = now.add(const Duration(minutes: 2));
+      final r2 = await _ask(c, 'q2', now: now);
+      expect((r2.outcome, r2.text), (AssistantOutcome.answer, 'The Friday liturgy is at 07:00 AM.'));
+      expect(m.calls.map((x) => x.model).toList(), [
+        'gemini-3.1-flash-lite',
+        'gemini-3.5-flash-lite',
+        'gemini-3.5-flash-lite',
+      ]);
+
+      // Turn 3 (after 5m cooldown expires, primary healthy again): returns to primary.
+      m.errorFor.clear();
+      now = now.add(const Duration(minutes: 4));
+      final r3 = await _ask(c, 'q3', now: now);
+      expect((r3.outcome, r3.text), (AssistantOutcome.answer, 'The Friday liturgy is at 07:00 AM.'));
+      expect(m.calls.last.model, 'gemini-3.1-flash-lite');
+    });
+
     test('failed turns do not burn daily or per-minute quota', () async {
       final store = MemoryUsageStore();
       final m = _FakeModel(errorFor: {'d': Exception('assistant worker 413 too_large')});

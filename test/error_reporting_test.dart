@@ -131,6 +131,19 @@ void main() {
     });
   });
 
+  test('infers FirebaseAiException across FirebaseAIException, FirebaseAISdkException, and minified text', () {
+    expect(stableErrorType(Exception('FirebaseAIException: overloaded')), 'FirebaseAiException');
+    expect(stableErrorType(Exception('FirebaseAISdkException: malformed response')), 'FirebaseAiException');
+    expect(
+      stableErrorType(Exception('Enable Firebase AI Logic in your Firebase project')),
+      'FirebaseAiException',
+    );
+    expect(
+      normalizeErrorTypeName('minified:ab', value: 'FirebaseAIException: Service unavailable'),
+      'FirebaseAiException',
+    );
+  });
+
   group('privacy scrubbing (beforeSend)', () {
     test('no user, IP, cookies, request body, extra, query strings or contact / question text', () {
       final e = scrubEvent(_piiEvent());

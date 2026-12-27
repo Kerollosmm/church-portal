@@ -106,7 +106,7 @@ const SECTION_LABELS_EN = {
 
 const CONDITIONAL_COLLECTIONS = [
   { id: 'liturgies', sections: ['schedule'] },
-  { id: 'seasons', sections: ['schedule'] },
+  { id: 'seasons', sections: ['schedule', 'contactForm'] },
   { id: 'meetings', sections: ['meetings'] },
   { id: 'activities', sections: ['activities'] },
   { id: 'facilities', sections: ['services'] },
@@ -862,6 +862,97 @@ function isDocPublishedAt(doc, nowMs) {
   return expMs === null || nowMs < expMs;
 }
 
+const BLOCK_FIELD_SEP = '\u001f';
+const BLOCK_SUB_SEP = '\u001e';
+
+const FASTING_SEASON_KEYS = new Set([
+  'fast',
+  'great_lent',
+  'apostles',
+  'kiahk',
+  'jonah_fast',
+  'marian',
+  'holy_week',
+]);
+
+const COPTIC_WEDDING_LOCKOUT_PROMPT_RULE =
+  'Coptic Orthodox hall-booking rule: Weddings (فرح / إكليل) are not held during any Coptic fasting season ' +
+  "(Great Lent, Holy Week, Nativity Fast, Kiahk, Jonah's Fast, Apostles' Fast, St. Mary's Fast, and " +
+  'Paramoun fast days) or on Wednesdays and Fridays. Condolence (عزاء) hall bookings remain open in ' +
+  'every season without exception (including all fasts, Holy Week, and Resurrection).';
+
+function _orthodoxEasterUtcMs(year) {
+  const a = year % 4;
+  const b = year % 7;
+  const c = year % 19;
+  const d = (19 * c + 15) % 30;
+  const e = (2 * a + 4 * b - d + 34) % 7;
+  const month = Math.floor((d + e + 114) / 31);
+  const day = ((d + e + 114) % 31) + 1;
+  const gap = Math.floor(year / 100) - Math.floor(year / 400) - 2;
+  return Date.UTC(year, month - 1, day + gap);
+}
+
+function _cleanSeg(raw) {
+  return str(raw).replaceAll(BLOCK_FIELD_SEP, '').trim();
+}
+
+function _paramounDays(utcMs) {
+  const wd = new Date(utcMs).getUTCDay() || 7;
+  return wd === 1 ? 3 : wd === 7 ? 2 : 1;
+}
+
+function _isCopticMultiDayFastAt(nowMs) {
+  const { year: y, month: m, day: d } = getCairoParts(new Date(nowMs));
+  const dUtcMs = Date.UTC(y, m - 1, d);
+  const easterOffset = Math.round((dUtcMs - _orthodoxEasterUtcMs(y)) / 86400000);
+  if (easterOffset >= -55 && easterOffset <= -1) return true;
+  if (easterOffset >= -69 && easterOffset <= -67) return true;
+  const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const [cDayStr, cMonthStr] = copticDateOfIso(iso).split('/');
+  const cDay = parseInt(cDayStr, 10);
+  const cMonth = parseInt(cMonthStr, 10);
+  if (easterOffset >= 50 && (cMonth === 9 || cMonth === 10 || (cMonth === 11 && cDay <= 4))) return true;
+  if (m === 1 && d >= 4 && d <= 6 && d >= 7 - _paramounDays(Date.UTC(y, 0, 7))) return true;
+  if ((cMonth === 3 && cDay >= 16) || (cMonth === 4 && (m === 12 || (m === 1 && d <= 6)))) return true;
+  if (cMonth === 5 && cDay >= 8 && cDay <= 10) {
+    if (cDay >= 11 - _paramounDays(dUtcMs + (11 - cDay) * 86400000)) return true;
+  }
+  return cMonth === 12 && cDay >= 1 && cDay <= 15;
+}
+
+function _decodeContactSubtype(raw) {
+  if (typeof raw !== 'string') return raw && typeof raw === 'object' ? raw : null;
+  const [key = '', labelAr = '', labelEn = ''] = raw.split('|');
+  return key ? { key: key.trim(), labelAr: labelAr.trim(), labelEn: labelEn.trim() } : null;
+}
+
+function _decodeContactCategory(raw) {
+  if (typeof raw === 'string') {
+    const p = raw.split(BLOCK_FIELD_SEP);
+    if (p.length !== 7) return null;
+    return {
+      kind: p[0],
+      visible: p[1] !== '0',
+      anonymous: p[2] === '1',
+      order: parseInt(p[3], 10) || 0,
+      labelAr: p[4],
+      labelEn: p[5],
+      subtypes: p[6] ? p[6].split(BLOCK_SUB_SEP).map(_decodeContactSubtype).filter(Boolean) : [],
+    };
+  }
+  if (!raw || typeof raw !== 'object') return null;
+  return { ...raw, visible: raw.visible !== false && raw.on !== false, subtypes: asList(raw.subtypes).map(_decodeContactSubtype).filter(Boolean) };
+}
+
+function decodeContactCategories(raw) {
+  if (Array.isArray(raw)) return raw.map(_decodeContactCategory).filter(Boolean);
+  if (raw && typeof raw === 'object') {
+    return Object.values(raw).map(_decodeContactCategory).filter(Boolean).sort((a, b) => (a.order || 0) - (b.order || 0));
+  }
+  return [];
+}
+
 function isHiddenWeddingBooking(c, weddingOff, subs) {
   if (!weddingOff || c.kind !== 'booking') return false;
   return asList(c.subtypes).length > 0 && !subs;
@@ -878,9 +969,15 @@ function formatContactCategoryLine(c, weddingOff) {
 }
 
 function buildContactFormLines(contact, features, seasons = [], nowMs = Date.now()) {
-  if (!isSectionEnabled(features, 'contactForm')) return [];
-  const weddingOff = features.weddingBookingOff === true;
-  const cats = asList(contact.categories).filter((c) => c && c.visible !== false);
+  const effFeatures = effectiveFeaturesAt(asObj(features), nowMs);
+  if (!isSectionEnabled(effFeatures, 'contactForm')) return [];
+  const hasActiveFastingSeason = asList(seasons).some(
+    (s) => s?.data && FASTING_SEASON_KEYS.has(str(s.data.key)) && isSeasonActiveAtMs(s.data, nowMs),
+  );
+  const weddingOff =
+    effFeatures.weddingBookingOff === true || hasActiveFastingSeason || _isCopticMultiDayFastAt(nowMs);
+  const cats = decodeContactCategories(contact?.categories).filter((c) => c && c.visible !== false);
+  const hasBooking = cats.some((c) => c.kind === 'booking');
   if (cats.length === 0 && !weddingOff) return [];
   const lines = [
     '',
@@ -888,20 +985,80 @@ function buildContactFormLines(contact, features, seasons = [], nowMs = Date.now
     'Visitors send these requests with the form on /contact; the church replies.',
     ...cats.map((c) => formatContactCategoryLine(c, weddingOff)).filter(Boolean),
   ];
+  if (hasBooking || weddingOff) lines.push(`- ${COPTIC_WEDDING_LOCKOUT_PROMPT_RULE}`);
   if (weddingOff) {
-    const note = runningWeddingContactNote(features, seasons, nowMs)
-      || 'Wedding (فرح) hall bookings are NOT accepted during the current church season.';
-    lines.push(`- ${note}`);
+    lines.push(
+      `- ${runningWeddingContactNote(effFeatures, seasons, nowMs) || 'Wedding (فرح) hall bookings are NOT accepted during the current church season.'}`,
+    );
   }
   return lines;
 }
 
-function formatDonationBlock(block, text) {
+function _unpackSubPair(raw) {
+  const s = _cleanSeg(raw);
+  if (!s) return { first: '', second: '' };
+  const idx = s.indexOf(BLOCK_SUB_SEP);
+  if (idx === -1) return { first: s, second: '' };
+  return { first: s.slice(0, idx).trim(), second: s.slice(idx + 1).replaceAll(BLOCK_SUB_SEP, '').trim() };
+}
+
+function decodePageBlock(raw) {
+  let b;
+  if (typeof raw === 'string') {
+    const p = raw.split(BLOCK_FIELD_SEP);
+    if (p.length !== 7) return null;
+    b = { type: p[0], textAr: p[1], textEn: p[2], url: p[3].trim(), account: p[4], instapay: p[5], wallet: p[6] };
+  } else if (raw && typeof raw === 'object') {
+    b = { ...raw };
+  } else {
+    return null;
+  }
+
+  if (b.type === 'list' && asList(b.listItems).length === 0) {
+    const arParts = str(b.textAr).split(BLOCK_SUB_SEP);
+    const enParts = b.textEn ? str(b.textEn).split(BLOCK_SUB_SEP) : [];
+    const listItems = [];
+    for (let i = 0; i < Math.max(arParts.length, enParts.length); i++) {
+      const ar = _cleanSeg(arParts[i]);
+      const en = _cleanSeg(enParts[i]);
+      if (ar || en) listItems.push({ ar, en });
+    }
+    b.listItems = listItems;
+  } else if (b.type === 'details' && !b.details) {
+    const ar = _unpackSubPair(b.textAr);
+    const en = _unpackSubPair(b.textEn);
+    b.details = { summaryAr: ar.first, bodyAr: ar.second, summaryEn: en.first, bodyEn: en.second };
+  } else if (b.type === 'donation') {
+    const accParts = str(b.account).split(BLOCK_SUB_SEP);
+    const arNotes = _unpackSubPair(b.textAr);
+    const enNotes = _unpackSubPair(b.textEn);
+    b.donation = {
+      account: _cleanSeg(accParts[0]),
+      bank: _cleanSeg(accParts[1]) || str(b.bank),
+      iban: _cleanSeg(accParts[2]) || str(b.iban),
+      instapay: str(b.instapay).trim(),
+      wallet: str(b.wallet).trim(),
+      notesAr: str(b.notesAr) || arNotes.first,
+      notesEn: str(b.notesEn) || enNotes.first,
+      warningAr: str(b.warningAr) || arNotes.second,
+      warningEn: str(b.warningEn) || enNotes.second,
+    };
+  }
+  return b;
+}
+
+function formatDonationBlock(block) {
+  const d = block.donation || block;
+  const notes = bi(clip(d.notesAr ?? block.textAr, 400), clip(d.notesEn ?? block.textEn, 400));
+  const warning = bi(clip(d.warningAr, 200), clip(d.warningEn, 200));
   const parts = [
-    opt('account ', str(block.account), ';'),
-    opt('InstaPay ', str(block.instapay), ';'),
-    opt('mobile wallet ', str(block.wallet), ';'),
-    text,
+    opt('bank ', str(d.bank), ';'),
+    opt('account ', str(d.account), ';'),
+    opt('IBAN ', str(d.iban), ';'),
+    opt('InstaPay ', str(d.instapay), ';'),
+    opt('mobile wallet ', str(d.wallet), ';'),
+    notes,
+    warning ? `(${warning})` : '',
   ].filter(Boolean);
   return parts.length > 0 ? `- Donations: ${parts.join(' ')}` : '';
 }
@@ -920,13 +1077,14 @@ const BLOCK_FORMATTERS = {
     return items.length > 0 ? `- ${items.join('; ')}` : '';
   },
   details: (b) => formatDetailsBlock(b.details),
-  donation: (b, text) => formatDonationBlock(b, text),
+  donation: (b) => formatDonationBlock(b),
   button: (b, text) => opt(`- ${text || 'Link'}: `, str(b.url)),
   link: (b, text) => opt(`- ${text || 'Link'}: `, str(b.url)),
   heading: (_b, text) => opt('### ', text),
 };
 
-function formatCustomPageBlock(block) {
+function formatCustomPageBlock(raw) {
+  const block = decodePageBlock(raw);
   if (!block) return '';
   const text = bi(clip(block.textAr, 400), clip(block.textEn, 400));
   const formatter = BLOCK_FORMATTERS[block.type];
@@ -1070,13 +1228,13 @@ async function resolveFirestoreContext(env, opts) {
   return { now, fetchImpl, projectId, token };
 }
 
-async function fetchEnabledCollections({ projectId, token, fetchImpl }, features) {
+async function fetchEnabledCollections({ projectId, token, fetchImpl }, features, subrequestBudget = null) {
   const enabled = CONDITIONAL_COLLECTIONS.filter((spec) =>
     spec.sections.some((sec) => isSectionEnabled(features, sec)),
   );
   const fetched = await Promise.all(
     enabled.map((spec) =>
-      listCollection(projectId, token, spec.id, fetchImpl).then((docs) => [spec.id, docs]),
+      listCollection(projectId, token, spec.id, fetchImpl, null, { subrequestBudget }).then((docs) => [spec.id, docs]),
     ),
   );
   const byCollection = Object.fromEntries(fetched);
@@ -1092,7 +1250,7 @@ export async function fetchAllGroundingSources(env, opts = {}) {
   const settingsMap = await batchGetDocs(fsCtx.projectId, fsCtx.token, SETTINGS_DOC_PATHS, fsCtx.fetchImpl);
   const rawFeatures = getSettingDocData(settingsMap, 'settings/features');
   const features = effectiveFeaturesAt(rawFeatures, fsCtx.now.getTime());
-  const collections = await fetchEnabledCollections(fsCtx, features);
+  const collections = await fetchEnabledCollections(fsCtx, features, opts.subrequestBudget || null);
 
   return {
     church: getSettingDocData(settingsMap, 'settings/church'),

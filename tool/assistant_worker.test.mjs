@@ -1302,7 +1302,7 @@ test('callGemini passes AbortSignal and returns 502 model error on abort', async
   );
   assert.equal(res.status, 502);
   assert.equal(JSON.parse(await res.text()).error, 'upstream_unavailable');
-  assert.equal(stats.geminiCalls, 1);
+  assert.equal(stats.geminiCalls, 2);
   assert.ok(geminiSignal instanceof AbortSignal, 'Gemini fetch must receive an AbortSignal');
 });
 
@@ -1814,4 +1814,114 @@ test('PR-24.7a: recordAssistantQuota emits X-Assistant-Quota-* headers from late
   assert.equal(resB.headers.get('x-assistant-quota-remaining'), '0');
   assert.equal(resA.headers.get('x-assistant-quota-remaining'), '0', 'A must report latest remaining quota (0), not stale 1');
 });
+
+test('PR-24.7b: wrangler.toml and resolveAllowedModels allowlist GEMINI_FALLBACK_MODEL and GEMINI_ALLOWED_MODELS without allowing gemini-2.5-pro', async () => {
+  const fs = await import('node:fs');
+  const { resolveAllowedModels } = await import('./assistant_worker.js');
+  const toml = fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
+  assert.match(toml, /GEMINI_FALLBACK_MODEL\s*=\s*"gemini-3\.5-flash-lite"/, 'wrangler.toml must declare GEMINI_FALLBACK_MODEL');
+
+  const defaults = resolveAllowedModels({});
+  assert.equal(defaults.defaultModel, 'gemini-3.1-flash-lite');
+  assert.equal(defaults.allowed.has('gemini-3.5-flash-lite'), true, 'default fallback model must be allowlisted');
+  assert.equal(defaults.allowed.has('gemini-2.5-pro'), false);
+
+  const explicit = resolveAllowedModels({
+    GEMINI_MODEL: 'gemini-3.1-flash-lite',
+    GEMINI_ALLOWED_MODELS: 'gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-10-flash',
+  });
+  assert.equal(explicit.allowed.has('gemini-10-flash'), true);
+  assert.equal(explicit.allowed.has('gemini-2.5-pro'), false);
+
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-fallback-model' } });
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+  const res = await call(
+    { GEMINI_API_KEY: 'secret', PUSH_KV: kv(), GEMINI_FALLBACK_MODEL: 'gemini-3.5-flash-lite' },
+    { ...okBody, model: 'gemini-3.5-flash-lite' },
+    { token, fetchImpl },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(stats.geminiCalls, 1);
+  assert.ok(stats.lastGeminiUrl.includes('/models/gemini-3.5-flash-lite:generateContent'));
+});
+
+test('PR-24.7b: callGemini performs bounded 1x jittered retry on 429, 503, and AbortError within budget, and caps at 2 attempts or exhausted budget', async () => {
+  const kp = await keyPairPromise;
+  const slept = [];
+
+  for (const kind of ['429', '503', 'abort']) {
+    _resetAssistantWorkerCachesForTesting();
+    const token = await signFirebaseJwt(kp, { payload: { sub: `uid-retry-${kind}` } });
+    let attempt = 0;
+    const { fetchImpl, stats } = makeFetch(kp.jwks, () => {
+      attempt++;
+      if (attempt === 1) {
+        if (kind === '429') return new Response('{"error":"RESOURCE_EXHAUSTED"}', { status: 429 });
+        if (kind === '503') return new Response('overloaded', { status: 503 });
+        throw new DOMException('The operation was aborted.', 'AbortError');
+      }
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: `recovered-${kind}` }] } }] }), { status: 200 });
+    });
+
+    const req = new Request('https://worker.example/assistant', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'cf-connecting-ip': '203.0.113.55' },
+      body: JSON.stringify(okBody),
+    });
+    const res = await handleAssistantRequest(
+      req,
+      { GEMINI_API_KEY: 'secret', PUSH_KV: kv() },
+      {
+        now: NOW,
+        fetchImpl,
+        random: () => 0.5,
+        sleep: async (ms) => { slept.push(ms); },
+      },
+    );
+    assert.equal(res.status, 200, `${kind} should recover on 2nd attempt`);
+    assert.equal(JSON.parse(await res.text()).text, `recovered-${kind}`);
+    assert.equal(stats.geminiCalls, 2, `${kind} must attempt twice max`);
+  }
+  assert.equal(slept.length, 3, 'jittered sleep must be invoked once per retry');
+  assert.ok(slept.every((ms) => ms > 0 && ms <= 1000), `expected bounded jittered backoff, got ${slept}`);
+
+  // When both attempts return 503, stop cleanly after 2 attempts total (never 3)
+  _resetAssistantWorkerCachesForTesting();
+  const tokFail = await signFirebaseJwt(kp, { payload: { sub: 'uid-retry-cap' } });
+  const failMock = makeFetch(kp.jwks, () => new Response('still overloaded', { status: 503 }));
+  const resFail = await handleAssistantRequest(
+    new Request('https://worker.example/assistant', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${tokFail}`, 'cf-connecting-ip': '203.0.113.56' },
+      body: JSON.stringify(okBody),
+    }),
+    { GEMINI_API_KEY: 'secret', PUSH_KV: kv() },
+    { now: NOW, fetchImpl: failMock.fetchImpl, sleep: async () => {} },
+  );
+  assert.equal(resFail.status, 502);
+  assert.equal(failMock.stats.geminiCalls, 2, 'retries at most 1x (2 total attempts)');
+
+  // When attempt 1 already consumed remaining retry budget, skip retry (1 attempt only)
+  _resetAssistantWorkerCachesForTesting();
+  const tokBudget = await signFirebaseJwt(kp, { payload: { sub: 'uid-retry-budget' } });
+  let clockMs = NOW.getTime();
+  const budgetMock = makeFetch(kp.jwks, () => {
+    clockMs += 15_000;
+    return new Response('slow 503', { status: 503 });
+  });
+  const resBudget = await handleAssistantRequest(
+    new Request('https://worker.example/assistant', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${tokBudget}`, 'cf-connecting-ip': '203.0.113.57' },
+      body: JSON.stringify(okBody),
+    }),
+    { GEMINI_API_KEY: 'secret', PUSH_KV: kv() },
+    { now: NOW, clockMs: () => clockMs, fetchImpl: budgetMock.fetchImpl, sleep: async () => {} },
+  );
+  assert.equal(resBudget.status, 502);
+  assert.equal(budgetMock.stats.geminiCalls, 1, 'must skip retry when attempt 1 leaves insufficient wall budget');
+});
+
 

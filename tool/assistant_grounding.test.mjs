@@ -470,3 +470,198 @@ test('clampGroundingTtlSec clamps KV expiration to preset startsAt/endsAt with 6
   // Far from boundaries -> default TTL unchanged.
   assert.equal(clampGroundingTtlSec(features, Date.parse('2027-04-20T10:00:00Z'), 1200), 1200);
 });
+
+test('PR-24.7b: decodes U+001F PageBlock strings and U+001E list/details/ADR-225 donation subfields', async () => {
+  const S = '\u001f';
+  const SUB = '\u001e';
+  const pages = [
+    {
+      id: 'pg-packed',
+      data: {
+        titleAr: 'التبرعات والأسئلة',
+        titleEn: 'Donations & FAQ',
+        slug: 'donations-faq',
+        visible: true,
+        blocks: [
+          ['heading', 'طرق التبرع', 'Ways to Give', '', '', '', ''].join(S),
+          ['paragraph', 'مرحبا بكم', 'Welcome', '', '', '', ''].join(S),
+          ['list', `نقدي${SUB}تحويل بنكي`, `Cash${SUB}Bank transfer`, '', 'bullet', '', ''].join(S),
+          ['details', `المواعيد${SUB}يوميًا ٩-٥`, `Hours${SUB}Daily 9-5`, '', '', '', ''].join(S),
+          [
+            'donation',
+            `للتبرع${SUB}حساب رسمي فقط`,
+            `For giving${SUB}Official account only`,
+            '',
+            `123456${SUB}NBE${SUB}EG110002`,
+            'church@ipa',
+            '01001234567',
+          ].join(S),
+          ['button', 'استمارة', 'Form', '/contact', '', '', ''].join(S),
+          ['image', '', '', 'https://img.example/a.jpg', '', '', ''].join(S),
+        ],
+      },
+    },
+  ];
+  // 2026-10-08 (Thu, non-fasting)
+  const { text } = await buildWorkerGrounding(
+    makeSeedInput({ features: { sections: { customPages: true } }, pages, liturgies: [], seasons: [] }),
+    new Date('2026-10-08T10:00:00Z'),
+  );
+  assertIncludesAll(
+    text,
+    [
+      '## Donations & FAQ (التبرعات والأسئلة) (page /page/donations-faq)',
+      '### Ways to Give (طرق التبرع)',
+      'Welcome (مرحبا بكم)',
+      '- Cash (نقدي); Bank transfer (تحويل بنكي)',
+      '- Hours (المواعيد): Daily 9-5 (يوميًا ٩-٥)',
+      '- Donations: bank NBE; account 123456; IBAN EG110002; InstaPay church@ipa; mobile wallet 01001234567; For giving (للتبرع) (Official account only (حساب رسمي فقط))',
+      '- Form (استمارة): /contact',
+    ],
+    'packed PageBlock decoding',
+  );
+  assertExcludesAll(text, ['https://img.example/a.jpg'], 'image block excluded from text');
+});
+
+test('PR-24.7b: buildContactFormLines handles staged presets, Coptic lockouts, fasting seasons, multi-day fasts, and fetches seasons when only contactForm is enabled', async () => {
+  const S = '\u001f';
+  const SUB = '\u001e';
+  const contact = {
+    categories: {
+      c2: [
+        'booking',
+        '1',
+        '0',
+        '20',
+        'حجز قاعة',
+        'Hall Booking',
+        `wedding|فرح|Wedding${SUB}condolence|عزاء|Condolence`,
+      ].join(S),
+    },
+  };
+
+  // 1) Staged seasonPreset NOT active yet on 2026-10-08 (Thu, non-fasting): weddings OPEN, rule STILL emitted
+  const stagedFeatures = {
+    sections: { contactForm: true },
+    weddingBookingOff: false,
+    seasonPreset: {
+      key: 'fast',
+      startsAt: '2026-11-01T00:00:00Z',
+      endsAt: '2026-11-10T00:00:00Z',
+      options: ['weddingOff'],
+      staged: { weddingBookingOff: true },
+    },
+  };
+  const beforeWindow = await buildWorkerGrounding(
+    makeSeedInput({ features: stagedFeatures, contact, liturgies: [], seasons: [] }),
+    new Date('2026-10-08T10:00:00Z'),
+  );
+  assertIncludesAll(
+    beforeWindow.text,
+    [
+      '- Hall Booking (حجز قاعة): booking; occasions: Wedding (فرح), Condolence (عزاء)',
+      'Coptic Orthodox hall-booking rule: Weddings (فرح / إكليل) are not held during any Coptic fasting season',
+    ],
+    'before staged window on non-fasting Thu',
+  );
+  assertExcludesAll(beforeWindow.text, ['Wedding (فرح) hall bookings are paused', 'Wedding (فرح) hall bookings are NOT accepted'], 'staged preset not active early');
+
+  // 2) Inside staged window: effective weddingBookingOff = true hides Wedding and adds notice
+  const insideWindow = await buildWorkerGrounding(
+    makeSeedInput({ features: stagedFeatures, contact, liturgies: [], seasons: [] }),
+    new Date('2026-11-05T10:00:00Z'),
+  );
+  assertIncludesAll(insideWindow.text, ['occasions: Condolence (عزاء)', 'Wedding (فرح) hall bookings are paused'], 'inside staged preset window');
+  assertExcludesAll(insideWindow.text, ['occasions: Wedding'], 'wedding hidden inside preset window');
+
+  // 2b) Expired legacy preset restores weddingBookingOff=false after endsAt
+  const expiredPresetFeatures = {
+    sections: { contactForm: true },
+    weddingBookingOff: true,
+    seasonPreset: {
+      key: 'fast',
+      startsAt: '2026-10-01T00:00:00Z',
+      endsAt: '2026-10-06T00:00:00Z',
+      options: ['weddingOff'],
+      previous: { weddingBookingOff: false },
+    },
+  };
+  const afterExpired = await buildWorkerGrounding(
+    makeSeedInput({ features: expiredPresetFeatures, contact, liturgies: [], seasons: [] }),
+    new Date('2026-10-08T10:00:00Z'),
+  );
+  assertIncludesAll(afterExpired.text, ['occasions: Wedding (فرح), Condolence (عزاء)'], 'expired preset restores weddings');
+  assertExcludesAll(afterExpired.text, ['Wedding (فرح) hall bookings are NOT accepted'], 'expired preset lifts pause');
+
+  // 3) Active admin fasting season locks weddings even when weddingBookingOff=false
+  const activeFastSeason = {
+    id: 's-fast',
+    data: {
+      key: 'marian',
+      nameAr: 'صوم العذراء',
+      nameEn: "St. Mary's Fast",
+      startsAt: '2026-10-01T00:00:00Z',
+      endsAt: '2026-10-12T00:00:00Z',
+      active: true,
+    },
+  };
+  const withFastSeason = await buildWorkerGrounding(
+    makeSeedInput({ features: { sections: { contactForm: true }, weddingBookingOff: false }, contact, liturgies: [], seasons: [activeFastSeason] }),
+    new Date('2026-10-08T10:00:00Z'),
+  );
+  assertIncludesAll(withFastSeason.text, ['Wedding (فرح) hall bookings are NOT accepted', 'occasions: Condolence (عزاء)'], 'active fasting season locks weddings');
+  assertExcludesAll(withFastSeason.text, ['occasions: Wedding'], 'wedding hidden during active fasting season');
+
+  // 4) Coptic multi-day fasts (Epiphany Paramoun, Nativity Paramoun, Jonah, Great Lent, Apostles, Nativity Fast, Virgin Mary) lock weddings; weekly Wed does NOT
+  const multiDayFastDates = [
+    '2027-01-18T10:00:00Z', // Epiphany Paramoun (Mon Jan 18, 2027)
+    '2027-01-06T10:00:00Z', // Nativity Paramoun
+    '2027-02-22T10:00:00Z', // Jonah's Fast
+    '2027-03-15T10:00:00Z', // Great Lent
+    '2027-04-30T10:00:00Z', // Holy Week (Good Friday)
+    '2027-06-22T10:00:00Z', // Apostles' Fast
+    '2026-11-26T10:00:00Z', // Nativity Fast
+    '2026-08-10T10:00:00Z', // St. Mary's Fast
+  ];
+  for (const iso of multiDayFastDates) {
+    const res = await buildWorkerGrounding(
+      makeSeedInput({ features: { sections: { contactForm: true }, weddingBookingOff: false }, contact, liturgies: [], seasons: [] }),
+      new Date(iso),
+    );
+    assertIncludesAll(res.text, ['Wedding (فرح) hall bookings are NOT accepted', 'occasions: Condolence (عزاء)'], `multi-day fast ${iso}`);
+    assertExcludesAll(res.text, ['occasions: Wedding'], `multi-day fast hides Wedding on ${iso}`);
+  }
+
+  // Regular Wednesday (weekly fast excluded from copticMultiDayFastOn) leaves Wedding option visible
+  const regularWed = await buildWorkerGrounding(
+    makeSeedInput({ features: { sections: { contactForm: true }, weddingBookingOff: false }, contact, liturgies: [], seasons: [] }),
+    new Date('2026-10-07T10:00:00Z'),
+  );
+  assertIncludesAll(regularWed.text, ['occasions: Wedding (فرح), Condolence (عزاء)'], 'regular Wednesday leaves category options open');
+
+  // 5) fetchAllGroundingSources still fetches seasons when schedule is disabled and contactForm is enabled
+  _resetL1TokenCacheForTesting();
+  const { env } = createMockGroundingEnv();
+  const baseFetch = createMockGroundingFetch().fetchImpl;
+  const fetchedCols = [];
+  const spyFetch = async (url, init) => {
+    const s = String(url);
+    if (s.includes(':batchGet')) {
+      return new Response(
+        JSON.stringify([
+          { found: { name: 'projects/test-proj/databases/(default)/documents/settings/church', fields: toFirestoreFields({ nameEn: 'St. Maximus' }) } },
+          { found: { name: 'projects/test-proj/databases/(default)/documents/settings/features', fields: toFirestoreFields({ sections: { schedule: false, contactForm: true } }) } },
+          { missing: 'projects/test-proj/databases/(default)/documents/settings/assistant' },
+          { missing: 'projects/test-proj/databases/(default)/documents/settings/contact' },
+        ]),
+        { status: 200 },
+      );
+    }
+    const m = s.match(/\/documents\/([^?]+)/);
+    if (m) fetchedCols.push(m[1]);
+    return baseFetch(url, init);
+  };
+  await fetchAllGroundingSources(env, { now: new Date('2026-10-08T10:00:00Z'), fetchImpl: spyFetch });
+  assert.ok(fetchedCols.includes('seasons'), 'seasons must be fetched when contactForm is enabled even if schedule is disabled');
+});
+
