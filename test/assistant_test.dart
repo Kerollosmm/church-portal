@@ -122,6 +122,7 @@ Future<AssistantReply> _ask(AssistantConversation c, String q,
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
+  setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('prompt building (scope + grounding)', () {
     test('default prompt: persona, allowed topics, out-of-scope token, never-invent rule, office phone', () {

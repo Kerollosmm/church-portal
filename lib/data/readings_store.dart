@@ -83,6 +83,9 @@ class ReadingsStore {
 
   bool get _currentlyOffline => isOffline?.call() ?? false;
 
+  /// Underlying HTTP client used by this store (closed by [close] when owned).
+  http.Client get httpClient => _client;
+
   /// Closes the internally owned [http.Client] (no-op if an external client was injected).
   void close() {
     if (_ownsClient) {

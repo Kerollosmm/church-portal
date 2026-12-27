@@ -15,6 +15,7 @@ import '../core/motion_env.dart';
 import '../data/local_notifications.dart';
 import '../data/push_messaging.dart';
 import '../data/readings_store.dart';
+import '../data/synaxarium_source.dart';
 import '../domain/cairo_time.dart';
 import '../domain/daily_verse.dart';
 import '../domain/features.dart';
@@ -656,11 +657,14 @@ void notificationReplenishCallbackDispatcher() {
 }
 
 /// Prefetches the 11-day Cairo window (yesterday through +9 days) of Katameros
-/// readings and prunes days older than yesterday in Africa/Cairo time.
+/// readings, warms today's Synaxarium cache over Hosting (without Firestore in
+/// the background isolate), and prunes days older than yesterday in Africa/Cairo time.
 Future<bool> executeReadingsPrefetchTask({
   DateTime? now,
   ReadingsStore? store,
   @visibleForTesting ReadingsStore Function()? storeFactory,
+  SynaxariumSource? synaxariumSource,
+  @visibleForTesting SynaxariumSource Function()? synaxariumSourceFactory,
 }) async {
   CairoTime.ensureInitialized();
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
@@ -670,6 +674,20 @@ Future<bool> executeReadingsPrefetchTask({
   final target = store ?? (storeFactory ?? ReadingsStore.new)();
   try {
     await target.prefetchUpcomingDays(todayCairo: now);
+    final todayCairo = CairoTime.fromInstant(now ?? DateTime.now());
+    try {
+      final synaxarium = synaxariumSource ??
+          (synaxariumSourceFactory != null
+              ? synaxariumSourceFactory()
+              : SynaxariumSource(
+                  client: ownsStore ? target.httpClient : null,
+                  allowFirestoreFallback: false,
+                  now: () => todayCairo,
+                ));
+      await synaxarium.load(todayCairo);
+    } catch (e) {
+      debugPrint('Background synaxarium prefetch failed: $e');
+    }
   } finally {
     if (ownsStore) {
       target.close();
