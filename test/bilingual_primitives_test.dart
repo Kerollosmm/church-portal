@@ -501,6 +501,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Message sent.'), findsOneWidget);
 
+      final sendAnother = find.byKey(const Key('contactSendAnotherButton'));
+      expect(sendAnother, findsOneWidget);
+      await tester.ensureVisible(sendAnother);
+      await tester.tap(sendAnother);
+      await tester.pumpAndSettle();
+
       // 2. Immediate second submit hits rate limit; toggles EN -> AR with Arabic-Indic digits
       await fillAndSubmit();
       expect(find.textContaining('Please wait'), findsOneWidget);
