@@ -1245,7 +1245,7 @@ class MyRemindersSection extends ConsumerWidget {
                                             child: Text(
                                               statusBadgeText,
                                               style: TextStyle(
-                                                fontSize: 11.5,
+                                                fontSize: 12,
                                                 fontWeight: FontWeight.w700,
                                                 color: pal.pillForeground(statusBadgeTint),
                                               ),
