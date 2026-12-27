@@ -123,14 +123,98 @@ String formatKatamerosApiDate(String dateIso) {
 
 final RegExp _wsRe = RegExp(r'\s+');
 final RegExp _htmlTagRe = RegExp(r'<[^>]+>');
+final RegExp _tashkeelRe = RegExp(r'[\u064B-\u065F\u0670]');
 final RegExp _vespersRe = RegExp(r'عشية|vespers', caseSensitive: false);
 final RegExp _matinsRe = RegExp(r'باكر|matins', caseSensitive: false);
 final RegExp _liturgyRe = RegExp(r'قداس|liturgy', caseSensitive: false);
+final RegExp _lakkanRe = RegExp(r'لقان|lakk?an', caseSensitive: false);
+final RegExp _funeralRe = RegExp(r'جناز|funeral', caseSensitive: false);
+final RegExp _paschaRe = RegExp(r'بصخ[ةه]|pascha', caseSensitive: false);
+final RegExp _hourHintRe = RegExp(r'ساع[ةه]|بصخ[ةه]|pascha|hour', caseSensitive: false);
+final RegExp _nightHintRe = RegExp(r'ليل[ةه]?|مساء|مسائ|night|eve', caseSensitive: false);
+final RegExp _dayHintRe = RegExp(r'يوم|نهار|صباح|day', caseSensitive: false);
+final RegExp _eleventhHourRe = RegExp(r'الحادي[ةه]\s*عشر[ةه]?|(?<![0-9٠-٩])(?:11(?:th)?|١١)(?![0-9٠-٩])|eleventh', caseSensitive: false);
+final RegExp _twelfthHourRe = RegExp(r'الثاني[ةه]\s*عشر[ةه]?|(?<![0-9٠-٩])(?:12(?:th)?|١٢)(?![0-9٠-٩])|twelfth', caseSensitive: false);
+final RegExp _firstHourRe = RegExp(r'الأولى|الاولى|الأول|الاول|أولى|اولى|(?<![0-9٠-٩])(?:1(?:st)?|١)(?![0-9٠-٩])|first', caseSensitive: false);
+final RegExp _thirdHourRe = RegExp(r'الثالث[ةه]|ثالث[ةه]|(?<![0-9٠-٩])(?:3(?:rd)?|٣)(?![0-9٠-٩])|third', caseSensitive: false);
+final RegExp _sixthHourRe = RegExp(r'السادس[ةه]|سادس[ةه]|(?<![0-9٠-٩])(?:6(?:th)?|٦)(?![0-9٠-٩])|sixth', caseSensitive: false);
+final RegExp _ninthHourRe = RegExp(r'التاسع[ةه]|تاسع[ةه]|(?<![0-9٠-٩])(?:9(?:th)?|٩)(?![0-9٠-٩])|ninth', caseSensitive: false);
 final RegExp _psalmGospelRe = RegExp(r'مزمور.*إنجيل|psalm.*gospel', caseSensitive: false);
 final RegExp _paulineRe = RegExp(r'بولس|pauline', caseSensitive: false);
 final RegExp _catholicRe = RegExp(r'كاثوليكون|catholic', caseSensitive: false);
 final RegExp _actsRe = RegExp(r'ابرك|إبرك|acts', caseSensitive: false);
 final RegExp _synaxarRe = RegExp(r'سنكسار|synaxar', caseSensitive: false);
+final RegExp _prophecyRe = RegExp(r'نبو[ةه]|نبوات|prophec', caseSensitive: false);
+
+final Set<String> _otProphecyBooksEn = {
+  for (var id = 1; id <= 39; id++)
+    if (id != 19 && bibleBooksEn.containsKey(id)) bibleBooksEn[id]!,
+};
+
+String _stripTashkeel(String s) => s.replaceAll(_tashkeelRe, '');
+
+bool _isGenericOtherTitle(String s) => s.trim().toLowerCase() == 'other';
+
+bool _isGenericReadingTitle(String s) => s.trim().toLowerCase() == 'reading';
+
+bool _isOldTestamentProphecyRef(String refEn) {
+  final trimmed = refEn.trim();
+  if (trimmed.isEmpty) return false;
+  final firstPassage = trimmed.split(';').first.trim();
+  for (final book in _otProphecyBooksEn) {
+    if (firstPassage == book || firstPassage.startsWith('$book ')) return true;
+  }
+  return false;
+}
+
+String? _paschaHourLabelEn(String normalizedTitle) {
+  if (_eleventhHourRe.hasMatch(normalizedTitle)) return 'Eleventh Hour';
+  if (_twelfthHourRe.hasMatch(normalizedTitle)) return 'Twelfth Hour';
+  if (_firstHourRe.hasMatch(normalizedTitle)) return 'First Hour';
+  if (_thirdHourRe.hasMatch(normalizedTitle)) return 'Third Hour';
+  if (_sixthHourRe.hasMatch(normalizedTitle)) return 'Sixth Hour';
+  if (_ninthHourRe.hasMatch(normalizedTitle)) return 'Ninth Hour';
+  return null;
+}
+
+({String key, String titleEn}) _classifySection(String titleAr, {int? sectionId}) {
+  final normalized = _stripTashkeel(titleAr);
+  if (sectionId == 1 || _vespersRe.hasMatch(normalized)) {
+    return (key: 'vespers', titleEn: 'Vespers');
+  }
+  if (sectionId == 2 || _matinsRe.hasMatch(normalized)) {
+    return (key: 'matins', titleEn: 'Matins');
+  }
+  if (sectionId != 3 && _lakkanRe.hasMatch(normalized)) {
+    return (key: 'lakkan', titleEn: 'Lakkan');
+  }
+  if (sectionId != 3 && _funeralRe.hasMatch(normalized)) {
+    return (key: 'funeral', titleEn: 'General Funeral');
+  }
+  if (sectionId == 3 || _liturgyRe.hasMatch(normalized)) {
+    return (key: 'liturgy', titleEn: 'Liturgy');
+  }
+  if (_lakkanRe.hasMatch(normalized)) {
+    return (key: 'lakkan', titleEn: 'Lakkan');
+  }
+  if (_funeralRe.hasMatch(normalized)) {
+    return (key: 'funeral', titleEn: 'General Funeral');
+  }
+  if (_hourHintRe.hasMatch(normalized)) {
+    final hour = _paschaHourLabelEn(normalized);
+    final isNight = _nightHintRe.hasMatch(normalized);
+    final isDay = !isNight && _dayHintRe.hasMatch(normalized);
+    final period = isNight ? ' (Night)' : (isDay ? ' (Day)' : '');
+    if (hour != null) {
+      return (key: 'pascha', titleEn: '$hour$period');
+    }
+    if (_paschaRe.hasMatch(normalized)) {
+      return (key: 'pascha', titleEn: 'Pascha$period');
+    }
+    return (key: 'pascha', titleEn: '');
+  }
+  return (key: 'other', titleEn: '');
+}
 
 String _cleanApiText(dynamic value) => value is String ? value.replaceAll(_wsRe, ' ').trim() : '';
 
@@ -231,18 +315,9 @@ class DayReadings {
       final s = _asStringMap(rawSec);
       final sId = _asInt(s['id']);
       final titleAr = _cleanApiText(s['title']);
-      var key = 'other';
-      var titleEn = 'Other';
-      if (sId == 1 || _vespersRe.hasMatch(titleAr)) {
-        key = 'vespers';
-        titleEn = 'Vespers';
-      } else if (sId == 2 || _matinsRe.hasMatch(titleAr)) {
-        key = 'matins';
-        titleEn = 'Matins';
-      } else if (sId == 3 || _liturgyRe.hasMatch(titleAr)) {
-        key = 'liturgy';
-        titleEn = 'Liturgy';
-      }
+      final classified = _classifySection(titleAr, sectionId: sId);
+      final key = classified.key;
+      final titleEn = classified.titleEn;
 
       final readingsList = <ReadingItem>[];
       final rawSubs = s['subSections'] is List ? s['subSections'] as List : const [];
@@ -257,8 +332,9 @@ class DayReadings {
           var kind = 'other';
           var rTitleAr = _cleanApiText(r['title']);
           var rTitleEn = 'Reading';
+          final normalizedSubTitle = _stripTashkeel(subTitle);
 
-          if (subId == 1 || _psalmGospelRe.hasMatch(subTitle)) {
+          if (subId == 1 || _psalmGospelRe.hasMatch(normalizedSubTitle)) {
             final hasPsalm = readingsList.any((x) => x.kind == 'psalm');
             if (!hasPsalm) {
               kind = 'psalm';
@@ -269,22 +345,32 @@ class DayReadings {
               rTitleAr = 'الإنجيل';
               rTitleEn = 'Gospel';
             }
-          } else if (subId == 3 || _paulineRe.hasMatch(subTitle)) {
+          } else if (subId == 3 || _paulineRe.hasMatch(normalizedSubTitle)) {
             kind = 'pauline';
             rTitleAr = 'البولس';
             rTitleEn = 'Pauline Epistle';
-          } else if (subId == 4 || _catholicRe.hasMatch(subTitle)) {
+          } else if (subId == 4 || _catholicRe.hasMatch(normalizedSubTitle)) {
             kind = 'catholic';
             rTitleAr = 'الكاثوليكون';
             rTitleEn = 'Catholic Epistle';
-          } else if (subId == 5 || _actsRe.hasMatch(subTitle)) {
+          } else if (subId == 5 || _actsRe.hasMatch(normalizedSubTitle)) {
             kind = 'acts';
             rTitleAr = 'الإبركسيس';
             rTitleEn = 'Acts of the Apostles';
-          } else if (subId == 10 || _synaxarRe.hasMatch(subTitle)) {
+          } else if (subId == 10 || _synaxarRe.hasMatch(normalizedSubTitle)) {
             kind = 'synaxarium';
             rTitleAr = rTitleAr.isNotEmpty ? rTitleAr : 'السنكسار';
             rTitleEn = 'Synaxarium';
+          } else if (_prophecyRe.hasMatch(normalizedSubTitle)) {
+            kind = 'prophecy';
+            rTitleAr = rTitleAr.isNotEmpty
+                ? rTitleAr
+                : (subTitle.isNotEmpty ? subTitle : 'النبوة');
+            rTitleEn = 'Prophecy';
+          } else {
+            rTitleAr = rTitleAr.isNotEmpty
+                ? rTitleAr
+                : (subTitle.isNotEmpty ? subTitle : 'قراءة');
           }
 
           final passages = r['passages'] is List ? r['passages'] as List : const [];
@@ -324,7 +410,7 @@ class DayReadings {
 
           readingsList.add(ReadingItem(
             kind: kind,
-            titleAr: rTitleAr.isNotEmpty ? rTitleAr : rTitleEn,
+            titleAr: rTitleAr,
             titleEn: rTitleEn,
             refAr: refArParts.join('; '),
             refEn: refEnParts.join('; '),
@@ -386,7 +472,7 @@ class DayReadings {
 }
 
 class ReadingsSection {
-  final String key; // vespers, matins, liturgy, or other
+  final String key; // vespers, matins, liturgy, pascha, lakkan, funeral, or other
   final String titleAr;
   final String titleEn;
   final List<ReadingItem> readings;
@@ -416,10 +502,26 @@ class ReadingsSection {
       }
     }
 
+    final rawKey = (json['key'] as String? ?? 'other').trim();
+    final titleAr = (json['titleAr'] as String? ?? '').trim();
+    final rawTitleEn = (json['titleEn'] as String? ?? '').trim();
+
+    var key = rawKey.isEmpty ? 'other' : rawKey;
+    var titleEn = rawTitleEn;
+    if (key == 'other' || _isGenericOtherTitle(titleEn)) {
+      final classified = _classifySection(titleAr);
+      if (key == 'other' && classified.key != 'other') {
+        key = classified.key;
+      }
+      if (titleEn.isEmpty || _isGenericOtherTitle(titleEn)) {
+        titleEn = classified.titleEn;
+      }
+    }
+
     return ReadingsSection(
-      key: json['key'] as String? ?? 'other',
-      titleAr: json['titleAr'] as String? ?? '',
-      titleEn: json['titleEn'] as String? ?? '',
+      key: key,
+      titleAr: titleAr,
+      titleEn: titleEn,
       readings: List.unmodifiable(items),
     );
   }
@@ -499,13 +601,45 @@ class ReadingItem {
     final parsedVerses = rawVerses is List
         ? rawVerses.map((rv) => ReadingVerse.fromJson(_asStringMap(rv))).where((v) => v.text.isNotEmpty).toList()
         : const <ReadingVerse>[];
+    final rawKind = (json['kind'] as String? ?? 'other').trim();
+    final rawTitleAr = (json['titleAr'] as String? ?? '').trim();
+    final rawTitleEn = (json['titleEn'] as String? ?? '').trim();
+    final refAr = json['refAr'] as String? ?? '';
+    final refEn = json['refEn'] as String? ?? '';
+    final introAr = json['introAr'] as String? ?? '';
+
+    var kind = rawKind.isEmpty ? 'other' : rawKind;
+    var titleAr = rawTitleAr;
+    var titleEn = rawTitleEn;
+
+    final isProphecy = kind == 'prophecy' ||
+        (kind == 'other' &&
+            (_prophecyRe.hasMatch(_stripTashkeel(titleAr)) ||
+                ((titleAr.isEmpty || _isGenericReadingTitle(titleAr)) &&
+                    (_prophecyRe.hasMatch(_stripTashkeel(introAr)) || _isOldTestamentProphecyRef(refEn)))));
+
+    if (isProphecy) {
+      kind = 'prophecy';
+      if (titleAr.isEmpty || _isGenericReadingTitle(titleAr)) {
+        titleAr = 'النبوة';
+      }
+      if (titleEn.isEmpty || _isGenericReadingTitle(titleEn)) {
+        titleEn = 'Prophecy';
+      }
+    } else if (kind == 'other' && _isGenericReadingTitle(titleAr)) {
+      titleAr = 'قراءة';
+      if (titleEn.isEmpty) {
+        titleEn = 'Reading';
+      }
+    }
+
     return ReadingItem(
-      kind: json['kind'] as String? ?? 'other',
-      titleAr: json['titleAr'] as String? ?? '',
-      titleEn: json['titleEn'] as String? ?? '',
-      refAr: json['refAr'] as String? ?? '',
-      refEn: json['refEn'] as String? ?? '',
-      introAr: json['introAr'] as String? ?? '',
+      kind: kind,
+      titleAr: titleAr,
+      titleEn: titleEn,
+      refAr: refAr,
+      refEn: refEn,
+      introAr: introAr,
       introEn: json['introEn'] as String? ?? '',
       textAr: json['textAr'] as String? ?? '',
       textEn: json['textEn'] as String? ?? '',

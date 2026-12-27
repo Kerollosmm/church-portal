@@ -117,17 +117,25 @@ class _CommemorationItem extends _KatamerosItem {
 
 class _SectionHeaderItem extends _KatamerosItem {
   final String sectionKey;
+  final int sectionOrdinal;
   final ReadingsSection section;
   final int readingCount;
   final bool isCollapsed;
   @override
   final String? anchorId;
-  _SectionHeaderItem(this.sectionKey, this.section, {this.anchorId, this.readingCount = 0, this.isCollapsed = false})
-      : super(ValueKey('section_$sectionKey'));
+  _SectionHeaderItem(
+    this.sectionKey,
+    this.section, {
+    this.sectionOrdinal = 0,
+    this.anchorId,
+    this.readingCount = 0,
+    this.isCollapsed = false,
+  }) : super(ValueKey(readingsSectionAnchorId(sectionKey, sectionOrdinal)));
 }
 
 class _ReadingCardItem extends _KatamerosItem {
   final String sectionKey;
+  final int sectionOrdinal;
   final int readingIndex;
   final ReadingItem reading;
   @override
@@ -136,8 +144,9 @@ class _ReadingCardItem extends _KatamerosItem {
     this.sectionKey,
     this.readingIndex,
     this.reading, {
+    this.sectionOrdinal = 0,
     required this.anchorId,
-  }) : super(ValueKey('reading_${sectionKey}_$readingIndex'));
+  }) : super(ValueKey(readingsItemAnchorId(sectionKey, sectionOrdinal, readingIndex)));
 }
 
 class _AttributionItem extends _KatamerosItem {
@@ -790,9 +799,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     }
 
     final seenSectionCounts = <String, int>{};
+    final seenAllSectionCounts = <String, int>{};
     for (final section in readings.sections) {
+      final widgetOrdinal = seenAllSectionCounts[section.key] ?? 0;
+      seenAllSectionCounts[section.key] = widgetOrdinal + 1;
       if (section.readings.isEmpty) {
-        items.add(_SectionHeaderItem(section.key, section));
+        items.add(_SectionHeaderItem(section.key, section, sectionOrdinal: widgetOrdinal));
         continue;
       }
       final count = seenSectionCounts[section.key] ?? 0;
@@ -803,6 +815,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         _SectionHeaderItem(
           section.key,
           section,
+          sectionOrdinal: widgetOrdinal,
           anchorId: sectionId,
           readingCount: section.readings.length,
           isCollapsed: isCollapsed,
@@ -815,6 +828,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             section.key,
             i,
             section.readings[i],
+            sectionOrdinal: widgetOrdinal,
             anchorId: readingsItemAnchorId(section.key, count, i),
           ),
         );
@@ -1821,11 +1835,16 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             ),
           ),
         _SectionHeaderItem() => _buildSectionHeader(item, pal, isAr),
-        _ReadingCardItem(:final sectionKey, :final readingIndex, :final reading) => _buildReadingCard(
+        _ReadingCardItem(:final sectionKey, :final sectionOrdinal, :final readingIndex, :final reading) =>
+          _buildReadingCard(
             reading,
             pal,
             isAr,
-            cardKey: ValueKey('readingPassage_${sectionKey}_$readingIndex'),
+            cardKey: ValueKey(
+              sectionOrdinal == 0
+                  ? 'readingPassage_${sectionKey}_$readingIndex'
+                  : 'readingPassage_${sectionKey}_${sectionOrdinal}_$readingIndex',
+            ),
           ),
         _AttributionItem() => Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),

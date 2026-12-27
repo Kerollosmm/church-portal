@@ -1,14 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/readings.dart';
 import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/state/notify_providers.dart';
+import 'package:church_portal/ui/pages/readings_page.dart';
+import 'package:church_portal/ui/pages/readings_widgets.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -765,6 +770,539 @@ void main() {
       );
       expect(requestedDates, ['2026-07-25']);
       expect(await store.listCachedDates(), isNot(contains('2026-07-14')));
+    });
+  });
+
+  group('Seasonal Coptic readings normalization', () {
+    test('DayReadings.fromKatamerosApi classifies Pascha hours, Lakkan, General Funeral, Prophecies, and custom fallbacks',
+        () {
+      final raw = <String, dynamic>{
+        'title': 'الجمعة العظيمة',
+        'copticDate': '2/8/1742',
+        'sections': [
+          {
+            'id': 11,
+            'title': 'الساعة الأولى من ليلة الجمعة العظيمة',
+            'subSections': [
+              {
+                'id': 6,
+                'title': 'النبوات',
+                'readings': [
+                  {
+                    'title': '',
+                    'passages': [
+                      {
+                        'bookId': 23,
+                        'bookTranslation': 'إشعياء',
+                        'ref': '53:1-12',
+                        'verses': [
+                          {'number': '1', 'text': 'مَنْ صَدَّقَ خَبَرَنَا'},
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            'id': 12,
+            'title': 'الساعة الثالثة من يوم الجمعة العظيمة',
+            'subSections': [
+              {
+                'id': 1,
+                'title': 'المزمور والإنجيل',
+                'readings': [
+                  {
+                    'title': '',
+                    'passages': [
+                      {
+                        'bookId': 19,
+                        'bookTranslation': 'مزامير',
+                        'ref': '22:16',
+                        'verses': [
+                          {'text': 'ثَقَبُوا يَدَيَّ وَرِجْلَيَّ.'},
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            'id': 13,
+            'title': 'الساعة السادسة',
+            'subSections': const [],
+          },
+          {
+            'id': 14,
+            'title': 'الساعة التاسعة',
+            'subSections': const [],
+          },
+          {
+            'id': 15,
+            'title': 'الساعة الحادية عشر',
+            'subSections': const [],
+          },
+          {
+            'id': 16,
+            'title': 'الساعة الثانية عشر',
+            'subSections': const [],
+          },
+          {
+            'id': 20,
+            'title': 'صلاة اللقان',
+            'subSections': [
+              {
+                'id': 6,
+                'title': 'النبوات',
+                'readings': [
+                  {
+                    'title': '',
+                    'passages': [
+                      {'bookId': 2, 'bookTranslation': 'خروج', 'ref': '15:22-27', 'verses': []},
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            'id': 21,
+            'title': 'الجناز العام',
+            'subSections': [
+              {
+                'id': 99,
+                'title': 'فصل من رسالة',
+                'readings': [
+                  {
+                    'title': '',
+                    'passages': [
+                      {'bookId': 46, 'bookTranslation': '١ كورنثوس', 'ref': '15:1-23', 'verses': []},
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            'id': 99,
+            'title': 'أبوغالمسيس',
+            'subSections': [
+              {
+                'id': 99,
+                'title': '',
+                'readings': [
+                  {
+                    'title': '',
+                    'passages': [
+                      {'bookId': 66, 'bookTranslation': 'رؤيا', 'ref': '1:1-8', 'verses': []},
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+
+      final parsed = DayReadings.fromKatamerosApi(raw, '2026-04-10');
+      expect(parsed.sections.map((s) => s.key).toList(), [
+        'pascha',
+        'pascha',
+        'pascha',
+        'pascha',
+        'pascha',
+        'pascha',
+        'lakkan',
+        'funeral',
+        'other',
+      ]);
+
+      expect(parsed.sections[0].titleEn, 'First Hour (Night)');
+      expect(parsed.sections[1].titleEn, 'Third Hour (Day)');
+      expect(parsed.sections[2].titleEn, 'Sixth Hour');
+      expect(parsed.sections[3].titleEn, 'Ninth Hour');
+      expect(parsed.sections[4].titleEn, 'Eleventh Hour');
+      expect(parsed.sections[5].titleEn, 'Twelfth Hour');
+      expect(parsed.sections[6].titleEn, 'Lakkan');
+      expect(parsed.sections[7].titleEn, 'General Funeral');
+      // Custom unrecognized section leaves titleEn empty so English mode falls back to titleAr, never 'Other'.
+      expect(parsed.sections[8].titleEn, '');
+      expect(parsed.sections[8].title(false), 'أبوغالمسيس');
+      expect(parsed.sections.every((s) => s.title(false) != 'Other'), isTrue);
+
+      // Great Lent / Pascha Prophecy sub-section with empty r['title']
+      final prophecy = parsed.sections[0].readings[0];
+      expect(prophecy.kind, 'prophecy');
+      expect(prophecy.titleAr, 'النبوات');
+      expect(prophecy.titleEn, 'Prophecy');
+      expect(prophecy.title(true), 'النبوات');
+      expect(prophecy.title(false), 'Prophecy');
+
+      // Unmatched sub-section with empty r['title'] uses sub['title'] in Arabic
+      final funeralReading = parsed.sections[7].readings[0];
+      expect(funeralReading.kind, 'other');
+      expect(funeralReading.titleAr, 'فصل من رسالة');
+      expect(funeralReading.titleEn, 'Reading');
+
+      // Unmatched sub-section with both r['title'] and sub['title'] empty uses Arabic 'قراءة', never 'Reading'
+      final genericReading = parsed.sections[8].readings[0];
+      expect(genericReading.kind, 'other');
+      expect(genericReading.titleAr, 'قراءة');
+      expect(genericReading.titleEn, 'Reading');
+      expect(genericReading.title(true), 'قراءة');
+      expect(genericReading.title(false), 'Reading');
+    });
+
+    test('DayReadings.fromJson normalizes legacy Hosting JSON payloads without Other or Arabic Reading leaks', () {
+      final legacyJson = <String, dynamic>{
+        'date': '2026-04-10',
+        'coptic': '2/8/1742',
+        'titleAr': 'الجمعة العظيمة',
+        'titleEn': '',
+        'sections': [
+          {
+            'key': 'other',
+            'titleAr': 'الساعة الثالثة من يوم الجمعة العظيمة',
+            'titleEn': 'Other',
+            'readings': [
+              {
+                'kind': 'other',
+                'titleAr': 'Reading',
+                'titleEn': 'Reading',
+                'refAr': 'إشعياء 50:4-9',
+                'refEn': 'Isaiah 50:4-9',
+                'textAr': 'أَعْطَانِي السَّيِّدُ الرَّبُّ لِسَانَ الْمُتَعَلِّمِينَ',
+              },
+            ],
+          },
+          {
+            'key': 'other',
+            'titleAr': 'الساعة السادسة من ليلة الجمعة العظيمة',
+            'titleEn': 'Other',
+            'readings': [
+              {
+                'kind': 'other',
+                'titleAr': 'Reading',
+                'titleEn': 'Reading',
+                'refAr': 'عدد 21:1-9',
+                'refEn': 'Numbers 21:1-9',
+                'textAr': 'فَصَنَعَ مُوسَى حَيَّةً مِنْ نُحَاسٍ',
+              },
+            ],
+          },
+          {
+            'key': 'other',
+            'titleAr': 'صلاة اللقان',
+            'titleEn': 'Other',
+            'readings': [
+              {
+                'kind': 'other',
+                'titleAr': 'النبوة الأولى',
+                'titleEn': 'Reading',
+                'refAr': 'تكوين 1:1-13',
+                'refEn': 'Genesis 1:1-13',
+                'textAr': 'فِي الْبَدْءِ خَلَقَ اللهُ السَّمَاوَاتِ وَالأَرْضَ',
+              },
+            ],
+          },
+          {
+            'key': 'other',
+            'titleAr': 'الجناز العام',
+            'titleEn': 'Other',
+            'readings': [
+              {
+                'kind': 'other',
+                'titleAr': 'Reading',
+                'titleEn': 'Reading',
+                'refAr': 'رؤيا 1:1-8',
+                'refEn': 'Revelation 1:1-8',
+                'textAr': 'إِعْلاَنُ يَسُوعَ الْمَسِيحِ',
+              },
+            ],
+          },
+          {
+            'key': 'other',
+            'titleAr': 'قسم مخصص',
+            'titleEn': 'Other',
+            'readings': [
+              {
+                'kind': 'other',
+                'titleAr': 'Reading',
+                'titleEn': 'Reading',
+                'refAr': '',
+                'refEn': '',
+                'textAr': 'نص القراءة',
+              },
+            ],
+          },
+          {
+            'key': 'other',
+            'titleAr': 'قسم بعنوان إنجليزي',
+            'titleEn': 'Custom English Title',
+            'readings': const [],
+          },
+        ],
+      };
+
+      final day = DayReadings.fromJson(legacyJson);
+      expect(day.sections.map((s) => s.key).toList(), [
+        'pascha',
+        'pascha',
+        'lakkan',
+        'funeral',
+        'other',
+        'other',
+      ]);
+      expect(day.sections[0].title(false), 'Third Hour (Day)');
+      expect(day.sections[1].title(false), 'Sixth Hour (Night)');
+      expect(day.sections[2].title(false), 'Lakkan');
+      expect(day.sections[3].title(false), 'General Funeral');
+      expect(day.sections[4].titleEn, '');
+      expect(day.sections[4].title(false), 'قسم مخصص');
+      expect(day.sections[5].title(false), 'Custom English Title');
+
+      // Legacy OT readings normalized to prophecy
+      expect(day.sections[0].readings[0].kind, 'prophecy');
+      expect(day.sections[0].readings[0].title(true), 'النبوة');
+      expect(day.sections[0].readings[0].title(false), 'Prophecy');
+
+      expect(day.sections[1].readings[0].kind, 'prophecy');
+      expect(day.sections[1].readings[0].title(true), 'النبوة');
+      expect(day.sections[1].readings[0].title(false), 'Prophecy');
+
+      expect(day.sections[2].readings[0].kind, 'prophecy');
+      expect(day.sections[2].readings[0].title(true), 'النبوة الأولى');
+      expect(day.sections[2].readings[0].title(false), 'Prophecy');
+
+      // Legacy non-OT generic readings use Arabic 'قراءة' instead of 'Reading'
+      expect(day.sections[3].readings[0].kind, 'other');
+      expect(day.sections[3].readings[0].title(true), 'قراءة');
+      expect(day.sections[3].readings[0].title(false), 'Reading');
+
+      expect(day.sections[4].readings[0].kind, 'other');
+      expect(day.sections[4].readings[0].title(true), 'قراءة');
+      expect(day.sections[4].readings[0].title(false), 'Reading');
+
+      // Outline parity for seasonal sections
+      final outline = buildReadingsOutline(day);
+      expect(outline.map((e) => e.id).toList(), [
+        'section_pascha',
+        'section_pascha_1',
+        'section_lakkan',
+        'section_funeral',
+        'section_other',
+      ]);
+      expect(outline.map((e) => e.label(false)).toList(), [
+        'Third Hour (Day)',
+        'Sixth Hour (Night)',
+        'Lakkan',
+        'General Funeral',
+        'قسم مخصص',
+      ]);
+      expect(outline.map((e) => e.label(true)).toList(), [
+        'الساعة الثالثة من يوم الجمعة العظيمة',
+        'الساعة السادسة من ليلة الجمعة العظيمة',
+        'صلاة اللقان',
+        'الجناز العام',
+        'قسم مخصص',
+      ]);
+
+      // toJson -> fromJson roundtrip remains stable
+      final roundtrip = DayReadings.fromJson(day.toJson());
+      expect(roundtrip.sections.map((s) => s.key).toList(), day.sections.map((s) => s.key).toList());
+      expect(roundtrip.sections.map((s) => s.title(false)).toList(), day.sections.map((s) => s.title(false)).toList());
+    });
+  });
+
+  group('ReadingsPage seasonal rendering and unique keys', () {
+    Map<String, dynamic> buildLegacyGreatFridayFixture() => {
+          'date': '2026-04-10',
+          'coptic': '2/8/1742',
+          'titleAr': 'الجمعة العظيمة',
+          'titleEn': 'Great Friday',
+          'sections': [
+            // Empty Pascha section before non-empty Pascha hours to verify ordinal tracking across empty + non-empty.
+            {
+              'key': 'other',
+              'titleAr': 'صلاة البصخة',
+              'titleEn': 'Other',
+              'readings': const [],
+            },
+            {
+              'key': 'other',
+              'titleAr': 'الساعة الأولى من يوم الجمعة العظيمة',
+              'titleEn': 'Other',
+              'readings': [
+                {
+                  'kind': 'other',
+                  'titleAr': 'Reading',
+                  'titleEn': 'Reading',
+                  'refAr': 'تثنية 8:19-9:24',
+                  'refEn': 'Deuteronomy 8:19-9:24',
+                  'textAr': 'نص نبوة الساعة الأولى',
+                },
+              ],
+            },
+            {
+              'key': 'other',
+              'titleAr': 'الساعة الثالثة من يوم الجمعة العظيمة',
+              'titleEn': 'Other',
+              'readings': [
+                {
+                  'kind': 'other',
+                  'titleAr': 'Reading',
+                  'titleEn': 'Reading',
+                  'refAr': 'إشعياء 50:4-9',
+                  'refEn': 'Isaiah 50:4-9',
+                  'textAr': 'نص نبوة الساعة الثالثة',
+                },
+              ],
+            },
+            {
+              'key': 'other',
+              'titleAr': 'الساعة السادسة',
+              'titleEn': 'Other',
+              'readings': [
+                {
+                  'kind': 'other',
+                  'titleAr': 'Reading',
+                  'titleEn': 'Reading',
+                  'refAr': 'عدد 21:1-9',
+                  'refEn': 'Numbers 21:1-9',
+                  'textAr': 'نص نبوة الساعة السادسة',
+                },
+              ],
+            },
+            {
+              'key': 'other',
+              'titleAr': 'الساعة التاسعة',
+              'titleEn': 'Other',
+              'readings': [
+                {
+                  'kind': 'gospel',
+                  'titleAr': 'الإنجيل',
+                  'titleEn': 'Gospel',
+                  'refAr': 'متى 27:45-50',
+                  'refEn': 'Matthew 27:45-50',
+                  'textAr': 'نص إنجيل الساعة التاسعة',
+                },
+              ],
+            },
+            {
+              'key': 'other',
+              'titleAr': 'الساعة الحادية عشر',
+              'titleEn': 'Other',
+              'readings': [
+                {
+                  'kind': 'gospel',
+                  'titleAr': 'الإنجيل',
+                  'titleEn': 'Gospel',
+                  'refAr': 'يوحنا 19:31-37',
+                  'refEn': 'John 19:31-37',
+                  'textAr': 'نص إنجيل الساعة الحادية عشر',
+                },
+              ],
+            },
+            {
+              'key': 'other',
+              'titleAr': 'الساعة الثانية عشر',
+              'titleEn': 'Other',
+              'readings': [
+                {
+                  'kind': 'gospel',
+                  'titleAr': 'الإنجيل',
+                  'titleEn': 'Gospel',
+                  'refAr': 'يوحنا 19:38-42',
+                  'refEn': 'John 19:38-42',
+                  'textAr': 'نص إنجيل الساعة الثانية عشر',
+                },
+              ],
+            },
+          ],
+          'source': 'api.katameros.app',
+          'bibleAr': 'Van Dyck',
+          'bibleEn': 'refs-only',
+        };
+
+    Widget buildReadingsPageHarness({required Locale locale, required String dateIso}) {
+      return ProviderScope(
+        child: MaterialApp(
+          locale: locale,
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(locale),
+          home: Scaffold(
+            body: ReadingsPage(dateIso: dateIso),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('English multi-hour Pascha day renders localized hour chips/headers with unique keys and independent collapse',
+        (tester) async {
+      CairoTime.ensureInitialized();
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-04-10': jsonEncode(buildLegacyGreatFridayFixture()),
+      });
+
+      await tester.pumpWidget(buildReadingsPageHarness(locale: const Locale('en'), dateIso: '2026-04-10'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      // Zero hardcoded 'Other' labels in English mode.
+      expect(find.text('Other'), findsNothing);
+      // Distinct Pascha hour jump chips are rendered.
+      expect(find.byKey(const ValueKey('jumpChip_section_pascha')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jumpChip_section_pascha_1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jumpChip_section_pascha_2')), findsOneWidget);
+      expect(find.text('First Hour (Day)'), findsAtLeastNWidgets(1));
+      expect(find.text('Third Hour (Day)'), findsAtLeastNWidgets(1));
+      expect(find.text('Sixth Hour'), findsAtLeastNWidgets(1));
+
+      // Empty section 0 gets section_pascha; non-empty First Hour gets section_pascha_1, reading_pascha_1_0, readingPassage_pascha_1_0.
+      expect(find.byKey(const ValueKey('section_pascha')), findsOneWidget);
+      expect(find.byKey(const ValueKey('section_pascha_1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('reading_pascha_1_0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('readingPassage_pascha_1_0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('section_pascha_2')), findsOneWidget);
+      expect(find.byKey(const ValueKey('reading_pascha_2_0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('readingPassage_pascha_2_0')), findsOneWidget);
+
+      // Verify all mounted ReadingPassageCard keys are unique.
+      final passageKeys = tester
+          .widgetList<ReadingPassageCard>(find.byType(ReadingPassageCard))
+          .map((w) => w.key)
+          .toList();
+      expect(passageKeys.toSet().length, passageKeys.length);
+
+      // Collapse First Hour independently; Third Hour remains expanded.
+      await tester.tap(find.byKey(const ValueKey('sectionToggle_section_pascha')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('reading_pascha_1_0')), findsNothing);
+      expect(find.byKey(const ValueKey('reading_pascha_2_0')), findsOneWidget);
+
+      // Tap jump chip for Sixth Hour; scrolls cleanly without exceptions.
+      await tester.tap(find.byKey(const ValueKey('jumpChip_section_pascha_2')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Arabic mode renders Prophecy labels without raw English Reading', (tester) async {
+      CairoTime.ensureInitialized();
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-04-10': jsonEncode(buildLegacyGreatFridayFixture()),
+      });
+
+      await tester.pumpWidget(buildReadingsPageHarness(locale: const Locale('ar'), dateIso: '2026-04-10'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Reading'), findsNothing);
+      expect(find.text('Other'), findsNothing);
+      expect(find.text('النبوة'), findsAtLeastNWidgets(1));
     });
   });
 }
