@@ -1,4 +1,4 @@
-import 'dart:async' show TimeoutException;
+import 'dart:async' show Completer, TimeoutException;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -89,10 +89,34 @@ class SynaxariumSource {
     };
   }
 
+  static Future<void> _writeQueue = Future<void>.value();
+
+  static Future<T> _serializedWrite<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _writeQueue = _writeQueue.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
   Future<void> _saveRaw(SharedPreferences? prefs, String raw) async {
     try {
       await prefs?.setString(storeKey, raw);
     } catch (_) {}
+  }
+
+  SynaxariumData _readCurrent(SharedPreferences? prefs) {
+    if (prefs == null) return SynaxariumData.empty;
+    try {
+      final raw = prefs.getString(storeKey);
+      return raw == null ? SynaxariumData.empty : parse(raw);
+    } catch (_) {
+      return SynaxariumData.empty;
+    }
   }
 
   void _reportFailure(Object error, StackTrace stack, String source) {
@@ -150,52 +174,71 @@ class SynaxariumSource {
 
   Future<SynaxariumData> _mergeHosting(
     SharedPreferences? prefs,
-    SynaxariumData cached,
     ({SynaxariumData data, String body}) hosting,
     DateTime anchorDate,
-  ) async {
-    final mergedDays = pruneDays({...cached.days, ...hosting.data.days}, anchorDate);
-    final merged = SynaxariumData(
-      days: mergedDays,
-      fetchedAt: hosting.data.fetchedAt ?? cached.fetchedAt,
-    );
-    final payload = _hasSameDayKeys(mergedDays, hosting.data.days) ? hosting.body : jsonEncode(merged.toMap());
-    await _saveRaw(prefs, payload);
-    return merged;
-  }
+    String requestedIso,
+  ) =>
+      _serializedWrite(() async {
+        final current = _readCurrent(prefs);
+        final unprunedDays = {...current.days, ...hosting.data.days};
+        final mergedDays = pruneDays(unprunedDays, anchorDate);
+        final fetchedAt = hosting.data.fetchedAt ?? current.fetchedAt;
+        final stored = SynaxariumData(
+          days: mergedDays,
+          fetchedAt: fetchedAt,
+        );
+        final payload = _hasSameDayKeys(mergedDays, hosting.data.days) ? hosting.body : jsonEncode(stored.toMap());
+        await _saveRaw(prefs, payload);
+        final requestedDay = unprunedDays[requestedIso];
+        if (requestedDay != null && !mergedDays.containsKey(requestedIso)) {
+          return SynaxariumData(days: {...mergedDays, requestedIso: requestedDay}, fetchedAt: fetchedAt);
+        }
+        return stored;
+      });
 
   /// The commemoration data covering [date] when possible.
   Future<SynaxariumData> load(DateTime date) async {
     final anchor = _pruningAnchor();
+    final dateIso = isoDate(date);
     final (:prefs, data: cached) = await _readCached();
-    if (cached.dayOf(date) != null) {
-      final prunedDays = pruneDays(cached.days, anchor);
-      if (prunedDays.length == cached.days.length) return cached;
-      final pruned = SynaxariumData(days: prunedDays, fetchedAt: cached.fetchedAt);
-      await _saveRaw(prefs, jsonEncode(pruned.toMap()));
-      return pruned;
+    final cachedDay = cached.dayOf(date);
+    if (cachedDay != null) {
+      if (pruneDays(cached.days, anchor).length == cached.days.length) return cached;
+      return _serializedWrite(() async {
+        final current = _readCurrent(prefs);
+        final prunedDays = pruneDays(current.days, anchor);
+        final fetchedAt = current.fetchedAt ?? cached.fetchedAt;
+        final pruned = SynaxariumData(days: prunedDays, fetchedAt: fetchedAt);
+        if (prunedDays.length != current.days.length) {
+          await _saveRaw(prefs, jsonEncode(pruned.toMap()));
+        }
+        if (prunedDays.containsKey(dateIso)) return pruned;
+        return SynaxariumData(days: {...prunedDays, dateIso: cachedDay}, fetchedAt: fetchedAt);
+      });
     }
     if (_currentlyOffline) return cached;
 
     final hosting = await _fetchHosting();
     var base = cached;
     if (hosting.data != null) {
-      base = await _mergeHosting(prefs, cached, (data: hosting.data!, body: hosting.body!), anchor);
+      base = await _mergeHosting(prefs, (data: hosting.data!, body: hosting.body!), anchor, dateIso);
       if (base.dayOf(date) != null) return base;
     }
 
     if (!allowFirestoreFallback) return base;
 
-    final dateIso = isoDate(date);
     final fsDay = await _fetchFirestoreDay(dateIso);
     if (fsDay == null) return base;
 
-    final fetchedAt = base.fetchedAt ?? DateTime.now().toUtc();
-    final storedDays = pruneDays({...base.days, dateIso: fsDay}, anchor);
-    final stored = SynaxariumData(days: storedDays, fetchedAt: fetchedAt);
-    await _saveRaw(prefs, jsonEncode(stored.toMap()));
-    if (storedDays.containsKey(dateIso)) return stored;
-    return SynaxariumData(days: {...storedDays, dateIso: fsDay}, fetchedAt: fetchedAt);
+    return _serializedWrite(() async {
+      final current = _readCurrent(prefs);
+      final fetchedAt = current.fetchedAt ?? base.fetchedAt ?? DateTime.now().toUtc();
+      final storedDays = pruneDays({...base.days, ...current.days, dateIso: fsDay}, anchor);
+      final stored = SynaxariumData(days: storedDays, fetchedAt: fetchedAt);
+      await _saveRaw(prefs, jsonEncode(stored.toMap()));
+      if (storedDays.containsKey(dateIso)) return stored;
+      return SynaxariumData(days: {...storedDays, dateIso: fsDay}, fetchedAt: fetchedAt);
+    });
   }
 
   /// Tolerant parse (malformed = empty).
