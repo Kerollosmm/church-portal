@@ -23,6 +23,7 @@ import {
   trimSentLog,
   upsertSeasonLogEntry,
 } from './push_season_state.js';
+import { reportWorkerSentryEvent, scrubSentryText } from './worker_sentry.js';
 
 export const MAX_FCM_SENDS_PER_RUN = 16;
 export const FCM_CONCURRENCY = 4;
@@ -960,7 +961,12 @@ export async function runPushSender(env, options = {}) {
       try {
         await _notifyNewContactMessage(ctx);
       } catch (err) {
-        console.error('Contact admin alert failed (continuing to persist notification state):', err);
+        const safeErr = scrubSentryText(err?.message || err);
+        console.error('Contact admin alert failed (continuing to persist notification state):', safeErr);
+        await reportWorkerSentryEvent(env, err, 'contact_admin_alert', {
+          nowMs: run.nowMs,
+          fetchImpl: run.fetchImpl,
+        });
       }
       await _persistNotificationState({ ...ctx, remindersSent });
     }

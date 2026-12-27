@@ -375,8 +375,16 @@ console.
   100 per device (the admin maximum — the app still enforces the real per-day number, default 3, first),
   40 per IP hash, and 20 per IP per minute. Workers Free is about 100,000 requests/day; KV free is about
   100,000 reads/day and **1,000 writes/day** shared with the readings/OAuth cache, so the global cap stays
-  at 400. No Durable Objects and no WAF rate-limiting (both are paid). KV is eventually consistent; a rare
-  double-count is acceptable. Gemini Developer API free tier; no Blaze.
+  at 400. No Durable Objects, no WAF rate-limiting (both are paid), and no Firebase Auth migration on
+  `POST /push-queue` (Locked Decision 1). In `PR-24.7a`, both `assistant_worker.js` (reserving in
+  `_quotaFallback` before `callGemini` and flushing upstream-invoked attempts including `safety_blocked` /
+  `429` / `502` / `empty_reply`) and `push_queue_http.js` (`recordMemAttempt` before `loadKvBucket`,
+  pending slot reservation with `try/finally` rollback on non-enqueued failures, and monotonic re-merge
+  before `PUSH_KV.put`) close same-isolate quota races; `POST /assistant` prefetches only `asst:jwks`
+  pre-auth (cold-isolate warm-KV = 2 waves; warm-isolate = 1 wave) and serializes `POST /assistant/refresh`
+  via `_refreshInFlightPromise` + `_refreshStartedAtMs`; `tool/worker_sentry.js` expands `scrubSentryText`
+  to ADR-034 parity, checks `!dsn` before cooldown, and returns `Boolean(res?.ok)`. KV is eventually
+  consistent; a rare cross-isolate double-count is acceptable. Gemini Developer API free tier; no Blaze.
 - **Model:** default **`gemini-3.1-flash-lite`** (`AppConfig.geminiModel`, build override `GEMINI_MODEL`):
   the cheapest stable Flash-Lite on <https://firebase.google.com/docs/ai-logic/models> that needs no Blaze
   (checked 3 Nov 2026; `gemini-3.5-flash-lite` is the newer, pricier one). Gemma is **not** supported by the AI

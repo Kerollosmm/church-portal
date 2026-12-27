@@ -13,12 +13,12 @@ import { syncDailyReadingsAndSynaxarium } from './readings_syncer.js';
 import { handleAssistantRefreshRequest, handleAssistantRequest } from './assistant_worker.js';
 import { refreshAssistantGrounding } from './assistant_grounding.js';
 import { handlePushQueueRequest, isAllowedOrigin } from './push_queue_http.js';
-import { buildSentryStoreRequest, reportWorkerSentryEvent } from './worker_sentry.js';
+import { buildSentryStoreRequest, reportWorkerSentryEvent, scrubSentryText } from './worker_sentry.js';
 
 export { buildSentryStoreRequest };
 
 async function reportWorkerError(env, err, section) {
-  console.error(`${section} execution error:`, err);
+  console.error(`${section} execution error:`, scrubSentryText(err?.message || err));
   await reportWorkerSentryEvent(env, err, section, { cooldownMs: 0 });
 }
 

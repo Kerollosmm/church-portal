@@ -74,11 +74,15 @@ const JWKS_REFRESH_COOLDOWN_MS = 60 * 1000;
 let _jwksCache = null; // { rawByKid: Map<string, object>, cryptoByKid: Map<string, CryptoKey>, expiresAtMs: number, fetchedAtMs: number, etag: string | null, fingerprint: string }
 let _groundingCache = null; // { text: string, expiresAtMs: number, builtAtMs: number, liturgicalDate: string | null }
 let _quotaFallback = null; // { day: string, bucket: { n: number, d: object, i: object, m: object } }
+let _refreshInFlightPromise = null;
+let _refreshStartedAtMs = 0;
 
 export function _resetAssistantWorkerCachesForTesting() {
   _jwksCache = null;
   _groundingCache = null;
   _quotaFallback = null;
+  _refreshInFlightPromise = null;
+  _refreshStartedAtMs = 0;
   _resetWorkerSentryCooldownsForTesting();
 }
 
@@ -775,33 +779,69 @@ function mergeMinuteEntry(kvMin, memMin, minute) {
   return memMin.n > kvCount ? { t: minute, n: memMin.n } : kvMin;
 }
 
-function mergeQuotaBuckets(kvBucket, memBucket, { uid, ipKey, minute }) {
-  const merged = {
-    n: Math.max(kvBucket.n, memBucket.n),
-    d: { ...kvBucket.d },
-    i: { ...kvBucket.i },
-    m: { ...kvBucket.m },
-  };
-  merged.d[uid] = Math.max(merged.d[uid] || 0, memBucket.d[uid] || 0);
-  merged.i[ipKey] = Math.max(merged.i[ipKey] || 0, memBucket.i[ipKey] || 0);
-  const nextMin = mergeMinuteEntry(merged.m[ipKey], memBucket.m[ipKey], minute);
-  if (nextMin !== undefined) merged.m[ipKey] = nextMin;
+function mergeCountMaps(baseMap, memMap) {
+  const merged = { ...baseMap };
+  for (const [k, v] of Object.entries(memMap || {})) {
+    const num = typeof v === 'number' && Number.isFinite(v) ? v : 0;
+    if (num > (merged[k] || 0)) merged[k] = num;
+  }
   return merged;
 }
 
-async function writeQuotaToKv(env, opts, { key, bucket, day, nowMs }) {
+function mergeMinuteMaps(baseMap, memMap, minute) {
+  const merged = pruneMinuteMap(baseMap, minute);
+  for (const [k, v] of Object.entries(memMap || {})) {
+    const nextMin = mergeMinuteEntry(merged[k], v, minute);
+    if (nextMin !== undefined) merged[k] = nextMin;
+  }
+  return merged;
+}
+
+function mergeQuotaBuckets(kvBucket, memBucket, { minute }) {
+  return {
+    n: Math.max(kvBucket.n, memBucket.n),
+    d: mergeCountMaps(kvBucket.d, memBucket.d),
+    i: mergeCountMaps(kvBucket.i, memBucket.i),
+    m: mergeMinuteMaps(kvBucket.m, memBucket.m, minute),
+  };
+}
+
+function syncFallbackBucket(day, bucket, minute) {
+  if (_quotaFallback && _quotaFallback.day === day) {
+    _quotaFallback.bucket = mergeQuotaBuckets(_quotaFallback.bucket, bucket, { minute });
+  } else {
+    _quotaFallback = { day, bucket };
+  }
+}
+
+function buildIncrementedBucket(bucket, { uid, ipKey, minute }) {
+  const nextMinuteMap = pruneMinuteMap(bucket.m, minute);
+  const prevMin = getMinuteCount(bucket, ipKey, minute);
+  return {
+    n: bucket.n + 1,
+    d: { ...bucket.d, [uid]: (bucket.d[uid] || 0) + 1 },
+    i: { ...bucket.i, [ipKey]: (bucket.i[ipKey] || 0) + 1 },
+    m: { ...nextMinuteMap, [ipKey]: { t: minute, n: prevMin + 1 } },
+  };
+}
+
+async function writeQuotaToKv(env, opts, { key, bucket, day, minute, nowMs }) {
+  const toWrite =
+    _quotaFallback && _quotaFallback.day === day
+      ? mergeQuotaBuckets(bucket, _quotaFallback.bucket, { minute })
+      : bucket;
   try {
     if (!env?.PUSH_KV?.put) throw new Error('PUSH_KV.put unavailable');
-    await env.PUSH_KV.put(key, JSON.stringify(bucket), { expirationTtl: 60 * 60 * 48 });
+    await env.PUSH_KV.put(key, JSON.stringify(toWrite), { expirationTtl: 60 * 60 * 48 });
   } catch (err) {
-    _quotaFallback = { day, bucket };
+    syncFallbackBucket(day, toWrite, minute);
     await reportAssistantKvWarning(env, opts, { code: 'quota_kv_put_failed', err, nowMs });
   }
 }
 
-async function resolveQuotaBucket(env, quotaRes, { day, uid, ipKey, minute, ctx, opts, nowMs }) {
+function resolveQuotaBucketSync(env, quotaRes, { day, minute, ctx, opts, nowMs }) {
   if (!quotaRes.ok) {
-    await scheduleKvWrite(
+    void scheduleKvWrite(
       ctx,
       reportAssistantKvWarning(env, opts, { code: 'quota_kv_get_failed', err: quotaRes.error, nowMs }),
     );
@@ -810,7 +850,7 @@ async function resolveQuotaBucket(env, quotaRes, { day, uid, ipKey, minute, ctx,
   const rawBucket = readBucket(quotaRes.value);
   const bucket =
     _quotaFallback && _quotaFallback.day === day
-      ? mergeQuotaBuckets(rawBucket, _quotaFallback.bucket, { uid, ipKey, minute })
+      ? mergeQuotaBuckets(rawBucket, _quotaFallback.bucket, { minute })
       : rawBucket;
   return { bucket, kvReadFailed: false };
 }
@@ -822,17 +862,20 @@ async function checkAssistantQuota(
 ) {
   const key = `asst:${day}`;
   const [quotaRes, ipKey] = await Promise.all([quotaKvPromise, ipKeyPromise]);
-  const { bucket, kvReadFailed } = await resolveQuotaBucket(env, quotaRes, {
+  // Synchronous check-and-reserve with zero awaits in between to close isolate quota races.
+  const { bucket, kvReadFailed } = resolveQuotaBucketSync(env, quotaRes, {
     day,
-    uid,
-    ipKey,
     minute,
     ctx,
     opts,
     nowMs,
   });
   const cap = quotaExceededError(bucket, uid, ipKey, minute);
-  if (!cap) return { state: { key, bucket, day, minute, ipKey, kvReadFailed } };
+  if (!cap) {
+    const reserved = buildIncrementedBucket(bucket, { uid, ipKey, minute });
+    syncFallbackBucket(day, reserved, minute);
+    return { state: { key, bucket: reserved, day, minute, ipKey, kvReadFailed } };
+  }
 
   const headers = computeQuotaHeaders(bucket, { uid, ipKey, minute, cap });
   if (cap === 'global_cap') {
@@ -849,18 +892,9 @@ async function checkAssistantQuota(
 
 async function recordAssistantQuota(env, uid, state, { ctx = null, opts = {}, nowMs = Date.now() }) {
   const { key, bucket, day, minute, ipKey, kvReadFailed } = state;
-  const nextMinuteMap = pruneMinuteMap(bucket.m, minute);
-  const prevMin = nextMinuteMap[ipKey]?.n || 0;
-  bucket.n += 1;
-  bucket.d[uid] = (bucket.d[uid] || 0) + 1;
-  bucket.i[ipKey] = (bucket.i[ipKey] || 0) + 1;
-  nextMinuteMap[ipKey] = { t: minute, n: prevMin + 1 };
-  bucket.m = nextMinuteMap;
   const headers = computeQuotaHeaders(bucket, { uid, ipKey, minute });
-  if (kvReadFailed) {
-    _quotaFallback = { day, bucket };
-  } else {
-    await scheduleKvWrite(ctx, writeQuotaToKv(env, opts, { key, bucket, day, nowMs }));
+  if (!kvReadFailed) {
+    await scheduleKvWrite(ctx, writeQuotaToKv(env, opts, { key, bucket, day, minute, nowMs }));
   }
   return headers;
 }
@@ -975,11 +1009,14 @@ function needsGroundingPrefetch(env, nowMs) {
   return !(_groundingCache && nowMs < _groundingCache.expiresAtMs);
 }
 
-function startPrefetchWave(request, env, opts, now) {
+function startPreAuthPrefetch(env, nowMs) {
+  return isJwksL1Usable(nowMs, false) ? null : safeNullableKvGet(env?.PUSH_KV, JWKS_KV_KEY);
+}
+
+function startPostAuthPrefetchWave(request, env, opts, now) {
   const nowMs = now.getTime();
   const day = cairoDayKey(now);
   const configured = hasAssistantEnv(env);
-  const jwksKvPromise = isJwksL1Usable(nowMs, false) ? null : safeNullableKvGet(env?.PUSH_KV, JWKS_KV_KEY);
   const groundingKvPromise = needsGroundingPrefetch(env, nowMs)
     ? safeNullableKvGet(env?.PUSH_KV, GROUNDING_KV_KEY)
     : null;
@@ -988,7 +1025,6 @@ function startPrefetchWave(request, env, opts, now) {
     day,
     minute: Math.floor(nowMs / 60000),
     rawBodyPromise: safePromise(readBodyTextWithLimit(request, ASSISTANT_LIMITS.maxBodyBytes)),
-    jwksKvPromise,
     quotaKvPromise: configured ? safeInvokePromise(() => env.PUSH_KV.get(`asst:${day}`)) : null,
     ipKeyPromise: configured ? sha12(`${day}:${resolveClientIp(request, opts)}`) : null,
     groundingKvPromise,
@@ -1022,14 +1058,15 @@ export async function handleAssistantRequest(request, env, ctxOrOpts = {}, maybe
   const precheck = validateRequestSync(request, env, now);
   if (precheck.error) return precheck.error;
 
-  const wave = startPrefetchWave(request, env, opts, now);
+  const jwksKvPromise = startPreAuthPrefetch(env, precheck.nowMs);
   const uid = await verifyJwtSignature(precheck.jwt, env, opts, {
     nowMs: precheck.nowMs,
     ctx,
-    jwksKvPromise: wave.jwksKvPromise,
+    jwksKvPromise,
   });
   if (typeof uid !== 'string') return uid;
 
+  const wave = startPostAuthPrefetchWave(request, env, opts, now);
   const parsed = await resolveParsedBody(wave.rawBodyPromise, env);
   if (parsed.error) return parsed.error;
   if (!hasAssistantEnv(env)) {
@@ -1064,6 +1101,11 @@ export async function handleAssistantRequest(request, env, ctxOrOpts = {}, maybe
     ...parsed.body,
     instruction,
   });
+  const quotaHeaders = await recordAssistantQuota(env, uid, quota.state, {
+    ctx,
+    opts,
+    nowMs: precheck.nowMs,
+  });
   if (!geminiRes.ok) {
     if (geminiRes.error !== 'safety_blocked') {
       scheduleAssistantSentry(env, ctx, opts, {
@@ -1073,13 +1115,8 @@ export async function handleAssistantRequest(request, env, ctxOrOpts = {}, maybe
         nowMs: precheck.nowMs,
       });
     }
-    return json(geminiRes.status, { error: geminiRes.error });
+    return json(geminiRes.status, { error: geminiRes.error }, quotaHeaders);
   }
-  const quotaHeaders = await recordAssistantQuota(env, uid, quota.state, {
-    ctx,
-    opts,
-    nowMs: precheck.nowMs,
-  });
   return json(200, { text: geminiRes.text }, quotaHeaders);
 }
 
@@ -1124,12 +1161,7 @@ function validateRefreshSync(request, env, now, corsOrigin) {
   return { jwt, nowMs };
 }
 
-async function checkRefreshCooldown(env, nowMs) {
-  let builtAtMs = _groundingCache?.builtAtMs || 0;
-  if (builtAtMs === 0) {
-    const { entry } = await readGroundingFromKv(env, nowMs);
-    builtAtMs = entry?.builtAtMs || 0;
-  }
+function cooldownRemainingSec(builtAtMs, nowMs) {
   const elapsed = nowMs - builtAtMs;
   if (builtAtMs > 0 && elapsed >= 0 && elapsed < GROUNDING_REFRESH_COOLDOWN_MS) {
     return Math.ceil((GROUNDING_REFRESH_COOLDOWN_MS - elapsed) / 1000);
@@ -1137,29 +1169,56 @@ async function checkRefreshCooldown(env, nowMs) {
   return 0;
 }
 
-async function executeGroundingRefresh(env, { now, fetchImpl, ctx, corsOrigin, opts }) {
-  try {
-    const result = await refreshAssistantGrounding(env, { now, fetchImpl, ctx });
-    _groundingCache = {
-      text: result.text,
-      expiresAtMs: result.expiresAtMs,
-      builtAtMs: result.builtAtMs,
-      liturgicalDate: result.liturgicalDate,
-    };
-    return refreshJson(
-      200,
-      { ok: true, builtAtMs: result.builtAtMs, liturgicalDate: result.liturgicalDate, chars: result.chars },
-      corsOrigin,
-    );
-  } catch (err) {
-    scheduleAssistantSentry(env, ctx, opts, {
-      section: 'assistant_refresh',
-      code: 'refresh_failed',
-      err,
-      nowMs: now.getTime(),
-    });
-    return refreshJson(502, { error: 'refresh_failed' }, corsOrigin);
+async function checkRefreshCooldown(env, nowMs) {
+  const memBuiltAtMs = Math.max(_groundingCache?.builtAtMs || 0, _refreshStartedAtMs);
+  const memWait = cooldownRemainingSec(memBuiltAtMs, nowMs);
+  if (_refreshInFlightPromise || memWait > 0) {
+    return memWait || Math.ceil(GROUNDING_REFRESH_COOLDOWN_MS / 1000);
   }
+
+  // Reserve timestamp synchronously before any await so concurrent refreshes cannot race past cooldown.
+  const prevStartedAtMs = _refreshStartedAtMs;
+  _refreshStartedAtMs = nowMs;
+  if ((_groundingCache?.builtAtMs || 0) === 0) {
+    const { entry } = await readGroundingFromKv(env, nowMs);
+    const kvWait = cooldownRemainingSec(entry?.builtAtMs || 0, nowMs);
+    if (kvWait > 0) {
+      _refreshStartedAtMs = prevStartedAtMs;
+      return kvWait;
+    }
+  }
+  return 0;
+}
+
+async function executeGroundingRefresh(env, { now, fetchImpl, ctx, corsOrigin, opts }) {
+  _refreshInFlightPromise = (async () => {
+    try {
+      const result = await refreshAssistantGrounding(env, { now, fetchImpl, ctx });
+      _groundingCache = {
+        text: result.text,
+        expiresAtMs: result.expiresAtMs,
+        builtAtMs: result.builtAtMs,
+        liturgicalDate: result.liturgicalDate,
+      };
+      return refreshJson(
+        200,
+        { ok: true, builtAtMs: result.builtAtMs, liturgicalDate: result.liturgicalDate, chars: result.chars },
+        corsOrigin,
+      );
+    } catch (err) {
+      scheduleAssistantSentry(env, ctx, opts, {
+        section: 'assistant_refresh',
+        code: 'refresh_failed',
+        err,
+        nowMs: now.getTime(),
+      });
+      return refreshJson(502, { error: 'refresh_failed' }, corsOrigin);
+    } finally {
+      _refreshInFlightPromise = null;
+      _refreshStartedAtMs = 0;
+    }
+  })();
+  return await _refreshInFlightPromise;
 }
 
 async function authorizeAdminRefresh(env, precheck, { now, opts, ctx, corsOrigin }) {
