@@ -2683,6 +2683,117 @@ void main() {
       expect(badgeEn.style?.fontWeight, FontWeight.w700);
     });
   });
+
+  group('Offline 7-day readiness status badge', () {
+    testWidgets('shows Arabic badge with Western numerals + BiDi isolation and updates reactively after prefetch',
+        (tester) async {
+      final fixedNow = CairoTime.at(2026, 11, 8, 10 * 60).toUtc();
+      SharedPreferences.setMockInitialValues({
+        '${ReadingsStore.prefix}2026-11-08': jsonEncode(sampleFixture),
+      });
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        client: MockClient((req) async {
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({...sampleFixture, 'date': iso})),
+            200,
+          );
+        }),
+      );
+      addTearDown(store.close);
+
+      final container = ProviderContainer(
+        overrides: [
+          installEnvProvider.overrideWithValue(FakeInstallEnv()),
+          nowProvider.overrideWith((_) => Stream.value(fixedNow)),
+          readingsStoreProvider.overrideWithValue(store),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const Scaffold(body: ReadingsPage(dateIso: '2026-11-08')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('readingsOfflineStatusBadge')), findsOneWidget);
+      final initialText = tester.widget<Text>(find.byKey(const Key('readingsOfflineStatusText')));
+      expect(initialText.data, 'محفوظ بدون إنترنت \u20661/7\u2069');
+      expect(initialText.style?.fontSize, greaterThanOrEqualTo(12.0));
+
+      // Trigger 7-day foreground prefetch -> badge updates reactively to 7/7.
+      expect(await store.prefetchForegroundWindow(todayCairo: fixedNow), isTrue);
+      await tester.pumpAndSettle();
+
+      final updatedText = tester.widget<Text>(find.byKey(const Key('readingsOfflineStatusText')));
+      expect(updatedText.data, 'محفوظ بدون إنترنت \u20667/7\u2069');
+
+      // Check WCAG AA contrast in light mode and local dark reading mode.
+      final lightBadge = tester.widget<Container>(find.byKey(const Key('readingsOfflineStatusBadge')));
+      final lightBg = (lightBadge.decoration as BoxDecoration).color!.toARGB32();
+      final lightFg = updatedText.style!.color!.toARGB32();
+      expect(contrastRatio(lightFg, lightBg), greaterThanOrEqualTo(4.5));
+
+      container.read(readingDarkModeProvider.notifier).setDark(true);
+      await tester.pumpAndSettle();
+
+      final darkBadge = tester.widget<Container>(find.byKey(const Key('readingsOfflineStatusBadge')));
+      final darkText = tester.widget<Text>(find.byKey(const Key('readingsOfflineStatusText')));
+      final darkBg = (darkBadge.decoration as BoxDecoration).color!.toARGB32();
+      final darkFg = darkText.style!.color!.toARGB32();
+      expect(contrastRatio(darkFg, darkBg), greaterThanOrEqualTo(4.5));
+    });
+
+    testWidgets('offline status badge renders without overflow at 320/400/1400 px in Arabic RTL at 2.0x text scale',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+
+      final fixedNow = CairoTime.at(2026, 11, 8, 10 * 60).toUtc();
+      SharedPreferences.setMockInitialValues({
+        for (var i = 0; i < 7; i++)
+          '${ReadingsStore.prefix}2026-11-${(8 + i).toString().padLeft(2, '0')}': jsonEncode(sampleFixture),
+      });
+
+      for (final width in [320.0, 400.0, 1400.0]) {
+        tester.view.physicalSize = Size(width, 800);
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              installEnvProvider.overrideWithValue(FakeInstallEnv()),
+              nowProvider.overrideWith((_) => Stream.value(fixedNow)),
+            ],
+            child: MaterialApp(
+              locale: const Locale('ar'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: buildTheme(const Locale('ar')),
+              home: const Scaffold(body: ReadingsPage(dateIso: '2026-11-08')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull, reason: 'width=$width');
+        expect(find.byKey(const Key('readingsOfflineStatusBadge')), findsOneWidget, reason: 'width=$width');
+        final badgeText = tester.widget<Text>(find.byKey(const Key('readingsOfflineStatusText')));
+        expect(badgeText.data, contains('\u20667/7\u2069'), reason: 'width=$width');
+      }
+    });
+  });
 }
 
 List<({String uri, bool replace})> _recordReadingsNavUpdates() {

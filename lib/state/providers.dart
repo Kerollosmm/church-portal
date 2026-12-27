@@ -647,14 +647,17 @@ final liturgicalDayProvider = Provider<LiturgicalDay>((ref) {
   );
 });
 
-/// True on platforms without Android WorkManager background readings prefetch
-/// (web and iOS, ADR-168).
+/// True on platforms that run foreground idle readings prefetch
+/// (web, iOS, and Android, ADR-168).
 @visibleForTesting
 bool shouldRunForegroundReadingsPrefetch({
   bool isWeb = kIsWeb,
   TargetPlatform? platform,
-}) =>
-    isWeb || (platform ?? defaultTargetPlatform) == TargetPlatform.iOS;
+}) {
+  if (isWeb) return true;
+  final target = platform ?? defaultTargetPlatform;
+  return target == TargetPlatform.iOS || target == TargetPlatform.android;
+}
 
 /// Overridable platform check for [readingsIdlePrefetchProvider].
 final readingsPrefetchPlatformSupportedProvider = Provider<bool>(
@@ -667,8 +670,8 @@ final readingsPrefetchIdleGateProvider = Provider<Future<void> Function()>(
   (ref) => () => ContentReady.whenIdlePriority(IdlePriority.background),
 );
 
-/// Bounded once-per-Cairo-day 3-day foreground readings prefetch on web and
-/// iOS after [ContentReady.whenIdle] when online (ADR-168, ADR-201).
+/// Bounded once-per-Cairo-day 7-day foreground readings prefetch on web, iOS,
+/// and Android after [ContentReady.whenIdle] when online (ADR-168, ADR-201).
 final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
   if (!ref.watch(readingsPrefetchPlatformSupportedProvider)) return false;
   if (!ref.watch(repositoryProvider).isLive) return false;

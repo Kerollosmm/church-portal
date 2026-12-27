@@ -733,5 +733,100 @@ void main() {
         'fetch-2026-07-17',
       ]);
     });
+
+    test('prefetchForegroundWindow prunes expired entries before persisting new days and retries after write failure',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        '${ReadingsStore.prefix}2026-07-12': jsonEncode({...hostingJson, 'date': '2026-07-12'}),
+        '${ReadingsStore.prefix}2026-07-14': jsonEncode({...hostingJson, 'date': '2026-07-14'}),
+        '${ReadingsStore.prefix}2026-07-15': jsonEncode({...hostingJson, 'date': '2026-07-15'}),
+      });
+      var failDay17 = true;
+      var prunedBeforeFirstWrite = false;
+      var checkedFirstWrite = false;
+      final fetched = <String>[];
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        cacheWriter: (prefs, key, value) async {
+          if (!checkedFirstWrite) {
+            checkedFirstWrite = true;
+            prunedBeforeFirstWrite = !prefs.containsKey('${ReadingsStore.prefix}2026-07-12');
+          }
+          if (failDay17 && key == '${ReadingsStore.prefix}2026-07-17') {
+            throw Exception('quota exceeded');
+          }
+          await prefs.setString(key, value);
+        },
+        client: MockClient((req) async {
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          fetched.add(iso);
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({...hostingJson, 'date': iso})),
+            200,
+          );
+        }),
+      );
+
+      final today = DateTime.utc(2026, 7, 15, 10, 0);
+      // Run 1: day 17 fails to persist -> returns false, leaves throttle unstamped, keeps day 17 in memory.
+      final firstRun = await store.prefetchForegroundWindow(todayCairo: today);
+      expect(firstRun, isFalse);
+      expect(prunedBeforeFirstWrite, isTrue);
+      expect(fetched, isNot(contains('2026-07-15'))); // already persisted -> skipped
+      expect(fetched, hasLength(6));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
+      expect(await store.countCachedWindowDays(todayCairo: today), 6);
+
+      // Interactive fetch still returns the in-memory DayReadings for day 17.
+      final memRes = await store.fetchReadings('2026-07-17');
+      expect(memRes, isA<ReadingsLoaded>());
+
+      // Run 2: storage pressure clears -> retries day 17, persists all 7 days, stamps throttle key.
+      failDay17 = false;
+      final secondRun = await store.prefetchForegroundWindow(todayCairo: today);
+      expect(secondRun, isTrue);
+      expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), '2026-07-15');
+      expect(await store.countCachedWindowDays(todayCairo: today), 7);
+      expect(await store.listCachedDates(), [
+        '2026-07-14',
+        '2026-07-15',
+        '2026-07-16',
+        '2026-07-17',
+        '2026-07-18',
+        '2026-07-19',
+        '2026-07-20',
+        '2026-07-21',
+      ]);
+    });
+
+    test('countCachedWindowDays counts persisted 7-day Cairo window without JSON decoding and cacheRevision ticks',
+        () async {
+      var decodeCalls = 0;
+      SharedPreferences.setMockInitialValues({
+        '${ReadingsStore.prefix}2026-07-14': jsonEncode({...hostingJson, 'date': '2026-07-14'}), // yesterday (excluded)
+        '${ReadingsStore.prefix}2026-07-15': jsonEncode({...hostingJson, 'date': '2026-07-15'}),
+        '${ReadingsStore.prefix}2026-07-16': '', // blank (excluded)
+        '${ReadingsStore.prefix}2026-07-18': jsonEncode({...hostingJson, 'date': '2026-07-18'}),
+      });
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        onCacheDecode: (_) => decodeCalls++,
+        client: MockClient((req) async {
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(utf8.encode(jsonEncode({...hostingJson, 'date': iso})), 200);
+        }),
+      );
+      var revisions = 0;
+      store.cacheRevision.addListener(() => revisions++);
+
+      final today = DateTime.utc(2026, 7, 15, 10, 0);
+      expect(await store.countCachedWindowDays(todayCairo: today), 2);
+      expect(decodeCalls, 0);
+
+      await store.fetchReadings('2026-07-17');
+      expect(revisions, greaterThan(0));
+      expect(await store.countCachedWindowDays(todayCairo: today), 3);
+    });
   });
 }
