@@ -8,7 +8,9 @@
 //
 // Pure Dart (no Flutter) so it is unit-testable; `SafeMarkdown` renders it.
 
-import 'bidi.dart' show ltrIsolate;
+import 'bidi.dart' show formatWesternBidi, ltrIsolate, stripBidiMarks;
+import 'rules.dart' show normalizeDigits;
+import 'share.dart' show canonicalShareUrl, kCanonicalOrigin;
 
 enum MdBlockKind { paragraph, bullet, numbered, heading }
 
@@ -657,4 +659,195 @@ String formatAssistantReply(
     },
   );
   return _expandBarePhones(withUrlsAndRoutes);
+}
+
+final _plainTextTokenRe = RegExp(
+  r'\u2066([^\u2069]*)\u2069|(https?://[^\s<>]+)|\+?[0-9٠-٩۰-۹]+(?:[:./\-–—][0-9٠-٩۰-۹]+|\s*[\-–—]\s*[0-9٠-٩۰-۹]+|[\s\-][0-9٠-٩۰-۹]+)*',
+  caseSensitive: false,
+);
+final _httpUrlTokenRe = RegExp(r'https?://[^\s<>]+', caseSensitive: false);
+final _nonDigitsRe = RegExp(r'[^0-9]+');
+final _trailingColonRe = RegExp(r'[:：]\s*$');
+final _excessBlankLinesRe = RegExp(r'\n{3,}');
+
+/// Maximum URL-encoded `text` query length passed to `https://wa.me/?text=...`
+/// so long replies never exceed browser or intent URL limits.
+const int kMaxWhatsAppEncodedTextLength = 4000;
+
+String _digitsOnly(String s) => normalizeDigits(s).replaceAll(_nonDigitsRe, '');
+
+bool _isHttpUrl(String raw) {
+  final safe = safeLinkTarget(raw);
+  return safe != null && _rawHttpUrlRe.hasMatch(safe.toLowerCase());
+}
+
+bool _urlsEquivalent(String a, String b) {
+  if (a == b) return true;
+  final ua = Uri.tryParse(a);
+  final ub = Uri.tryParse(b);
+  if (ua == null || ub == null) return false;
+  return ua.toString() == ub.toString();
+}
+
+bool _labelContainsExactUrl(String cleanLabel, String resolvedUrl) {
+  for (final m in _httpUrlTokenRe.allMatches(cleanLabel)) {
+    if (_urlsEquivalent(_splitTrailingUrlPunct(m.group(0)!).url, resolvedUrl)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool _labelHasSamePhone(String normalizedLabel, String targetDigits) {
+  if (targetDigits.isEmpty) return false;
+  if (_digitsOnly(normalizedLabel) == targetDigits) return true;
+  for (final m in _plainTextTokenRe.allMatches(normalizedLabel)) {
+    if (m.group(1) != null || m.group(2) != null) continue;
+    if (_digitsOnly(m.group(0)!) == targetDigits) return true;
+  }
+  return false;
+}
+
+String _formatPlainTextTokens(String text) {
+  if (text.isEmpty) return '';
+  return text.splitMapJoin(
+    _plainTextTokenRe,
+    onMatch: (m) {
+      final isolated = m.group(1);
+      if (isolated != null) {
+        return _isHttpUrl(isolated) ? ltrIsolate(isolated) : formatWesternBidi(isolated);
+      }
+      final url = m.group(2);
+      if (url != null) {
+        final split = _splitTrailingUrlPunct(url);
+        final safe = safeLinkTarget(split.url);
+        if (safe != null) return '${ltrIsolate(safe)}${split.trailing}';
+        return normalizeDigits(url);
+      }
+      return formatWesternBidi(m.group(0)!);
+    },
+    onNonMatch: normalizeDigits,
+  );
+}
+
+String _formatPlainLink(String rawLabel, String target, {required String origin}) {
+  final cleanLabel = stripBidiMarks(rawLabel).trim();
+  final lower = target.toLowerCase();
+  if (lower.startsWith('tel:')) {
+    final number = normalizeDigits(target.substring(4).trim());
+    final normalizedLabel = normalizeDigits(cleanLabel);
+    if (_labelHasSamePhone(normalizedLabel, _digitsOnly(number))) {
+      return _formatPlainTextTokens(cleanLabel);
+    }
+    final phoneToken = formatWesternBidi(number);
+    if (cleanLabel.isEmpty) return phoneToken;
+    return _joinLabelAndTarget(_formatPlainTextTokens(cleanLabel), phoneToken);
+  }
+  final resolvedUrl = target.startsWith('/') ? canonicalShareUrl(path: target, origin: origin) : target;
+  final urlToken = ltrIsolate(resolvedUrl);
+  if (cleanLabel.isEmpty || _urlsEquivalent(cleanLabel, resolvedUrl) || cleanLabel == target) {
+    return urlToken;
+  }
+  if (_labelContainsExactUrl(cleanLabel, resolvedUrl)) {
+    return _formatPlainTextTokens(cleanLabel);
+  }
+  return _joinLabelAndTarget(_formatPlainTextTokens(cleanLabel), urlToken);
+}
+
+String _joinLabelAndTarget(String label, String targetToken) {
+  if (_trailingColonRe.hasMatch(label)) return '$label $targetToken';
+  return '$label: $targetToken';
+}
+
+String _serializeBlockSpans(List<MdInline> spans, {required String origin}) {
+  final out = StringBuffer();
+  var i = 0;
+  while (i < spans.length) {
+    final rawLink = spans[i].link;
+    final safe = rawLink == null ? null : safeLinkTarget(rawLink);
+    if (safe == null) {
+      out.write(_formatPlainTextTokens(spans[i].text));
+      i++;
+      continue;
+    }
+    final labelBuf = StringBuffer(spans[i].text);
+    i++;
+    while (i < spans.length && spans[i].link != null && safeLinkTarget(spans[i].link!) == safe) {
+      labelBuf.write(spans[i].text);
+      i++;
+    }
+    out.write(_formatPlainLink(labelBuf.toString(), safe, origin: origin));
+  }
+  return out.toString().split('\n').map((l) => l.trimRight()).join('\n');
+}
+
+String _serializeBlock(MdBlock block, {required String origin}) {
+  final body = _serializeBlockSpans(block.spans, origin: origin).trim();
+  if (body.isEmpty) return '';
+  final pad = '  ' * block.indent;
+  return switch (block.kind) {
+    MdBlockKind.heading || MdBlockKind.paragraph => body,
+    MdBlockKind.bullet => '$pad• $body',
+    MdBlockKind.numbered => '$pad${normalizeDigits(block.marker)} $body',
+  };
+}
+
+bool _isListKind(MdBlockKind kind) => kind == MdBlockKind.bullet || kind == MdBlockKind.numbered;
+
+/// Serializes an assistant reply into clean plain text suitable for clipboard
+/// copy and WhatsApp sharing: strips raw Markdown syntax, preserves headings
+/// and bullet/numbered lists, expands internal portal routes to canonical
+/// absolute URLs without tracking parameters, enforces Western numerals (`0-9`),
+/// and wraps technical/numeric tokens in Unicode LTR isolates (`\u2066…\u2069`).
+String formatAssistantPlainText(String source, {String origin = kCanonicalOrigin}) {
+  if (source.trim().isEmpty) return '';
+  final blocks = parseSimpleMarkdown(source);
+  final out = StringBuffer();
+  MdBlockKind? prevKind;
+  for (final block in blocks) {
+    final rendered = _serializeBlock(block, origin: origin);
+    if (rendered.isEmpty) continue;
+    if (prevKind != null) {
+      final sep = _isListKind(prevKind) && _isListKind(block.kind) ? '\n' : '\n\n';
+      out.write(sep);
+    }
+    out.write(rendered);
+    prevKind = block.kind;
+  }
+  return out
+      .toString()
+      .replaceAll(_excessBlankLinesRe, '\n\n')
+      .split('\n')
+      .map((l) => l.trimRight())
+      .join('\n')
+      .trim();
+}
+
+/// Safely bounds [text] so `Uri.encodeComponent(result).length` stays within
+/// [maxEncodedLength] without splitting UTF-16 surrogate pairs or leaving an
+/// unclosed Unicode Left-to-Right Isolate (`\u2066`).
+String boundWhatsAppShareText(String text, {int maxEncodedLength = kMaxWhatsAppEncodedTextLength}) {
+  if (text.isEmpty || maxEncodedLength <= 0) return '';
+  if (Uri.encodeComponent(text).length <= maxEncodedLength) return text;
+  const ellipsis = '…';
+  final ellipsisLen = Uri.encodeComponent(ellipsis).length;
+  final pdiLen = Uri.encodeComponent('\u2069').length;
+  final buf = StringBuffer();
+  var encodedLen = 0;
+  var openIsolates = 0;
+  for (final rune in text.runes) {
+    final ch = String.fromCharCode(rune);
+    final chLen = Uri.encodeComponent(ch).length;
+    final nextOpen = rune == 0x2066
+        ? openIsolates + 1
+        : (rune == 0x2069 && openIsolates > 0 ? openIsolates - 1 : openIsolates);
+    final reserve = ellipsisLen + (nextOpen > 0 ? pdiLen * nextOpen : 0);
+    if (encodedLen + chLen + reserve > maxEncodedLength) break;
+    buf.write(ch);
+    encodedLen += chLen;
+    openIsolates = nextOpen;
+  }
+  var prefix = buf.toString().trimRight();
+  if (openIsolates > 0) prefix = '$prefix${'\u2069' * openIsolates}';
+  return prefix.isEmpty ? (ellipsisLen <= maxEncodedLength ? ellipsis : '') : '$prefix$ellipsis';
 }

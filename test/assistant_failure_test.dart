@@ -537,8 +537,10 @@ void _registerFailureRenderingTests() {
             tester.takeException(),
             find.byKey(const Key('askRetryButton')).evaluate().length,
             find.byKey(const Key('askFailureContactChip')).evaluate().length,
+            find.byKey(const Key('askCopyButton_1')).evaluate().length,
+            find.byKey(const Key('askWhatsAppShareButton_1')).evaluate().length,
           ),
-          (null, 1, 1),
+          (null, 1, 1, 0, 0),
           reason: '$locale ${size.width}px',
         );
       }
