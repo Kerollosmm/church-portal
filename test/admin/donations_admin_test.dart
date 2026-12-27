@@ -779,6 +779,93 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('admin-add-donations')), findsNothing);
     });
+
+    testWidgets('blocks Undo of pending donation when another donation was restored during the 10s window',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repo = _LiveDonationsBackend(
+        initialCollections: {
+          'donations': [
+            AdminDoc('d-active', {
+              'titleAr': 'التبرعات القديمة',
+              'visible': true,
+              'order': 1,
+              'methods': ['bank\u001fبنك\u001f\u001f12345\u001f\u001f\u001f'],
+            }),
+            AdminDoc('d-trashed', {
+              'titleAr': 'التبرعات الجديدة',
+              'visible': true,
+              'order': 2,
+              'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 1)),
+              'methods': ['bank\u001fبنك\u001f\u001f67890\u001f\u001f\u001f'],
+            }),
+          ],
+        },
+      );
+      addTearDown(repo.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          child: adminTestApp(
+            CollectionListScreen(
+              repo: repo,
+              def: donationsCollectionDef,
+              isOwner: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await confirmDeleteTap(tester, find.byKey(const ValueKey('delete-d-active')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+      final restoreBtn = find.byKey(const ValueKey('restore-donations-d-trashed'));
+      await tester.ensureVisible(restoreBtn);
+      await tester.pump();
+      await tester.tap(restoreBtn);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      // Advance past the deferred 2s "Restored" SnackBar so the conflict SnackBar displays.
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+
+      final docs = {for (final d in repo.collections['donations']!) d.id: d};
+      final activeStillTrashed = docs['d-active']!.data['deletedAt'] != null;
+      final restoredStillActive = docs['d-trashed']!.data['deletedAt'] == null;
+      final activeUndoWritten = repo.updates.any(
+        (u) => u.id == 'd-active' && u.data.containsKey('deletedAt') && u.data['deletedAt'] == null,
+      );
+      expect(
+        (
+          activeUndoWritten: activeUndoWritten,
+          activeStillTrashed: activeStillTrashed,
+          restoredStillActive: restoredStillActive,
+          conflictSnack: find
+              .text(
+                'Cannot restore this item because an active donations document already exists. Delete the current one first and try again.',
+              )
+              .evaluate()
+              .length,
+          addBtn: find.byKey(const ValueKey('admin-add-donations')).evaluate().length,
+        ),
+        (
+          activeUndoWritten: false,
+          activeStillTrashed: true,
+          restoredStillActive: true,
+          conflictSnack: 1,
+          addBtn: 0,
+        ),
+      );
+    });
   });
 }
 

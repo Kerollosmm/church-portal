@@ -272,6 +272,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       if (mounted) setState(() {});
     },
     onBarChanged: (active) => active ? _cancelUndoTapShield() : _startUndoTapShield(),
+    undoConflict: _undoConflict,
   );
   final Set<String> _togglingVisibility = {};
   final Set<String> _restoringTrashKeys = {};
@@ -3286,6 +3287,16 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
   }
 
+  bool _hasOtherActiveDonation(CollectionDef activeDef, String excludeId) =>
+      activeDef.name == 'donations' &&
+      (_donationsLoaded ? _lastDonationDocs : _lastDocs)
+          .any((x) => x.id != excludeId && activeDef.matches(x.data) && _isVisibleDoc(x));
+
+  String? _undoConflict(String collection, String id) {
+    if (!mounted || collection != 'donations' || def.name != 'donations') return null;
+    return _hasOtherActiveDonation(def, id) ? context.tr('restoreDonationsConflict') : null;
+  }
+
   Future<void> _restoreFromTrash(AdminDoc d, {CollectionDef? targetDef}) async {
     final activeDef = targetDef ?? def;
     final lockKey = _visKey(activeDef.name, d.id);
@@ -3303,8 +3314,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final undoAllLabel = context.tr('undoAll');
     setState(() => _restoringTrashKeys.add(lockKey));
     try {
-      if (activeDef.name == 'donations' &&
-          _lastDocs.any((x) => x.id != d.id && activeDef.matches(x.data) && _isVisibleDoc(x))) {
+      if (_hasOtherActiveDonation(activeDef, d.id)) {
         _undo.showSnack(
           messenger,
           SnackBar(content: Text(context.tr('restoreDonationsConflict'))),
