@@ -22,12 +22,15 @@ import '../domain/features.dart';
 import '../domain/models.dart';
 import '../domain/notify_plan.dart';
 import '../domain/readings.dart';
+import '../domain/reminder_reconciliation.dart';
 import '../domain/reminders.dart';
-import '../domain/schedule.dart';
 import '../domain/season_preset.dart';
 import '../domain/season_verses.dart';
 import '../domain/today.dart';
 import 'providers.dart';
+
+export '../domain/reminder_reconciliation.dart'
+    show computeLiturgyOccurrences, computeMeetingOccurrences;
 
 /// SharedPreferences key for the local notification plan JSON list.
 const notifyPlanStorageKey = 'church_portal_notify_plan';
@@ -80,47 +83,6 @@ Future<List<PlannedNotification>> loadStoredPlan({SharedPreferences? prefs}) asy
   } catch (_) {
     return const [];
   }
-}
-
-/// Computes liturgy occurrences for up to 60 days in Cairo time.
-List<LiturgyOccurrence> computeLiturgyOccurrences(
-  List<Liturgy> liturgies,
-  List<Season> seasons,
-  tz.TZDateTime cNow,
-) =>
-    occurrencesForDayRange(
-      liturgies: liturgies,
-      seasons: seasons,
-      startDay: cNow,
-      dayCount: 60,
-      startOffset: 0,
-      now: cNow,
-    );
-
-/// Computes meeting occurrences for up to 60 days in Cairo time.
-List<MeetingOccurrence> computeMeetingOccurrences(
-  List<Meeting> meetings,
-  tz.TZDateTime cNow,
-) {
-  final list = <MeetingOccurrence>[];
-  for (final m in meetings) {
-    if (m.weekday == null) continue;
-    for (var d = 0; d < 60; d++) {
-      final targetDay = CairoTime.at(cNow.year, cNow.month, cNow.day + d);
-      if (m.weekday == targetDay.weekday &&
-          isWithinValidityDates(m.validFrom, m.validUntil, targetDay)) {
-        final sMin = parseHm(m.start) ?? 0;
-        final eMin = parseHm(m.end) ?? (sMin + 60);
-        list.add(MeetingOccurrence(
-          m,
-          CairoTime.at(targetDay.year, targetDay.month, targetDay.day, sMin),
-          CairoTime.at(targetDay.year, targetDay.month, targetDay.day, eMin),
-          d,
-        ));
-      }
-    }
-  }
-  return list;
 }
 
 /// Reads cached readings for the rolling 9-day window from storage.
@@ -382,6 +344,9 @@ class NotifyPlanner {
   AppLifecycleListener? _lifecycleListener;
   List<PlannedNotification> _currentPlan = const [];
   String? _currentLang;
+  bool? _lastExactAlarmsAllowed;
+  bool? _lastNotificationsEnabled;
+  bool _checkingResumeCapabilities = false;
   bool _hasScheduledOnce = false;
   bool _isPlanning = false;
   bool _needsAnotherReplan = false;
@@ -399,13 +364,37 @@ class NotifyPlanner {
       try {
         _lifecycleListener = AppLifecycleListener(
           onResume: () {
-            if (!MotionEnv.isTest && defaultTargetPlatform == TargetPlatform.iOS) {
-              scheduleReplan(Duration.zero);
+            if (!MotionEnv.isTest) {
+              if (defaultTargetPlatform == TargetPlatform.iOS) {
+                scheduleReplan(Duration.zero);
+              } else if (defaultTargetPlatform == TargetPlatform.android) {
+                unawaited(_reconcileCapabilitiesOnResume());
+              }
             }
             unawaited(_retryPendingTopicSync());
           },
         );
       } catch (_) {}
+    }
+  }
+
+  Future<void> _reconcileCapabilitiesOnResume() async {
+    if (_disposed || _checkingResumeCapabilities) return;
+    _checkingResumeCapabilities = true;
+    try {
+      final notifier = ref.read(localNotifierProvider);
+      final exactAllowed = await notifier.canScheduleExactAlarms();
+      final notificationsEnabled = await notifier.areNotificationsEnabled();
+      if (_disposed) return;
+      if (!_hasScheduledOnce ||
+          _lastExactAlarmsAllowed != exactAllowed ||
+          _lastNotificationsEnabled != notificationsEnabled) {
+        scheduleReplan(Duration.zero);
+      }
+    } catch (_) {
+      // Ignore transient platform probe errors on resume.
+    } finally {
+      _checkingResumeCapabilities = false;
     }
   }
 
@@ -548,6 +537,8 @@ class NotifyPlanner {
         await sp.remove(notifyPlanStorageKey);
         _currentPlan = const [];
         _currentLang = null;
+        _lastExactAlarmsAllowed = null;
+        _lastNotificationsEnabled = null;
         _hasScheduledOnce = false;
         return const [];
       }
@@ -568,6 +559,7 @@ class NotifyPlanner {
       final notifier = ref.read(localNotifierProvider);
 
       final exactAllowed = await notifier.canScheduleExactAlarms();
+      final notificationsEnabled = await notifier.areNotificationsEnabled();
 
       final liturgyOccurrences = computeLiturgyOccurrences(liturgies, seasons, cNow);
       final meetingOccurrences = computeMeetingOccurrences(meetings, cNow);
@@ -627,6 +619,8 @@ class NotifyPlanner {
 
       _currentPlan = plan;
       _currentLang = pushPrefs.lang;
+      _lastExactAlarmsAllowed = exactAllowed;
+      _lastNotificationsEnabled = notificationsEnabled;
       return plan;
     } finally {
       _isPlanning = false;
@@ -714,14 +708,25 @@ Future<bool> executeReplenishmentTask({
   }
 
   final currentPlan = await loadStoredPlan(prefs: sp);
-
-  // If we still have >= 4 future days scheduled, no replenishment is needed.
-  if (!needsReplenishment(currentPlan, effectiveNow, minRemainingDays: 4)) {
+  final snapshot = await loadPlannerSnapshot(prefs: sp);
+  if (snapshot == null) {
     return true;
   }
 
-  final snapshot = await loadPlannerSnapshot(prefs: sp);
-  if (snapshot == null) {
+  final offered = snapshot.features.pushSettings.offered.toSet();
+  final enabledLocalTypes = snapshot.pushPrefs.types
+      .where((t) => isLocalOwned(t, 'app') && offered.contains(t))
+      .toSet();
+
+  // If enabled daily types and reminders still satisfy the horizon, skip rescheduling.
+  if (!needsReplenishment(
+    currentPlan,
+    effectiveNow,
+    minRemainingDays: 4,
+    enabledTypes: enabledLocalTypes,
+    reminders: snapshot.reminders,
+    reminderSources: snapshot.features.pushSettings.reminderSources,
+  )) {
     return true;
   }
 
