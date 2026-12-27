@@ -21,16 +21,8 @@ import 'package:material_ui/material_ui.dart';
 
 final _easternDigitsRe = RegExp(r'[\u0660-\u0669\u06F0-\u06F9]');
 
-const _donationStringKeys = {
-  'donationMethodsTooMany',
-  'donationMethodTooLong',
-  'donationMethodInvalidMobile',
-  'donationMethodInvalidIban',
-};
-
 const _allowedToArabicDigitsFiles = {
   'lib/domain/rules.dart',
-  'lib/ui/pages/donations_page.dart',
 };
 
 Widget _wrapAr(Widget child) => MaterialApp(
@@ -113,10 +105,10 @@ void main() {
       );
     });
 
-    test('non-donation UI string tables & admin schema labels/hints contain no Eastern Arabic digits', () {
+    test('UI string tables & admin schema labels/hints contain no Eastern Arabic digits', () {
       _expectStringTableWestern(reminderSheetStrings, 'reminderSheetStrings');
       _expectStringTableWestern(installGuideStrings, 'installGuideStrings');
-      _expectStringTableWestern(adminStrings, 'adminStrings', skipKeys: _donationStringKeys);
+      _expectStringTableWestern(adminStrings, 'adminStrings');
       _expectAdminSchemaWestern();
     });
 
@@ -168,12 +160,12 @@ void main() {
       expect(find.text('١ / ٢'), findsNothing);
     });
 
-    test('no non-donation toArabicDigits display calls remain in lib/ while toArabicDigits itself stays intact', () {
+    test('no toArabicDigits display calls remain in lib/ while toArabicDigits itself stays intact', () {
       expect(toArabicDigits('0123456789'), '٠١٢٣٤٥٦٧٨٩');
       expect(normalizeDigits('٠١٢٣٤٥٦٧٨٩'), '0123456789');
 
       final callers = _findNonDonationToArabicDigitsCallers();
-      expect(callers, isEmpty, reason: 'Unexpected non-donation toArabicDigits references: $callers');
+      expect(callers, isEmpty, reason: 'Unexpected toArabicDigits references: $callers');
     });
   });
 }

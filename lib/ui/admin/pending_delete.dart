@@ -333,6 +333,10 @@ class SoftDeleteUndo {
   final void Function() onChanged;
   final ValueChanged<bool>? onBarChanged;
   final bool removeMedia;
+  /// Optional per-item conflict check run in [_undoAll] before restoring a
+  /// pending delete. Returning a non-null message skips restoring that item
+  /// (leaving it soft-deleted) and displays the message after the Undo bar closes.
+  final String? Function(String collection, String id)? undoConflict;
 
   final Map<String, _UndoEntry> _entries = {};
   final Map<String, DateTime> _pendingDeletedAt = {};
@@ -356,6 +360,7 @@ class SoftDeleteUndo {
     required this.onChanged,
     this.onBarChanged,
     this.removeMedia = true,
+    this.undoConflict,
     Duration window = const Duration(seconds: 10),
   }) : _pending = PendingDelete(window: window);
 
@@ -1164,29 +1169,43 @@ class SoftDeleteUndo {
       Future<bool>? inFlight,
       int undoGen,
     })>[];
+    String? conflictMsg;
     for (final pid in ids) {
+      final entry = _entries[pid];
+      final collection = entry?.collection ?? fallbackCollection;
+      final conflict = undoConflict?.call(collection, pid);
+      if (conflict != null) {
+        _pending.undo(pid);
+        _entries.remove(pid);
+        _pendingDeletedAt.remove(pid);
+        conflictMsg = conflict;
+        continue;
+      }
       if (_pending.undo(pid)) {
         final undoGen = (_gen[pid] ?? 0) + 1;
         _gen[pid] = undoGen;
-        final entry = _entries.remove(pid);
+        _entries.remove(pid);
         final deletedAt = _pendingDeletedAt.remove(pid);
         if (deletedAt != null) _undoneCutoffs[pid] = deletedAt;
         _restoringIds.add(pid);
         undone.add((
           id: pid,
           repo: entry?.repo ?? fallbackRepo,
-          collection: entry?.collection ?? fallbackCollection,
+          collection: collection,
           rollback: entry?.rollback,
           inFlight: _inFlightWrites[pid],
           undoGen: undoGen,
         ));
       }
     }
-    if (isMounted() && (prevCtrl != null || undone.isNotEmpty)) onChanged();
+    if (isMounted() && (prevCtrl != null || undone.isNotEmpty || conflictMsg != null)) onChanged();
     // Yield past SnackBarAction._handlePressed()'s trailing hideCurrentSnackBar call
     // so flushed errors are not immediately dismissed as if they were the Undo bar.
     await Future<void>.microtask(() {});
     flushDeferredSnacks(messenger);
+    if (conflictMsg != null) {
+      showSnack(messenger, SnackBar(content: Text(conflictMsg)));
+    }
     if (undone.isEmpty) return;
 
     if (undone.length == 1) {
