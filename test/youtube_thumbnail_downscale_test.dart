@@ -82,8 +82,12 @@ void _registerMediaImageViewTests() {
 
 void _registerFittedCoverTests() {
   testWidgets(
-    'caps cacheWidth to maxWidth and maxHeight * aspectRatio and lays out inside IntrinsicHeight',
+    'caps cacheWidth to maxWidth and retains viewport bound when maxWidth is omitted inside IntrinsicHeight',
     _testFittedCoverCapsAndIntrinsicHeight,
+  );
+  testWidgets(
+    'does not undersample or downscale a 500px FittedCover without maxWidth when maxHeight * aspectRatio is smaller',
+    _testFittedCoverWithoutMaxWidthNoUndersample,
   );
   testWidgets(
     'wide _ActivityCard passes maxWidth: 220 to FittedCover on ActivitiesPage',
@@ -337,9 +341,9 @@ Future<void> _testFittedCoverCapsAndIntrinsicHeight(WidgetTester tester) async {
             SizedBox(
               width: 300,
               child: FittedCover(
-                key: Key('derivedCover'),
+                key: Key('defaultBoundCover'),
                 image: MediaImage.url(_ytMaxres),
-                label: 'Derived Cover',
+                label: 'Default Bound Cover',
                 aspectRatio: 4 / 3,
                 maxHeight: 280,
               ),
@@ -360,11 +364,38 @@ Future<void> _testFittedCoverCapsAndIntrinsicHeight(WidgetTester tester) async {
   expect(cappedView.cacheWidth, 220);
   expect(downscaleYoutubeThumbnailUrl(cappedView.image.url, targetPhysicalPx: cappedView.cacheWidth), _ytMq);
 
-  final derivedView = tester.widget<MediaImageView>(
-    find.descendant(of: find.byKey(const Key('derivedCover')), matching: find.byType(MediaImageView)),
+  final defaultBoundView = tester.widget<MediaImageView>(
+    find.descendant(of: find.byKey(const Key('defaultBoundCover')), matching: find.byType(MediaImageView)),
   );
-  expect(derivedView.cacheWidth, (280 * (4 / 3)).round());
-  expect(downscaleYoutubeThumbnailUrl(derivedView.image.url, targetPhysicalPx: derivedView.cacheWidth), _ytMq);
+  expect(defaultBoundView.cacheWidth, 960);
+  expect(downscaleYoutubeThumbnailUrl(defaultBoundView.image.url, targetPhysicalPx: defaultBoundView.cacheWidth), _ytMaxres);
+}
+
+Future<void> _testFittedCoverWithoutMaxWidthNoUndersample(WidgetTester tester) async {
+  await tester.pumpWidget(
+    _wrap(
+      const SizedBox(
+        width: 500,
+        child: FittedCover(
+          key: Key('wideStretchedCover'),
+          image: MediaImage.url(_ytMaxres),
+          label: 'Meeting Card Cover',
+          aspectRatio: 4 / 3,
+          maxHeight: 280,
+        ),
+      ),
+      size: const Size(500, 800),
+      dpr: 1.0,
+    ),
+  );
+  await tester.pump();
+  expect(tester.takeException(), isNull);
+
+  final view = tester.widget<MediaImageView>(
+    find.descendant(of: find.byKey(const Key('wideStretchedCover')), matching: find.byType(MediaImageView)),
+  );
+  expect(view.cacheWidth, 500);
+  expect(downscaleYoutubeThumbnailUrl(view.image.url, targetPhysicalPx: view.cacheWidth), _ytMaxres);
 }
 
 Future<void> _testWideActivityCardPassesMaxWidth(WidgetTester tester) async {

@@ -231,7 +231,7 @@ class FittedCover extends ConsumerWidget {
     final pal = context.pal;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final viewportW = MediaQuery.sizeOf(context).width.clamp(200.0, 960.0);
-    final slotW = math.min(viewportW, maxWidth ?? (maxHeight * aspectRatio));
+    final slotW = maxWidth != null ? math.min(viewportW, maxWidth!) : viewportW;
     final coverCacheW = (slotW * dpr).round().clamp(1, 1280);
     return EnlargeableImage(
       image: image,
