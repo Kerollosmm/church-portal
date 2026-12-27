@@ -174,6 +174,15 @@ const Map<String, List<String>> _strings = {
     'تم إرسال طلب الحجز بتاريخ {date}. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.',
     'Booking request for {date} sent. The church office will contact you to confirm.',
   ],
+  'contactJumpPhones': ['التليفونات', 'Phones'],
+  'contactJumpAddress': ['العنوان', 'Address'],
+  'contactJumpMap': ['الخريطة', 'Map'],
+  'contactJumpSocial': ['تابعنا', 'Follow us'],
+  'contactJumpStripLabel': ['انتقال سريع لمعلومات الكنيسة', 'Quick jump to parish info'],
+  'contactReceiptTitle': ['تم استلام رسالتك بنجاح', 'Message received'],
+  'contactReceiptTitleBooking': ['تم استلام طلب الحجز', 'Booking request received'],
+  'contactReceiptTitleAnon': ['تم استلام رسالتك بسرية', 'Anonymous message received'],
+  'contactSendAnother': ['إرسال رسالة أخرى', 'Send another message'],
   'sendTimeoutRetry': [
     'لم نتمكن من تأكيد وصول رسالتك بسبب ضعف الاتصال، وقد تصل لاحقًا. لا تُعِد إرسالها (رسالتك ما زالت في النموذج)، واتصل بمكتب الكنيسة للتأكد من وصولها.',
     'We could not confirm that your message arrived (weak connection); it may still arrive. Please do not send it again (it is still in the form) — call the church office to check.'
