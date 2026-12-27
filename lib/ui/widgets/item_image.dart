@@ -106,6 +106,9 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
   bool _inSyncSnap = false;
   Future<Uint8List?>? _bytes;
   String? _failedRemoteUrl;
+  String? _activeRemoteUrl;
+  bool _fallbackToOriginalUrl = false;
+  bool _fallbackScheduled = false;
   int _retryNonce = 0;
   bool? _lastNotifiedError;
   bool _timedOut = false;
@@ -149,21 +152,62 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
     });
   }
 
-  String get _resolvedRemoteUrl => resolveMediaUrl(widget.image.url);
+  int? get _targetPhysicalPx {
+    int? target;
+    for (final v in [widget.coverCacheSize, widget.cacheWidth, widget.cacheHeight]) {
+      if (v != null && v > 0 && (target == null || v > target)) {
+        target = v;
+      }
+    }
+    return target;
+  }
+
+  String get _originalRemoteUrl => resolveMediaUrl(widget.image.url);
+
+  String get _downscaledRemoteUrl =>
+      downscaleYoutubeThumbnailUrl(_originalRemoteUrl, targetPhysicalPx: _targetPhysicalPx);
+
+  bool get _isUsingDownscaledUrl => !_fallbackToOriginalUrl && _downscaledRemoteUrl != _originalRemoteUrl;
+
+  String get _resolvedRemoteUrl => _fallbackToOriginalUrl ? _originalRemoteUrl : _downscaledRemoteUrl;
+
+  void _resetFallbackState() {
+    _fallbackToOriginalUrl = false;
+    _fallbackScheduled = false;
+  }
+
+  void _triggerOriginalUrlFallback() {
+    if (_fallbackToOriginalUrl || _fallbackScheduled || !_isUsingDownscaledUrl) return;
+    _fallbackScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _fallbackScheduled = false;
+      if (!mounted || _fallbackToOriginalUrl) return;
+      setState(() {
+        _fallbackToOriginalUrl = true;
+        _resolve(preserveFallback: true);
+      });
+    });
+  }
 
   @override
   void didUpdateWidget(covariant MediaImageView old) {
     super.didUpdateWidget(old);
-    final retryFailedRemote = widget.image.isRemote && _failedRemoteUrl == _resolvedRemoteUrl;
+    final cacheTargetChanged = old.cacheWidth != widget.cacheWidth ||
+        old.cacheHeight != widget.cacheHeight ||
+        old.coverCacheSize != widget.coverCacheSize;
     if (old.image != widget.image ||
         old.loader != widget.loader ||
-        old.urlLoader != widget.urlLoader ||
-        retryFailedRemote) {
+        old.urlLoader != widget.urlLoader) {
       _resolve();
-    } else if (old.cacheWidth != widget.cacheWidth ||
-        old.cacheHeight != widget.cacheHeight ||
-        old.coverCacheSize != widget.coverCacheSize) {
-      _resetFade();
+    } else if (cacheTargetChanged) {
+      _resetFallbackState();
+      if (widget.image.isRemote && _activeRemoteUrl != _resolvedRemoteUrl) {
+        _resolve();
+      } else {
+        _resetFade();
+      }
+    } else if (widget.image.isRemote && _failedRemoteUrl == _resolvedRemoteUrl) {
+      _resolve();
     }
   }
 
@@ -181,31 +225,41 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
     _fadeCtrl.value = 0;
   }
 
-  void _resolve() {
+  void _resolve({bool preserveFallback = false}) {
+    if (!preserveFallback) _resetFallbackState();
     _failedRemoteUrl = null;
     _timedOut = false;
     _resetFade();
     _startLoadTimerIfNeeded();
     if (widget.image.isRemote) {
-      _bytes = kIsWeb ? null : (widget.urlLoader ?? UrlImageCache.instance.get)(_resolvedRemoteUrl);
+      final url = _resolvedRemoteUrl;
+      _activeRemoteUrl = url;
+      _bytes = kIsWeb ? null : (widget.urlLoader ?? UrlImageCache.instance.get)(url);
       return;
     }
+    _activeRemoteUrl = null;
     final id = widget.image.ownedMediaId;
     final loader = widget.loader;
     _bytes = (id == null || loader == null) ? null : (widget.cache ?? MediaCache.instance).get(id, loader);
   }
 
+  void _evictRemoteUrl(String url) {
+    if (kIsWeb) {
+      final provider = _sizedProvider(
+        NetworkImage(url, webHtmlElementStrategy: WebHtmlElementStrategy.fallback),
+      );
+      PaintingBinding.instance.imageCache.evict(provider);
+    } else {
+      unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(url));
+    }
+  }
+
   void _retry() {
     if (widget.image.isRemote) {
       final url = _resolvedRemoteUrl;
-      if (kIsWeb) {
-        final provider = _sizedProvider(
-          NetworkImage(url, webHtmlElementStrategy: WebHtmlElementStrategy.fallback),
-        );
-        PaintingBinding.instance.imageCache.evict(provider);
-      } else {
-        unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(url));
-      }
+      _evictRemoteUrl(url);
+      final downscaled = _downscaledRemoteUrl;
+      if (downscaled != url) _evictRemoteUrl(downscaled);
     } else {
       final id = widget.image.ownedMediaId;
       if (id != null) {
@@ -303,6 +357,10 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
     if (widget.image.isRemote && !kIsWeb) {
       unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(_resolvedRemoteUrl));
     }
+    if (widget.image.isRemote && _isUsingDownscaledUrl) {
+      _triggerOriginalUrlFallback();
+      return ExcludeSemantics(child: widget.placeholder);
+    }
     _notifyError(true);
     return _buildErrorWidget(context);
   }
@@ -349,13 +407,17 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
     final future = _bytes;
     if (future == null) return ExcludeSemantics(child: widget.placeholder);
     return FutureBuilder<Uint8List?>(
-      key: ValueKey('bytes-$_retryNonce'),
+      key: ValueKey('bytes-${_activeRemoteUrl ?? ''}-$_retryNonce'),
       future: future,
       builder: (context, snap) {
         final data = snap.data;
         if (data == null || data.isEmpty) {
           if (snap.connectionState == ConnectionState.done) {
             _cancelLoadTimer();
+            if (widget.image.isRemote && _isUsingDownscaledUrl) {
+              _triggerOriginalUrlFallback();
+              return ExcludeSemantics(child: widget.placeholder);
+            }
             if (widget.image.isRemote) _failedRemoteUrl = _resolvedRemoteUrl;
             _notifyError(true);
             return _buildErrorWidget(context);

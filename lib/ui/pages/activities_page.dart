@@ -239,6 +239,7 @@ class _ActivityCard extends ConsumerWidget {
                       label: title,
                       aspectRatio: 16 / 10,
                       maxHeight: 160,
+                      maxWidth: 220,
                       enlargeOnTap: detail == null,
                     ),
                   ),
