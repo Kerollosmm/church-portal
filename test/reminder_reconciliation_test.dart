@@ -1,7 +1,10 @@
 // Unit and widget tests for live Cairo-time reminder reconciliation and
 // MyRemindersSection status badges (moved, superseded/changed, paused, expired).
 
+import 'dart:async';
+
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/reminder_store.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
@@ -357,6 +360,130 @@ void main() {
         expectedNext: CairoTime.at(2026, 11, 1, 7 * 60),
       ));
     });
+
+    test('marks past one-off meeting expired instead of moved to next week', () {
+      // Fri 6 Nov 2026 19:00 reconciled on Sat 7 Nov 2026 10:00 Cairo;
+      // the weekly Friday meeting is unchanged (next occurrence is 13 Nov).
+      final now = CairoTime.at(2026, 11, 7, 10 * 60);
+      const fridayMeeting = Meeting(
+        id: 'youth',
+        stage: 'youth',
+        nameAr: 'اجتماع الشباب',
+        nameEn: 'Youth Meeting',
+        weekday: 5, // Friday
+        start: '19:00',
+        end: '21:00',
+      );
+      final pastOneOff = Reminder(
+        eventKey: EventKey.meeting('youth'),
+        occurrence: '2026-11-06',
+        lead: 30,
+        title: const {'ar': 'اجتماع الشباب', 'en': 'Youth Meeting'},
+        startsAt: CairoTime.at(2026, 11, 6, 19 * 60).toUtc(),
+        createdAt: DateTime.utc(2026, 11, 1),
+      );
+
+      final live = reconcileLiveReminders(
+        reminders: [pastOneOff],
+        now: now,
+        liturgies: const [],
+        seasons: const [],
+        meetings: const [fridayMeeting],
+        features: FeatureSettings.defaults,
+      );
+
+      expect(live.reconciled.items.single.state, ReminderState.expired);
+      expect(live.reconciled.expired, [pastOneOff]);
+      expect(live.reconciled.moved, isEmpty);
+    });
+
+    test('applies 60-day horizon guard before moved-meeting fallback', () {
+      final now = CairoTime.at(2026, 11, 7, 10 * 60);
+      // Meeting moved to Saturday, but reminder is a one-off 75 days out.
+      const saturdayMeeting = Meeting(
+        id: 'youth',
+        stage: 'youth',
+        nameAr: 'اجتماع الشباب',
+        nameEn: 'Youth Meeting',
+        weekday: 6, // Saturday
+        start: '19:00',
+        end: '21:00',
+      );
+      final farOneOff = Reminder(
+        eventKey: EventKey.meeting('youth'),
+        occurrence: '2027-01-22',
+        lead: 30,
+        title: const {'ar': 'اجتماع الشباب', 'en': 'Youth Meeting'},
+        startsAt: CairoTime.at(2027, 1, 22, 19 * 60).toUtc(),
+        createdAt: DateTime.utc(2026, 11, 1),
+      );
+      final nearRecurring = Reminder(
+        eventKey: EventKey.meeting('youth'),
+        lead: 30,
+        every: true,
+        title: const {'ar': 'اجتماع الشباب', 'en': 'Youth Meeting'},
+        startsAt: CairoTime.at(2026, 11, 13, 19 * 60).toUtc(),
+        createdAt: DateTime.utc(2026, 11, 1),
+      );
+
+      final live = reconcileLiveReminders(
+        reminders: [farOneOff, nearRecurring],
+        now: now,
+        liturgies: const [],
+        seasons: const [],
+        meetings: const [saturdayMeeting],
+        features: FeatureSettings.defaults,
+      );
+
+      expect(live.reconciled.items[0].state, ReminderState.scheduled);
+      expect(live.reconciled.items[1].state, ReminderState.moved);
+    });
+
+    test('distinguishes authoritative empty schedule from unloaded sources', () {
+      final now = CairoTime.at(2026, 11, 7, 10 * 60);
+      final litReminder = Reminder(
+        eventKey: EventKey.liturgy('sun-1'),
+        lead: 30,
+        every: true,
+        title: const {'ar': 'قداس الأحد', 'en': 'Sunday Mass'},
+        startsAt: CairoTime.at(2026, 11, 8, 7 * 60).toUtc(),
+        createdAt: DateTime.utc(2026, 11, 1),
+      );
+      final meetingReminder = Reminder(
+        eventKey: EventKey.meeting('youth'),
+        lead: 30,
+        every: true,
+        title: const {'ar': 'اجتماع الشباب', 'en': 'Youth Meeting'},
+        startsAt: CairoTime.at(2026, 11, 13, 19 * 60).toUtc(),
+        createdAt: DateTime.utc(2026, 11, 1),
+      );
+
+      final whileLoading = reconcileLiveReminders(
+        reminders: [litReminder, meetingReminder],
+        now: now,
+        liturgies: const [],
+        seasons: const [],
+        meetings: const [],
+        features: FeatureSettings.defaults,
+        liturgiesLoaded: false,
+        meetingsLoaded: false,
+      );
+      expect(whileLoading.reconciled.kept, hasLength(2));
+      expect(whileLoading.reconciled.changed, isEmpty);
+
+      final afterLoadedEmpty = reconcileLiveReminders(
+        reminders: [litReminder, meetingReminder],
+        now: now,
+        liturgies: const [],
+        seasons: const [],
+        meetings: const [],
+        features: FeatureSettings.defaults,
+        liturgiesLoaded: true,
+        meetingsLoaded: true,
+      );
+      expect(afterLoadedEmpty.reconciled.changed, hasLength(2));
+      expect(afterLoadedEmpty.isSuperseded(litReminder), isTrue);
+    });
   });
 
   group('MyRemindersSection reconciled UI (RTL Arabic & LTR English)', () {
@@ -416,6 +543,199 @@ void main() {
         expect(find.text('Expired'), findsOneWidget);
         expect(find.text('Clear expired reminders'), findsOneWidget);
         expect(find.textContaining('\u206608:30 AM\u2069'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'saving a moved one-off updates its occurrence date and replaces the old record',
+      (tester) async {
+        final now = CairoTime.at(2026, 11, 8, 10 * 60);
+        final installEnv = FakeTestInstallEnv();
+        final original = Reminder(
+          eventKey: EventKey.liturgy('dated-1'),
+          occurrence: '2026-11-09',
+          lead: 30,
+          title: const {'ar': 'قداس خاص', 'en': 'Special Mass'},
+          startsAt: CairoTime.at(2026, 11, 9, 7 * 60).toUtc(),
+          createdAt: DateTime.utc(2026, 11, 1),
+        );
+        ReminderStore(env: installEnv).save([original]);
+
+        final movedLiturgy = Liturgy(
+          id: 'dated-1',
+          type: 'mass',
+          nameAr: 'قداس خاص',
+          nameEn: 'Special Mass',
+          date: DateTime.utc(2026, 11, 10),
+          start: '08:30',
+          end: '10:30',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              installEnvProvider.overrideWithValue(installEnv),
+              pushEnvProvider.overrideWithValue(FakeTestPushEnv(permission: 'granted')),
+              localeProvider.overrideWith(() => _FixedLocaleNotifier(const Locale('en'))),
+              nowProvider.overrideWith((_) => Stream.value(now)),
+              liturgiesProvider.overrideWith((_) => Stream.value([movedLiturgy])),
+              seasonsProvider.overrideWith((_) => Stream.value(const <Season>[])),
+              meetingsProvider.overrideWith((_) => Stream.value(const <Meeting>[])),
+              featuresStreamProvider.overrideWith((_) => Stream.value(FeatureSettings.defaults)),
+            ],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: buildTheme(const Locale('en')),
+              home: const Scaffold(
+                body: SingleChildScrollView(child: MyRemindersSection()),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Time changed'), findsOneWidget);
+        await tester.tap(find.text('Special Mass'));
+        await tester.pumpAndSettle();
+
+        final saveBtn = find.byKey(const Key('remindSaveWithoutAlertsBtn'));
+        await tester.ensureVisible(saveBtn);
+        await tester.tap(saveBtn);
+        await tester.pumpAndSettle();
+
+        final saved = ReminderStore(env: installEnv).load();
+        expect(saved, hasLength(1));
+        expect(saved.single.occurrence, '2026-11-10');
+        final savedCairo = CairoTime.fromInstant(saved.single.startsAt);
+        expect([savedCairo.year, savedCairo.month, savedCairo.day, savedCairo.hour, savedCairo.minute],
+            [2026, 11, 10, 8, 30]);
+      },
+    );
+
+    testWidgets(
+      'clear-expired removes only reconciled expired items and preserves moved future reminders',
+      (tester) async {
+        // Now is Nov 9 10:00 Cairo: moved reminder's stored startsAt (Nov 9 07:00)
+        // is already in the past, but its live liturgy moved to Nov 10 08:30.
+        final now = CairoTime.at(2026, 11, 9, 10 * 60);
+        final installEnv = FakeTestInstallEnv();
+        final movedFuture = Reminder(
+          eventKey: EventKey.liturgy('dated-1'),
+          occurrence: '2026-11-09',
+          lead: 30,
+          title: const {'ar': 'قداس مؤجل', 'en': 'Moved Mass'},
+          startsAt: CairoTime.at(2026, 11, 9, 7 * 60).toUtc(),
+          createdAt: DateTime.utc(2026, 11, 1),
+        );
+        final expiredOneOff = Reminder(
+          eventKey: EventKey.liturgy('past-1'),
+          occurrence: '2026-11-05',
+          lead: 30,
+          title: const {'ar': 'قداس منتهي', 'en': 'Expired Mass'},
+          startsAt: CairoTime.at(2026, 11, 5, 7 * 60).toUtc(),
+          createdAt: DateTime.utc(2026, 11, 1),
+        );
+        ReminderStore(env: installEnv).save([movedFuture, expiredOneOff]);
+
+        final movedLiturgy = Liturgy(
+          id: 'dated-1',
+          type: 'mass',
+          nameAr: 'قداس مؤجل',
+          nameEn: 'Moved Mass',
+          date: DateTime.utc(2026, 11, 10),
+          start: '08:30',
+          end: '10:30',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              installEnvProvider.overrideWithValue(installEnv),
+              pushEnvProvider.overrideWithValue(FakeTestPushEnv(permission: 'granted')),
+              localeProvider.overrideWith(() => _FixedLocaleNotifier(const Locale('en'))),
+              nowProvider.overrideWith((_) => Stream.value(now)),
+              liturgiesProvider.overrideWith((_) => Stream.value([movedLiturgy])),
+              seasonsProvider.overrideWith((_) => Stream.value(const <Season>[])),
+              meetingsProvider.overrideWith((_) => Stream.value(const <Meeting>[])),
+              featuresStreamProvider.overrideWith((_) => Stream.value(FeatureSettings.defaults)),
+            ],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: buildTheme(const Locale('en')),
+              home: const Scaffold(
+                body: SingleChildScrollView(child: MyRemindersSection()),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Time changed'), findsOneWidget);
+        expect(find.text('Expired'), findsOneWidget);
+
+        await tester.tap(find.text('Clear expired reminders'));
+        await tester.pumpAndSettle();
+
+        final remaining = ReminderStore(env: installEnv).load();
+        expect(remaining, hasLength(1));
+        expect(remaining.single.eventKey, EventKey.liturgy('dated-1'));
+        expect(find.text('Moved Mass'), findsOneWidget);
+        expect(find.text('Expired Mass'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'MyRemindersSection preserves reminders while streams load and marks changed on empty loaded list',
+      (tester) async {
+        final now = CairoTime.at(2026, 11, 7, 10 * 60);
+        final liturgiesCtrl = StreamController<List<Liturgy>>();
+        addTearDown(liturgiesCtrl.close);
+        final reminder = Reminder(
+          eventKey: EventKey.liturgy('sun-1'),
+          lead: 30,
+          every: true,
+          title: const {'ar': 'قداس الأحد', 'en': 'Sunday Mass'},
+          startsAt: CairoTime.at(2026, 11, 8, 7 * 60).toUtc(),
+          createdAt: DateTime.utc(2026, 11, 1),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              installEnvProvider.overrideWithValue(FakeTestInstallEnv()),
+              pushEnvProvider.overrideWithValue(FakeTestPushEnv(permission: 'granted')),
+              localeProvider.overrideWith(() => _FixedLocaleNotifier(const Locale('en'))),
+              nowProvider.overrideWith((_) => Stream.value(now)),
+              userRemindersProvider.overrideWith(() => _TestRemindersNotifier([reminder])),
+              liturgiesProvider.overrideWith((_) => liturgiesCtrl.stream),
+              seasonsProvider.overrideWith((_) => Stream.value(const <Season>[])),
+              meetingsProvider.overrideWith((_) => Stream.value(const <Meeting>[])),
+              featuresStreamProvider.overrideWith((_) => Stream.value(FeatureSettings.defaults)),
+            ],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: buildTheme(const Locale('en')),
+              home: const Scaffold(
+                body: SingleChildScrollView(child: MyRemindersSection()),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // While liturgiesProvider is still loading, reminder stays scheduled.
+        expect(find.text('Superseded / changed'), findsNothing);
+
+        // Once authoritative empty schedule loads, reminder is marked changed.
+        liturgiesCtrl.add(const []);
+        await tester.pumpAndSettle();
+        expect(find.text('Superseded / changed'), findsOneWidget);
       },
     );
   });

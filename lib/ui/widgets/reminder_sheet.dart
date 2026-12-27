@@ -1033,9 +1033,14 @@ class MyRemindersSection extends ConsumerWidget {
       );
     }
 
-    final liturgies = ref.watch(liturgiesProvider).value ?? const [];
-    final seasons = ref.watch(seasonsProvider).value ?? const [];
-    final meetings = ref.watch(meetingsProvider).value ?? const [];
+    final liturgiesAsync = ref.watch(liturgiesProvider);
+    final seasonsAsync = ref.watch(seasonsProvider);
+    final meetingsAsync = ref.watch(meetingsProvider);
+    final liturgies = liturgiesAsync.value ?? const [];
+    final seasons = seasonsAsync.value ?? const [];
+    final meetings = meetingsAsync.value ?? const [];
+    final liturgiesLoaded = liturgiesAsync.hasValue;
+    final meetingsLoaded = meetingsAsync.hasValue;
     ref.watch(featuresProvider.select((f) => (
           f.dayEvents,
           f.seasonPreset,
@@ -1052,6 +1057,8 @@ class MyRemindersSection extends ConsumerWidget {
         seasons: seasons,
         meetings: meetings,
         features: features,
+        liturgiesLoaded: liturgiesLoaded,
+        meetingsLoaded: meetingsLoaded,
       );
       return _remindersStateKey(live, t);
     }));
@@ -1064,6 +1071,8 @@ class MyRemindersSection extends ConsumerWidget {
       seasons: seasons,
       meetings: meetings,
       features: features,
+      liturgiesLoaded: liturgiesLoaded,
+      meetingsLoaded: meetingsLoaded,
     );
 
     // Pair each reconciled item with its original stored reminder so editing
@@ -1092,9 +1101,10 @@ class MyRemindersSection extends ConsumerWidget {
             if (hasExpired)
               TextButton(
                 style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                onPressed: () => ref
-                    .read(userRemindersProvider.notifier)
-                    .clearExpired(ref.read(nowProvider).value ?? DateTime.now()),
+                onPressed: () => ref.read(userRemindersProvider.notifier).clearExpired(
+                      ref.read(nowProvider).value ?? DateTime.now(),
+                      only: live.reconciled.expired,
+                    ),
                 child: Text(context.tr('myRemindersClearExpired'), style: TextStyle(color: pal.primary)),
               ),
           ],
@@ -1140,7 +1150,7 @@ class MyRemindersSection extends ConsumerWidget {
               statusBadgeText = context.tr('remindStatusPaused');
               statusBadgeTint = pal.muted;
             } else if (state == ReminderState.changed) {
-              leadingIcon = Icons.event_busy;
+              leadingIcon = Icons.warning_amber_rounded;
               leadingColor = pal.alert;
               statusBadgeText = context.tr('remindStatusChanged');
               statusBadgeTint = pal.alert;
@@ -1175,15 +1185,22 @@ class MyRemindersSection extends ConsumerWidget {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
-                  onTap: () => showReminderSheet(
-                    context,
-                    eventKey: original.eventKey,
-                    occurrence: original.occurrence,
-                    title: original.title,
-                    startsAt: effectiveStartsAt,
-                    recurring: original.every,
-                    existing: original,
-                  ),
+                  onTap: () {
+                    final effectiveOccurrence = (!original.every &&
+                            state == ReminderState.moved &&
+                            original.occurrence != null)
+                        ? isoDate(cairoStartsAt)
+                        : original.occurrence;
+                    showReminderSheet(
+                      context,
+                      eventKey: original.eventKey,
+                      occurrence: effectiveOccurrence,
+                      title: original.title,
+                      startsAt: effectiveStartsAt,
+                      recurring: original.every,
+                      existing: original,
+                    );
+                  },
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 48),
                     child: Padding(

@@ -887,9 +887,9 @@ class UserRemindersNotifier extends Notifier<List<Reminder>> {
     state = store.load();
   }
 
-  void clearExpired(DateTime now) {
+  void clearExpired(DateTime now, {Iterable<Reminder>? only}) {
     final store = ref.read(reminderStoreProvider);
-    store.clearExpired(now);
+    store.clearExpired(now, only: only);
     state = store.load();
   }
 }

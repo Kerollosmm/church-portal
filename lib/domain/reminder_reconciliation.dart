@@ -99,6 +99,8 @@ LiveReminderReconciliation reconcileLiveReminders({
   required List<Season> seasons,
   required List<Meeting> meetings,
   required FeatureSettings features,
+  bool liturgiesLoaded = true,
+  bool meetingsLoaded = true,
 }) {
   if (reminders.isEmpty) {
     return const LiveReminderReconciliation(
@@ -157,7 +159,7 @@ LiveReminderReconciliation reconcileLiveReminders({
       }
 
       final seasonReplaced = _seasonReplacesDay(seasons, cTarget);
-      if (inWindow(targetIso) && (liturgies.isNotEmpty || seasonReplaced)) {
+      if (inWindow(targetIso) && (liturgiesLoaded || seasonReplaced)) {
         // Superseded by a season (e.g. Holy Week) or removed from the schedule.
         if (!r.isExpired(now)) {
           supersededReminderIds.add(r.id);
@@ -185,16 +187,42 @@ LiveReminderReconciliation reconcileLiveReminders({
         continue;
       }
 
-      // If the meeting's weekday moved to another day in the upcoming window, surface it as moved.
-      final movedMeeting = meetingOccurrences
-          .where((m) => _meetingMatchesKey(m.meeting, r.eventKey) && m.start.isAfter(now))
+      // Resolve the selected occurrence directly from the meeting definition
+      // before considering another upcoming occurrence as a move, so an
+      // unchanged past one-off (e.g. Nov 6 reconciled on Nov 7) preserves its
+      // expiry instead of matching next week's occurrence (Nov 13).
+      final selectedMeetingDay = CairoTime.at(cTarget.year, cTarget.month, cTarget.day);
+      final selectedOccurrence = meetings
+          .where((m) =>
+              _meetingMatchesKey(m, r.eventKey) &&
+              m.weekday == selectedMeetingDay.weekday &&
+              isWithinValidityDates(m.validFrom, m.validUntil, selectedMeetingDay))
           .toList();
-      if (movedMeeting.isNotEmpty) {
-        currentOccurrences[compositeKey] = movedMeeting.first.start;
+      if (selectedOccurrence.isNotEmpty) {
+        final sMin = parseHm(selectedOccurrence.first.start) ?? 0;
+        currentOccurrences[compositeKey] = CairoTime.at(
+          selectedMeetingDay.year,
+          selectedMeetingDay.month,
+          selectedMeetingDay.day,
+          sMin,
+        );
         continue;
       }
 
-      if (inWindow(targetIso) && meetings.isNotEmpty) {
+      // Only fall back to another upcoming occurrence within the 60-day horizon
+      // when the selected occurrence itself is within that horizon (e.g. the
+      // meeting's weekday moved).
+      if (inWindow(targetIso)) {
+        final movedMeeting = meetingOccurrences
+            .where((m) => _meetingMatchesKey(m.meeting, r.eventKey) && m.start.isAfter(now))
+            .toList();
+        if (movedMeeting.isNotEmpty) {
+          currentOccurrences[compositeKey] = movedMeeting.first.start;
+          continue;
+        }
+      }
+
+      if (inWindow(targetIso) && meetingsLoaded) {
         // Meeting was removed or its validity window ended.
       } else if (!r.isExpired(now)) {
         // Meetings not loaded yet or beyond 60-day horizon: keep as scheduled.
