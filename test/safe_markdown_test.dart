@@ -479,6 +479,43 @@ void main() {
       expect(depth, 0);
     });
 
+    test('preserves tel targets for unrelated digits, Unicode numerals in URLs, and non-matching URL labels', () {
+      // Unrelated digits in a tel: label must not suppress the target phone number.
+      expect(
+        formatAssistantPlainText('[Office 123](tel:+2035368888)'),
+        'Office \u2066123\u2069: \u2066+2035368888\u2069',
+      );
+      // Matching phone digits in the label still deduplicate cleanly.
+      expect(
+        formatAssistantPlainText('[+20 3 536 8888](tel:+2035368888)'),
+        '\u2066+20 3 536 8888\u2069',
+      );
+      expect(
+        formatAssistantPlainText('[مكتب ٢ (+20 3 536 8888)](tel:+2035368888)'),
+        'مكتب \u20662\u2069 (\u2066+20 3 536 8888\u2069)',
+      );
+
+      // URL targets keep Arabic-Indic digits verbatim across links and bare URLs, while prose stays Western.
+      expect(
+        formatAssistantPlainText('عام ٢٠٢٦: [التفاصيل](https://example.org/٢٠٢٦) و https://example.org/٢٠٢٦.'),
+        'عام \u20662026\u2069: التفاصيل: \u2066https://example.org/٢٠٢٦\u2069 و \u2066https://example.org/٢٠٢٦\u2069.',
+      );
+      expect(
+        formatAssistantPlainText('[أخبار ٢٠٢٦](/news/٢٠٢٦)'),
+        'أخبار \u20662026\u2069: \u2066$kCanonicalOrigin/news/٢٠٢٦\u2069',
+      );
+
+      // URL deduplication compares complete URL tokens, not substrings.
+      expect(
+        formatAssistantPlainText('[See https://example.org/news-old](https://example.org/news)'),
+        'See \u2066https://example.org/news-old\u2069: \u2066https://example.org/news\u2069',
+      );
+      expect(
+        formatAssistantPlainText('[See https://example.org/news.](https://example.org/news)'),
+        'See \u2066https://example.org/news\u2069.',
+      );
+    });
+
     test('boundWhatsAppShareText bounds long text safely without splitting surrogate pairs or BiDi isolates', () {
       const short = 'مرحبا 07:00';
       expect(boundWhatsAppShareText(short, maxEncodedLength: 200), short);

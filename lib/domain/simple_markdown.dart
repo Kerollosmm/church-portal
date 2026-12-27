@@ -665,7 +665,8 @@ final _plainTextTokenRe = RegExp(
   r'\u2066([^\u2069]*)\u2069|(https?://[^\s<>]+)|\+?[0-9٠-٩۰-۹]+(?:[:./\-–—][0-9٠-٩۰-۹]+|\s*[\-–—]\s*[0-9٠-٩۰-۹]+|[\s\-][0-9٠-٩۰-۹]+)*',
   caseSensitive: false,
 );
-final _threeDigitsRe = RegExp(r'(?:[0-9].*){3}');
+final _httpUrlTokenRe = RegExp(r'https?://[^\s<>]+', caseSensitive: false);
+final _nonDigitsRe = RegExp(r'[^0-9]+');
 final _trailingColonRe = RegExp(r'[:：]\s*$');
 final _excessBlankLinesRe = RegExp(r'\n{3,}');
 
@@ -673,21 +674,60 @@ final _excessBlankLinesRe = RegExp(r'\n{3,}');
 /// so long replies never exceed browser or intent URL limits.
 const int kMaxWhatsAppEncodedTextLength = 4000;
 
+String _digitsOnly(String s) => normalizeDigits(s).replaceAll(_nonDigitsRe, '');
+
+bool _isHttpUrl(String raw) {
+  final safe = safeLinkTarget(raw);
+  return safe != null && _rawHttpUrlRe.hasMatch(safe.toLowerCase());
+}
+
+bool _urlsEquivalent(String a, String b) {
+  if (a == b) return true;
+  final ua = Uri.tryParse(a);
+  final ub = Uri.tryParse(b);
+  if (ua == null || ub == null) return false;
+  return ua.toString() == ub.toString();
+}
+
+bool _labelContainsExactUrl(String cleanLabel, String resolvedUrl) {
+  for (final m in _httpUrlTokenRe.allMatches(cleanLabel)) {
+    if (_urlsEquivalent(_splitTrailingUrlPunct(m.group(0)!).url, resolvedUrl)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool _labelHasSamePhone(String normalizedLabel, String targetDigits) {
+  if (targetDigits.isEmpty) return false;
+  if (_digitsOnly(normalizedLabel) == targetDigits) return true;
+  for (final m in _plainTextTokenRe.allMatches(normalizedLabel)) {
+    if (m.group(1) != null || m.group(2) != null) continue;
+    if (_digitsOnly(m.group(0)!) == targetDigits) return true;
+  }
+  return false;
+}
+
 String _formatPlainTextTokens(String text) {
   if (text.isEmpty) return '';
-  final replaced = text.replaceAllMapped(_plainTextTokenRe, (m) {
-    final isolated = m.group(1);
-    if (isolated != null) return formatWesternBidi(isolated);
-    final url = m.group(2);
-    if (url != null) {
-      final split = _splitTrailingUrlPunct(url);
-      final safe = safeLinkTarget(split.url);
-      if (safe != null) return '${ltrIsolate(normalizeDigits(safe))}${split.trailing}';
-      return normalizeDigits(url);
-    }
-    return formatWesternBidi(m.group(0)!);
-  });
-  return normalizeDigits(replaced);
+  return text.splitMapJoin(
+    _plainTextTokenRe,
+    onMatch: (m) {
+      final isolated = m.group(1);
+      if (isolated != null) {
+        return _isHttpUrl(isolated) ? ltrIsolate(isolated) : formatWesternBidi(isolated);
+      }
+      final url = m.group(2);
+      if (url != null) {
+        final split = _splitTrailingUrlPunct(url);
+        final safe = safeLinkTarget(split.url);
+        if (safe != null) return '${ltrIsolate(safe)}${split.trailing}';
+        return normalizeDigits(url);
+      }
+      return formatWesternBidi(m.group(0)!);
+    },
+    onNonMatch: normalizeDigits,
+  );
 }
 
 String _formatPlainLink(String rawLabel, String target, {required String origin}) {
@@ -696,19 +736,19 @@ String _formatPlainLink(String rawLabel, String target, {required String origin}
   if (lower.startsWith('tel:')) {
     final number = normalizeDigits(target.substring(4).trim());
     final normalizedLabel = normalizeDigits(cleanLabel);
-    if (_threeDigitsRe.hasMatch(normalizedLabel)) return formatWesternBidi(normalizedLabel);
+    if (_labelHasSamePhone(normalizedLabel, _digitsOnly(number))) {
+      return _formatPlainTextTokens(cleanLabel);
+    }
     final phoneToken = formatWesternBidi(number);
     if (cleanLabel.isEmpty) return phoneToken;
     return _joinLabelAndTarget(_formatPlainTextTokens(cleanLabel), phoneToken);
   }
   final resolvedUrl = target.startsWith('/') ? canonicalShareUrl(path: target, origin: origin) : target;
-  final urlToken = ltrIsolate(normalizeDigits(resolvedUrl));
-  if (cleanLabel.isEmpty ||
-      cleanLabel.toLowerCase() == resolvedUrl.toLowerCase() ||
-      cleanLabel.toLowerCase() == target.toLowerCase()) {
+  final urlToken = ltrIsolate(resolvedUrl);
+  if (cleanLabel.isEmpty || _urlsEquivalent(cleanLabel, resolvedUrl) || cleanLabel == target) {
     return urlToken;
   }
-  if (cleanLabel.toLowerCase().contains(resolvedUrl.toLowerCase())) {
+  if (_labelContainsExactUrl(cleanLabel, resolvedUrl)) {
     return _formatPlainTextTokens(cleanLabel);
   }
   return _joinLabelAndTarget(_formatPlainTextTokens(cleanLabel), urlToken);
@@ -774,7 +814,8 @@ String formatAssistantPlainText(String source, {String origin = kCanonicalOrigin
     out.write(rendered);
     prevKind = block.kind;
   }
-  return normalizeDigits(out.toString())
+  return out
+      .toString()
       .replaceAll(_excessBlankLinesRe, '\n\n')
       .split('\n')
       .map((l) => l.trimRight())
