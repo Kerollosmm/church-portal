@@ -314,4 +314,6 @@ npx firebase-tools emulators:exec --only firestore --project demo-church-portal 
 - مراجعين مطلوبين لبيئة `production` في GitHub.
 - القائمة الكاملة: [`docs/memory-bank/11-open-tasks.md`](../docs/memory-bank/11-open-tasks.md).
 - بعد دمج تغييرات التبرعات المصنّفة (`ADR-228` / `ADR-229`)، ينشر المالك قواعد Firestore (`firebase deploy --only firestore:rules`) ثم يضيف جهات التبرع وأرقام التحويل من `/admin` ← **الإعدادات (للمالك) ← التبرعات** (البذور لا تحتوي على أي أرقام تبرعات).
+- **خطوة تنظيف اختيارية بعد نشر قواعد `PR-24.6` (`firestore.rules`):** تقبل القواعد الجديدة المستندات القديمة في `media/{mediaId}` التي ما زالت بدون حقل `refs` أو بقيمة `refs: null` (غير المرتبطة بالتبرعات) دون قفل لوحة التحكم، بينما تمنع المحررين من حذفها أو تعديل بايتاتها. يمكن للمالك — اختياريًا عند الحاجة — تشغيل أداة فحص الوسائط اليتيمة (**Owner Orphan Sweep** داخل `/admin`) لتحديث `refs` على تلك المستندات القديمة.
+
 

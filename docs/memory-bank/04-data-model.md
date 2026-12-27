@@ -312,7 +312,7 @@ sports, exhibitions`, default `service`), `titleAr` (**req**), `titleEn`, `descA
 (sample).
 
 ### `priests/{id}` — `Priest` (Hideable, orderable)
-`name` (Arabic, **req**), `nameEn`, `photoUrl` (≤500, all empty; legacy, not in the admin form), `image` (optional,
+`name` (Arabic, **req**), `nameEn`, `photoUrl` (≤500, all empty; legacy, not in the admin form; rules accept only `''`, `/media/...`, or `https://...` matching `validImage`), `image` (optional,
 see above), `rank` (`hegumen\|priest`, default `priest`),
 `ordinationDate`, `hegumenDate`, `departedDate` (loose dates ≤10), `status` (`serving\|departed`, **missing =
 serving**), `bioAr/En` (≤5000), meta. Two admin screens over one collection: `priests` (filter `status = serving`) and
@@ -385,12 +385,17 @@ At least one of phone/email must be non-empty. Written in **one batch** with `me
 Admins add `updatedAt/updatedBy` when changing status.
 
 PR #18 (ADR-028) adds: `category` (the id of a `settings/contact` category — `c1…c4` defaults or, since PR #19, a
-stable random id `c[0-9a-z]{1,15}`; must exist and be on), `kind`
+stable random id `c[0-9a-z]{1,15}`; must exist and be on, except `bookingType == 'condolence'` on a hidden legacy
+condolence slot via `isHiddenCondolenceCat`), `kind`
 (`general|booking|complaint|suggestion`, must match the slot), bookings: `bookingType` (subtype key
-`[a-z0-9_-]{1,30}`) + `preferredDate` (`YYYY-MM-DD`, required) + a non-empty `phone`; `anonymous: true` (complaint /
+`[a-z0-9_-]{1,30}`, not in `settings/contact.retiredSubtypes`, and present in slot 7 of the category; disallowed when
+slot 7 is empty) + `preferredDate` (`YYYY-MM-DD`, required) + a non-empty `phone`; `anonymous: true` (complaint /
 suggestion slots that allow it) — then the doc has **only** `category, kind, anonymous, message, lang, status,
-createdAt` (no name / phone / email at all). Admin-only: `status` also `contacted|confirmed|declined` (bookings),
-`adminNotes` (≤ 2000). Messages without `category` (older ones) are general inquiries in the inbox.
+createdAt` (no name / phone / email at all). Since `ADR-TBD (PR-24.6)`, `canCreateContactMessage` also gates all
+creates on `settings/features.sections.contactForm != false` and blocks `bookingType == 'wedding'` under effective
+`weddingBookingOff` (top-level flag + staged/legacy `seasonPreset` window against `request.time`). Admin-only: `status`
+also `contacted|confirmed|declined` (bookings), `adminNotes` (≤ 2000). Messages without `category` (older ones) are
+general inquiries in the inbox.
 
 ### `settings/contact` — `ContactSettings` (`lib/domain/contact_categories.dart`, PR #18, ADR-028)
 `categories: {<id>: string}`, 1–12 entries. **Ids are stable and never reused (PR #19):** the defaults are

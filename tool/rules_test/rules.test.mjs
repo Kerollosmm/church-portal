@@ -372,7 +372,7 @@ describe('optional images', () => {
       dataBase64: 'AAAA', contentType: 'image/webp', w: 800, h: 600, bytes: 3,
       createdAt: serverTimestamp(), createdBy: `${EDITOR}@x.test`, ...extra,
     });
-    await assertSucceeds(setDoc(doc(ed, 'media', 'm1'), media()));
+    await assertSucceeds(setDoc(doc(ed, 'media', 'm1'), media({ refs: ['saints/s1'] })));
     await assertSucceeds(getDoc(doc(db(null), 'media', 'm1')));
     await assertFails(setDoc(doc(db(null), 'media', 'm2'), media()));
     await assertFails(setDoc(doc(db(STRANGER), 'media', 'm2'), media({ createdBy: `${STRANGER}@x.test` })));
@@ -1884,7 +1884,9 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
     await assertFails(updateDoc(doc(ed, 'pages', 'big'), { blocks: [block({ type: 'donation', account: 'CIB 100', instapay: 'church@instapay', wallet: '01012345678' })] }));
     await assertSucceeds(updateDoc(doc(own, 'pages', 'big'), { blocks: [block({ type: 'donation', account: 'CIB 100', instapay: 'church@instapay', wallet: '01012345678' })] }));
     await assertFails(setDoc(doc(ed, 'pages', 'donations-slug'), page({ slug: 'donations' })));
-    await assertSucceeds(updateDoc(doc(ed, 'pages', 'big'), { showInNav: true }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'big'), { showInNav: true }));
+    await assertSucceeds(updateDoc(doc(ed, 'pages', 'big'), { order: 10, updatedAt: serverTimestamp(), updatedBy: `${EDITOR}@x.test` }));
+    await assertSucceeds(updateDoc(doc(own, 'pages', 'big'), { showInNav: true }));
     await assertFails(updateDoc(doc(ed, 'pages', 'big'), { blocks: [] }));
     await assertSucceeds(updateDoc(doc(own, 'pages', 'big'), { blocks: [] }));
     for (const bad of [
@@ -5506,8 +5508,8 @@ describe('donations/{id} (owner-only management, public published reads)', () =>
     await assertSucceeds(updateDoc(doc(own, 'pages', 'donations'), { visible: false }));
     await assertSucceeds(deleteDoc(doc(own, 'pages', 'donations')));
 
-    // Non-reserved page containing a donation block protects blocks and delete from editors,
-    // while still allowing editors to update non-block fields (e.g. titleAr).
+    // Non-reserved page containing a donation block locks all fields from editors except
+    // reorder metadata (order, updatedAt, updatedBy).
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), 'pages', 'custom-support'), {
         slug: 'custom-support',
@@ -5520,7 +5522,14 @@ describe('donations/{id} (owner-only management, public published reads)', () =>
         updatedBy: `${OWNER}@x.test`,
       });
     });
-    await assertSucceeds(updateDoc(doc(ed, 'pages', 'custom-support'), { titleAr: 'دعم محدث' }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { titleAr: 'دعم محدث' }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { startsAt: Timestamp.fromDate(new Date('2026-12-01T00:00:00Z')) }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { endsAt: Timestamp.fromDate(new Date('2026-12-10T00:00:00Z')) }));
+    await assertSucceeds(updateDoc(doc(ed, 'pages', 'custom-support'), {
+      order: 20,
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    }));
     await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { deletedAt: Timestamp.now() }));
     await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { visible: false }));
     await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { slug: 'moved' }));
@@ -6134,3 +6143,363 @@ describe('PR-23.3: sessionFresh, URL parity, validChurch, validMediaRefs, admin_
     await assertSucceeds(setDoc(edRev, rev(EDITOR, 'settings', 'features', { previous: { assistantEnabled: false } })));
   });
 });
+
+describe('PR-24.6: consolidated firestore.rules hardening batch', () => {
+  const S = '\u001f';
+  const SUB = '\u001e';
+  const resetRate = () => env.withSecurityRulesDisabled(async (ctx) => deleteDoc(doc(ctx.firestore(), 'meta', 'contact_rate')));
+  const setFeatures = (data) => env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), 'settings', 'features'), data));
+  const setContact = (data) => env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), 'settings', 'contact'), data));
+  const encCat = ({ kind, on, anon = false, order = 10, labelAr = 'حجز قاعة', labelEn = 'Hall', subtypes = [] }) =>
+    [kind, on ? '1' : '0', anon ? '1' : '0', String(order), labelAr, labelEn, subtypes.join(SUB)].join(S);
+  const sendMsg = (fs, msg) => {
+    const batch = writeBatch(fs);
+    const ref = doc(collection(fs, 'contact_messages'));
+    batch.set(ref, { lang: 'ar', status: 'new', createdAt: serverTimestamp(), ...msg });
+    batch.set(doc(fs, 'meta', 'contact_rate'), { lastAt: serverTimestamp(), lastMsgId: ref.id });
+    return batch.commit();
+  };
+  const bookingBase = {
+    category: 'c2',
+    kind: 'booking',
+    name: 'Mina',
+    phone: '01012345678',
+    email: '',
+    message: 'نريد حجز القاعة',
+    bookingType: 'wedding',
+    preferredDate: '2027-02-14',
+  };
+
+  test('Task 1: settings/features.sections.contactForm == false blocks all contact submissions', async () => {
+    const pub = db(null);
+    await setFeatures({ sections: { contactForm: false } });
+    await assertFails(contactBatch(pub).commit());
+    await assertFails(sendMsg(pub, { category: 'c1', kind: 'general', name: 'Mina', phone: '01012345678', email: '', message: 'Hello there' }));
+    await assertFails(sendMsg(pub, bookingBase));
+    await assertFails(sendMsg(pub, { category: 'c3', kind: 'complaint', anonymous: true, message: 'شكوى بدون اسم' }));
+
+    await setFeatures({ sections: { contactForm: true } });
+    await assertSucceeds(sendMsg(pub, bookingBase));
+    await resetRate();
+    await assertSucceeds(contactBatch(pub).commit());
+  });
+
+  test('Task 1: hidden legacy condolence slot allows condolence only and rejects wedding/untyped/other subtypes', async () => {
+    const pub = db(null);
+    await setContact({
+      categories: {
+        c2: encCat({ kind: 'booking', on: false, subtypes: ['wedding|فرح|Wedding', 'condolence|عزاء|Condolence'] }),
+        c5: encCat({ kind: 'booking', on: false, labelAr: 'حجز أخرى', subtypes: ['other|أخرى|Other'] }),
+      },
+    });
+    await assertSucceeds(sendMsg(pub, { ...bookingBase, bookingType: 'condolence', preferredTime: '18:00', deceasedName: 'المرحوم فؤاد جرجس' }));
+    await resetRate();
+    await assertFails(sendMsg(pub, bookingBase));
+    const { bookingType: _omit, ...untyped } = bookingBase;
+    await assertFails(sendMsg(pub, untyped));
+    await assertFails(sendMsg(pub, { ...bookingBase, category: 'c5', bookingType: 'condolence' }));
+    await assertFails(sendMsg(pub, { ...bookingBase, category: 'c5', bookingType: 'other' }));
+  });
+
+  test('Task 1: active subtype presence in slot 7 and retiredSubtypes exclusion', async () => {
+    const pub = db(null);
+    await setContact({
+      categories: {
+        c2: encCat({ kind: 'booking', on: true, subtypes: ['wedding|فرح|Wedding', 'condolence|عزاء|Condolence', 'legacy_ret|قديم|Old'] }),
+        c6: encCat({ kind: 'booking', on: true, labelAr: 'حجز بلا أنواع', subtypes: [] }),
+      },
+      retiredSubtypes: ['legacy_ret'],
+    });
+    // Valid active subtype and omitted subtype on active slot succeed
+    await assertSucceeds(sendMsg(pub, { ...bookingBase, bookingType: 'wedding' }));
+    await resetRate();
+    const { bookingType: _omit, ...untyped } = bookingBase;
+    await assertSucceeds(sendMsg(pub, untyped));
+    await resetRate();
+
+    // Unknown, partial prefix, empty-slot-7, and retired subtypes fail
+    for (const bad of [
+      { ...bookingBase, bookingType: 'wed' },
+      { ...bookingBase, bookingType: 'unknown_type' },
+      { ...bookingBase, bookingType: 'legacy_ret' },
+      { ...bookingBase, category: 'c6', bookingType: 'wedding' },
+    ]) {
+      await assertFails(sendMsg(pub, bad), JSON.stringify(bad));
+    }
+  });
+
+  test('Task 1: effective weddingBookingOff (top-level + staged/legacy seasonPreset window)', async () => {
+    const pub = db(null);
+    const past = Timestamp.fromMillis(Date.now() - 86400_000 * 3);
+    const futureStart = Timestamp.fromMillis(Date.now() + 86400_000);
+    const futureEnd = Timestamp.fromMillis(Date.now() + 86400_000 * 5);
+    const recentEnd = Timestamp.fromMillis(Date.now() - 60_000);
+
+    // Top-level weddingBookingOff blocks wedding, allows condolence
+    await setFeatures({ weddingBookingOff: true });
+    await assertFails(sendMsg(pub, bookingBase));
+    await assertSucceeds(sendMsg(pub, { ...bookingBase, bookingType: 'condolence' }));
+    await resetRate();
+
+    // Staged preset inside active window blocks wedding even with top-level false
+    await setFeatures({
+      weddingBookingOff: false,
+      seasonPreset: {
+        seasonId: 'lent-1',
+        seasonKey: 'great_lent',
+        startsAt: past,
+        endsAt: futureEnd,
+        options: ['weddingOff'],
+        previous: { weddingBookingOff: false },
+        staged: {},
+      },
+    });
+    await assertFails(sendMsg(pub, bookingBase));
+    await assertSucceeds(sendMsg(pub, { ...bookingBase, bookingType: 'condolence' }));
+    await resetRate();
+
+    // Staged preset before start or after end allows wedding
+    await setFeatures({
+      weddingBookingOff: false,
+      seasonPreset: {
+        seasonId: 'lent-future',
+        seasonKey: 'great_lent',
+        startsAt: futureStart,
+        endsAt: futureEnd,
+        options: ['weddingOff'],
+        previous: { weddingBookingOff: false },
+        staged: {},
+      },
+    });
+    await assertSucceeds(sendMsg(pub, bookingBase));
+    await resetRate();
+
+    await setFeatures({
+      weddingBookingOff: false,
+      seasonPreset: {
+        seasonId: 'lent-expired',
+        seasonKey: 'great_lent',
+        startsAt: past,
+        endsAt: recentEnd,
+        options: ['weddingOff'],
+        previous: { weddingBookingOff: false },
+        staged: {},
+      },
+    });
+    await assertSucceeds(sendMsg(pub, bookingBase));
+    await resetRate();
+
+    // Legacy preset (no staged map): active keeps top-level true; expired restores previous false
+    await setFeatures({
+      weddingBookingOff: true,
+      seasonPreset: {
+        seasonId: 'legacy-active',
+        seasonKey: 'great_lent',
+        startsAt: past,
+        endsAt: futureEnd,
+        options: ['weddingOff'],
+        previous: { weddingBookingOff: false },
+      },
+    });
+    await assertFails(sendMsg(pub, bookingBase));
+
+    await setFeatures({
+      weddingBookingOff: true,
+      seasonPreset: {
+        seasonId: 'legacy-expired',
+        seasonKey: 'great_lent',
+        startsAt: past,
+        endsAt: recentEnd,
+        options: ['weddingOff'],
+        previous: { weddingBookingOff: false },
+      },
+    });
+    await assertSucceeds(sendMsg(pub, bookingBase));
+  });
+
+  test('Task 1: worst-case contact_messages batch (12 categories, 64 retiredSubtypes, staged preset) stays within 7 accesses and 1,000 expressions', async () => {
+    const pub = db(null);
+    const categories = Object.fromEntries(
+      Array.from({ length: 12 }, (_, i) => [
+        `c${i + 1}`,
+        encCat({
+          kind: 'booking',
+          on: true,
+          order: i * 10,
+          labelAr: 'ح'.repeat(80),
+          labelEn: 'H'.repeat(80),
+          subtypes: i === 1
+            ? ['wedding|فرح|Wedding', 'condolence|عزاء|Condolence', ...Array.from({ length: 6 }, (_, j) => `sub_${j}|${'ن'.repeat(60)}|${'E'.repeat(60)}`)]
+            : Array.from({ length: 8 }, (_, j) => `type${j}|${'ع'.repeat(60)}|${'e'.repeat(60)}`),
+        }),
+      ]),
+    );
+    const retiredSubtypes = Array.from({ length: 64 }, (_, i) => `retired_subtype_${i}`);
+    await setContact({ categories, retiredSubtypes });
+    await setFeatures({
+      sections: { contactForm: true },
+      weddingBookingOff: false,
+      seasonPreset: {
+        seasonId: 'lent-worst',
+        seasonKey: 'great_lent',
+        startsAt: Timestamp.fromMillis(Date.now() + 86400_000),
+        endsAt: Timestamp.fromMillis(Date.now() + 86400_000 * 10),
+        options: ['weddingOff', 'live'],
+        previous: { weddingBookingOff: false },
+        staged: { liveUrl: 'https://youtube.com/watch?v=abc123' },
+      },
+    });
+    await assertSucceeds(sendMsg(pub, {
+      ...bookingBase,
+      name: 'ن'.repeat(80),
+      message: 'م'.repeat(1000),
+      preferredTime: '23:59',
+      bookingType: 'wedding',
+    }));
+    await resetRate();
+    await assertSucceeds(sendMsg(pub, {
+      ...bookingBase,
+      name: 'ن'.repeat(80),
+      message: 'م'.repeat(1000),
+      preferredTime: '23:59',
+      bookingType: 'condolence',
+      deceasedName: 'ع'.repeat(80),
+    }));
+  });
+
+  test('Task 3: asymmetric media rules protect pages/donations, bytes, and legacy refs: null docs', async () => {
+    const ed = db(EDITOR);
+    const own = db(OWNER);
+    const baseMedia = (actor, extra = {}) => ({
+      dataBase64: 'AAAA',
+      contentType: 'image/png',
+      w: 10,
+      h: 10,
+      bytes: 3,
+      createdAt: serverTimestamp(),
+      createdBy: `${actor}@x.test`,
+      ...extra,
+    });
+
+    // pages/donations is owner-only; pages/donations-info remains editor-accessible
+    await assertFails(setDoc(doc(ed, 'media', 'm-pd-ed'), baseMedia(EDITOR, { refs: ['pages/donations'] })));
+    await assertSucceeds(setDoc(doc(ed, 'media', 'm-pdi-ed'), baseMedia(EDITOR, { refs: ['pages/donations-info'] })));
+    await assertFails(updateDoc(doc(ed, 'media', 'm-pdi-ed'), { refs: ['pages/donations-info', 'pages/donations'] }));
+    await assertFails(updateDoc(doc(ed, 'media', 'm-pdi-ed'), { dataBase64: 'BBBB' }));
+    await assertSucceeds(setDoc(doc(own, 'media', 'm-pd-own'), baseMedia(OWNER, { refs: ['pages/donations'] })));
+    await assertFails(updateDoc(doc(ed, 'media', 'm-pd-own'), { refs: [] }));
+    await assertFails(deleteDoc(doc(ed, 'media', 'm-pd-own')));
+    await assertSucceeds(updateDoc(doc(own, 'media', 'm-pd-own'), { refs: ['pages/donations', 'saints/s1'] }));
+    await assertSucceeds(deleteDoc(doc(own, 'media', 'm-pd-own')));
+
+    // Creating or mutating refs to null or deleting refs fails even for owner
+    await assertFails(setDoc(doc(own, 'media', 'm-null-create'), baseMedia(OWNER, { refs: null })));
+    await assertFails(updateDoc(doc(own, 'media', 'm-pdi-ed'), { refs: null }));
+    await assertFails(updateDoc(doc(own, 'media', 'm-pdi-ed'), { refs: deleteField() }));
+
+    // Legacy refs: null and ref-less docs: editor cannot delete; owner can update bytes without mutating refs
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'media', 'm-legacy-null'), {
+        dataBase64: 'AAAA',
+        contentType: 'image/png',
+        w: 10,
+        h: 10,
+        bytes: 3,
+        createdAt: Timestamp.now(),
+        createdBy: `${OWNER}@x.test`,
+        refs: null,
+      });
+      await setDoc(doc(ctx.firestore(), 'media', 'm-legacy-absent'), {
+        dataBase64: 'AAAA',
+        contentType: 'image/png',
+        w: 10,
+        h: 10,
+        bytes: 3,
+        createdAt: Timestamp.now(),
+        createdBy: `${OWNER}@x.test`,
+      });
+    });
+    await assertFails(deleteDoc(doc(ed, 'media', 'm-legacy-null')));
+    await assertFails(deleteDoc(doc(ed, 'media', 'm-legacy-absent')));
+    await assertFails(updateDoc(doc(ed, 'media', 'm-legacy-null'), { dataBase64: 'CCCC' }));
+    await assertSucceeds(updateDoc(doc(own, 'media', 'm-legacy-null'), { dataBase64: 'CCCC' }));
+    // Editor may still attach valid refs via refs-only update on a legacy non-donation doc
+    await assertSucceeds(updateDoc(doc(ed, 'media', 'm-legacy-absent'), { refs: ['saints/s1'] }));
+    await assertSucceeds(deleteDoc(doc(ed, 'media', 'm-legacy-absent')));
+    await assertSucceeds(deleteDoc(doc(own, 'media', 'm-legacy-null')));
+  });
+
+  test('Task 4: validNotifyRow blocks U+001F in bodyAr/bodyEn while preserving newlines', async () => {
+    const notifRef = doc(db(EDITOR), 'settings', 'notifications');
+    const row = (bodyAr, bodyEn) =>
+      ['r1', '2026-11-10T10:00:00Z', 'all', 'عنوان', 'Title', bodyAr, bodyEn, '/', 'lit-1'].join(S);
+    await assertSucceeds(setDoc(notifRef, { schedule: [row('سطر ١\nسطر ٢', 'Line 1\nLine 2')] }));
+    await assertFails(setDoc(notifRef, { schedule: [row(`حقن${S}نص`, 'Clean')] }));
+    await assertFails(setDoc(notifRef, { schedule: [row('نظيف', `Inject${S}text`)] }));
+  });
+
+  test('Task 4: ownPriest photoUrl allows empty, /media/..., and https://... (<= 500) and rejects unsafe schemes', async () => {
+    const ed = db(EDITOR);
+    const priest = (photoUrl) => ({ name: 'أبونا مينا', status: 'serving', photoUrl });
+    for (const ok of ['', null, '/media/priests/p1.webp', 'https://example.org/p1.jpg']) {
+      await assertSucceeds(setDoc(doc(ed, 'priests', 'p-ok'), priest(ok)), String(ok));
+    }
+    for (const bad of [
+      'javascript:alert(1)',
+      'data:image/png;base64,AAAA',
+      'http://example.org/p1.jpg',
+      '/media/../secret.webp',
+      `https://example.org/${'a'.repeat(490)}.jpg`,
+    ]) {
+      await assertFails(setDoc(doc(ed, 'priests', 'p-bad'), priest(bad)), bad);
+    }
+  });
+
+  test('Task 4: validDateOrder enforces startsAt < endsAt on entries, pages, and alerts', async () => {
+    const ed = db(EDITOR);
+    const t1 = Timestamp.fromDate(new Date('2026-12-01T10:00:00Z'));
+    const t2 = Timestamp.fromDate(new Date('2026-12-02T10:00:00Z'));
+    const t3 = Timestamp.fromDate(new Date('2026-12-03T10:00:00Z'));
+    const entryDoc = (extra) => ({ categoryId: 'cat-1', titleAr: 'عنصر', ...extra });
+    const pageDoc = (extra) => ({ slug: 'date-order', titleAr: 'صفحة', ...extra });
+    const alertDoc = (extra) => ({ titleAr: 'تنويه', ...extra });
+
+    // Create checks
+    await assertSucceeds(setDoc(doc(ed, 'entries', 'do-e1'), entryDoc({ startsAt: t1, endsAt: t2 })));
+    await assertFails(setDoc(doc(ed, 'entries', 'do-e-eq'), entryDoc({ startsAt: t1, endsAt: t1 })));
+    await assertFails(setDoc(doc(ed, 'entries', 'do-e-rev'), entryDoc({ startsAt: t2, endsAt: t1 })));
+    await assertSucceeds(setDoc(doc(ed, 'entries', 'do-e-open'), entryDoc({ startsAt: t2, endsAt: null })));
+
+    await assertSucceeds(setDoc(doc(ed, 'pages', 'do-p1'), pageDoc({ startsAt: t1, endsAt: t2 })));
+    await assertFails(setDoc(doc(ed, 'pages', 'do-p-eq'), pageDoc({ slug: 'do-p-eq', startsAt: t1, endsAt: t1 })));
+    await assertFails(setDoc(doc(ed, 'pages', 'do-p-rev'), pageDoc({ slug: 'do-p-rev', startsAt: t2, endsAt: t1 })));
+
+    await assertSucceeds(setDoc(doc(ed, 'alerts', 'do-a1'), alertDoc({ startsAt: t1, endsAt: t2 })));
+    await assertFails(setDoc(doc(ed, 'alerts', 'do-a-eq'), alertDoc({ startsAt: t1, endsAt: t1 })));
+    await assertFails(setDoc(doc(ed, 'alerts', 'do-a-rev'), alertDoc({ startsAt: t2, endsAt: t1 })));
+
+    // Single-field updates moving startsAt >= endsAt or endsAt <= startsAt fail; valid moves succeed
+    await assertFails(updateDoc(doc(ed, 'entries', 'do-e1'), { startsAt: t2 }));
+    await assertFails(updateDoc(doc(ed, 'entries', 'do-e1'), { endsAt: t1 }));
+    await assertSucceeds(updateDoc(doc(ed, 'entries', 'do-e1'), { endsAt: t3 }));
+
+    await assertFails(updateDoc(doc(ed, 'pages', 'do-p1'), { startsAt: t3 }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'do-p1'), { endsAt: t1 }));
+    await assertSucceeds(updateDoc(doc(ed, 'pages', 'do-p1'), { endsAt: t3 }));
+
+    await assertFails(updateDoc(doc(ed, 'alerts', 'do-a1'), { startsAt: t3 }));
+    await assertFails(updateDoc(doc(ed, 'alerts', 'do-a1'), { endsAt: t1 }));
+    await assertSucceeds(updateDoc(doc(ed, 'alerts', 'do-a1'), { endsAt: t3 }));
+
+    // Unrelated edits on legacy inverted docs remain allowed (changed-key gating)
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'entries', 'do-e-legacy'), entryDoc({ startsAt: t2, endsAt: t1 }));
+      await setDoc(doc(ctx.firestore(), 'pages', 'do-p-legacy'), pageDoc({ slug: 'do-p-legacy', startsAt: t2, endsAt: t1 }));
+      await setDoc(doc(ctx.firestore(), 'alerts', 'do-a-legacy'), alertDoc({ startsAt: t2, endsAt: t1 }));
+    });
+    await assertSucceeds(updateDoc(doc(ed, 'entries', 'do-e-legacy'), { titleAr: 'عنوان محدث' }));
+    await assertSucceeds(updateDoc(doc(ed, 'pages', 'do-p-legacy'), { titleAr: 'صفحة محدثة' }));
+    await assertSucceeds(updateDoc(doc(ed, 'alerts', 'do-a-legacy'), { titleAr: 'تنويه محدث' }));
+  });
+});
+
