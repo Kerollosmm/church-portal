@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:church_portal/data/readings_store.dart';
+import 'package:church_portal/data/synaxarium_source.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/state/notify_providers.dart';
 import 'package:church_portal/state/readings_providers.dart';
@@ -639,6 +640,49 @@ void main() {
       expect(result, isTrue);
       expect(externalStore.closeCalls, 0);
       expect(externalClient.closeCalls, 0);
+    });
+
+    test('executeReadingsPrefetchTask warms SynaxariumSource for Cairo today without Firestore fallback', () async {
+      final trackingClient = _TrackingClient((req) async {
+        if (req.url.path.endsWith('/today.json')) {
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'days': {
+                '2026-07-16': {
+                  'ar': ['تذكار 16 يوليو'],
+                  'en': ['July 16 commemoration'],
+                },
+              },
+            })),
+            200,
+          );
+        }
+        return http.Response.bytes(utf8.encode(jsonEncode(hostingJson)), 200);
+      });
+
+      // 2026-07-15 21:15Z == 2026-07-16 00:15 EEST (Cairo rollover).
+      final result = await http.runWithClient(
+        () => executeReadingsPrefetchTask(now: DateTime.utc(2026, 7, 15, 21, 15)),
+        () => trackingClient,
+      );
+
+      expect(result, isTrue);
+      expect(trackingClient.closeCalls, 1);
+      final prefs = await SharedPreferences.getInstance();
+      final cached = SynaxariumSource.parse(prefs.getString(SynaxariumSource.storeKey) ?? '');
+      expect(cached.dayOf(DateTime(2026, 7, 16))?.ar, ['تذكار 16 يوليو']);
+    });
+
+    test('executeReadingsPrefetchTask isolates Synaxarium failures and still closes owned ReadingsStore', () async {
+      late _SpyReadingsStore createdStore;
+      final result = await executeReadingsPrefetchTask(
+        now: DateTime.utc(2026, 7, 15, 10, 0),
+        storeFactory: () => createdStore = _SpyReadingsStore(),
+        synaxariumSourceFactory: () => throw StateError('simulated synaxarium failure'),
+      );
+
+      expect(result, isTrue);
+      expect(createdStore.closeCalls, 1);
     });
 
     test('disposing ProviderContainer invokes ReadingsStore.close() via readingsStoreProvider ref.onDispose', () {

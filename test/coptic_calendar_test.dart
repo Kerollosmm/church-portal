@@ -159,6 +159,7 @@ void main() {
       SharedPreferences.setMockInitialValues({SynaxariumSource.storeKey: file('2026-11-01')});
       var gets = 0;
       final src = SynaxariumSource(
+        now: () => DateTime.utc(2026, 11, 4),
         client: MockClient((r) async {
           gets++;
           return http.Response.bytes(utf8.encode(file('2026-11-04')), 200);
@@ -175,6 +176,7 @@ void main() {
       SharedPreferences.setMockInitialValues({SynaxariumSource.storeKey: file('2026-11-04')});
       var gets = 0;
       final src = SynaxariumSource(
+        now: () => DateTime.utc(2026, 11, 4),
         client: MockClient((r) async {
           gets++;
           return http.Response('{}', 200);
@@ -188,6 +190,7 @@ void main() {
     test('non-200: the stored copy is returned', () async {
       SharedPreferences.setMockInitialValues({SynaxariumSource.storeKey: file('2026-11-01')});
       final src = SynaxariumSource(
+        now: () => DateTime.utc(2026, 11, 4),
         client: MockClient((r) async => http.Response('down', 503)),
         prefs: SharedPreferences.getInstance,
       );
@@ -202,6 +205,7 @@ void main() {
       var httpGets = 0;
       var fsGets = 0;
       final src = SynaxariumSource(
+        now: () => DateTime.utc(2026, 11, 19),
         client: MockClient((r) async {
           httpGets++;
           return http.Response.bytes(utf8.encode(file('2026-11-18')), 200);

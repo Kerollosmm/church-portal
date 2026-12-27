@@ -683,13 +683,30 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
     return false;
   }
   if (!ref.mounted) return false;
-  return ref.read(readings_providers.readingsStoreProvider).prefetchForegroundWindow(todayCairo: today);
+  final prefetched =
+      await ref.read(readings_providers.readingsStoreProvider).prefetchForegroundWindow(todayCairo: today);
+  if (!ref.mounted) return prefetched;
+  try {
+    await synaxarium_source.loadLibrary();
+    if (!ref.mounted) return prefetched;
+    await synaxarium_source.SynaxariumSource(
+      isOffline: () {
+        final currentlyOnline = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
+        return !currentlyOnline;
+      },
+      now: () => today,
+    ).load(today);
+  } catch (_) {
+    // Best-effort: never fail Katameros prefetch if Synaxarium warming fails.
+  }
+  return prefetched;
 });
 
 /// The Katameros commemoration (/data/today.json), loaded after the page is
-/// complete and idle; empty in seed mode (no Firebase: offline or tests).
+/// complete and idle; reads cached `today.json` even in seed/offline mode and
+/// gates Firestore single-day fallback on `repositoryProvider.isLive`.
 final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
-  if (!ref.watch(repositoryProvider).isLive) return SynaxariumData.empty;
+  final isLive = ref.watch(repositoryProvider).isLive;
   final date = ref.watch(liturgicalDayProvider.select((d) => d.date));
   await ContentReady.whenIdlePriority(IdlePriority.background);
   if (!ref.mounted) return SynaxariumData.empty;
@@ -700,10 +717,12 @@ final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
   }
   if (!ref.mounted) return SynaxariumData.empty;
   return synaxarium_source.SynaxariumSource(
+    allowFirestoreFallback: isLive,
     isOffline: () {
       final online = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
       return !online;
     },
+    now: () => ref.read(cairoDateProvider),
   ).load(date);
 });
 

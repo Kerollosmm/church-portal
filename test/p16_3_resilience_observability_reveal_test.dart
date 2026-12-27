@@ -247,6 +247,7 @@ void main() {
 
       final src = SynaxariumSource(
         isOffline: () => true,
+        now: () => DateTime.utc(2026, 11, 10),
         client: MockClient((_) async {
           httpGets++;
           return http.Response('err', 500);
@@ -272,6 +273,7 @@ void main() {
 
       final nonConnSrc = SynaxariumSource(
         isOffline: () => false,
+        now: () => DateTime.utc(2026, 11, 10),
         client: MockClient((_) async => http.Response('server error', 500)),
         prefs: SharedPreferences.getInstance,
         firestoreReader: (_) async => throw StateError('permission-denied'),
@@ -285,6 +287,7 @@ void main() {
       captured.clear();
       final connSrc = SynaxariumSource(
         isOffline: () => false,
+        now: () => DateTime.utc(2026, 11, 10),
         client: MockClient((_) async => throw http.ClientException('Failed to fetch')),
         prefs: SharedPreferences.getInstance,
         firestoreReader: (_) async => throw TimeoutException('slow network'),
@@ -302,6 +305,7 @@ void main() {
       });
       final src = SynaxariumSource(
         isOffline: () => false,
+        now: () => DateTime.utc(2026, 11, 10),
         client: MockClient((_) async => http.Response.bytes(
               utf8.encode(_synaxariumJson({
                 '2026-11-06': 'expired-hosting',
@@ -326,12 +330,107 @@ void main() {
       });
       final src = SynaxariumSource(
         isOffline: () => false,
+        now: () => DateTime.utc(2026, 11, 10),
         client: MockClient((_) async => throw StateError('no HTTP expected')),
         prefs: SharedPreferences.getInstance,
       );
       final loaded = await src.load(DateTime.utc(2026, 11, 10));
       expect(loaded.days.keys.toSet(), {'2026-11-10'});
       expect(await _storedSynaxariumKeys(), {'2026-11-10'});
+    });
+
+    test('future-date load retains Cairo yesterday and today across cache hit, Hosting merge, and Firestore merge',
+        () async {
+      DateTime cairoToday() => DateTime.utc(2026, 11, 10, 10, 0);
+
+      // 1. Cache hit for +5 days keeps yesterday (Nov 9) and today (Nov 10), prunes expired (Nov 8).
+      SharedPreferences.setMockInitialValues({
+        SynaxariumSource.storeKey: _synaxariumJson({
+          '2026-11-08': 'expired',
+          '2026-11-09': 'yesterday',
+          '2026-11-10': 'today',
+          '2026-11-15': 'future-cached',
+        }),
+      });
+      final cacheHitSrc = SynaxariumSource(
+        isOffline: () => false,
+        now: cairoToday,
+        client: MockClient((_) async => throw StateError('no HTTP expected')),
+        prefs: SharedPreferences.getInstance,
+      );
+      final cacheHit = await cacheHitSrc.load(DateTime.utc(2026, 11, 15));
+      expect(cacheHit.days.keys.toSet(), {'2026-11-09', '2026-11-10', '2026-11-15'});
+      expect(await _storedSynaxariumKeys(), {'2026-11-09', '2026-11-10', '2026-11-15'});
+
+      // 2. Hosting merge for +4 days keeps yesterday (Nov 9) and today (Nov 10).
+      SharedPreferences.setMockInitialValues({
+        SynaxariumSource.storeKey: _synaxariumJson({
+          '2026-11-08': 'expired',
+          '2026-11-09': 'yesterday',
+          '2026-11-10': 'today',
+        }),
+      });
+      final hostingSrc = SynaxariumSource(
+        isOffline: () => false,
+        now: cairoToday,
+        client: MockClient((_) async => http.Response.bytes(
+              utf8.encode(_synaxariumJson({'2026-11-14': 'future-hosting'})),
+              200,
+            )),
+        prefs: SharedPreferences.getInstance,
+      );
+      final hostingMerged = await hostingSrc.load(DateTime.utc(2026, 11, 14));
+      expect(hostingMerged.days.keys.toSet(), {'2026-11-09', '2026-11-10', '2026-11-14'});
+      expect(await _storedSynaxariumKeys(), {'2026-11-09', '2026-11-10', '2026-11-14'});
+
+      // 3. Firestore fallback merge for +7 days keeps yesterday (Nov 9) and today (Nov 10).
+      SharedPreferences.setMockInitialValues({
+        SynaxariumSource.storeKey: _synaxariumJson({
+          '2026-11-08': 'expired',
+          '2026-11-09': 'yesterday',
+          '2026-11-10': 'today',
+        }),
+      });
+      final fsSrc = SynaxariumSource(
+        isOffline: () => false,
+        now: cairoToday,
+        client: MockClient((_) async => http.Response.bytes(
+              utf8.encode(_synaxariumJson({'2026-11-11': 'tomorrow'})),
+              200,
+            )),
+        prefs: SharedPreferences.getInstance,
+        firestoreReader: (dateIso) async => {
+          'date': dateIso,
+          'synaxariumAr': ['تذكار $dateIso'],
+          'synaxariumEn': ['Commemoration $dateIso'],
+        },
+      );
+      final fsMerged = await fsSrc.load(DateTime.utc(2026, 11, 17));
+      expect(fsMerged.days.keys.toSet(), {'2026-11-09', '2026-11-10', '2026-11-11', '2026-11-17'});
+      expect(await _storedSynaxariumKeys(), {'2026-11-09', '2026-11-10', '2026-11-11', '2026-11-17'});
+    });
+
+    test('allowFirestoreFallback: false skips Firestore fallback when Hosting lacks requested date', () async {
+      SharedPreferences.setMockInitialValues({});
+      var fsGets = 0;
+      final src = SynaxariumSource(
+        isOffline: () => false,
+        allowFirestoreFallback: false,
+        now: () => DateTime.utc(2026, 11, 10),
+        client: MockClient((_) async => http.Response.bytes(
+              utf8.encode(_synaxariumJson({'2026-11-09': 'yesterday'})),
+              200,
+            )),
+        prefs: SharedPreferences.getInstance,
+        firestoreReader: (_) async {
+          fsGets++;
+          throw StateError('Firestore must not be called');
+        },
+      );
+
+      final loaded = await src.load(DateTime.utc(2026, 11, 10));
+      expect(fsGets, 0);
+      expect(loaded.days.keys.toSet(), {'2026-11-09'});
     });
   });
 
