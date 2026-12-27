@@ -711,7 +711,7 @@ void main() {
 
         bool? result;
         store.prefetchForegroundWindow(todayCairo: _cairo('2026-12-10 10:00:00')).then((v) => result = v);
-        // 6 missing days across 3 concurrent workers take 200ms (2 waves of 100ms), far less than 600ms sequential.
+        // 6 missing days across 4 concurrent workers take 200ms (2 waves of 100ms), far less than 600ms sequential.
         async.elapse(const Duration(milliseconds: 250));
 
         expect(result, isTrue);
@@ -724,7 +724,7 @@ void main() {
       });
     });
 
-    test('aborts on ReadingsNetworkError without stamping lastForegroundPrefetchKey', () async {
+    test('aborts on partial ReadingsNetworkError without stamping lastForegroundPrefetchKey', () async {
       SharedPreferences.setMockInitialValues({
         '${ReadingsStore.prefix}2026-12-08': jsonEncode(_readingJson('2026-12-08')),
         '${ReadingsStore.prefix}2026-12-10': jsonEncode(_readingJson('2026-12-10')),
@@ -747,6 +747,26 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
       expect(await store.listCachedDates(), isNot(contains('2026-12-11')));
+    });
+
+    test('does not prune old entries when ReadingsNetworkError aborts before any day is fetched', () async {
+      SharedPreferences.setMockInitialValues({
+        '${ReadingsStore.prefix}2026-12-08': jsonEncode(_readingJson('2026-12-08')),
+        '${ReadingsStore.prefix}2026-12-10': jsonEncode(_readingJson('2026-12-10')),
+      });
+      var decodeCalls = 0;
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        onCacheDecode: (_) => decodeCalls++,
+        client: MockClient((_) async => http.Response('err', 500)),
+      );
+
+      final ok = await store.prefetchForegroundWindow(todayCairo: _cairo('2026-12-10 10:00:00'));
+      expect(ok, isFalse);
+      expect(decodeCalls, 0);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
+      expect(await store.listCachedDates(), ['2026-12-08', '2026-12-10']);
     });
   });
 }
