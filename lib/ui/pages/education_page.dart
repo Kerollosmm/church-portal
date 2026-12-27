@@ -6,6 +6,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/cairo_time.dart';
+import '../../domain/custom_content.dart' show BuiltInSections;
 import '../../domain/education_filter.dart';
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
@@ -105,42 +106,56 @@ class _EducationPageState extends ConsumerState<EducationPage> {
         ]),
       );
 
-  List<Widget> _buildSectionWidgets(BuildContext context, EducationSection section, int todayWeekday) {
+  Widget _buildTimelineRow(List<Meeting> meetings, int i, int todayWeekday) => HighlightTarget(
+        highlighted: widget.highlightId != null && widget.highlightId == meetings[i].id,
+        child: _TimelineItem(
+          meeting: meetings[i],
+          isLast: i == meetings.length - 1,
+          todayWeekday: todayWeekday,
+        ),
+      );
+
+  List<Widget> _buildSectionSlivers(
+    BuildContext context,
+    EducationSection section, {
+    required int todayWeekday,
+    required double maxWidth,
+    required bool eager,
+  }) {
     final title = section.isOther ? context.tr('otherStages') : context.pick(section.labelAr, section.labelEn);
+    final meetings = section.meetings;
+    final Widget body;
+    if (maxWidth >= 600) {
+      body = SliverResponsiveGrid(
+        key: Key('educationGrid-${section.key}'),
+        maxWidth: maxWidth,
+        minItemWidth: 300,
+        maxColumns: 3,
+        eager: eager,
+        itemCount: meetings.length,
+        itemBuilder: (context, i) => HighlightTarget(
+          highlighted: widget.highlightId != null && widget.highlightId == meetings[i].id,
+          child: _MeetingCard(meeting: meetings[i], todayWeekday: todayWeekday),
+        ),
+      );
+    } else if (eager) {
+      body = SliverToBoxAdapter(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [for (var i = 0; i < meetings.length; i++) _buildTimelineRow(meetings, i, todayWeekday)],
+        ),
+      );
+    } else {
+      body = SliverList.builder(
+        itemCount: meetings.length,
+        itemBuilder: (_, i) => _buildTimelineRow(meetings, i, todayWeekday),
+      );
+    }
     return [
-      SectionTitle(title, key: Key('educationHeader-${section.key}'), icon: _groupIcon(section.key)),
-      LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth >= 600) {
-            return ResponsiveGrid(
-              key: Key('educationGrid-${section.key}'),
-              minItemWidth: 300,
-              maxColumns: 3,
-              children: [
-                for (final m in section.meetings)
-                  HighlightTarget(
-                    highlighted: widget.highlightId != null && widget.highlightId == m.id,
-                    child: _MeetingCard(meeting: m, todayWeekday: todayWeekday),
-                  ),
-              ],
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < section.meetings.length; i++)
-                HighlightTarget(
-                  highlighted: widget.highlightId != null && widget.highlightId == section.meetings[i].id,
-                  child: _TimelineItem(
-                    meeting: section.meetings[i],
-                    isLast: i == section.meetings.length - 1,
-                    todayWeekday: todayWeekday,
-                  ),
-                ),
-            ],
-          );
-        },
+      SliverToBoxAdapter(
+        child: SectionTitle(title, key: Key('educationHeader-${section.key}'), icon: _groupIcon(section.key)),
       ),
+      body,
     ];
   }
 
@@ -167,12 +182,15 @@ class _EducationPageState extends ConsumerState<EducationPage> {
   Widget build(BuildContext context) {
     final cairoDate = ref.watch(cairoDateProvider);
     final cairoNow = CairoTime.fromInstant(cairoDate);
-    final meetings = ref.watch(meetingsProvider).value;
+    final meetingsAsync = ref.watch(meetingsProvider);
+    final meetings = meetingsAsync.value;
+    final linked = linkedBuiltInState(ref, BuiltInSections.meetings);
     // FR-E-03: meetings held today (Cairo calendar) get a "Today" badge.
     final todayWeekday = cairoNow.weekday;
+    final eager = (widget.highlightId ?? '').isNotEmpty;
     bool isCurrent(Meeting m) => isMeetingCurrent(m, cairoNow);
     return PageBody(
-      eager: (widget.highlightId ?? '').isNotEmpty,
+      eager: eager,
       header: CustomizablePageHeader(
         pageKey: CustomizablePages.education,
         title: context.tr('education'),
@@ -180,24 +198,32 @@ class _EducationPageState extends ConsumerState<EducationPage> {
         icon: Icons.school_rounded,
         lastUpdated: meetings == null ? null : latestUpdatedAt([for (final m in meetings) m.updatedAt]),
       ),
-      children: [
-        const PageIntro(pageKey: CustomizablePages.education),
-        if (isHolyWeekDate(cairoNow)) _buildPausedNotice(context),
-        AsyncSection<List<Meeting>>(
-          provider: meetingsProvider,
-          retry: meetingsProvider,
+      sliverBuilder: (context, maxWidth) => [
+        sliverBox(const PageIntro(pageKey: CustomizablePages.education), revealKey: 'education-intro'),
+        if (isHolyWeekDate(cairoNow)) SliverToBoxAdapter(child: _buildPausedNotice(context)),
+        ...asyncSlivers<List<Meeting>>(
+          value: meetingsAsync,
+          linked: linked,
+          onRetry: () => ref.invalidate(meetingsProvider),
           isEmpty: (d) => !d.any(isCurrent),
           loading: const SkeletonList(count: 6),
-          builder: (context, meetings) {
+          data: (list) {
             final result = filterEducationMeetings(
-              meetings.where(isCurrent),
+              list.where(isCurrent),
               todayWeekday: todayWeekday,
               selectedFilter: _filter,
             );
-            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (result.showFilterBar) _buildFilterBar(context, result),
-              for (final section in result.sections) ..._buildSectionWidgets(context, section, todayWeekday),
-            ]);
+            return [
+              if (result.showFilterBar) SliverToBoxAdapter(child: _buildFilterBar(context, result)),
+              for (final section in result.sections)
+                ..._buildSectionSlivers(
+                  context,
+                  section,
+                  todayWeekday: todayWeekday,
+                  maxWidth: maxWidth,
+                  eager: eager,
+                ),
+            ];
           },
         ),
       ],

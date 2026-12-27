@@ -53,12 +53,23 @@ class _HighlightTargetState extends State<HighlightTarget> {
     super.didUpdateWidget(oldWidget);
     if (widget.highlighted && !oldWidget.highlighted) {
       _trigger();
+      _attachScrollPosition();
     } else if (!widget.highlighted && oldWidget.highlighted) {
       _clear();
     }
   }
 
+  void _detachScrollPosition() {
+    _scrollPosition?.removeListener(_onScrollPositionChanged);
+    _scrollPosition = null;
+    _lastMaxExtent = null;
+  }
+
   void _attachScrollPosition() {
+    if (!_active) {
+      _detachScrollPosition();
+      return;
+    }
     final next = Scrollable.maybeOf(context)?.position;
     if (next == _scrollPosition) return;
     _scrollPosition?.removeListener(_onScrollPositionChanged);
@@ -73,7 +84,12 @@ class _HighlightTargetState extends State<HighlightTarget> {
 
   void _onTick(Timer timer) {
     if (!mounted) { timer.cancel(); return; }
-    if (++_ticks >= _maxTicks) { timer.cancel(); setState(() => _active = false); return; }
+    if (++_ticks >= _maxTicks) {
+      timer.cancel();
+      _detachScrollPosition();
+      setState(() => _active = false);
+      return;
+    }
     _attachScrollPosition();
     final pos = _scrollPosition;
     if (_userScrolled || pos == null || !pos.hasContentDimensions) return;
@@ -115,12 +131,13 @@ class _HighlightTargetState extends State<HighlightTarget> {
   void _clear() {
     _timer?.cancel();
     _timer = null;
+    _detachScrollPosition();
     if (_active) setState(() => _active = false);
   }
 
   @override
   void dispose() {
-    _scrollPosition?.removeListener(_onScrollPositionChanged);
+    _detachScrollPosition();
     _timer?.cancel();
     super.dispose();
   }

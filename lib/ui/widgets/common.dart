@@ -70,6 +70,7 @@ class _PageSectionScope extends InheritedWidget {
 /// scroll unmounts via [PageStorage] (ADR-203).
 class PageBody extends StatefulWidget {
   final List<Widget> children;
+  final List<Widget> Function(BuildContext context, double maxInnerWidth)? sliverBuilder;
   final Widget? header;
   final double? cacheExtent;
   final bool eager;
@@ -77,7 +78,8 @@ class PageBody extends StatefulWidget {
   final ScrollViewKeyboardDismissBehavior keyboardDismissBehavior;
   const PageBody({
     super.key,
-    required this.children,
+    this.children = const [],
+    this.sliverBuilder,
     this.header,
     this.cacheExtent,
     this.eager = false,
@@ -94,7 +96,32 @@ class _PageBodyState extends State<PageBody> {
 
   static Object _revealStorageKey(Widget child, int index) => child.key ?? ValueKey<int>(index);
 
+  Widget _buildCustomSlivers(String? sid, double maxInnerWidth) {
+    final builder = widget.sliverBuilder!;
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final avail = constraints.crossAxisExtent;
+        final extra = avail > maxInnerWidth ? (avail - maxInnerWidth) / 2 : 0.0;
+        final contentWidth = avail - extra * 2;
+        return SliverPadding(
+          padding: EdgeInsets.symmetric(horizontal: extra),
+          sliver: SliverMainAxisGroup(
+            slivers: [
+              ...builder(context, contentWidth),
+              if (sid != null)
+                if (widget.eager)
+                  SliverToBoxAdapter(child: BuiltInSectionPages(sectionId: sid))
+                else
+                  SliverList.builder(itemCount: 1, itemBuilder: (_, _) => BuiltInSectionPages(sectionId: sid)),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildBodySliver(String? sid, double maxInnerWidth) {
+    if (widget.sliverBuilder != null) return _buildCustomSlivers(sid, maxInnerWidth);
     final children = widget.children;
     if (widget.eager) {
       return SliverToBoxAdapter(
@@ -891,6 +918,50 @@ class NotFoundPage extends ConsumerWidget {
   final hasScheduled = pages.any((p) => p.startsAt != null || p.endsAt != null);
   final now = hasScheduled ? ref.watch(customPagesScheduleNowProvider) : null;
   return (waiting: false, hasPages: BuiltInSections.isNonEmpty(sid, pages, now: now));
+}
+
+/// Wraps a box widget as a sliver, optionally persisting its [Reveal] state.
+Widget sliverBox(Widget child, {Object? revealKey}) => SliverToBoxAdapter(
+      child: revealKey != null ? Reveal(storageKey: revealKey, child: child) : child,
+    );
+
+/// Maps an [AsyncValue] to loading / error / empty / data slivers with the
+/// same linked-page empty-state suppression as [AsyncSection].
+List<Widget> asyncSlivers<T>({
+  required AsyncValue<T> value,
+  required List<Widget> Function(T data) data,
+  VoidCallback? onRetry,
+  Widget? loading,
+  Widget? header,
+  bool Function(T data)? isEmpty,
+  String? emptyMessage,
+  ({bool waiting, bool hasPages}) linked = (waiting: false, hasPages: false),
+}) {
+  List<Widget> withHeader(Widget body) => [
+        if (header != null) SliverToBoxAdapter(child: header),
+        SliverToBoxAdapter(child: body),
+      ];
+  return value.when(
+    skipLoadingOnReload: true,
+    data: (d) {
+      if (isEmpty?.call(d) ?? false) {
+        if (linked.waiting) return [SliverToBoxAdapter(child: loading ?? const SkeletonList())];
+        if (linked.hasPages) return const [];
+        return withHeader(EmptyState(message: emptyMessage));
+      }
+      return [
+        if (header != null) SliverToBoxAdapter(child: header),
+        ...data(d),
+      ];
+    },
+    loading: () {
+      final skeleton = loading ?? const SkeletonList();
+      return header != null && !linked.waiting && !linked.hasPages
+          ? withHeader(skeleton)
+          : [SliverToBoxAdapter(child: skeleton)];
+    },
+    error: (_, _) => withHeader(ErrorState(onRetry: onRetry)),
+  );
 }
 
 /// Renders an AsyncValue with skeleton / error / empty states.
