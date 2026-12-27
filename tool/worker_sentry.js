@@ -47,6 +47,12 @@ function scrubPhoneToken(candidate) {
   return ISO_DATE_RE.test(candidate.trim()) ? candidate : '[REDACTED_PHONE]';
 }
 
+const FCM_TOKEN_RE = /(?:^|:)APA91b[A-Za-z0-9_-]{20,}/;
+
+function scrubTokenRun(candidate) {
+  return candidate.length >= 64 || FCM_TOKEN_RE.test(candidate) ? '[REDACTED_TOKEN]' : candidate;
+}
+
 export function scrubSentryText(raw) {
   return String(raw || 'Unknown error')
     .replace(
@@ -62,13 +68,13 @@ export function scrubSentryText(raw) {
     )
     .replace(/AIza[A-Za-z0-9_-]{35}/g, '[REDACTED_API_KEY]')
     .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[REDACTED_JWT]')
-    .replace(/[A-Z0-9_%+-]+(?:\.[A-Z0-9_%+-]+)*@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi, '[REDACTED_EMAIL]')
+    .replace(/(?<![A-Z0-9_%+.-])[A-Z0-9_%+-]+(?:\.[A-Z0-9_%+-]+)*@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi, '[REDACTED_EMAIL]')
     .replace(
       /(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{0,4}:){2,8}(?:[0-9a-fA-F]{1,4}|(?:\d{1,3}\.){3}\d{1,3}|)(?:%[A-Za-z0-9_.-]+)?(?![0-9a-fA-F:])/g,
       scrubIpv6Token,
     )
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[REDACTED_IP]')
-    .replace(/(?:[A-Za-z0-9_-]+:)?APA91b[A-Za-z0-9_-]{20,}|[A-Za-z0-9:_-]{64,}/g, '[REDACTED_TOKEN]')
+    .replace(/[A-Za-z0-9:_-]{26,}/g, scrubTokenRun)
     .replace(/(?:\+\s*)?[\d\u0660-\u0669\u06F0-\u06F9](?:[\s().-]*[\d\u0660-\u0669\u06F0-\u06F9]){6,}/g, scrubPhoneToken)
     .slice(0, 1000);
 }
