@@ -769,6 +769,27 @@ class AssistantConversation {
         prompt: payload.prompt,
       );
 
+  Future<String?> _callFallbackRecordingFailure(
+    String overloadedModel,
+    String fb,
+    AssistantRequest payload,
+    DateTime now,
+  ) async {
+    if (fallbackCooldown > Duration.zero) {
+      _cooldownUntil[overloadedModel] = now.add(fallbackCooldown);
+    }
+    try {
+      return await _generateWithModel(fb, payload);
+    } catch (e2) {
+      if (isModelUnavailableError(e2, fb)) {
+        _badModels.add(fb);
+      } else if (_isOverloadFallbackError(e2) && fallbackCooldown > Duration.zero) {
+        _cooldownUntil[fb] = now.add(fallbackCooldown);
+      }
+      rethrow;
+    }
+  }
+
   Future<String?> _generateWithOverloadFallback(String model, AssistantRequest payload, DateTime now) async {
     try {
       return await _generateWithModel(model, payload);
@@ -776,19 +797,7 @@ class AssistantConversation {
       if (!_isOverloadFallbackError(e)) rethrow;
       final fb = _overloadFallbackFor(model, now);
       if (fb == null) rethrow;
-      if (fallbackCooldown > Duration.zero) {
-        _cooldownUntil[model] = now.add(fallbackCooldown);
-      }
-      try {
-        return await _generateWithModel(fb, payload);
-      } catch (e2) {
-        if (isModelUnavailableError(e2, fb)) {
-          _badModels.add(fb);
-        } else if (_isOverloadFallbackError(e2) && fallbackCooldown > Duration.zero) {
-          _cooldownUntil[fb] = now.add(fallbackCooldown);
-        }
-        rethrow;
-      }
+      return _callFallbackRecordingFailure(model, fb, payload, now);
     }
   }
 
@@ -799,16 +808,21 @@ class AssistantConversation {
       model = _overloadFallbackFor(model, now) ?? model;
     }
     try {
-      return await _generateWithOverloadFallback(model, payload, now);
+      return await _generateWithModel(model, payload);
     } catch (e) {
-      if (!isModelUnavailableError(e, model)) rethrow;
-      // The admin's model is unknown / retired: fall back to the default (or secondary).
-      _badModels.add(model);
-      final next = (model != defaultModel && !_badModels.contains(defaultModel))
-          ? defaultModel
-          : _overloadFallbackFor(model, now);
-      if (next == null) rethrow;
-      return _generateWithOverloadFallback(next, payload, now);
+      if (isModelUnavailableError(e, model)) {
+        // The admin's model is unknown / retired: fall back to the default (or secondary).
+        _badModels.add(model);
+        final next = (model != defaultModel && !_badModels.contains(defaultModel))
+            ? defaultModel
+            : _overloadFallbackFor(model, now);
+        if (next == null) rethrow;
+        return _generateWithOverloadFallback(next, payload, now);
+      }
+      if (!_isOverloadFallbackError(e)) rethrow;
+      final fb = _overloadFallbackFor(model, now);
+      if (fb == null) rethrow;
+      return _callFallbackRecordingFailure(model, fb, payload, now);
     }
   }
 }

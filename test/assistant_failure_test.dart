@@ -661,6 +661,35 @@ void _registerFailureRenderingTests() {
         );
         expect(stub.requestedModels, ['gemini-3.1-flash-lite'], reason: '${err.code} must not trigger model fallback');
       }
+
+      // If fallback throws model_not_found (404), only fallback is marked bad; primary remains usable after cooldown.
+      final fbMissing = _ModelFallbackStub({
+        'gemini-3.1-flash-lite': Exception('503 overloaded'),
+        'gemini-3.5-flash-lite': Exception('gemini-3.5-flash-lite is not found (404)'),
+      });
+      final fbMissingConv = AssistantConversation(
+        fbMissing,
+        defaultModel: 'gemini-3.1-flash-lite',
+        fallbackModel: 'gemini-3.5-flash-lite',
+        retryDelay: Duration.zero,
+      );
+      await fbMissingConv.ask(
+        'متى القداس؟',
+        settings: AssistantSettings.defaults,
+        instruction: 'INSTR',
+        historyKey: 'k',
+        now: DateTime(2026, 12, 12, 12),
+      );
+      fbMissing.errorByModel.remove('gemini-3.1-flash-lite');
+      final afterCooldown = await fbMissingConv.ask(
+        'متى القداس؟',
+        settings: AssistantSettings.defaults,
+        instruction: 'INSTR',
+        historyKey: 'k',
+        now: DateTime(2026, 12, 12, 12, 6),
+      );
+      expect(afterCooldown.text, 'Fallback reply.');
+      expect(fbMissing.requestedModels.last, 'gemini-3.1-flash-lite');
     });
   });
 }

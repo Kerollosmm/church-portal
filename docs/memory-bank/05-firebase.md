@@ -399,7 +399,7 @@ console.
   allowlisted alongside `GEMINI_MODEL` / `GEMINI_ALLOWED_MODELS` in `wrangler.toml` + `resolveAllowedModels` — `PR-24.7b`):
   the cheapest stable Flash-Lite on <https://firebase.google.com/docs/ai-logic/models> that needs no Blaze
   (checked 3 Nov 2026; `gemini-3.5-flash-lite` is the newer, pricier one). On the Worker (`callGemini`), `503`, transient `429`
-  (excluding billing/daily-quota bodies), and request/body-read `AbortError` retry at most `1x` with jittered delay when wall budget allows;
+  (excluding billing/daily-quota bodies), and network or request/body-read `AbortError` failures retry at most `1x` with jittered delay when wall budget allows;
   on the client (`AssistantConversation`), capacity overload switches once to `fallbackModel` with a 5-minute session cooldown
   while quota/billing/rate-limit codes (`ip_cap_day`, `global_cap`, `upstream_rate_limit`, `upstream_billing`) never switch models,
   and `error_privacy.dart` infers `FirebaseAiException` from SDK text.
