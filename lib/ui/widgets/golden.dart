@@ -245,12 +245,14 @@ class WarmPanel extends StatelessWidget {
 class SealTab extends StatelessWidget {
   final double width;
   final double height;
-  const SealTab({super.key, this.width = 88, this.height = 108});
+  final double? maxSealWidth;
+  const SealTab({super.key, this.width = 88, this.height = 108, this.maxSealWidth});
 
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
     final seal = width * 0.76;
+    final decodeSeal = (maxSealWidth ?? width) * 0.76;
     return ExcludeSemantics(
       child: Container(
       key: const Key('sealTab'),
@@ -291,8 +293,9 @@ class SealTab extends StatelessWidget {
             child: Image.asset(
               ChurchSeal.asset,
               fit: BoxFit.cover,
-              cacheWidth: ChurchSeal.cacheWidthFor(context, seal),
+              cacheWidth: ChurchSeal.cacheWidthFor(context, decodeSeal),
               filterQuality: FilterQuality.medium,
+              gaplessPlayback: true,
               semanticLabel: '',
             ),
           ),

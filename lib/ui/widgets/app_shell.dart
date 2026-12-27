@@ -1001,6 +1001,8 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
         ]),
       ]),
     );
+    final compactScale = wide ? (58.0 / tabW) : 1.0;
+    final sealAnchor = AlignmentDirectional.topStart.resolve(Directionality.of(context));
     final content = FocusScope(
       node: _shellFocusScope,
       child: Focus(
@@ -1021,20 +1023,23 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                 position: _sealSlideAnim,
                 child: FadeTransition(
                   opacity: _sealFadeAnim,
-                  child: RepaintBoundary(
-                    child: IgnorePointer(
-                      ignoring: focusMode,
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: _scrolled,
-                        builder: (context, scrolled, _) => TweenAnimationBuilder<double>(
-                          tween: Tween<double>(end: (wide && scrolled) ? 1.0 : 0.0),
-                          duration: reducedMotionOf(context) ? Duration.zero : const Duration(milliseconds: 200),
-                          curve: Curves.easeOutCubic,
-                          builder: (context, t, _) {
-                            final sealW = wide ? tabW + (58.0 - tabW) * t : tabW;
-                            final sealH = wide ? tabH + ((mainBarH - 8.0) - tabH) * t : tabH;
-                            return SealTabHomeLink(width: sealW, height: sealH, onTap: _goHome);
-                          },
+                  child: IgnorePointer(
+                    ignoring: focusMode,
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _scrolled,
+                      child: RepaintBoundary(
+                        child: SealTabHomeLink(width: tabW, height: tabH, onTap: _goHome),
+                      ),
+                      builder: (context, scrolled, sealChild) => TweenAnimationBuilder<double>(
+                        tween: Tween<double>(end: (wide && scrolled) ? compactScale : 1.0),
+                        duration: reducedMotionOf(context) ? Duration.zero : const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        child: sealChild,
+                        builder: (context, scale, child) => Transform.scale(
+                          key: const Key('sealTabScale'),
+                          scale: scale,
+                          alignment: sealAnchor,
+                          child: child,
                         ),
                       ),
                     ),

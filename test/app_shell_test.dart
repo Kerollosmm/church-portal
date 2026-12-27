@@ -10,6 +10,8 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/widgets/accessible_nav.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
+import 'package:church_portal/ui/widgets/coptic_cross.dart';
+import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:church_portal/ui/widgets/update_banner.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +20,7 @@ import 'package:material_ui/material_ui.dart';
 
 Widget _buildTestApp({
   String initialLocation = '/',
+  Locale locale = const Locale('ar'),
   UpdateDecision? updateDecision,
   AppUpdater? updater,
 }) {
@@ -65,8 +68,8 @@ Widget _buildTestApp({
     ],
     child: MaterialApp.router(
       routerConfig: router,
-      locale: const Locale('ar'),
-      theme: buildTheme(const Locale('ar')),
+      locale: locale,
+      theme: buildTheme(locale),
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
     ),
@@ -316,60 +319,152 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('shrinks desktop logo badge on scroll and restores at top', (tester) async {
-      tester.view.physicalSize = const Size(1366, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
+    testWidgets('shrinks desktop logo badge via GPU scale on scroll and restores at top (RTL & LTR)',
+        (tester) async {
+      for (final locale in const [Locale('ar'), Locale('en')]) {
+        tester.view.physicalSize = const Size(1366, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
 
-      await tester.pumpWidget(_buildTestApp(initialLocation: '/scroll'));
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(_buildTestApp(initialLocation: '/scroll', locale: locale));
+        await tester.pumpAndSettle();
 
-      final initialSeal = tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink));
-      expect(initialSeal.width, closeTo(68.0, 0.1));
-      expect(initialSeal.height, closeTo(72.0, 0.1));
+        final isRtl = locale.languageCode == 'ar';
+        final sealFinder = find.byType(SealTabHomeLink);
+        final scaleFinder = find.byKey(const Key('sealTabScale'));
 
-      await tester.drag(find.byType(ListView), const Offset(0, -300));
-      await tester.pumpAndSettle();
+        final initialWidget = tester.widget<SealTabHomeLink>(sealFinder);
+        expect(initialWidget.width, closeTo(68.0, 0.1));
+        expect(initialWidget.height, closeTo(72.0, 0.1));
+        final initialRect = tester.getRect(sealFinder);
+        expect(initialRect.width, closeTo(68.0, 0.1));
+        final initialMatrix = tester.widget<Transform>(scaleFinder).transform;
+        expect(initialMatrix.storage[0], closeTo(1.0, 0.001));
+        expect(initialMatrix.storage[5], closeTo(1.0, 0.001));
 
-      final scrolledSeal = tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink));
-      expect(scrolledSeal.width, closeTo(58.0, 0.1));
-      expect(scrolledSeal.height, closeTo(68.0, 0.1));
+        await tester.drag(find.byType(ListView), const Offset(0, -300));
+        await tester.pumpAndSettle();
 
-      await tester.drag(find.byType(ListView), const Offset(0, 300));
-      await tester.pumpAndSettle();
+        // Underlying widget dimensions remain invariant; rendered bounds scale uniformly anchored at top-start.
+        final scrolledWidget = tester.widget<SealTabHomeLink>(sealFinder);
+        expect(scrolledWidget.width, closeTo(68.0, 0.1));
+        expect(scrolledWidget.height, closeTo(72.0, 0.1));
+        final scrolledRect = tester.getRect(sealFinder);
+        expect(scrolledRect.width, closeTo(58.0, 0.1));
+        expect(scrolledRect.top, closeTo(initialRect.top, 0.1));
+        if (isRtl) {
+          expect(scrolledRect.right, closeTo(initialRect.right, 0.1));
+        } else {
+          expect(scrolledRect.left, closeTo(initialRect.left, 0.1));
+        }
+        final scrolledMatrix = tester.widget<Transform>(scaleFinder).transform;
+        expect(scrolledMatrix.storage[0], closeTo(58.0 / 68.0, 0.001));
+        expect(scrolledMatrix.storage[5], closeTo(58.0 / 68.0, 0.001));
 
-      final restoredSeal = tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink));
-      expect(restoredSeal.width, closeTo(68.0, 0.1));
-      expect(restoredSeal.height, closeTo(72.0, 0.1));
-      expect(tester.takeException(), isNull);
+        // Tapping the scaled seal still navigates home.
+        await tester.tap(find.byKey(const Key('sealTabHome')));
+        await tester.pumpAndSettle();
+        expect(find.text('HomeScreen'), findsOneWidget);
+
+        // Return to /scroll and verify restore to 1.0 when scrolling back to top.
+        await tester.pumpWidget(_buildTestApp(initialLocation: '/scroll', locale: locale));
+        await tester.pumpAndSettle();
+        await tester.drag(find.byType(ListView), const Offset(0, -300));
+        await tester.pumpAndSettle();
+        await tester.drag(find.byType(ListView), const Offset(0, 300));
+        await tester.pumpAndSettle();
+
+        final restoredRect = tester.getRect(sealFinder);
+        expect(restoredRect.width, closeTo(68.0, 0.1));
+        final restoredMatrix = tester.widget<Transform>(scaleFinder).transform;
+        expect(restoredMatrix.storage[0], closeTo(1.0, 0.001));
+        expect(restoredMatrix.storage[5], closeTo(1.0, 0.001));
+        expect(tester.takeException(), isNull);
+      }
     });
 
-    testWidgets('crossing 24px vertical scroll updates SealTabHomeLink without rebuilding _AppShellState',
+    testWidgets(
+        'crossing 24px vertical scroll scales SealTabHomeLink with zero AppShell/SealTab rebuilds and invariant ResizeImage cache key',
         (tester) async {
-      tester.view.physicalSize = const Size(1366, 800);
-      tester.view.devicePixelRatio = 1.0;
+      // 1366x800 logical desktop viewport at DPR 2.0.
+      tester.view.physicalSize = const Size(2732, 1600);
+      tester.view.devicePixelRatio = 2.0;
       addTearDown(tester.view.reset);
 
       await tester.pumpWidget(_buildTestApp(initialLocation: '/scroll'));
       await tester.pumpAndSettle();
 
+      final sealImgFinder = find.descendant(of: find.byType(SealTab), matching: find.byType(Image));
+      final initialImg = tester.widget<Image>(sealImgFinder);
+      expect(initialImg.gaplessPlayback, isTrue);
+      expect(initialImg.image, isA<ResizeImage>());
+      final expectedCacheWidth = ChurchSeal.cacheWidthFor(tester.element(sealImgFinder), 68.0 * 0.76);
+      expect((initialImg.image as ResizeImage).width, expectedCacheWidth);
+      final initialProvider = initialImg.image;
+
+      // SealTabHomeLink is wrapped directly inside a RepaintBoundary under Transform.scale.
+      expect(
+        find.ancestor(of: find.byType(SealTabHomeLink), matching: find.byType(RepaintBoundary)),
+        findsWidgets,
+      );
+
       var shellRebuilds = 0;
+      var sealTabRebuilds = 0;
       final prevHook = debugOnRebuildDirtyWidget;
       debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
         if (e.widget is AppShell) shellRebuilds++;
+        if (e.widget is SealTab) sealTabRebuilds++;
         prevHook?.call(e, builtOnce);
       };
       addTearDown(() => debugOnRebuildDirtyWidget = prevHook);
 
+      // Scroll down past 24px and step through intermediate frames of the 200ms animation.
       await tester.drag(find.byType(ListView), const Offset(0, -300));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        final frameImg = tester.widget<Image>(sealImgFinder);
+        expect(frameImg.image, equals(initialProvider));
+        expect((frameImg.image as ResizeImage).width, expectedCacheWidth);
+        expect(frameImg.gaplessPlayback, isTrue);
+      }
       await tester.pumpAndSettle();
-      expect(tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink)).width, closeTo(58.0, 0.1));
+      expect(tester.getRect(find.byType(SealTabHomeLink)).width, closeTo(58.0, 0.1));
 
+      // Scroll back to top and step through intermediate frames.
       await tester.drag(find.byType(ListView), const Offset(0, 300));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        final frameImg = tester.widget<Image>(sealImgFinder);
+        expect(frameImg.image, equals(initialProvider));
+        expect((frameImg.image as ResizeImage).width, expectedCacheWidth);
+      }
       await tester.pumpAndSettle();
-      expect(tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink)).width, closeTo(68.0, 0.1));
+      expect(tester.getRect(find.byType(SealTabHomeLink)).width, closeTo(68.0, 0.1));
 
       expect(shellRebuilds, 0, reason: '_AppShellState must not rebuild when crossing 24px vertical scroll');
+      expect(sealTabRebuilds, 0, reason: 'SealTab must not rebuild during the GPU scale scroll transition');
+    });
+
+    testWidgets('reduced motion snaps desktop seal scale immediately with zero animation frames', (tester) async {
+      tester.view.physicalSize = const Size(1366, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(size: Size(1366, 800), disableAnimations: true),
+          child: _buildTestApp(initialLocation: '/scroll'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final scaleFinder = find.byKey(const Key('sealTabScale'));
+      expect(tester.widget<Transform>(scaleFinder).transform.storage[0], closeTo(1.0, 0.001));
+
+      await tester.drag(find.byType(ListView), const Offset(0, -300));
+      // Single pump (no settle): reduced motion uses Duration.zero so it snaps immediately.
+      await tester.pump();
+      expect(tester.widget<Transform>(scaleFinder).transform.storage[0], closeTo(58.0 / 68.0, 0.001));
     });
 
     testWidgets('unrelated MediaQuery viewInsets change does not rebuild AppShell via reducedMotionOf', (tester) async {
