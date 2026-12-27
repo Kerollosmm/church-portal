@@ -14,6 +14,8 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 
+import { registerPr246Tests } from './pr24_6_tests.mjs';
+
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const seed = JSON.parse(readFileSync(join(root, 'assets', 'seed', 'seed.json'), 'utf8'));
 const DATE_FIELDS = new Set(['startsAt', 'endsAt', 'date', 'createdAt']);
@@ -372,7 +374,7 @@ describe('optional images', () => {
       dataBase64: 'AAAA', contentType: 'image/webp', w: 800, h: 600, bytes: 3,
       createdAt: serverTimestamp(), createdBy: `${EDITOR}@x.test`, ...extra,
     });
-    await assertSucceeds(setDoc(doc(ed, 'media', 'm1'), media()));
+    await assertSucceeds(setDoc(doc(ed, 'media', 'm1'), media({ refs: ['saints/s1'] })));
     await assertSucceeds(getDoc(doc(db(null), 'media', 'm1')));
     await assertFails(setDoc(doc(db(null), 'media', 'm2'), media()));
     await assertFails(setDoc(doc(db(STRANGER), 'media', 'm2'), media({ createdBy: `${STRANGER}@x.test` })));
@@ -1884,7 +1886,9 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
     await assertFails(updateDoc(doc(ed, 'pages', 'big'), { blocks: [block({ type: 'donation', account: 'CIB 100', instapay: 'church@instapay', wallet: '01012345678' })] }));
     await assertSucceeds(updateDoc(doc(own, 'pages', 'big'), { blocks: [block({ type: 'donation', account: 'CIB 100', instapay: 'church@instapay', wallet: '01012345678' })] }));
     await assertFails(setDoc(doc(ed, 'pages', 'donations-slug'), page({ slug: 'donations' })));
-    await assertSucceeds(updateDoc(doc(ed, 'pages', 'big'), { showInNav: true }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'big'), { showInNav: true }));
+    await assertSucceeds(updateDoc(doc(ed, 'pages', 'big'), { order: 10, updatedAt: serverTimestamp(), updatedBy: `${EDITOR}@x.test` }));
+    await assertSucceeds(updateDoc(doc(own, 'pages', 'big'), { showInNav: true }));
     await assertFails(updateDoc(doc(ed, 'pages', 'big'), { blocks: [] }));
     await assertSucceeds(updateDoc(doc(own, 'pages', 'big'), { blocks: [] }));
     for (const bad of [
@@ -5506,30 +5510,6 @@ describe('donations/{id} (owner-only management, public published reads)', () =>
     await assertSucceeds(updateDoc(doc(own, 'pages', 'donations'), { visible: false }));
     await assertSucceeds(deleteDoc(doc(own, 'pages', 'donations')));
 
-    // Non-reserved page containing a donation block protects blocks and delete from editors,
-    // while still allowing editors to update non-block fields (e.g. titleAr).
-    await env.withSecurityRulesDisabled(async (ctx) => {
-      await setDoc(doc(ctx.firestore(), 'pages', 'custom-support'), {
-        slug: 'custom-support',
-        titleAr: 'دعم',
-        blocks: ['paragraph\u001fسطر ١\nسطر ٢\u001f\u001f\u001f\u001f\u001f', 'donation\u001fعنوان\u001f\u001f\u001f12345\u001f\u001f'],
-        visible: true,
-        order: 2,
-        deletedAt: null,
-        updatedAt: serverTimestamp(),
-        updatedBy: `${OWNER}@x.test`,
-      });
-    });
-    await assertSucceeds(updateDoc(doc(ed, 'pages', 'custom-support'), { titleAr: 'دعم محدث' }));
-    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { deletedAt: Timestamp.now() }));
-    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { visible: false }));
-    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { slug: 'moved' }));
-    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { blocks: [] }));
-    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { blocks: null }));
-    await assertFails(deleteDoc(doc(ed, 'pages', 'custom-support')));
-    await assertSucceeds(updateDoc(doc(own, 'pages', 'custom-support'), { blocks: [] }));
-    await assertSucceeds(deleteDoc(doc(own, 'pages', 'custom-support')));
-
     // Editor can list filtered admin_revisions excluding donations, but cannot write pages__donations revision
     await assertSucceeds(
       setDoc(doc(ed, 'admin_revisions', 'alerts__a1'), {
@@ -6134,3 +6114,7 @@ describe('PR-23.3: sessionFresh, URL parity, validChurch, validMediaRefs, admin_
     await assertSucceeds(setDoc(edRev, rev(EDITOR, 'settings', 'features', { previous: { assistantEnabled: false } })));
   });
 });
+
+registerPr246Tests({ getEnv: () => env, db, contactBatch, OWNER, EDITOR });
+
+
