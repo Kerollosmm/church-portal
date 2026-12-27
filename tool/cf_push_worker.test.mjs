@@ -391,92 +391,86 @@ describe('cf_push_worker scheduled grounding refresh', () => {
     }
   });
 
-  test('0 15,16 * * * skips grounding refresh when purgeExpiredTrash writes (:batchWrite + admin_revisions pageSize=300) and stays <= 45 subrequests', async () => {
-    const { _resetL1TokenCacheForTesting } = await import('./firestore_rest.js');
-    const { generateKeyPairSync } = await import('node:crypto');
+function _createCron4MockFetch(urls, handleRunQuery) {
+  return async (url, init) => {
+    const s = String(url);
+    const body = typeof init?.body === 'string' ? init.body : '';
+    urls.push({ url: s, method: init?.method || 'GET', body });
+    if (s.includes('oauth2.googleapis.com/token')) {
+      return new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 });
+    }
+    if (s.includes('api.katameros.bible')) {
+      return new Response(JSON.stringify({ readings: [{ title: 'John 3', html: '<p>Verse</p>' }] }), { status: 200 });
+    }
+    if (s.includes(':runQuery')) return handleRunQuery(JSON.parse(body || '{}'));
+    if (s.includes('/documents/')) return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+    if (s.includes(':batchWrite')) {
+      const reqBody = JSON.parse(body || '{}');
+      return new Response(JSON.stringify({ status: (reqBody.writes || []).map(() => ({})) }), { status: 200 });
+    }
+    if (s.includes(':batchGet')) {
+      const reqBody = JSON.parse(body || '{}');
+      return new Response(
+        JSON.stringify((reqBody.documents || []).map((doc) => ({ missing: doc, readTime: '2026-01-01T00:00:00Z' }))),
+        { status: 200 },
+      );
+    }
+    return new Response('{}', { status: 200 });
+  };
+}
+
+async function _runCron4WithMock(clientEmail, handleRunQuery) {
+  const { _resetL1TokenCacheForTesting } = await import('./firestore_rest.js');
+  const { generateKeyPairSync } = await import('node:crypto');
+  _resetL1TokenCacheForTesting();
+  const { privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+  const sa = JSON.stringify({ client_email: clientEmail, private_key: privateKey, project_id: 'test-proj' });
+  const kvMap = new Map([[`oauth_token_${clientEmail}`, JSON.stringify({ token: 'tok', expiresAt: Date.now() + 3600_000 })]]);
+  const fakeKv = {
+    get: async (k, opts) => {
+      const raw = kvMap.get(k) ?? null;
+      return raw == null ? null : (opts?.type === 'json' ? JSON.parse(raw) : raw);
+    },
+    put: async (k, v) => { kvMap.set(k, v); },
+  };
+  const urls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = _createCron4MockFetch(urls, handleRunQuery);
+  const pending = [];
+  try {
+    await worker.scheduled(
+      { cron: '0 15,16 * * *' },
+      { FIREBASE_SERVICE_ACCOUNT: sa, PUSH_KV: fakeKv },
+      { waitUntil: (p) => pending.push(p) },
+    );
+    await Promise.all(pending);
+  } finally {
     _resetL1TokenCacheForTesting();
-    const { privateKey } = generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-    });
-    const sa = JSON.stringify({
-      client_email: 'cron4-skip@test.iam.gserviceaccount.com',
-      private_key: privateKey,
-      project_id: 'test-proj',
-    });
+    globalThis.fetch = origFetch;
+  }
+  return { kvMap, urls };
+}
 
-    const kvMap = new Map([['oauth_token_cron4-skip@test.iam.gserviceaccount.com', JSON.stringify({ token: 'tok', expiresAt: Date.now() + 3600_000 })]]);
-    const fakeKv = {
-      get: async (k, opts) => {
-        const raw = kvMap.get(k) ?? null;
-        if (raw == null) return null;
-        return opts?.type === 'json' ? JSON.parse(raw) : raw;
-      },
-      put: async (k, v) => { kvMap.set(k, v); },
-    };
-
-    const urls = [];
-    const origFetch = globalThis.fetch;
-    globalThis.fetch = async (url, init) => {
-      const s = String(url);
-      urls.push({ url: s, method: init?.method || 'GET', body: typeof init?.body === 'string' ? init.body : '' });
-      if (s.includes('oauth2.googleapis.com/token')) {
-        return new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 });
-      }
-      if (s.includes('api.katameros.bible')) {
-        return new Response(JSON.stringify({ readings: [{ title: 'John 3', html: '<p>God so loved</p>' }] }), { status: 200 });
-      }
-      if (s.includes(':runQuery')) {
-        const body = JSON.parse(init?.body || '{}');
-        if (body.structuredQuery?.from?.[0]?.collectionId === 'alerts') {
-          return new Response(JSON.stringify([
-            {
-              document: {
-                name: 'projects/test-proj/databases/(default)/documents/alerts/old-1',
-                fields: {
-                  deletedAt: { timestampValue: '2020-01-01T00:00:00Z' },
-                  image: { mapValue: { fields: { source: { stringValue: 'inline' }, mediaId: { stringValue: 'm1' } } } },
-                },
-                updateTime: '2026-01-01T00:00:00Z',
-              },
-            },
-          ]), { status: 200 });
-        }
+  test('0 15,16 * * * skips grounding refresh when purgeExpiredTrash writes (:batchWrite + admin_revisions pageSize=300) and stays <= 45 subrequests', async () => {
+    const { kvMap, urls } = await _runCron4WithMock('cron4-skip@test.iam.gserviceaccount.com', (body) => {
+      if (body.structuredQuery?.from?.[0]?.collectionId !== 'alerts') {
         return new Response(JSON.stringify([]), { status: 200 });
       }
-      if (s.includes('/documents/admin_revisions')) {
-        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
-      }
-      if (s.includes('/documents/')) {
-        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
-      }
-      if (s.includes(':batchWrite')) {
-        const reqBody = JSON.parse(init?.body || '{}');
-        return new Response(JSON.stringify({ status: (reqBody.writes || []).map(() => ({})) }), { status: 200 });
-      }
-      if (s.includes(':batchGet')) {
-        const reqBody = JSON.parse(init?.body || '{}');
-        return new Response(
-          JSON.stringify((reqBody.documents || []).map((doc) => ({ missing: doc, readTime: '2026-01-01T00:00:00Z' }))),
-          { status: 200 },
-        );
-      }
-      return new Response('{}', { status: 200 });
-    };
-
-    const pending = [];
-    try {
-      await worker.scheduled(
-        { cron: '0 15,16 * * *' },
-        { FIREBASE_SERVICE_ACCOUNT: sa, PUSH_KV: fakeKv },
-        { waitUntil: (p) => pending.push(p) },
-      );
-      await Promise.all(pending);
-    } finally {
-      _resetL1TokenCacheForTesting();
-      globalThis.fetch = origFetch;
-    }
+      return new Response(JSON.stringify([{
+        document: {
+          name: 'projects/test-proj/databases/(default)/documents/alerts/old-1',
+          fields: {
+            deletedAt: { timestampValue: '2020-01-01T00:00:00Z' },
+            image: { mapValue: { fields: { source: { stringValue: 'inline' }, mediaId: { stringValue: 'm1' } } } },
+          },
+          updateTime: '2026-01-01T00:00:00Z',
+        },
+      }]), { status: 200 });
+    });
 
     assert.equal(kvMap.has('asst:grounding'), false, 'grounding refresh must skip after purgeExpiredTrash writes');
     assert.equal(
@@ -491,81 +485,20 @@ describe('cf_push_worker scheduled grounding refresh', () => {
   });
 
   test('0 15,16 * * * skips grounding refresh when Cron 4 remaining budget is insufficient (< 13)', async () => {
-    const { _resetL1TokenCacheForTesting } = await import('./firestore_rest.js');
-    const { generateKeyPairSync } = await import('node:crypto');
-    _resetL1TokenCacheForTesting();
-    const { privateKey } = generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-    });
-    const sa = JSON.stringify({
-      client_email: 'cron4-cap@test.iam.gserviceaccount.com',
-      private_key: privateKey,
-      project_id: 'test-proj',
-    });
-
-    const kvMap = new Map([['oauth_token_cron4-cap@test.iam.gserviceaccount.com', JSON.stringify({ token: 'tok', expiresAt: Date.now() + 3600_000 })]]);
-    const fakeKv = {
-      get: async (k, opts) => {
-        const raw = kvMap.get(k) ?? null;
-        if (raw == null) return null;
-        return opts?.type === 'json' ? JSON.parse(raw) : raw;
-      },
-      put: async (k, v) => { kvMap.set(k, v); },
-    };
-
-    const urls = [];
     const retryByCol = new Map();
-    const origFetch = globalThis.fetch;
-    globalThis.fetch = async (url, init) => {
-      const s = String(url);
-      urls.push(s);
-      if (s.includes('oauth2.googleapis.com/token')) {
-        return new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 });
+    const { kvMap, urls } = await _runCron4WithMock('cron4-cap@test.iam.gserviceaccount.com', (body) => {
+      const col = body.structuredQuery?.from?.[0]?.collectionId || 'unknown';
+      const seen = (retryByCol.get(col) || 0) + 1;
+      retryByCol.set(col, seen);
+      // Transient 503 retries across 11 collections burn 33 subrequests (+ 2 others + readings) leaving < 13
+      if (col !== 'custom_pages' && col !== 'custom_categories' && seen <= 2) {
+        return new Response('busy', { status: 503 });
       }
-      if (s.includes('api.katameros.bible')) {
-        return new Response(JSON.stringify({ readings: [{ title: 'John 3', html: '<p>Verse</p>' }] }), { status: 200 });
-      }
-      if (s.includes(':runQuery')) {
-        const body = JSON.parse(init?.body || '{}');
-        const col = body.structuredQuery?.from?.[0]?.collectionId || 'unknown';
-        const seen = (retryByCol.get(col) || 0) + 1;
-        retryByCol.set(col, seen);
-        // Transient 503 retries across 11 collections burn 33 subrequests (+ 2 others + readings) leaving < 13
-        if (col !== 'custom_pages' && col !== 'custom_categories' && seen <= 2) {
-          return new Response('busy', { status: 503 });
-        }
-        return new Response(JSON.stringify([]), { status: 200 });
-      }
-      if (s.includes('/documents/')) {
-        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
-      }
-      if (s.includes(':batchGet')) {
-        const reqBody = JSON.parse(init?.body || '{}');
-        return new Response(
-          JSON.stringify((reqBody.documents || []).map((doc) => ({ missing: doc, readTime: '2026-01-01T00:00:00Z' }))),
-          { status: 200 },
-        );
-      }
-      return new Response('{}', { status: 200 });
-    };
-
-    const pending = [];
-    try {
-      await worker.scheduled(
-        { cron: '0 15,16 * * *' },
-        { FIREBASE_SERVICE_ACCOUNT: sa, PUSH_KV: fakeKv },
-        { waitUntil: (p) => pending.push(p) },
-      );
-      await Promise.all(pending);
-    } finally {
-      _resetL1TokenCacheForTesting();
-      globalThis.fetch = origFetch;
-    }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
 
     assert.equal(kvMap.has('asst:grounding'), false, 'grounding refresh must skip when ledger budget < 13');
-    assert.equal(urls.some((u) => u.includes(':batchGet')), false, 'grounding :batchGet must not run when budget < 13');
+    assert.equal(urls.some((u) => u.url.includes(':batchGet')), false, 'grounding :batchGet must not run when budget < 13');
     assert.ok(urls.length <= 45, `Cron 4 total subrequests (${urls.length}) must stay <= 45`);
   });
 });

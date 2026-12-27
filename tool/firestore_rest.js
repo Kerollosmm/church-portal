@@ -217,44 +217,50 @@ export async function getCachedAccessToken(sa, env = null, fetchImpl = fetch, no
   return token;
 }
 
+function _tryPushJsonSlice(items, rawText, start, end) {
+  try {
+    items.push(JSON.parse(rawText.slice(start, end)));
+  } catch {}
+}
+
+function _stepJsonStreamChar(state, rawText, i) {
+  const ch = rawText[i];
+  if (state.inString) {
+    const wasEscaped = state.escaped;
+    state.escaped = !wasEscaped && ch === '\\';
+    state.inString = wasEscaped || ch !== '"';
+    return;
+  }
+  if (ch === '"') {
+    state.inString = true;
+    return;
+  }
+  if (ch === '{') {
+    state.start = state.depth === 0 ? i : state.start;
+    state.depth++;
+    return;
+  }
+  if (ch !== '}' || state.depth <= 0) return;
+  state.depth--;
+  if (state.depth !== 0 || state.start === -1) return;
+  _tryPushJsonSlice(state.items, rawText, state.start, i + 1);
+  state.start = -1;
+}
+
+function _scanFirestoreStreamObjects(rawText) {
+  const state = { items: [], depth: 0, inString: false, escaped: false, start: -1 };
+  for (let i = 0; i < rawText.length; i++) {
+    _stepJsonStreamChar(state, rawText, i);
+  }
+  return state.items;
+}
+
 function _parseFirestoreStreamJson(rawText) {
   try {
     const parsed = JSON.parse(rawText);
     return Array.isArray(parsed) ? parsed : [parsed];
   } catch {
-    const items = [];
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    let start = -1;
-    for (let i = 0; i < rawText.length; i++) {
-      const ch = rawText[i];
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-        } else if (ch === '\\') {
-          escaped = true;
-        } else if (ch === '"') {
-          inString = false;
-        }
-        continue;
-      }
-      if (ch === '"') {
-        inString = true;
-      } else if (ch === '{') {
-        if (depth === 0) start = i;
-        depth++;
-      } else if (ch === '}' && depth > 0) {
-        depth--;
-        if (depth === 0 && start !== -1) {
-          try {
-            items.push(JSON.parse(rawText.slice(start, i + 1)));
-          } catch {}
-          start = -1;
-        }
-      }
-    }
-    return items;
+    return _scanFirestoreStreamObjects(rawText);
   }
 }
 

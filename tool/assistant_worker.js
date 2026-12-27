@@ -974,6 +974,55 @@ function hasRetryBudget(startedAtMs, nowMs, delayMs, budgetMs) {
   return remaining >= GEMINI_RETRY_MIN_HEADROOM_MS;
 }
 
+async function _readGeminiJson(gemini) {
+  try {
+    return { ok: true, data: await gemini.json() };
+  } catch (err) {
+    return { ok: false, err };
+  }
+}
+
+function _formatGeminiJsonOutcome(data) {
+  if (isGeminiSafetyBlocked(data)) {
+    return { ok: false, status: 422, error: 'safety_blocked', detail: 'safety_blocked' };
+  }
+  const text = extractGeminiText(data);
+  return text
+    ? { ok: true, text }
+    : { ok: false, status: 502, error: 'empty_reply', detail: 'Gemini returned empty text' };
+}
+
+async function _attemptGeminiCall(fetchImpl, url, init, timeoutMs, shouldRetry) {
+  let gemini;
+  try {
+    gemini = await fetchWithTimeout(fetchImpl, url, init, timeoutMs);
+  } catch (err) {
+    if (shouldRetry()) return { retry: true, result: null };
+    return { retry: false, result: { ok: false, status: 502, error: 'upstream_unavailable', detail: err } };
+  }
+  if (gemini.ok) {
+    const parsed = await _readGeminiJson(gemini);
+    const result = parsed.ok
+      ? _formatGeminiJsonOutcome(parsed.data)
+      : { ok: false, status: 502, error: 'upstream_unavailable', detail: parsed.err };
+    return { retry: false, result };
+  }
+  const isRetryableStatus = gemini.status === 429 || gemini.status === 503;
+  if (isRetryableStatus && shouldRetry()) {
+    await gemini.body?.cancel?.().catch(() => {});
+    return { retry: true, result: null };
+  }
+  const snippet = await gemini.text().catch(() => '');
+  return {
+    retry: false,
+    result: { ok: false, ...classifyGeminiHttpFailure(gemini.status, snippet), detail: `Gemini HTTP ${gemini.status}` },
+  };
+}
+
+async function _waitRetryDelay(sleep, delayMs) {
+  if (delayMs > 0) await sleep(delayMs);
+}
+
 async function callGemini(fetchImpl, apiKey, payload, opts = {}) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${payload.model}:generateContent`;
   const init = {
@@ -984,45 +1033,20 @@ async function callGemini(fetchImpl, apiKey, payload, opts = {}) {
   const { nowMs, sleep, budgetMs, delayMs } = resolveRetryTiming(opts);
   const startedAtMs = nowMs();
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const remainingBudget = budgetMs - (nowMs() - startedAtMs);
-    const timeoutMs = attempt === 0
-      ? GEMINI_FETCH_TIMEOUT_MS
-      : Math.min(GEMINI_FETCH_TIMEOUT_MS, Math.max(1000, remainingBudget));
-    let gemini;
-    try {
-      gemini = await fetchWithTimeout(fetchImpl, url, init, timeoutMs);
-    } catch (err) {
-      if (attempt === 0 && hasRetryBudget(startedAtMs, nowMs, delayMs, budgetMs)) {
-        if (delayMs > 0) await sleep(delayMs);
-        continue;
-      }
-      return { ok: false, status: 502, error: 'upstream_unavailable', detail: err };
-    }
-    if (!gemini.ok) {
-      const retryableStatus = gemini.status === 429 || gemini.status === 503;
-      if (attempt === 0 && retryableStatus && hasRetryBudget(startedAtMs, nowMs, delayMs, budgetMs)) {
-        await gemini.body?.cancel?.().catch(() => {});
-        if (delayMs > 0) await sleep(delayMs);
-        continue;
-      }
-      const snippet = await gemini.text().catch(() => '');
-      const classified = classifyGeminiHttpFailure(gemini.status, snippet);
-      return { ok: false, ...classified, detail: `Gemini HTTP ${gemini.status}` };
-    }
-    try {
-      const data = await gemini.json();
-      if (isGeminiSafetyBlocked(data)) {
-        return { ok: false, status: 422, error: 'safety_blocked', detail: 'safety_blocked' };
-      }
-      const text = extractGeminiText(data);
-      return text
-        ? { ok: true, text }
-        : { ok: false, status: 502, error: 'empty_reply', detail: 'Gemini returned empty text' };
-    } catch (err) {
-      return { ok: false, status: 502, error: 'upstream_unavailable', detail: err };
-    }
-  }
+  const first = await _attemptGeminiCall(
+    fetchImpl,
+    url,
+    init,
+    GEMINI_FETCH_TIMEOUT_MS,
+    () => hasRetryBudget(startedAtMs, nowMs, delayMs, budgetMs),
+  );
+  if (!first.retry) return first.result;
+
+  await _waitRetryDelay(sleep, delayMs);
+  const remainingBudget = budgetMs - (nowMs() - startedAtMs);
+  const retryTimeoutMs = Math.min(GEMINI_FETCH_TIMEOUT_MS, Math.max(1000, remainingBudget));
+  const second = await _attemptGeminiCall(fetchImpl, url, init, retryTimeoutMs, () => false);
+  return second.result;
 }
 
 function resolveClientIp(request, opts) {

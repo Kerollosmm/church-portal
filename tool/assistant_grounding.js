@@ -1002,47 +1002,53 @@ function _unpackSubPair(raw) {
   return { first: s.slice(0, idx).trim(), second: s.slice(idx + 1).replaceAll(BLOCK_SUB_SEP, '').trim() };
 }
 
-function decodePageBlock(raw) {
-  let b;
-  if (typeof raw === 'string') {
-    const p = raw.split(BLOCK_FIELD_SEP);
-    if (p.length !== 7) return null;
-    b = { type: p[0], textAr: p[1], textEn: p[2], url: p[3].trim(), account: p[4], instapay: p[5], wallet: p[6] };
-  } else if (raw && typeof raw === 'object') {
-    b = { ...raw };
-  } else {
-    return null;
+function _parseRawPageBlock(raw) {
+  if (typeof raw !== 'string') {
+    return raw && typeof raw === 'object' ? { ...raw } : null;
   }
+  const p = raw.split(BLOCK_FIELD_SEP);
+  if (p.length !== 7) return null;
+  return { type: p[0], textAr: p[1], textEn: p[2], url: p[3].trim(), account: p[4], instapay: p[5], wallet: p[6] };
+}
 
+function _decodeListBlockItems(textAr, textEn) {
+  const arParts = str(textAr).split(BLOCK_SUB_SEP);
+  const enParts = textEn ? str(textEn).split(BLOCK_SUB_SEP) : [];
+  const total = Math.max(arParts.length, enParts.length);
+  return Array.from({ length: total }, (_, i) => ({
+    ar: _cleanSeg(arParts[i]),
+    en: _cleanSeg(enParts[i]),
+  })).filter((item) => item.ar || item.en);
+}
+
+function _decodeDonationBlockFields(b) {
+  const accParts = str(b.account).split(BLOCK_SUB_SEP);
+  const arNotes = _unpackSubPair(b.textAr);
+  const enNotes = _unpackSubPair(b.textEn);
+  return {
+    account: _cleanSeg(accParts[0]),
+    bank: _cleanSeg(accParts[1]) || str(b.bank),
+    iban: _cleanSeg(accParts[2]) || str(b.iban),
+    instapay: str(b.instapay).trim(),
+    wallet: str(b.wallet).trim(),
+    notesAr: str(b.notesAr) || arNotes.first,
+    notesEn: str(b.notesEn) || enNotes.first,
+    warningAr: str(b.warningAr) || arNotes.second,
+    warningEn: str(b.warningEn) || enNotes.second,
+  };
+}
+
+function decodePageBlock(raw) {
+  const b = _parseRawPageBlock(raw);
+  if (!b) return null;
   if (b.type === 'list' && asList(b.listItems).length === 0) {
-    const arParts = str(b.textAr).split(BLOCK_SUB_SEP);
-    const enParts = b.textEn ? str(b.textEn).split(BLOCK_SUB_SEP) : [];
-    const listItems = [];
-    for (let i = 0; i < Math.max(arParts.length, enParts.length); i++) {
-      const ar = _cleanSeg(arParts[i]);
-      const en = _cleanSeg(enParts[i]);
-      if (ar || en) listItems.push({ ar, en });
-    }
-    b.listItems = listItems;
+    b.listItems = _decodeListBlockItems(b.textAr, b.textEn);
   } else if (b.type === 'details' && !b.details) {
     const ar = _unpackSubPair(b.textAr);
     const en = _unpackSubPair(b.textEn);
     b.details = { summaryAr: ar.first, bodyAr: ar.second, summaryEn: en.first, bodyEn: en.second };
   } else if (b.type === 'donation') {
-    const accParts = str(b.account).split(BLOCK_SUB_SEP);
-    const arNotes = _unpackSubPair(b.textAr);
-    const enNotes = _unpackSubPair(b.textEn);
-    b.donation = {
-      account: _cleanSeg(accParts[0]),
-      bank: _cleanSeg(accParts[1]) || str(b.bank),
-      iban: _cleanSeg(accParts[2]) || str(b.iban),
-      instapay: str(b.instapay).trim(),
-      wallet: str(b.wallet).trim(),
-      notesAr: str(b.notesAr) || arNotes.first,
-      notesEn: str(b.notesEn) || enNotes.first,
-      warningAr: str(b.warningAr) || arNotes.second,
-      warningEn: str(b.warningEn) || enNotes.second,
-    };
+    b.donation = _decodeDonationBlockFields(b);
   }
   return b;
 }

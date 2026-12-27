@@ -32,7 +32,7 @@
 | `PR-24.5` | Wave 2 | Lane B | `fix/p24-5-donations-numerals-trash-guard` | ~35L | `0 B` | `0` | In Review | — | at merge | Depends on `PR-24.4`; owner-approved zero data edit |
 | `PR-24.6` | Wave 3 | Lane B | `fix/p24-6-firestore-rules-hardening` | ~96L | `0 B` | `+0` (`<= 7/10`) | In Review | pending | `ADR-TBD (PR-24.6)` | Depends on `PR-24.3` (`#544`); merge auto-deploys rules |
 | `PR-24.7a` | Wave 4 | Lane B | `fix/p24-7a-worker-quota-auth-sentry` | ~198L net | `0 B` | Workers Free | Merged | #548 | `ADR-TBD (PR-24.7a)` | Deploy held until `PR-24.7b` merges |
-| `PR-24.7b` | Wave 4 | Lane B | `fix/p24-7b-worker-pagination-cron4-grounding` | ~255L | `0 B` | `<= 45` subreqs | In Review | pending | `ADR-TBD (PR-24.7b)` | Depends on `PR-24.7a` (#548); single manual `npx wrangler deploy` after merge |
+| `PR-24.7b` | Wave 4 | Lane B | `fix/p24-7b-worker-pagination-cron4-grounding` | ~255L | `0 B` | `<= 45` subreqs | In Review | #549 | `ADR-TBD (PR-24.7b)` | Depends on `PR-24.7a` (#548); single manual `npx wrangler deploy` after merge |
 
 ---
 
