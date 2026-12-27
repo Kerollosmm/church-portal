@@ -454,9 +454,16 @@ class LightRaysPainter extends CustomPainter {
 mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
   ScrollPosition? _position;
   bool visibleInViewport = false;
+  double visibleViewportFraction = 0.0;
+
+  /// Active enclosing [ScrollPosition], if any.
+  ScrollPosition? get viewportScrollPosition => _position;
 
   /// Called when visibility changes.
   void onViewportVisibility(bool visible);
+
+  /// Called when [visibleViewportFraction] changes.
+  void onViewportFractionChanged(double fraction) {}
 
   /// Extra distance below the viewport that already counts as visible.
   double get viewportLead => 120;
@@ -491,14 +498,19 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
     if (!mounted || !shouldTrackViewportVisibility) return;
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize || !box.attached) return;
-    if (box.size.height <= 0) return;
+    final height = box.size.height;
+    if (height <= 0) return;
     final top = box.localToGlobal(Offset.zero).dy;
     final screen = MediaQuery.sizeOf(context).height;
-    final v = top < screen + viewportLead && top + box.size.height > -viewportLead;
-    if (v != visibleInViewport) {
-      visibleInViewport = v;
-      onViewportVisibility(v);
-    }
+    final v = top < screen + viewportLead && top + height > -viewportLead;
+    final overlap = math.max(0.0, math.min(top + height, screen) - math.max(top, 0.0));
+    final fraction = (overlap / height).clamp(0.0, 1.0);
+    final prevVisible = visibleInViewport;
+    final prevFraction = visibleViewportFraction;
+    visibleInViewport = v;
+    visibleViewportFraction = fraction;
+    if (v != prevVisible) onViewportVisibility(v);
+    if (fraction != prevFraction) onViewportFractionChanged(fraction);
   }
 
   @override
@@ -737,6 +749,10 @@ class HeroStage extends StatefulWidget {
   /// deferred desktop hero layers (`hero_clip`, `hero_dom`).
   static const Duration postQuietDelay = Duration(milliseconds: 1200);
 
+  /// Minimum visible fraction of the hero required before loading or mounting
+  /// deferred desktop hero layers.
+  static const double minLayerLoadVisibleFraction = 0.4;
+
   @visibleForTesting
   static Duration? debugPostQuietDelayOverride;
 
@@ -772,11 +788,14 @@ class _HeroStageState extends State<HeroStage>
   bool _foreground = true;
   bool _clipReady = false;
   bool _domReady = false;
+  bool _clipLoaded = false;
+  bool _domLoaded = false;
   bool _clipLoading = false;
   bool _domLoading = false;
   bool _layersScheduled = false;
   bool _quietElapsed = false;
   Timer? _quietTimer;
+  ValueNotifier<bool>? _scrollIdleNotifier;
   final _idleWaiter = ContentReadyWaiter();
 
   @override
@@ -806,6 +825,9 @@ class _HeroStageState extends State<HeroStage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_scrollIdleNotifier != viewportScrollPosition?.isScrollingNotifier) {
+      _detachScrollIdleListener();
+    }
     // Narrow layout only. Native Android/iOS already stop the clock via
     // heroAmbientLoopAllowed; a wide test surface (and a tablet) keeps the
     // still rays. The video gate is separate and stays off on every phone OS.
@@ -822,15 +844,50 @@ class _HeroStageState extends State<HeroStage>
 
   bool get _postQuietReady => !ContentReady.isWeb || _quietElapsed;
 
+  bool get _isViewportScrolling => viewportScrollPosition?.isScrollingNotifier.value ?? false;
+
+  bool get _canMountDesktopLayers =>
+      _postQuietReady && visibleViewportFraction >= HeroStage.minLayerLoadVisibleFraction && !_isViewportScrolling;
+
+  void _detachScrollIdleListener() {
+    _scrollIdleNotifier?.removeListener(_onScrollIdleChanged);
+    _scrollIdleNotifier = null;
+  }
+
+  void _armScrollIdleListener() {
+    final notifier = viewportScrollPosition?.isScrollingNotifier;
+    if (notifier == null || !notifier.value || _scrollIdleNotifier == notifier) return;
+    _detachScrollIdleListener();
+    _scrollIdleNotifier = notifier;
+    notifier.addListener(_onScrollIdleChanged);
+  }
+
+  void _onScrollIdleChanged() {
+    if (_scrollIdleNotifier?.value ?? false) return;
+    _detachScrollIdleListener();
+    if (!mounted) return;
+    _check();
+    _loadDesktopLayers();
+  }
+
+  void _completeDeferredLoad(bool allowed, VoidCallback markReady) {
+    if (!mounted) return;
+    if (_canMountDesktopLayers && allowed) {
+      setState(markReady);
+    } else if (_isViewportScrolling) {
+      _armScrollIdleListener();
+    }
+  }
+
   /// Desktop web loads the video and CSS ambient chunks after `app-content-ready`,
-  /// browser idle, and the post-quiet window, and only while visible in the
-  /// viewport. Phones never call this, so those libraries are not downloaded.
+  /// browser idle, and the post-quiet window, and only while scroll is idle and
+  /// the hero meaningfully occupies the viewport. Phones never call this.
   void _scheduleDesktopLayers() {
-    final needClip = _videoOn && !_clipReady && !_clipLoading && !userMotionPaused.value;
-    final needDom = _domAmbient && !_domReady && !_domLoading;
+    final needClip = _videoOn && !_clipReady && (!_clipLoading || _clipLoaded) && !userMotionPaused.value;
+    final needDom = _domAmbient && !_domReady && (!_domLoading || _domLoaded);
     if (!needClip && !needDom) return;
     if (_postQuietReady) {
-      if (visibleInViewport) _loadDesktopLayers();
+      _loadDesktopLayers();
       return;
     }
     if (_layersScheduled) return;
@@ -844,35 +901,52 @@ class _HeroStageState extends State<HeroStage>
         _layersScheduled = false;
         if (!mounted) return;
         _quietElapsed = true;
-        if (visibleInViewport) _loadDesktopLayers();
+        _loadDesktopLayers();
       });
     });
   }
 
   void _loadDesktopLayers() {
-    if (!_postQuietReady || !visibleInViewport) return;
-    if (_videoOn && !_clipReady && !_clipLoading && !userMotionPaused.value) {
-      _clipLoading = true;
-      HeroStage.debugOnHeroClipLoad?.call();
-      hero_clip.loadLibrary().then((_) {
-        if (!mounted) return;
-        setState(() => _clipReady = true);
-      }, onError: (Object e, StackTrace st) {
-        _clipLoading = false;
-        ErrorReporting.capture(e, st, section: 'deferred_chunk', source: 'hero_video');
-      });
+    if (!_canMountDesktopLayers) {
+      if (_postQuietReady && _isViewportScrolling) _armScrollIdleListener();
+      return;
     }
-    if (_domAmbient && !_domReady && !_domLoading) {
-      _domLoading = true;
-      HeroStage.debugOnHeroDomLoad?.call();
-      hero_dom.loadLibrary().then((_) {
-        if (!mounted) return;
-        setState(() => _domReady = true);
-      }, onError: (Object e, StackTrace st) {
-        _domLoading = false;
-        ErrorReporting.capture(e, st, section: 'deferred_chunk', source: 'hero_ambient');
-      });
+    var shouldMount = false;
+    if (_videoOn && !_clipReady && !userMotionPaused.value) {
+      if (_clipLoaded) {
+        _clipReady = true;
+        shouldMount = true;
+      } else if (!_clipLoading) {
+        _clipLoading = true;
+        HeroStage.debugOnHeroClipLoad?.call();
+        hero_clip.loadLibrary().then((_) {
+          _clipLoading = false;
+          _clipLoaded = true;
+          _completeDeferredLoad(_videoOn && !userMotionPaused.value && !_clipReady, () => _clipReady = true);
+        }, onError: (Object e, StackTrace st) {
+          _clipLoading = false;
+          ErrorReporting.capture(e, st, section: 'deferred_chunk', source: 'hero_video');
+        });
+      }
     }
+    if (_domAmbient && !_domReady) {
+      if (_domLoaded) {
+        _domReady = true;
+        shouldMount = true;
+      } else if (!_domLoading) {
+        _domLoading = true;
+        HeroStage.debugOnHeroDomLoad?.call();
+        hero_dom.loadLibrary().then((_) {
+          _domLoading = false;
+          _domLoaded = true;
+          _completeDeferredLoad(_domAmbient && !_domReady, () => _domReady = true);
+        }, onError: (Object e, StackTrace st) {
+          _domLoading = false;
+          ErrorReporting.capture(e, st, section: 'deferred_chunk', source: 'hero_ambient');
+        });
+      }
+    }
+    if (shouldMount && mounted) setState(() {});
   }
 
   String get _still => heroStillAsset(
@@ -895,6 +969,13 @@ class _HeroStageState extends State<HeroStage>
     _sync();
     if (visible) _scheduleDesktopLayers();
     if ((_videoOn || _domAmbient) && mounted) setState(() {}); // pause / resume the video / DOM layer
+  }
+
+  @override
+  void onViewportFractionChanged(double fraction) {
+    if (fraction >= HeroStage.minLayerLoadVisibleFraction) {
+      _scheduleDesktopLayers();
+    }
   }
 
   bool get _ambientInDom => HeroStage.debugHeroAmbientInDomOverride ?? heroAmbientInDom;
@@ -934,6 +1015,7 @@ class _HeroStageState extends State<HeroStage>
   void dispose() {
     _quietTimer?.cancel();
     _quietTimer = null;
+    _detachScrollIdleListener();
     userMotionPaused.removeListener(_onUserPauseChanged);
     WidgetsBinding.instance.removeObserver(this);
     (_stillFadeAnim as CurvedAnimation).dispose();
