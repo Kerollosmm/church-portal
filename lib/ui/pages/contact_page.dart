@@ -220,6 +220,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   ContactSubmissionSummary? _statusSummary;
   _ContactStatusTone _statusTone = _ContactStatusTone.error;
   bool _receiptActive = false;
+  bool _dismissedQueueReceipt = false;
   ContactDraft? _queuedDraftBaseline;
   int _formRevision = 0;
   int? _queuedRevision;
@@ -254,11 +255,28 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     }
   }
 
-  void _applyInitialSelection() {
+  bool _applyInitialSelection() {
     final initCat = widget.initialCategory?.trim();
     final initSub = widget.initialSubtype?.trim();
-    if (initCat != null && initCat.isNotEmpty) _slot = initCat;
-    if (initSub != null && initSub.isNotEmpty) _bookingType = initSub;
+    var applied = false;
+    if (initCat != null && initCat.isNotEmpty) {
+      _slot = initCat;
+      applied = true;
+    }
+    if (initSub != null && initSub.isNotEmpty) {
+      _bookingType = initSub;
+      applied = true;
+    }
+    return applied;
+  }
+
+  void _scheduleClearCompletedQueueNotice() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (ref.read(contactQueueProvider).phase == ContactQueuePhase.sent) {
+        ref.read(contactQueueProvider.notifier).clearNotice();
+      }
+    });
   }
 
   @override
@@ -282,7 +300,11 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       _queuedDraftBaseline = queue.draft;
       _queuedRevision = _formRevision;
     } else {
-      _applyInitialSelection();
+      final hasExplicitSelection = _applyInitialSelection();
+      if (hasExplicitSelection && queue.phase == ContactQueuePhase.sent) {
+        _dismissedQueueReceipt = true;
+        _scheduleClearCompletedQueueNotice();
+      }
     }
     if (queue.phase == ContactQueuePhase.failed) {
       unawaited(ref.read(contactQueueProvider.notifier).acknowledgeFailedNotice());
@@ -295,16 +317,24 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final queryChanged = widget.initialCategory != oldWidget.initialCategory ||
         widget.initialSubtype != oldWidget.initialSubtype;
     if (queryChanged && !ref.read(contactQueueProvider).hasPendingWrites) {
+      final nextCat = widget.initialCategory?.trim();
+      final nextSub = widget.initialSubtype?.trim() ?? '';
+      final hasExplicitSelection = (nextCat != null && nextCat.isNotEmpty) || nextSub.isNotEmpty;
       _runWithoutRevisionBump(() {
-        _slot = widget.initialCategory?.trim();
-        if (_slot != null && _slot!.isEmpty) _slot = null;
-        _bookingType = widget.initialSubtype?.trim() ?? '';
+        _slot = (nextCat != null && nextCat.isNotEmpty) ? nextCat : null;
+        _bookingType = nextSub;
         _resetCount++;
         _errors = const {};
-        _receiptActive = false;
-        _status = null;
-        _statusSummary = null;
+        if (hasExplicitSelection) {
+          _receiptActive = false;
+          _status = null;
+          _statusSummary = null;
+          _dismissedQueueReceipt = true;
+        }
       });
+      if (hasExplicitSelection && ref.read(contactQueueProvider).phase == ContactQueuePhase.sent) {
+        _scheduleClearCompletedQueueNotice();
+      }
     }
   }
 
@@ -641,6 +671,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       _status = null;
       _statusSummary = null;
       _receiptActive = false;
+      _dismissedQueueReceipt = false;
     });
     if (!v.isValid) {
       _scrollToFirstError(v.errors);
@@ -932,6 +963,9 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   Widget build(BuildContext context) {
     ref.listen<ContactQueueState>(contactQueueProvider, (prev, next) {
       if (!mounted) return;
+      if (_dismissedQueueReceipt && next.phase != ContactQueuePhase.sent) {
+        _dismissedQueueReceipt = false;
+      }
       if (prev?.phase == ContactQueuePhase.pending && next.phase == ContactQueuePhase.sent) {
         setState(() {
           _sending = false;
@@ -998,7 +1032,11 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       visibleTone = _ContactStatusTone.error;
       resolvedSummary = null;
       showReceipt = false;
-    } else if (_status == null && _statusSummary == null && _errors.isEmpty && queue.phase == ContactQueuePhase.sent) {
+    } else if (!_dismissedQueueReceipt &&
+        _status == null &&
+        _statusSummary == null &&
+        _errors.isEmpty &&
+        queue.phase == ContactQueuePhase.sent) {
       resolvedSummary = queue.summary;
       visibleStatus = _confirmationMessage(queue.summary, cfg, rawCfg);
       visibleTone = _ContactStatusTone.success;
@@ -1024,8 +1062,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       final summaryCat = summary == null ? null : _categoryForSlot(cfg, rawCfg, summary.slot);
       final isAnonReceipt = summary?.anonymous ?? false;
       final isBookingReceipt = !isAnonReceipt &&
-          ((summaryCat?.isBooking ?? false) ||
-              (summary?.bookingType.isNotEmpty ?? false) ||
+          ((summary?.bookingType.isNotEmpty ?? false) ||
               (summary?.preferredDate.trim().isNotEmpty ?? false));
       final title = isAnonReceipt
           ? context.tr('contactReceiptTitleAnon')
@@ -1039,8 +1076,11 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       String? dateTimeLabel;
       if (summary != null && !isAnonReceipt && summary.preferredDate.trim().isNotEmpty) {
         final dateStr = formatLooseDate(summary.preferredDate.trim(), arabic: context.isAr);
-        final timeStr = summary.preferredTime.trim();
-        dateTimeLabel = timeStr.isNotEmpty ? '$dateStr · ${posterIsolateBidi(timeStr)}' : dateStr;
+        final rawTime = summary.preferredTime.trim();
+        final formattedTime = rawTime.isEmpty
+            ? ''
+            : (context.isAr ? formatTimeArabic(rawTime) : formatTimeLatin(rawTime));
+        dateTimeLabel = formattedTime.isNotEmpty ? '$dateStr · ${posterIsolateBidi(formattedTime)}' : dateStr;
       }
       return ContactConfirmationReceipt(
         receiptKey: _statusBannerKey,

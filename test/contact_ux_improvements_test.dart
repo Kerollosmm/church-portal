@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,15 +15,18 @@ import 'package:church_portal/ui/pages/contact_info_column.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
 import 'package:church_portal/ui/widgets/highlight_target.dart';
 import 'package:church_portal/ui/widgets/map_embed.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _TestContactRepo extends SeedRepository {
   final List<Map<String, dynamic>> submitted = [];
   final ChurchSettings? overrideSettings;
   final FeatureSettings? overrideFeatures;
   bool shouldFail = false;
+  Completer<void>? queuedCommit;
 
   _TestContactRepo(super.seed, {this.overrideSettings, this.overrideFeatures});
 
@@ -36,6 +40,12 @@ class _TestContactRepo extends SeedRepository {
   Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async {
     if (shouldFail) throw StateError('network error');
     submitted.add(Map<String, dynamic>.from(payload));
+    if (queuedCommit != null) {
+      return ContactSubmitResult.queuedOffline(
+        msgId: 'queued-${submitted.length}',
+        pendingCommit: queuedCommit!.future,
+      );
+    }
     return ContactSubmitResult.sent;
   }
 }
@@ -95,7 +105,10 @@ Future<_TestContactRepo> _pumpContactPage(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(CairoTime.ensureInitialized);
-  setUp(resetContactRateLimiterForTest);
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    resetContactRateLimiterForTest();
+  });
 
   group('Desktop (>= 900px) integrated map layout', () {
     testWidgets('co-locates ChurchMap inside ContactInfoColumn beneath Follow Us with no detached bottom map',
@@ -359,6 +372,205 @@ void main() {
       expect(find.byType(ContactStatusBanner), findsOneWidget);
       expect(find.text('مينا محفوظ'), findsOneWidget);
       expect(find.text('رسالة تفشل مؤقتًا'), findsOneWidget);
+    });
+
+    testWidgets('formats booking receipt time via time_format.dart in Arabic and English locales', (tester) async {
+      final seed = _loadSeed();
+      final repo = _TestContactRepo(seed);
+      tester.view.physicalSize = const Size(420, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final locale = ValueNotifier<Locale>(const Locale('ar'));
+      addTearDown(locale.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(repo),
+            nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 1, 18 * 60 + 30).toUtc())),
+          ],
+          child: ValueListenableBuilder<Locale>(
+            valueListenable: locale,
+            builder: (context, loc, _) => MaterialApp(
+              locale: loc,
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              home: const Scaffold(
+                body: ContactPage(initialCategory: 'c2', initialSubtype: 'condolence'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('preferredDate')));
+      await tester.pumpAndSettle();
+      final okDate = MaterialLocalizations.of(tester.element(find.byType(DatePickerDialog))).okButtonLabel;
+      await tester.tap(find.text(okDate));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('preferredTime')));
+      await tester.pumpAndSettle();
+      final okTime = MaterialLocalizations.of(tester.element(find.byType(TimePickerDialog))).okButtonLabel;
+      await tester.tap(find.text(okTime));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('deceasedName')), 'المرحوم الأستاذ جرجس');
+      await tester.enterText(find.byKey(const Key('contactNameField')), 'مينا عادل');
+      await tester.enterText(find.byKey(const Key('contactPhoneField')), '01012345678');
+      await tester.enterText(find.byKey(const Key('contactMessageField')), 'طلب حجز قاعة عزاء للمساء');
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+
+      await tester.ensureVisible(find.byKey(const Key('contactSendButton')));
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pumpAndSettle();
+
+      final receipt = find.byKey(const Key('contactConfirmationReceipt'));
+      expect(receipt, findsOneWidget);
+      expect(
+        find.descendant(of: receipt, matching: find.text('1 نوفمبر 2026 · ${posterIsolateBidi('06:30 م')}')),
+        findsOneWidget,
+      );
+      expect(find.descendant(of: receipt, matching: find.textContaining('18:30')), findsNothing);
+
+      // Toggle locale to English: receipt updates to localized Latin time (06:30 PM).
+      locale.value = const Locale('en');
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: receipt, matching: find.text('1 Nov 2026 · ${posterIsolateBidi('06:30 PM')}')),
+        findsOneWidget,
+      );
+      expect(find.descendant(of: receipt, matching: find.textContaining('18:30')), findsNothing);
+    });
+
+    testWidgets('dismisses previous receipt and clears sent queue notice when initialCategory changes',
+        (tester) async {
+      final seed = _loadSeed();
+      final repo = _TestContactRepo(seed);
+      tester.view.physicalSize = const Size(420, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final initialCat = ValueNotifier<String?>(null);
+      addTearDown(initialCat.dispose);
+      late ProviderContainer container;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(repo),
+            nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 1, 12 * 60).toUtc())),
+          ],
+          child: Consumer(
+            builder: (context, ref, _) {
+              container = ProviderScope.containerOf(context);
+              return MaterialApp(
+                locale: const Locale('ar'),
+                supportedLocales: const [Locale('ar'), Locale('en')],
+                localizationsDelegates: GlobalMaterialLocalizations.delegates,
+                home: Scaffold(
+                  body: ValueListenableBuilder<String?>(
+                    valueListenable: initialCat,
+                    builder: (context, cat, _) => ContactPage(initialCategory: cat),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('contactNameField')), 'مينا عادل');
+      await tester.enterText(find.byKey(const Key('contactPhoneField')), '01012345678');
+      await tester.enterText(find.byKey(const Key('contactMessageField')), 'استفسار عن مواعيد القداسات');
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsOneWidget);
+      expect(container.read(contactQueueProvider).phase, ContactQueuePhase.sent);
+
+      // Explicit new deep-link selection dismisses the previous receipt and clears the completed queue notice.
+      initialCat.value = 'c2';
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsNothing);
+      expect(container.read(contactQueueProvider).phase, ContactQueuePhase.idle);
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c2'))).selected, isTrue);
+    });
+
+    testWidgets('classifies queued inquiry receipt from submitted metadata even if category later becomes booking',
+        (tester) async {
+      final seed = _loadSeed();
+      final commit = Completer<void>();
+      final repo = _TestContactRepo(seed)..queuedCommit = commit;
+      final settingsCtl = StreamController<ContactSettings>.broadcast();
+      addTearDown(settingsCtl.close);
+
+      tester.view.physicalSize = const Size(420, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(repo),
+            contactSettingsProvider.overrideWith((_) => settingsCtl.stream),
+            nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 1, 12 * 60).toUtc())),
+          ],
+          child: const MaterialApp(
+            locale: Locale('ar'),
+            supportedLocales: [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: Scaffold(body: ContactPage()),
+          ),
+        ),
+      );
+      settingsCtl.add(ContactSettings.defaults);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('contactNameField')), 'مينا عادل');
+      await tester.enterText(find.byKey(const Key('contactPhoneField')), '01012345678');
+      await tester.enterText(find.byKey(const Key('contactMessageField')), 'استفسار عام أثناء انقطاع الإنترنت');
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsNothing);
+
+      // Admin changes slot c1 from inquiry to booking before the queued write is acknowledged.
+      final updatedCategories = [
+        for (final c in ContactSettings.defaults.categories)
+          if (c.slot == 'c1')
+            ContactCategory(
+              slot: c.slot,
+              labelAr: c.labelAr,
+              labelEn: c.labelEn,
+              on: c.on,
+              kind: ContactKinds.booking,
+              anonymous: c.anonymous,
+              order: c.order,
+            )
+          else
+            c,
+      ];
+      settingsCtl.add(ContactSettings(updatedCategories));
+      await tester.pump();
+
+      commit.complete();
+      await tester.pumpAndSettle();
+
+      final receipt = find.byKey(const Key('contactConfirmationReceipt'));
+      expect(receipt, findsOneWidget);
+      expect(find.descendant(of: receipt, matching: find.text('تم استلام رسالتك بنجاح')), findsOneWidget);
+      expect(find.descendant(of: receipt, matching: find.text('تم استلام طلب الحجز')), findsNothing);
     });
   });
 }

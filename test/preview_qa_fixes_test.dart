@@ -701,10 +701,18 @@ void main() {
       expect(find.text('رسالة استفسار بخصوص الخدمات الكنسية'), findsNothing);
 
       // Verify confirmation receipt is shown, then tap "Send another message"
-      // and verify category reset back to default (first slot 'c1', 'استفسار عام').
+      // and verify the reopened form has empty fields, unchecked consent, and
+      // category reset back to default (first slot 'c1', 'استفسار عام').
       expect(find.byKey(const Key('contactConfirmationReceipt')), findsOneWidget);
       await tester.tap(find.byKey(const Key('contactSendAnotherButton')));
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsNothing);
+      final reopenedFields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
+      expect(reopenedFields, findsNWidgets(4));
+      for (var i = 0; i < 4; i++) {
+        expect(tester.widget<TextField>(reopenedFields.at(i)).controller?.text, isEmpty);
+      }
+      expect(tester.widget<CheckboxListTile>(consent).value, isFalse);
       expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c1'))).selected, isTrue);
       expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c3'))).selected, isFalse);
     });
