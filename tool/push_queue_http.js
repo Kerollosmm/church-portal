@@ -132,6 +132,7 @@ function getMemQuota(day) {
   _memQuota = {
     day,
     ...emptyBucket(),
+    pending: emptyBucket(),
     ipAttempts: {},
     ipMinAttempts: {},
   };
@@ -181,21 +182,73 @@ function countFor(map, key) {
   return map[key] || 0;
 }
 
-function mergeBuckets(kvBucket, mem, scope) {
-  const { ipKey, tokenKey, minute } = scope;
-  const merged = {
-    n: Math.max(kvBucket.n, mem.n),
-    i: { ...kvBucket.i },
-    t: { ...kvBucket.t },
-    m: { ...kvBucket.m },
-  };
-  merged.i[ipKey] = Math.max(countFor(merged.i, ipKey), countFor(mem.i, ipKey));
-  merged.t[tokenKey] = Math.max(countFor(merged.t, tokenKey), countFor(mem.t, tokenKey));
-  const bestMin = Math.max(minuteCountFor(merged.m, ipKey, minute), minuteCountFor(mem.m, ipKey, minute));
-  if (bestMin > 0) {
-    merged.m[ipKey] = { t: minute, n: bestMin };
+function mergeCountMaps(baseMap, extraMap) {
+  const out = { ...asPlainObject(baseMap) };
+  for (const [k, v] of Object.entries(asPlainObject(extraMap))) {
+    const n = asFiniteCount(v);
+    if (n > asFiniteCount(out[k])) out[k] = n;
   }
-  return merged;
+  return out;
+}
+
+function mergeMinuteMaps(baseMap, extraMap, minute) {
+  const out = pruneMinuteMap(baseMap, minute);
+  for (const [k, v] of Object.entries(asPlainObject(extraMap))) {
+    if (!isActiveMinuteEntry(v, minute)) continue;
+    const prev = minuteCountFor(out, k, minute);
+    if (v.n > prev) out[k] = { t: minute, n: v.n };
+  }
+  return out;
+}
+
+function mergeBuckets(kvBucket, mem, scope) {
+  return {
+    n: Math.max(asFiniteCount(kvBucket.n), asFiniteCount(mem.n)),
+    i: mergeCountMaps(kvBucket.i, mem.i),
+    t: mergeCountMaps(kvBucket.t, mem.t),
+    m: mergeMinuteMaps(kvBucket.m, mem.m, scope.minute),
+  };
+}
+
+function bucketWithPending(merged, pending, scope) {
+  const { ipKey, tokenKey, minute } = scope;
+  const minCount = minuteCountFor(merged.m, ipKey, minute) + minuteCountFor(pending.m, ipKey, minute);
+  return {
+    n: merged.n + pending.n,
+    i: { ...merged.i, [ipKey]: countFor(merged.i, ipKey) + countFor(pending.i, ipKey) },
+    t: { ...merged.t, [tokenKey]: countFor(merged.t, tokenKey) + countFor(pending.t, tokenKey) },
+    m: minCount > 0 ? { ...merged.m, [ipKey]: { t: minute, n: minCount } } : merged.m,
+  };
+}
+
+function reservePendingQuota(mem, scope) {
+  const { ipKey, tokenKey, minute } = scope;
+  const p = mem.pending;
+  p.m = pruneMinuteMap(p.m, minute);
+  p.n += 1;
+  p.i[ipKey] = countFor(p.i, ipKey) + 1;
+  p.t[tokenKey] = countFor(p.t, tokenKey) + 1;
+  p.m[ipKey] = { t: minute, n: minuteCountFor(p.m, ipKey, minute) + 1 };
+}
+
+function decrementCounter(map, key) {
+  const next = countFor(map, key) - 1;
+  if (next > 0) map[key] = next;
+  else delete map[key];
+}
+
+function releasePendingQuota(mem, scope) {
+  const { ipKey, tokenKey, minute } = scope;
+  const p = mem.pending;
+  p.n = Math.max(0, p.n - 1);
+  decrementCounter(p.i, ipKey);
+  decrementCounter(p.t, tokenKey);
+  const entry = p.m[ipKey];
+  if (isActiveMinuteEntry(entry, minute)) {
+    const nextMin = entry.n - 1;
+    if (nextMin > 0) p.m[ipKey] = { t: minute, n: nextMin };
+    else delete p.m[ipKey];
+  }
 }
 
 function checkMemAttemptLimits(mem, ipKey, minute) {
@@ -386,11 +439,29 @@ async function loadKvBucket(env, kvKey, ctx, opts) {
   }
 }
 
-async function persistKvQuota(env, kvKey, bucket, ctx, opts) {
+async function readLatestKvSilent(kv, kvKey) {
+  try {
+    return readKvBucket(await kv.get(kvKey));
+  } catch (_) {
+    return null;
+  }
+}
+
+async function persistKvQuota(env, kvKey, snapshot, mem, scope, ctx, opts) {
   const kv = env ? env.PUSH_KV : null;
   if (!kv || typeof kv.put !== 'function') return;
+  let toWrite = snapshot;
+  if (typeof kv.get === 'function') {
+    const freshKv = await readLatestKvSilent(kv, kvKey);
+    if (freshKv === null) return;
+    toWrite = mergeBuckets(freshKv, mergeBuckets(mem, snapshot, scope), scope);
+    mem.n = toWrite.n;
+    mem.i = { ...toWrite.i };
+    mem.t = { ...toWrite.t };
+    mem.m = { ...toWrite.m };
+  }
   try {
-    await kv.put(kvKey, JSON.stringify(bucket), { expirationTtl: KV_TTL_SECONDS });
+    await kv.put(kvKey, JSON.stringify(toWrite), { expirationTtl: KV_TTL_SECONDS });
   } catch (err) {
     console.warn('[push_queue_http] PUSH_KV.put failed:', err ? err.message : err);
     reportPushQueueError(env, ctx, opts, { code: 'kv_put_failed', err, level: 'warning' });
@@ -507,13 +578,15 @@ async function evaluateQuota(env, scope, ctx, opts) {
   const mem = getMemQuota(scope.day);
   const memCap = checkMemAttemptLimits(mem, scope.ipKey, scope.minute);
   if (memCap) return { cap: memCap };
+  // Record attempt synchronously before any await so concurrent bursts cannot bypass per-IP limits.
+  recordMemAttempt(mem, scope.ipKey, scope.minute);
 
   const kvBucket = await loadKvBucket(env, scope.kvKey, ctx, opts);
   const merged = mergeBuckets(kvBucket, mem, scope);
-  const cap = checkQuotaCaps(merged, scope);
+  const cap = checkQuotaCaps(bucketWithPending(merged, mem.pending, scope), scope);
   if (cap) return { cap };
 
-  recordMemAttempt(mem, scope.ipKey, scope.minute);
+  reservePendingQuota(mem, scope);
   return { mem, merged };
 }
 
@@ -558,18 +631,21 @@ async function enqueueDocument(params) {
 
 function commitQuotaCounters(merged, mem, scope) {
   const { ipKey, tokenKey, minute } = scope;
-  const nextMinuteMap = pruneMinuteMap(merged.m, minute);
+  releasePendingQuota(mem, scope);
+  const base = mergeBuckets(merged, mem, scope);
+  const nextMinuteMap = pruneMinuteMap(base.m, minute);
   const prevMin = minuteCountFor(nextMinuteMap, ipKey, minute);
-  merged.n += 1;
-  merged.i[ipKey] = countFor(merged.i, ipKey) + 1;
-  merged.t[tokenKey] = countFor(merged.t, tokenKey) + 1;
+  base.n += 1;
+  base.i[ipKey] = countFor(base.i, ipKey) + 1;
+  base.t[tokenKey] = countFor(base.t, tokenKey) + 1;
   nextMinuteMap[ipKey] = { t: minute, n: prevMin + 1 };
-  merged.m = nextMinuteMap;
+  base.m = nextMinuteMap;
 
-  mem.n = merged.n;
-  mem.i[ipKey] = merged.i[ipKey];
-  mem.t[tokenKey] = merged.t[tokenKey];
-  mem.m = { ...merged.m };
+  mem.n = base.n;
+  mem.i = { ...base.i };
+  mem.t = { ...base.t };
+  mem.m = { ...base.m };
+  return base;
 }
 
 function resolveProjectId(env, sa) {
@@ -589,25 +665,33 @@ async function processValidatedPushQueue(params) {
   const quota = await evaluateQuota(env, scope, ctx, opts);
   if (quota.cap) return jsonResponse(429, { error: quota.cap }, origin);
 
-  const fetchImpl = opts.fetchImpl || fetch;
-  const accessToken = await mintAccessToken({ sa, env, ctx, opts, fetchImpl, nowMs: scope.nowMs });
-  if (!accessToken) return jsonResponse(503, { error: 'auth_unavailable' }, origin);
+  let committed = false;
+  try {
+    const fetchImpl = opts.fetchImpl || fetch;
+    const accessToken = await mintAccessToken({ sa, env, ctx, opts, fetchImpl, nowMs: scope.nowMs });
+    if (!accessToken) return jsonResponse(503, { error: 'auth_unavailable' }, origin);
 
-  const iidCheck = await verifyTokenWithIid(payload, accessToken, fetchImpl);
-  if (!iidCheck.ok) {
-    if (!iidCheck.permanent) {
-      reportPushQueueError(env, ctx, opts, { code: 'iid_unavailable', err: iidCheck.reason });
+    const iidCheck = await verifyTokenWithIid(payload, accessToken, fetchImpl);
+    if (!iidCheck.ok) {
+      if (!iidCheck.permanent) {
+        reportPushQueueError(env, ctx, opts, { code: 'iid_unavailable', err: iidCheck.reason });
+      }
+      return iidErrorResponse(iidCheck, origin);
     }
-    return iidErrorResponse(iidCheck, origin);
+
+    const projectId = resolveProjectId(env, sa);
+    const qid = await enqueueDocument({ projectId, accessToken, payload, nowMs: scope.nowMs, fetchImpl, env, ctx, opts });
+    if (!qid) return jsonResponse(503, { error: 'enqueue_failed' }, origin);
+
+    committed = true;
+    const snapshot = commitQuotaCounters(quota.merged, quota.mem, scope);
+    await scheduleKvWrite(ctx, persistKvQuota(env, scope.kvKey, snapshot, quota.mem, scope, ctx, opts));
+    return jsonResponse(200, { ok: true, id: qid }, origin);
+  } finally {
+    if (!committed) {
+      releasePendingQuota(quota.mem, scope);
+    }
   }
-
-  const projectId = resolveProjectId(env, sa);
-  const qid = await enqueueDocument({ projectId, accessToken, payload, nowMs: scope.nowMs, fetchImpl, env, ctx, opts });
-  if (!qid) return jsonResponse(503, { error: 'enqueue_failed' }, origin);
-
-  commitQuotaCounters(quota.merged, quota.mem, scope);
-  await scheduleKvWrite(ctx, persistKvQuota(env, scope.kvKey, quota.merged, ctx, opts));
-  return jsonResponse(200, { ok: true, id: qid }, origin);
 }
 
 /**

@@ -510,6 +510,7 @@ test('recovers safely when stored bucket.m is null or non-object', async () => {
   const { fetchImpl } = makeFetch(kp.jwks);
 
   for (const malformedM of [null, [], 'invalid', 42]) {
+    _resetAssistantWorkerCachesForTesting();
     const store = kv();
     await store.put(key, JSON.stringify({ n: 2, d: {}, i: {}, m: malformedM }));
     const res = await call({ GEMINI_API_KEY: 'secret', PUSH_KV: store }, okBody, { token, now, fetchImpl });
@@ -642,7 +643,7 @@ function makeWaveTrackingKv(initialEntries, delayMs = 15) {
   };
 }
 
-test('cold-isolate warm-KV request reads asst:jwks, asst:<day>, and asst:grounding in 1 concurrent wave and defers KV put', async () => {
+test('cold-isolate warm-KV request reads asst:jwks pre-auth, then asst:<day> and asst:grounding concurrently post-auth, and defers KV put', async () => {
   _resetAssistantWorkerCachesForTesting();
   const kp = await keyPairPromise;
   const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-wave-1' } });
@@ -664,8 +665,9 @@ test('cold-isolate warm-KV request reads asst:jwks, asst:<day>, and asst:groundi
 
   assert.equal(res.status, 200);
   assert.equal(stats.jwksCalls, 0);
-  assert.equal(store.waves.length, 1, 'all 3 cold-isolate KV reads must run in a single concurrent wave');
-  assert.deepEqual([...store.waves[0]].sort(), [`asst:${day}`, 'asst:grounding', 'asst:jwks']);
+  assert.equal(store.waves.length, 2, 'cold-isolate KV reads must isolate asst:jwks pre-auth (2 waves total)');
+  assert.deepEqual([...store.waves[0]], ['asst:jwks']);
+  assert.deepEqual([...store.waves[1]].sort(), [`asst:${day}`, 'asst:grounding']);
   assert.equal(waitUntilTasks.length, 1);
   assert.equal(store.pendingPuts.length, 1);
 
@@ -890,15 +892,15 @@ test('benchmark: before-and-after serial round-trips, cold-isolate latency, and 
   const postFixColdLatencyMs = performance.now() - startMs;
   assert.equal(res.status, 200);
 
-  // Baseline cold-isolate warm-KV did 4 serial KV round-trips (asst:jwks get, asst:<day> get, asst:<day> put, asst:grounding get).
+  // Baseline cold-isolate warm-KV did 4 serial KV round-trips; pre-auth JWKS isolation keeps it at 2 waves (asst:jwks, then [asst:<day>, asst:grounding]).
   const baselineSerialWaves = { warmIsolate: 2, coldWarmKv: 4, hourlyMiss: 7, fullColdMiss: 11 };
   const postFixSerialWaves = { warmIsolate: 1, coldWarmKv: store.waves.length, hourlyMiss: 3, fullColdMiss: 5 };
   const baselineColdLatencyMs = baselineSerialWaves.coldWarmKv * KV_RTT_MS;
 
-  assert.equal(postFixSerialWaves.coldWarmKv, 1);
+  assert.equal(postFixSerialWaves.coldWarmKv, 2);
   assert.ok(
-    postFixColdLatencyMs < baselineColdLatencyMs * 0.65,
-    `expected cold-isolate latency (${postFixColdLatencyMs.toFixed(1)}ms) well below baseline (${baselineColdLatencyMs}ms)`,
+    postFixColdLatencyMs < baselineColdLatencyMs,
+    `expected cold-isolate latency (${postFixColdLatencyMs.toFixed(1)}ms) below baseline (${baselineColdLatencyMs}ms)`,
   );
 
   // Measure Firestore hourly grounding ceiling and payload bytes (baseline full docs vs. projected filtered docs).
@@ -1401,7 +1403,7 @@ test('POST /assistant/refresh rejects unauthenticated (401) and non-admin/inacti
   assert.equal(okAgain.status, 200);
 });
 
-test('PR-15.1: post-success KV accounting performs zero PUSH_KV.put on failed Gemini calls and emits structured codes', async () => {
+test('PR-15.1: reserves and flushes quota on upstream-invoked Gemini calls (including safety_blocked/429/503) and emits structured codes', async () => {
   const kp = await keyPairPromise;
   const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-post-kv' } });
   const cases = [
@@ -1436,7 +1438,7 @@ test('PR-15.1: post-success KV accounting performs zero PUSH_KV.put on failed Ge
     const res = await call(env, okBody, { token, fetchImpl });
     assert.equal(res.status, c.status, c.name);
     assert.equal(JSON.parse(await res.text()).error, c.code, c.name);
-    assert.equal(store.puts - putsBefore, 0, `${c.name} must perform zero PUSH_KV.put calls`);
+    assert.equal(store.puts - putsBefore, 1, `${c.name} must flush reserved quota slot via PUSH_KV.put`);
     assert.equal(sentryEvents.length, c.code === 'safety_blocked' ? 0 : 1, `${c.name} Sentry count`);
     if (sentryEvents.length > 0) {
       assert.equal(sentryEvents[0].release, 'worker@1.0.0');
@@ -1478,4 +1480,338 @@ test('PR-15.1: 200 and 429 responses attach X-Assistant-Quota-* headers and repo
   assert.ok(sentryEvents.some((e) => e.tags.section === 'assistant' && e.message.includes('unconfigured')));
 });
 
+test('PR-24.7a: concurrent /assistant burst reserves quota synchronously before callGemini and enforces ipPerMinute', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const day = cairoDayKey(NOW);
+  const minute = Math.floor(NOW.getTime() / 60000);
+  const ip = '203.0.113.44';
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${day}:${ip}`));
+  const ipKey = [...new Uint8Array(digest)].slice(0, 6).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-burst-1' } });
+  const store = kv();
+  await store.put('asst:jwks', JSON.stringify({ jwks: kp.jwks, expiresAtMs: NOW.getTime() + 3600_000, fetchedAtMs: NOW.getTime() }));
+  await store.put('asst:grounding', JSON.stringify({ text: 'Grounded', expiresAtMs: NOW.getTime() + 3600_000, builtAtMs: NOW.getTime() }));
+  await store.put(
+    `asst:${day}`,
+    JSON.stringify({
+      n: ASSISTANT_LIMITS.ipPerMinute - 1,
+      d: { 'uid-burst-1': ASSISTANT_LIMITS.ipPerMinute - 1 },
+      i: { [ipKey]: ASSISTANT_LIMITS.ipPerMinute - 1 },
+      m: { [ipKey]: { t: minute, n: ASSISTANT_LIMITS.ipPerMinute - 1 } },
+    }),
+  );
+
+  let releaseGemini;
+  const geminiGate = new Promise((resolve) => {
+    releaseGemini = resolve;
+  });
+  let geminiCalls = 0;
+  const { fetchImpl: baseFetch } = makeFetch(kp.jwks, async () => {
+    geminiCalls += 1;
+    await geminiGate;
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }), { status: 200 });
+  });
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store };
+  const reqA = call(env, okBody, { token, ip, fetchImpl: baseFetch });
+  const reqB = call(env, okBody, { token, ip, fetchImpl: baseFetch });
+  const reqC = call(env, okBody, { token, ip, fetchImpl: baseFetch });
+  await new Promise((r) => setTimeout(r, 20));
+  releaseGemini();
+  const [resA, resB, resC] = await Promise.all([reqA, reqB, reqC]);
+  const statuses = [resA.status, resB.status, resC.status].sort();
+  assert.deepEqual(statuses, [200, 429, 429]);
+  assert.equal(geminiCalls, 1, 'only 1 concurrent request may invoke Gemini for the final slot');
+});
+
+test('PR-24.7a: concurrent /assistant requests for distinct users merge monotonically without losing updates', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const day = cairoDayKey(NOW);
+  const tokenA = await signFirebaseJwt(kp, { payload: { sub: 'uid-merge-a' } });
+  const tokenB = await signFirebaseJwt(kp, { payload: { sub: 'uid-merge-b' } });
+  const store = kv();
+  await store.put('asst:jwks', JSON.stringify({ jwks: kp.jwks, expiresAtMs: NOW.getTime() + 3600_000, fetchedAtMs: NOW.getTime() }));
+  await store.put('asst:grounding', JSON.stringify({ text: 'Grounded', expiresAtMs: NOW.getTime() + 3600_000, builtAtMs: NOW.getTime() }));
+
+  let releaseA;
+  const gateA = new Promise((resolve) => {
+    releaseA = resolve;
+  });
+  let callNum = 0;
+  const { fetchImpl } = makeFetch(kp.jwks, async () => {
+    callNum += 1;
+    if (callNum === 1) await gateA; // first arrival, whichever request it is
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }), { status: 200 });
+  });
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store };
+  const pA = call(env, okBody, { token: tokenA, ip: '203.0.113.21', fetchImpl });
+  const pB = call(env, okBody, { token: tokenB, ip: '203.0.113.22', fetchImpl });
+  try {
+    const first = await Promise.race([pA, pB]);
+    assert.equal(first.status, 200);
+  } finally {
+    releaseA();
+  }
+  const [resA, resB] = await Promise.all([pA, pB]);
+  assert.equal(resA.status, 200);
+  assert.equal(resB.status, 200);
+
+  const saved = JSON.parse(await store.get(`asst:${day}`));
+  assert.equal(saved.n, 2, 'later flush must not overwrite earlier concurrent count');
+  assert.equal(saved.d['uid-merge-a'], 1);
+  assert.equal(saved.d['uid-merge-b'], 1);
+});
+
+test('PR-24.7a: unauthenticated /assistant never reads body, IP hash, asst:<day>, or asst:grounding; warm isolate stays 1 wave', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kpA = await keyPairPromise;
+  const kpB = await generateSigningKeyPair('wrong-kid');
+  const forgedToken = await signFirebaseJwt(kpB, { payload: { sub: 'uid-forged' } });
+  const validToken = await signFirebaseJwt(kpA, { payload: { sub: 'uid-warm' } });
+  const day = cairoDayKey(NOW);
+
+  const gets = [];
+  const store = {
+    async get(k) {
+      gets.push(k);
+      if (k === 'asst:jwks') return JSON.stringify({ jwks: kpA.jwks, expiresAtMs: NOW.getTime() + 3600_000, fetchedAtMs: NOW.getTime() });
+      if (k === 'asst:grounding') return JSON.stringify({ text: 'Grounded', expiresAtMs: NOW.getTime() + 3600_000, builtAtMs: NOW.getTime() });
+      return null;
+    },
+    async put() {},
+  };
+  let bodyRead = false;
+  const unauthReq = {
+    url: 'https://worker.example/assistant',
+    method: 'POST',
+    headers: new Headers({ authorization: `Bearer ${forgedToken}`, 'cf-connecting-ip': '203.0.113.88' }),
+    body: {
+      getReader() {
+        bodyRead = true;
+        throw new Error('body must not be read before JWT verification');
+      },
+    },
+    async text() {
+      bodyRead = true;
+      throw new Error('body must not be read before JWT verification');
+    },
+  };
+  const origDigest = crypto.subtle.digest.bind(crypto.subtle);
+  let digestCalls = 0;
+  crypto.subtle.digest = (...args) => {
+    digestCalls += 1;
+    return origDigest(...args);
+  };
+  const { fetchImpl } = makeFetch(kpA.jwks);
+  try {
+    const res = await handleAssistantRequest(unauthReq, { GEMINI_API_KEY: 'secret', PUSH_KV: store }, { now: NOW, fetchImpl });
+    assert.equal(res.status, 401);
+    assert.equal(bodyRead, false, 'body must not be read on failed auth');
+    assert.equal(digestCalls, 0, 'IP hash must not run on failed auth');
+    assert.deepEqual(gets, ['asst:jwks'], 'only asst:jwks may be read pre-auth');
+  } finally {
+    crypto.subtle.digest = origDigest;
+  }
+
+  // Warm isolate with cached JWKS + expired/absent grounding stays 1 post-auth wave.
+  const waveStore = makeWaveTrackingKv([
+    [`asst:${day}`, JSON.stringify({ n: 0, d: {}, i: {}, m: {} })],
+    ['asst:grounding', JSON.stringify({ text: 'Grounded', expiresAtMs: NOW.getTime() + 3600_000, builtAtMs: NOW.getTime() })],
+  ]);
+  const warmRes = await callWithWaitUntil({
+    token: validToken,
+    store: waveStore,
+    sa: { project_id: DEFAULT_FIREBASE_PROJECT_ID, client_email: 'w@sa.test', private_key: 'unused' },
+    ip: '203.0.113.89',
+    fetchImpl,
+  });
+  assert.equal(warmRes.res.status, 200);
+  assert.equal(waveStore.waves.length, 1, 'warm isolate must read asst:<day> and asst:grounding in 1 wave');
+  assert.deepEqual([...waveStore.waves[0]].sort(), [`asst:${day}`, 'asst:grounding']);
+});
+
+test('PR-24.7a: concurrent POST /assistant/refresh calls serialize via cooldown lock and clear lock on failure', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  _resetL1TokenCacheForTesting();
+  const kp = await keyPairPromise;
+  const sa = { project_id: DEFAULT_FIREBASE_PROJECT_ID, client_email: 'lock@sa.test', private_key: 'unused' };
+  const store = kv();
+  await store.put('asst:jwks', JSON.stringify({ jwks: kp.jwks, expiresAtMs: NOW.getTime() + 3600_000, fetchedAtMs: NOW.getTime() }));
+  await store.put(`oauth_token_${sa.client_email}`, JSON.stringify({ token: 'cached-oauth', expiresAt: NOW.getTime() + 3600_000 }));
+  let failFirstGroundingPut = true;
+  const origPut = store.put.bind(store);
+  store.put = async (k, v, opts) => {
+    if (k === 'asst:grounding' && failFirstGroundingPut) {
+      failFirstGroundingPut = false;
+      throw new Error('simulated KV put failure');
+    }
+    return origPut(k, v, opts);
+  };
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store, FIREBASE_SERVICE_ACCOUNT: sa };
+  const ownerTok = await signFirebaseJwt(kp, { payload: { sub: 'uid-owner' } });
+
+  let releaseGround;
+  const groundGate = new Promise((resolve) => {
+    releaseGround = resolve;
+  });
+  let markEntered;
+  const liturgiesEntered = new Promise((resolve) => {
+    markEntered = resolve;
+  });
+  let groundingFetches = 0;
+  let blockFirstFetch = true;
+  const baseFetch = makeAdminRefreshFetch(kp, {
+    'uid-owner': { role: { stringValue: 'owner' }, active: { booleanValue: true } },
+  });
+  const fetchImpl = async (url, init) => {
+    if (String(url).includes('/documents/liturgies')) {
+      groundingFetches += 1;
+      if (blockFirstFetch) {
+        blockFirstFetch = false;
+        markEntered();
+        await groundGate;
+      }
+      return baseFetch(url, init);
+    }
+    return baseFetch(url, init);
+  };
+  const makeReq = () =>
+    new Request('https://worker.example/assistant/refresh', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerTok}`, origin: 'https://maximos-domadios-church.web.app' },
+    });
+
+  const p1 = handleAssistantRefreshRequest(makeReq(), env, { now: NOW, fetchImpl });
+  let r2;
+  try {
+    await liturgiesEntered;
+    r2 = await handleAssistantRefreshRequest(makeReq(), env, { now: NOW, fetchImpl });
+  } finally {
+    releaseGround();
+  }
+  const r1 = await p1;
+  assert.equal(r2.status, 429, 'concurrent refresh must be rejected with 429 cooldown');
+  assert.equal(r1.status, 502, 'failed refresh returns 502');
+  assert.equal(groundingFetches, 1, 'only 1 refresh may reach Firestore');
+
+  // Lock must be cleared in finally so a subsequent retry succeeds.
+  const retryRes = await handleAssistantRefreshRequest(makeReq(), env, { now: NOW, fetchImpl });
+  assert.equal(retryRes.status, 200);
+});
+
+test('PR-24.7a: older request resuming across minute rollover preserves newer-minute fallback counters', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const tokA = await signFirebaseJwt(kp, { payload: { sub: 'uid-roll-a' } });
+  const tokB = await signFirebaseJwt(kp, { payload: { sub: 'uid-roll-b' } });
+  const minOne = new Date('2026-11-13T10:00:59Z');
+  const minTwo = new Date('2026-11-13T10:01:05Z');
+  const failingKv = {
+    async get(k) {
+      if (k === 'asst:jwks') return JSON.stringify({ jwks: kp.jwks, expiresAtMs: minTwo.getTime() + 3600_000, fetchedAtMs: minOne.getTime() });
+      if (k === 'asst:grounding') return JSON.stringify({ text: 'Grounded', expiresAtMs: minTwo.getTime() + 3600_000, builtAtMs: minOne.getTime() });
+      throw new Error('KV outage');
+    },
+    async put() {
+      throw new Error('KV outage');
+    },
+  };
+  let releaseBody;
+  const bodyGate = new Promise((resolve) => {
+    releaseBody = resolve;
+  });
+  let markBodyRead;
+  const bodyReadStarted = new Promise((resolve) => {
+    markBodyRead = resolve;
+  });
+  const { fetchImpl } = makeFetch(kp.jwks);
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: failingKv };
+
+  const slowBodyReq = {
+    url: 'https://worker.example/assistant',
+    method: 'POST',
+    headers: new Headers({ authorization: `Bearer ${tokA}`, 'cf-connecting-ip': '203.0.113.31' }),
+    async text() {
+      markBodyRead();
+      await bodyGate;
+      return JSON.stringify(okBody);
+    },
+  };
+  // Pause A right before quota reservation at 10:00:59.
+  const pA = handleAssistantRequest(slowBodyReq, env, { now: minOne, ip: '203.0.113.31', fetchImpl });
+  try {
+    await bodyReadStarted;
+    // Exhaust ipPerMinute for ipB during minute 10:01.
+    for (let i = 0; i < ASSISTANT_LIMITS.ipPerMinute; i += 1) {
+      const r = await call(env, okBody, { token: tokB, ip: '203.0.113.32', now: minTwo, fetchImpl });
+      assert.equal(r.status, 200);
+    }
+  } finally {
+    releaseBody();
+  }
+  assert.equal((await pA).status, 200);
+
+  // 21st request from ipB in minute 10:01 must still be blocked with 429.
+  const blocked = await call(env, okBody, { token: tokB, ip: '203.0.113.32', now: minTwo, fetchImpl });
+  assert.equal(blocked.status, 429);
+  assert.equal(JSON.parse(await blocked.text()).error, 'ip_cap_minute');
+});
+
+test('PR-24.7a: recordAssistantQuota emits X-Assistant-Quota-* headers from latest same-day fallback state', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const tokA = await signFirebaseJwt(kp, { payload: { sub: 'uid-hdr-race' } });
+  const ip = '203.0.113.45';
+  const day = cairoDayKey(NOW);
+  const minute = Math.floor(NOW.getTime() / 60000);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${day}:${ip}`));
+  const ipKey = [...new Uint8Array(digest)].slice(0, 6).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const store = kv();
+  await store.put('asst:jwks', JSON.stringify({ jwks: kp.jwks, expiresAtMs: NOW.getTime() + 3600_000, fetchedAtMs: NOW.getTime() }));
+  await store.put('asst:grounding', JSON.stringify({ text: 'Grounded', expiresAtMs: NOW.getTime() + 3600_000, builtAtMs: NOW.getTime() }));
+  await store.put(
+    `asst:${day}`,
+    JSON.stringify({
+      n: ASSISTANT_LIMITS.ipPerMinute - 2,
+      d: {},
+      i: {},
+      m: { [ipKey]: { t: minute, n: ASSISTANT_LIMITS.ipPerMinute - 2 } },
+    }),
+  );
+
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
+  let markFirst;
+  const firstEntered = new Promise((resolve) => {
+    markFirst = resolve;
+  });
+  let calls = 0;
+  const { fetchImpl } = makeFetch(kp.jwks, async () => {
+    calls += 1;
+    if (calls === 1) {
+      markFirst();
+      await firstGate;
+    }
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }), { status: 200 });
+  });
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store };
+
+  // A reserves slot 19 and waits; B reserves slot 20 and completes first.
+  const pA = call(env, okBody, { token: tokA, ip, fetchImpl });
+  let resB;
+  try {
+    await firstEntered;
+    resB = await call(env, okBody, { token: tokA, ip, fetchImpl });
+  } finally {
+    releaseFirst();
+  }
+  const resA = await pA;
+  assert.equal(resB.status, 200);
+  assert.equal(resA.status, 200);
+  assert.equal(resB.headers.get('x-assistant-quota-remaining'), '0');
+  assert.equal(resA.headers.get('x-assistant-quota-remaining'), '0', 'A must report latest remaining quota (0), not stale 1');
+});
 

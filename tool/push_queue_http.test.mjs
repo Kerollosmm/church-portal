@@ -453,4 +453,174 @@ describe('push_queue_http IID validation and throttling', () => {
     });
     assert.deepEqual(await readBodyTextWithLimit(utf8Req, 64), { text: 'كنيسة' });
   });
+
+  test('PR-24.7a: enforces mem attempt limit synchronously before loadKvBucket resolves', async () => {
+    let releaseKv;
+    const kvGate = new Promise((resolve) => {
+      releaseKv = resolve;
+    });
+    const kv = {
+      puts: [],
+      async get() {
+        await kvGate;
+        return null;
+      },
+      async put(k, v) {
+        this.puts.push({ k, v });
+      },
+    };
+    let iidCalls = 0;
+    const fetchImpl = async (url) => {
+      if (String(url).includes('iid.googleapis.com')) {
+        iidCalls += 1;
+        return new Response(JSON.stringify({ results: [{ error: 'INVALID_REGISTRATION_TOKEN' }] }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+    const now = new Date('2026-12-12T12:00:00Z');
+    const env = { FIREBASE_SERVICE_ACCOUNT: FAKE_SA, PUSH_KV: kv };
+
+    // Fire ipPerMinute + 4 concurrent requests from the same IP while KV.get is stalled.
+    const promises = Array.from({ length: PUSH_QUEUE_LIMITS.ipPerMinute + 4 }, (_, idx) =>
+      handlePushQueueRequest(
+        makeRequest(
+          { token: `inert_sync_tok_${String(idx).padStart(2, '0')}_` + '0'.repeat(83), want: ['web_announcements_ar'] },
+          { ip: '198.51.100.77' },
+        ),
+        env,
+        { fetchImpl, mintToken: async () => 'ya29.mock', now },
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    releaseKv();
+    const responses = await Promise.all(promises);
+    const statuses = responses.map((r) => r.status);
+    assert.equal(statuses.filter((s) => s === 429).length, 4);
+    assert.equal(statuses.filter((s) => s === 400).length, PUSH_QUEUE_LIMITS.ipPerMinute);
+    assert.equal(iidCalls, PUSH_QUEUE_LIMITS.ipPerMinute);
+  });
+
+  test('PR-24.7a: reserves pending slots before async IID/enqueue, rolls back on failure, and merges monotonically on KV write', async () => {
+    const now = new Date('2026-12-12T12:00:00Z');
+    const dayKey = 'pushq:20261212';
+    const kv = makeKv({
+      [dayKey]: JSON.stringify({ n: PUSH_QUEUE_LIMITS.globalPerDay - 1, i: {}, t: {}, m: {} }),
+    });
+    let releaseIid;
+    const iidGate = new Promise((resolve) => {
+      releaseIid = resolve;
+    });
+    let markIidEntered;
+    const iidEntered = new Promise((resolve) => {
+      markIidEntered = resolve;
+    });
+    let iidCalls = 0;
+    let shouldFailFirstIid = true;
+    const fetchImpl = async (url) => {
+      if (String(url).includes('iid.googleapis.com')) {
+        iidCalls += 1;
+        if (shouldFailFirstIid) {
+          shouldFailFirstIid = false;
+          markIidEntered();
+          await iidGate;
+          return new Response(JSON.stringify({ results: [{ error: 'INVALID_REGISTRATION_TOKEN' }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ results: [{}] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ fields: {} }), { status: 200 });
+    };
+    const env = { FIREBASE_SERVICE_ACCOUNT: FAKE_SA, PUSH_KV: kv };
+
+    // reqA holds the final global slot inside IID; reqB must be blocked immediately with 429.
+    const reqA = handlePushQueueRequest(
+      makeRequest({ token: VALID_TOKEN, want: ['web_announcements_ar'] }, { ip: '203.0.113.1' }),
+      env,
+      { fetchImpl, mintToken: async () => 'ya29.mock', now },
+    );
+    let resB;
+    try {
+      await iidEntered;
+      resB = await handlePushQueueRequest(
+        makeRequest({ token: VALID_PREV_TOKEN, want: ['web_announcements_ar'] }, { ip: '203.0.113.2' }),
+        env,
+        { fetchImpl, mintToken: async () => 'ya29.mock', now },
+      );
+    } finally {
+      releaseIid();
+    }
+    assert.equal(resB.status, 429);
+    assert.equal((await resB.json()).error, 'global_cap');
+    assert.equal(iidCalls, 1);
+    const resA = await reqA;
+    assert.equal(resA.status, 400);
+    assert.equal(kv.puts.length, 0);
+
+    const resC = await handlePushQueueRequest(
+      makeRequest({ token: VALID_PREV_TOKEN, want: ['web_announcements_ar'] }, { ip: '203.0.113.3' }),
+      env,
+      { fetchImpl, mintToken: async () => 'ya29.mock', now },
+    );
+    assert.equal(resC.status, 200);
+    assert.equal(JSON.parse(kv.puts.at(-1).v).n, PUSH_QUEUE_LIMITS.globalPerDay);
+  });
+
+  function makeIidOkFetch(onIid) {
+    return async (url) => {
+      if (String(url).includes('iid.googleapis.com')) {
+        if (onIid) onIid();
+        return new Response(JSON.stringify({ results: [{}] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ fields: {} }), { status: 200 });
+    };
+  }
+
+  function postValidQueue(kv, ip, fetchImpl, now) {
+    return handlePushQueueRequest(
+      makeRequest({ token: VALID_TOKEN, want: ['web_announcements_ar'] }, { ip }),
+      { FIREBASE_SERVICE_ACCOUNT: FAKE_SA, PUSH_KV: kv },
+      { fetchImpl, mintToken: async () => 'ya29.mock', now },
+    );
+  }
+
+  test('PR-24.7a: re-merges monotonically with PUSH_KV updates written during async IID/enqueue', async () => {
+    const now = new Date('2026-12-12T12:00:00Z');
+    const dayKey = 'pushq:20261212';
+    const kv = makeKv({ [dayKey]: JSON.stringify({ n: 2, i: { other_ip: 2 }, t: { other_tok: 2 }, m: {} }) });
+    const fetchImpl = makeIidOkFetch(() => {
+      kv.store.set(dayKey, JSON.stringify({ n: 10, i: { other_ip: 9 }, t: { other_tok: 8 }, m: {} }));
+    });
+    const res = await postValidQueue(kv, '203.0.113.9', fetchImpl, now);
+    assert.equal(res.status, 200);
+    const saved = JSON.parse(kv.puts.at(-1).v);
+    assert.equal(saved.n, 10, 'must not overwrite higher cross-isolate global count downward');
+    assert.equal(saved.i.other_ip, 9, 'must preserve other IP counters from KV');
+    assert.equal(saved.t.other_tok, 8, 'must preserve other token counters from KV');
+  });
+
+  test('PR-24.7a: skips PUSH_KV.put when final re-read throws so higher cross-isolate counts are not overwritten', async () => {
+    const now = new Date('2026-12-12T12:00:00Z');
+    const dayKey = 'pushq:20261212';
+    const stored = new Map([[dayKey, JSON.stringify({ n: 40, i: {}, t: {}, m: {} })]]);
+    const puts = [];
+    let getCalls = 0;
+    const kv = {
+      puts,
+      async get(k) {
+        getCalls += 1;
+        if (getCalls === 2) {
+          stored.set(dayKey, JSON.stringify({ n: 100, i: {}, t: {}, m: {} }));
+          throw new Error('transient KV read failure');
+        }
+        return stored.has(k) ? stored.get(k) : null;
+      },
+      async put(k, v) {
+        puts.push({ k, v });
+        stored.set(k, v);
+      },
+    };
+    const res = await postValidQueue(kv, '203.0.113.15', makeIidOkFetch(), now);
+    assert.equal(res.status, 200);
+    assert.equal(puts.length, 0, 'must skip kv.put when final re-read throws');
+    assert.equal(JSON.parse(stored.get(dayKey)).n, 100);
+  });
 });
