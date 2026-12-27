@@ -15,6 +15,11 @@ import {
 
 const TEST_DSN = 'https://pubKey123@o456.ingest.sentry.io/789';
 
+function assertScrubbed(text, { absent = [], present = [] }) {
+  for (const s of absent) assert.ok(!text.includes(s), `expected scrubbed text to omit ${s}`);
+  for (const s of present) assert.ok(text.includes(s), `expected scrubbed text to include ${s}`);
+}
+
 describe('worker_sentry scrubSentryText (ADR-034)', () => {
   test('redacts private keys, Bearer headers, JWTs, URL userinfo, and emails', () => {
     const raw = [
@@ -24,15 +29,10 @@ describe('worker_sentry scrubSentryText (ADR-034)', () => {
       'https://admin:hunter2@db.example.com/path',
       'mail=parishioner.name+1@example.org',
     ].join(' ');
-    const scrubbed = scrubSentryText(raw);
-    assert.ok(!scrubbed.includes('abc123def456'));
-    assert.ok(!scrubbed.includes('my.secret.bearer'));
-    assert.ok(!scrubbed.includes('eyJhbGciOiJSUzI1NiJ9'));
-    assert.ok(!scrubbed.includes('hunter2'));
-    assert.ok(!scrubbed.includes('parishioner.name+1@example.org'));
-    assert.ok(scrubbed.includes('[REDACTED_PRIVATE_KEY]'));
-    assert.ok(scrubbed.includes('[REDACTED_JWT]'));
-    assert.ok(scrubbed.includes('[REDACTED_EMAIL]'));
+    assertScrubbed(scrubSentryText(raw), {
+      absent: ['abc123def456', 'my.secret.bearer', 'eyJhbGciOiJSUzI1NiJ9', 'hunter2', 'parishioner.name+1@example.org'],
+      present: ['[REDACTED_PRIVATE_KEY]', '[REDACTED_JWT]', '[REDACTED_EMAIL]'],
+    });
   });
 
   test('strips URL ?query and #fragment while preserving scheme, host, and path', () => {
@@ -42,19 +42,10 @@ describe('worker_sentry scrubSentryText (ADR-034)', () => {
       'https://host.test/path?token=shortSecret&uid=privateUser',
       'https://host.test/path?token=shortSecret&amp;uid=privateHtmlUser',
     ].join(' ');
-    const scrubbed = scrubSentryText(raw);
-    assert.ok(scrubbed.includes('https://api.example.com/v1/items'));
-    assert.ok(scrubbed.includes('http://host.test/p'));
-    assert.ok(scrubbed.includes('https://host.test/path'));
-    assert.ok(!scrubbed.includes('secretVal'));
-    assert.ok(!scrubbed.includes('a@b.co'));
-    assert.ok(!scrubbed.includes('fragSecret'));
-    assert.ok(!scrubbed.includes('onlyFrag'));
-    assert.ok(!scrubbed.includes('shortSecret'));
-    assert.ok(!scrubbed.includes('privateUser'));
-    assert.ok(!scrubbed.includes('privateHtmlUser'));
-    assert.ok(!scrubbed.includes('?'));
-    assert.ok(!scrubbed.includes('#'));
+    assertScrubbed(scrubSentryText(raw), {
+      present: ['https://api.example.com/v1/items', 'http://host.test/p', 'https://host.test/path'],
+      absent: ['secretVal', 'a@b.co', 'fragSecret', 'onlyFrag', 'shortSecret', 'privateUser', 'privateHtmlUser', '?', '#'],
+    });
   });
 
   test('redacts Google AIza API keys, FCM tokens, and long opaque tokens', () => {
@@ -65,14 +56,10 @@ describe('worker_sentry scrubSentryText (ADR-034)', () => {
     const longToken = 'fcm_' + 'a1B2_'.repeat(22);
     const midToken = 'tkn_' + 'b2C3'.repeat(16);
 
-    const scrubbed = scrubSentryText(`k=${apiKey} fcm=${shortFcm} pref=${prefixedFcm} long=${longToken} mid=${midToken}`);
-    assert.ok(!scrubbed.includes(apiKey));
-    assert.ok(!scrubbed.includes(shortFcm));
-    assert.ok(!scrubbed.includes(prefixedFcm));
-    assert.ok(!scrubbed.includes(longToken));
-    assert.ok(!scrubbed.includes(midToken));
-    assert.ok(scrubbed.includes('[REDACTED_API_KEY]'));
-    assert.ok(scrubbed.includes('[REDACTED_TOKEN]'));
+    assertScrubbed(scrubSentryText(`k=${apiKey} fcm=${shortFcm} pref=${prefixedFcm} long=${longToken} mid=${midToken}`), {
+      absent: [apiKey, shortFcm, prefixedFcm, longToken, midToken],
+      present: ['[REDACTED_API_KEY]', '[REDACTED_TOKEN]'],
+    });
 
     const start = performance.now();
     scrubSentryText('a'.repeat(16000) + '!');
@@ -88,28 +75,18 @@ describe('worker_sentry scrubSentryText (ADR-034)', () => {
       'authorization: RawSchemeSecret4',
       'secret="quotedSecret5"',
     ].join(' ');
-    const scrubbed = scrubSentryText(raw);
-    assert.ok(!scrubbed.includes('super_secret_key_1'));
-    assert.ok(!scrubbed.includes('tok_val_2'));
-    assert.ok(!scrubbed.includes('myPassword3'));
-    assert.ok(!scrubbed.includes('dXNlcjpwYXNz'));
-    assert.ok(!scrubbed.includes('RawSchemeSecret4'));
-    assert.ok(!scrubbed.includes('quotedSecret5'));
+    assertScrubbed(scrubSentryText(raw), {
+      absent: ['super_secret_key_1', 'tok_val_2', 'myPassword3', 'dXNlcjpwYXNz', 'RawSchemeSecret4', 'quotedSecret5'],
+    });
   });
 
   test('redacts Arabic-Indic, Persian, and Latin 7+ digit phone numbers while keeping short numbers and ISO dates', () => {
     const raw =
       'date=2026-12-27 code=503 short=123456 lat=+20 122 345 6789 intl=+ 20 122 345 6789 dash=03-548-1234 plain=1234567 ar=٠١٢٢٣٤٥٦٧٨٩ fa=۰۹۱۲۳۴۵۶۷۸۹';
-    const scrubbed = scrubSentryText(raw);
-    assert.ok(scrubbed.includes('2026-12-27'));
-    assert.ok(scrubbed.includes('code=503'));
-    assert.ok(scrubbed.includes('short=123456'));
-    assert.ok(!scrubbed.includes('122 345 6789'));
-    assert.ok(!scrubbed.includes('03-548-1234'));
-    assert.ok(!scrubbed.includes('1234567'));
-    assert.ok(!scrubbed.includes('٠١٢٢٣٤٥٦٧٨٩'));
-    assert.ok(!scrubbed.includes('۰۹۱۲۳۴۵۶۷۸۹'));
-    assert.ok(scrubbed.includes('[REDACTED_PHONE]'));
+    assertScrubbed(scrubSentryText(raw), {
+      present: ['2026-12-27', 'code=503', 'short=123456', '[REDACTED_PHONE]'],
+      absent: ['122 345 6789', '03-548-1234', '1234567', '٠١٢٢٣٤٥٦٧٨٩', '۰۹۱۲۳۴۵۶۷۸۹'],
+    });
 
     // Guard against quadratic whitespace backtracking (SonarCloud / CodeRabbit).
     const start = performance.now();
@@ -133,19 +110,20 @@ describe('worker_sentry scrubSentryText (ADR-034)', () => {
       'zone=fe80::1%eth0',
       'mapped=::ffff:192.0.2.1',
     ].join(' ');
-    const scrubbed = scrubSentryText(raw);
-    assert.ok(scrubbed.includes('time=12:34:56'));
-    assert.ok(scrubbed.includes('note:12:34:56'));
-    assert.ok(!scrubbed.includes('192.0.2.15'));
-    assert.ok(!scrubbed.includes('2001:0db8:85a3:0000:0000:8a2e:0370:7334'));
-    assert.ok(!scrubbed.includes('2001:db8::1'));
-    assert.ok(!scrubbed.includes('2001:db8::2'));
-    assert.ok(!scrubbed.includes('2001:db8::3'));
-    assert.ok(!scrubbed.includes('2001:db8::4'));
-    assert.ok(!scrubbed.includes('::1'));
-    assert.ok(!scrubbed.includes('fe80::1%eth0'));
-    assert.ok(!scrubbed.includes('::ffff:192.0.2.1'));
-    assert.ok(scrubbed.includes('[REDACTED_IP]'));
+    assertScrubbed(scrubSentryText(raw), {
+      present: ['time=12:34:56', 'note:12:34:56', '[REDACTED_IP]'],
+      absent: [
+        '192.0.2.15',
+        '2001:0db8:85a3:0000:0000:8a2e:0370:7334',
+        '2001:db8::1',
+        '2001:db8::2',
+        '2001:db8::3',
+        '2001:db8::4',
+        '::1',
+        'fe80::1%eth0',
+        '::ffff:192.0.2.1',
+      ],
+    });
   });
 
   test('buildSentryStoreRequest scrubs error messages and caps length at 1000 chars', () => {

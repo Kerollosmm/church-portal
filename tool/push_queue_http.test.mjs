@@ -564,27 +564,32 @@ describe('push_queue_http IID validation and throttling', () => {
     assert.equal(JSON.parse(kv.puts.at(-1).v).n, PUSH_QUEUE_LIMITS.globalPerDay);
   });
 
-  test('PR-24.7a: re-merges monotonically with PUSH_KV updates written during async IID/enqueue', async () => {
-    const now = new Date('2026-12-12T12:00:00Z');
-    const dayKey = 'pushq:20261212';
-    const kv = makeKv({
-      [dayKey]: JSON.stringify({ n: 2, i: { other_ip: 2 }, t: { other_tok: 2 }, m: {} }),
-    });
-    const fetchImpl = async (url) => {
+  function makeIidOkFetch(onIid) {
+    return async (url) => {
       if (String(url).includes('iid.googleapis.com')) {
-        // Simulate another isolate advancing PUSH_KV while IID is in flight.
-        kv.store.set(dayKey, JSON.stringify({ n: 10, i: { other_ip: 9 }, t: { other_tok: 8 }, m: {} }));
+        if (onIid) onIid();
         return new Response(JSON.stringify({ results: [{}] }), { status: 200 });
       }
       return new Response(JSON.stringify({ fields: {} }), { status: 200 });
     };
-    const env = { FIREBASE_SERVICE_ACCOUNT: FAKE_SA, PUSH_KV: kv };
+  }
 
-    const res = await handlePushQueueRequest(
-      makeRequest({ token: VALID_TOKEN, want: ['web_announcements_ar'] }, { ip: '203.0.113.9' }),
-      env,
+  function postValidQueue(kv, ip, fetchImpl, now) {
+    return handlePushQueueRequest(
+      makeRequest({ token: VALID_TOKEN, want: ['web_announcements_ar'] }, { ip }),
+      { FIREBASE_SERVICE_ACCOUNT: FAKE_SA, PUSH_KV: kv },
       { fetchImpl, mintToken: async () => 'ya29.mock', now },
     );
+  }
+
+  test('PR-24.7a: re-merges monotonically with PUSH_KV updates written during async IID/enqueue', async () => {
+    const now = new Date('2026-12-12T12:00:00Z');
+    const dayKey = 'pushq:20261212';
+    const kv = makeKv({ [dayKey]: JSON.stringify({ n: 2, i: { other_ip: 2 }, t: { other_tok: 2 }, m: {} }) });
+    const fetchImpl = makeIidOkFetch(() => {
+      kv.store.set(dayKey, JSON.stringify({ n: 10, i: { other_ip: 9 }, t: { other_tok: 8 }, m: {} }));
+    });
+    const res = await postValidQueue(kv, '203.0.113.9', fetchImpl, now);
     assert.equal(res.status, 200);
     const saved = JSON.parse(kv.puts.at(-1).v);
     assert.equal(saved.n, 10, 'must not overwrite higher cross-isolate global count downward');
@@ -603,7 +608,6 @@ describe('push_queue_http IID validation and throttling', () => {
       async get(k) {
         getCalls += 1;
         if (getCalls === 2) {
-          // Simulate another isolate storing n=100 right as our final re-read fails.
           stored.set(dayKey, JSON.stringify({ n: 100, i: {}, t: {}, m: {} }));
           throw new Error('transient KV read failure');
         }
@@ -614,19 +618,7 @@ describe('push_queue_http IID validation and throttling', () => {
         stored.set(k, v);
       },
     };
-    const fetchImpl = async (url) => {
-      if (String(url).includes('iid.googleapis.com')) {
-        return new Response(JSON.stringify({ results: [{}] }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ fields: {} }), { status: 200 });
-    };
-    const env = { FIREBASE_SERVICE_ACCOUNT: FAKE_SA, PUSH_KV: kv };
-
-    const res = await handlePushQueueRequest(
-      makeRequest({ token: VALID_TOKEN, want: ['web_announcements_ar'] }, { ip: '203.0.113.15' }),
-      env,
-      { fetchImpl, mintToken: async () => 'ya29.mock', now },
-    );
+    const res = await postValidQueue(kv, '203.0.113.15', makeIidOkFetch(), now);
     assert.equal(res.status, 200);
     assert.equal(puts.length, 0, 'must skip kv.put when final re-read throws');
     assert.equal(JSON.parse(stored.get(dayKey)).n, 100);
