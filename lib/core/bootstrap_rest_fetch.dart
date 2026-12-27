@@ -103,58 +103,69 @@ Map<String, dynamic> decodeFirestoreRestFields(Map<dynamic, dynamic> fields) => 
       for (final entry in fields.entries) entry.key.toString(): decodeFirestoreRestValue(entry.value),
     };
 
+typedef _RestValueDecoder = Object? Function(Object? value);
+
+const Map<String, _RestValueDecoder> _valueDecoders = {
+  'stringValue': _decodeStringValue,
+  'booleanValue': _decodeBoolValue,
+  'integerValue': _decodeIntValue,
+  'doubleValue': _decodeDoubleValue,
+  'timestampValue': _decodeTimestampValue,
+  'arrayValue': _decodeArrayValue,
+  'mapValue': _decodeMapValue,
+};
+
 /// Decodes a single Firestore REST v1 typed value wrapper into the exact
 /// JSON-safe format produced by `toBootstrapJsonSafe(normalizeDoc(...))`.
 ///
-/// `referenceValue`, `geoPointValue`, `bytesValue`, and `nullValue` map to
-/// `null`, matching `toBootstrapJsonSafe` which strips non-JSON Firestore
-/// types (`DocumentReference`, `GeoPoint`, `Blob`) to `null`.
+/// `referenceValue`, `geoPointValue`, `bytesValue`, and `nullValue` are not in
+/// [_valueDecoders] and map to `null`, matching `toBootstrapJsonSafe` which
+/// strips non-JSON Firestore types (`DocumentReference`, `GeoPoint`, `Blob`)
+/// to `null`.
 Object? decodeFirestoreRestValue(Object? raw) {
   if (raw is! Map) return null;
-  if (raw.containsKey('stringValue')) {
-    final v = raw['stringValue'];
-    return v is String ? v : null;
-  }
-  if (raw.containsKey('booleanValue')) {
-    final v = raw['booleanValue'];
-    return v is bool ? v : null;
-  }
-  if (raw.containsKey('integerValue')) {
-    final v = raw['integerValue'];
-    if (v is int) return v;
-    return v is String ? int.tryParse(v) : null;
-  }
-  if (raw.containsKey('doubleValue')) {
-    final v = raw['doubleValue'];
-    if (v is num) return v.isFinite ? v.toDouble() : null;
-    if (v is String) {
-      final parsed = double.tryParse(v);
-      return parsed != null && parsed.isFinite ? parsed : null;
-    }
-    return null;
-  }
-  if (raw.containsKey('timestampValue')) {
-    final v = raw['timestampValue'];
-    return v is String ? DateTime.tryParse(v)?.toUtc().toIso8601String() : null;
-  }
-  if (raw.containsKey('nullValue') ||
-      raw.containsKey('referenceValue') ||
-      raw.containsKey('geoPointValue')) {
-    return null;
-  }
-  if (raw.containsKey('arrayValue')) {
-    final arr = raw['arrayValue'];
-    if (arr is! Map) return <dynamic>[];
-    final values = arr['values'];
-    if (values is! List) return <dynamic>[];
-    return [for (final item in values) decodeFirestoreRestValue(item)];
-  }
-  if (raw.containsKey('mapValue')) {
-    final map = raw['mapValue'];
-    if (map is! Map) return <String, dynamic>{};
-    final nested = map['fields'];
-    if (nested is! Map) return <String, dynamic>{};
-    return decodeFirestoreRestFields(nested);
+  for (final entry in raw.entries) {
+    final decoder = _valueDecoders[entry.key];
+    if (decoder != null) return decoder(entry.value);
   }
   return null;
+}
+
+Object? _decodeStringValue(Object? value) => value is String ? value : null;
+
+Object? _decodeBoolValue(Object? value) => value is bool ? value : null;
+
+int? _decodeIntValue(Object? value) {
+  if (value is int) return value;
+  return value is String ? int.tryParse(value) : null;
+}
+
+double? _decodeDoubleValue(Object? value) {
+  final double? parsed;
+  if (value is num) {
+    parsed = value.toDouble();
+  } else if (value is String) {
+    parsed = double.tryParse(value);
+  } else {
+    return null;
+  }
+  if (parsed == null) return null;
+  return parsed.isFinite ? parsed : null;
+}
+
+String? _decodeTimestampValue(Object? value) =>
+    value is String ? DateTime.tryParse(value)?.toUtc().toIso8601String() : null;
+
+List<dynamic> _decodeArrayValue(Object? value) {
+  if (value is! Map) return <dynamic>[];
+  final values = value['values'];
+  if (values is! List) return <dynamic>[];
+  return [for (final item in values) decodeFirestoreRestValue(item)];
+}
+
+Map<String, dynamic> _decodeMapValue(Object? value) {
+  if (value is! Map) return <String, dynamic>{};
+  final nested = value['fields'];
+  if (nested is! Map) return <String, dynamic>{};
+  return decodeFirestoreRestFields(nested);
 }
