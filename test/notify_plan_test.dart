@@ -257,6 +257,194 @@ void main() {
       // Only 2 future calendar days remain -> needs replenishment!
       expect(needsReplenishment(plan, now), isTrue);
     });
+
+    test('reminder-only user with full 4-occurrence recurring window needs no replenishment, refills when low', () {
+      final now = CairoTime.at(2026, 11, 7, 10 * 60);
+      final recurring = Reminder(
+        eventKey: 'lit-sun',
+        lead: 30,
+        every: true,
+        title: const {'ar': 'قداس الأحد', 'en': 'Sunday Mass'},
+        startsAt: CairoTime.at(2026, 11, 8, 7 * 60),
+        createdAt: now,
+      );
+
+      final fourUpcoming = [
+        for (var w = 0; w < 4; w++)
+          PlannedNotification(
+            id: 500 + w,
+            key: 'local:reminders:${isoDate(CairoTime.at(2026, 11, 8 + w * 7))}:lit-sun:30',
+            type: NotifyType.reminders,
+            scheduledAt: CairoTime.at(2026, 11, 8 + w * 7, 6 * 60 + 30),
+            titleAr: 'تذكير',
+            titleEn: 'Reminder',
+            bodyAr: 'قداس الأحد',
+            bodyEn: 'Sunday Mass',
+            exact: true,
+            channelId: 'reminders',
+          ),
+      ];
+
+      expect(
+        needsReplenishment(
+          fourUpcoming,
+          now,
+          enabledTypes: {NotifyType.reminders},
+          reminders: [recurring],
+        ),
+        isFalse,
+      );
+
+      // Legacy signature without enabledTypes also honors reminder horizon
+      expect(needsReplenishment(fourUpcoming, now), isFalse);
+
+      // Drop to 3 future occurrences -> needs replenishment to refill 4-week window
+      expect(
+        needsReplenishment(
+          fourUpcoming.take(3).toList(),
+          now,
+          enabledTypes: {NotifyType.reminders},
+          reminders: [recurring],
+        ),
+        isTrue,
+      );
+    });
+
+    test('reminder-only user with scheduled one-off or only expired reminders needs no replenishment', () {
+      final now = CairoTime.at(2026, 11, 7, 10 * 60);
+      final futureOneOff = Reminder(
+        eventKey: 'day-revival',
+        occurrence: '2026-11-15',
+        lead: 60,
+        title: const {'ar': 'نهضة', 'en': 'Revival'},
+        startsAt: CairoTime.at(2026, 11, 15, 18 * 60),
+        createdAt: now,
+      );
+      final expiredOneOff = Reminder(
+        eventKey: 'day-old',
+        occurrence: '2026-11-01',
+        lead: 60,
+        title: const {'ar': 'حدث قديم', 'en': 'Old Event'},
+        startsAt: CairoTime.at(2026, 11, 1, 18 * 60),
+        createdAt: CairoTime.at(2026, 10, 20, 10 * 60),
+      );
+      final scheduledOneOff = PlannedNotification(
+        id: 601,
+        key: 'local:reminders:2026-11-15:day-revival:60',
+        type: NotifyType.reminders,
+        scheduledAt: CairoTime.at(2026, 11, 15, 17 * 60),
+        titleAr: 'تذكير',
+        titleEn: 'Reminder',
+        bodyAr: 'نهضة',
+        bodyEn: 'Revival',
+        exact: true,
+        channelId: 'reminders',
+      );
+
+      expect(
+        needsReplenishment(
+          [scheduledOneOff],
+          now,
+          enabledTypes: {NotifyType.reminders},
+          reminders: [futureOneOff, expiredOneOff],
+        ),
+        isFalse,
+      );
+
+      // Only expired reminders or empty list -> no future occurrences to add
+      expect(
+        needsReplenishment(
+          const [],
+          now,
+          enabledTypes: {NotifyType.reminders},
+          reminders: [expiredOneOff],
+        ),
+        isFalse,
+      );
+      expect(
+        needsReplenishment(
+          const [],
+          now,
+          enabledTypes: {NotifyType.reminders},
+          reminders: const [],
+        ),
+        isFalse,
+      );
+    });
+
+    test('mixed-type user checks both daily horizon and recurring reminder horizon', () {
+      final now = CairoTime.at(2026, 11, 7, 10 * 60);
+      final recurring = Reminder(
+        eventKey: 'lit-sun',
+        lead: 30,
+        every: true,
+        title: const {'ar': 'قداس الأحد', 'en': 'Sunday Mass'},
+        startsAt: CairoTime.at(2026, 11, 8, 7 * 60),
+        createdAt: now,
+      );
+      final sixDaily = [
+        for (var i = 1; i <= 6; i++)
+          PlannedNotification(
+            id: 700 + i,
+            key: 'local:verse_daily:2026-11-${(7 + i).toString().padLeft(2, '0')}:verse',
+            type: NotifyType.verse_daily,
+            scheduledAt: CairoTime.at(2026, 11, 7 + i, 7 * 60),
+            titleAr: 'آية',
+            titleEn: 'Verse',
+            bodyAr: 'نص',
+            bodyEn: 'Text',
+            channelId: 'verse_daily',
+          ),
+      ];
+      final fourReminders = [
+        for (var w = 0; w < 4; w++)
+          PlannedNotification(
+            id: 800 + w,
+            key: 'local:reminders:${isoDate(CairoTime.at(2026, 11, 8 + w * 7))}:lit-sun:30',
+            type: NotifyType.reminders,
+            scheduledAt: CairoTime.at(2026, 11, 8 + w * 7, 6 * 60 + 30),
+            titleAr: 'تذكير',
+            titleEn: 'Reminder',
+            bodyAr: 'قداس الأحد',
+            bodyEn: 'Sunday Mass',
+            exact: true,
+            channelId: 'reminders',
+          ),
+      ];
+
+      // Both satisfied -> false
+      expect(
+        needsReplenishment(
+          [...sixDaily, ...fourReminders],
+          now,
+          enabledTypes: {NotifyType.verse_daily, NotifyType.reminders},
+          reminders: [recurring],
+        ),
+        isFalse,
+      );
+
+      // Daily satisfied, recurring reminder low -> true
+      expect(
+        needsReplenishment(
+          [...sixDaily, ...fourReminders.take(2)],
+          now,
+          enabledTypes: {NotifyType.verse_daily, NotifyType.reminders},
+          reminders: [recurring],
+        ),
+        isTrue,
+      );
+
+      // Reminders satisfied, daily low -> true
+      expect(
+        needsReplenishment(
+          [...sixDaily.take(2), ...fourReminders],
+          now,
+          enabledTypes: {NotifyType.verse_daily, NotifyType.reminders},
+          reminders: [recurring],
+        ),
+        isTrue,
+      );
+    });
   });
 
   group('Quiet hours', () {

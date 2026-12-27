@@ -223,8 +223,8 @@ ReconciledReminders reconcileReminders(
       // Event missing or removed from calendar
       items.add(ReconciledItem(reminder: reminder, state: ReminderState.changed));
       changed.add(reminder);
-    } else if (currentStartsAt == reminder.startsAt
-        || (reminder.every && currentStartsAt == reminder.nextStartsAt(now))) {
+    } else if (currentStartsAt.isAtSameMomentAs(reminder.startsAt) ||
+        (reminder.every && currentStartsAt.isAtSameMomentAs(reminder.nextStartsAt(now)))) {
       // Unchanged
       items.add(ReconciledItem(reminder: reminder, state: ReminderState.scheduled));
       kept.add(reminder);

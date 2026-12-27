@@ -756,25 +756,124 @@ tz.TZDateTime? reminderFireTime({
   return soon.isAfter(nominalFire) ? nominalFire : soon;
 }
 
-/// Replenishment check: returns true if fewer than [minRemainingDays] future
-/// calendar days have scheduled daily notifications.
+bool _isDailyLocalType(NotifyType type) =>
+    type == NotifyType.verse_daily ||
+    type == NotifyType.katameros_daily ||
+    type == NotifyType.feasts;
+
+bool _matchesReminderNotificationKey(String notifKey, Reminder reminder) {
+  const prefix = 'local:reminders:';
+  if (!notifKey.startsWith(prefix)) return false;
+  final rest = notifKey.substring(prefix.length);
+  final sep = rest.indexOf(':');
+  if (sep < 0) return false;
+  return rest.substring(sep + 1) == '${reminder.eventKey}:${reminder.lead}';
+}
+
+/// Replenishment check: returns true if enabled daily types have fewer than
+/// [minRemainingDays] future calendar days scheduled, or if enabled
+/// [NotifyType.reminders] have a recurring window running low or an unscheduled
+/// upcoming one-off reminder.
+///
+/// When [enabledTypes] is omitted (legacy callers), falls back to inspecting
+/// the notification types present in [currentPlan] (evaluating daily types if
+/// present, otherwise evaluating scheduled [NotifyType.reminders] days).
 bool needsReplenishment(
   List<PlannedNotification> currentPlan,
   DateTime now, {
   int minRemainingDays = 4,
+  Set<NotifyType>? enabledTypes,
+  List<Reminder>? reminders,
+  Set<String>? reminderSources,
 }) {
-  final remainingDays = <String>{};
+  final dailyRemainingDays = <String>{};
+  final reminderRemainingDays = <String>{};
+  var hasDailyInPlan = false;
+  var hasRemindersInPlan = false;
+
   for (final notif in currentPlan) {
-    if (notif.type == NotifyType.verse_daily ||
-        notif.type == NotifyType.katameros_daily ||
-        notif.type == NotifyType.feasts) {
+    if (_isDailyLocalType(notif.type)) {
+      hasDailyInPlan = true;
       if (notif.scheduledAt.isAfter(now)) {
         final cairoTime = CairoTime.fromInstant(notif.scheduledAt);
-        remainingDays.add(isoDate(cairoTime));
+        dailyRemainingDays.add(isoDate(cairoTime));
+      }
+    } else if (notif.type == NotifyType.reminders) {
+      hasRemindersInPlan = true;
+      if (notif.scheduledAt.isAfter(now)) {
+        final cairoTime = CairoTime.fromInstant(notif.scheduledAt);
+        reminderRemainingDays.add(isoDate(cairoTime));
       }
     }
   }
-  return remainingDays.length < minRemainingDays;
+
+  if (enabledTypes == null) {
+    if (hasDailyInPlan) {
+      return dailyRemainingDays.length < minRemainingDays;
+    }
+    if (hasRemindersInPlan) {
+      return reminderRemainingDays.length < minRemainingDays;
+    }
+    return true;
+  }
+
+  final dailyEnabled = enabledTypes.any(_isDailyLocalType);
+  final remindersEnabled = enabledTypes.contains(NotifyType.reminders);
+
+  if (!dailyEnabled && !remindersEnabled) {
+    return false;
+  }
+
+  if (dailyEnabled && dailyRemainingDays.length < minRemainingDays) {
+    return true;
+  }
+
+  if (remindersEnabled) {
+    if (reminders == null) {
+      return reminderRemainingDays.length < minRemainingDays;
+    }
+    final eligible = [
+      for (final r in reminders)
+        if (reminderSources == null ||
+            reminderSources.contains(PushSettings.sourceOf(r.eventKey)))
+          r,
+    ];
+    if (eligible.isEmpty) {
+      return false;
+    }
+
+    // planNotifications schedules up to 4 upcoming occurrences per recurring reminder.
+    final recurringTarget = minRemainingDays < 4 ? minRemainingDays : 4;
+    for (final r in eligible) {
+      if (r.every) {
+        var futureCount = 0;
+        for (final notif in currentPlan) {
+          if (notif.type == NotifyType.reminders &&
+              notif.scheduledAt.isAfter(now) &&
+              _matchesReminderNotificationKey(notif.key, r)) {
+            futureCount++;
+          }
+        }
+        if (futureCount < recurringTarget) {
+          return true;
+        }
+      } else {
+        final nominalFire = r.startsAt.subtract(Duration(minutes: r.lead));
+        if (!nominalFire.isAfter(now)) continue;
+        final isScheduled = currentPlan.any(
+          (notif) =>
+              notif.type == NotifyType.reminders &&
+              notif.scheduledAt.isAfter(now) &&
+              _matchesReminderNotificationKey(notif.key, r),
+        );
+        if (!isScheduled) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
 }
 
 final _isoDateRe = RegExp(r'^\d{4}-\d{2}-\d{2}$');
