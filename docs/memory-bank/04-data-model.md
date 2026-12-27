@@ -312,7 +312,7 @@ sports, exhibitions`, default `service`), `titleAr` (**req**), `titleEn`, `descA
 (sample).
 
 ### `priests/{id}` — `Priest` (Hideable, orderable)
-`name` (Arabic, **req**), `nameEn`, `photoUrl` (≤500, all empty; legacy, not in the admin form; rules accept only `''`, `/media/...`, or `https://...` matching `validImage`), `image` (optional,
+`name` (Arabic, **req**), `nameEn`, `photoUrl` (≤500, all empty; legacy, not in the admin form; missing or `null` accepted, and on create or when `photoUrl` changes, rules enforce `''`, `/media/...`, or `https://...` via an inline regex matching the URL branch of `validImage`, keeping unrelated edits to legacy priests working), `image` (optional,
 see above), `rank` (`hegumen\|priest`, default `priest`),
 `ordinationDate`, `hegumenDate`, `departedDate` (loose dates ≤10), `status` (`serving\|departed`, **missing =
 serving**), `bioAr/En` (≤5000), meta. Two admin screens over one collection: `priests` (filter `status = serving`) and

@@ -633,7 +633,7 @@ service cloud.firestore {
                           'externalUrl'].concat(meta()).concat(detailKeys()))
         && validDetailCommon(d, changed)
         && (!changed.hasAny(['contactPhone', 'whatsapp', 'whatsappUrl', 'facebookUrl', 'externalUrl']) || validDetailContacts(d))
-        && (ownFieldsUnchanged(changed) || ownPriest(d));
+        && (ownFieldsUnchanged(changed) || ownPriest(d, changed));
     }
 
     function validMilestone(d, changed) {
@@ -687,14 +687,16 @@ service cloud.firestore {
         + '\u001f' + (d.get('hoursEn', null) == null ? '' : d.hoursEn);
       return o.matches('[^\\x1f]{0,40}\\x1f[^\\x1f]{1,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,1000}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,1000}\\x1f[^\\x1f]{0,20}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}');
     }
-    function ownPriest(d) {
-      let o = d.name + '\u001f' + (d.get('nameEn', null) == null ? '' : d.nameEn) + '\u001f' + (d.get('photoUrl', null) == null ? '' : d.photoUrl)
+    function ownPriest(d, changed) {
+      let photo = d.get('photoUrl', null);
+      let o = d.name + '\u001f' + (d.get('nameEn', null) == null ? '' : d.nameEn) + '\u001f' + (photo == null ? '' : photo)
         + '\u001f' + (d.get('ordinationDate', null) == null ? '' : d.ordinationDate) + '\u001f' + (d.get('hegumenDate', null) == null ? '' : d.hegumenDate)
         + '\u001f' + (d.get('departedDate', null) == null ? '' : d.departedDate) + '\u001f' + (d.get('bioAr', null) == null ? '' : d.bioAr)
         + '\u001f' + (d.get('bioEn', null) == null ? '' : d.bioEn);
       return d.get('rank', null) in [null, 'hegumen', 'priest'] && d.get('status', null) in [null, 'serving', 'departed']
-        && (d.get('photoUrl', null) == null || d.photoUrl.size() <= 500)
-        && o.matches('[^\\x1f]{1,300}\\x1f[^\\x1f]{0,300}\\x1f(|https://[^/\\s\\x1f]+[.][^/\\s\\x1f]+([/?#][^\\s\\x1f]*)?|/media/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*([?#][^\\s\\x1f]*)?)\\x1f[^\\x1f]{0,10}\\x1f[^\\x1f]{0,10}\\x1f[^\\x1f]{0,10}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,1000}[^\\x1f]{0,1000}[^\\x1f]{0,1000}[^\\x1f]{0,1000}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,1000}[^\\x1f]{0,1000}[^\\x1f]{0,1000}[^\\x1f]{0,1000}');
+        && (!('photoUrl' in changed) || photo == null || (photo.size() <= 500
+              && photo.matches('(|https://[^/\\s\\x1f]+[.][^/\\s\\x1f]+([/?#][^\\s\\x1f]*)?|/media/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*([?#][^\\s\\x1f]*)?)')))
+        && o.matches('[^\\x1f]{1,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,500}\\x1f[^\\x1f]{0,10}\\x1f[^\\x1f]{0,10}\\x1f[^\\x1f]{0,10}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,1000}[^\\x1f]{0,1000}[^\\x1f]{0,1000}[^\\x1f]{0,1000}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,1000}[^\\x1f]{0,1000}[^\\x1f]{0,1000}[^\\x1f]{0,1000}');
     }
     function ownMilestone(d) {
       let o = d.titleAr + '\u001f' + (d.get('titleEn', null) == null ? '' : d.titleEn)

@@ -274,6 +274,15 @@ function registerInjectionAndDateTests({ getEnv, db, EDITOR }) {
     ]) {
       await assertFails(setDoc(doc(ed, 'priests', 'p-bad'), priest(bad)), bad);
     }
+
+    // Legacy priest with http:// photoUrl still permits unrelated edits, rejects modifying photoUrl to unsafe URL
+    await getEnv().withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'priests', 'p-legacy'), priest('http://example.org/p.jpg'));
+    });
+    await assertSucceeds(updateDoc(doc(ed, 'priests', 'p-legacy'), { name: 'أبونا مينا المحدث', status: 'departed', bioAr: 'سيرة' }));
+    await assertFails(updateDoc(doc(ed, 'priests', 'p-legacy'), { photoUrl: 'http://example.org/p2.jpg' }));
+    await assertFails(updateDoc(doc(ed, 'priests', 'p-legacy'), { photoUrl: 'javascript:alert(1)' }));
+    await assertSucceeds(updateDoc(doc(ed, 'priests', 'p-legacy'), { photoUrl: 'https://example.org/p2.jpg' }));
   });
 
   test('Task 4: validDateOrder enforces startsAt < endsAt on entries, pages, and alerts', async () => {
