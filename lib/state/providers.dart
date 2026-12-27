@@ -975,12 +975,14 @@ class ContactSubmissionSummary {
   final String? slot;
   final String bookingType;
   final String preferredDate;
+  final String preferredTime;
 
   const ContactSubmissionSummary({
     this.anonymous = false,
     this.slot,
     this.bookingType = '',
     this.preferredDate = '',
+    this.preferredTime = '',
   });
 
   factory ContactSubmissionSummary.fromDraft(ContactDraft draft) => ContactSubmissionSummary(
@@ -988,6 +990,7 @@ class ContactSubmissionSummary {
         slot: draft.slot,
         bookingType: draft.bookingType,
         preferredDate: draft.preferredDate,
+        preferredTime: draft.preferredTime,
       );
 
   @override
@@ -996,10 +999,11 @@ class ContactSubmissionSummary {
       other.anonymous == anonymous &&
       other.slot == slot &&
       other.bookingType == bookingType &&
-      other.preferredDate == preferredDate;
+      other.preferredDate == preferredDate &&
+      other.preferredTime == preferredTime;
 
   @override
-  int get hashCode => Object.hash(anonymous, slot, bookingType, preferredDate);
+  int get hashCode => Object.hash(anonymous, slot, bookingType, preferredDate, preferredTime);
 }
 
 enum ContactQueuePhase { idle, pending, sent, failed }

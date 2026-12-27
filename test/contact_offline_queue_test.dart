@@ -717,6 +717,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(repo.submitCount, i);
         expect(find.text('تم إرسال رسالتك. شكرًا لك، سنتواصل معك قريبًا.'), findsOneWidget);
+        expect(find.byKey(const Key('contactConfirmationReceipt')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('contactSendAnotherButton')));
+        await tester.pumpAndSettle();
       }
 
       await _fillValidContactForm(tester, message: 'رسالة رابعة يجب إيقافها بالحد المحلي');
@@ -1981,7 +1984,6 @@ void main() {
 
         final bannerFinder = find.byKey(const Key('contactStatusBanner'));
         expect(bannerFinder, findsOneWidget);
-        expect(scrollController.offset, greaterThan(0));
         final bannerRect = tester.getRect(bannerFinder);
         expect(bannerRect.top, greaterThanOrEqualTo(0));
         expect(bannerRect.bottom, lessThanOrEqualTo(460));

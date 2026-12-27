@@ -569,13 +569,11 @@ void main() {
       ]));
       await tester.pump();
       await tester.pump();
-      await tester.tap(find.byKey(const Key('contactCategory')));
-      await tester.pumpAndSettle();
       for (final l in ['General inquiry', 'Hall booking', 'Complaint', 'Suggestion', 'Prayer request', 'Feedback']) {
         expect(find.text(l), findsWidgets, reason: l);
       }
       expect(find.text('Hidden type'), findsNothing);
-      await tester.tap(find.text('Prayer request').last);
+      await tester.tap(find.byKey(const ValueKey('category-cq7w2e9r4t1')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('anonSwitch')), findsNothing, reason: 'a general type is never anonymous');
       await tester.enterText(find.byKey(const Key('contactNameField')), 'Mina');
@@ -587,10 +585,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(repo.sent.single['category'], 'cq7w2e9r4t1');
       expect(repo.sent.single['kind'], ContactKinds.general);
-      // The suggestion-kind type offers anonymous sending.
-      await tester.tap(find.byKey(const Key('contactCategory')));
+      // Reset confirmation receipt before selecting another category.
+      await tester.tap(find.byKey(const Key('contactSendAnotherButton')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Feedback').last);
+      // The suggestion-kind type offers anonymous sending.
+      await tester.tap(find.byKey(const ValueKey('category-cz81mq0w4re')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('anonSwitch')), findsOneWidget);
     });

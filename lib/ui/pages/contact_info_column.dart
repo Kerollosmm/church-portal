@@ -16,12 +16,18 @@ class ContactInfoColumn extends StatelessWidget {
   final ChurchSettings s;
   final bool showInfo;
   final bool showSocial;
+  final GlobalKey? phonesKey;
+  final GlobalKey? addressKey;
+  final Widget? mapSection;
 
   const ContactInfoColumn({
     super.key,
     required this.s,
     this.showInfo = true,
     this.showSocial = true,
+    this.phonesKey,
+    this.addressKey,
+    this.mapSection,
   });
 
   bool get _hasSocials =>
@@ -144,9 +150,11 @@ class ContactInfoColumn extends StatelessWidget {
     final displayAddress = context.isAr ? localizeArabicDisplayDigits(address) : address;
     final transport = formatTransportDisplay(context.pick(s.transportAr, s.transportEn), arabic: context.isAr);
     final addressActions = _buildAddressActions(context, address);
+    final hasPrecedingCards = showInfo || (showSocial && _hasSocials);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (showInfo && s.phones.isNotEmpty) ...[
         PosterSurfaceCard(
+          key: phonesKey,
           variant: PosterSurfaceVariant.parchment,
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -159,6 +167,7 @@ class ContactInfoColumn extends StatelessWidget {
       ],
       if (showInfo) ...[
         PosterSurfaceCard(
+          key: addressKey,
           variant: PosterSurfaceVariant.parchment,
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -231,6 +240,10 @@ class ContactInfoColumn extends StatelessWidget {
             ),
           ]),
         ),
+      if (mapSection != null) ...[
+        if (hasPrecedingCards) const SizedBox(height: 10),
+        mapSection!,
+      ],
     ]);
   }
 }

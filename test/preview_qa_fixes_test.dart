@@ -661,18 +661,15 @@ void main() {
       router.go('/contact');
       await tester.pumpAndSettle();
 
-      // Check category dropdown is present
-      final catDropdown = find.byKey(const Key('contactCategory'));
-      expect(catDropdown, findsOneWidget);
+      // Check category 1-tap chip group is present
+      expect(find.byKey(const Key('contactCategory')), findsOneWidget);
 
-      // Select non-default category 'شكوى' (c3)
-      await tester.tap(catDropdown);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('شكوى').last);
+      // Select non-default category 'شكوى' (c3) with 1 tap
+      await tester.tap(find.byKey(const ValueKey('category-c3')));
       await tester.pumpAndSettle();
 
-      // Verify category was selected
-      expect(find.descendant(of: find.byKey(const Key('contactCategory')), matching: find.text('شكوى')), findsOneWidget);
+      // Verify category chip was selected
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c3'))).selected, isTrue);
 
       // Fill form fields
       final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
@@ -703,10 +700,21 @@ void main() {
       expect(find.text('mina@example.com'), findsNothing);
       expect(find.text('رسالة استفسار بخصوص الخدمات الكنسية'), findsNothing);
 
-      // Verify category dropdown reset back to default category (first slot 'c1', 'استفسار عام')
-      expect(find.descendant(of: find.byKey(const Key('contactCategory')), matching: find.text('استفسار عام')), findsOneWidget);
-      final refreshedState = tester.state<FormFieldState<String>>(find.byKey(const Key('contactCategory')));
-      expect(refreshedState.value, 'c1');
+      // Verify confirmation receipt is shown, then tap "Send another message"
+      // and verify the reopened form has empty fields, unchecked consent, and
+      // category reset back to default (first slot 'c1', 'استفسار عام').
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('contactSendAnotherButton')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsNothing);
+      final reopenedFields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
+      expect(reopenedFields, findsNWidgets(4));
+      for (var i = 0; i < 4; i++) {
+        expect(tester.widget<TextField>(reopenedFields.at(i)).controller?.text, isEmpty);
+      }
+      expect(tester.widget<CheckboxListTile>(consent).value, isFalse);
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c1'))).selected, isTrue);
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c3'))).selected, isFalse);
     });
 
     testWidgets('Contact form preserves entered fields and category when submission fails', (tester) async {
@@ -724,15 +732,12 @@ void main() {
       router.go('/contact');
       await tester.pumpAndSettle();
 
-      // Select category 'شكوى' (c3)
-      final catDropdown = find.byKey(const Key('contactCategory'));
-      await tester.tap(catDropdown);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('شكوى').last);
+      // Select category 'شكوى' (c3) with 1 tap
+      await tester.tap(find.byKey(const ValueKey('category-c3')));
       await tester.pumpAndSettle();
 
       // Verify category was selected
-      expect(find.descendant(of: find.byKey(const Key('contactCategory')), matching: find.text('شكوى')), findsOneWidget);
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c3'))).selected, isTrue);
 
       // Fill form fields
       final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
@@ -762,9 +767,7 @@ void main() {
       expect(find.text('طلب مساعدة اجتماعية للأسرة'), findsOneWidget);
 
       // Verify category is still the selected category ('c3', 'شكوى')
-      expect(find.descendant(of: find.byKey(const Key('contactCategory')), matching: find.text('شكوى')), findsOneWidget);
-      final preservedState = tester.state<FormFieldState<String>>(find.byKey(const Key('contactCategory')));
-      expect(preservedState.value, 'c3');
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c3'))).selected, isTrue);
     });
   });
 
@@ -812,7 +815,13 @@ void main() {
         await tester.ensureVisible(dirBtn);
         await tester.pumpAndSettle();
 
-        expect(tester.getTopLeft(dirBtn).dy, lessThan(tester.getTopLeft(find.byType(ContactForm)).dy));
+        // Mobile (<900px) surfaces the compact jump strip and ContactForm above ContactInfoColumn.
+        expect(find.byKey(const Key('contactMobileJumpStrip')), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.byKey(const Key('contactMobileJumpStrip'))).dy,
+          lessThan(tester.getTopLeft(find.byType(ContactForm)).dy),
+        );
+        expect(tester.getTopLeft(find.byType(ContactForm)).dy, lessThan(tester.getTopLeft(dirBtn).dy));
         expect(find.descendant(of: dirBtn, matching: find.text(lang == 'ar' ? 'الاتجاهات (GPS)' : 'Directions (GPS)')),
             findsOneWidget);
         expect(
@@ -859,7 +868,7 @@ void main() {
 
       expect(find.text('أرقام التليفون'), findsNothing);
       expect(find.text('تابعنا'), findsNothing);
-      expect(find.text('العنوان'), findsOneWidget);
+      expect(find.text('العنوان'), findsAtLeastNWidgets(1));
       expect(find.byKey(const Key('addressDirectionsBtn')), findsOneWidget);
     });
   });
