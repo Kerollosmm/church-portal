@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:church_portal/config/app_config.dart';
 import 'package:church_portal/data/assistant_model_io.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/error_reporting.dart';
@@ -937,6 +938,16 @@ void main() {
       // Schedule section stays hidden when Sections.schedule is off.
       expect(instr, isNot(contains('Current church season:')));
       expect(instr, isNot(contains('## Weekly liturgy schedule')));
+    });
+
+    testWidgets('wires AppConfig.geminiFallbackModel into AssistantSessionNotifier.conversation', (tester) async {
+      final model = _ScriptedModel((_, _) async => 'OK');
+      await _pumpRouterApp(tester, model: model, usage: MemoryUsageStore());
+      final ctx = tester.element(find.byKey(const Key('askInput')));
+      final container = ProviderScope.containerOf(ctx);
+      final conv = container.read(assistantSessionProvider.notifier).conversation;
+      expect(AppConfig.geminiFallbackModel, isNotEmpty);
+      expect(conv.fallbackModel, AppConfig.geminiFallbackModel);
     });
   });
 }

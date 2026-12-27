@@ -422,7 +422,7 @@ async function _loadRevisionsPages(ctx, state, revisionsById, revisionMediaCount
       return false;
     }
     state.subrequests++;
-    const page = await listCollectionPage(ctx.projectId, ctx.token, 'admin_revisions', 100, pageToken, ctx.fetchImpl);
+    const page = await listCollectionPage(ctx.projectId, ctx.token, 'admin_revisions', 300, pageToken, ctx.fetchImpl);
     for (const r of page.docs) _indexRevisionDoc(r, revisionsById, revisionMediaCounts);
     if (!page.nextPageToken) return true;
     pageToken = page.nextPageToken;
@@ -552,9 +552,14 @@ function _applyParentDeleteStatus(state, candidate, code, deletedCandidates) {
   deletedCandidates.push(candidate);
 }
 
+function _markBudgetWrite(ctx) {
+  if (ctx.subrequestBudget) ctx.subrequestBudget.hadWrites = true;
+}
+
 async function _executeParentDeletes(ctx, state, selected) {
   const deletedCandidates = [];
   for (const chunk of _chunkArray(selected, BATCH_WRITE_MAX_WRITES)) {
+    _markBudgetWrite(ctx);
     const writes = chunk.map((c) => buildDeleteWrite(ctx.projectId, c.docPath, c.doc.updateTime || null));
     state.subrequests++;
     const { status } = await batchWriteDocs(ctx.projectId, ctx.token, writes, ctx.fetchImpl);
@@ -645,6 +650,7 @@ function _applyCleanupStatus(state, kind, code) {
 
 async function _executeCleanupWrites(ctx, state, cleanupOps) {
   for (const chunk of _chunkArray(cleanupOps, BATCH_WRITE_MAX_WRITES)) {
+    _markBudgetWrite(ctx);
     state.subrequests++;
     const { status } = await batchWriteDocs(ctx.projectId, ctx.token, chunk.map((op) => op.write), ctx.fetchImpl);
     for (let i = 0; i < chunk.length; i++) _applyCleanupStatus(state, chunk[i].kind, status[i]?.code ?? GRPC_STATUS_OK);
@@ -704,6 +710,24 @@ function _buildPurgeSummary(ctx, state, candidatesCount) {
  * @param {number} [options.maxSubrequests=35] Subrequest cap for queries + reads + writes/deletes.
  * @returns {Promise<object>} Purge summary.
  */
+function _effectiveTrashBudgetCap(options) {
+  const perCallCap = options.maxSubrequests ?? DEFAULT_TRASH_MAX_SUBREQUESTS;
+  const budget = options.subrequestBudget;
+  if (!budget) return perCallCap;
+  const used = Math.max(budget.count || 0, budget.tracker?.count || 0);
+  const remaining = Math.max(0, (budget.max ?? DEFAULT_TRASH_MAX_SUBREQUESTS) - used);
+  return Math.min(perCallCap, remaining);
+}
+
+function _recordTrashBudgetUsage(budget, stateSubrequests) {
+  if (!budget) return;
+  if (budget.tracker) {
+    budget.count = Math.max(budget.count || 0, budget.tracker.count);
+  } else {
+    budget.count = (budget.count || 0) + stateSubrequests;
+  }
+}
+
 export async function purgeExpiredTrash(env, options = {}) {
   const fetchImpl = options.fetchImpl || fetch;
   const now = options.now || new Date();
@@ -719,7 +743,8 @@ export async function purgeExpiredTrash(env, options = {}) {
     cutoffIso: new Date(cutoffMs).toISOString(),
     dryRun: Boolean(options.dryRun),
     maxPerCollection: options.maxPerCollection ?? DEFAULT_TRASH_LIMIT_PER_COLLECTION,
-    maxSubrequests: options.maxSubrequests ?? DEFAULT_TRASH_MAX_SUBREQUESTS,
+    maxSubrequests: _effectiveTrashBudgetCap(options),
+    subrequestBudget: options.subrequestBudget || null,
   };
   const state = {
     subrequests: 0,
@@ -731,21 +756,25 @@ export async function purgeExpiredTrash(env, options = {}) {
     purgedByCollection: {},
   };
 
-  const candidates = await _collectExpiredCandidates(ctx, state);
-  if (candidates.length === 0) {
-    return _buildPurgeSummary(ctx, state, 0);
-  }
-  if (ctx.dryRun) {
-    _applyDryRunCounts(ctx, state, candidates);
+  try {
+    const candidates = await _collectExpiredCandidates(ctx, state);
+    if (candidates.length === 0) {
+      return _buildPurgeSummary(ctx, state, 0);
+    }
+    if (ctx.dryRun) {
+      _applyDryRunCounts(ctx, state, candidates);
+      return _buildPurgeSummary(ctx, state, candidates.length);
+    }
+
+    const revisions = _createRevisionsIndex(ctx, state);
+    const selected = await _prepareSelectedCandidates(ctx, state, candidates, revisions);
+    if (selected.length > 0) {
+      const deletedCandidates = await _executeParentDeletes(ctx, state, selected);
+      await _executePostPurgeCleanup(ctx, state, deletedCandidates, revisions);
+    }
+
     return _buildPurgeSummary(ctx, state, candidates.length);
+  } finally {
+    _recordTrashBudgetUsage(options.subrequestBudget, state.subrequests);
   }
-
-  const revisions = _createRevisionsIndex(ctx, state);
-  const selected = await _prepareSelectedCandidates(ctx, state, candidates, revisions);
-  if (selected.length > 0) {
-    const deletedCandidates = await _executeParentDeletes(ctx, state, selected);
-    await _executePostPurgeCleanup(ctx, state, deletedCandidates, revisions);
-  }
-
-  return _buildPurgeSummary(ctx, state, candidates.length);
 }

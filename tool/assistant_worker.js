@@ -27,7 +27,11 @@ import {
 } from './worker_sentry.js';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+export const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 export const GEMINI_FETCH_TIMEOUT_MS = 15000;
+const GEMINI_RETRY_BASE_MS = 180;
+const GEMINI_RETRY_BUDGET_MS = 22000;
+const GEMINI_RETRY_MIN_HEADROOM_MS = 8000;
 export const DEFAULT_FIREBASE_PROJECT_ID = 'asafra-church-portal';
 export const FIREBASE_JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
@@ -88,21 +92,26 @@ export function _resetAssistantWorkerCachesForTesting() {
 
 /**
  * Resolves the server-configured default Gemini model and explicit allowlist.
- * @param {{ GEMINI_MODEL?: string, GEMINI_ALLOWED_MODELS?: string }} env
+ * @param {{ GEMINI_MODEL?: string, GEMINI_FALLBACK_MODEL?: string, GEMINI_ALLOWED_MODELS?: string }} env
  */
 export function resolveAllowedModels(env) {
   const configured =
     typeof env?.GEMINI_MODEL === 'string' && env.GEMINI_MODEL.trim()
       ? env.GEMINI_MODEL.trim()
       : DEFAULT_GEMINI_MODEL;
+  const fallback =
+    typeof env?.GEMINI_FALLBACK_MODEL === 'string'
+      ? env.GEMINI_FALLBACK_MODEL.trim()
+      : DEFAULT_GEMINI_FALLBACK_MODEL;
+  const base = [configured, ...(fallback ? [fallback] : [])];
   const extra =
     typeof env?.GEMINI_ALLOWED_MODELS === 'string'
       ? env.GEMINI_ALLOWED_MODELS.split(',')
           .map((s) => s.trim())
           .filter(Boolean)
       : [];
-  const allowed = new Set(extra.length > 0 ? extra : [configured]);
-  return { defaultModel: configured, allowed };
+  const allowed = new Set(extra.length > 0 ? extra : base);
+  return { defaultModel: configured, fallbackModel: fallback, allowed };
 }
 
 /** Africa/Cairo wall date `yyyymmdd`. UTC+3 from the last Friday of April through the last Thursday of October, else UTC+2. */
@@ -948,39 +957,118 @@ function extractGeminiText(data) {
     .slice(0, 8000);
 }
 
-async function callGemini(fetchImpl, apiKey, payload) {
+function resolveRetryTiming(opts) {
+  const nowMs = typeof opts.clockMs === 'function' ? opts.clockMs : () => Date.now();
+  const sleep = opts.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const random = opts.random || Math.random;
+  const budgetMs = opts.retryBudgetMs ?? GEMINI_RETRY_BUDGET_MS;
+  const delayMs =
+    opts.retryDelayMs !== undefined
+      ? opts.retryDelayMs
+      : Math.round(GEMINI_RETRY_BASE_MS * (0.75 + random() * 0.5));
+  return { nowMs, sleep, budgetMs, delayMs };
+}
+
+function hasRetryBudget(startedAtMs, nowMs, delayMs, budgetMs) {
+  const remaining = budgetMs - (nowMs() - startedAtMs) - delayMs;
+  return remaining >= GEMINI_RETRY_MIN_HEADROOM_MS;
+}
+
+async function _readGeminiJson(gemini) {
+  try {
+    return { ok: true, data: await gemini.json() };
+  } catch (err) {
+    return { ok: false, aborted: err?.name === 'AbortError', err };
+  }
+}
+
+function _formatGeminiJsonOutcome(data) {
+  if (isGeminiSafetyBlocked(data)) {
+    return { ok: false, status: 422, error: 'safety_blocked', detail: 'safety_blocked' };
+  }
+  const text = extractGeminiText(data);
+  return text
+    ? { ok: true, text }
+    : { ok: false, status: 502, error: 'empty_reply', detail: 'Gemini returned empty text' };
+}
+
+async function _resolveGeminiOkAttempt(gemini, shouldRetry) {
+  const parsed = await _readGeminiJson(gemini);
+  if (parsed.ok) return { retry: false, result: _formatGeminiJsonOutcome(parsed.data) };
+  if (parsed.aborted && shouldRetry()) return { retry: true, result: null };
+  return { retry: false, result: { ok: false, status: 502, error: 'upstream_unavailable', detail: parsed.err } };
+}
+
+function _isNonRetryable429Snippet(snippet) {
+  const lower = String(snippet || '').toLowerCase();
+  return (
+    lower.includes('billing') ||
+    lower.includes('payment') ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('per_day') ||
+    lower.includes('per day') ||
+    lower.includes('daily') ||
+    lower.includes('insufficient quota') ||
+    lower.includes('hard limit')
+  );
+}
+
+async function _resolveGeminiErrorAttempt(gemini, shouldRetry) {
+  if (gemini.status === 503 && shouldRetry()) {
+    await gemini.body?.cancel?.().catch(() => {});
+    return { retry: true, result: null };
+  }
+  const snippet = await gemini.text().catch(() => '');
+  if (gemini.status === 429 && shouldRetry() && !_isNonRetryable429Snippet(snippet)) {
+    return { retry: true, result: null };
+  }
+  return {
+    retry: false,
+    result: { ok: false, ...classifyGeminiHttpFailure(gemini.status, snippet), detail: `Gemini HTTP ${gemini.status}` },
+  };
+}
+
+async function _attemptGeminiCall(fetchImpl, url, init, timeoutMs, shouldRetry) {
   let gemini;
   try {
-    gemini = await fetchWithTimeout(
-      fetchImpl,
-      `https://generativelanguage.googleapis.com/v1beta/models/${payload.model}:generateContent`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-        body: buildGeminiPayload(payload),
-      },
-      GEMINI_FETCH_TIMEOUT_MS,
-    );
+    gemini = await fetchWithTimeout(fetchImpl, url, init, timeoutMs);
   } catch (err) {
-    return { ok: false, status: 502, error: 'upstream_unavailable', detail: err };
+    if (shouldRetry()) return { retry: true, result: null };
+    return { retry: false, result: { ok: false, status: 502, error: 'upstream_unavailable', detail: err } };
   }
-  if (!gemini.ok) {
-    const snippet = await gemini.text().catch(() => '');
-    const classified = classifyGeminiHttpFailure(gemini.status, snippet);
-    return { ok: false, ...classified, detail: `Gemini HTTP ${gemini.status}` };
-  }
-  try {
-    const data = await gemini.json();
-    if (isGeminiSafetyBlocked(data)) {
-      return { ok: false, status: 422, error: 'safety_blocked', detail: 'safety_blocked' };
-    }
-    const text = extractGeminiText(data);
-    return text
-      ? { ok: true, text }
-      : { ok: false, status: 502, error: 'empty_reply', detail: 'Gemini returned empty text' };
-  } catch (err) {
-    return { ok: false, status: 502, error: 'upstream_unavailable', detail: err };
-  }
+  return gemini.ok
+    ? _resolveGeminiOkAttempt(gemini, shouldRetry)
+    : _resolveGeminiErrorAttempt(gemini, shouldRetry);
+}
+
+async function _waitRetryDelay(sleep, delayMs) {
+  if (delayMs > 0) await sleep(delayMs);
+}
+
+async function callGemini(fetchImpl, apiKey, payload, opts = {}) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${payload.model}:generateContent`;
+  const init = {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+    body: buildGeminiPayload(payload),
+  };
+  const { nowMs, sleep, budgetMs, delayMs } = resolveRetryTiming(opts);
+  const startedAtMs = nowMs();
+
+  const first = await _attemptGeminiCall(
+    fetchImpl,
+    url,
+    init,
+    GEMINI_FETCH_TIMEOUT_MS,
+    () => hasRetryBudget(startedAtMs, nowMs, delayMs, budgetMs),
+  );
+  if (!first.retry) return first.result;
+
+  await _waitRetryDelay(sleep, delayMs);
+  const remainingBudget = budgetMs - (nowMs() - startedAtMs);
+  const retryTimeoutMs = Math.min(GEMINI_FETCH_TIMEOUT_MS, Math.max(1000, remainingBudget));
+  const second = await _attemptGeminiCall(fetchImpl, url, init, retryTimeoutMs, () => false);
+  return second.result;
 }
 
 function resolveClientIp(request, opts) {
@@ -1107,10 +1195,15 @@ export async function handleAssistantRequest(request, env, ctxOrOpts = {}, maybe
     ctx,
     opts,
   });
-  const geminiRes = await callGemini(opts.fetchImpl || fetch, env.GEMINI_API_KEY, {
-    ...parsed.body,
-    instruction,
-  });
+  const geminiRes = await callGemini(
+    opts.fetchImpl || fetch,
+    env.GEMINI_API_KEY,
+    {
+      ...parsed.body,
+      instruction,
+    },
+    opts,
+  );
   const quotaHeaders = await recordAssistantQuota(env, uid, quota.state, {
     ctx,
     opts,

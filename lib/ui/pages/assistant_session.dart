@@ -176,6 +176,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     conversation = AssistantConversation(
       ref.read(assistantModelProvider),
       defaultModel: AppConfig.geminiModel,
+      fallbackModel: AppConfig.geminiFallbackModel,
       isBackgrounded: () => _inBackground,
       onError: _onConversationError,
     );

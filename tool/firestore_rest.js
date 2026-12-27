@@ -141,12 +141,10 @@ export async function mintAccessToken(sa, fetchImpl = fetch, nowMs = Date.now())
   return json.access_token;
 }
 
-let _l1Token = null;
-let _l1ExpiresAt = 0;
+const _l1TokenCache = new Map();
 
 export function _resetL1TokenCacheForTesting() {
-  _l1Token = null;
-  _l1ExpiresAt = 0;
+  _l1TokenCache.clear();
 }
 
 async function _readAccessTokenFromKv(env, kvKey, nowMs, marginMs) {
@@ -191,32 +189,79 @@ async function _persistAccessTokenToKv(env, kvKey, payload, ctx) {
  */
 export async function getCachedAccessToken(sa, env = null, fetchImpl = fetch, nowMs = Date.now(), ctx = null) {
   const marginMs = 5 * 60 * 1000; // 5 minute safety buffer
+  const emailKey = sa?.client_email || 'default';
 
   // Check L1 cache
-  if (_l1Token && nowMs < _l1ExpiresAt - marginMs) {
-    return _l1Token;
+  const l1 = _l1TokenCache.get(emailKey);
+  if (l1 && nowMs < l1.expiresAt - marginMs) {
+    return l1.token;
   }
 
-  const kvKey = `oauth_token_${sa.client_email || 'default'}`;
+  const kvKey = `oauth_token_${emailKey}`;
 
   // Check L2 KV cache if available
   const kvVal = await _readAccessTokenFromKv(env, kvKey, nowMs, marginMs);
   if (kvVal) {
-    _l1Token = kvVal.token;
-    _l1ExpiresAt = kvVal.expiresAt;
-    return _l1Token;
+    _l1TokenCache.set(emailKey, { token: kvVal.token, expiresAt: kvVal.expiresAt });
+    return kvVal.token;
   }
 
   // Mint new token
   const token = await mintAccessToken(sa, fetchImpl, nowMs);
   const expiresAt = nowMs + 3600 * 1000;
-  _l1Token = token;
-  _l1ExpiresAt = expiresAt;
+  _l1TokenCache.set(emailKey, { token, expiresAt });
 
   // Persist to L2 KV (55 min TTL = 3300s)
   await _persistAccessTokenToKv(env, kvKey, { token, expiresAt }, ctx);
 
   return token;
+}
+
+function _tryPushJsonSlice(items, rawText, start, end) {
+  try {
+    items.push(JSON.parse(rawText.slice(start, end)));
+  } catch {}
+}
+
+function _stepJsonStreamChar(state, rawText, i) {
+  const ch = rawText[i];
+  if (state.inString) {
+    const wasEscaped = state.escaped;
+    state.escaped = !wasEscaped && ch === '\\';
+    state.inString = wasEscaped || ch !== '"';
+    return;
+  }
+  if (ch === '"') {
+    state.inString = true;
+    return;
+  }
+  if (ch === '{') {
+    state.start = state.depth === 0 ? i : state.start;
+    state.depth++;
+    return;
+  }
+  if (ch !== '}' || state.depth <= 0) return;
+  state.depth--;
+  if (state.depth !== 0 || state.start === -1) return;
+  _tryPushJsonSlice(state.items, rawText, state.start, i + 1);
+  state.start = -1;
+}
+
+function _scanFirestoreStreamObjects(rawText) {
+  const state = { items: [], depth: 0, inString: false, escaped: false, start: -1 };
+  for (let i = 0; i < rawText.length; i++) {
+    _stepJsonStreamChar(state, rawText, i);
+  }
+  return state.items;
+}
+
+function _parseFirestoreStreamJson(rawText) {
+  try {
+    const parsed = JSON.parse(rawText);
+    return Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    return _scanFirestoreStreamObjects(rawText);
+  }
 }
 
 /**
@@ -230,6 +275,9 @@ export function toFirestoreValue(v) {
     return { booleanValue: v };
   }
   if (typeof v === 'number') {
+    if (!Number.isFinite(v)) {
+      throw new Error(`toFirestoreValue: non-finite number (${v})`);
+    }
     if (Number.isInteger(v)) {
       return { integerValue: String(v) };
     }
@@ -347,20 +395,7 @@ export async function batchGetDocs(projectId, token, docPaths, fetchImpl = fetch
 
   // Response can be a JSON array or a stream of chunked JSON objects
   const rawText = await res.text();
-  let items = [];
-  try {
-    const parsed = JSON.parse(rawText);
-    items = Array.isArray(parsed) ? parsed : [parsed];
-  } catch {
-    // Array of concatenated JSON objects
-    const re = /\{"found":\{.*?\}\},"readTime":"[^"]+"\}|\{"missing":"[^"]+","readTime":"[^"]+"\}/g;
-    const matches = rawText.match(re) || [];
-    for (const m of matches) {
-      try {
-        items.push(JSON.parse(m));
-      } catch {}
-    }
-  }
+  const items = _parseFirestoreStreamJson(rawText);
 
   for (const item of items) {
     if (item.found) {
@@ -463,7 +498,7 @@ export async function listCollectionPage(
   projectId,
   token,
   collectionId,
-  pageSize = 100,
+  pageSize = 300,
   pageToken = null,
   fetchImpl = fetch,
   fieldPaths = null,
@@ -497,9 +532,55 @@ export async function listCollectionPage(
   return { docs, nextPageToken: json.nextPageToken || null };
 }
 
-export async function listCollection(projectId, token, collectionId, fetchImpl = fetch, fieldPaths = null) {
-  const { docs } = await listCollectionPage(projectId, token, collectionId, 100, null, fetchImpl, fieldPaths);
-  return docs;
+function _consumeCollectionPageBudget(budget, collectionId) {
+  if (!budget) return;
+  if (budget.tracker && budget.tracker.count > budget.count) {
+    budget.count = budget.tracker.count;
+  }
+  if (budget.count >= budget.max) {
+    throw new Error(`Firestore listCollection aborted on ${collectionId}: subrequest budget (${budget.max}) exhausted`);
+  }
+  budget.count++;
+}
+
+export async function listCollection(
+  projectId,
+  token,
+  collectionId,
+  fetchImpl = fetch,
+  fieldPaths = null,
+  options = {},
+) {
+  let resolvedFieldPaths = fieldPaths;
+  let resolvedOpts = options;
+  if (fieldPaths && !Array.isArray(fieldPaths) && typeof fieldPaths === 'object') {
+    resolvedOpts = fieldPaths;
+    resolvedFieldPaths = null;
+  }
+  const pageSize = resolvedOpts?.pageSize ?? 300;
+  const maxPages = resolvedOpts?.maxPages ?? 10;
+  const budget = resolvedOpts?.subrequestBudget ?? null;
+  const allDocs = [];
+  let pageToken = null;
+  let pages = 0;
+
+  while (pages < maxPages) {
+    _consumeCollectionPageBudget(budget, collectionId);
+    const { docs, nextPageToken } = await listCollectionPage(
+      projectId,
+      token,
+      collectionId,
+      pageSize,
+      pageToken,
+      fetchImpl,
+      resolvedFieldPaths,
+    );
+    allDocs.push(...docs);
+    pages++;
+    if (!nextPageToken || nextPageToken === pageToken) return allDocs;
+    pageToken = nextPageToken;
+  }
+  throw new Error(`Firestore listCollection truncated on ${collectionId}: exceeded maxPages (${maxPages})`);
 }
 
 /**
@@ -513,7 +594,11 @@ export async function listCollection(projectId, token, collectionId, fetchImpl =
 export function escapeFieldPath(path) {
   return path
     .split('.')
-    .map((seg) => (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(seg) ? seg : `\`${seg}\``))
+    .map((seg) =>
+      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(seg)
+        ? seg
+        : `\`${seg.replace(/\\/g, '\\\\').replace(/`/g, '\\`')}\``,
+    )
     .join('.');
 }
 
@@ -618,19 +703,7 @@ export async function queryCollection(projectId, token, structuredQuery, fetchIm
   }
 
   const rawText = await res.text();
-  let items = [];
-  try {
-    const parsed = JSON.parse(rawText);
-    items = Array.isArray(parsed) ? parsed : [parsed];
-  } catch {
-    const re = /\{"document":\{.*?\},"readTime":"[^"]+"\}|\{"readTime":"[^"]+"\}/g;
-    const matches = rawText.match(re) || [];
-    for (const m of matches) {
-      try {
-        items.push(JSON.parse(m));
-      } catch {}
-    }
-  }
+  const items = _parseFirestoreStreamJson(rawText);
 
   const results = [];
   for (const item of items) {

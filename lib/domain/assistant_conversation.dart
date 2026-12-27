@@ -527,6 +527,13 @@ class AssistantConversation {
   /// Build-time default model (AppConfig.geminiModel).
   final String defaultModel;
 
+  /// Secondary model tried once when the primary hits capacity overload
+  /// (`429`/`503`/overloaded), empty when disabled.
+  final String fallbackModel;
+
+  /// How long an overloaded model stays on cooldown before trying it again.
+  final Duration fallbackCooldown;
+
   /// Max contents replayed (user + model), oldest dropped first.
   final int maxHistory;
 
@@ -543,6 +550,8 @@ class AssistantConversation {
 
   AssistantConversation(this.backend,
       {required this.defaultModel,
+      this.fallbackModel = '',
+      this.fallbackCooldown = const Duration(minutes: 5),
       this.maxHistory = 20,
       this.retryDelay = const Duration(milliseconds: 700),
       this.wait,
@@ -564,6 +573,9 @@ class AssistantConversation {
 
   /// Models that failed as unavailable this session (not retried).
   final Set<String> _badModels = {};
+
+  /// Models resting on overload cooldown until the recorded instant.
+  final Map<String, DateTime> _cooldownUntil = {};
 
   List<AssistantTurn> get history => List.unmodifiable(_history);
 
@@ -629,7 +641,7 @@ class AssistantConversation {
     _inFlight++;
     final ({String text, AssistantOutcome? outcome, AssistantFailureKind? failureKind}) result;
     try {
-      result = await _runWithRetry(settings, payload, [q, prompt], cairoDay: todayKey);
+      result = await _runWithRetry(settings, payload, [q, prompt], cairoDay: todayKey, now: now);
     } finally {
       _inFlight--;
     }
@@ -654,6 +666,7 @@ class AssistantConversation {
     AssistantRequest payload,
     List<String> secrets, {
     required String cairoDay,
+    required DateTime now,
   }) async {
     var text = '';
     var wasBackgrounded = isBackgrounded?.call() ?? false;
@@ -672,7 +685,7 @@ class AssistantConversation {
         }
       }
       try {
-        text = (await _generate(settings, payload))?.trim() ?? '';
+        text = (await _generate(settings, payload, now))?.trim() ?? '';
         lastError = null;
       } catch (e, st) {
         if (e is AssistantStructuredError && e.quota != null) {
@@ -722,26 +735,94 @@ class AssistantConversation {
     return AssistantReply(AssistantOutcome.answer, text);
   }
 
-  Future<String?> _generate(AssistantSettings s, AssistantRequest payload) async {
-    final chosen = s.effectiveModel(defaultModel);
-    final model = _badModels.contains(chosen) ? defaultModel : chosen;
-    try {
-      return await backend.generate(
+  bool _isCoolingDown(String model, DateTime now) {
+    final until = _cooldownUntil[model];
+    if (until == null) return false;
+    if (!now.isBefore(until)) {
+      _cooldownUntil.remove(model);
+      return false;
+    }
+    return true;
+  }
+
+  String? _overloadFallbackFor(String current, DateTime now) {
+    final fb = fallbackModel.trim();
+    if (fb.isEmpty || fb == current || _badModels.contains(fb) || _isCoolingDown(fb, now)) {
+      return null;
+    }
+    return fb;
+  }
+
+  bool _isOverloadFallbackError(Object e) {
+    if (e is AssistantStructuredError && e.code == 'upstream_rate_limit') {
+      return false;
+    }
+    return classifyServerOutcome(e) == null &&
+        classifyAssistantFailure(e) == AssistantFailureKind.overloaded;
+  }
+
+  Future<String?> _generateWithModel(String model, AssistantRequest payload) =>
+      backend.generate(
         model: model,
         instruction: payload.instruction,
         history: payload.history,
         prompt: payload.prompt,
       );
+
+  Future<String?> _callFallbackRecordingFailure(
+    String overloadedModel,
+    String fb,
+    AssistantRequest payload,
+    DateTime now,
+  ) async {
+    if (fallbackCooldown > Duration.zero) {
+      _cooldownUntil[overloadedModel] = now.add(fallbackCooldown);
+    }
+    try {
+      return await _generateWithModel(fb, payload);
+    } catch (e2) {
+      if (isModelUnavailableError(e2, fb)) {
+        _badModels.add(fb);
+      } else if (_isOverloadFallbackError(e2) && fallbackCooldown > Duration.zero) {
+        _cooldownUntil[fb] = now.add(fallbackCooldown);
+      }
+      rethrow;
+    }
+  }
+
+  Future<String?> _generateWithOverloadFallback(String model, AssistantRequest payload, DateTime now) async {
+    try {
+      return await _generateWithModel(model, payload);
     } catch (e) {
-      if (model == defaultModel || !isModelUnavailableError(e, model)) rethrow;
-      // The admin's model is unknown / retired: fall back to the default.
-      _badModels.add(model);
-      return backend.generate(
-        model: defaultModel,
-        instruction: payload.instruction,
-        history: payload.history,
-        prompt: payload.prompt,
-      );
+      if (!_isOverloadFallbackError(e)) rethrow;
+      final fb = _overloadFallbackFor(model, now);
+      if (fb == null) rethrow;
+      return _callFallbackRecordingFailure(model, fb, payload, now);
+    }
+  }
+
+  Future<String?> _generate(AssistantSettings s, AssistantRequest payload, DateTime now) async {
+    final chosen = s.effectiveModel(defaultModel);
+    var model = _badModels.contains(chosen) ? defaultModel : chosen;
+    if (_isCoolingDown(model, now)) {
+      model = _overloadFallbackFor(model, now) ?? model;
+    }
+    try {
+      return await _generateWithModel(model, payload);
+    } catch (e) {
+      if (isModelUnavailableError(e, model)) {
+        // The admin's model is unknown / retired: fall back to the default (or secondary).
+        _badModels.add(model);
+        final next = (model != defaultModel && !_badModels.contains(defaultModel))
+            ? defaultModel
+            : _overloadFallbackFor(model, now);
+        if (next == null) rethrow;
+        return _generateWithOverloadFallback(next, payload, now);
+      }
+      if (!_isOverloadFallbackError(e)) rethrow;
+      final fb = _overloadFallbackFor(model, now);
+      if (fb == null) rethrow;
+      return _callFallbackRecordingFailure(model, fb, payload, now);
     }
   }
 }

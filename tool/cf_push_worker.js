@@ -38,10 +38,13 @@ function internalErrorResponse(request, env, path) {
   return new Response(JSON.stringify({ error: 'internal_error' }), { status: 500, headers });
 }
 
-async function runGroundingRefreshSafe(env) {
+const CRON4_SUBREQUEST_LEDGER_MAX = 45;
+const MIN_GROUNDING_SUBREQUESTS = 13;
+
+async function runGroundingRefreshSafe(env, opts = {}) {
   if (!env?.FIREBASE_SERVICE_ACCOUNT || !env?.PUSH_KV) return;
   try {
-    await refreshAssistantGrounding(env, {});
+    await refreshAssistantGrounding(env, opts);
   } catch (err) {
     await reportWorkerError(env, err, 'assistant_grounding');
   }
@@ -49,23 +52,66 @@ async function runGroundingRefreshSafe(env) {
 
 async function runReminderPlannerWithGrounding(env) {
   await runPushReminderPlanner(env, {});
-  await runGroundingRefreshSafe(env);
+  await runGroundingRefreshSafe(env, {});
+}
+
+function _syncCron4Ledger(ledger) {
+  if (ledger.tracker.count > ledger.count) {
+    ledger.count = ledger.tracker.count;
+  }
+}
+
+function _didTrashExecuteWrites(summary, ledger) {
+  if (ledger?.hadWrites) return true;
+  return Boolean(
+    summary &&
+      (summary.purgedCount > 0 ||
+        summary.mediaDeletedCount > 0 ||
+        summary.mediaRefsUpdatedCount > 0 ||
+        summary.skippedConflicts > 0),
+  );
 }
 
 async function runDailyMaintenance(env) {
+  const tracker = { count: 0 };
+  const ledger = { count: 0, max: CRON4_SUBREQUEST_LEDGER_MAX, tracker, hadWrites: false };
+  const baseFetch = globalThis.fetch;
+  const countedFetch = (url, init) => {
+    if (tracker.count >= ledger.max) {
+      return Promise.reject(new Error(`Cron 4 subrequest ledger exhausted (${ledger.max})`));
+    }
+    tracker.count++;
+    return baseFetch(url, init);
+  };
+
   try {
-    await syncDailyReadingsAndSynaxarium(env);
+    await syncDailyReadingsAndSynaxarium(env, { fetchImpl: countedFetch });
   } catch (err) {
     await reportWorkerError(env, err, 'readings_syncer');
   }
+  _syncCron4Ledger(ledger);
+
   // Runs sequentially after readings sync so the cached OAuth token is reused
   // and readings failures never block daily 30-day trash cleanup (#146).
+  let trashSummary = null;
   try {
-    await purgeExpiredTrash(env);
+    trashSummary = await purgeExpiredTrash(env, {
+      fetchImpl: countedFetch,
+      subrequestBudget: ledger,
+    });
   } catch (err) {
     await reportWorkerError(env, err, 'trash_purge');
   }
-  await runGroundingRefreshSafe(env);
+  _syncCron4Ledger(ledger);
+
+  // Cron 3 refreshes grounding 4x/day; skip Cron 4 grounding if trash cleanup
+  // executed writes or remaining ledger headroom is below the grounding cost.
+  if (!_didTrashExecuteWrites(trashSummary, ledger) && ledger.max - ledger.count >= MIN_GROUNDING_SUBREQUESTS) {
+    await runGroundingRefreshSafe(env, {
+      fetchImpl: countedFetch,
+      subrequestBudget: ledger,
+    });
+  }
 }
 
 export default {

@@ -20,6 +20,13 @@ class AppConfig {
   /// safe fallback (also used when the chosen model is rejected).
   static const String geminiModel = String.fromEnvironment('GEMINI_MODEL', defaultValue: 'gemini-3.1-flash-lite');
 
+  /// Secondary Gemini model tried once on capacity overload (`429`/`503`/overloaded)
+  /// before showing `askErrorOverloaded`, allowlisted on the Android Worker.
+  static const String geminiFallbackModel = String.fromEnvironment(
+    'GEMINI_FALLBACK_MODEL',
+    defaultValue: 'gemini-3.5-flash-lite',
+  );
+
   /// Android assistant endpoint (the Cloudflare Worker). Empty until the owner
   /// sets the repository variable `ASSISTANT_WORKER_URL`. Web does not use it.
   static const String assistantWorkerUrl = String.fromEnvironment('ASSISTANT_WORKER_URL');
