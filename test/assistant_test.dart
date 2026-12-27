@@ -24,6 +24,7 @@ import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets, contrastRatio;
+import 'package:church_portal/domain/share.dart' show kCanonicalOrigin;
 import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -34,6 +35,7 @@ import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:church_portal/ui/widgets/safe_markdown.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1809,6 +1811,10 @@ void main() {
   group('PR4 — /ask UI simplification, WCAG AA, BiDi, and 0 seasonsProvider subscriptions', () {
     testWidgets('AssistantGate meets WCAG AA in goldenHour/holyWeek, >=48px, BiDi phone, 928 width, 0 seasons', _testPr4Gate);
     testWidgets('/ask uses 928 width, Western BiDi counters/markdown, thinking label, 0 seasonsProvider', _testPr4ActiveAsk);
+    testWidgets('/ask renders 1-tap Copy & WhatsApp Share on answer/refused/sourceSearch with >=48px, contrast & 0 seasons',
+        _testReplyCopyAndWhatsAppShare);
+    testWidgets('/ask Copy shows fallback snackbar when clipboard fails and retrying bubbles omit share row',
+        _testReplyCopyFallbackAndRetrying);
   });
 }
 
@@ -1922,6 +1928,155 @@ Future<void> _testPr4ActiveAsk(WidgetTester tester) async {
       .map((r) => r.text.toPlainText())
       .join('\n');
   expect(mdText, allOf(contains('\u20667:00\u2069'), contains('\u2066035368888\u2069'), isNot(contains('٧'))));
+}
+
+Future<void> _pumpAskWithModel(
+  WidgetTester tester, {
+  required AssistantModel model,
+  required _SpySeasonsRepo spy,
+  String themeKey = ThemePresets.goldenHour,
+  Size size = const Size(400, 844),
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(ProviderScope(
+    key: UniqueKey(),
+    overrides: [
+      repositoryProvider.overrideWithValue(spy),
+      featuresProvider.overrideWithValue(FeatureSettings.defaults),
+      featuresReadyProvider.overrideWithValue(true),
+      assistantVisibleProvider.overrideWithValue(true),
+      firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+      connectivityProvider.overrideWithValue(const AsyncData(true)),
+      assistantModelProvider.overrideWithValue(model),
+      assistantUsageStoreProvider.overrideWith((_) async => MemoryUsageStore()),
+    ],
+    child: MaterialApp(
+      locale: const Locale('ar'),
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: buildTheme(const Locale('ar'), palette: ThemePresets.palettes[themeKey]!, key: themeKey),
+      home: const Scaffold(body: AssistantPage()),
+    ),
+  ));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _testReplyCopyAndWhatsAppShare(WidgetTester tester) async {
+  String? copiedText;
+  final launchedUrls = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      copiedText = (call.arguments as Map)['text'] as String?;
+    }
+    return null;
+  });
+  const urlChannel = MethodChannel('plugins.flutter.io/url_launcher');
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(urlChannel, (call) async {
+    final args = call.arguments;
+    if (args is Map && args['url'] is String) launchedUrls.add(args['url'] as String);
+    return true;
+  });
+  addTearDown(() {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(urlChannel, null);
+  });
+
+  final base = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+  for (final themeKey in [ThemePresets.goldenHour, ThemePresets.holyWeek]) {
+    final spy = _SpySeasonsRepo(base);
+    final model = _FakeModel(
+      reply: '**مواعيد القداسات**\n- الجمعة: ٧:٠٠ ص\n- راجع [جدول القداسات](/mass-schedule)',
+    );
+    await _pumpAskWithModel(tester, model: model, spy: spy, themeKey: themeKey);
+    expect(spy.seasonsCalls, 0);
+    // Submit an answer first and test 1-tap Copy & WhatsApp Share directly while in view.
+    await tester.enterText(find.byKey(const Key('askInput')), 'متى قداس الجمعة؟');
+    await tester.tap(find.byKey(const Key('askSendButton')));
+    await tester.pumpAndSettle();
+
+    copiedText = null;
+    launchedUrls.clear();
+    await tester.tap(find.byKey(const Key('askCopyButton_1')));
+    await tester.pump();
+    expect(find.text('تم النسخ'), findsOneWidget);
+    expect(copiedText, isNotNull);
+    expect(copiedText, isNot(contains('**')));
+    expect(copiedText, contains('• الجمعة: \u20667:00\u2069 ص'));
+    expect(copiedText, contains('\u2066$kCanonicalOrigin/mass-schedule\u2069'));
+    expect(copiedText, isNot(contains('utm_')));
+
+    await tester.tap(find.byKey(const Key('askWhatsAppShareButton_1')));
+    await tester.pump();
+    expect(launchedUrls, hasLength(1));
+    final waUri = Uri.parse(launchedUrls.single);
+    expect('${waUri.scheme}://${waUri.host}${waUri.path}', 'https://wa.me/');
+    expect(waUri.queryParameters['text'], copiedText);
+    // Clear the Copy confirmation snackbar so it does not cover askSendButton.
+    ScaffoldMessenger.of(tester.element(find.byType(AssistantPage))).clearSnackBars();
+    await tester.pumpAndSettle();
+
+    // Submit refused and sourceSearch outcomes and verify all three reply bubbles render >=48x48 WCAG AA buttons.
+    model.reply = outOfScopeToken;
+    await tester.enterText(find.byKey(const Key('askInput')), 'احكي لي نكتة');
+    await tester.tap(find.byKey(const Key('askSendButton')));
+    await tester.pumpAndSettle();
+
+    model.reply = sourceSearchToken;
+    await tester.enterText(find.byKey(const Key('askInput')), 'ما هو صوم يونان؟');
+    await tester.tap(find.byKey(const Key('askSendButton')));
+    await tester.pumpAndSettle();
+
+    // User messages are indices 0, 2, 4; assistant replies are indices 1 (answer), 3 (refused), 5 (sourceSearch).
+    for (final userIdx in [0, 2, 4]) {
+      expect(find.byKey(Key('askCopyButton_$userIdx')), findsNothing);
+      expect(find.byKey(Key('askWhatsAppShareButton_$userIdx')), findsNothing);
+    }
+    for (final replyIdx in [1, 3, 5]) {
+      final copyBtn = find.byKey(Key('askCopyButton_$replyIdx'));
+      final waBtn = find.byKey(Key('askWhatsAppShareButton_$replyIdx'));
+      expect(copyBtn, findsOneWidget, reason: '$themeKey reply $replyIdx');
+      expect(waBtn, findsOneWidget, reason: '$themeKey reply $replyIdx');
+      expect(tester.getSize(copyBtn).width, greaterThanOrEqualTo(48));
+      expect(tester.getSize(copyBtn).height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(waBtn).width, greaterThanOrEqualTo(48));
+      expect(tester.getSize(waBtn).height, greaterThanOrEqualTo(48));
+      _expectBtnContrast(tester.widget<OutlinedButton>(copyBtn).style);
+      _expectBtnContrast(tester.widget<OutlinedButton>(waBtn).style);
+    }
+  }
+}
+
+Future<void> _testReplyCopyFallbackAndRetrying(WidgetTester tester) async {
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      throw PlatformException(code: 'clipboard_denied');
+    }
+    return null;
+  });
+  addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+  final base = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+  final pending = Completer<String?>();
+  await _pumpAskWithModel(
+    tester,
+    model: _PendingModel(pending.future, nextReply: ''),
+    spy: _SpySeasonsRepo(base),
+  );
+  await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+  await tester.tap(find.byKey(const Key('askSendButton')));
+  await tester.pump();
+  // While busy/thinking, no Copy/WhatsApp Share buttons appear.
+  expect(find.byKey(const Key('askStatusBubble')), findsOneWidget);
+  expect(find.text('نسخ'), findsNothing);
+  expect(find.text('مشاركة على واتساب'), findsNothing);
+
+  pending.complete('القداس الساعة 07:00 ص.');
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('askCopyButton_1')));
+  await tester.pump();
+  expect(find.text('تعذّر النسخ تلقائيًا. يمكنك تحديد النص ونسخه يدويًا.'), findsOneWidget);
 }
 
 class _UnavailableRepo extends SeedRepository {

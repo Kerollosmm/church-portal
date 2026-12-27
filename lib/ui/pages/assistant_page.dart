@@ -14,7 +14,8 @@ import '../../domain/features.dart';
 import '../../domain/liturgical_guidance.dart';
 import '../../domain/models.dart' show ChurchSettings;
 import '../../domain/reminders.dart' show isoDate;
-import '../../domain/simple_markdown.dart' show arabicScriptRe, formatAssistantReply;
+import '../../domain/simple_markdown.dart'
+    show arabicScriptRe, boundWhatsAppShareText, formatAssistantPlainText, formatAssistantReply;
 import '../../state/assistant_providers.dart';
 import '../../state/contact_providers.dart';
 import '../../state/providers.dart';
@@ -94,6 +95,12 @@ const Map<String, List<String>> _assistantStrings = {
   'askNewConversation': ['محادثة جديدة', 'New conversation'],
   'askSuggestedQuestions': ['أسئلة مقترحة', 'Suggested questions'],
   'askCallChurch': ['اتصال', 'Call'],
+  'askCopyFailed': [
+    'تعذّر النسخ تلقائيًا. يمكنك تحديد النص ونسخه يدويًا.',
+    'Could not copy automatically. You can select and copy the text manually.',
+  ],
+  'askCopyReplySemantics': ['نسخ الإجابة', 'Copy reply'],
+  'askShareWhatsappSemantics': ['مشاركة الإجابة على واتساب', 'Share reply on WhatsApp'],
 };
 
 /// "Ask the church" assistant — Gemini via Firebase AI Logic (ADR-014,
@@ -768,9 +775,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     final pal = context.pal;
     final poster = pal.poster;
     final displayText = m.resolveText(context);
-    final actions = m.user
-        ? const <Widget>[]
-        : _failureActions(m, index: index, session: session, church: church, features: features);
     final Widget content;
     if (m.user) {
       content = ConstrainedBox(
@@ -798,6 +802,18 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         ),
       );
     } else {
+      final formatted = formatAssistantReply(
+        displayText,
+        arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error),
+        routeEnabled: features.routeEnabled,
+        todayReadingsIso: todayReadingsIso,
+      );
+      final failureActions = _failureActions(m, index: index, session: session, church: church, features: features);
+      final canShareReply =
+          !m.error && !m.showContactActions && !m.retrying && m.retryQuestion == null && index >= 0 && displayText.trim().isNotEmpty;
+      final actions = failureActions.isNotEmpty
+          ? failureActions
+          : (canShareReply ? _replyActions(context, index: index, formattedReply: formatted) : const <Widget>[]);
       final accent = m.error ? pal.alert : (pal.dark ? pal.controlBorder : poster.gold);
       content = ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680),
@@ -814,12 +830,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
             mainAxisSize: MainAxisSize.min,
             children: [
               SafeMarkdown(
-                formatAssistantReply(
-                  displayText,
-                  arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error),
-                  routeEnabled: features.routeEnabled,
-                  todayReadingsIso: todayReadingsIso,
-                ),
+                formatted,
                 westernBidi: true,
                 style: TextStyle(color: m.error ? pal.alert : poster.parchmentInk, fontSize: wide ? 16 : 15, height: 1.7),
               ),
@@ -837,6 +848,37 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       alignment: AlignmentDirectional.centerStart,
       child: liveReply ? Semantics(liveRegion: true, container: true, child: content) : content,
     );
+  }
+
+  List<Widget> _replyActions(BuildContext context, {required int index, required String formattedReply}) {
+    final plainText = formatAssistantPlainText(formattedReply);
+    if (plainText.isEmpty) return const [];
+    final style = _outlinedActionStyle(context, weight: FontWeight.w500, hPad: 12);
+    return [
+      Semantics(
+        label: context.tr('askCopyReplySemantics'),
+        child: _actionBtn(
+          Key('askCopyButton_$index'),
+          style,
+          (Icons.copy_rounded, context.tr('copy')),
+          () => copyTextWithFeedback(
+            context,
+            text: plainText,
+            copiedMessage: context.tr('copied'),
+            copyFailedMessage: context.tr('askCopyFailed'),
+          ),
+        ),
+      ),
+      Semantics(
+        label: context.tr('askShareWhatsappSemantics'),
+        child: _actionBtn(
+          Key('askWhatsAppShareButton_$index'),
+          style,
+          (Icons.chat_rounded, context.tr('shareWhatsapp')),
+          () => openWhatsApp('', text: boundWhatsAppShareText(plainText)),
+        ),
+      ),
+    ];
   }
 
   List<Widget> _failureActions(
