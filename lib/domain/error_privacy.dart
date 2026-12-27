@@ -145,13 +145,41 @@ String? buildSentryRelease(String version, String sha) {
   return 'church-portal@${v.isEmpty ? '0.0.0' : v}+$short';
 }
 
+final RegExp _ipv4Loopback = RegExp(r'^127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$');
+
+/// True when [host] is a loopback web origin (`localhost`, `*.localhost`,
+/// `127.0.0.0/8`, `::1`, or `0.0.0.0`) where Sentry reporting is suppressed.
+bool isLoopbackWebHost(String? host) {
+  if (host == null) return false;
+  var h = host.trim().toLowerCase();
+  if (h.startsWith('[') && h.endsWith(']') && h.length >= 2) {
+    h = h.substring(1, h.length - 1).trim();
+  }
+  if (h.isEmpty) return false;
+  return h == 'localhost' ||
+      (h.endsWith('.localhost') && h.length > '.localhost'.length) ||
+      h == '::1' ||
+      h == '0.0.0.0' ||
+      _ipv4Loopback.hasMatch(h);
+}
+
 /// Which Sentry DSN a build uses (ADR-034):
+/// - loopback web hosts (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`,
+///   `0.0.0.0`): off (null), so local release checks and CI headless runs never
+///   send synthetic events to production Sentry;
 /// - `--dart-define=SENTRY_DSN=…` wins; an empty value switches reporting off;
 /// - otherwise release builds use the project's public [fallback] DSN (a
 ///   GitHub repository variable could not be created from the agent's tools,
 ///   and a DSN is public by design);
 /// - debug / profile builds and tests without the define: off (null).
-String? resolveSentryDsn({required bool hasDefine, required String define, required bool release, required String fallback}) {
+String? resolveSentryDsn({
+  required bool hasDefine,
+  required String define,
+  required bool release,
+  required String fallback,
+  String? webHost,
+}) {
+  if (isLoopbackWebHost(webHost)) return null;
   if (hasDefine) return define.trim().isEmpty ? null : define.trim();
   return release && fallback.trim().isNotEmpty ? fallback.trim() : null;
 }
