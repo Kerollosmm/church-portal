@@ -525,5 +525,61 @@ void _registerQuiescenceTests() {
         expect(async.pendingTimers, isEmpty);
       });
     });
+
+    test('settled activity before scheduleDeferred fires asynchronously without 4500 ms baseline delay', () {
+      fakeAsync((async) {
+        ContentReady.resetForTest();
+        final gate = _createTestGate(async);
+        addTearDown(() {
+          gate.reset();
+          ContentReady.resetForTest();
+        });
+        _wireGateToContentReady(gate);
+        ContentReady.debugAfterIdleOverride = (fn) => Timer(const Duration(milliseconds: 600), fn);
+
+        var bgRan = false;
+        unawaited(ContentReady.whenIdlePriority(IdlePriority.background).then((_) => bgRan = true));
+        ContentReady.signal();
+
+        // Activity at 100 ms settles at 500 ms — before the 600 ms afterIdle delay finishes.
+        async.elapse(const Duration(milliseconds: 100));
+        gate.recordActivity();
+        async.elapse(const Duration(milliseconds: 500));
+        expect(bgRan, isFalse); // scheduled asynchronously via 0 ms timer + 16 ms idle slice
+
+        async.elapse(const Duration(milliseconds: 16));
+        expect(bgRan, isTrue);
+      });
+    });
+
+    test('yieldMaxWait deadline timer enforces 2000 ms ceiling while an idle slice is pending', () {
+      fakeAsync((async) {
+        final gate = _createTestGate(async);
+        addTearDown(gate.reset);
+
+        var calls = 0;
+        gate.recordActivity();
+        gate.yieldIdle(() => calls++);
+
+        // Activity at 0, 399, 798, 1197, 1596 ms ends quiet window at 1996 ms;
+        // the 16 ms idle slice would fire at 2012 ms unless bounded by the deadline timer.
+        for (var i = 0; i < 4; i++) {
+          async.elapse(const Duration(milliseconds: 399));
+          gate.recordActivity();
+        }
+        async.elapse(const Duration(milliseconds: 400)); // t = 1996 ms -> schedules 16 ms slice
+        expect(calls, 0);
+
+        async.elapse(const Duration(milliseconds: 3)); // t = 1999 ms
+        expect(calls, 0);
+
+        async.elapse(const Duration(milliseconds: 1)); // t = 2000 ms -> deadline fires
+        expect(calls, 1);
+
+        async.elapse(const Duration(milliseconds: 20)); // t = 2020 ms -> late idle slice is a no-op
+        expect(calls, 1);
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
   });
 }

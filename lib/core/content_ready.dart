@@ -266,16 +266,17 @@ class IdleQuiescenceGate {
   }
 
   /// Schedules [onReady] after [baselineDeferredDelay] with no interaction,
-  /// [quietWindow] after interaction settles, or [hardDeferredCap] at latest.
+  /// [quietWindow] after interaction settles (or asynchronously on the next
+  /// tick if prior activity has already settled), or [hardDeferredCap] at
+  /// latest.
   void scheduleDeferred(void Function() onReady) {
     _cancelDeferredTimers();
     _deferredCallback = onReady;
     _hardCapTimer = Timer(hardDeferredCap, _fireDeferred);
-    final quiet = remainingQuiet();
-    if (quiet > Duration.zero) {
-      _quietTimer = Timer(quiet, _fireDeferred);
-    } else {
+    if (_lastActivity == null) {
       _baselineTimer = Timer(baselineDeferredDelay, _fireDeferred);
+    } else {
+      _quietTimer = Timer(remainingQuiet(), _fireDeferred);
     }
   }
 
@@ -285,10 +286,16 @@ class IdleQuiescenceGate {
     final token = _resetToken;
     final startedAt = _now();
     var done = false;
+    Timer? deadlineTimer;
+    Timer? waitTimer;
 
     void finish() {
       if (done || token != _resetToken) return;
       done = true;
+      _cancelYieldTimer(deadlineTimer);
+      _cancelYieldTimer(waitTimer);
+      deadlineTimer = null;
+      waitTimer = null;
       onReady();
     }
 
@@ -302,7 +309,8 @@ class IdleQuiescenceGate {
       final quiet = remainingQuiet();
       if (quiet > Duration.zero) {
         final delay = quiet < remainingCeiling ? quiet : remainingCeiling;
-        _trackYieldTimer(delay, waitOrRun);
+        _cancelYieldTimer(waitTimer);
+        waitTimer = _trackYieldTimer(delay, waitOrRun);
         return;
       }
       scheduleIdleSlice(() {
@@ -315,6 +323,7 @@ class IdleQuiescenceGate {
       });
     }
 
+    deadlineTimer = _trackYieldTimer(yieldMaxWait, finish);
     waitOrRun();
   }
 
@@ -330,13 +339,20 @@ class IdleQuiescenceGate {
     _yieldTimers.clear();
   }
 
-  void _trackYieldTimer(Duration delay, void Function() cb) {
+  Timer _trackYieldTimer(Duration delay, void Function() cb) {
     late final Timer timer;
     timer = Timer(delay, () {
       _yieldTimers.remove(timer);
       cb();
     });
     _yieldTimers.add(timer);
+    return timer;
+  }
+
+  void _cancelYieldTimer(Timer? timer) {
+    if (timer == null) return;
+    timer.cancel();
+    _yieldTimers.remove(timer);
   }
 
   void _cancelDeferredTimers() {
