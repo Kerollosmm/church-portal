@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/data/synaxarium_source.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -968,6 +969,247 @@ void main() {
       expect(revisions, 1);
       expect(await store.countCachedWindowDays(todayCairo: today), 1);
       expect((await store.fetchReadings('2026-07-15') as ReadingsLoaded).persisted, isTrue);
+    });
+  });
+
+  group('ReadingsStore observability and remaining-budget hardening', () {
+    tearDown(() => ErrorReporting.debugSink = null);
+
+    test('reports Hosting 5xx, non-map 200 JSON, and malformed JSON with PII-free tags', () async {
+      final events = <({Object error, Map<String, String> tags})>[];
+      ErrorReporting.debugSink = (e, _, tags) => events.add((error: e, tags: Map<String, String>.from(tags)));
+
+      final store500 = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (_) async => null,
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('err', 503);
+          return http.Response.bytes(utf8.encode(jsonEncode(katamerosRaw)), 200);
+        }),
+      );
+      expect(await store500.fetchReadings('2026-12-10'), isA<ReadingsLoaded>());
+      expect(events, hasLength(1));
+      expect(events.single.tags, {'section': 'content:readings', 'source': 'hosting'});
+      expect(events.single.error.toString(), contains('503'));
+      expect(events.single.error.toString(), isNot(contains('2026-12-10')));
+
+      events.clear();
+      final storeNonMap = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        client: MockClient((_) async => http.Response('[]', 200)),
+      );
+      expect(await storeNonMap.fetchReadings('2026-12-11'), isA<ReadingsNetworkError>());
+      expect(events, hasLength(1));
+      expect(events.single.tags, {'section': 'content:readings', 'source': 'hosting'});
+
+      events.clear();
+      final storeBadJson = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        client: MockClient((_) async => http.Response('{not-json', 200)),
+      );
+      expect(await storeBadJson.fetchReadings('2026-12-12'), isA<ReadingsNetworkError>());
+      expect(events, hasLength(1));
+      expect(events.single.tags, {'section': 'content:readings', 'source': 'hosting'});
+    });
+
+    test('reports Firestore non-connectivity and parse errors, and Katameros 5xx/non-map/parse errors', () async {
+      final events = <({Object error, Map<String, String> tags})>[];
+      ErrorReporting.debugSink = (e, _, tags) => events.add((error: e, tags: Map<String, String>.from(tags)));
+
+      final storeFsAndKat500 = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (_) async => throw StateError('permission-denied'),
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
+          return http.Response('Internal Error', 500);
+        }),
+      );
+      expect(await storeFsAndKat500.fetchReadings('2026-12-13'), isA<ReadingsNetworkError>());
+      expect(events.map((e) => e.tags).toList(), [
+        {'section': 'content:readings', 'source': 'firestore'},
+        {'section': 'content:readings', 'source': 'katameros'},
+      ]);
+
+      events.clear();
+      final storeFsParseAndKatNonMap = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (_) async => {'date': 123},
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
+          return http.Response('"not-a-map"', 200);
+        }),
+      );
+      expect(await storeFsParseAndKatNonMap.fetchReadings('2026-12-14'), isA<ReadingsNetworkError>());
+      expect(events.map((e) => e.tags).toList(), [
+        {'section': 'content:readings', 'source': 'firestore'},
+        {'section': 'content:readings', 'source': 'katameros'},
+      ]);
+
+      events.clear();
+      final storeKatBadJson = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (_) async => null,
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
+          return http.Response('{broken', 200);
+        }),
+      );
+      expect(await storeKatBadJson.fetchReadings('2026-12-15'), isA<ReadingsNetworkError>());
+      expect(events.map((e) => e.tags).toList(), [
+        {'section': 'content:readings', 'source': 'katameros'},
+      ]);
+
+      events.clear();
+      final storeNetworkWrapperError = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        stopwatchFactory: () => throw StateError('unexpected clock error'),
+      );
+      expect(await storeNetworkWrapperError.fetchReadings('2026-12-22'), isA<ReadingsNetworkError>());
+      expect(events.map((e) => e.tags).toList(), [
+        {'section': 'content:readings', 'source': 'network'},
+      ]);
+    });
+
+    test('suppresses offline loads, connectivity errors, Hosting 404/410, and Katameros 400/404/410', () async {
+      final events = <Map<String, String>>[];
+      ErrorReporting.debugSink = (_, _, tags) => events.add(tags);
+
+      final offlineStore = ReadingsStore(
+        isOffline: () => true,
+        client: MockClient((_) async => http.Response('err', 500)),
+        firestoreReader: (_) async => throw StateError('should not run'),
+      );
+      expect(await offlineStore.fetchReadings('2026-12-16'), isA<ReadingsNetworkError>());
+
+      for (final hostingCode in [404, 410]) {
+        for (final katCode in [400, 404, 410]) {
+          final s = ReadingsStore(
+            baseUrl: 'https://hosting.example',
+            katamerosApiBase: 'https://katameros.example/readings/gregorian',
+            firestoreReader: (_) async => null,
+            client: MockClient((req) async {
+              if (req.url.host == 'hosting.example') return http.Response('gone', hostingCode);
+              return http.Response('missing', katCode);
+            }),
+          );
+          expect(await s.fetchReadings('2026-12-17'), isA<ReadingsNotAvailable>());
+        }
+      }
+
+      for (final err in <Object>[
+        TimeoutException('timed out'),
+        http.ClientException('Failed to fetch'),
+        Exception('SocketException: Failed host lookup'),
+        Exception('firestore unavailable'),
+        Exception('device offline'),
+      ]) {
+        final s = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          katamerosApiBase: 'https://katameros.example/readings/gregorian',
+          firestoreReader: (_) async => throw err,
+          client: MockClient((req) async {
+            if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
+            throw err;
+          }),
+        );
+        expect(await s.fetchReadings('2026-12-18'), isA<ReadingsNetworkError>());
+      }
+
+      expect(events, isEmpty);
+    });
+
+    test('passes only remaining timeout budget to Firestore and skips Firestore when deadline expired', () {
+      fakeAsync((async) {
+        final clock = async.getClock(DateTime.utc(2026, 12, 1));
+        final observedTimeouts = <Duration>[];
+        final store = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          katamerosApiBase: 'https://katameros.example/readings/gregorian',
+          stopwatchFactory: clock.stopwatch,
+          firestoreTimedReader: (dateIso, {Duration timeout = ReadingsStore.fetchTimeout}) async {
+            observedTimeouts.add(timeout);
+            return {...hostingJson, 'date': dateIso};
+          },
+          client: MockClient((req) async {
+            await Future<void>.delayed(const Duration(seconds: 5));
+            return http.Response('Not Found', 404);
+          }),
+        );
+
+        ReadingsFetchResult? result;
+        store.fetchReadings('2026-12-19').then((v) => result = v);
+        async.elapse(const Duration(seconds: 5, milliseconds: 50));
+
+        expect(result, isA<ReadingsLoaded>());
+        expect(observedTimeouts, [const Duration(seconds: 3)]);
+      });
+
+      fakeAsync((async) {
+        final clock = async.getClock(DateTime.utc(2026, 12, 1));
+        var fsCalls = 0;
+        var katCalls = 0;
+        final events = <Map<String, String>>[];
+        ErrorReporting.debugSink = (_, _, tags) => events.add(tags);
+
+        final store = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          katamerosApiBase: 'https://katameros.example/readings/gregorian',
+          stopwatchFactory: clock.stopwatch,
+          firestoreTimedReader: (_, {Duration timeout = ReadingsStore.fetchTimeout}) async {
+            fsCalls++;
+            return null;
+          },
+          client: MockClient((req) async {
+            if (req.url.host == 'hosting.example') {
+              await Future<void>.delayed(const Duration(seconds: 8));
+              return http.Response('Not Found', 404);
+            }
+            katCalls++;
+            return http.Response.bytes(utf8.encode(jsonEncode(katamerosRaw)), 200);
+          }),
+        );
+
+        ReadingsFetchResult? result;
+        store.fetchReadings('2026-12-20').then((v) => result = v);
+        async.elapse(const Duration(seconds: 9));
+
+        expect(result, isA<ReadingsNetworkError>());
+        expect(fsCalls, 0);
+        expect(katCalls, 0);
+        expect(events, isEmpty);
+      });
+
+      fakeAsync((async) {
+        final clock = async.getClock(DateTime.utc(2026, 12, 1));
+        final neverFs = Completer<Map<String, dynamic>?>();
+        var katCalls = 0;
+        final store = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          katamerosApiBase: 'https://katameros.example/readings/gregorian',
+          stopwatchFactory: clock.stopwatch,
+          firestoreReader: (_) => neverFs.future,
+          client: MockClient((req) async {
+            if (req.url.host == 'hosting.example') {
+              await Future<void>.delayed(const Duration(seconds: 5));
+              return http.Response('Not Found', 404);
+            }
+            katCalls++;
+            return http.Response('Not Found', 404);
+          }),
+        );
+
+        ReadingsFetchResult? result;
+        store.fetchReadings('2026-12-21').then((v) => result = v);
+        async.elapse(const Duration(seconds: 7, milliseconds: 900));
+        expect(result, isNull);
+        async.elapse(const Duration(milliseconds: 200));
+        expect(result, isA<ReadingsNetworkError>());
+        expect(katCalls, 0);
+      });
     });
   });
 }
