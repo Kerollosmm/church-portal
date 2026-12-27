@@ -1267,6 +1267,24 @@ export async function fetchAllGroundingSources(env, opts = {}) {
   };
 }
 
+function _copticFastTransitionMsAtOffset(now, nowMs, offset, initialFast) {
+  const { year, month, day } = stepCairoDate(now, offset);
+  const midnightMs = cairoToUtc(year, month, day, 0, 0).getTime();
+  if (midnightMs <= nowMs) return null;
+  return _isCopticMultiDayFastAt(midnightMs) !== initialFast ? midnightMs : null;
+}
+
+function _clampTtlToCopticFastSec(nowMs, ttlSec) {
+  const initialFast = _isCopticMultiDayFastAt(nowMs);
+  const now = new Date(nowMs);
+  const transitionMs =
+    _copticFastTransitionMsAtOffset(now, nowMs, 1, initialFast) ??
+    _copticFastTransitionMsAtOffset(now, nowMs, 2, initialFast);
+  if (transitionMs === null) return ttlSec;
+  const diffSec = Math.ceil((transitionMs - nowMs) / 1000);
+  return diffSec >= ttlSec ? ttlSec : Math.max(60, diffSec);
+}
+
 /**
  * Rebuilds the 16-source grounding snapshot and writes it to PUSH_KV under
  * `asst:grounding` with a boundary-clamped TTL (up to 24h) and metadata.
@@ -1276,7 +1294,8 @@ export async function refreshAssistantGrounding(env, opts = {}) {
   const builtAtMs = now.getTime();
   const sources = await fetchAllGroundingSources(env, { ...opts, now });
   const { text, liturgicalDate } = await buildWorkerGrounding(sources, now);
-  const ttlSec = clampGroundingTtlSec(sources.features, builtAtMs, GROUNDING_TTL_SEC);
+  const presetClampedSec = clampGroundingTtlSec(sources.features, builtAtMs, GROUNDING_TTL_SEC);
+  const ttlSec = _clampTtlToCopticFastSec(builtAtMs, presetClampedSec);
   const expiresAtMs = builtAtMs + ttlSec * 1000;
   const payload = { text, builtAtMs, expiresAtMs, liturgicalDate };
 

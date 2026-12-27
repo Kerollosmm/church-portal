@@ -73,25 +73,31 @@ test('listCollection paginates nextPageToken and respects maxPages and subreques
   assert.equal(pageCalls, 3);
   assert.deepEqual(allDocs.map((d) => d.id), ['d1', 'd2', 'd3']);
 
-  // Capped by maxPages
+  // Capped by maxPages: throws instead of returning partial snapshot
   pageCalls = 0;
-  const maxPagesDocs = await listCollection('proj', 'tok', 'entries', mockFetch, null, { maxPages: 2 });
+  await assert.rejects(
+    () => listCollection('proj', 'tok', 'entries', mockFetch, null, { maxPages: 2 }),
+    /maxPages/i,
+  );
   assert.equal(pageCalls, 2);
-  assert.deepEqual(maxPagesDocs.map((d) => d.id), ['d1', 'd2']);
 
-  // Capped by shared subrequestBudget
+  // Capped by shared subrequestBudget mid-pagination: throws leaving ledger at max
   pageCalls = 0;
   const budget = { count: 43, max: 45 };
-  const budgetDocs = await listCollection('proj', 'tok', 'entries', mockFetch, null, { subrequestBudget: budget });
+  await assert.rejects(
+    () => listCollection('proj', 'tok', 'entries', mockFetch, null, { subrequestBudget: budget }),
+    /budget/i,
+  );
   assert.equal(pageCalls, 2);
   assert.equal(budget.count, 45);
-  assert.deepEqual(budgetDocs.map((d) => d.id), ['d1', 'd2']);
 
-  // Already exhausted budget makes zero fetches
+  // Already exhausted budget makes zero fetches and rejects
   pageCalls = 0;
-  const exhaustedDocs = await listCollection('proj', 'tok', 'entries', mockFetch, null, { subrequestBudget: budget });
+  await assert.rejects(
+    () => listCollection('proj', 'tok', 'entries', mockFetch, null, { subrequestBudget: budget }),
+    /budget/i,
+  );
   assert.equal(pageCalls, 0);
-  assert.deepEqual(exhaustedDocs, []);
 });
 
 test('batchGetDocs and queryCollection parse NDJSON and nested JSON objects with braces/quotes in strings', async () => {

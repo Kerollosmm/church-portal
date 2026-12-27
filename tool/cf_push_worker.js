@@ -61,7 +61,8 @@ function _syncCron4Ledger(ledger) {
   }
 }
 
-function _didTrashExecuteWrites(summary) {
+function _didTrashExecuteWrites(summary, ledger) {
+  if (ledger?.hadWrites) return true;
   return Boolean(
     summary &&
       (summary.purgedCount > 0 ||
@@ -73,9 +74,12 @@ function _didTrashExecuteWrites(summary) {
 
 async function runDailyMaintenance(env) {
   const tracker = { count: 0 };
-  const ledger = { count: 0, max: CRON4_SUBREQUEST_LEDGER_MAX, tracker };
+  const ledger = { count: 0, max: CRON4_SUBREQUEST_LEDGER_MAX, tracker, hadWrites: false };
   const baseFetch = globalThis.fetch;
   const countedFetch = (url, init) => {
+    if (tracker.count >= ledger.max) {
+      return Promise.reject(new Error(`Cron 4 subrequest ledger exhausted (${ledger.max})`));
+    }
     tracker.count++;
     return baseFetch(url, init);
   };
@@ -102,7 +106,7 @@ async function runDailyMaintenance(env) {
 
   // Cron 3 refreshes grounding 4x/day; skip Cron 4 grounding if trash cleanup
   // executed writes or remaining ledger headroom is below the grounding cost.
-  if (!_didTrashExecuteWrites(trashSummary) && ledger.max - ledger.count >= MIN_GROUNDING_SUBREQUESTS) {
+  if (!_didTrashExecuteWrites(trashSummary, ledger) && ledger.max - ledger.count >= MIN_GROUNDING_SUBREQUESTS) {
     await runGroundingRefreshSafe(env, {
       fetchImpl: countedFetch,
       subrequestBudget: ledger,

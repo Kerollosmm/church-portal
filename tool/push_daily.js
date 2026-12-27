@@ -552,9 +552,14 @@ function _applyParentDeleteStatus(state, candidate, code, deletedCandidates) {
   deletedCandidates.push(candidate);
 }
 
+function _markBudgetWrite(ctx) {
+  if (ctx.subrequestBudget) ctx.subrequestBudget.hadWrites = true;
+}
+
 async function _executeParentDeletes(ctx, state, selected) {
   const deletedCandidates = [];
   for (const chunk of _chunkArray(selected, BATCH_WRITE_MAX_WRITES)) {
+    _markBudgetWrite(ctx);
     const writes = chunk.map((c) => buildDeleteWrite(ctx.projectId, c.docPath, c.doc.updateTime || null));
     state.subrequests++;
     const { status } = await batchWriteDocs(ctx.projectId, ctx.token, writes, ctx.fetchImpl);
@@ -645,6 +650,7 @@ function _applyCleanupStatus(state, kind, code) {
 
 async function _executeCleanupWrites(ctx, state, cleanupOps) {
   for (const chunk of _chunkArray(cleanupOps, BATCH_WRITE_MAX_WRITES)) {
+    _markBudgetWrite(ctx);
     state.subrequests++;
     const { status } = await batchWriteDocs(ctx.projectId, ctx.token, chunk.map((op) => op.write), ctx.fetchImpl);
     for (let i = 0; i < chunk.length; i++) _applyCleanupStatus(state, chunk[i].kind, status[i]?.code ?? GRPC_STATUS_OK);
@@ -705,11 +711,12 @@ function _buildPurgeSummary(ctx, state, candidatesCount) {
  * @returns {Promise<object>} Purge summary.
  */
 function _effectiveTrashBudgetCap(options) {
+  const perCallCap = options.maxSubrequests ?? DEFAULT_TRASH_MAX_SUBREQUESTS;
   const budget = options.subrequestBudget;
-  if (!budget) return options.maxSubrequests ?? DEFAULT_TRASH_MAX_SUBREQUESTS;
+  if (!budget) return perCallCap;
   const used = Math.max(budget.count || 0, budget.tracker?.count || 0);
   const remaining = Math.max(0, (budget.max ?? DEFAULT_TRASH_MAX_SUBREQUESTS) - used);
-  return options.maxSubrequests ?? Math.min(DEFAULT_TRASH_MAX_SUBREQUESTS, remaining);
+  return Math.min(perCallCap, remaining);
 }
 
 function _recordTrashBudgetUsage(budget, stateSubrequests) {
@@ -737,6 +744,7 @@ export async function purgeExpiredTrash(env, options = {}) {
     dryRun: Boolean(options.dryRun),
     maxPerCollection: options.maxPerCollection ?? DEFAULT_TRASH_LIMIT_PER_COLLECTION,
     maxSubrequests: _effectiveTrashBudgetCap(options),
+    subrequestBudget: options.subrequestBudget || null,
   };
   const state = {
     subrequests: 0,

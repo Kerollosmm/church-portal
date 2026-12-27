@@ -391,7 +391,7 @@ describe('cf_push_worker scheduled grounding refresh', () => {
     }
   });
 
-function _createCron4MockFetch(urls, handleRunQuery) {
+function _createCron4MockFetch(urls, handleRunQuery, onBatchGet = null) {
   return async (url, init) => {
     const s = String(url);
     const body = typeof init?.body === 'string' ? init.body : '';
@@ -410,6 +410,7 @@ function _createCron4MockFetch(urls, handleRunQuery) {
     }
     if (s.includes(':batchGet')) {
       const reqBody = JSON.parse(body || '{}');
+      if (onBatchGet) return onBatchGet(reqBody);
       return new Response(
         JSON.stringify((reqBody.documents || []).map((doc) => ({ missing: doc, readTime: '2026-01-01T00:00:00Z' }))),
         { status: 200 },
@@ -419,7 +420,7 @@ function _createCron4MockFetch(urls, handleRunQuery) {
   };
 }
 
-async function _runCron4WithMock(clientEmail, handleRunQuery) {
+async function _runCron4WithMock(clientEmail, handleRunQuery, onBatchGet = null) {
   const { _resetL1TokenCacheForTesting } = await import('./firestore_rest.js');
   const { generateKeyPairSync } = await import('node:crypto');
   _resetL1TokenCacheForTesting();
@@ -439,7 +440,7 @@ async function _runCron4WithMock(clientEmail, handleRunQuery) {
   };
   const urls = [];
   const origFetch = globalThis.fetch;
-  globalThis.fetch = _createCron4MockFetch(urls, handleRunQuery);
+  globalThis.fetch = _createCron4MockFetch(urls, handleRunQuery, onBatchGet);
   const pending = [];
   try {
     await worker.scheduled(
@@ -455,22 +456,24 @@ async function _runCron4WithMock(clientEmail, handleRunQuery) {
   return { kvMap, urls };
 }
 
+function _expiredAlertRunQuery(body) {
+  if (body.structuredQuery?.from?.[0]?.collectionId !== 'alerts') {
+    return new Response(JSON.stringify([]), { status: 200 });
+  }
+  return new Response(JSON.stringify([{
+    document: {
+      name: 'projects/test-proj/databases/(default)/documents/alerts/old-1',
+      fields: {
+        deletedAt: { timestampValue: '2020-01-01T00:00:00Z' },
+        image: { mapValue: { fields: { source: { stringValue: 'inline' }, mediaId: { stringValue: 'm1' } } } },
+      },
+      updateTime: '2026-01-01T00:00:00Z',
+    },
+  }]), { status: 200 });
+}
+
   test('0 15,16 * * * skips grounding refresh when purgeExpiredTrash writes (:batchWrite + admin_revisions pageSize=300) and stays <= 45 subrequests', async () => {
-    const { kvMap, urls } = await _runCron4WithMock('cron4-skip@test.iam.gserviceaccount.com', (body) => {
-      if (body.structuredQuery?.from?.[0]?.collectionId !== 'alerts') {
-        return new Response(JSON.stringify([]), { status: 200 });
-      }
-      return new Response(JSON.stringify([{
-        document: {
-          name: 'projects/test-proj/databases/(default)/documents/alerts/old-1',
-          fields: {
-            deletedAt: { timestampValue: '2020-01-01T00:00:00Z' },
-            image: { mapValue: { fields: { source: { stringValue: 'inline' }, mediaId: { stringValue: 'm1' } } } },
-          },
-          updateTime: '2026-01-01T00:00:00Z',
-        },
-      }]), { status: 200 });
-    });
+    const { kvMap, urls } = await _runCron4WithMock('cron4-skip@test.iam.gserviceaccount.com', _expiredAlertRunQuery);
 
     assert.equal(kvMap.has('asst:grounding'), false, 'grounding refresh must skip after purgeExpiredTrash writes');
     assert.equal(
@@ -484,14 +487,35 @@ async function _runCron4WithMock(clientEmail, handleRunQuery) {
     assert.ok(urls.length <= 45, `Cron 4 total subrequests (${urls.length}) must stay <= 45`);
   });
 
-  test('0 15,16 * * * skips grounding refresh when Cron 4 remaining budget is insufficient (< 13)', async () => {
+  test('0 15,16 * * * skips grounding refresh even if purgeExpiredTrash throws after deleting parent doc and enforces 45-subrequest ceiling', async () => {
+    const { kvMap, urls } = await _runCron4WithMock(
+      'cron4-partial-write@test.iam.gserviceaccount.com',
+      _expiredAlertRunQuery,
+      (reqBody) => {
+        if ((reqBody.documents || []).some((d) => String(d).includes('media/'))) {
+          return new Response('media lookup down', { status: 400 });
+        }
+        return new Response('{}', { status: 200 });
+      },
+    );
+
+    assert.equal(kvMap.has('asst:grounding'), false, 'partial-write throw in trash purge must still suppress grounding');
+    assert.equal(
+      urls.some((u) => u.url.includes(':batchGet') && u.body.includes('settings/church')),
+      false,
+      'grounding :batchGet must not run after partial-write failure',
+    );
+    assert.ok(urls.length <= 45, `Cron 4 total subrequests (${urls.length}) must stay <= 45`);
+  });
+
+  test('0 15,16 * * * skips grounding refresh when Cron 4 remaining budget is insufficient (< 13) and enforces hard 45-call rejection', async () => {
     const retryByCol = new Map();
     const { kvMap, urls } = await _runCron4WithMock('cron4-cap@test.iam.gserviceaccount.com', (body) => {
       const col = body.structuredQuery?.from?.[0]?.collectionId || 'unknown';
       const seen = (retryByCol.get(col) || 0) + 1;
       retryByCol.set(col, seen);
-      // Transient 503 retries across 11 collections burn 33 subrequests (+ 2 others + readings) leaving < 13
-      if (col !== 'custom_pages' && col !== 'custom_categories' && seen <= 2) {
+      // Force enough 503 retries to hit and try exceeding the 45-call ceiling
+      if (seen <= 2) {
         return new Response('busy', { status: 503 });
       }
       return new Response(JSON.stringify([]), { status: 200 });
@@ -499,7 +523,7 @@ async function _runCron4WithMock(clientEmail, handleRunQuery) {
 
     assert.equal(kvMap.has('asst:grounding'), false, 'grounding refresh must skip when ledger budget < 13');
     assert.equal(urls.some((u) => u.url.includes(':batchGet')), false, 'grounding :batchGet must not run when budget < 13');
-    assert.ok(urls.length <= 45, `Cron 4 total subrequests (${urls.length}) must stay <= 45`);
+    assert.ok(urls.length <= 45, `Cron 4 total subrequests (${urls.length}) must stay strictly <= 45`);
   });
 });
 

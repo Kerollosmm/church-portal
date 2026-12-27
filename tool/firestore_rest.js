@@ -532,6 +532,17 @@ export async function listCollectionPage(
   return { docs, nextPageToken: json.nextPageToken || null };
 }
 
+function _consumeCollectionPageBudget(budget, collectionId) {
+  if (!budget) return;
+  if (budget.tracker && budget.tracker.count > budget.count) {
+    budget.count = budget.tracker.count;
+  }
+  if (budget.count >= budget.max) {
+    throw new Error(`Firestore listCollection aborted on ${collectionId}: subrequest budget (${budget.max}) exhausted`);
+  }
+  budget.count++;
+}
+
 export async function listCollection(
   projectId,
   token,
@@ -554,13 +565,7 @@ export async function listCollection(
   let pages = 0;
 
   while (pages < maxPages) {
-    if (budget) {
-      if (budget.tracker && budget.tracker.count > budget.count) {
-        budget.count = budget.tracker.count;
-      }
-      if (budget.count >= budget.max) break;
-      budget.count++;
-    }
+    _consumeCollectionPageBudget(budget, collectionId);
     const { docs, nextPageToken } = await listCollectionPage(
       projectId,
       token,
@@ -572,10 +577,10 @@ export async function listCollection(
     );
     allDocs.push(...docs);
     pages++;
-    if (!nextPageToken || nextPageToken === pageToken) break;
+    if (!nextPageToken || nextPageToken === pageToken) return allDocs;
     pageToken = nextPageToken;
   }
-  return allDocs;
+  throw new Error(`Firestore listCollection truncated on ${collectionId}: exceeded maxPages (${maxPages})`);
 }
 
 /**

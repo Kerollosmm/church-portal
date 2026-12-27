@@ -1922,6 +1922,43 @@ test('PR-24.7b: callGemini performs bounded 1x jittered retry on 429, 503, and A
   );
   assert.equal(resBudget.status, 502);
   assert.equal(budgetMock.stats.geminiCalls, 1, 'must skip retry when attempt 1 leaves insufficient wall budget');
+
+  const sendRetryPost = (sub, ip, fetchImpl, extraOpts = {}) =>
+    signFirebaseJwt(kp, { payload: { sub } }).then((tok) =>
+      handleAssistantRequest(
+        new Request('https://worker.example/assistant', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${tok}`, 'cf-connecting-ip': ip },
+          body: JSON.stringify(okBody),
+        }),
+        { GEMINI_API_KEY: 'secret', PUSH_KV: kv() },
+        { now: NOW, fetchImpl, sleep: async () => {}, ...extraOpts },
+      ),
+    );
+
+  // Body-read AbortError during gemini.json() also retries once when budget allows
+  _resetAssistantWorkerCachesForTesting();
+  let bodyAttempt = 0;
+  const bodyAbortMock = makeFetch(kp.jwks, () => {
+    bodyAttempt++;
+    if (bodyAttempt === 1) {
+      return { ok: true, status: 200, json: async () => { throw new DOMException('Body stream aborted', 'AbortError'); } };
+    }
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'recovered-body-abort' }] } }] }), { status: 200 });
+  });
+  const resBodyAbort = await sendRetryPost('uid-body-abort', '203.0.113.58', bodyAbortMock.fetchImpl);
+  assert.equal(resBodyAbort.status, 200);
+  assert.equal(bodyAbortMock.stats.geminiCalls, 2);
+
+  // Permanent 429 (daily quota / billing) does NOT retry
+  _resetAssistantWorkerCachesForTesting();
+  const dailyMock = makeFetch(
+    kp.jwks,
+    () => new Response('{"error":"RESOURCE_EXHAUSTED: RequestsPerDay daily quota exceeded"}', { status: 429 }),
+  );
+  const resDaily = await sendRetryPost('uid-429-daily', '203.0.113.59', dailyMock.fetchImpl);
+  assert.equal(resDaily.status, 429);
+  assert.equal(dailyMock.stats.geminiCalls, 1, 'daily quota 429 must not trigger a retry');
 });
 
 

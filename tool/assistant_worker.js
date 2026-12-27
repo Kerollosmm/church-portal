@@ -978,7 +978,7 @@ async function _readGeminiJson(gemini) {
   try {
     return { ok: true, data: await gemini.json() };
   } catch (err) {
-    return { ok: false, err };
+    return { ok: false, aborted: err?.name === 'AbortError', err };
   }
 }
 
@@ -992,6 +992,42 @@ function _formatGeminiJsonOutcome(data) {
     : { ok: false, status: 502, error: 'empty_reply', detail: 'Gemini returned empty text' };
 }
 
+async function _resolveGeminiOkAttempt(gemini, shouldRetry) {
+  const parsed = await _readGeminiJson(gemini);
+  if (parsed.ok) return { retry: false, result: _formatGeminiJsonOutcome(parsed.data) };
+  if (parsed.aborted && shouldRetry()) return { retry: true, result: null };
+  return { retry: false, result: { ok: false, status: 502, error: 'upstream_unavailable', detail: parsed.err } };
+}
+
+function _isNonRetryable429Snippet(snippet) {
+  const lower = String(snippet || '').toLowerCase();
+  return (
+    lower.includes('billing') ||
+    lower.includes('payment') ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('per_day') ||
+    lower.includes('per day') ||
+    lower.includes('daily') ||
+    lower.includes('insufficient quota') ||
+    lower.includes('hard limit')
+  );
+}
+
+async function _resolveGeminiErrorAttempt(gemini, shouldRetry) {
+  if (gemini.status === 503 && shouldRetry()) {
+    await gemini.body?.cancel?.().catch(() => {});
+    return { retry: true, result: null };
+  }
+  const snippet = await gemini.text().catch(() => '');
+  if (gemini.status === 429 && shouldRetry() && !_isNonRetryable429Snippet(snippet)) {
+    return { retry: true, result: null };
+  }
+  return {
+    retry: false,
+    result: { ok: false, ...classifyGeminiHttpFailure(gemini.status, snippet), detail: `Gemini HTTP ${gemini.status}` },
+  };
+}
+
 async function _attemptGeminiCall(fetchImpl, url, init, timeoutMs, shouldRetry) {
   let gemini;
   try {
@@ -1000,23 +1036,9 @@ async function _attemptGeminiCall(fetchImpl, url, init, timeoutMs, shouldRetry) 
     if (shouldRetry()) return { retry: true, result: null };
     return { retry: false, result: { ok: false, status: 502, error: 'upstream_unavailable', detail: err } };
   }
-  if (gemini.ok) {
-    const parsed = await _readGeminiJson(gemini);
-    const result = parsed.ok
-      ? _formatGeminiJsonOutcome(parsed.data)
-      : { ok: false, status: 502, error: 'upstream_unavailable', detail: parsed.err };
-    return { retry: false, result };
-  }
-  const isRetryableStatus = gemini.status === 429 || gemini.status === 503;
-  if (isRetryableStatus && shouldRetry()) {
-    await gemini.body?.cancel?.().catch(() => {});
-    return { retry: true, result: null };
-  }
-  const snippet = await gemini.text().catch(() => '');
-  return {
-    retry: false,
-    result: { ok: false, ...classifyGeminiHttpFailure(gemini.status, snippet), detail: `Gemini HTTP ${gemini.status}` },
-  };
+  return gemini.ok
+    ? _resolveGeminiOkAttempt(gemini, shouldRetry)
+    : _resolveGeminiErrorAttempt(gemini, shouldRetry);
 }
 
 async function _waitRetryDelay(sleep, delayMs) {

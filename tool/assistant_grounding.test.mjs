@@ -665,3 +665,14 @@ test('PR-24.7b: buildContactFormLines handles staged presets, Coptic lockouts, f
   assert.ok(fetchedCols.includes('seasons'), 'seasons must be fetched when contactForm is enabled even if schedule is disabled');
 });
 
+test('refreshAssistantGrounding clamps KV TTL to the next Cairo Coptic multi-day fast boundary', async () => {
+  _resetL1TokenCacheForTesting();
+  const { env, kvWrites } = createMockGroundingEnv();
+  const { fetchImpl } = createMockGroundingFetch();
+  // 2026-08-06T21:00 Cairo (UTC+3) is 3h (10800s) before Aug 7 Cairo midnight (St. Mary's Fast start).
+  const beforeFast = new Date('2026-08-06T18:00:00Z');
+  const out = await refreshAssistantGrounding(env, { now: beforeFast, fetchImpl });
+  assert.equal(kvWrites.at(-1).opts.expirationTtl, 10800);
+  assert.equal(out.expiresAtMs, beforeFast.getTime() + 10800 * 1000);
+});
+

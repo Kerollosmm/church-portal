@@ -753,9 +753,13 @@ class AssistantConversation {
     return fb;
   }
 
-  bool _isOverloadFallbackError(Object e) =>
-      classifyServerOutcome(e) == null &&
-      classifyAssistantFailure(e) == AssistantFailureKind.overloaded;
+  bool _isOverloadFallbackError(Object e) {
+    if (e is AssistantStructuredError && e.code == 'upstream_rate_limit') {
+      return false;
+    }
+    return classifyServerOutcome(e) == null &&
+        classifyAssistantFailure(e) == AssistantFailureKind.overloaded;
+  }
 
   Future<String?> _generateWithModel(String model, AssistantRequest payload) =>
       backend.generate(
@@ -765,24 +769,10 @@ class AssistantConversation {
         prompt: payload.prompt,
       );
 
-  Future<String?> _generate(AssistantSettings s, AssistantRequest payload, DateTime now) async {
-    final chosen = s.effectiveModel(defaultModel);
-    var model = _badModels.contains(chosen) ? defaultModel : chosen;
-    if (_isCoolingDown(model, now)) {
-      model = _overloadFallbackFor(model, now) ?? model;
-    }
+  Future<String?> _generateWithOverloadFallback(String model, AssistantRequest payload, DateTime now) async {
     try {
       return await _generateWithModel(model, payload);
     } catch (e) {
-      if (isModelUnavailableError(e, model)) {
-        // The admin's model is unknown / retired: fall back to the default (or secondary).
-        _badModels.add(model);
-        final next = (model != defaultModel && !_badModels.contains(defaultModel))
-            ? defaultModel
-            : _overloadFallbackFor(model, now);
-        if (next == null) rethrow;
-        return _generateWithModel(next, payload);
-      }
       if (!_isOverloadFallbackError(e)) rethrow;
       final fb = _overloadFallbackFor(model, now);
       if (fb == null) rethrow;
@@ -799,6 +789,26 @@ class AssistantConversation {
         }
         rethrow;
       }
+    }
+  }
+
+  Future<String?> _generate(AssistantSettings s, AssistantRequest payload, DateTime now) async {
+    final chosen = s.effectiveModel(defaultModel);
+    var model = _badModels.contains(chosen) ? defaultModel : chosen;
+    if (_isCoolingDown(model, now)) {
+      model = _overloadFallbackFor(model, now) ?? model;
+    }
+    try {
+      return await _generateWithOverloadFallback(model, payload, now);
+    } catch (e) {
+      if (!isModelUnavailableError(e, model)) rethrow;
+      // The admin's model is unknown / retired: fall back to the default (or secondary).
+      _badModels.add(model);
+      final next = (model != defaultModel && !_badModels.contains(defaultModel))
+          ? defaultModel
+          : _overloadFallbackFor(model, now);
+      if (next == null) rethrow;
+      return _generateWithOverloadFallback(next, payload, now);
     }
   }
 }

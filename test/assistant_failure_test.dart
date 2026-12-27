@@ -593,8 +593,11 @@ void _registerFailureRenderingTests() {
       }
     });
 
-    test('bounded overload fallback caps retries when both primary and fallback overload, and skips fallback on Worker quota/billing codes', () async {
-      final both = _StubModel(error: Exception('503 Gemini Developer API is overloaded'));
+    test('bounded overload fallback verifies requested model sequence, routes unavailable->default 503 to fallback, and skips Worker quota/billing codes', () async {
+      final both = _ModelFallbackStub({
+        'gemini-3.1-flash-lite': Exception('503 Gemini Developer API is overloaded'),
+        'gemini-3.5-flash-lite': Exception('503 Gemini Developer API is overloaded'),
+      });
       final conv = AssistantConversation(
         both,
         defaultModel: 'gemini-3.1-flash-lite',
@@ -609,15 +612,40 @@ void _registerFailureRenderingTests() {
         now: DateTime(2026, 12, 12, 12),
       );
       expect(reply.failureKind, AssistantFailureKind.overloaded);
-      // Turn 1 tries primary -> fallback (2); outer 1x retry finds both in cooldown so tries primary once more (3 max).
-      expect(both.calls, 3);
+      // Turn 1 tries primary -> fallback; outer 1x retry finds both in cooldown so tries primary once more.
+      expect(both.requestedModels, ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+
+      // Unavailable custom model falls back to defaultModel, whose 503 routes immediately to fallbackModel.
+      final cascade = _ModelFallbackStub({
+        'gemini-old-retired': Exception('gemini-old-retired is not found (404)'),
+        'gemini-3.1-flash-lite': Exception('503 overloaded'),
+      });
+      final cascadeConv = AssistantConversation(
+        cascade,
+        defaultModel: 'gemini-3.1-flash-lite',
+        fallbackModel: 'gemini-3.5-flash-lite',
+        retryDelay: Duration.zero,
+      );
+      final cascadeReply = await cascadeConv.ask(
+        'متى القداس؟',
+        settings: const AssistantSettings(model: 'gemini-old-retired'),
+        instruction: 'INSTR',
+        historyKey: 'k',
+        now: DateTime(2026, 12, 12, 12),
+      );
+      expect(cascadeReply.text, 'Fallback reply.');
+      expect(cascade.requestedModels, ['gemini-old-retired', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite']);
 
       for (final err in [
         const AssistantWorkerException(429, 'ip_cap_day'),
         const AssistantWorkerException(429, 'global_cap'),
+        const AssistantWorkerException(429, 'upstream_rate_limit'),
         const AssistantWorkerException(502, 'upstream_billing'),
       ]) {
-        final stub = _StubModel(error: err);
+        final stub = _ModelFallbackStub({
+          'gemini-3.1-flash-lite': err,
+          'gemini-3.5-flash-lite': err,
+        });
         final c = AssistantConversation(
           stub,
           defaultModel: 'gemini-3.1-flash-lite',
@@ -631,7 +659,7 @@ void _registerFailureRenderingTests() {
           historyKey: 'k',
           now: DateTime(2026, 12, 12, 12),
         );
-        expect(stub.calls, 1, reason: '${err.code} must not trigger model fallback');
+        expect(stub.requestedModels, ['gemini-3.1-flash-lite'], reason: '${err.code} must not trigger model fallback');
       }
     });
   });

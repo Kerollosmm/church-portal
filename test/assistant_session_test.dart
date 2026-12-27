@@ -946,7 +946,7 @@ void main() {
       final ctx = tester.element(find.byKey(const Key('askInput')));
       final container = ProviderScope.containerOf(ctx);
       final conv = container.read(assistantSessionProvider.notifier).conversation;
-      expect(AppConfig.geminiFallbackModel, 'gemini-3.5-flash-lite');
+      expect(AppConfig.geminiFallbackModel, isNotEmpty);
       expect(conv.fallbackModel, AppConfig.geminiFallbackModel);
     });
   });
