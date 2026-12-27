@@ -615,8 +615,8 @@ void main() {
       expect(repo.updateFreshCalls, [(collection: 'liturgies', id: 'l1', expectedUpdatedAt: t0)]);
     });
 
-    testWidgets('category _restoreFromTrash restores parent first, skips child updates on parent failure, and locks double-tap', (tester) async {
-      final deletedAt = DateTime.utc(2026, 12, 20, 10);
+    testWidgets('category _restoreFromTrash restores parent first, skips child updates on parent failure, locks double-tap, and retries remaining IDs', (tester) async {
+      final deletedAt = DateTime.now().toUtc().subtract(const Duration(days: 1));
       final failParentRepo = _UpdateFreshBackend({
         'categories': [
           AdminDoc('c1', {'nameAr': 'قسم محذوف', 'slug': 'cat-1', 'visible': false, 'deletedAt': deletedAt, 'updatedAt': deletedAt}),
@@ -645,10 +645,11 @@ void main() {
         ],
         'entries': [
           AdminDoc('e1', {'categoryId': 'c1', 'titleAr': 'عنصر 1', 'visible': false, 'updatedAt': deletedAt}),
+          AdminDoc('e2', {'categoryId': 'c1', 'titleAr': 'عنصر 2', 'visible': false, 'updatedAt': deletedAt}),
         ],
       })
         ..updateGate = gate
-        ..batchError = PartialBatchException(committed: 400, total: 450, cause: StateError('quota'));
+        ..batchError = PartialBatchException(committed: 1, total: 2, cause: StateError('quota'));
 
       await tester.pumpWidget(_app(
         CollectionListScreen(key: const ValueKey('partial-cat'), repo: partialRepo, def: collectionById('categories')!),
@@ -668,8 +669,16 @@ void main() {
       gate.complete();
       await tester.pumpAndSettle();
       expect(partialRepo.callLog, ['update:categories/c1', 'batch:entries']);
-      expect(find.textContaining('Completed 400 of 450'), findsOneWidget);
+      expect(find.textContaining('Completed 1 of 2'), findsOneWidget);
       expect(find.textContaining('Section restored, but some items could not be shown again'), findsOneWidget);
+      expect(find.byType(SnackBarAction), findsOneWidget);
+
+      // Retrying sends only remaining uncommitted entry IDs without touching parent category.
+      partialRepo.batchError = null;
+      await tester.tap(find.byType(SnackBarAction));
+      await tester.pumpAndSettle();
+      expect(partialRepo.callLog, ['update:categories/c1', 'batch:entries', 'batch:entries', 'update:entries/e2']);
+      expect(partialRepo.batchUpdateIds, [['e1', 'e2'], ['e2']]);
     });
   });
 }
@@ -677,6 +686,7 @@ void main() {
 class _UpdateFreshBackend extends _BulkTestBackend {
   final List<({String collection, String id, DateTime? expectedUpdatedAt})> updateFreshCalls = [];
   final List<String> callLog = [];
+  final List<List<String>> batchUpdateIds = [];
   bool failCategoryUpdate = false;
   Completer<void>? updateGate;
   Object? batchError;
@@ -712,6 +722,7 @@ class _UpdateFreshBackend extends _BulkTestBackend {
     bool existingOnly = false,
   }) async {
     callLog.add('batch:${updates.keys.isEmpty ? 'empty' : updates.keys.first.$1}');
+    batchUpdateIds.add([for (final k in updates.keys) k.$2]);
     if (batchError != null) throw batchError!;
     await super.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
   }

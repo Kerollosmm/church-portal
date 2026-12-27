@@ -3244,13 +3244,59 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           ? (_lastPages ?? const <AdminDoc>[])
           : _lastDocs;
 
+  Future<void> _retryRestoreCategoryEntries(
+    AdminBackend repo,
+    AdminDoc categoryDoc,
+    List<String> fallbackIds, {
+    required int epoch,
+    required String lockKey,
+    required ScaffoldMessengerState? messenger,
+    required String catEntriesFailedTpl,
+    required String retryLabel,
+    required String restoredWithItemsTpl,
+    required bool isAr,
+  }) async {
+    if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo) || _restoringTrashKeys.contains(lockKey)) {
+      return;
+    }
+    final ids = _hiddenEntriesByCategory[categoryDoc.id]?.toList() ?? fallbackIds;
+    setState(() => _restoringTrashKeys.add(lockKey));
+    try {
+      final count = await _restoreCategoryEntries(
+        repo,
+        categoryDoc,
+        ids,
+        epoch: epoch,
+        lockKey: lockKey,
+        messenger: messenger,
+        catEntriesFailedTpl: catEntriesFailedTpl,
+        retryLabel: retryLabel,
+        restoredWithItemsTpl: restoredWithItemsTpl,
+        isAr: isAr,
+      );
+      if (count == null || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+      _undo.showSnack(
+        messenger,
+        SnackBar(content: Text(restoredWithItemsTpl.replaceAll('{n}', '$count')), duration: const Duration(seconds: 2)),
+        deferWhileUndo: true,
+      );
+    } finally {
+      if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+        setState(() => _restoringTrashKeys.remove(lockKey));
+      }
+    }
+  }
+
   Future<int?> _restoreCategoryEntries(
     AdminBackend repo,
     AdminDoc categoryDoc,
     List<String> toShow, {
     required int epoch,
+    required String lockKey,
     required ScaffoldMessengerState? messenger,
     required String catEntriesFailedTpl,
+    required String retryLabel,
+    required String restoredWithItemsTpl,
     required bool isAr,
   }) async {
     if (toShow.isEmpty) {
@@ -3266,13 +3312,36 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _hiddenEntriesByCategory.remove(categoryDoc.id);
       return toShow.length;
     } catch (e) {
-      if (e is PartialBatchException && _hiddenEntriesByCategory.containsKey(categoryDoc.id)) {
-        _hiddenEntriesByCategory[categoryDoc.id] = toShow.sublist(e.committed.clamp(0, toShow.length)).toSet();
+      final remaining = e is PartialBatchException ? toShow.sublist(e.committed.clamp(0, toShow.length)) : toShow;
+      if (remaining.isEmpty) {
+        _hiddenEntriesByCategory.remove(categoryDoc.id);
+      } else {
+        _hiddenEntriesByCategory[categoryDoc.id] = remaining.toSet();
       }
       if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return null;
       _undo.showSnack(
         messenger,
-        SnackBar(content: Text(catEntriesFailedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+        SnackBar(
+          content: Text(catEntriesFailedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr))),
+          duration: Duration(seconds: remaining.isEmpty ? 4 : 10),
+          action: remaining.isEmpty
+              ? null
+              : SnackBarAction(
+                  label: retryLabel,
+                  onPressed: () => unawaited(_retryRestoreCategoryEntries(
+                    repo,
+                    categoryDoc,
+                    remaining,
+                    epoch: epoch,
+                    lockKey: lockKey,
+                    messenger: messenger,
+                    catEntriesFailedTpl: catEntriesFailedTpl,
+                    retryLabel: retryLabel,
+                    restoredWithItemsTpl: restoredWithItemsTpl,
+                    isAr: isAr,
+                  )),
+                ),
+        ),
         deferWhileUndo: true,
       );
       return null;
@@ -3291,6 +3360,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final restoredMsg = context.tr('restored');
     final failedTpl = context.tr('restoreFailed', {'e': '{e}'});
     final catEntriesFailedTpl = context.tr('catRestoredEntriesFailed', {'e': '{e}'});
+    final retryLabel = context.tr('retry');
+    final restoredWithItemsTpl = context.tr('catRestoredWithItems', {'n': '{n}'});
     final undoFailedMsg = context.tr('deleteFailed', {'e': '{e}'});
     final undoLabel = context.tr('undo');
     final undoAllLabel = context.tr('undoAll');
@@ -3367,8 +3438,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           d,
           toShow,
           epoch: epoch,
+          lockKey: lockKey,
           messenger: messenger,
           catEntriesFailedTpl: catEntriesFailedTpl,
+          retryLabel: retryLabel,
+          restoredWithItemsTpl: restoredWithItemsTpl,
           isAr: isAr,
         );
         if (count == null || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;

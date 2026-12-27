@@ -8,6 +8,7 @@ import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/ui/admin/admin_access.dart';
+import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
@@ -915,6 +916,67 @@ void main() {
       expect(find.textContaining('Someone else changed this item'), findsOneWidget);
     });
 
+    testWidgets('AdvancedOwnerScreen offers reload/discard recovery after stale VAPID save', (tester) async {
+      AdminEnvGuard.debugOverride = true;
+      addTearDown(() => AdminEnvGuard.debugOverride = null);
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final t0 = DateTime.utc(2026, 12, 26, 8);
+      final t1 = DateTime.utc(2026, 12, 26, 9);
+      const validKeyA = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+      const validKeyB = 'BFh62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+      final ctrl = StreamController<AdminDoc?>.broadcast();
+      addTearDown(ctrl.close);
+      final repo = _FreshSettingsRepo(
+        {'settings/features': {'errorReporting': true, 'pushVapidKey': validKeyA, 'updatedAt': t0}},
+        streamOverride: ctrl.stream,
+      );
+      await tester.pumpWidget(_app(AdvancedOwnerScreen(repo: repo), locale: const Locale('en')));
+      ctrl.add(AdminDoc('features', {'errorReporting': true, 'pushVapidKey': validKeyA, 'updatedAt': t0}));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('vapid')), validKeyB);
+      await tester.pump();
+      // Another admin updates settings/features while the draft is dirty.
+      ctrl.add(AdminDoc('features', {'errorReporting': true, 'pushVapidKey': validKeyA, 'updatedAt': t1}));
+      await tester.pump();
+      repo.nextError = const StaleDocumentException('settings/features');
+      await tester.ensureVisible(find.byKey(const ValueKey('adv-save-vapid')));
+      await tester.tap(find.byKey(const ValueKey('adv-save-vapid')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('adv-reload-vapid')), findsOneWidget);
+
+      // Cancel keeps draft and old baseline.
+      await tester.ensureVisible(find.byKey(const ValueKey('adv-reload-vapid')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('adv-reload-vapid')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discard-keep')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(find.byKey(const ValueKey('vapid'))).controller?.text, validKeyB);
+
+      // Discard adopts newer stream snapshot (t1) and clears stale recovery button.
+      await tester.ensureVisible(find.byKey(const ValueKey('adv-reload-vapid')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('adv-reload-vapid')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('adv-reload-vapid')), findsNothing);
+      expect(tester.widget<TextField>(find.byKey(const ValueKey('vapid'))).controller?.text, validKeyA);
+
+      // Subsequent save uses adopted t1 timestamp.
+      repo.nextError = null;
+      repo.freshCalls.clear();
+      await tester.enterText(find.byKey(const ValueKey('vapid')), validKeyB);
+      await tester.ensureVisible(find.byKey(const ValueKey('adv-save-vapid')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('adv-save-vapid')));
+      await tester.pumpAndSettle();
+      expect(repo.freshCalls.single.expectedUpdatedAt, t1);
+    });
+
     testWidgets('AssistantSwitches calls saveDocFresh with allowCreate when missing and merges sibling sections', (tester) async {
       final t0 = DateTime.utc(2026, 12, 26, 8);
       final repo = _FreshSettingsRepo({
@@ -968,9 +1030,10 @@ void main() {
 class _FreshSettingsRepo extends AdminBackend {
   final Map<String, Map<String, dynamic>> docs;
   final List<({String path, Map<String, dynamic> data, DateTime? expectedUpdatedAt, bool allowCreate})> freshCalls = [];
+  final Stream<AdminDoc?>? streamOverride;
   Object? nextError;
 
-  _FreshSettingsRepo(this.docs);
+  _FreshSettingsRepo(this.docs, {this.streamOverride});
 
   @override
   String get actor => 'admin@church.org';
@@ -980,7 +1043,7 @@ class _FreshSettingsRepo extends AdminBackend {
 
   @override
   Stream<AdminDoc?> watchDoc(String path) =>
-      Stream.value(docs.containsKey(path) ? AdminDoc(path.split('/').last, docs[path]!) : null);
+      streamOverride ?? Stream.value(docs.containsKey(path) ? AdminDoc(path.split('/').last, docs[path]!) : null);
 
   @override
   Future<DateTime?> saveDocFresh(

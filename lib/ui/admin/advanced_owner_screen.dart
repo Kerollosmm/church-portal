@@ -57,6 +57,7 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
   String _storedVapid = '';
   bool _vapidInitialized = false;
   bool _vapidDirty = false;
+  bool _vapidStale = false;
   bool _savingSentry = false;
   bool _savingVapid = false;
   String? _vapidError;
@@ -114,6 +115,7 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
       _storedVapid = '';
       _vapidInitialized = false;
       _vapidDirty = false;
+      _vapidStale = false;
       _vapidError = null;
     }
     if (widget.loadRelease != oldWidget.loadRelease) {
@@ -159,6 +161,9 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
         ?..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(savedText)));
     } catch (e) {
+      if (mounted && e is StaleDocumentException && _vapidDirty) {
+        setState(() => _vapidStale = true);
+      }
       messenger
         ?..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
@@ -199,6 +204,7 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
     setState(() {
       _savingVapid = true;
       _vapidError = null;
+      _vapidStale = false;
     });
     try {
       await _saveFeaturesFresh({'pushVapidKey': key});
@@ -206,6 +212,7 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
         final stillMatches = _vapidCtrl.text.trim() == key;
         setState(() {
           _storedVapid = key;
+          _vapidStale = false;
           if (stillMatches) {
             if (_vapidCtrl.text != key) _vapidCtrl.text = key;
             _vapidDirty = false;
@@ -218,12 +225,31 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
           ..showSnackBar(SnackBar(content: Text(savedText)));
       }
     } catch (e) {
+      final msg = formatAdminError(e, isAr: isAr);
+      if (mounted && e is StaleDocumentException) {
+        setState(() {
+          _vapidStale = true;
+          _vapidError = msg;
+        });
+      }
       messenger
         ?..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
+        ..showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', msg))));
     } finally {
       if (mounted) setState(() => _savingVapid = false);
     }
+  }
+
+  Future<void> _discardAndReloadVapid() async {
+    final discard = await confirmDiscardChanges(context);
+    if (!discard || !mounted) return;
+    setState(() {
+      _vapidDirty = false;
+      _vapidStale = false;
+      _vapidError = null;
+      _vapidInitialized = false;
+      _vapidCtrl.text = _storedVapid;
+    });
   }
 
   Widget _card(BuildContext context, IconData icon, String title, List<Widget> children) => Card(
@@ -333,6 +359,7 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
       _storedVapid = '';
       _vapidInitialized = false;
       _vapidDirty = false;
+      _vapidStale = false;
       _vapidError = null;
     });
   }
@@ -453,6 +480,7 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
                           textDirection: TextDirection.ltr,
                           onChanged: (v) => setState(() {
                             _vapidDirty = v.trim() != _storedVapid;
+                            if (!_vapidDirty) _vapidStale = false;
                             _vapidError = null;
                           }),
                           decoration: InputDecoration(
@@ -464,17 +492,27 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
                           ),
                         ),
                         const SizedBox(height: 10),
-                        Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: FilledButton.icon(
-                            key: const ValueKey('adv-save-vapid'),
-                            onPressed: (_savingVapid ||
-                                    isBlockedNonProdWrite('settings/features', const ['pushVapidKey']))
-                                ? null
-                                : _saveVapid,
-                            icon: const Icon(Icons.save_outlined),
-                            label: Text(context.tr('adv_saveVapid')),
-                          ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton.icon(
+                              key: const ValueKey('adv-save-vapid'),
+                              onPressed: (_savingVapid ||
+                                      isBlockedNonProdWrite('settings/features', const ['pushVapidKey']))
+                                  ? null
+                                  : _saveVapid,
+                              icon: const Icon(Icons.save_outlined),
+                              label: Text(context.tr('adv_saveVapid')),
+                            ),
+                            if (_vapidDirty && _vapidStale)
+                              OutlinedButton.icon(
+                                key: const ValueKey('adv-reload-vapid'),
+                                onPressed: _savingVapid ? null : _discardAndReloadVapid,
+                                icon: const Icon(Icons.refresh),
+                                label: Text(context.tr('reload')),
+                              ),
+                          ],
                         ),
                         if (!isProdAdminEnvironment()) ...[
                           const SizedBox(height: 8),

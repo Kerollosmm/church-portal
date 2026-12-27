@@ -132,33 +132,44 @@ class _FakeCollectionRef extends Fake implements CollectionReference<Map<String,
 class _FakeTransaction extends Fake implements Transaction {
   final _FakeFirestore _db;
   final List<void Function()> _pendingWrites = [];
-  final void Function(String path)? onAfterRead;
+  final Map<String, int> _readVersions = {};
+  final Future<void> Function(String path)? onAfterRead;
 
   _FakeTransaction(this._db, {this.onAfterRead});
 
   @override
   Future<DocumentSnapshot<T>> get<T extends Object?>(DocumentReference<T> documentReference) async {
-    final raw = _db.existingDocs[documentReference.path];
+    final path = documentReference.path;
+    _readVersions.putIfAbsent(path, () => _db.docVersions[path] ?? 0);
+    final raw = _db.existingDocs[path];
     final snap = _FakeDocSnapshot(documentReference.id, raw == null ? null : Map<String, dynamic>.from(raw));
-    onAfterRead?.call(documentReference.path);
+    if (onAfterRead != null) await onAfterRead!(path);
     return snap as DocumentSnapshot<T>;
   }
 
   @override
   Transaction set<T>(DocumentReference<T> documentReference, T data, [SetOptions? options]) {
+    final path = documentReference.path;
     _pendingWrites.add(() {
       final map = Map<String, dynamic>.from(data as Map);
-      final prev = _db.existingDocs[documentReference.path];
-      _db.existingDocs[documentReference.path] = prev == null ? map : {...prev, ...map};
+      final prev = _db.existingDocs[path];
+      _db.existingDocs[path] = prev == null ? map : {...prev, ...map};
+      _db.bumpVersion(path);
     });
     return this;
   }
 
   @override
   Transaction delete(DocumentReference<Object?> documentReference) {
-    _pendingWrites.add(() => _db.existingDocs.remove(documentReference.path));
+    final path = documentReference.path;
+    _pendingWrites.add(() {
+      _db.existingDocs.remove(path);
+      _db.bumpVersion(path);
+    });
     return this;
   }
+
+  bool hasConflict() => _readVersions.entries.any((e) => (_db.docVersions[e.key] ?? 0) != e.value);
 
   void apply() {
     for (final w in _pendingWrites) {
@@ -170,9 +181,14 @@ class _FakeTransaction extends Fake implements Transaction {
 class _FakeFirestore extends Fake implements FirebaseFirestore {
   final Map<String, StreamController<DocumentSnapshot<Map<String, dynamic>>>> docStreams = {};
   final Map<String, Map<String, dynamic>> existingDocs = {};
+  final Map<String, int> docVersions = {};
+  int _nextVersion = 1;
   final List<_RecordedBatch> batches = [];
   int? failBatchIndex;
-  void Function(String path)? onTxRead;
+  Future<void> Function(String path)? onTxRead;
+  Future<void> Function()? onBeforeTxCommit;
+
+  void bumpVersion(String path) => docVersions[path] = _nextVersion++;
 
   @override
   DocumentReference<Map<String, dynamic>> doc(String path) => _FakeDocRef(this, path);
@@ -194,10 +210,15 @@ class _FakeFirestore extends Fake implements FirebaseFirestore {
     Duration timeout = const Duration(seconds: 30),
     int maxAttempts = 5,
   }) async {
-    final tx = _FakeTransaction(this, onAfterRead: onTxRead);
-    final result = await transactionHandler(tx);
-    tx.apply();
-    return result;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      final tx = _FakeTransaction(this, onAfterRead: onTxRead);
+      final result = await transactionHandler(tx);
+      if (onBeforeTxCommit != null) await onBeforeTxCommit!();
+      if (tx.hasConflict()) continue;
+      tx.apply();
+      return result;
+    }
+    throw StateError('transaction contention after $maxAttempts attempts');
   }
 }
 
@@ -417,6 +438,37 @@ void _testAdminGuards() {
     db.existingDocs['admins/o1'] = {'email': 'a@church.org', 'role': 'owner', 'active': true};
     await repo.removeAdminGuarded('o2', knownOwnerUids: {'o1', 'o2'});
     expect(db.existingDocs.containsKey('admins/o2'), isFalse);
+  });
+
+  test('concurrent owner removals retry on snapshot conflict and keep at least one active owner', () async {
+    final db = _FakeFirestore();
+    db.existingDocs['admins/o1'] = {'email': 'a@church.org', 'role': 'owner', 'active': true};
+    db.existingDocs['admins/o2'] = {'email': 'b@church.org', 'role': 'owner', 'active': true};
+    final barrier = Completer<void>();
+    var reachedCommit = 0;
+    db.onBeforeTxCommit = () async {
+      reachedCommit++;
+      if (reachedCommit == 2 && !barrier.isCompleted) barrier.complete();
+      if (!barrier.isCompleted) await barrier.future;
+    };
+    final repo = AdminRepository(db, _FakeAuth()..user = _FakeUser(uid: 'o2', email: 'b@church.org'));
+
+    final errors = <Object>[];
+    Future<void> attempt(String uid) async {
+      try {
+        await repo.removeAdminGuarded(uid, knownOwnerUids: {'o1', 'o2'});
+      } catch (e) {
+        errors.add(e);
+      }
+    }
+
+    await Future.wait([attempt('o1'), attempt('o2')]);
+    expect(errors, hasLength(1));
+    expect(errors.single, isA<LastOwnerException>());
+    final remainingActiveOwners = db.existingDocs.values
+        .where((d) => isActiveOwnerDoc(d, DateTime.now().toUtc()))
+        .length;
+    expect(remainingActiveOwners, 1);
   });
 }
 

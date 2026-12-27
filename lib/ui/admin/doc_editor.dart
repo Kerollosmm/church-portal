@@ -2733,7 +2733,8 @@ class DocEditorState extends State<DocEditor> {
           _shown = AdminDoc(_shown!.id, {..._shown!.data, 'updatedAt': recoveredSeasonAt});
         }
       }
-      final cause = e is SeasonWorkspaceRollbackException ? e.cause : e;
+      final rawCause = e is SeasonWorkspaceRollbackException ? e.cause : e;
+      final cause = rawCause is PartialBatchException ? rawCause.cause : rawCause;
       // The failed write (and those after it) did not save: remove the images
       // uploaded for them and keep the picked files so the admin can retry.
       // Images an earlier write of this save already stored stay. A timeout or
@@ -2770,7 +2771,7 @@ class DocEditorState extends State<DocEditor> {
       if (mounted) {
         final errText = cause is MediaRefLimitException
             ? context.tr('mediaRefLimitReached')
-            : context.tr('saveFailed', {'e': formatAdminError(cause, isAr: context.isAr)});
+            : context.tr('saveFailed', {'e': formatAdminError(rawCause, isAr: context.isAr)});
         messenger?.showSnackBar(SnackBar(content: Text(errText)));
         setState(() {
           _saving = false;

@@ -862,6 +862,33 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     });
   }
 
+  static bool _sameValue(Object? a, Object? b) {
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_sameValue(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final e in a.entries) {
+        if (!b.containsKey(e.key) || !_sameValue(e.value, b[e.key])) return false;
+      }
+      return true;
+    }
+    return a == b;
+  }
+
+  static bool _sameSentLog(Object? a, Object? b) =>
+      _sameValue(a is List ? a : const <Object?>[], b is List ? b : const <Object?>[]);
+
+  static Object? _cloneValue(Object? v) {
+    if (v is List) return [for (final e in v) _cloneValue(e)];
+    if (v is Map) return {for (final e in v.entries) e.key: _cloneValue(e.value)};
+    return v;
+  }
+
   Future<void> _clearSentLog() async {
     await _actionGuard.runExclusive(() async {
       if (isBlockedNonProdWrite('settings/notifications', const ['sentLog'])) {
@@ -871,6 +898,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       final shown = _shownNotifications;
       final expectedExists = shown != null;
       final expectedUpdatedAt = shown?.updatedAt;
+      final expectedSentLog = _cloneValue(shown?.data['sentLog']);
       final ok = await _confirm(
         title: context.tr('clearSentLog'),
         body: context.tr('clearLogConfirm'),
@@ -881,11 +909,13 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       setState(() => _saving = true);
       try {
         await widget.repo.saveDocsFresh(['settings/notifications'], (current) {
+          final liveDoc = current['settings/notifications'];
           if (isStaleDoc(
-            current['settings/notifications'],
-            expectedExists: expectedExists,
-            expectedUpdatedAt: expectedUpdatedAt,
-          )) {
+                liveDoc,
+                expectedExists: expectedExists,
+                expectedUpdatedAt: expectedUpdatedAt,
+              ) ||
+              !_sameSentLog(liveDoc?['sentLog'], expectedSentLog)) {
             throw const StaleDocumentException('settings/notifications');
           }
           return {'settings/notifications': {'sentLog': <String>[]}};
