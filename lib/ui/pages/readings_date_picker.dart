@@ -60,8 +60,14 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
       child: Container(
         constraints: const BoxConstraints(minHeight: 48), alignment: Alignment.center,
         decoration: BoxDecoration(color: selected ? pal.primary : Colors.transparent, borderRadius: BorderRadius.circular(999)),
-        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: selected ? pal.onPrimary : pal.ink)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: selected ? pal.onPrimary : pal.ink, height: 1.45),
+          ),
+        ),
       ),
     )));
   }
@@ -110,18 +116,44 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
   Widget _dayCell(int d, int activeDay, ValueChanged<int> onDay) {
     final pal = widget.pal;
     final selected = d == activeDay, enabled = _selectable(d);
-    return Material(
-      color: selected ? pal.primary : pal.surface, clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: selected ? pal.selectedChipBorder : pal.controlBorder),
-      ),
-      child: InkWell(
-        key: ValueKey('${_copticMode ? 'copticDay_' : 'gregorianDay_'}$d'), onTap: enabled ? () => onDay(d) : null,
-        child: SizedBox(width: 48, height: 48, child: Center(child: Text(_num(d), style: TextStyle(
-          fontSize: 13.5, fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-          color: selected ? pal.onPrimary : (enabled ? pal.ink : pal.muted.withValues(alpha: 0.45)),
-        )))),
+    final bgColor = selected ? pal.primary : (enabled ? pal.surface : pal.surfaceAlt);
+    final borderColor = selected ? pal.selectedChipBorder : (enabled ? pal.controlBorder : pal.hairline);
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      selected: selected,
+      child: Material(
+        color: bgColor,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: borderColor),
+        ),
+        child: InkWell(
+          key: ValueKey('${_copticMode ? 'copticDay_' : 'gregorianDay_'}$d'),
+          onTap: enabled ? () => onDay(d) : null,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Center(
+                widthFactor: 1.0,
+                heightFactor: 1.0,
+                child: Text(
+                  _num(d),
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? pal.onPrimary : (enabled ? pal.ink : pal.muted),
+                    decoration: enabled ? null : TextDecoration.lineThrough,
+                    decorationColor: pal.muted,
+                    height: 1.45,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -161,7 +193,7 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
             key: const Key('datePickerPreview'), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(color: pal.surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: pal.controlBorder)),
             child: Text('${_coptic.format(arabic: isAr)}  •  ${formatDate(_selected, arabic: isAr)}',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: pal.ink)),
+                textAlign: TextAlign.center, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: pal.ink, height: 1.45)),
           ),
           const SizedBox(height: 12),
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [
