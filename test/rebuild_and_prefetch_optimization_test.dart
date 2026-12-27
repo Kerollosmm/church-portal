@@ -650,9 +650,8 @@ void main() {
       SharedPreferences.setMockInitialValues({
         '${ReadingsStore.prefix}2026-12-08': jsonEncode(_readingJson('2026-12-08')), // old -> pruned
         '${ReadingsStore.prefix}2026-12-09': jsonEncode(_readingJson('2026-12-09')), // yesterday -> kept
-        '${ReadingsStore.prefix}2026-12-10': jsonEncode(_readingJson('2026-12-10')), // today -> cached
-        '${ReadingsStore.prefix}2026-12-11': jsonEncode(_readingJson('2026-12-11')), // +1 -> cached
-        '${ReadingsStore.prefix}2026-12-12': jsonEncode(_readingJson('2026-12-12')), // +2 -> cached
+        for (var d = 10; d <= 16; d++)
+          '${ReadingsStore.prefix}2026-12-$d': jsonEncode(_readingJson('2026-12-$d')), // 7-day window -> cached
       });
       var decodeCalls = 0;
       var httpCalls = 0;
@@ -669,7 +668,16 @@ void main() {
       expect(ok, isTrue);
       expect(decodeCalls, 0);
       expect(httpCalls, 0);
-      expect(await store.listCachedDates(), ['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12']);
+      expect(await store.listCachedDates(), [
+        '2026-12-09',
+        '2026-12-10',
+        '2026-12-11',
+        '2026-12-12',
+        '2026-12-13',
+        '2026-12-14',
+        '2026-12-15',
+        '2026-12-16',
+      ]);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), '2026-12-10');
     });
@@ -703,16 +711,20 @@ void main() {
 
         bool? result;
         store.prefetchForegroundWindow(todayCairo: _cairo('2026-12-10 10:00:00')).then((v) => result = v);
-        async.elapse(const Duration(milliseconds: 150));
+        // 6 missing days across 3 concurrent workers take 200ms (2 waves of 100ms), far less than 600ms sequential.
+        async.elapse(const Duration(milliseconds: 250));
 
         expect(result, isTrue);
         expect(decodeCalls, 0);
-        expect(requested, unorderedEquals(['2026-12-11', '2026-12-12']));
-        expect(maxInFlight, 2);
+        expect(
+          requested,
+          unorderedEquals(['2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16']),
+        );
+        expect(maxInFlight, ReadingsStore.defaultPrefetchConcurrency);
       });
     });
 
-    test('aborts on ReadingsNetworkError without stamping lastForegroundPrefetchKey or pruning', () async {
+    test('aborts on ReadingsNetworkError without stamping lastForegroundPrefetchKey', () async {
       SharedPreferences.setMockInitialValues({
         '${ReadingsStore.prefix}2026-12-08': jsonEncode(_readingJson('2026-12-08')),
         '${ReadingsStore.prefix}2026-12-10': jsonEncode(_readingJson('2026-12-10')),
@@ -734,7 +746,7 @@ void main() {
       expect(decodeCalls, 0);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
-      expect(await store.listCachedDates(), contains('2026-12-08'));
+      expect(await store.listCachedDates(), isNot(contains('2026-12-11')));
     });
   });
 }
