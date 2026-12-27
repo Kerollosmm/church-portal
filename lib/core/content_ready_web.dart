@@ -4,6 +4,54 @@ import 'dart:js_interop_unsafe';
 
 import 'package:web/web.dart' as web;
 
+import 'content_ready.dart' show IdleQuiescenceGate;
+
+const _activityEvents = [
+  'scroll',
+  'wheel',
+  'touchmove',
+  'pointerdown',
+  'touchstart',
+  'keydown',
+];
+
+final _webTimers = <Timer>{};
+var _webResetToken = 0;
+JSFunction? _activityListener;
+final _gate = IdleQuiescenceGate(scheduleIdleSlice: _scheduleWebIdleSlice);
+
+Timer _trackWebTimer(Duration delay, void Function() callback) {
+  late final Timer timer;
+  timer = Timer(delay, () {
+    _webTimers.remove(timer);
+    callback();
+  });
+  _webTimers.add(timer);
+  return timer;
+}
+
+void _ensureActivityListeners() {
+  if (_activityListener != null) return;
+  final listener = ((web.Event _) => _gate.recordActivity()).toJS;
+  _activityListener = listener;
+  for (final e in _activityEvents) {
+    try {
+      web.window.addEventListener(e, listener, web.AddEventListenerOptions(passive: true, capture: true));
+    } catch (_) {}
+  }
+}
+
+void _removeActivityListeners() {
+  final listener = _activityListener;
+  if (listener == null) return;
+  _activityListener = null;
+  for (final e in _activityEvents) {
+    try {
+      web.window.removeEventListener(e, listener, true.toJS);
+    } catch (_) {}
+  }
+}
+
 /// `app-content-ready` on window (web/index.html hides its loading screen),
 /// with a flag for a listener that attaches later.
 void dispatchContentReady() {
@@ -27,19 +75,22 @@ void publishBuildCommit(String commit) {
 /// Runs [f] once the loading screen has had time to fade and the main thread
 /// is idle (`requestIdleCallback`, capped at 2 s; Safari has none: 600 ms).
 void afterIdle(void Function() f) {
+  _ensureActivityListeners();
+  final token = _webResetToken;
   var done = false;
   void run() {
-    if (done) return;
+    if (done || token != _webResetToken) return;
     done = true;
     f();
   }
 
   // The loading screen fades out over 0.5 s: start after it.
-  Timer(const Duration(milliseconds: 600), () {
+  _trackWebTimer(const Duration(milliseconds: 600), () {
+    if (token != _webResetToken) return;
     try {
       if (globalContext.has('requestIdleCallback')) {
         web.window.requestIdleCallback(((web.IdleDeadline _) => run()).toJS, web.IdleRequestOptions(timeout: 2000));
-        Timer(const Duration(milliseconds: 2500), run); // belt and braces
+        _trackWebTimer(const Duration(milliseconds: 2500), run); // belt and braces
         return;
       }
     } catch (_) {}
@@ -47,14 +98,16 @@ void afterIdle(void Function() f) {
   });
 }
 
-/// Yields one browser idle slice between queued post-idle tasks (`timeout: 250`,
-/// falling back to a 16 ms timer when `requestIdleCallback` is unavailable).
-void yieldIdle(void Function() f) {
+void _scheduleWebIdleSlice(void Function() cb) {
+  final token = _webResetToken;
   var done = false;
+  Timer? backup;
   void run() {
-    if (done) return;
+    if (done || token != _webResetToken) return;
     done = true;
-    f();
+    backup?.cancel();
+    _webTimers.remove(backup);
+    cb();
   }
 
   try {
@@ -63,35 +116,29 @@ void yieldIdle(void Function() f) {
         ((web.IdleDeadline _) => run()).toJS,
         web.IdleRequestOptions(timeout: 250),
       );
-      Timer(const Duration(milliseconds: 300), run);
+      backup = _trackWebTimer(const Duration(milliseconds: 300), run);
       return;
     }
   } catch (_) {}
-  Timer(const Duration(milliseconds: 16), run);
+  backup = _trackWebTimer(const Duration(milliseconds: 16), run);
 }
 
-const _deferEvents = ['pointerdown', 'touchstart', 'scroll', 'keydown'];
-void Function()? _cancelDeferred;
-void afterDeferredIdle(void Function() f) {
-  _cancelDeferred?.call();
-  Timer? timer;
-  late final JSFunction onEvent;
-  void run([bool invoke = true]) {
-    if (_cancelDeferred == null) return;
-    _cancelDeferred = null;
-    timer?.cancel();
-    for (final e in _deferEvents) {
-      web.window.removeEventListener(e, onEvent, true.toJS);
-    }
-    if (invoke) f();
-  }
-  onEvent = ((web.Event _) => run()).toJS;
-  _cancelDeferred = () => run(false);
-  for (final e in _deferEvents) {
-    web.window.addEventListener(e, onEvent, web.AddEventListenerOptions(passive: true, capture: true));
-  }
-  timer = Timer(const Duration(milliseconds: 4500), run);
+/// Yields one browser idle slice between queued post-idle tasks, pausing while
+/// scroll or input activity is within the 400 ms quiet window (bounded by a
+/// 2,000 ms per-task ceiling).
+void yieldIdle(void Function() f) {
+  _ensureActivityListeners();
+  _gate.yieldIdle(f);
 }
+
+/// Defers ambient/background work until input/scroll activity settles for
+/// 400 ms (or 4,500 ms with no interaction, capped at 10,000 ms under
+/// continuous scrolling).
+void afterDeferredIdle(void Function() f) {
+  _ensureActivityListeners();
+  _gate.scheduleDeferred(f);
+}
+
 Timer? _capTimer;
 
 void cap(Duration after, void Function() f) {
@@ -102,5 +149,11 @@ void cap(Duration after, void Function() f) {
 void cancelCap() {
   _capTimer?.cancel();
   _capTimer = null;
-  _cancelDeferred?.call();
+  _webResetToken++;
+  for (final timer in _webTimers) {
+    timer.cancel();
+  }
+  _webTimers.clear();
+  _gate.reset();
+  _removeActivityListeners();
 }

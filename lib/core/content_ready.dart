@@ -160,12 +160,12 @@ class ContentReady {
       if (gen != _generation) return;
       _idleStarted = true;
       if (!_idle.isCompleted) _idle.complete();
+      if (!_draining && _waiters.any((w) => _canRun(w.priority))) _drainNext(gen);
       (debugAfterDeferredIdleOverride ?? impl.afterDeferredIdle)(() {
         if (gen != _generation) return;
         _deferredReady = true;
-        if (_waiters.isNotEmpty && !_draining) _drainNext(gen);
+        if (_waiters.isNotEmpty && !_draining) _scheduleDrain(gen);
       });
-      if (!_draining && _waiters.any((w) => _canRun(w.priority))) _drainNext(gen);
     });
   }
 
@@ -212,5 +212,147 @@ class ContentReadyWaiter {
       _armed = false;
       if (isMounted()) onReady();
     });
+  }
+}
+
+/// Pure-Dart quiescence and scroll-aware idle scheduler shared between
+/// `content_ready_web.dart` and VM unit tests.
+///
+/// Defers ambient/background work until input/scroll activity settles for
+/// [quietWindow] (400 ms), falling back to [baselineDeferredDelay] (4,500 ms)
+/// when no interaction occurs and enforcing [hardDeferredCap] (10,000 ms) so
+/// continuous scrolling never starves queued tasks. Also pauses [yieldIdle]
+/// slices during active scroll bursts up to [yieldMaxWait] (2,000 ms) per task.
+class IdleQuiescenceGate {
+  IdleQuiescenceGate({
+    required this.scheduleIdleSlice,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
+
+  static const quietWindow = Duration(milliseconds: 400);
+  static const baselineDeferredDelay = Duration(milliseconds: 4500);
+  static const hardDeferredCap = Duration(milliseconds: 10000);
+  static const yieldMaxWait = Duration(milliseconds: 2000);
+
+  final void Function(void Function()) scheduleIdleSlice;
+  final DateTime Function() _now;
+
+  DateTime? _lastActivity;
+  Timer? _baselineTimer;
+  Timer? _quietTimer;
+  Timer? _hardCapTimer;
+  void Function()? _deferredCallback;
+  final Set<Timer> _yieldTimers = {};
+  int _resetToken = 0;
+
+  /// Records a passive scroll or input event. Never invokes the deferred
+  /// callback synchronously; resets the [quietWindow] timer instead.
+  void recordActivity() {
+    _lastActivity = _now();
+    if (_deferredCallback == null) return;
+    _baselineTimer?.cancel();
+    _baselineTimer = null;
+    _quietTimer?.cancel();
+    _quietTimer = Timer(quietWindow, _fireDeferred);
+  }
+
+  /// Remaining time before [quietWindow] has elapsed since the last activity.
+  Duration remainingQuiet() {
+    final last = _lastActivity;
+    if (last == null) return Duration.zero;
+    final elapsed = _now().difference(last);
+    if (elapsed.isNegative) return quietWindow;
+    return elapsed < quietWindow ? quietWindow - elapsed : Duration.zero;
+  }
+
+  /// Schedules [onReady] after [baselineDeferredDelay] with no interaction,
+  /// [quietWindow] after interaction settles, or [hardDeferredCap] at latest.
+  void scheduleDeferred(void Function() onReady) {
+    _cancelDeferredTimers();
+    _deferredCallback = onReady;
+    _hardCapTimer = Timer(hardDeferredCap, _fireDeferred);
+    final quiet = remainingQuiet();
+    if (quiet > Duration.zero) {
+      _quietTimer = Timer(quiet, _fireDeferred);
+    } else {
+      _baselineTimer = Timer(baselineDeferredDelay, _fireDeferred);
+    }
+  }
+
+  /// Schedules [onReady] in an idle slice once [quietWindow] has elapsed since
+  /// the last scroll/input event, bounded by [yieldMaxWait].
+  void yieldIdle(void Function() onReady) {
+    final token = _resetToken;
+    final startedAt = _now();
+    var done = false;
+
+    void finish() {
+      if (done || token != _resetToken) return;
+      done = true;
+      onReady();
+    }
+
+    void waitOrRun() {
+      if (done || token != _resetToken) return;
+      final remainingCeiling = yieldMaxWait - _now().difference(startedAt);
+      if (remainingCeiling <= Duration.zero) {
+        finish();
+        return;
+      }
+      final quiet = remainingQuiet();
+      if (quiet > Duration.zero) {
+        final delay = quiet < remainingCeiling ? quiet : remainingCeiling;
+        _trackYieldTimer(delay, waitOrRun);
+        return;
+      }
+      scheduleIdleSlice(() {
+        if (done || token != _resetToken) return;
+        if (remainingQuiet() > Duration.zero && _now().difference(startedAt) < yieldMaxWait) {
+          waitOrRun();
+          return;
+        }
+        finish();
+      });
+    }
+
+    waitOrRun();
+  }
+
+  /// Cancels all active timers and invalidates any in-flight idle callbacks.
+  void reset() {
+    _resetToken++;
+    _cancelDeferredTimers();
+    _deferredCallback = null;
+    _lastActivity = null;
+    for (final timer in _yieldTimers) {
+      timer.cancel();
+    }
+    _yieldTimers.clear();
+  }
+
+  void _trackYieldTimer(Duration delay, void Function() cb) {
+    late final Timer timer;
+    timer = Timer(delay, () {
+      _yieldTimers.remove(timer);
+      cb();
+    });
+    _yieldTimers.add(timer);
+  }
+
+  void _cancelDeferredTimers() {
+    _baselineTimer?.cancel();
+    _baselineTimer = null;
+    _quietTimer?.cancel();
+    _quietTimer = null;
+    _hardCapTimer?.cancel();
+    _hardCapTimer = null;
+  }
+
+  void _fireDeferred() {
+    final cb = _deferredCallback;
+    if (cb == null) return;
+    _cancelDeferredTimers();
+    _deferredCallback = null;
+    cb();
   }
 }
