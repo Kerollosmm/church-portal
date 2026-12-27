@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/data/synaxarium_source.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/readings.dart';
 import 'package:church_portal/state/notify_providers.dart';
 import 'package:church_portal/state/readings_providers.dart';
 import 'package:fake_async/fake_async.dart';
@@ -61,6 +62,50 @@ class _SpyReadingsStore extends ReadingsStore {
     closeCalls++;
     super.close();
   }
+}
+
+class _BlockingPruneReadingsStore extends ReadingsStore {
+  final Completer<void> pruneStarted = Completer<void>();
+  final Completer<void> pruneGate = Completer<void>();
+  int pruneCalls = 0;
+
+  _BlockingPruneReadingsStore({super.baseUrl, super.client, super.cacheWriter});
+
+  @override
+  Future<int> pruneOldReadings(String yesterdayIso) async {
+    pruneCalls++;
+    if (!pruneStarted.isCompleted) pruneStarted.complete();
+    await pruneGate.future;
+    return super.pruneOldReadings(yesterdayIso);
+  }
+}
+
+/// Simulates legacy `SharedPreferences.setString`, which caches the value in
+/// memory before the platform write returns `false` without throwing.
+class _FailingSetStringPrefs implements SharedPreferences {
+  final SharedPreferences _inner;
+  bool Function(String key) shouldFailKey;
+
+  _FailingSetStringPrefs(this._inner, {required this.shouldFailKey});
+
+  @override
+  Future<bool> setString(String key, String value) async {
+    await _inner.setString(key, value);
+    return !shouldFailKey(key);
+  }
+
+  @override
+  Object? get(String key) => _inner.get(key);
+  @override
+  String? getString(String key) => _inner.getString(key);
+  @override
+  Set<String> getKeys() => _inner.getKeys();
+  @override
+  bool containsKey(String key) => _inner.containsKey(key);
+  @override
+  Future<bool> remove(String key) => _inner.remove(key);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -370,10 +415,12 @@ void main() {
       expect(loaded.fromCache, isFalse);
       expect(loaded.readings.titleAr, 'تذكار من القطمارس');
 
-      // Memory cache also retains the fresh entry instead of reverting to stale disk cache.
+      // Memory cache also retains the fresh entry instead of reverting to stale disk cache,
+      // and preserves persisted: false until a subsequent write succeeds.
       final memRes = await store.fetchReadings('2026-12-01');
       expect(memRes, isA<ReadingsLoaded>());
       expect((memRes as ReadingsLoaded).readings.titleAr, 'تذكار من القطمارس');
+      expect(memRes.persisted, isFalse);
     });
 
     test('Hosting 404/410 falls back to Firestore readings/<date> before Katameros and caches in SharedPreferences',
@@ -827,6 +874,100 @@ void main() {
       await store.fetchReadings('2026-07-17');
       expect(revisions, greaterThan(0));
       expect(await store.countCachedWindowDays(todayCairo: today), 3);
+    });
+
+    test('concurrent prefetch workers await shared pruneOldReadings Future before persisting', () async {
+      SharedPreferences.setMockInitialValues({
+        '${ReadingsStore.prefix}2026-07-12': jsonEncode({...hostingJson, 'date': '2026-07-12'}),
+      });
+      var writes = 0;
+      var writesWhilePruning = 0;
+      late _BlockingPruneReadingsStore store;
+      store = _BlockingPruneReadingsStore(
+        baseUrl: 'https://hosting.example',
+        cacheWriter: (prefs, key, value) async {
+          writes++;
+          if (!store.pruneGate.isCompleted) writesWhilePruning++;
+          await prefs.setString(key, value);
+        },
+        client: MockClient((req) async {
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(utf8.encode(jsonEncode({...hostingJson, 'date': iso})), 200);
+        }),
+      );
+
+      final today = DateTime.utc(2026, 7, 15, 10, 0);
+      final run = store.prefetchForegroundWindow(todayCairo: today, days: 4);
+      await store.pruneStarted.future;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(store.pruneCalls, 1);
+      expect(writes, 0);
+
+      store.pruneGate.complete();
+      expect(await run, isTrue);
+      expect(store.pruneCalls, 1);
+      expect(writesWhilePruning, 0);
+      expect(writes, 4);
+    });
+
+    test('setString returning false without throwing keeps day unpersisted until retry succeeds', () async {
+      final innerPrefs = await SharedPreferences.getInstance();
+      var failDay17 = true;
+      final fakePrefs = _FailingSetStringPrefs(
+        innerPrefs,
+        shouldFailKey: (k) => failDay17 && k == '${ReadingsStore.prefix}2026-07-17',
+      );
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        prefsProvider: () async => fakePrefs,
+        client: MockClient((req) async {
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(utf8.encode(jsonEncode({...hostingJson, 'date': iso})), 200);
+        }),
+      );
+
+      final today = DateTime.utc(2026, 7, 15, 10, 0);
+      expect(await store.prefetchForegroundWindow(todayCairo: today), isFalse);
+      // Even though legacy SharedPreferences cached the failed key in memory, it must not count as persisted.
+      expect(fakePrefs.get('${ReadingsStore.prefix}2026-07-17'), isNotNull);
+      expect(fakePrefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
+      expect(await store.countCachedWindowDays(todayCairo: today), 6);
+      expect(await store.listCachedDates(), isNot(contains('2026-07-17')));
+      expect((await store.fetchReadings('2026-07-17') as ReadingsLoaded).persisted, isFalse);
+
+      // Still failing -> retry keeps throttle unstamped.
+      expect(await store.prefetchForegroundWindow(todayCairo: today), isFalse);
+      expect(fakePrefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
+
+      // Succeeds -> counts 7/7, flips memory-hit persisted to true, stamps throttle.
+      failDay17 = false;
+      expect(await store.prefetchForegroundWindow(todayCairo: today), isTrue);
+      expect(fakePrefs.getString(ReadingsStore.lastForegroundPrefetchKey), '2026-07-15');
+      expect(await store.countCachedWindowDays(todayCairo: today), 7);
+      expect((await store.fetchReadings('2026-07-17') as ReadingsLoaded).persisted, isTrue);
+    });
+
+    test('saveToCache returns false and skips cacheRevision when setString returns false', () async {
+      final innerPrefs = await SharedPreferences.getInstance();
+      var shouldFail = true;
+      final fakePrefs = _FailingSetStringPrefs(innerPrefs, shouldFailKey: (_) => shouldFail);
+      final store = ReadingsStore(prefsProvider: () async => fakePrefs);
+      var revisions = 0;
+      store.cacheRevision.addListener(() => revisions++);
+
+      final today = DateTime.utc(2026, 7, 15, 10, 0);
+      final day = DayReadings.fromJson({...hostingJson, 'date': '2026-07-15'});
+
+      expect(await store.saveToCache(day), isFalse);
+      expect(revisions, 0);
+      expect(await store.countCachedWindowDays(todayCairo: today), 0);
+      expect((await store.fetchReadings('2026-07-15') as ReadingsLoaded).persisted, isFalse);
+
+      shouldFail = false;
+      expect(await store.saveToCache(day), isTrue);
+      expect(revisions, 1);
+      expect(await store.countCachedWindowDays(todayCairo: today), 1);
+      expect((await store.fetchReadings('2026-07-15') as ReadingsLoaded).persisted, isTrue);
     });
   });
 }

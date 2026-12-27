@@ -63,8 +63,11 @@ class ReadingsStore {
   @visibleForTesting
   final Future<void> Function(SharedPreferences prefs, String key, String value)? cacheWriter;
   @visibleForTesting
+  final Future<SharedPreferences> Function()? prefsProvider;
+  @visibleForTesting
   final void Function(String dateIso)? onCacheDecode;
   final Map<String, DayReadings> _memoryCache = {};
+  final Set<String> _unpersistedDates = {};
   final ValueNotifier<int> _cacheRevision = ValueNotifier<int>(0);
   Future<bool>? _activeForegroundPrefetch;
 
@@ -79,6 +82,7 @@ class ReadingsStore {
     this.isOffline,
     this.yieldBetweenDays,
     this.cacheWriter,
+    this.prefsProvider,
     this.onCacheDecode,
   })  : _client = client ?? http.Client(),
         _ownsClient = client == null,
@@ -121,9 +125,20 @@ class ReadingsStore {
     return null;
   }
 
+  Future<SharedPreferences> _getPrefs() => prefsProvider?.call() ?? SharedPreferences.getInstance();
+
   bool _hasPersistedReading(SharedPreferences prefs, String dateIso) {
+    if (_unpersistedDates.contains(dateIso)) return false;
     final raw = prefs.get('$prefix$dateIso');
     return raw is String && raw.trim().isNotEmpty;
+  }
+
+  bool _allWindowDaysPersisted(SharedPreferences prefs, DateTime today, int days) {
+    for (var i = 0; i < days; i++) {
+      final dateIso = isoDate(CairoTime.at(today.year, today.month, today.day + i));
+      if (!_hasPersistedReading(prefs, dateIso)) return false;
+    }
+    return true;
   }
 
   /// Returns `true` when [dateIso] (`YYYY-MM-DD`) is already present in memory
@@ -134,7 +149,7 @@ class ReadingsStore {
     SharedPreferences? prefs,
   }) async {
     if (_memoryCache.containsKey(dateIso)) return true;
-    final sp = prefs ?? await SharedPreferences.getInstance();
+    final sp = prefs ?? await _getPrefs();
     return _hasPersistedReading(sp, dateIso);
   }
 
@@ -148,7 +163,7 @@ class ReadingsStore {
     CairoTime.ensureInitialized();
     final base = todayCairo == null ? CairoTime.now() : CairoTime.fromInstant(todayCairo);
     final today = CairoTime.startOfDay(base);
-    final sp = prefs ?? await SharedPreferences.getInstance();
+    final sp = prefs ?? await _getPrefs();
     var count = 0;
     for (var i = 0; i < days; i++) {
       final dateIso = isoDate(CairoTime.at(today.year, today.month, today.day + i));
@@ -171,10 +186,14 @@ class ReadingsStore {
         ok = await prefs.setString(key, payload);
       }
       if (ok) {
+        _unpersistedDates.remove(dateIso);
         _cacheRevision.value++;
+      } else {
+        _unpersistedDates.add(dateIso);
       }
       return ok;
     } catch (_) {
+      _unpersistedDates.add(dateIso);
       // Cache persistence is best-effort for interactive callers; signal false
       // so foreground prefetch avoids stamping the daily throttle key.
       return false;
@@ -189,6 +208,7 @@ class ReadingsStore {
     Future<void> Function()? beforePersist,
   }) async {
     _memoryCache[dateIso] = readings;
+    _unpersistedDates.add(dateIso);
     if (beforePersist != null) {
       await beforePersist();
     }
@@ -337,21 +357,26 @@ class ReadingsStore {
     bool forceFetch = false,
   }) async {
     if (!forceFetch && _memoryCache.containsKey(dateIso)) {
-      return ReadingsLoaded(_memoryCache[dateIso]!, fromCache: true);
+      return ReadingsLoaded(
+        _memoryCache[dateIso]!,
+        fromCache: true,
+        persisted: !_unpersistedDates.contains(dateIso),
+      );
     }
 
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _getPrefs();
     final rawCached = prefs.get('$prefix$dateIso');
     final cached = _tryDecodeCached(dateIso, rawCached is String ? rawCached : null);
+    final isPersisted = !_unpersistedDates.contains(dateIso);
     if (!forceFetch && cached != null) {
       _memoryCache[dateIso] = cached;
-      return ReadingsLoaded(cached, fromCache: true);
+      return ReadingsLoaded(cached, fromCache: true, persisted: isPersisted);
     }
 
     if (_currentlyOffline) {
       if (cached != null) {
         _memoryCache[dateIso] = cached;
-        return ReadingsLoaded(cached, fromCache: true);
+        return ReadingsLoaded(cached, fromCache: true, persisted: isPersisted);
       }
       return const ReadingsNetworkError();
     }
@@ -361,7 +386,7 @@ class ReadingsStore {
 
     if (cached != null) {
       _memoryCache[dateIso] = cached;
-      return ReadingsLoaded(cached, fromCache: true);
+      return ReadingsLoaded(cached, fromCache: true, persisted: isPersisted);
     }
 
     return networkResult;
@@ -377,21 +402,24 @@ class ReadingsStore {
   }
 
   /// Saves a readings payload directly into local cache (used by background task or seed).
-  Future<void> saveToCache(DayReadings readings) async {
+  /// Returns `true` when persisted to local storage.
+  Future<bool> saveToCache(DayReadings readings) async {
     _memoryCache[readings.date] = readings;
-    final prefs = await SharedPreferences.getInstance();
-    final jsonStr = jsonEncode(readings.toJson());
-    await prefs.setString('$prefix${readings.date}', jsonStr);
-    _cacheRevision.value++;
+    _unpersistedDates.add(readings.date);
+    final prefs = await _getPrefs();
+    return _persistCache(prefs, readings.date, jsonEncode(readings.toJson()));
   }
 
   /// Returns all dates currently cached in local storage.
   Future<List<String>> listCachedDates() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _getPrefs();
     final dates = <String>[];
     for (final key in prefs.getKeys()) {
       if (key.startsWith(prefix)) {
-        dates.add(key.substring(prefix.length));
+        final date = key.substring(prefix.length);
+        if (!_unpersistedDates.contains(date)) {
+          dates.add(date);
+        }
       }
     }
     dates.sort();
@@ -400,7 +428,7 @@ class ReadingsStore {
 
   /// Prunes cached days older than [yesterdayIso] (YYYY-MM-DD).
   Future<int> pruneOldReadings(String yesterdayIso) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _getPrefs();
     var removed = 0;
     final keys = prefs.getKeys().where((k) => k.startsWith(prefix)).toList();
     for (final key in keys) {
@@ -408,6 +436,7 @@ class ReadingsStore {
       if (date.compareTo(yesterdayIso) < 0) {
         await prefs.remove(key);
         _memoryCache.remove(date);
+        _unpersistedDates.remove(date);
         removed++;
       }
     }
@@ -521,7 +550,7 @@ class ReadingsStore {
     CairoTime.ensureInitialized();
     final base = todayCairo == null ? CairoTime.now() : CairoTime.fromInstant(todayCairo);
     final today = CairoTime.startOfDay(base);
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _getPrefs();
     final missingDates = await _collectMissingPrefetchDates(
       today,
       days: days,
@@ -565,7 +594,7 @@ class ReadingsStore {
     final todayIso = isoDate(today);
     final yesterdayIso = isoDate(CairoTime.at(today.year, today.month, today.day - 1));
 
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _getPrefs();
     if (prefs.getString(lastForegroundPrefetchKey) == todayIso) return false;
 
     final missingDates = await _collectMissingPrefetchDates(
@@ -575,12 +604,9 @@ class ReadingsStore {
       prefs: prefs,
       requirePersisted: true,
     );
-    var pruned = false;
-    Future<void> ensurePrunedBeforePersist() async {
-      if (pruned) return;
-      pruned = true;
-      await pruneOldReadings(yesterdayIso);
-    }
+    Future<void>? pruneFuture;
+    Future<void> ensurePrunedBeforePersist() =>
+        pruneFuture ??= pruneOldReadings(yesterdayIso).then((_) {});
 
     if (missingDates.isNotEmpty) {
       if (_currentlyOffline) return false;
@@ -599,6 +625,8 @@ class ReadingsStore {
     } else {
       await ensurePrunedBeforePersist();
     }
+
+    if (!_allWindowDaysPersisted(prefs, today, days)) return false;
 
     try {
       await prefs.setString(lastForegroundPrefetchKey, todayIso);
