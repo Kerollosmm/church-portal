@@ -295,8 +295,22 @@ void main() {
       expect(parsed.sections[2].readings[3].titleAr, 'استشهاد القديس');
       expect(parsed.sections[2].readings[3].textAr, 'في مثل هذا اليوم استشهد القديس.');
 
-      expect(parsed.sections[3].readings[0].kind, 'other');
+      expect(parsed.sections[3].readings[0].kind, 'prophecy');
+      expect(parsed.sections[3].readings[0].titleAr, 'نبوة');
+      expect(parsed.sections[3].readings[0].titleEn, 'Prophecy');
       expect(parsed.sections[3].readings[0].refEn, 'Isaiah 40:1');
+
+      // toJson -> fromJson roundtrip preserves section keys/titles and reading kinds/titles identically.
+      final roundtrip = DayReadings.fromJson(parsed.toJson());
+      expect(roundtrip.sections.map((s) => s.key).toList(), parsed.sections.map((s) => s.key).toList());
+      expect(roundtrip.sections.map((s) => s.title(false)).toList(), parsed.sections.map((s) => s.title(false)).toList());
+      for (var i = 0; i < parsed.sections.length; i++) {
+        final origReadings = parsed.sections[i].readings;
+        final rtReadings = roundtrip.sections[i].readings;
+        expect(rtReadings.map((r) => r.kind).toList(), origReadings.map((r) => r.kind).toList());
+        expect(rtReadings.map((r) => r.titleAr).toList(), origReadings.map((r) => r.titleAr).toList());
+        expect(rtReadings.map((r) => r.titleEn).toList(), origReadings.map((r) => r.titleEn).toList());
+      }
     });
   });
 
@@ -954,6 +968,18 @@ void main() {
       expect(genericReading.titleEn, 'Reading');
       expect(genericReading.title(true), 'قراءة');
       expect(genericReading.title(false), 'Reading');
+
+      // toJson -> fromJson roundtrip preserves all seasonal section keys/titles and reading kinds/titles
+      final apiRoundtrip = DayReadings.fromJson(parsed.toJson());
+      expect(apiRoundtrip.sections.map((s) => s.key).toList(), parsed.sections.map((s) => s.key).toList());
+      expect(apiRoundtrip.sections.map((s) => s.title(false)).toList(), parsed.sections.map((s) => s.title(false)).toList());
+      for (var i = 0; i < parsed.sections.length; i++) {
+        final origReadings = parsed.sections[i].readings;
+        final rtReadings = apiRoundtrip.sections[i].readings;
+        expect(rtReadings.map((r) => r.kind).toList(), origReadings.map((r) => r.kind).toList());
+        expect(rtReadings.map((r) => r.titleAr).toList(), origReadings.map((r) => r.titleAr).toList());
+        expect(rtReadings.map((r) => r.titleEn).toList(), origReadings.map((r) => r.titleEn).toList());
+      }
     });
 
     test('DayReadings.fromJson normalizes legacy Hosting JSON payloads without Other or Arabic Reading leaks', () {
@@ -1110,10 +1136,17 @@ void main() {
         'قسم مخصص',
       ]);
 
-      // toJson -> fromJson roundtrip remains stable
+      // toJson -> fromJson roundtrip remains stable for both sections and readings
       final roundtrip = DayReadings.fromJson(day.toJson());
       expect(roundtrip.sections.map((s) => s.key).toList(), day.sections.map((s) => s.key).toList());
       expect(roundtrip.sections.map((s) => s.title(false)).toList(), day.sections.map((s) => s.title(false)).toList());
+      for (var i = 0; i < day.sections.length; i++) {
+        final origReadings = day.sections[i].readings;
+        final rtReadings = roundtrip.sections[i].readings;
+        expect(rtReadings.map((r) => r.kind).toList(), origReadings.map((r) => r.kind).toList());
+        expect(rtReadings.map((r) => r.titleAr).toList(), origReadings.map((r) => r.titleAr).toList());
+        expect(rtReadings.map((r) => r.titleEn).toList(), origReadings.map((r) => r.titleEn).toList());
+      }
     });
   });
 

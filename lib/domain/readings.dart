@@ -167,6 +167,42 @@ bool _isOldTestamentProphecyRef(String refEn) {
   return false;
 }
 
+({String kind, String titleAr, String titleEn}) _normalizeReadingMetadata({
+  required String kind,
+  required String titleAr,
+  required String titleEn,
+  required String refEn,
+  required String introAr,
+}) {
+  var normalizedKind = kind.trim().isEmpty ? 'other' : kind.trim();
+  var normalizedTitleAr = titleAr.trim();
+  var normalizedTitleEn = titleEn.trim();
+
+  final isProphecy = normalizedKind == 'prophecy' ||
+      (normalizedKind == 'other' &&
+          (_prophecyRe.hasMatch(_stripTashkeel(normalizedTitleAr)) ||
+              ((normalizedTitleAr.isEmpty || _isGenericReadingTitle(normalizedTitleAr)) &&
+                  (_prophecyRe.hasMatch(_stripTashkeel(introAr)) || _isOldTestamentProphecyRef(refEn)))));
+
+  if (isProphecy) {
+    normalizedKind = 'prophecy';
+    if (normalizedTitleAr.isEmpty || _isGenericReadingTitle(normalizedTitleAr)) {
+      normalizedTitleAr = 'النبوة';
+    }
+    if (normalizedTitleEn.isEmpty || _isGenericReadingTitle(normalizedTitleEn)) {
+      normalizedTitleEn = 'Prophecy';
+    }
+  } else if (normalizedKind == 'other' &&
+      (normalizedTitleAr.isEmpty || _isGenericReadingTitle(normalizedTitleAr))) {
+    normalizedTitleAr = 'قراءة';
+    if (normalizedTitleEn.isEmpty) {
+      normalizedTitleEn = 'Reading';
+    }
+  }
+
+  return (kind: normalizedKind, titleAr: normalizedTitleAr, titleEn: normalizedTitleEn);
+}
+
 String? _paschaHourLabelEn(String normalizedTitle) {
   if (_eleventhHourRe.hasMatch(normalizedTitle)) return 'Eleventh Hour';
   if (_twelfthHourRe.hasMatch(normalizedTitle)) return 'Twelfth Hour';
@@ -368,9 +404,7 @@ class DayReadings {
                 : (subTitle.isNotEmpty ? subTitle : 'النبوة');
             rTitleEn = 'Prophecy';
           } else {
-            rTitleAr = rTitleAr.isNotEmpty
-                ? rTitleAr
-                : (subTitle.isNotEmpty ? subTitle : 'قراءة');
+            rTitleAr = rTitleAr.isNotEmpty ? rTitleAr : subTitle;
           }
 
           final passages = r['passages'] is List ? r['passages'] as List : const [];
@@ -408,13 +442,23 @@ class DayReadings {
             textAr = _stripApiHtml(r['html']);
           }
 
-          readingsList.add(ReadingItem(
+          final refEn = refEnParts.join('; ');
+          final introAr = _cleanApiText(r['introduction']);
+          final normalizedReading = _normalizeReadingMetadata(
             kind: kind,
             titleAr: rTitleAr,
             titleEn: rTitleEn,
+            refEn: refEn,
+            introAr: introAr,
+          );
+
+          readingsList.add(ReadingItem(
+            kind: normalizedReading.kind,
+            titleAr: normalizedReading.titleAr,
+            titleEn: normalizedReading.titleEn,
             refAr: refArParts.join('; '),
-            refEn: refEnParts.join('; '),
-            introAr: _cleanApiText(r['introduction']),
+            refEn: refEn,
+            introAr: introAr,
             introEn: '',
             textAr: textAr,
             textEn: '',
@@ -601,42 +645,21 @@ class ReadingItem {
     final parsedVerses = rawVerses is List
         ? rawVerses.map((rv) => ReadingVerse.fromJson(_asStringMap(rv))).where((v) => v.text.isNotEmpty).toList()
         : const <ReadingVerse>[];
-    final rawKind = (json['kind'] as String? ?? 'other').trim();
-    final rawTitleAr = (json['titleAr'] as String? ?? '').trim();
-    final rawTitleEn = (json['titleEn'] as String? ?? '').trim();
     final refAr = json['refAr'] as String? ?? '';
     final refEn = json['refEn'] as String? ?? '';
     final introAr = json['introAr'] as String? ?? '';
-
-    var kind = rawKind.isEmpty ? 'other' : rawKind;
-    var titleAr = rawTitleAr;
-    var titleEn = rawTitleEn;
-
-    final isProphecy = kind == 'prophecy' ||
-        (kind == 'other' &&
-            (_prophecyRe.hasMatch(_stripTashkeel(titleAr)) ||
-                ((titleAr.isEmpty || _isGenericReadingTitle(titleAr)) &&
-                    (_prophecyRe.hasMatch(_stripTashkeel(introAr)) || _isOldTestamentProphecyRef(refEn)))));
-
-    if (isProphecy) {
-      kind = 'prophecy';
-      if (titleAr.isEmpty || _isGenericReadingTitle(titleAr)) {
-        titleAr = 'النبوة';
-      }
-      if (titleEn.isEmpty || _isGenericReadingTitle(titleEn)) {
-        titleEn = 'Prophecy';
-      }
-    } else if (kind == 'other' && _isGenericReadingTitle(titleAr)) {
-      titleAr = 'قراءة';
-      if (titleEn.isEmpty) {
-        titleEn = 'Reading';
-      }
-    }
+    final normalized = _normalizeReadingMetadata(
+      kind: json['kind'] as String? ?? 'other',
+      titleAr: json['titleAr'] as String? ?? '',
+      titleEn: json['titleEn'] as String? ?? '',
+      refEn: refEn,
+      introAr: introAr,
+    );
 
     return ReadingItem(
-      kind: kind,
-      titleAr: titleAr,
-      titleEn: titleEn,
+      kind: normalized.kind,
+      titleAr: normalized.titleAr,
+      titleEn: normalized.titleEn,
       refAr: refAr,
       refEn: refEn,
       introAr: introAr,
