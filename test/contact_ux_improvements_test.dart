@@ -572,5 +572,55 @@ void main() {
       expect(find.descendant(of: receipt, matching: find.text('تم استلام رسالتك بنجاح')), findsOneWidget);
       expect(find.descendant(of: receipt, matching: find.text('تم استلام طلب الحجز')), findsNothing);
     });
+
+    testWidgets('dismisses stale receipt when user taps a different category chip on the mounted form',
+        (tester) async {
+      final seed = _loadSeed();
+      final repo = _TestContactRepo(seed);
+      tester.view.physicalSize = const Size(420, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      late ProviderContainer container;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(repo),
+            nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 1, 12 * 60).toUtc())),
+          ],
+          child: Consumer(
+            builder: (context, ref, _) {
+              container = ProviderScope.containerOf(context);
+              return const MaterialApp(
+                locale: Locale('ar'),
+                supportedLocales: [Locale('ar'), Locale('en')],
+                localizationsDelegates: GlobalMaterialLocalizations.delegates,
+                home: Scaffold(body: ContactPage()),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('contactNameField')), 'مينا عادل');
+      await tester.enterText(find.byKey(const Key('contactPhoneField')), '01012345678');
+      await tester.enterText(find.byKey(const Key('contactMessageField')), 'استفسار عن مواعيد القداسات');
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsOneWidget);
+      expect(container.read(contactQueueProvider).phase, ContactQueuePhase.sent);
+
+      // Tapping a different category chip directly on the mounted form dismisses the stale receipt.
+      await tester.tap(find.byKey(const ValueKey('category-c2')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsNothing);
+      expect(container.read(contactQueueProvider).phase, ContactQueuePhase.idle);
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c2'))).selected, isTrue);
+    });
   });
 }

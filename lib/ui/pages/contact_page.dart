@@ -808,6 +808,22 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     });
   }
 
+  void _setStateWithReceiptDismissed(VoidCallback update) {
+    final queueSent = ref.read(contactQueueProvider).phase == ContactQueuePhase.sent;
+    if (queueSent) {
+      ref.read(contactQueueProvider.notifier).clearNotice();
+    }
+    setState(() {
+      if (_receiptActive || _statusTone == _ContactStatusTone.success || queueSent) {
+        _receiptActive = false;
+        _status = null;
+        _statusSummary = null;
+        if (queueSent) _dismissedQueueReceipt = true;
+      }
+      update();
+    });
+  }
+
   void _clearFormFields() {
     _runWithoutRevisionBump(() {
       _queuedDraftBaseline = null;
@@ -1169,7 +1185,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                           selected: cat?.slot == c.slot,
                           onSelected: (_) {
                             if (cat?.slot == c.slot) return;
-                            setState(() {
+                            _setStateWithReceiptDismissed(() {
                               _formRevision++;
                               _slot = c.slot;
                               _bookingType = '';
@@ -1189,7 +1205,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 contentPadding: EdgeInsets.zero,
                 title: Text(context.tr('sendAnonymously'), style: const TextStyle(fontWeight: FontWeight.w700)),
                 value: _anonymous,
-                onChanged: (v) => setState(() {
+                onChanged: (v) => _setStateWithReceiptDismissed(() {
                   _formRevision++;
                   _anonymous = v;
                   _errors = const {};
@@ -1231,7 +1247,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                             key: ValueKey('subtype-${s.key}'),
                             label: context.pick(s.labelAr, s.labelEn),
                             selected: effectiveSub == s.key,
-                            onSelected: (_) => setState(() {
+                            onSelected: (_) => _setStateWithReceiptDismissed(() {
                               _formRevision++;
                               _bookingType = s.key;
                               final next = Map.of(_errors)..remove(ContactField.subtype);
