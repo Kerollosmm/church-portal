@@ -981,10 +981,11 @@ class _NextMassCountdownPill extends ConsumerWidget {
   }
 }
 
-/// Conditionally watches [customPagesProvider] and [categoriesProvider] only
-/// when [rawLinks] contains a canonical `/page/` or `/section/` target and the
-/// corresponding section toggle is enabled. Returns `null` for each set when
-/// not needed or while loading (preserving optimistic non-flickering behavior).
+/// Conditionally watches [customPagesProvider] and
+/// [publicNonEmptyCategoriesProvider] only when [rawLinks] contains a canonical
+/// `/page/` or `/section/` target and the corresponding section toggle is
+/// enabled. Returns `null` for each set when not needed or while loading
+/// (preserving optimistic non-flickering behavior).
 ({Set<String>? pageSlugs, Set<String>? categorySlugs}) watchCustomLinkSlugs(
   WidgetRef ref,
   FeatureSettings features,
@@ -995,7 +996,7 @@ class _NextMassCountdownPill extends ConsumerWidget {
       ? ref.watch(customPagesProvider).value
       : null;
   final categories = needs.categories && features.enabled(Sections.customSections)
-      ? ref.watch(categoriesProvider).value
+      ? ref.watch(publicNonEmptyCategoriesProvider).value
       : null;
   return (
     pageSlugs: pages == null ? null : {for (final p in pages) p.slug},

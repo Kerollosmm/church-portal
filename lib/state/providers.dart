@@ -492,6 +492,56 @@ final customPagesProvider = Provider<AsyncValue<List<CustomPage>>>((ref) {
   return AsyncData<List<CustomPage>>(publicPages(pages, now: now));
 });
 
+/// Public custom categories that currently have at least one visible scheduled
+/// entry or (when [Sections.customPages] is enabled) at least one visible
+/// scheduled section page, backed by [publicNonEmptyCategories].
+///
+/// Preserves optimistic non-flickering loading semantics: stays loading (so
+/// `.value` is `null`) until all required input streams have emitted, and uses
+/// boundary-aware schedule clocks only when loaded entries or section pages
+/// actually declare `startsAt` or `endsAt` bounds.
+final publicNonEmptyCategoriesProvider = Provider<AsyncValue<List<CustomCategory>>>((ref) {
+  final cats = ref.watch(categoriesProvider);
+  final entries = ref.watch(entriesProvider);
+  final pagesOn = ref.watch(sectionEnabled(Sections.customPages));
+  final pages = pagesOn ? ref.watch(customPagesProvider) : const AsyncData<List<CustomPage>>([]);
+
+  if (!cats.hasValue) return cats;
+  if (!entries.hasValue) {
+    return entries.hasError
+        ? AsyncError<List<CustomCategory>>(entries.error!, entries.stackTrace!)
+        : const AsyncLoading<List<CustomCategory>>();
+  }
+  if (pagesOn && !pages.hasValue) {
+    return pages.hasError
+        ? AsyncError<List<CustomCategory>>(pages.error!, pages.stackTrace!)
+        : const AsyncLoading<List<CustomCategory>>();
+  }
+
+  final catList = cats.requireValue;
+  final entryList = entries.requireValue;
+  final pageList = pagesOn ? pages.requireValue : const <CustomPage>[];
+
+  final hasScheduledEntries = entryList.any((e) => e.startsAt != null || e.endsAt != null);
+  final hasScheduledSectionPages = pagesOn &&
+      pageList.any(
+        (p) =>
+            p.effectivePlacement == PagePlacements.section &&
+            p.categoryId.isNotEmpty &&
+            (p.startsAt != null || p.endsAt != null),
+      );
+  DateTime? now;
+  if (hasScheduledEntries) {
+    now = ref.watch(customEntriesScheduleNowProvider);
+  }
+  if (hasScheduledSectionPages) {
+    now = ref.watch(customPagesScheduleNowProvider);
+  }
+  return AsyncData<List<CustomCategory>>(
+    publicNonEmptyCategories(catList, entryList, pageList, now: now),
+  );
+});
+
 /// Post-`app-content-ready` gate for loading bundled verses on web so the
 /// 162.6 KB JSON never competes with first paint or `app-content-ready`
 /// (overridable in tests; immediate off-web).

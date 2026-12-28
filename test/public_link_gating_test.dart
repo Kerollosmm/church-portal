@@ -12,6 +12,8 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/site_search.dart';
 import 'package:church_portal/domain/today.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/pages/custom_page.dart';
+import 'package:church_portal/ui/pages/home_page.dart';
 import 'package:church_portal/ui/pages/news_page.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/ics_download.dart' show debugOnIcsDownload;
@@ -50,11 +52,48 @@ final _expiredPage = CustomPage(
 const _renamedPage = CustomPage(id: 'p-renamed', slug: 'new-slug', titleAr: 'صفحة معاد تسميتها');
 
 const _liveCategory = CustomCategory(id: 'c-live', slug: 'live-cat', nameAr: 'قسم متاح', nameEn: 'Live Section');
+const _sectionPageCategory =
+    CustomCategory(id: 'c-page', slug: 'page-cat', nameAr: 'قسم بصفحة', nameEn: 'Page Section');
+const _emptyCategory = CustomCategory(id: 'c-empty', slug: 'empty-cat', nameAr: 'قسم فارغ', nameEn: 'Empty Section');
 const _hiddenCategory = CustomCategory(id: 'c-hidden', slug: 'hidden-cat', nameAr: 'قسم مخفي', visible: false);
 const _renamedCategory = CustomCategory(id: 'c-renamed', slug: 'new-cat', nameAr: 'قسم جديد');
 
-final _allRawPages = [_livePage, _hiddenPage, _futurePage, _expiredPage, _renamedPage];
-const _allRawCategories = [_liveCategory, _hiddenCategory, _renamedCategory];
+final _liveEntry = CategoryEntry(
+  id: 'e-live',
+  categoryId: _liveCategory.id,
+  titleAr: 'عنصر متاح',
+  titleEn: 'Live Entry',
+  startsAt: CairoTime.at(2026, 6, 1),
+  endsAt: CairoTime.at(2026, 6, 30),
+);
+final _futureEntry = CategoryEntry(
+  id: 'e-future',
+  categoryId: _emptyCategory.id,
+  titleAr: 'عنصر قادم',
+  titleEn: 'Future Entry',
+  startsAt: CairoTime.at(2026, 7, 1),
+);
+const _hiddenEntry = CategoryEntry(
+  id: 'e-hidden',
+  categoryId: 'c-empty',
+  titleAr: 'عنصر مخفي',
+  titleEn: 'Hidden Entry',
+  visible: false,
+);
+final _liveSectionPage = CustomPage(
+  id: 'p-sec-live',
+  slug: 'sec-live-page',
+  titleAr: 'صفحة قسم',
+  titleEn: 'Section Page',
+  placement: PagePlacements.section,
+  categoryId: _sectionPageCategory.id,
+  startsAt: CairoTime.at(2026, 6, 1),
+  endsAt: CairoTime.at(2026, 6, 30),
+);
+
+final _allRawPages = [_livePage, _liveSectionPage, _hiddenPage, _futurePage, _expiredPage, _renamedPage];
+const _allRawCategories = [_liveCategory, _sectionPageCategory, _emptyCategory, _hiddenCategory, _renamedCategory];
+final _allRawEntries = [_liveEntry, _futureEntry, _hiddenEntry];
 
 Alert _alert(String id, String? link, {DateTime? startsAt, DateTime? endsAt}) => Alert(
       id: id,
@@ -127,6 +166,7 @@ Future<void> _pumpRouted(
   WidgetTester tester,
   Widget child, {
   ContentRepository? repo,
+  FeatureSettings features = FeatureSettings.defaults,
   List<Override> overrides = const [],
   Locale locale = const Locale('ar'),
   void Function(String)? onRoute,
@@ -140,7 +180,7 @@ Future<void> _pumpRouted(
         repositoryProvider.overrideWithValue(repo ?? SeedRepository(SeedData(const {}))),
         connectivityProvider.overrideWith((_) => Stream.value(true)),
         nowProvider.overrideWithValue(AsyncData(_now)),
-        featuresProvider.overrideWithValue(FeatureSettings.defaults),
+        featuresProvider.overrideWithValue(features),
         ...overrides,
       ],
       child: MaterialApp.router(
@@ -152,6 +192,7 @@ Future<void> _pumpRouted(
       ),
     ),
   );
+  await tester.pump();
   await tester.pump();
   await tester.pump();
 }
@@ -240,12 +281,13 @@ void main() {
         alerts: [_alert('a1', link)],
         pages: _allRawPages,
         categories: _allRawCategories,
+        entries: _allRawEntries,
       ));
       final groups = index.query('Alert a1');
       return groups.single.items.single.route;
     }
 
-    test('routes live custom targets, /news, and aliases; falls back to / for dead targets', () {
+    test('routes live custom targets, /news, and aliases; falls back to / for dead or empty targets', () {
       const activitiesOff = FeatureSettings(sections: {Sections.activities: false});
       const pagesOff = FeatureSettings(sections: {Sections.customPages: false});
       const catsOff = FeatureSettings(sections: {Sections.customSections: false});
@@ -253,6 +295,9 @@ void main() {
         {
           'livePage': alertRouteFor('/page/live-page?tab=2'),
           'liveCat': alertRouteFor('/section/live-cat/'),
+          'pageCat': alertRouteFor('/section/page-cat'),
+          'pageCatWithPagesOff': alertRouteFor('/section/page-cat', features: pagesOff),
+          'emptyCat': alertRouteFor('/section/empty-cat'),
           'news': alertRouteFor('/news'),
           'alias': alertRouteFor('/activities'),
           'aliasOff': alertRouteFor('/activities', features: activitiesOff),
@@ -273,6 +318,9 @@ void main() {
         {
           'livePage': '/page/live-page?tab=2',
           'liveCat': '/section/live-cat',
+          'pageCat': '/section/page-cat',
+          'pageCatWithPagesOff': '/',
+          'emptyCat': '/',
           'news': '/news',
           'alias': '/church-activities',
           'aliasOff': '/',
@@ -295,11 +343,14 @@ void main() {
   });
 
   group('AlertBanner: custom link gating, optimistic loading, RTL/LTR & zero reads', () {
-    testWidgets('gates dead custom pages/sections and allows live, /news, and external links', (tester) async {
+    testWidgets('gates dead and empty custom pages/sections and allows live, /news, and external links',
+        (tester) async {
       final results = <String, bool>{};
       final cases = <String, String>{
         'livePage': '/page/live-page',
         'liveCat': '/section/live-cat',
+        'pageCat': '/section/page-cat',
+        'emptyCat': '/section/empty-cat',
         'hiddenPage': '/page/hidden-page',
         'deletedPage': '/page/deleted-page',
         'renamedPage': '/page/old-slug',
@@ -320,6 +371,7 @@ void main() {
             alertsProvider.overrideWith((_) => Stream.value([_alert('a1', entry.value)])),
             rawPagesProvider.overrideWith((_) => Stream.value(_allRawPages)),
             rawCategoriesProvider.overrideWith((_) => Stream.value(_allRawCategories)),
+            entriesProvider.overrideWith((_) => Stream.value(_allRawEntries)),
           ],
         );
         results[entry.key] = find.text('اعرف المزيد').evaluate().isNotEmpty;
@@ -327,6 +379,8 @@ void main() {
       expect(results, {
         'livePage': true,
         'liveCat': true,
+        'pageCat': true,
+        'emptyCat': false,
         'hiddenPage': false,
         'deletedPage': false,
         'renamedPage': false,
@@ -360,6 +414,28 @@ void main() {
       expect({'loading': whileLoading, 'loaded': afterLoad}, {'loading': true, 'loaded': false});
     });
 
+    testWidgets('preserves optimistic loading while entriesProvider loads, then hides empty section on arrival',
+        (tester) async {
+      final entriesCtrl = StreamController<List<CategoryEntry>>();
+      addTearDown(entriesCtrl.close);
+      await _pumpRouted(
+        tester,
+        const AlertBanner(),
+        overrides: [
+          alertsProvider.overrideWith((_) => Stream.value([_alert('a1', '/section/empty-cat')])),
+          rawCategoriesProvider.overrideWith((_) => Stream.value(_allRawCategories)),
+          rawPagesProvider.overrideWith((_) => Stream.value(_allRawPages)),
+          entriesProvider.overrideWith((_) => entriesCtrl.stream),
+        ],
+      );
+      final whileLoading = find.text('اعرف المزيد').evaluate().isNotEmpty;
+      entriesCtrl.add(_allRawEntries);
+      await tester.pump();
+      await tester.pump();
+      final afterLoad = find.text('اعرف المزيد').evaluate().isNotEmpty;
+      expect({'loading': whileLoading, 'loaded': afterLoad}, {'loading': true, 'loaded': false});
+    });
+
     testWidgets('navigates to canonical custom link in Arabic RTL and English LTR', (tester) async {
       final navigated = <String>[];
       await _pumpRouted(
@@ -370,6 +446,8 @@ void main() {
         overrides: [
           alertsProvider.overrideWith((_) => Stream.value([_alert('a1', '/section/live-cat/')])),
           rawCategoriesProvider.overrideWith((_) => Stream.value(_allRawCategories)),
+          entriesProvider.overrideWith((_) => Stream.value(_allRawEntries)),
+          rawPagesProvider.overrideWith((_) => Stream.value(_allRawPages)),
         ],
       );
       await tester.tap(find.text('Learn more'));
@@ -381,6 +459,8 @@ void main() {
         (tester) async {
       var pagesReads = 0;
       var catsReads = 0;
+      var entriesReads = 0;
+      var nonEmptyReads = 0;
       await _pumpRouted(
         tester,
         const AlertBanner(),
@@ -398,27 +478,48 @@ void main() {
             catsReads++;
             return const AsyncData([_liveCategory]);
           }),
+          entriesProvider.overrideWith((ref) {
+            entriesReads++;
+            return Stream.value(_allRawEntries);
+          }),
+          publicNonEmptyCategoriesProvider.overrideWith((ref) {
+            nonEmptyReads++;
+            return const AsyncData([_liveCategory]);
+          }),
         ],
       );
-      final collapsedReads = (pages: pagesReads, cats: catsReads);
+      final collapsedReads = (pages: pagesReads, cats: catsReads, entries: entriesReads, nonEmpty: nonEmptyReads);
       // Expanding reveals a3 (/page/live-page), which then subscribes to customPagesProvider only.
       await tester.tap(find.byIcon(Icons.expand_more));
       await tester.pump();
       expect(
-        {'collapsed': collapsedReads, 'expandedPages': pagesReads > 0, 'expandedCats': catsReads},
-        {'collapsed': (pages: 0, cats: 0), 'expandedPages': true, 'expandedCats': 0},
+        {
+          'collapsed': collapsedReads,
+          'expandedPages': pagesReads > 0,
+          'expandedCats': catsReads,
+          'expandedEntries': entriesReads,
+          'expandedNonEmpty': nonEmptyReads,
+        },
+        {
+          'collapsed': (pages: 0, cats: 0, entries: 0, nonEmpty: 0),
+          'expandedPages': true,
+          'expandedCats': 0,
+          'expandedEntries': 0,
+          'expandedNonEmpty': 0,
+        },
       );
     });
   });
 
   group('NewsPage & _NewsCard: active/upcoming/past gating, RTL/LTR & zero reads', () {
-    testWidgets('gates dead links across active, upcoming, and archived past notices', (tester) async {
+    testWidgets('gates dead and empty links across active, upcoming, and archived past notices', (tester) async {
       tester.view.physicalSize = const Size(900, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
       final items = [
         _alert('active-live', '/page/live-page'),
         _alert('active-dead', '/page/hidden-page'),
+        _alert('active-empty-cat', '/section/empty-cat'),
         _alert('upcoming-dead', '/section/deleted-cat', startsAt: CairoTime.at(2026, 7, 1)),
         _alert('past-expired', '/page/expired-page', endsAt: CairoTime.at(2026, 6, 1)),
         _alert('past-live-cat', '/section/live-cat', endsAt: CairoTime.at(2026, 6, 1)),
@@ -433,6 +534,7 @@ void main() {
         overrides: [
           rawPagesProvider.overrideWith((_) => Stream.value(_allRawPages)),
           rawCategoriesProvider.overrideWith((_) => Stream.value(_allRawCategories)),
+          entriesProvider.overrideWith((_) => Stream.value(_allRawEntries)),
         ],
       );
       bool hasCta(String id) =>
@@ -441,6 +543,7 @@ void main() {
         {
           'activeLive': hasCta('active-live'),
           'activeDead': hasCta('active-dead'),
+          'activeEmptyCat': hasCta('active-empty-cat'),
           'upcomingDead': hasCta('upcoming-dead'),
           'pastExpired': hasCta('past-expired'),
           'pastLiveCat': hasCta('past-live-cat'),
@@ -449,6 +552,7 @@ void main() {
         {
           'activeLive': true,
           'activeDead': false,
+          'activeEmptyCat': false,
           'upcomingDead': false,
           'pastExpired': false,
           'pastLiveCat': true,
@@ -460,6 +564,8 @@ void main() {
     testWidgets('zero extra reads when filtered notices have no custom links', (tester) async {
       var pagesReads = 0;
       var catsReads = 0;
+      var entriesReads = 0;
+      var nonEmptyReads = 0;
       await _pumpRouted(
         tester,
         const NewsPage(),
@@ -477,9 +583,20 @@ void main() {
             catsReads++;
             return const AsyncData([_liveCategory]);
           }),
+          entriesProvider.overrideWith((ref) {
+            entriesReads++;
+            return Stream.value(_allRawEntries);
+          }),
+          publicNonEmptyCategoriesProvider.overrideWith((ref) {
+            nonEmptyReads++;
+            return const AsyncData([_liveCategory]);
+          }),
         ],
       );
-      expect({'pagesReads': pagesReads, 'catsReads': catsReads}, {'pagesReads': 0, 'catsReads': 0});
+      expect(
+        {'pagesReads': pagesReads, 'catsReads': catsReads, 'entriesReads': entriesReads, 'nonEmptyReads': nonEmptyReads},
+        {'pagesReads': 0, 'catsReads': 0, 'entriesReads': 0, 'nonEmptyReads': 0},
+      );
     });
 
     testWidgets('optimistic loading on NewsPage hides dead custom link once stream emits', (tester) async {
@@ -510,6 +627,7 @@ void main() {
           ),
           rawPagesProvider.overrideWith((_) => Stream.value(_allRawPages)),
           rawCategoriesProvider.overrideWith((_) => Stream.value(_allRawCategories)),
+          entriesProvider.overrideWith((_) => Stream.value(_allRawEntries)),
           ...extra,
         ];
 
@@ -597,10 +715,12 @@ void main() {
       );
     });
 
-    testWidgets('gates hidden/deleted/renamed/future/expired custom targets and allows /news', (tester) async {
+    testWidgets('gates hidden/deleted/renamed/future/expired/empty custom targets and allows /news', (tester) async {
       final results = <String, bool>{};
       for (final entry in const <String, String>{
         'liveCat': '/section/live-cat',
+        'pageCat': '/section/page-cat',
+        'emptyCat': '/section/empty-cat',
         'hiddenPage': '/page/hidden-page',
         'deletedPage': '/page/deleted-page',
         'renamedPage': '/page/old-slug',
@@ -620,6 +740,8 @@ void main() {
       }
       expect(results, {
         'liveCat': true,
+        'pageCat': true,
+        'emptyCat': false,
         'hiddenPage': false,
         'deletedPage': false,
         'renamedPage': false,
@@ -632,7 +754,7 @@ void main() {
       });
     });
 
-    testWidgets('optimistic loading then hides dead target once categories load; zero extra reads for non-custom link',
+    testWidgets('optimistic loading then hides dead target once categories/entries load; zero extra reads for non-custom link',
         (tester) async {
       final ctrl = StreamController<List<CustomCategory>>();
       addTearDown(ctrl.close);
@@ -645,6 +767,8 @@ void main() {
             TopEvent(kind: TopEventKind.church, titleAr: evDead.titleAr, titleEn: evDead.titleEn, event: evDead),
           ),
           rawCategoriesProvider.overrideWith((_) => ctrl.stream),
+          entriesProvider.overrideWith((_) => Stream.value(_allRawEntries)),
+          rawPagesProvider.overrideWith((_) => Stream.value(_allRawPages)),
         ],
       );
       final whileLoading = find.text('اعرف المزيد').evaluate().isNotEmpty;
@@ -655,6 +779,8 @@ void main() {
 
       var pagesReads = 0;
       var catsReads = 0;
+      var entriesReads = 0;
+      var nonEmptyReads = 0;
       final evBuiltin = _dayEvent('builtin', '/news');
       await _pumpRouted(
         tester,
@@ -671,11 +797,374 @@ void main() {
             catsReads++;
             return const AsyncData([_liveCategory]);
           }),
+          entriesProvider.overrideWith((ref) {
+            entriesReads++;
+            return Stream.value(_allRawEntries);
+          }),
+          publicNonEmptyCategoriesProvider.overrideWith((ref) {
+            nonEmptyReads++;
+            return const AsyncData([_liveCategory]);
+          }),
         ],
       );
       expect(
-        {'loading': whileLoading, 'loaded': afterLoad, 'pagesReads': pagesReads, 'catsReads': catsReads},
-        {'loading': true, 'loaded': false, 'pagesReads': 0, 'catsReads': 0},
+        {
+          'loading': whileLoading,
+          'loaded': afterLoad,
+          'pagesReads': pagesReads,
+          'catsReads': catsReads,
+          'entriesReads': entriesReads,
+          'nonEmptyReads': nonEmptyReads,
+        },
+        {
+          'loading': true,
+          'loaded': false,
+          'pagesReads': 0,
+          'catsReads': 0,
+          'entriesReads': 0,
+          'nonEmptyReads': 0,
+        },
+      );
+    });
+  });
+
+  group('publicNonEmptyCategoriesProvider: loading, schedule boundaries & feature toggles', () {
+    test('stays AsyncLoading until categories, entries, and enabled pages all emit', () async {
+      final catsCtrl = StreamController<List<CustomCategory>>();
+      final entriesCtrl = StreamController<List<CategoryEntry>>();
+      final pagesCtrl = StreamController<List<CustomPage>>();
+      addTearDown(catsCtrl.close);
+      addTearDown(entriesCtrl.close);
+      addTearDown(pagesCtrl.close);
+
+      final container = ProviderContainer(
+        overrides: [
+          nowProvider.overrideWithValue(AsyncData(_now)),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          rawCategoriesProvider.overrideWith((_) => catsCtrl.stream),
+          entriesProvider.overrideWith((_) => entriesCtrl.stream),
+          rawPagesProvider.overrideWith((_) => pagesCtrl.stream),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.listen(publicNonEmptyCategoriesProvider, (_, _) {});
+      expect(container.read(publicNonEmptyCategoriesProvider).value, isNull);
+
+      catsCtrl.add(_allRawCategories);
+      await Future<void>.delayed(Duration.zero);
+      // entries & pages still loading -> must remain loading (optimistic null value)
+      expect(container.read(publicNonEmptyCategoriesProvider).isLoading, isTrue);
+      expect(container.read(publicNonEmptyCategoriesProvider).value, isNull);
+
+      entriesCtrl.add(_allRawEntries);
+      await Future<void>.delayed(Duration.zero);
+      // pages still loading while customPages enabled -> still loading
+      expect(container.read(publicNonEmptyCategoriesProvider).isLoading, isTrue);
+
+      pagesCtrl.add(_allRawPages);
+      await Future<void>.delayed(Duration.zero);
+      final resolved = container.read(publicNonEmptyCategoriesProvider).value;
+      expect(resolved?.map((c) => c.slug).toList(), ['live-cat', 'page-cat']);
+    });
+
+    test('skips rawPagesProvider/customPagesProvider and ignores section pages when Sections.customPages is off',
+        () async {
+      var pagesReads = 0;
+      final container = ProviderContainer(
+        overrides: [
+          nowProvider.overrideWithValue(AsyncData(_now)),
+          featuresProvider.overrideWithValue(const FeatureSettings(sections: {Sections.customPages: false})),
+          rawCategoriesProvider.overrideWith((_) => Stream.value(_allRawCategories)),
+          entriesProvider.overrideWith((_) => Stream.value(_allRawEntries)),
+          rawPagesProvider.overrideWith((_) {
+            pagesReads++;
+            return Stream.value(_allRawPages);
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.listen(publicNonEmptyCategoriesProvider, (_, _) {});
+      await Future<void>.delayed(Duration.zero);
+      final resolved = container.read(publicNonEmptyCategoriesProvider).value;
+      expect(pagesReads, 0);
+      expect(resolved?.map((c) => c.slug).toList(), ['live-cat']);
+    });
+
+    test('updates at scheduled entry startsAt/endsAt boundaries and skips clock when unscheduled', () async {
+      final nowCtrl = StreamController<DateTime>.broadcast();
+      addTearDown(nowCtrl.close);
+      var clockReads = 0;
+
+      // 1. Unscheduled content does not subscribe to nowProvider.
+      final unscheduledEntry = const CategoryEntry(
+        id: 'e-plain',
+        categoryId: 'c-live',
+        titleAr: 'عنصر',
+        titleEn: 'Plain',
+      );
+      final unscheduledContainer = ProviderContainer(
+        overrides: [
+          nowProvider.overrideWith((_) {
+            clockReads++;
+            return nowCtrl.stream;
+          }),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          rawCategoriesProvider.overrideWith((_) => Stream.value([_liveCategory, _emptyCategory])),
+          entriesProvider.overrideWith((_) => Stream.value([unscheduledEntry])),
+          rawPagesProvider.overrideWith((_) => Stream.value(const <CustomPage>[])),
+        ],
+      );
+      addTearDown(unscheduledContainer.dispose);
+      unscheduledContainer.listen(publicNonEmptyCategoriesProvider, (_, _) {});
+      await Future.wait([
+        unscheduledContainer.read(rawCategoriesProvider.future),
+        unscheduledContainer.read(entriesProvider.future),
+        unscheduledContainer.read(rawPagesProvider.future),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+      expect(clockReads, 0);
+      expect(unscheduledContainer.read(publicNonEmptyCategoriesProvider).value?.map((c) => c.slug).toList(),
+          ['live-cat']);
+
+      // 2. Scheduled entry toggles category visibility across startsAt / endsAt boundaries.
+      final schedEntry = CategoryEntry(
+        id: 'e-sched',
+        categoryId: _emptyCategory.id,
+        titleAr: 'مجدول',
+        titleEn: 'Scheduled',
+        startsAt: CairoTime.at(2026, 6, 20, 10 * 60),
+        endsAt: CairoTime.at(2026, 6, 20, 12 * 60),
+      );
+      final schedContainer = ProviderContainer(
+        overrides: [
+          nowProvider.overrideWith((_) => nowCtrl.stream),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          rawCategoriesProvider.overrideWith((_) => Stream.value([_emptyCategory])),
+          entriesProvider.overrideWith((_) => Stream.value([schedEntry])),
+          rawPagesProvider.overrideWith((_) => Stream.value(const <CustomPage>[])),
+        ],
+      );
+      addTearDown(schedContainer.dispose);
+      schedContainer.listen(publicNonEmptyCategoriesProvider, (_, _) {});
+      await Future.wait([
+        schedContainer.read(rawCategoriesProvider.future),
+        schedContainer.read(entriesProvider.future),
+        schedContainer.read(rawPagesProvider.future),
+      ]);
+
+      nowCtrl.add(CairoTime.at(2026, 6, 20, 9 * 60));
+      await Future<void>.delayed(Duration.zero);
+      expect(schedContainer.read(publicNonEmptyCategoriesProvider).value, isEmpty);
+
+      nowCtrl.add(CairoTime.at(2026, 6, 20, 11 * 60));
+      await Future<void>.delayed(Duration.zero);
+      expect(schedContainer.read(publicNonEmptyCategoriesProvider).value?.map((c) => c.slug).toList(), ['empty-cat']);
+
+      nowCtrl.add(CairoTime.at(2026, 6, 20, 13 * 60));
+      await Future<void>.delayed(Duration.zero);
+      expect(schedContainer.read(publicNonEmptyCategoriesProvider).value, isEmpty);
+    });
+  });
+
+  group('CustomPageView: non-empty section block gating, optimistic loading & zero reads', () {
+    final pageWithSectionBlocks = CustomPage(
+      id: 'p-links',
+      slug: 'section-links',
+      titleAr: 'صفحة الروابط',
+      titleEn: 'Links Page',
+      blocks: const [
+        PageBlock(type: BlockTypes.button, textAr: 'زر متاح', textEn: 'Live Button', url: '/section/live-cat'),
+        PageBlock(type: BlockTypes.link, textAr: 'رابط صفحة قسم', textEn: 'Page Cat Link', url: '/section/page-cat'),
+        PageBlock(type: BlockTypes.button, textAr: 'زر فارغ', textEn: 'Empty Button', url: '/section/empty-cat'),
+        PageBlock(type: BlockTypes.link, textAr: 'رابط فارغ', textEn: 'Empty Link', url: '/section/empty-cat'),
+      ],
+    );
+
+    testWidgets('hides button/link blocks targeting empty custom sections and shows non-empty ones', (tester) async {
+      await _pumpRouted(
+        tester,
+        const CustomPageView(slug: 'section-links'),
+        locale: const Locale('en'),
+        scroll: false,
+        overrides: [
+          rawPagesProvider.overrideWith((_) => Stream.value([..._allRawPages, pageWithSectionBlocks])),
+          rawCategoriesProvider.overrideWith((_) => Stream.value(_allRawCategories)),
+          entriesProvider.overrideWith((_) => Stream.value(_allRawEntries)),
+        ],
+      );
+      expect(
+        {
+          'liveBtn': find.text('Live Button').evaluate().isNotEmpty,
+          'pageCatLink': find.text('Page Cat Link').evaluate().isNotEmpty,
+          'emptyBtn': find.text('Empty Button').evaluate().isNotEmpty,
+          'emptyLink': find.text('Empty Link').evaluate().isNotEmpty,
+        },
+        {
+          'liveBtn': true,
+          'pageCatLink': true,
+          'emptyBtn': false,
+          'emptyLink': false,
+        },
+      );
+    });
+
+    testWidgets('preserves optimistic loading while entriesProvider loads then hides empty section block',
+        (tester) async {
+      final entriesCtrl = StreamController<List<CategoryEntry>>();
+      addTearDown(entriesCtrl.close);
+      await _pumpRouted(
+        tester,
+        const CustomPageView(slug: 'section-links'),
+        locale: const Locale('en'),
+        scroll: false,
+        overrides: [
+          rawPagesProvider.overrideWith((_) => Stream.value([..._allRawPages, pageWithSectionBlocks])),
+          rawCategoriesProvider.overrideWith((_) => Stream.value(_allRawCategories)),
+          entriesProvider.overrideWith((_) => entriesCtrl.stream),
+        ],
+      );
+      final emptyBtnWhileLoading = find.text('Empty Button').evaluate().isNotEmpty;
+      entriesCtrl.add(_allRawEntries);
+      await tester.pump();
+      await tester.pump();
+      final emptyBtnAfterLoad = find.text('Empty Button').evaluate().isNotEmpty;
+      final liveBtnAfterLoad = find.text('Live Button').evaluate().isNotEmpty;
+      expect(
+        {'loading': emptyBtnWhileLoading, 'emptyLoaded': emptyBtnAfterLoad, 'liveLoaded': liveBtnAfterLoad},
+        {'loading': true, 'emptyLoaded': false, 'liveLoaded': true},
+      );
+    });
+
+    testWidgets('zero reads of categories/entries/publicNonEmptyCategories when page has no /section/ links',
+        (tester) async {
+      var catsReads = 0;
+      var entriesReads = 0;
+      var nonEmptyReads = 0;
+      const plainPage = CustomPage(
+        id: 'p-plain',
+        slug: 'plain-page',
+        titleAr: 'صفحة عادية',
+        titleEn: 'Plain Page',
+        blocks: [
+          PageBlock(type: BlockTypes.paragraph, textAr: 'نص', textEn: 'Paragraph'),
+          PageBlock(type: BlockTypes.button, textAr: 'الأخبار', textEn: 'News', url: '/news'),
+        ],
+      );
+      await _pumpRouted(
+        tester,
+        const CustomPageView(slug: 'plain-page'),
+        locale: const Locale('en'),
+        scroll: false,
+        overrides: [
+          rawPagesProvider.overrideWith((_) => Stream.value([plainPage])),
+          categoriesProvider.overrideWith((_) {
+            catsReads++;
+            return const AsyncData([_liveCategory]);
+          }),
+          entriesProvider.overrideWith((_) {
+            entriesReads++;
+            return Stream.value(_allRawEntries);
+          }),
+          publicNonEmptyCategoriesProvider.overrideWith((_) {
+            nonEmptyReads++;
+            return const AsyncData([_liveCategory]);
+          }),
+        ],
+      );
+      expect(
+        {'catsReads': catsReads, 'entriesReads': entriesReads, 'nonEmptyReads': nonEmptyReads},
+        {'catsReads': 0, 'entriesReads': 0, 'nonEmptyReads': 0},
+      );
+    });
+  });
+
+  group('HomePage._AnnouncementBanner: non-empty section link gating & zero reads', () {
+    FeatureSettings bannerFeatures(String link) => FeatureSettings(
+          bannerEnabled: true,
+          bannerAr: 'إعلان هام',
+          bannerEn: 'Important announcement',
+          bannerLink: link,
+          homeHidden: {for (final b in HomeBlocks.defaultOrder) if (b != HomeBlocks.banner) b},
+          today: const TodaySettings(topEvent: false),
+        );
+
+    testWidgets('hides CTA for empty /section/ and keeps live /section/, /page/, built-in, and external links',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final results = <String, bool>{};
+      for (final entry in const <String, String>{
+        'emptyCat': '/section/empty-cat',
+        'liveCat': '/section/live-cat',
+        'pageCat': '/section/page-cat',
+        'livePage': '/page/live-page',
+        'news': '/news',
+        'external': 'https://example.org/banner',
+      }.entries) {
+        await _pumpRouted(
+          tester,
+          const HomePage(isWebOverride: false),
+          locale: const Locale('en'),
+          scroll: false,
+          features: bannerFeatures(entry.value),
+          overrides: [
+            rawPagesProvider.overrideWith((_) => Stream.value(_allRawPages)),
+            rawCategoriesProvider.overrideWith((_) => Stream.value(_allRawCategories)),
+            entriesProvider.overrideWith((_) => Stream.value(_allRawEntries)),
+          ],
+        );
+        results[entry.key] = find.text('Learn more').evaluate().isNotEmpty;
+      }
+      expect(results, {
+        'emptyCat': false,
+        'liveCat': true,
+        'pageCat': true,
+        'livePage': true,
+        'news': true,
+        'external': true,
+      });
+    });
+
+    testWidgets('zero reads of categories/entries/publicNonEmptyCategories when banner link has no /section/ target',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      var catsReads = 0;
+      var entriesReads = 0;
+      var nonEmptyReads = 0;
+      await _pumpRouted(
+        tester,
+        const HomePage(isWebOverride: false),
+        locale: const Locale('en'),
+        scroll: false,
+        features: bannerFeatures('/news'),
+        overrides: [
+          categoriesProvider.overrideWith((_) {
+            catsReads++;
+            return const AsyncData([_liveCategory]);
+          }),
+          entriesProvider.overrideWith((_) {
+            entriesReads++;
+            return Stream.value(_allRawEntries);
+          }),
+          publicNonEmptyCategoriesProvider.overrideWith((_) {
+            nonEmptyReads++;
+            return const AsyncData([_liveCategory]);
+          }),
+        ],
+      );
+      expect(
+        {
+          'hasCta': find.text('Learn more').evaluate().isNotEmpty,
+          'catsReads': catsReads,
+          'entriesReads': entriesReads,
+          'nonEmptyReads': nonEmptyReads,
+        },
+        {'hasCta': true, 'catsReads': 0, 'entriesReads': 0, 'nonEmptyReads': 0},
       );
     });
   });
