@@ -7,8 +7,13 @@ import 'bootstrap_cache_stub.dart'
 /// Bump this whenever the envelope format or cached document contract changes.
 const int bootstrapCacheSchemaVersion = 1;
 
-/// Maximum age of a cached bootstrap snapshot before it is treated as expired.
+/// Maximum age of a cached bootstrap snapshot before it is treated as expired
+/// while online.
 const Duration bootstrapCacheTtl = Duration(hours: 24);
+
+/// Maximum age of a cached bootstrap snapshot retained while offline before
+/// eviction.
+const Duration bootstrapCacheOfflineTtl = Duration(days: 7);
 
 /// Conservative UTF-8 byte ceiling per cached entry (64 KiB).
 const int bootstrapCacheMaxBytes = 64 * 1024;
@@ -97,21 +102,24 @@ class WebBootstrapCache {
   final BootstrapCacheStore store;
   final DateTime Function()? now;
   final Duration ttl;
+  final Duration offlineTtl;
   final int maxBytes;
 
   const WebBootstrapCache({
     this.store = const PlatformBootstrapCacheStore(),
     this.now,
     this.ttl = bootstrapCacheTtl,
+    this.offlineTtl = bootstrapCacheOfflineTtl,
     this.maxBytes = bootstrapCacheMaxBytes,
   });
 
   DateTime _currentUtc() => (now ?? DateTime.now)().toUtc();
 
   /// Returns the cached document map if present, valid, matching
-  /// [bootstrapCacheSchemaVersion], within [ttl], and within [maxBytes].
+  /// [bootstrapCacheSchemaVersion], within [ttl] (or [offlineTtl] when
+  /// [allowStale] is `true`), and within [maxBytes].
   /// Returns `null` on miss, corruption, expiry, or storage error.
-  Map<String, dynamic>? read(BootstrapDoc doc) {
+  Map<String, dynamic>? read(BootstrapDoc doc, {bool allowStale = false}) {
     final raw = _safeRead(doc.storageKey);
     if (raw == null || raw.isEmpty) return null;
     if (utf8.encode(raw).length > maxBytes) {
@@ -119,7 +127,7 @@ class WebBootstrapCache {
       return null;
     }
     final envelope = _decodeEnvelope(raw);
-    if (envelope == null || !_isValidEnvelope(envelope)) {
+    if (envelope == null || !_isValidEnvelope(envelope, allowStale: allowStale)) {
       remove(doc);
       return null;
     }
@@ -181,12 +189,13 @@ class WebBootstrapCache {
     }
   }
 
-  bool _isValidEnvelope(Map<String, dynamic> envelope) {
+  bool _isValidEnvelope(Map<String, dynamic> envelope, {bool allowStale = false}) {
     if (envelope['v'] != bootstrapCacheSchemaVersion) return false;
     final savedAtMs = envelope['savedAt'];
     if (savedAtMs is! int || savedAtMs <= 0) return false;
     final ageMs = _currentUtc().millisecondsSinceEpoch - savedAtMs;
-    if (ageMs > ttl.inMilliseconds) return false;
+    final effectiveTtl = allowStale && offlineTtl > ttl ? offlineTtl : ttl;
+    if (ageMs > effectiveTtl.inMilliseconds) return false;
     if (ageMs < -_maxBackwardClockSkew.inMilliseconds) return false;
     return true;
   }

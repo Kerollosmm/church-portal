@@ -102,6 +102,7 @@ const Map<String, List<String>> readingsPageStrings = {
   'readingsPassageActionsHint': ['اضغط مطولاً للمشاركة أو النسخ', 'Long-press to share or copy'],
   'readingsOfflineSaved': ['محفوظ بدون إنترنت', 'Saved offline'],
   'readingsOfflineSavedShort': ['محفوظ', 'Offline'],
+  'readingsOfflineCache': ['نسخة محفوظة بدون إنترنت', 'Offline cached copy'],
 };
 
 enum _ReadingsErrorKind { notAvailable, networkError }
@@ -181,6 +182,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   late bool _dateValid;
   int _selectedTab = 0; // 0 = katameros, 1 = verse
   bool _isLoading = true;
+  bool _fromCache = false;
   DayReadings? _readings;
   _ReadingsErrorKind? _errorKind;
   late ReadingsStore _store;
@@ -527,6 +529,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     if (!_dateValid) {
       setState(() {
         _isLoading = false;
+        _fromCache = false;
         _readings = null;
         _errorKind = null;
       });
@@ -541,21 +544,24 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       final result = await _store.fetchReadings(_currentIso, forceFetch: forceFetch);
       if (!mounted || generation != _loadGeneration) return;
       switch (result) {
-        case ReadingsLoaded(:final readings):
+        case ReadingsLoaded(:final readings, :final fromCache):
           setState(() {
             _readings = readings;
+            _fromCache = fromCache;
             _errorKind = null;
             _isLoading = false;
           });
         case ReadingsNotAvailable():
           setState(() {
             _readings = null;
+            _fromCache = false;
             _errorKind = _ReadingsErrorKind.notAvailable;
             _isLoading = false;
           });
         case ReadingsNetworkError():
           setState(() {
             _readings = null;
+            _fromCache = false;
             _errorKind = _ReadingsErrorKind.networkError;
             _isLoading = false;
           });
@@ -568,6 +574,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _readings = null;
+        _fromCache = false;
         _errorKind = _ReadingsErrorKind.networkError;
         _isLoading = false;
       });
@@ -890,6 +897,16 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     debugOnReadingsPageBuild?.call();
     registerStrings(readingsPageStrings);
     ref.listen<DateTime>(cairoDateProvider, (_, next) => _refreshOfflineCount(todayCairo: next));
+    ref.listen<AsyncValue<bool>>(connectivityProvider, (prev, next) {
+      if (prev?.value == false &&
+          next.value == true &&
+          _errorKind == _ReadingsErrorKind.networkError &&
+          !_isLoading &&
+          _dateValid) {
+        _loadReadings(forceFetch: true);
+      }
+    });
+    final isOffline = ref.watch(connectivityProvider.select((c) => c.value == false));
     final darkReadingMode = ref.watch(readingDarkModeProvider);
     ref.watch(readingSpacingProvider);
     final pal = _effectivePalette(context, darkReadingMode);
@@ -968,7 +985,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 ),
                 Expanded(
                   child: _selectedTab == 0
-                      ? _buildKatamerosTab(pal, isAr, (body: effectiveBodyScale, header: headerScale), todayIso)
+                      ? _buildKatamerosTab(
+                          pal,
+                          isAr,
+                          (body: effectiveBodyScale, header: headerScale),
+                          todayIso,
+                          showOfflineCacheChip: isOffline && _fromCache,
+                        )
                       : _buildVerseTab(verse, pal, isAr, effectiveBodyScale, versesLoading: versesLoading),
                 ),
               ],
@@ -1693,12 +1716,45 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         children: [Icon(icon), Text(label)],
       );
 
+  Widget _buildOfflineCacheChip(OccasionColors pal) {
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        key: const Key('readingsOfflineCacheChip'),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        decoration: BoxDecoration(
+          color: pal.surfaceAlt,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.cloud_off_rounded, size: 14, color: pal.muted),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                context.tr('readingsOfflineCache'),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: pal.muted,
+                  height: 1.45,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildKatamerosTab(
     OccasionColors pal,
     bool isAr,
     ({double body, double header}) scales,
-    String todayIso,
-  ) {
+    String todayIso, {
+    bool showOfflineCacheChip = false,
+  }) {
     if (!_dateValid) {
       return _buildInvalidDateView();
     }
@@ -1795,8 +1851,25 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 onSelect: (entry) => _jumpToEntry(entry, items),
               ),
             ),
+          if (showOfflineCacheChip)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(16, outline.length >= 2 ? 8 : 12, 16, 0),
+                child: _centeredColumn(
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: _buildOfflineCacheChip(pal),
+                  ),
+                ),
+              ),
+            ),
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(16, outline.length >= 2 ? 8 : 12, 16, 28),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              showOfflineCacheChip ? 8 : (outline.length >= 2 ? 8 : 12),
+              16,
+              28,
+            ),
             sliver: MediaQuery(
               data: bodyMediaQuery,
               child: SliverList.builder(

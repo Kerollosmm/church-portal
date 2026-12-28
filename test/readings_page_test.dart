@@ -23,6 +23,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/coptic_calendar.dart';
 import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets, contrastRatio;
+import 'package:church_portal/domain/readings.dart';
 import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/state/readings_providers.dart';
@@ -2874,6 +2875,203 @@ void main() {
       ]);
     });
   });
+
+  group('Offline cache chip and reconnect auto-retry', () {
+    testWidgets('shows readingsOfflineCacheChip only when offline and fromCache is true, with AA contrast and no overflow',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      final connectivity = StreamController<bool>.broadcast();
+      addTearDown(connectivity.close);
+
+      final readings = DayReadings.fromJson(sampleFixture);
+      final cachedStore = _ScriptedReadingsStore([ReadingsLoaded(readings, fromCache: true)]);
+
+      final container = ProviderContainer(
+        overrides: [
+          installEnvProvider.overrideWithValue(FakeInstallEnv()),
+          connectivityProvider.overrideWith((_) => connectivity.stream),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', store: cachedStore)),
+          ),
+        ),
+      );
+      connectivity.add(false);
+      await tester.pumpAndSettle();
+
+      // Offline + fromCache: true -> chip is shown with Arabic copy.
+      expect(find.byKey(const Key('readingsOfflineCacheChip')), findsOneWidget);
+      expect(find.text(readingsPageStrings['readingsOfflineCache']![0]), findsOneWidget);
+
+      // WCAG AA contrast in light and local dark reading modes.
+      final lightChip = tester.widget<Container>(find.byKey(const Key('readingsOfflineCacheChip')));
+      final lightText = tester.widget<Text>(
+        find.descendant(of: find.byKey(const Key('readingsOfflineCacheChip')), matching: find.byType(Text)),
+      );
+      expect(
+        contrastRatio(lightText.style!.color!.toARGB32(), (lightChip.decoration as BoxDecoration).color!.toARGB32()),
+        greaterThanOrEqualTo(4.5),
+      );
+
+      container.read(readingDarkModeProvider.notifier).setDark(true);
+      await tester.pumpAndSettle();
+      final darkChip = tester.widget<Container>(find.byKey(const Key('readingsOfflineCacheChip')));
+      final darkText = tester.widget<Text>(
+        find.descendant(of: find.byKey(const Key('readingsOfflineCacheChip')), matching: find.byType(Text)),
+      );
+      expect(
+        contrastRatio(darkText.style!.color!.toARGB32(), (darkChip.decoration as BoxDecoration).color!.toARGB32()),
+        greaterThanOrEqualTo(4.5),
+      );
+      container.read(readingDarkModeProvider.notifier).setDark(false);
+      await tester.pumpAndSettle();
+
+      // Responsive check at 320/400/1400 px with 2.0x text scale.
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      for (final width in [320.0, 400.0, 1400.0]) {
+        tester.view.physicalSize = Size(width, 800);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'width=$width');
+        expect(find.byKey(const Key('readingsOfflineCacheChip')), findsOneWidget, reason: 'width=$width');
+      }
+      tester.view.reset();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+
+      // Online + fromCache: true -> chip disappears.
+      connectivity.add(true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('readingsOfflineCacheChip')), findsNothing);
+
+      // Offline + fromCache: false -> chip remains hidden.
+      final liveStore = _ScriptedReadingsStore([ReadingsLoaded(readings, fromCache: false)]);
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            installEnvProvider.overrideWithValue(FakeInstallEnv()),
+            connectivityProvider.overrideWith((_) => Stream.value(false)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', store: liveStore)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('readingsOfflineCacheChip')), findsNothing);
+    });
+
+    testWidgets('auto-retries with forceFetch on offline-to-online transition from ReadingsNetworkError', (tester) async {
+      final connectivity = StreamController<bool>.broadcast();
+      addTearDown(connectivity.close);
+
+      final readings = DayReadings.fromJson(sampleFixture);
+      final store = _ScriptedReadingsStore([
+        const ReadingsNetworkError(),
+        ReadingsLoaded(readings, fromCache: false),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            installEnvProvider.overrideWithValue(FakeInstallEnv()),
+            connectivityProvider.overrideWith((_) => connectivity.stream),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', store: store)),
+          ),
+        ),
+      );
+      connectivity.add(false);
+      await tester.pumpAndSettle();
+
+      // Initially showing network error screen.
+      expect(find.text(readingsPageStrings['readingsNetworkError']![0]), findsOneWidget);
+      expect(store.calls, [(dateIso: '2026-11-08', forceFetch: false)]);
+
+      // Connectivity returns -> automatically retries with forceFetch: true and displays readings.
+      connectivity.add(true);
+      await tester.pumpAndSettle();
+
+      expect(store.calls, [
+        (dateIso: '2026-11-08', forceFetch: false),
+        (dateIso: '2026-11-08', forceFetch: true),
+      ]);
+      expect(find.text(readingsPageStrings['readingsNetworkError']![0]), findsNothing);
+      expect(find.byKey(const Key('readingsColumnCard')), findsOneWidget);
+      expect(find.byKey(const Key('readingsOfflineCacheChip')), findsNothing);
+    });
+
+    testWidgets('does not auto-retry on offline-to-online transition from ReadingsNotAvailable', (tester) async {
+      final connectivity = StreamController<bool>.broadcast();
+      addTearDown(connectivity.close);
+
+      final store = _ScriptedReadingsStore([const ReadingsNotAvailable()]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            installEnvProvider.overrideWithValue(FakeInstallEnv()),
+            connectivityProvider.overrideWith((_) => connectivity.stream),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', store: store)),
+          ),
+        ),
+      );
+      connectivity.add(false);
+      await tester.pumpAndSettle();
+
+      expect(find.text(readingsPageStrings['readingsNotAvailable']![0]), findsOneWidget);
+      expect(store.calls, hasLength(1));
+
+      // Connectivity returns -> must NOT retry ReadingsNotAvailable.
+      connectivity.add(true);
+      await tester.pumpAndSettle();
+
+      expect(store.calls, hasLength(1));
+      expect(find.text(readingsPageStrings['readingsNotAvailable']![0]), findsOneWidget);
+    });
+  });
+}
+
+class _ScriptedReadingsStore extends ReadingsStore {
+  final List<ReadingsFetchResult> _results;
+  final List<({String dateIso, bool forceFetch})> calls = [];
+  int _index = 0;
+
+  _ScriptedReadingsStore(this._results);
+
+  @override
+  Future<ReadingsFetchResult> fetchReadings(String dateIso, {bool forceFetch = false}) async {
+    calls.add((dateIso: dateIso, forceFetch: forceFetch));
+    final idx = _index < _results.length ? _index++ : _results.length - 1;
+    return _results[idx];
+  }
 }
 
 class _ThrowingFetchReadingsStore extends ReadingsStore {
