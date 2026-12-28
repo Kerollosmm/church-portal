@@ -5,6 +5,7 @@
 // fast presets without weddings, Holy Week day names and the EN live label.
 import 'dart:io';
 
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/assistant_context.dart';
 import 'package:church_portal/domain/assistant_settings.dart';
 import 'package:church_portal/domain/cairo_time.dart';

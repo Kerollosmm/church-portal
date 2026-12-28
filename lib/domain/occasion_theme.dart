@@ -427,12 +427,6 @@ class ThemePalette {
     return p;
   }
 
-  /// `#RRGGBB` of the keys that differ from [base].
-  Map<String, String> diff(ThemePalette base) => {
-        for (final k in keys)
-          if (this[k] != base[k]) k: colorToHex(this[k]),
-      };
-
   /// A dark scene (Holy Week): the art is dimmed, scrims go dark.
   bool get dark => relativeLuminance(background) < 0.18;
 
@@ -1130,8 +1124,6 @@ class ThemeRange {
     return r.valid ? r : null;
   }
 
-  String encode() => '$theme|$start|$end';
-
   @override
   bool operator ==(Object other) => other is ThemeRange && other.theme == theme && other.start == start && other.end == end;
 
@@ -1289,59 +1281,6 @@ class OccasionConfig {
           : const {},
     );
   }
-
-  Map<String, dynamic> toMap() {
-    final persistableSchedule = [for (final r in schedule) if (ThemePresets.isFirestoreKey(r.theme)) r];
-    return {
-      'auto': auto,
-      'easter': easter,
-      'resurrectionDays': resurrectionDays,
-      'schedule': {
-        for (var i = 0; i < persistableSchedule.length && i < maxRanges; i++) 'r${i + 1}': persistableSchedule[i].encode(),
-      },
-      'followSeason': followSeason,
-      'seasonThemes': {
-        for (final e in seasonThemes.entries)
-          if (e.value != SeasonThemes.defaults[e.key] &&
-              (e.value == SeasonThemes.none || ThemePresets.isFirestoreKey(e.value)))
-            e.key: e.value,
-      },
-    };
-  }
-
-  /// `settings/features.themeColors` (its own field: its own write and
-  /// rules budget).
-  Map<String, dynamic> colorsToMap() => {
-        for (final e in custom.entries)
-          if (e.value.isNotEmpty && ThemePresets.isFirestoreKey(e.key))
-            e.key: [for (final k in ThemePalette.keys) e.value[k] ?? ''].join('|'),
-      };
-
-  OccasionConfig copyWith({
-    bool? auto,
-    bool? easter,
-    int? resurrectionDays,
-    List<ThemeRange>? schedule,
-    Map<String, Map<String, String>>? custom,
-    bool? followSeason,
-    Map<String, String>? seasonThemes,
-  }) =>
-      OccasionConfig(
-        auto: auto ?? this.auto,
-        easter: easter ?? this.easter,
-        resurrectionDays: resurrectionDays ?? this.resurrectionDays,
-        schedule: schedule ?? this.schedule,
-        custom: custom ?? this.custom,
-        followSeason: followSeason ?? this.followSeason,
-        seasonThemes: seasonThemes ?? this.seasonThemes,
-      );
-
-  /// The config with each preset's colour edits replaced by the corrected
-  /// (readable) colours that differ from the preset — what is saved.
-  OccasionConfig withReadableCustom() => copyWith(custom: {
-        for (final k in custom.keys)
-          if (paletteFor(k).diff(ThemePresets.palettes[k]!) case final d when d.isNotEmpty) k: d,
-      });
 
   /// The preset's palette with the admin's colour edits, auto-corrected for
   /// contrast.

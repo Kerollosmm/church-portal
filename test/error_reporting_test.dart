@@ -9,6 +9,7 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/error_reporting_sentry.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/assistant_conversation.dart';
 import 'package:church_portal/domain/assistant_settings.dart';
 import 'package:church_portal/domain/cairo_time.dart';

@@ -10,6 +10,7 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/schedule.dart';
 import 'package:church_portal/domain/schedule_snapshot.dart';
+import 'package:church_portal/domain/season_mode_banner.dart';
 import 'package:church_portal/domain/today.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/mass_schedule_page.dart';

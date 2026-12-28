@@ -2,6 +2,7 @@
 // Clearing routes through DocEditor (`transformSaveData`) before the diff,
 // confirmation and revision capture, so consecutive saves never resurrect a
 // cleared staged live copy and Revert restores `seasonPreset` too.
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/domain/season_preset.dart';
