@@ -244,10 +244,10 @@ class WebPushRepository {
     Map<String, dynamic>? firebaseConfig,
   }) async {
     final cfg = firebaseConfig ?? defaultWebFirebaseConfig();
-    final token = await bridge.enableAndGetToken(
+    final token = await bridge.enableAndGetToken((
       vapidKey: vapidKey,
       firebaseConfig: cfg,
-    );
+    ));
     if (token != null && token.isNotEmpty) {
       _syncedToken = token;
       _pendingSync = true;
@@ -494,10 +494,10 @@ class WebPushRepository {
 
     final prefsVersionBefore = _prefsVersion;
     final cfg = firebaseConfig ?? defaultWebFirebaseConfig();
-    final freshToken = await bridge.getWebToken(
+    final freshToken = await bridge.getWebToken((
       vapidKey: vapidKey,
       firebaseConfig: cfg,
-    );
+    ));
 
     if (freshToken == null || freshToken.isEmpty) return;
     final oldToken = _syncedToken;
@@ -736,7 +736,7 @@ class WebPushRepository {
   }
 
   Future<bool> showTestNotification({String? title, String? body, String? link}) =>
-      bridge.showSwTestNotification(title: title, body: body, link: link);
+      bridge.showSwTestNotification((title: title, body: body, link: link));
 
   Future<List<WebInboxItem>> getInbox() => bridge.readInbox();
 
@@ -748,12 +748,12 @@ class WebPushRepository {
     required String end,
     bool remindersRespectQuietHours = false,
   }) =>
-      bridge.syncQuietHours(
-        enabled: enabled,
-        start: start,
-        end: end,
+      bridge.syncQuietHours(PushPrefs(
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        quietHoursEnabled: enabled,
+        quiet: QuietHours(from: start, to: end),
         remindersRespectQuietHours: remindersRespectQuietHours,
-      );
+      ));
 
   /// Cancels any active debounce or retry timers owned by this repository.
   void dispose() {

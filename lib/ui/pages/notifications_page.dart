@@ -451,12 +451,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
 
       if (repo.syncedToken != null) {
         if (!hadTokenBefore) {
-          unawaited(bridge.syncQuietHours(
-            enabled: prefs.quietHoursEnabled,
-            start: prefs.quiet.from,
-            end: prefs.quiet.to,
-            remindersRespectQuietHours: prefs.remindersRespectQuietHours,
-          ));
+          unawaited(bridge.syncQuietHours(prefs));
         }
         final reminders = mounted ? ref.read(userRemindersProvider) : fallbackReminders;
         final shouldImmediate = immediate || !hadTokenBefore || prefs.types.isEmpty;
@@ -1067,20 +1062,21 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                   final bridge = ref.read(webPushBridgeProvider);
                   final title = context.isAr ? 'اختبار الإشعارات' : 'Notification Test';
                   final ok = isWeb
-                      ? await bridge.showSwTestNotification(
+                      ? await bridge.showSwTestNotification((
                           title: title,
                           body: context.isAr
                               ? 'إشعار تجريبي يعمل بنجاح على هذا المتصفح'
                               : 'Test notification received successfully on this browser',
                           link: '/notifications',
-                        )
-                      : await bridge.showLocalNotification(
-                          title,
-                          context.isAr
+                        ))
+                      : await bridge.showLocalNotification((
+                          title: title,
+                          body: context.isAr
                               ? 'تم إرسال إشعار تجريبي بنجاح على هذا الجهاز'
                               : 'Test notification sent successfully on this device',
+                          icon: null,
                           link: '/notifications',
-                        );
+                        ));
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(

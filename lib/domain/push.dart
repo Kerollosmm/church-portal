@@ -1326,3 +1326,24 @@ class WebInboxItem {
       };
 }
 
+/// Payload for a local device notification sent via `WebPushBridge`.
+typedef WebPushNotificationPayload = ({
+  String title,
+  String body,
+  String? icon,
+  String? link,
+});
+
+/// Optional payload for a Service Worker test notification sent via `WebPushBridge`.
+typedef WebPushTestNotificationPayload = ({
+  String? title,
+  String? body,
+  String? link,
+});
+
+/// Parameters for requesting or refreshing a Web Push token via `WebPushBridge`.
+typedef WebPushTokenRequest = ({
+  String vapidKey,
+  Map<String, dynamic> firebaseConfig,
+});
+

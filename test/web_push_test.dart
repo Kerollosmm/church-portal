@@ -42,15 +42,13 @@ class FakePushEnv implements PushEnv, WebPushBridge {
   Future<bool> openSystemSettings() async => false;
 
   @override
-  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async => true;
+  Future<bool> showLocalNotification(WebPushNotificationPayload payload) async => true;
 
   @override
-  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async =>
-      tokenToReturn;
+  Future<String?> enableAndGetToken(WebPushTokenRequest request) async => tokenToReturn;
 
   @override
-  Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async =>
-      tokenToReturn;
+  Future<String?> getWebToken(WebPushTokenRequest request) async => tokenToReturn;
 
   @override
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async {
@@ -59,7 +57,10 @@ class FakePushEnv implements PushEnv, WebPushBridge {
   }
 
   @override
-  Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
+  Future<bool> showSwTestNotification([
+    WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
+  ]) async =>
+      true;
 
   @override
   Future<List<WebInboxItem>> readInbox() async => mockInbox;
@@ -71,12 +72,7 @@ class FakePushEnv implements PushEnv, WebPushBridge {
   }
 
   @override
-  Future<bool> syncQuietHours({
-    required bool enabled,
-    required String start,
-    required String end,
-    bool remindersRespectQuietHours = false,
-  }) async {
+  Future<bool> syncQuietHours(PushPrefs prefs) async {
     quietSynced = true;
     return true;
   }

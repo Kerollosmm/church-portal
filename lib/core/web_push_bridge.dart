@@ -11,25 +11,30 @@ import 'web_push_bridge_stub.dart'
     if (dart.library.js_interop) 'web_push_bridge_web.dart'
     if (dart.library.io) 'web_push_bridge_io.dart' as impl;
 
+export '../domain/push.dart'
+    show
+        PushPrefs,
+        WebInboxItem,
+        WebPushNotificationPayload,
+        WebPushTestNotificationPayload,
+        WebPushTokenRequest;
+
 /// Deferred bridge for permission prompts, local/SW test notifications,
 /// Web Push tokens, quiet-hours sync, and web inbox history.
 abstract class WebPushBridge {
   const WebPushBridge();
 
   Future<String> requestPermission();
-  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link});
-  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig});
-  Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig});
+  Future<bool> showLocalNotification(WebPushNotificationPayload payload);
+  Future<String?> enableAndGetToken(WebPushTokenRequest request);
+  Future<String?> getWebToken(WebPushTokenRequest request);
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig});
-  Future<bool> showSwTestNotification({String? title, String? body, String? link});
+  Future<bool> showSwTestNotification([
+    WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
+  ]);
   Future<List<WebInboxItem>> readInbox();
   Future<bool> clearInbox();
-  Future<bool> syncQuietHours({
-    required bool enabled,
-    required String start,
-    required String end,
-    bool remindersRespectQuietHours = false,
-  });
+  Future<bool> syncQuietHours(PushPrefs prefs);
   Stream<WebInboxItem> get inboxEvents;
 }
 
@@ -40,37 +45,28 @@ class PlatformWebPushBridge extends WebPushBridge {
   @override
   Future<String> requestPermission() => impl.requestPermission();
   @override
-  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) =>
-      impl.showLocalNotification(title, body, icon: icon, link: link);
+  Future<bool> showLocalNotification(WebPushNotificationPayload payload) =>
+      impl.showLocalNotification(payload);
   @override
-  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) =>
-      impl.enableAndGetToken(vapidKey: vapidKey, firebaseConfig: firebaseConfig);
+  Future<String?> enableAndGetToken(WebPushTokenRequest request) =>
+      impl.enableAndGetToken(request);
   @override
-  Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) =>
-      impl.getWebToken(vapidKey: vapidKey, firebaseConfig: firebaseConfig);
+  Future<String?> getWebToken(WebPushTokenRequest request) =>
+      impl.getWebToken(request);
   @override
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) =>
       impl.deleteWebToken(firebaseConfig: firebaseConfig);
   @override
-  Future<bool> showSwTestNotification({String? title, String? body, String? link}) =>
-      impl.showSwTestNotification(title: title, body: body, link: link);
+  Future<bool> showSwTestNotification([
+    WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
+  ]) =>
+      impl.showSwTestNotification(payload);
   @override
   Future<List<WebInboxItem>> readInbox() => impl.readInbox();
   @override
   Future<bool> clearInbox() => impl.clearInbox();
   @override
-  Future<bool> syncQuietHours({
-    required bool enabled,
-    required String start,
-    required String end,
-    bool remindersRespectQuietHours = false,
-  }) =>
-      impl.syncQuietHours(
-        enabled: enabled,
-        start: start,
-        end: end,
-        remindersRespectQuietHours: remindersRespectQuietHours,
-      );
+  Future<bool> syncQuietHours(PushPrefs prefs) => impl.syncQuietHours(prefs);
   @override
   Stream<WebInboxItem> get inboxEvents => impl.getInboxEvents();
 }

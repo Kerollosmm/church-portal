@@ -17,7 +17,7 @@ Future<String> requestPermission() async {
   }
 }
 
-Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async {
+Future<bool> showLocalNotification(WebPushNotificationPayload payload) async {
   try {
     if (!globalContext.has('Notification')) return false;
     if (web.Notification.permission != 'granted') {
@@ -26,12 +26,16 @@ Future<bool> showLocalNotification(String title, String body, {String? icon, Str
     }
     try {
       web.Notification(
-        title,
-        web.NotificationOptions(body: body, icon: icon ?? '/icons/Icon-192.png'),
+        payload.title,
+        web.NotificationOptions(body: payload.body, icon: payload.icon ?? '/icons/Icon-192.png'),
       );
       return true;
     } catch (_) {
-      return await showSwTestNotification(title: title, body: body, link: link);
+      return await showSwTestNotification((
+        title: payload.title,
+        body: payload.body,
+        link: payload.link,
+      ));
     }
   } catch (_) {
     return false;
@@ -102,26 +106,22 @@ Future<Object?> _callPush(String method, [Map<String, dynamic>? args]) async {
   }
 }
 
-Future<String?> enableAndGetToken({
-  required String vapidKey,
-  required Map<String, dynamic> firebaseConfig,
-}) async =>
-    await _callPush('enable', {'vapidKey': vapidKey, 'firebaseConfig': firebaseConfig}) as String?;
+Future<String?> enableAndGetToken(WebPushTokenRequest request) async =>
+    await _callPush('enable', {'vapidKey': request.vapidKey, 'firebaseConfig': request.firebaseConfig}) as String?;
 
-Future<String?> getWebToken({
-  required String vapidKey,
-  required Map<String, dynamic> firebaseConfig,
-}) async =>
-    await _callPush('getToken', {'vapidKey': vapidKey, 'firebaseConfig': firebaseConfig}) as String?;
+Future<String?> getWebToken(WebPushTokenRequest request) async =>
+    await _callPush('getToken', {'vapidKey': request.vapidKey, 'firebaseConfig': request.firebaseConfig}) as String?;
 
 Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async =>
     await _callPush('deleteToken', {'firebaseConfig': firebaseConfig}) == true;
 
-Future<bool> showSwTestNotification({String? title, String? body, String? link}) async =>
+Future<bool> showSwTestNotification([
+  WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
+]) async =>
     await _callPush('test', {
-      'title': ?title,
-      'body': ?body,
-      'link': ?link,
+      'title': ?payload.title,
+      'body': ?payload.body,
+      'link': ?payload.link,
     }) ==
     true;
 
@@ -138,17 +138,12 @@ Future<List<WebInboxItem>> readInbox() async {
 
 Future<bool> clearInbox() async => await _callPush('clearInbox') == true;
 
-Future<bool> syncQuietHours({
-  required bool enabled,
-  required String start,
-  required String end,
-  bool remindersRespectQuietHours = false,
-}) async =>
+Future<bool> syncQuietHours(PushPrefs prefs) async =>
     await _callPush('setQuiet', {
-      'enabled': enabled,
-      'start': start,
-      'end': end,
-      'remindersRespectQuietHours': remindersRespectQuietHours,
+      'enabled': prefs.quietHoursEnabled,
+      'start': prefs.quiet.from,
+      'end': prefs.quiet.to,
+      'remindersRespectQuietHours': prefs.remindersRespectQuietHours,
     }) ==
     true;
 

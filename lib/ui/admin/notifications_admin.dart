@@ -906,7 +906,12 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   Future<void> _testOnDevice() async {
     final title = _draftTitleAr.text.trim().isNotEmpty ? _draftTitleAr.text.trim() : context.tr('nm_testTitle');
     final body = _draftBodyAr.text.trim().isNotEmpty ? _draftBodyAr.text.trim() : context.tr('nm_testBody');
-    final ok = await widget.webPushBridge.showLocalNotification(title, body, icon: '/icons/Icon-192.png');
+    final ok = await widget.webPushBridge.showLocalNotification((
+      title: title,
+      body: body,
+      icon: '/icons/Icon-192.png',
+      link: null,
+    ));
     if (!mounted) return;
     if (ok) {
       _snack(context.tr('deviceTestSuccess'));

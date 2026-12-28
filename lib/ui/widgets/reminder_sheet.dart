@@ -972,12 +972,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
 
     final livePrefs = _readLivePrefs(fallback: prefs);
     if (!hadTokenBefore && livePrefs.types.isNotEmpty) {
-      unawaited(bridge.syncQuietHours(
-        enabled: livePrefs.quietHoursEnabled,
-        start: livePrefs.quiet.from,
-        end: livePrefs.quiet.to,
-        remindersRespectQuietHours: livePrefs.remindersRespectQuietHours,
-      ));
+      unawaited(bridge.syncQuietHours(livePrefs));
     }
 
     final liveReminders = _readLiveReminders(fallback: fallbackReminders);
