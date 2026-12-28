@@ -13,6 +13,7 @@ import 'models.dart';
 import 'rules.dart';
 import 'schedule.dart';
 import 'schedule_snapshot.dart';
+import 'season_preset.dart' show PresetOption, SeasonPreset;
 import 'time_format.dart';
 import 'today.dart' show SynaxariumData;
 
@@ -571,12 +572,34 @@ void _appendCommunitySections(StringBuffer b, AssistantPromptData d, tz.TZDateTi
   );
 }
 
+bool _isHideMeetingsPresetActive(SeasonPreset? preset, DateTime instant) {
+  if (preset == null || !preset.has(PresetOption.hideMeetings)) return false;
+  return preset.isStaged ? preset.seasonRunningAt(instant) : !preset.expiredAt(instant);
+}
+
+String _meetingsPausedDirective(AssistantPromptData d) {
+  final holyWeek = isHolyWeekDate(d.now);
+  final presetPause = _isHideMeetingsPresetActive(d.features.seasonPreset, d.now);
+  final reason = switch ((holyWeek, presetPause)) {
+    (true, true) => 'during Holy Week and the active church season (Cairo time)',
+    (true, false) => 'during Holy Week (Cairo time)',
+    (false, _) => 'for the active church season (Cairo time)',
+  };
+  return 'Regular Sunday school & church meetings are currently paused $reason. '
+      'Do not report regular weekly meeting times as active right now; '
+      'direct visitors to /church-education or the church office for details.';
+}
+
 void _appendMeetings(StringBuffer b, AssistantPromptData d, tz.TZDateTime cairoNow) {
   final f = d.features;
   if (!f.enabled(Sections.meetings)) return;
   b
     ..writeln()
     ..writeln('## Sunday school & meetings');
+  if (isMeetingsPausedAt(d.now, preset: f.seasonPreset)) {
+    b.writeln(_meetingsPausedDirective(d));
+    return;
+  }
   for (final m in d.meetings) {
     if (m.weekday != null && !isWithinValidityDates(m.validFrom, m.validUntil, cairoNow)) continue;
     final day = m.weekday != null ? weekdayNamesEn[m.weekday!] : 'no fixed day (ask the church)';
