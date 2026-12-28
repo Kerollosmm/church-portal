@@ -1281,7 +1281,7 @@ class FirestoreRepository implements ContentRepository {
   ) {
     final cache = _bootstrapCache;
     if (cache == null) return null;
-    final raw = cache.read(doc);
+    final raw = cache.read(doc, allowStale: isOffline?.call() ?? false);
     if (raw == null) return null;
     try {
       return (value: parse(raw), raw: raw);

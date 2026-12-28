@@ -73,6 +73,66 @@ void _registerCacheHygieneTests() {
       expect(store.hasDoc(BootstrapDoc.church), isFalse);
     });
 
+    test('retains 24h-to-7d entries without eviction when allowStale is true, and evicts past 7d', () {
+      final store = _FakeBootstrapStore();
+      var clock = DateTime.utc(2026, 12, 20, 8, 0);
+      final cache = WebBootstrapCache(store: store, now: () => clock);
+
+      cache.write(BootstrapDoc.church, const {'nameEn': 'Offline Cached'});
+
+      // Past 24h online TTL, within 7-day offline ceiling -> returned and retained.
+      clock = clock.add(bootstrapCacheTtl + const Duration(hours: 12));
+      expect(cache.read(BootstrapDoc.church, allowStale: true)?['nameEn'], 'Offline Cached');
+      expect(store.hasDoc(BootstrapDoc.church), isTrue);
+
+      // Exactly at 7-day offline ceiling -> still valid offline.
+      clock = DateTime.utc(2026, 12, 20, 8, 0).add(bootstrapCacheOfflineTtl);
+      expect(cache.read(BootstrapDoc.church, allowStale: true)?['nameEn'], 'Offline Cached');
+      expect(store.hasDoc(BootstrapDoc.church), isTrue);
+
+      // Past 7-day offline ceiling -> evicted even when offline.
+      clock = clock.add(const Duration(milliseconds: 1));
+      expect(cache.read(BootstrapDoc.church, allowStale: true), isNull);
+      expect(store.hasDoc(BootstrapDoc.church), isFalse);
+    });
+
+    test('still evicts corrupt, mismatched-schema, oversized, and invalid-timestamp entries when allowStale is true', () {
+      final store = _FakeBootstrapStore();
+      final clock = DateTime.utc(2026, 12, 20, 8, 0);
+      final cache = WebBootstrapCache(store: store, now: () => clock, maxBytes: 256);
+
+      store.putEnvelope(BootstrapDoc.church, {
+        'v': bootstrapCacheSchemaVersion + 1,
+        'savedAt': clock.millisecondsSinceEpoch,
+        'data': {'nameEn': 'Bad Schema'},
+      });
+      expect((cache.read(BootstrapDoc.church, allowStale: true), store.hasDoc(BootstrapDoc.church)), (null, false));
+
+      store.putMalformedJson(BootstrapDoc.features);
+      expect((cache.read(BootstrapDoc.features, allowStale: true), store.hasDoc(BootstrapDoc.features)), (null, false));
+
+      store.putEnvelope(BootstrapDoc.church, {
+        'v': bootstrapCacheSchemaVersion,
+        'savedAt': 0,
+        'data': {'nameEn': 'Bad Timestamp'},
+      });
+      expect((cache.read(BootstrapDoc.church, allowStale: true), store.hasDoc(BootstrapDoc.church)), (null, false));
+
+      store.putEnvelope(BootstrapDoc.church, {
+        'v': bootstrapCacheSchemaVersion,
+        'savedAt': clock.add(const Duration(minutes: 10)).millisecondsSinceEpoch,
+        'data': {'nameEn': 'Future Timestamp'},
+      });
+      expect((cache.read(BootstrapDoc.church, allowStale: true), store.hasDoc(BootstrapDoc.church)), (null, false));
+
+      store.putEnvelope(BootstrapDoc.features, {
+        'v': bootstrapCacheSchemaVersion,
+        'savedAt': clock.millisecondsSinceEpoch,
+        'data': {'bannerEn': 'x' * 300},
+      });
+      expect((cache.read(BootstrapDoc.features, allowStale: true), store.hasDoc(BootstrapDoc.features)), (null, false));
+    });
+
     test('rejects mismatched schema version, malformed JSON, and oversized payloads', () {
       final store = _FakeBootstrapStore();
       final clock = DateTime.utc(2026, 12, 20, 8, 0);
@@ -236,6 +296,73 @@ void _registerBootstrapHydrationTests() {
         expect((store.hasDoc(BootstrapDoc.church), settingsGot.last.nameEn), (false, 'Seed Church'));
 
         sub.cancel();
+        db.dispose();
+      });
+    });
+
+    test('hydrates 3-day-old bootstrap cache while offline and refreshes savedAt when live Firestore arrives', () {
+      fakeAsync((async) {
+        final db = _FakeBootstrapFirestore();
+        final store = _FakeBootstrapStore();
+        var clock = DateTime.utc(2026, 12, 20, 8, 0);
+        final cache = WebBootstrapCache(store: store, now: () => clock);
+
+        _seedBootstrapCache(
+          cache,
+          const {'nameAr': 'كنيسة مخبأة', 'nameEn': 'Stale Offline Church'},
+          const {'errorReporting': false, 'bannerEnabled': true, 'bannerEn': 'Offline V1'},
+        );
+
+        // Advance 3 days (> 24h online TTL, < 7d offline TTL) and boot offline.
+        clock = clock.add(const Duration(days: 3));
+        var offline = true;
+        final repo = FirestoreRepository(
+          db,
+          _testSeed(),
+          isOffline: () => offline,
+          bootstrapCache: cache,
+        );
+        final container = ProviderContainer(overrides: [repositoryProvider.overrideWithValue(repo)]);
+        addTearDown(container.dispose);
+
+        final probe = _HydrationProbe(container, repo);
+        probe.subscribe();
+        async.flushMicrotasks();
+
+        expect((probe.settingsEvents.single.nameEn, probe.featureEvents.single.bannerEn), (
+          'Stale Offline Church',
+          'Offline V1',
+        ));
+        expect((store.hasDoc(BootstrapDoc.church), store.hasDoc(BootstrapDoc.features)), (true, true));
+
+        // Reconnect and receive live Firestore snapshots -> refreshes savedAt and reconciles payload.
+        offline = false;
+        clock = clock.add(const Duration(minutes: 5));
+        db.emitDoc(
+          BootstrapDoc.church,
+          _FakeDocSnap(exists: true, rawData: const {'nameAr': 'كنيسة محدثة', 'nameEn': 'Fresh Live Church'}),
+        );
+        db.emitDoc(
+          BootstrapDoc.features,
+          _FakeDocSnap(
+            exists: true,
+            rawData: const {'errorReporting': true, 'bannerEnabled': true, 'bannerEn': 'Live V2'},
+          ),
+        );
+        async.flushMicrotasks();
+
+        expect((probe.settingsEvents.last.nameEn, probe.featureEvents.last.bannerEn), (
+          'Fresh Live Church',
+          'Live V2',
+        ));
+        expect((store.decodeDoc(BootstrapDoc.church)['savedAt'], store.decodeDoc(BootstrapDoc.features)['savedAt']), (
+          clock.millisecondsSinceEpoch,
+          clock.millisecondsSinceEpoch,
+        ));
+        // Online read now succeeds with the refreshed savedAt.
+        expect(cache.read(BootstrapDoc.church)?['nameEn'], 'Fresh Live Church');
+        expect(cache.read(BootstrapDoc.features)?['bannerEn'], 'Live V2');
+
         db.dispose();
       });
     });
