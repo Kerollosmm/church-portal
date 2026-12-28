@@ -17,6 +17,7 @@ import 'package:church_portal/core/date_localizations.dart';
 import 'package:church_portal/core/document_lang.dart';
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/coptic_calendar.dart';
@@ -2794,6 +2795,95 @@ void main() {
       }
     });
   });
+
+  group('ReadingsPage._loadReadings error reporting hardening', () {
+    tearDown(() => ErrorReporting.debugSink = null);
+
+    testWidgets('reports unexpected non-connectivity exception with source page', (tester) async {
+      final events = <({Object error, Map<String, String> tags})>[];
+      ErrorReporting.debugSink = (e, _, tags) => events.add((error: e, tags: Map<String, String>.from(tags)));
+
+      final store = _ThrowingFetchReadingsStore(StateError('unexpected storage corruption'));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [installEnvProvider.overrideWithValue(FakeInstallEnv())],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', store: store)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(events, hasLength(1));
+      expect(events.single.tags, {'section': 'content:readings', 'source': 'page'});
+      expect(events.single.error, isA<StateError>());
+      expect(find.text(readingsPageStrings['readingsNetworkError']![0]), findsOneWidget);
+    });
+
+    testWidgets('suppresses connectivity exceptions and does not double-report ReadingsNetworkError', (tester) async {
+      final events = <Map<String, String>>[];
+      ErrorReporting.debugSink = (_, _, tags) => events.add(Map<String, String>.from(tags));
+
+      final connStore = _ThrowingFetchReadingsStore(TimeoutException('slow network'));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [installEnvProvider.overrideWithValue(FakeInstallEnv())],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', store: connStore)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(events, isEmpty);
+
+      SharedPreferences.setMockInitialValues({});
+      final hosting500Store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (_) async => null,
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('err', 500);
+          return http.Response('not found', 404);
+        }),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [installEnvProvider.overrideWithValue(FakeInstallEnv())],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-12-29', store: hosting500Store)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Hosting 500 was reported once by ReadingsStore; ReadingsPage must NOT add a 'page' report.
+      expect(events, [
+        {'section': 'content:readings', 'source': 'hosting'},
+      ]);
+    });
+  });
+}
+
+class _ThrowingFetchReadingsStore extends ReadingsStore {
+  final Object _error;
+  _ThrowingFetchReadingsStore(this._error);
+
+  @override
+  Future<ReadingsFetchResult> fetchReadings(String dateIso, {bool forceFetch = false}) async {
+    throw _error;
+  }
 }
 
 List<({String uri, bool replace})> _recordReadingsNavUpdates() {
