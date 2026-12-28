@@ -1263,6 +1263,12 @@ class _ServicesMenu extends ConsumerWidget {
   final String location;
   const _ServicesMenu({required this.location});
 
+  List<NavItem>? _eagerCustom(WidgetRef ref, bool builtInEmpty, bool onSectionRoute) {
+    if (!onSectionRoute && !builtInEmpty) return null;
+    if (builtInEmpty && !onSectionRoute && !ref.watch(customNavReadyProvider)) return const [];
+    return _customNavCategories(ref);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(featuresProvider);
@@ -1274,9 +1280,12 @@ class _ServicesMenu extends ConsumerWidget {
     if (builtIn.isEmpty && !customSectionsEnabled) return const SizedBox.shrink();
     final onSectionRoute = location.startsWith('/section/');
     // Defer custom-category subscriptions until the visitor opens the menu or
-    // is already viewing a `/section/` route.
-    final eagerCustom =
-        customSectionsEnabled && onSectionRoute ? _customNavCategories(ref) : const <NavItem>[];
+    // is already viewing a `/section/` route, except when no built-in routes
+    // are enabled (where visibility depends on whether any custom nav item exists).
+    final eagerCustom = customSectionsEnabled
+        ? _eagerCustom(ref, builtIn.isEmpty, onSectionRoute)
+        : const <NavItem>[];
+    if (builtIn.isEmpty && (eagerCustom?.isEmpty ?? true)) return const SizedBox.shrink();
     final selected =
         builtIn.any((i) => i.path != '/mass-schedule' && _isNavSelected(location, i.path)) ||
             (customSectionsEnabled && onSectionRoute);
@@ -1287,11 +1296,10 @@ class _ServicesMenu extends ConsumerWidget {
       onSelected: (p) => context.go(p),
       itemBuilder: (_) => [
         for (final i in builtIn) _buildItem(context, i, primary, _isNavSelected(location, i.path)),
-        if (customSectionsEnabled)
-          if (onSectionRoute)
-            for (final i in eagerCustom) _buildItem(context, i, primary, _isNavSelected(location, i.path))
-          else
-            _CustomServicesMenuSection(location: location, primary: primary),
+        if (eagerCustom != null)
+          for (final i in eagerCustom) _buildItem(context, i, primary, _isNavSelected(location, i.path))
+        else
+          _CustomServicesMenuSection(location: location, primary: primary),
       ],
     );
   }
