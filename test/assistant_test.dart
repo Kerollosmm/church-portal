@@ -2026,6 +2026,8 @@ void main() {
         _testReplyCopyAndWhatsAppShare);
     testWidgets('/ask Copy shows fallback snackbar when clipboard fails and retrying bubbles omit share row',
         _testReplyCopyFallbackAndRetrying);
+    testWidgets('/ask composer disclaimer renders in empty, active & quota-exhausted states with WCAG AA contrast & 0 seasons',
+        _testComposerDisclaimerCaption);
   });
 }
 
@@ -2127,6 +2129,14 @@ Future<void> _testPr4ActiveAsk(WidgetTester tester) async {
   expect((spy.seasonsCalls, box.constraints.maxWidth), (0, 928));
   expect(find.text(formatWesternBidi('0/500')), findsOneWidget);
   expect(find.byType(ActionChip), findsWidgets);
+  expect(
+    find.byKey(const Key('askDisclaimerCaption')),
+    findsOneWidget,
+  );
+  expect(
+    tester.widget<Text>(find.byKey(const Key('askDisclaimerCaption'))).data,
+    'إجابات آلية قد تحتوي أخطاء — تأكد بالاتصال بالكنيسة.',
+  );
 
   await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
   await tester.tap(find.byKey(const Key('askSendButton')));
@@ -2135,11 +2145,91 @@ Future<void> _testPr4ActiveAsk(WidgetTester tester) async {
 
   pending.complete('القداس الساعة ٧:٠٠ ص والرقم ٠٣٥٣٦٨٨٨٨');
   await tester.pumpAndSettle();
+  expect(find.byKey(const Key('askDisclaimerCaption')), findsOneWidget);
   final mdText = tester
       .widgetList<RichText>(find.descendant(of: find.byType(SafeMarkdown), matching: find.byType(RichText)))
       .map((r) => r.text.toPlainText())
       .join('\n');
   expect(mdText, allOf(contains('\u20667:00\u2069'), contains('\u2066035368888\u2069'), isNot(contains('٧'))));
+}
+
+Future<void> _testComposerDisclaimerCaption(WidgetTester tester) async {
+  const arDisclaimer = 'إجابات آلية قد تحتوي أخطاء — تأكد بالاتصال بالكنيسة.';
+  const enDisclaimer = 'Automated answers may contain mistakes — confirm by calling the church.';
+  final base = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+
+  for (final themeKey in [ThemePresets.goldenHour, ThemePresets.holyWeek]) {
+    for (final (size, locale, expectedText, textScale) in [
+      (const Size(320, 720), 'ar', arDisclaimer, 1.0),
+      (const Size(320, 720), 'ar', arDisclaimer, 1.4),
+      (const Size(1366, 900), 'ar', arDisclaimer, 1.0),
+      (const Size(320, 720), 'en', enDisclaimer, 1.0),
+    ]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final spy = _SpySeasonsRepo(base);
+      final usageStore = MemoryUsageStore();
+      await tester.pumpWidget(ProviderScope(
+        key: UniqueKey(),
+        overrides: [
+          repositoryProvider.overrideWithValue(spy),
+          assistantSettingsProvider.overrideWithValue(
+            const AsyncData(AssistantSettings(rawPerDay: 1, showSuggestions: true)),
+          ),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          featuresReadyProvider.overrideWithValue(true),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          connectivityProvider.overrideWithValue(const AsyncData(true)),
+          assistantModelProvider.overrideWithValue(_FakeModel(reply: 'القداس الساعة ٧:٠٠ ص.')),
+          assistantUsageStoreProvider.overrideWith((_) async => usageStore),
+        ],
+        child: MaterialApp(
+          locale: Locale(locale),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(Locale(locale), palette: ThemePresets.palettes[themeKey]!, key: themeKey),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+          home: const Scaffold(body: AssistantPage()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final reason = '$themeKey $locale ${size.width}x${size.height} scale=$textScale';
+      expect(tester.takeException(), isNull, reason: reason);
+      expect(spy.seasonsCalls, 0, reason: reason);
+
+      final captionFinder = find.byKey(const Key('askDisclaimerCaption'));
+      expect(captionFinder, findsOneWidget, reason: '$reason (empty)');
+      final captionWidget = tester.widget<Text>(captionFinder);
+      expect(captionWidget.data, expectedText, reason: reason);
+      expect(captionWidget.softWrap, isTrue, reason: reason);
+
+      // Verify WCAG AA contrast (>= 4.5:1) against pal.background.
+      final pal = tester.element(captionFinder).pal;
+      expect(
+        contrastRatio(captionWidget.style!.color!.toARGB32(), pal.background.toARGB32()),
+        greaterThanOrEqualTo(4.5),
+        reason: '$reason contrast',
+      );
+
+      // Send a question (which also exhausts perDay: 1 quota) and verify the disclaimer
+      // remains visible in both active conversation and quota-exhausted states.
+      await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull, reason: '$reason (after reply)');
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isFalse, reason: '$reason (quota exhausted)');
+      expect(captionFinder, findsOneWidget, reason: '$reason (active + quota exhausted)');
+      expect(tester.widget<Text>(captionFinder).data, expectedText, reason: '$reason (after reply)');
+    }
+  }
 }
 
 Future<void> _pumpAskWithModel(
