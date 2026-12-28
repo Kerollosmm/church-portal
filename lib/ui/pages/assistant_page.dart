@@ -1,5 +1,4 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,7 +16,6 @@ import '../../domain/reminders.dart' show isoDate;
 import '../../domain/simple_markdown.dart'
     show arabicScriptRe, boundWhatsAppShareText, formatAssistantPlainText, formatAssistantReply;
 import '../../state/assistant_providers.dart';
-import '../../state/contact_providers.dart';
 import '../../state/providers.dart';
 import '../widgets/assistant_gate.dart';
 import '../widgets/common.dart';
@@ -145,39 +143,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     }
   }
 
-  /// Keeps every enabled provider the client-built instruction reads subscribed
-  /// while the page is open (Riverpod 3 pauses unlistened streams). Skipped on
-  /// server-grounded backends such as Android's Cloudflare Worker (ADR-202).
-  void _watchGrounding() {
-    final f = ref.watch(featuresProvider);
-    ref
-      ..watch(connectivityProvider)
-      ..watch(featuresStreamProvider);
-    _watchEnabledGroundingStreams(f);
-  }
-
-  void _watchIf(bool enabled, ProviderListenable<Object?> provider) {
-    if (enabled) ref.watch(provider);
-  }
-
-  void _watchEnabledGroundingStreams(FeatureSettings f) {
-    final priestsOn = f.enabled(Sections.priests) || f.enabled(Sections.departedPriests);
-    final customSectionsOn = f.enabled(Sections.customSections);
-    _watchIf(f.enabled(Sections.schedule), liturgiesProvider);
-    _watchIf(f.enabled(Sections.meetings), meetingsProvider);
-    _watchIf(f.enabled(Sections.activities), activitiesProvider);
-    _watchIf(f.enabled(Sections.services), facilitiesProvider);
-    _watchIf(f.enabled(Sections.alerts), alertsProvider);
-    _watchIf(priestsOn, priestsProvider);
-    _watchIf(f.enabled(Sections.saints), saintsProvider);
-    _watchIf(f.today.commemoration, synaxariumProvider);
-    _watchIf(f.enabled(Sections.milestones), milestonesProvider);
-    _watchIf(f.enabled(Sections.contactForm), contactSettingsProvider);
-    _watchIf(customSectionsOn, categoriesProvider);
-    _watchIf(customSectionsOn, entriesProvider);
-    _watchIf(f.enabled(Sections.customPages), customPagesProvider);
-  }
-
   List<String> _watchActiveSeasonKeys(FeatureSettings features) {
     final preset = features.seasonPreset;
     if (preset == null || preset.seasonKey.isEmpty) return const <String>[];
@@ -253,9 +218,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   Widget build(BuildContext context) {
     registerStrings(_assistantStrings);
     final visible = ref.watch(assistantVisibleProvider);
-    final clientGrounding = ref.watch(assistantClientGroundingProvider);
     final settings = ref.watch(settingsProvider);
-    if (visible && clientGrounding && ref.watch(featuresReadyProvider)) _watchGrounding();
     if (settings.hasError && !settings.hasValue) {
       final features = ref.watch(featuresProvider);
       return PageBody(
