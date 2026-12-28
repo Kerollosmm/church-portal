@@ -51,6 +51,7 @@ class _FakeFlnPlugin implements FlutterLocalNotificationsPlugin {
   bool hangInit = false;
   Object? launchError;
   bool hangLaunch = false;
+  Completer<NotificationAppLaunchDetails?>? launchCompleter;
   NotificationAppLaunchDetails? launchDetails;
   _FakeAndroidPlugin? androidPlugin;
   void Function(NotificationResponse)? lastResponseCallback;
@@ -77,6 +78,7 @@ class _FakeFlnPlugin implements FlutterLocalNotificationsPlugin {
 
   @override
   Future<NotificationAppLaunchDetails?> getNotificationAppLaunchDetails() async {
+    if (launchCompleter != null) return launchCompleter!.future;
     if (hangLaunch) return Completer<NotificationAppLaunchDetails?>().future;
     if (launchError != null) throw launchError!;
     return launchDetails;
@@ -141,6 +143,7 @@ class _FakeFirebaseMessaging implements FirebaseMessaging {
   bool hangForeground = false;
   Object? initialError;
   bool hangInitial = false;
+  Completer<RemoteMessage?>? initialCompleter;
   RemoteMessage? initialMessage;
   bool foregroundConfigured = false;
 
@@ -157,6 +160,7 @@ class _FakeFirebaseMessaging implements FirebaseMessaging {
 
   @override
   Future<RemoteMessage?> getInitialMessage() async {
+    if (initialCompleter != null) return initialCompleter!.future;
     if (hangInitial) return Completer<RemoteMessage?>().future;
     if (initialError != null) throw initialError!;
     return initialMessage;
@@ -264,7 +268,7 @@ void _registerLocalNotifierTests() {
       expect(captured.single.tags['source'], 'local_notifications_channel');
     });
 
-    test('getLaunchPayload returns payload normally and fails open on throw or timeout', () async {
+    test('getLaunchPayload returns payload normally and fails open on throw', () async {
       final captured = _installCaptureSink();
       final okPlugin = _FakeFlnPlugin()
         ..launchDetails = const NotificationAppLaunchDetails(
@@ -284,16 +288,9 @@ void _registerLocalNotifierTests() {
         isNull,
       );
 
-      final hungPlugin = _FakeFlnPlugin()..hangLaunch = true;
-      expect(
-        await LocalNotifierImpl(plugin: hungPlugin, startupTimeout: _shortTimeout).getLaunchPayload(),
-        isNull,
-      );
-
-      expect(captured, hasLength(2));
-      expect(captured[0].error, isA<MissingPluginException>());
-      expect(captured[1].error, isA<TimeoutException>());
-      expect(captured.every((c) => c.tags['source'] == 'local_notifications_launch_payload'), isTrue);
+      expect(captured, hasLength(1));
+      expect(captured.single.error, isA<MissingPluginException>());
+      expect(captured.single.tags['source'], 'local_notifications_launch_payload');
     });
   });
 }
@@ -323,6 +320,49 @@ void _registerPushEnvTests() {
       expect(captured, isNotEmpty);
       expect(captured.first.error, isA<TimeoutException>());
       expect(captured.first.tags['section'], 'startup_notifications');
+    });
+
+    test('late SharedPreferences load is retained and persists pending asked flag and storage writes', () async {
+      final captured = _installCaptureSink();
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_deviceChannel, (_) async => {'notificationsAllowed': false});
+      push_env_io.debugLocalNotifierFactory = () => _FakeLocalNotifier();
+
+      final prefsCompleter = Completer<SharedPreferences>();
+      push_env_io.debugSharedPreferencesLoader = () => prefsCompleter.future;
+
+      await push_env_io.initPushStore();
+      expect(captured.any((c) => c.error is TimeoutException), isTrue);
+
+      await push_env_io.requestPermission();
+      push_env_io.writeStorage('pending_key', 'pending_val');
+
+      final prefs = await SharedPreferences.getInstance();
+      prefsCompleter.complete(prefs);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(prefs.getBool('church_portal_notif_asked'), isTrue);
+      expect(prefs.getString('pending_key'), 'pending_val');
+    });
+
+    test('late SharedPreferences load persists asked flag for subsequent requestPermission calls', () async {
+      _installCaptureSink();
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_deviceChannel, (_) async => {'notificationsAllowed': false});
+      push_env_io.debugLocalNotifierFactory = () => _FakeLocalNotifier();
+
+      final prefsCompleter = Completer<SharedPreferences>();
+      push_env_io.debugSharedPreferencesLoader = () => prefsCompleter.future;
+
+      await push_env_io.initPushStore();
+      final prefs = await SharedPreferences.getInstance();
+      prefsCompleter.complete(prefs);
+      await Future<void>.delayed(Duration.zero);
+
+      await push_env_io.requestPermission();
+      expect(prefs.getBool('church_portal_notif_asked'), isTrue);
     });
 
     test('refreshPermission fails open when Android diagnostics channel stalls', () async {
@@ -419,6 +459,29 @@ void _registerPushMessagingTests() {
       expect(captured[1].error, isA<PlatformException>());
       expect(captured.every((c) => c.tags['source'] == 'fcm_initial_message'), isTrue);
     });
+
+    test('routes late-arriving initial FCM message after startup timeout without discarding it', () async {
+      final captured = _installCaptureSink();
+      final routes = <String>[];
+      final initialCompleter = Completer<RemoteMessage?>();
+      final slowFcm = _FakeFirebaseMessaging()..initialCompleter = initialCompleter;
+
+      await PushMessaging.initialize(
+        onSelectRoute: routes.add,
+        messagingInstance: slowFcm,
+        timeout: _shortTimeout,
+      );
+
+      expect(routes, isEmpty);
+      expect(captured, hasLength(1));
+      expect(captured.single.error, isA<TimeoutException>());
+      expect(captured.single.tags['source'], 'fcm_initial_message');
+
+      initialCompleter.complete(const RemoteMessage(data: {'link': '/mass-schedule'}));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(routes, ['/mass-schedule']);
+    });
   });
 }
 
@@ -484,6 +547,39 @@ void _registerMainBootstrapTests() {
       expect(captured, hasLength(1));
       expect(captured.single.error, isA<TimeoutException>());
       expect(captured.single.tags['source'], 'pre_render_local_notifications');
+    });
+
+    test('pre-render bounds wait yet still navigates when cold-start launch payload arrives late', () async {
+      final captured = _installCaptureSink();
+      final navigated = <String>[];
+      final launchCompleter = Completer<NotificationAppLaunchDetails?>();
+      final plugin = _FakeFlnPlugin()..launchCompleter = launchCompleter;
+      final notifier = LocalNotifierImpl(plugin: plugin, startupTimeout: _shortTimeout);
+
+      await initNativeNotificationsPreRender(
+        platform: TargetPlatform.android,
+        notifier: notifier,
+        onNavigate: navigated.add,
+        timeout: _shortTimeout,
+      );
+
+      expect(navigated, isEmpty);
+      expect(captured, hasLength(1));
+      expect(captured.single.error, isA<TimeoutException>());
+      expect(captured.single.tags['source'], 'pre_render_local_notifications');
+
+      launchCompleter.complete(
+        const NotificationAppLaunchDetails(
+          true,
+          notificationResponse: NotificationResponse(
+            notificationResponseType: NotificationResponseType.selectedNotification,
+            payload: '/readings',
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(navigated, ['/readings']);
     });
 
     test('post-frame isolates failures so remaining steps still execute and routes FCM payload', () async {

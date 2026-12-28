@@ -191,7 +191,7 @@ class LocalNotifierImpl implements LocalNotifier {
   @override
   Future<String?> getLaunchPayload() async {
     try {
-      final details = await _plugin.getNotificationAppLaunchDetails().timeout(startupTimeout);
+      final details = await _plugin.getNotificationAppLaunchDetails();
       if (details != null && details.didNotificationLaunchApp) {
         return details.notificationResponse?.payload;
       }

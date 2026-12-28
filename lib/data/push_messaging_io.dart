@@ -323,19 +323,38 @@ class PushMessaging {
     }
   }
 
+  static void _routeInitialMessage(
+    RemoteMessage? initialMessage,
+    void Function(String route)? onSelectRoute,
+  ) {
+    if (initialMessage == null || initialMessage.data.isEmpty) return;
+    final route = notificationRouteFromPayload(jsonEncode(initialMessage.data));
+    if (route.isNotEmpty && route != '/') {
+      (onSelectRoute ?? _onSelectRoute)?.call(route);
+    }
+  }
+
   static Future<void> _resolveInitialMessage(
     FirebaseMessaging messaging,
     void Function(String route)? onSelectRoute,
     Duration timeout,
   ) async {
+    final Future<RemoteMessage?> pending;
     try {
-      final initialMessage = await messaging.getInitialMessage().timeout(timeout);
-      if (initialMessage != null && initialMessage.data.isNotEmpty) {
-        final route = notificationRouteFromPayload(jsonEncode(initialMessage.data));
-        if (route.isNotEmpty && route != '/') {
-          (onSelectRoute ?? _onSelectRoute)?.call(route);
-        }
-      }
+      pending = messaging.getInitialMessage();
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'fcm_initial_message');
+      return;
+    }
+
+    final handled = pending
+        .then<void>((initialMessage) => _routeInitialMessage(initialMessage, onSelectRoute))
+        .catchError((Object e, StackTrace st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'fcm_initial_message');
+    });
+
+    try {
+      await handled.timeout(timeout);
     } catch (e, st) {
       ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'fcm_initial_message');
     }

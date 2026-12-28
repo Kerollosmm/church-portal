@@ -152,8 +152,13 @@ Future<void> initNativeNotificationsPreRender({
   if (!_supportsLocalNotifications(target)) return;
   final navigate = onNavigate ?? navigateToNotification;
 
+  final setup = _runPreRenderLocalSetup(notifier ?? LocalNotifier(), navigate).catchError(
+    (Object e, StackTrace st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'pre_render_local_notifications');
+    },
+  );
   try {
-    await _runPreRenderLocalSetup(notifier ?? LocalNotifier(), navigate).timeout(timeout);
+    await setup.timeout(timeout);
   } catch (e, st) {
     ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'pre_render_local_notifications');
   }

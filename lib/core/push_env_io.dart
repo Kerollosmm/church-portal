@@ -18,6 +18,7 @@ const _pushAskedKey = 'church_portal_notif_asked';
 const Duration pushPermissionTimeout = Duration(seconds: 2);
 
 SharedPreferences? _prefs;
+int _prefsGeneration = 0;
 final Map<String, String> _memory = {};
 bool _memoryAsked = false;
 String _cachedPermission = 'default';
@@ -33,6 +34,7 @@ Future<SharedPreferences> Function()? debugSharedPreferencesLoader;
 
 @visibleForTesting
 void resetPushEnvForTest() {
+  _prefsGeneration++;
   _prefs = null;
   _memory.clear();
   _memoryAsked = false;
@@ -53,10 +55,56 @@ Future<void> initPushStore() async {
   }
 }
 
+void _adoptLoadedPrefs(SharedPreferences prefs, int generation) {
+  if (generation != _prefsGeneration) return;
+  _prefs = prefs;
+  _syncAskedFlagWithPrefs(prefs);
+  for (final entry in Map<String, String>.of(_memory).entries) {
+    _persistString(prefs, entry.key, entry.value);
+  }
+}
+
+void _syncAskedFlagWithPrefs(SharedPreferences prefs) {
+  if (_memoryAsked) {
+    try {
+      unawaited(prefs.setBool(_pushAskedKey, true).catchError((_) => false));
+    } catch (_) {}
+    return;
+  }
+  if (!getIsSupported() || _cachedPermission != 'default') return;
+  try {
+    if (prefs.getBool(_pushAskedKey) == true) _cachedPermission = 'denied';
+  } catch (_) {}
+}
+
+void _persistString(SharedPreferences prefs, String key, String value) {
+  try {
+    unawaited(prefs.setString(key, value).catchError((_) => false));
+  } catch (_) {}
+}
+
 Future<void> _initPushStoreInternal(Duration timeout) async {
+  final generation = _prefsGeneration;
+  final Future<SharedPreferences> prefsFuture;
   try {
     final loadPrefs = debugSharedPreferencesLoader ?? SharedPreferences.getInstance;
-    _prefs = await loadPrefs().timeout(timeout);
+    prefsFuture = loadPrefs();
+  } catch (e, st) {
+    ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_store_prefs');
+    await refreshPermission();
+    return;
+  }
+
+  final handled = prefsFuture
+      .then<void>((prefs) => _adoptLoadedPrefs(prefs, generation))
+      .catchError((Object e, StackTrace st) {
+    if (generation == _prefsGeneration) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_store_prefs');
+    }
+  });
+
+  try {
+    await handled.timeout(timeout);
   } catch (e, st) {
     ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_store_prefs');
     if (e is TimeoutException) return;
@@ -134,7 +182,8 @@ Future<String> requestPermission() async {
 
   bool granted = false;
   try {
-    granted = await LocalNotifier().requestPermissions();
+    final notifier = debugLocalNotifierFactory?.call() ?? LocalNotifier();
+    granted = await notifier.requestPermissions();
   } catch (_) {}
 
   if (!granted) {
