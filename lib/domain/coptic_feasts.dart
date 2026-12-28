@@ -202,7 +202,17 @@ CopticFast? copticFastOn(DateTime date) {
   return null;
 }
 
+bool _isPreKiahkNativityFast(CopticDate c) => c.month == 3 && c.day >= 16;
+
 bool _isKiahkSeason(CopticDate c) => c.month == 4 && c.day < _nativityStartKiahkDay(c.year);
+
+bool _isNativitySeason(CopticDate c) =>
+    (c.month == 4 && c.day >= _nativityStartKiahkDay(c.year)) || (c.month == 5 && c.day == 1);
+
+bool _isEpiphanySeason(CopticDate c) =>
+    _isEpiphanyParamoun(c) || (c.month == 5 && c.day >= 10 && c.day <= 12);
+
+bool _isNayrouzSeason(CopticDate c) => c.month == 1 && c.day >= 1 && c.day <= 17;
 
 bool _isVirginMarySeason(CopticDate c) => c.month == 12 && c.day <= 16;
 
@@ -211,18 +221,25 @@ bool _isVirginMarySeason(CopticDate c) => c.month == 12 && c.day <= 16;
 /// computus without Firestore or network access.
 ///
 /// Returns one of [SeasonKeys.holyWeek], [SeasonKeys.greatLent],
-/// [SeasonKeys.pascha], [SeasonKeys.apostles], [SeasonKeys.marian], or
-/// [SeasonKeys.kiahk], or `null` during Ordinary Time.
+/// [SeasonKeys.jonahFast], [SeasonKeys.pascha], [SeasonKeys.apostles],
+/// [SeasonKeys.marian], [SeasonKeys.nayrouz], [SeasonKeys.fast],
+/// [SeasonKeys.kiahk], [SeasonKeys.nativity], or [SeasonKeys.epiphany], or
+/// `null` during Ordinary Time.
 String? localLiturgicalSeasonKey(DateTime date) {
   final d = DateTime.utc(date.year, date.month, date.day);
   final c = CopticDate.fromGregorian(d);
   final easterOffset = d.difference(orthodoxEaster(d.year)).inDays;
   if (easterOffset >= -8 && easterOffset <= -1) return SeasonKeys.holyWeek;
   if (easterOffset >= -55 && easterOffset <= -9) return SeasonKeys.greatLent;
+  if (easterOffset >= -69 && easterOffset <= -66) return SeasonKeys.jonahFast;
   if (easterOffset >= 0 && easterOffset <= 49) return SeasonKeys.pascha;
   if (_isApostlesFast(easterOffset, c)) return SeasonKeys.apostles;
   if (_isVirginMarySeason(c)) return SeasonKeys.marian;
+  if (_isNayrouzSeason(c)) return SeasonKeys.nayrouz;
+  if (_isPreKiahkNativityFast(c)) return SeasonKeys.fast;
   if (_isKiahkSeason(c)) return SeasonKeys.kiahk;
+  if (_isNativitySeason(c)) return SeasonKeys.nativity;
+  if (_isEpiphanySeason(c)) return SeasonKeys.epiphany;
   return null;
 }
 

@@ -167,6 +167,100 @@ void _registerSuggestionTests() {
       }
     });
 
+    test('adapts to all 13 canonical liturgical SeasonKeys with bilingual non-default chips and section gating', () {
+      final defaultAr = defaultAssistantSuggestions(arabic: true, enabled: _allEnabled);
+      final defaultEn = defaultAssistantSuggestions(arabic: false, enabled: _allEnabled);
+      final liturgicalKeys = [for (final k in SeasonKeys.all) if (k != SeasonKeys.summer) k];
+      expect(liturgicalKeys, hasLength(13));
+
+      for (final key in liturgicalKeys) {
+        final ar = defaultAssistantSuggestions(arabic: true, enabled: _allEnabled, activeSeasonKeys: [key]);
+        final en = defaultAssistantSuggestions(arabic: false, enabled: _allEnabled, activeSeasonKeys: [key]);
+        expect(ar, isNotEmpty, reason: '$key ar');
+        expect(en, isNotEmpty, reason: '$key en');
+        expect(ar, isNot(equals(defaultAr)), reason: '$key ar should not fall back to defaults');
+        expect(en, isNot(equals(defaultEn)), reason: '$key en should not fall back to defaults');
+        expect(ar.join('\n'), isNot(contains('مدارس الأحد')), reason: '$key ar should omit Sunday school default');
+        expect(en.join('\n'), isNot(contains('Sunday school')), reason: '$key en should omit Sunday school default');
+
+        // Section gating: disabling all sections yields empty list; disabling schedule removes schedule prompts.
+        expect(
+          defaultAssistantSuggestions(arabic: true, enabled: (_) => false, activeSeasonKeys: [key]),
+          isEmpty,
+          reason: '$key disabled all',
+        );
+        final withoutSchedule = defaultAssistantSuggestions(
+          arabic: false,
+          enabled: (section) => section != Sections.schedule,
+          activeSeasonKeys: [key],
+        );
+        expect(withoutSchedule.length, lessThan(en.length), reason: '$key schedule gating');
+      }
+
+      // Summer (non-liturgical) still falls back to default suggestions.
+      expect(
+        defaultAssistantSuggestions(arabic: false, enabled: _allEnabled, activeSeasonKeys: const [SeasonKeys.summer]),
+        equals(defaultEn),
+      );
+    });
+
+    test('adapts to newly added seasons, custom revival_* fallback, priority order, and contactForm gating', () {
+      const cases = [
+        (true, SeasonKeys.nativity, 'عيد الميلاد'),
+        (false, SeasonKeys.nativity, 'Nativity Eve'),
+        (true, SeasonKeys.epiphany, 'اللقان'),
+        (false, SeasonKeys.epiphany, 'Lakkan'),
+        (true, SeasonKeys.nayrouz, 'عيد النيروز'),
+        (false, SeasonKeys.nayrouz, 'Nayrouz'),
+        (true, SeasonKeys.fast, 'قداسات الصوم'),
+        (false, SeasonKeys.fast, 'wedding hall booking'),
+        (true, SeasonKeys.jonahFast, 'صوم يونان'),
+        (false, SeasonKeys.jonahFast, "Jonah's Fast"),
+        (true, SeasonKeys.revivalMaximus, 'مكسيموس ودوماديوس'),
+        (false, SeasonKeys.revivalMaximus, 'St. Maximus & Domadius'),
+        (true, SeasonKeys.revivalMoses, 'الأنبا موسى الأسود'),
+        (false, SeasonKeys.revivalMoses, 'St. Moses the Black'),
+        (true, 'revival_george', 'نهضة وقداسات الكنيسة'),
+        (false, 'revival_george', 'evening revival'),
+      ];
+      for (final (arabic, key, expected) in cases) {
+        final result = defaultAssistantSuggestions(
+          arabic: arabic,
+          enabled: _allEnabled,
+          activeSeasonKeys: [key],
+        );
+        expect(result.join('\n'), contains(expected), reason: '$key ($arabic)');
+      }
+
+      // Liturgical priority: holy_week beats major feasts, major feasts beat fasts and revivals.
+      expect(
+        defaultAssistantSuggestions(
+          arabic: false,
+          enabled: _allEnabled,
+          activeSeasonKeys: const [SeasonKeys.revivalMaximus, SeasonKeys.nativity, SeasonKeys.holyWeek],
+        ).join('\n'),
+        contains('Pascha'),
+      );
+      expect(
+        defaultAssistantSuggestions(
+          arabic: false,
+          enabled: _allEnabled,
+          activeSeasonKeys: const [SeasonKeys.revivalMaximus, SeasonKeys.fast, SeasonKeys.nativity],
+        ).join('\n'),
+        contains('Nativity Eve'),
+      );
+
+      // Disabling Sections.contactForm hides the wedding hall lockout chip during fast and jonah_fast.
+      for (final key in const [SeasonKeys.fast, SeasonKeys.jonahFast]) {
+        final noForm = defaultAssistantSuggestions(
+          arabic: false,
+          enabled: (section) => section != Sections.contactForm,
+          activeSeasonKeys: [key],
+        );
+        expect(noForm.join('\n'), isNot(contains('wedding hall')), reason: '$key contactForm gating');
+      }
+    });
+
     test('returns default suggestions when no special season is active and respects section gating', () {
       final defaultsEn = defaultAssistantSuggestions(arabic: false, enabled: _allEnabled);
       expect(defaultsEn, containsAll(["What are tomorrow's liturgy times?", 'Sunday school schedule']));
