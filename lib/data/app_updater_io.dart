@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/app_config.dart';
 import '../domain/app_update.dart';
+import '../domain/error_privacy.dart';
 import 'error_reporting.dart';
 
 export '../domain/app_update.dart'
@@ -112,19 +113,19 @@ class PlatformAppUpdater {
       return match ?? false;
     } catch (e, st) {
       // Fail closed (PR B §3.3): no proven certificate match → never launch the installer.
-      ErrorReporting.capture(
-        e,
-        st,
-        section: 'app_update',
-        source: 'verify_apk_signature',
-      );
+      _reportUpdateError(e, st, source: 'verify_apk_signature', localFilePath: filePath);
       return false;
     }
   }
 
   /// Launches the native package installer intent for the given APK file path.
   Future<void> installApk(String filePath) async {
-    await channel.invokeMethod<void>('installApk', {'filePath': filePath});
+    try {
+      await channel.invokeMethod<void>('installApk', {'filePath': filePath});
+    } catch (e, st) {
+      _reportUpdateError(e, st, source: 'install_apk', localFilePath: filePath);
+      rethrow;
+    }
   }
 
   /// Resolves the local cache directory used for update files.
@@ -170,6 +171,74 @@ class PlatformAppUpdater {
     ];
   }
 
+  static const List<String> _connectivityErrorMarkers = <String>[
+    'socketexception',
+    'failed host lookup',
+    'network is unreachable',
+    'connection refused',
+    'connection reset',
+    'connection closed before full header',
+    'software caused connection abort',
+    'no route to host',
+    'offline',
+  ];
+
+  static bool _isConnectivityError(Object error) {
+    if (error is SocketException || error is TimeoutException) return true;
+    final text = error.toString().toLowerCase();
+    return _connectivityErrorMarkers.any(text.contains);
+  }
+
+  static String _scrubLocalPath(String message, String? localFilePath) {
+    var sanitized = scrubText(message);
+    if (localFilePath != null && localFilePath.isNotEmpty) {
+      sanitized = sanitized.replaceAll(localFilePath, '[path]');
+    }
+    return sanitized;
+  }
+
+  static Object _sanitizeErrorForReporting(Object error, {String? localFilePath}) {
+    if (error is PlatformException) {
+      return PlatformException(
+        code: error.code,
+        message: error.message == null ? null : _scrubLocalPath(error.message!, localFilePath),
+      );
+    }
+    if (error is HttpException) {
+      return HttpException(_scrubLocalPath(error.message, localFilePath));
+    }
+    if (error is FileSystemException) {
+      return FileSystemException(_scrubLocalPath(error.message, localFilePath));
+    }
+    if (error is UpdateIntegrityException) {
+      return UpdateIntegrityException(_scrubLocalPath(error.message, localFilePath));
+    }
+    return error;
+  }
+
+  static void _reportUpdateError(
+    Object error,
+    StackTrace stack, {
+    required String source,
+    String? localFilePath,
+  }) {
+    ErrorReporting.capture(
+      _sanitizeErrorForReporting(error, localFilePath: localFilePath),
+      stack,
+      section: 'app_update',
+      source: source,
+    );
+  }
+
+  Future<(UpdateManifest, Uri)> _parseManifestResponse(
+    HttpClientResponse response,
+    Uri uri,
+  ) async {
+    final body = await response.transform(utf8.decoder).join();
+    final decoded = jsonDecode(body);
+    return (parseAppReleaseManifestJson(decoded), uri);
+  }
+
   Future<(UpdateManifest, Uri)?> _fetchSingleManifest(
     HttpClient client,
     String targetUrl,
@@ -183,13 +252,24 @@ class PlatformAppUpdater {
         final response = await request.close();
         if (response.statusCode != HttpStatus.ok) {
           await response.drain<void>();
+          _reportUpdateError(
+            HttpException('Manifest request failed with status ${response.statusCode}'),
+            StackTrace.current,
+            source: 'manifest_http_status',
+          );
           return null;
         }
-        final body = await response.transform(utf8.decoder).join();
-        final decoded = jsonDecode(body);
-        return (parseAppReleaseManifestJson(decoded), uri);
+        try {
+          return await _parseManifestResponse(response, uri);
+        } on FormatException catch (e, st) {
+          _reportUpdateError(e, st, source: 'manifest_parse');
+          return null;
+        }
       }().timeout(attemptTimeout);
-    } catch (_) {
+    } catch (e, st) {
+      if (!_isConnectivityError(e)) {
+        _reportUpdateError(e, st, source: 'manifest_fetch');
+      }
       return null;
     }
   }
@@ -200,7 +280,10 @@ class PlatformAppUpdater {
     try {
       client = clientFactory != null ? clientFactory!() : HttpClient();
       client.connectionTimeout = timeout;
-    } catch (_) {
+    } catch (e, st) {
+      if (!_isConnectivityError(e)) {
+        _reportUpdateError(e, st, source: 'manifest_fetch');
+      }
       return null;
     }
     try {
@@ -301,6 +384,24 @@ class PlatformAppUpdater {
 
   /// Streams progress while downloading an APK update with HTTP Range resumption.
   Stream<UpdateDownloadProgress> downloadUpdate(
+    ApkAsset asset, {
+    required int build,
+    void Function()? onCancel,
+  }) async* {
+    try {
+      await for (final progress in _downloadUpdateInternal(asset, build: build, onCancel: onCancel)) {
+        yield progress;
+      }
+    } on UpdateIntegrityException catch (e, st) {
+      _reportUpdateError(e, st, source: 'download_integrity');
+      rethrow;
+    } catch (e, st) {
+      _reportUpdateError(e, st, source: 'download');
+      rethrow;
+    }
+  }
+
+  Stream<UpdateDownloadProgress> _downloadUpdateInternal(
     ApkAsset asset, {
     required int build,
     void Function()? onCancel,
@@ -462,10 +563,27 @@ class PlatformAppUpdater {
     return digestAccumulator.value.toString();
   }
 
+  Future<void> _deleteRejectedCachedApk(String filePath) async {
+    if (filePath.isEmpty) return;
+    try {
+      final file = File(filePath);
+      if (!file.existsSync()) return;
+      final updatesDir = await getUpdatesDirectory();
+      final canonicalDir = updatesDir.resolveSymbolicLinksSync();
+      final canonicalFile = file.resolveSymbolicLinksSync();
+      final dirPrefix = canonicalDir.endsWith(Platform.pathSeparator)
+          ? canonicalDir
+          : '$canonicalDir${Platform.pathSeparator}';
+      if (!canonicalFile.startsWith(dirPrefix)) return;
+      await file.delete();
+    } catch (_) {}
+  }
+
   /// Verifies signature, checks install permissions, and triggers APK installation.
   Future<void> installDownloadedUpdate(String filePath, {String? expectedCertSha256}) async {
     final validSignature = await verifyApkSignature(filePath, expectedCertSha256: expectedCertSha256);
     if (!validSignature) {
+      await _deleteRejectedCachedApk(filePath);
       const error = UpdateSignatureException('APK signature does not match installed application');
       ErrorReporting.capture(
         error,

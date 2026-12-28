@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:church_portal/data/app_updater_io.dart' show PlatformAppUpdater;
+import 'package:church_portal/data/error_reporting.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -35,6 +37,7 @@ void main() {
   });
 
   tearDown(() async {
+    ErrorReporting.debugSink = null;
     await testServer.close(force: true);
     if (tempDir.existsSync()) {
       await tempDir.delete(recursive: true);
@@ -928,6 +931,416 @@ void main() {
       expect(fakeUpdater.installCalls, 1);
     });
   });
+
+  group('Post-upgrade cleanup, signature deletion, and updater telemetry', () {
+    test('updateDecisionProvider invokes cleanupStaleUpdates when up to date or null and skips when update is pending',
+        () async {
+      var cleanupCalls = 0;
+      UpdateDecision? nextDecision = UpdateDecision.none;
+      var throwOnCleanup = false;
+
+      final updater = _CleanupTrackingUpdater(
+        onCheck: (_) async => nextDecision,
+        onCleanup: () async {
+          cleanupCalls++;
+          if (throwOnCleanup) throw StateError('disk error');
+        },
+      );
+
+      // 1. UpdateDecision.none triggers cleanup.
+      final containerNone = ProviderContainer(
+        overrides: [
+          appUpdaterProvider.overrideWithValue(updater),
+          currentAppBuildProvider.overrideWith((ref) async => 10),
+        ],
+      );
+      addTearDown(containerNone.dispose);
+      final decisionNone = await containerNone.read(updateDecisionProvider.future);
+      await Future<void>.delayed(Duration.zero);
+      expect(decisionNone, same(UpdateDecision.none));
+      expect(cleanupCalls, 1);
+
+      // 2. null decision triggers cleanup and tolerates cleanup errors.
+      nextDecision = null;
+      throwOnCleanup = true;
+      final containerNull = ProviderContainer(
+        overrides: [
+          appUpdaterProvider.overrideWithValue(updater),
+          currentAppBuildProvider.overrideWith((ref) async => 10),
+        ],
+      );
+      addTearDown(containerNull.dispose);
+      final decisionNull = await containerNull.read(updateDecisionProvider.future);
+      await Future<void>.delayed(Duration.zero);
+      expect(decisionNull, isNull);
+      expect(cleanupCalls, 2);
+
+      // 3. Pending update does NOT invoke cleanupStaleUpdates.
+      throwOnCleanup = false;
+      nextDecision = const UpdateDecision(
+        hasUpdate: true,
+        targetBuild: 11,
+        targetVersion: '1.1.0',
+        asset: ApkAsset(url: 'https://example.com/app.apk', sha256: 'abc', size: 1000),
+      );
+      final containerPending = ProviderContainer(
+        overrides: [
+          appUpdaterProvider.overrideWithValue(updater),
+          currentAppBuildProvider.overrideWith((ref) async => 10),
+        ],
+      );
+      addTearDown(containerPending.dispose);
+      final decisionPending = await containerPending.read(updateDecisionProvider.future);
+      await Future<void>.delayed(Duration.zero);
+      expect(decisionPending?.hasUpdate, isTrue);
+      expect(cleanupCalls, 2);
+    });
+
+    test('updateDecisionProvider deletes stale APK and .part files on disk when installed build is current', () async {
+      final updatesDir = Directory('${tempDir.path}/updates')..createSync(recursive: true);
+      final staleApk = File('${updatesDir.path}/church-portal-8.apk')..writeAsStringSync('old-apk');
+      final stalePart = File('${updatesDir.path}/church-portal-8.apk.part')..writeAsStringSync('old-part');
+      final nonApk = File('${updatesDir.path}/keep.txt')..writeAsStringSync('keep');
+
+      testServer.listen((HttpRequest request) {
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({
+            'schema': 1,
+            'version': '1.0.8',
+            'build': 8,
+            'minSupportedBuild': 1,
+            'publishedAt': '2026-12-20T10:00:00Z',
+            'notesAr': '',
+            'notesEn': '',
+            'certSha256': '',
+            'apks': {
+              'arm64-v8a': {
+                'url': 'https://example.com/app.apk',
+                'sha256': sampleSha256,
+                'size': samplePayload.length,
+              },
+            },
+          }))
+          ..close();
+      });
+
+      final updater = _SupportedAppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'http://${testServer.address.host}:${testServer.port}/version.json',
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appUpdaterProvider.overrideWithValue(updater),
+          currentAppBuildProvider.overrideWith((ref) async => 8),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final decision = await container.read(updateDecisionProvider.future);
+      // Allow the non-blocking cleanup microtask to complete.
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(decision?.hasUpdate, isFalse);
+      expect(staleApk.existsSync(), isFalse);
+      expect(stalePart.existsSync(), isFalse);
+      expect(nonApk.existsSync(), isTrue);
+    });
+
+    test('installDownloadedUpdate deletes signature-rejected cached APK so retry fetches fresh copy', () async {
+      var downloadRequests = 0;
+      testServer.listen((HttpRequest request) {
+        downloadRequests++;
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..add(samplePayload)
+          ..close();
+      });
+
+      const channel = MethodChannel('church_portal/installer_sig_delete_test');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'verifyApkSignature') return false;
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final updater = AppUpdater(channel: channel, cacheDirectory: tempDir);
+      final asset = ApkAsset(
+        url: 'http://${testServer.address.host}:${testServer.port}/church-portal.apk',
+        sha256: sampleSha256,
+        size: samplePayload.length,
+      );
+
+      final firstEvents = await updater.downloadUpdate(asset, build: 201).toList();
+      final cachedPath = firstEvents.last.filePath!;
+      expect(downloadRequests, 1);
+      expect(File(cachedPath).existsSync(), isTrue);
+
+      await expectLater(
+        updater.installDownloadedUpdate(cachedPath),
+        throwsA(isA<UpdateSignatureException>()),
+      );
+      expect(File(cachedPath).existsSync(), isFalse);
+
+      // Retrying download must hit the server again instead of returning the rejected cached file.
+      final retryEvents = await updater.downloadUpdate(asset, build: 201).toList();
+      expect(retryEvents.last.isDone, isTrue);
+      expect(downloadRequests, 2);
+
+      // Files outside cacheDir/updates/ must NOT be deleted on signature failure.
+      final outsideFile = File('${tempDir.path}/outside.apk')..writeAsStringSync('keep');
+      await expectLater(
+        updater.installDownloadedUpdate(outsideFile.path),
+        throwsA(isA<UpdateSignatureException>()),
+      );
+      expect(outsideFile.existsSync(), isTrue);
+    });
+
+    test('checkForUpdate reports non-200 status, parse error, and fetch error while suppressing offline errors',
+        () async {
+      final captured = <(Object, Map<String, String>)>[];
+      ErrorReporting.debugSink = (err, _, tags) => captured.add((err, tags));
+
+      var mode = 'status503';
+      testServer.listen((HttpRequest request) {
+        if (mode == 'status503') {
+          request.response
+            ..statusCode = HttpStatus.serviceUnavailable
+            ..write('Service Unavailable')
+            ..close();
+        } else if (mode == 'invalidJson') {
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            ..write('{not valid json')
+            ..close();
+        } else {
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({'schema': 99, 'version': '', 'build': 0, 'apks': 'bad'}))
+            ..close();
+        }
+      });
+
+      final manifestUrl = 'http://${testServer.address.host}:${testServer.port}/version.json?token=secret123';
+      final updater = AppUpdater(cacheDirectory: tempDir, defaultManifestUrl: manifestUrl);
+
+      // 1. Non-200 manifest status
+      expect(await updater.checkForUpdate(currentBuild: 1), same(UpdateDecision.none));
+      expect(captured.length, 1);
+      expect(captured.last.$2['section'], 'app_update');
+      expect(captured.last.$2['source'], 'manifest_http_status');
+      expect(captured.last.$1.toString(), isNot(contains('secret123')));
+
+      // 2. Invalid JSON body
+      captured.clear();
+      mode = 'invalidJson';
+      expect(await updater.checkForUpdate(currentBuild: 1), same(UpdateDecision.none));
+      expect(captured.length, 1);
+      expect(captured.last.$2['section'], 'app_update');
+      expect(captured.last.$2['source'], 'manifest_parse');
+
+      // 3. Schema parse error
+      captured.clear();
+      mode = 'badSchema';
+      expect(await updater.checkForUpdate(currentBuild: 1), same(UpdateDecision.none));
+      expect(captured.length, 1);
+      expect(captured.last.$2['section'], 'app_update');
+      expect(captured.last.$2['source'], 'manifest_parse');
+
+      // 4. Non-connectivity fetch error
+      captured.clear();
+      final brokenClientUpdater = AppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'https://example.com/version.json',
+        clientFactory: () => throw StateError('TLS store unavailable'),
+      );
+      expect(await brokenClientUpdater.checkForUpdate(currentBuild: 1), same(UpdateDecision.none));
+      expect(captured.length, 1);
+      expect(captured.last.$2['section'], 'app_update');
+      expect(captured.last.$2['source'], 'manifest_fetch');
+
+      // 5. Expected offline SocketException stays quiet (0 events)
+      captured.clear();
+      final offlineUpdater = AppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'https://example.com/version.json',
+        clientFactory: () => throw const SocketException('Failed host lookup'),
+      );
+      expect(await offlineUpdater.checkForUpdate(currentBuild: 1), same(UpdateDecision.none));
+      expect(captured, isEmpty);
+    });
+
+    test('downloadUpdate reports integrity, HTTP status, and timeout failures once with expected sources', () async {
+      final captured = <(Object, Map<String, String>)>[];
+      ErrorReporting.debugSink = (err, _, tags) => captured.add((err, tags));
+
+      var return500 = false;
+      testServer.listen((HttpRequest request) {
+        if (return500) {
+          request.response
+            ..statusCode = HttpStatus.internalServerError
+            ..close();
+          return;
+        }
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..add(samplePayload)
+          ..close();
+      });
+
+      final updater = AppUpdater(cacheDirectory: tempDir);
+
+      // 1. Integrity mismatch -> source: download_integrity
+      final badHashAsset = ApkAsset(
+        url: 'http://${testServer.address.host}:${testServer.port}/church-portal.apk',
+        sha256: '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff',
+        size: samplePayload.length,
+      );
+      await expectLater(
+        updater.downloadUpdate(badHashAsset, build: 301).drain(),
+        throwsA(isA<UpdateIntegrityException>()),
+      );
+      expect(captured.length, 1);
+      expect(captured.single.$1, isA<UpdateIntegrityException>());
+      expect(captured.single.$2['section'], 'app_update');
+      expect(captured.single.$2['source'], 'download_integrity');
+
+      // 2. HTTP 500 -> source: download
+      captured.clear();
+      return500 = true;
+      final validAsset = ApkAsset(
+        url: 'http://${testServer.address.host}:${testServer.port}/church-portal.apk?token=secret999',
+        sha256: sampleSha256,
+        size: samplePayload.length,
+      );
+      await expectLater(
+        updater.downloadUpdate(validAsset, build: 302).drain(),
+        throwsA(isA<HttpException>()),
+      );
+      expect(captured.length, 1);
+      expect(captured.single.$1, isA<HttpException>());
+      expect(captured.single.$2['section'], 'app_update');
+      expect(captured.single.$2['source'], 'download');
+      expect(captured.single.$1.toString(), isNot(contains('secret999')));
+
+      // 3. Download timeout -> source: download
+      captured.clear();
+      final stalledSockets = <Socket>[];
+      final stalledServer = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      stalledServer.listen((socket) {
+        stalledSockets.add(socket);
+        socket.write(
+          'HTTP/1.1 200 OK\r\n'
+          'Content-Type: application/octet-stream\r\n'
+          'Content-Length: ${samplePayload.length}\r\n'
+          '\r\n',
+        );
+        socket.add(samplePayload.sublist(0, 4));
+      });
+      addTearDown(() async {
+        for (final s in stalledSockets) {
+          s.destroy();
+        }
+        await stalledServer.close();
+      });
+
+      final timeoutUpdater = AppUpdater(
+        cacheDirectory: tempDir,
+        downloadTimeout: const Duration(milliseconds: 100),
+      );
+      final stalledAsset = ApkAsset(
+        url: 'http://${stalledServer.address.host}:${stalledServer.port}/church-portal.apk',
+        sha256: sampleSha256,
+        size: samplePayload.length,
+      );
+      await expectLater(
+        timeoutUpdater.downloadUpdate(stalledAsset, build: 303).drain(),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(captured.length, 1);
+      expect(captured.single.$1, isA<TimeoutException>());
+      expect(captured.single.$2['section'], 'app_update');
+      expect(captured.single.$2['source'], 'download');
+    });
+
+    test('installApk, signature mismatch, and verifyApkSignature each emit one scrubbed event without duplicates',
+        () async {
+      final captured = <(Object, Map<String, String>)>[];
+      ErrorReporting.debugSink = (err, _, tags) => captured.add((err, tags));
+
+      const channel = MethodChannel('church_portal/installer_telemetry_test');
+      var verifyMode = 'ok';
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'verifyApkSignature') {
+          if (verifyMode == 'throw') {
+            throw PlatformException(
+              code: 'VERIFY_ERR',
+              message: 'Failed on ${call.arguments['filePath']} for user@example.com',
+            );
+          }
+          return verifyMode == 'ok';
+        }
+        if (call.method == 'canRequestPackageInstalls') return true;
+        if (call.method == 'installApk') {
+          throw PlatformException(
+            code: 'INSTALL_ERR',
+            message: 'Cannot open ${call.arguments['filePath']} for user@example.com',
+          );
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final updater = AppUpdater(channel: channel, cacheDirectory: tempDir);
+      final apkPath = '${tempDir.path}/updates/church-portal-401.apk';
+
+      // 1. installApk PlatformException via installDownloadedUpdate -> 1 event, source: install_apk, path & email scrubbed
+      await expectLater(
+        updater.installDownloadedUpdate(apkPath),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(captured.length, 1);
+      expect(captured.single.$1, isA<PlatformException>());
+      expect(captured.single.$2['section'], 'app_update');
+      expect(captured.single.$2['source'], 'install_apk');
+      expect(captured.single.$1.toString(), isNot(contains(apkPath)));
+      expect(captured.single.$1.toString(), isNot(contains('user@example.com')));
+
+      // 2. Signature mismatch -> 1 event, source: signature_verification (no duplicate)
+      captured.clear();
+      verifyMode = 'mismatch';
+      await expectLater(
+        updater.installDownloadedUpdate(apkPath),
+        throwsA(isA<UpdateSignatureException>()),
+      );
+      expect(captured.length, 1);
+      expect(captured.single.$1, isA<UpdateSignatureException>());
+      expect(captured.single.$2['section'], 'app_update');
+      expect(captured.single.$2['source'], 'signature_verification');
+
+      // 3. verifyApkSignature channel failure -> 1 event, source: verify_apk_signature, path & email scrubbed
+      captured.clear();
+      verifyMode = 'throw';
+      expect(await updater.verifyApkSignature(apkPath), isFalse);
+      expect(captured.length, 1);
+      expect(captured.single.$1, isA<PlatformException>());
+      expect(captured.single.$2['section'], 'app_update');
+      expect(captured.single.$2['source'], 'verify_apk_signature');
+      expect(captured.single.$1.toString(), isNot(contains(apkPath)));
+      expect(captured.single.$1.toString(), isNot(contains('user@example.com')));
+    });
+  });
 }
 
 class _RealHttpOverrides extends HttpOverrides {}
@@ -984,4 +1397,25 @@ class _FakeResumeAppUpdater extends AppUpdater {
   Future<void> installDownloadedUpdate(String filePath, {String? expectedCertSha256}) async {
     installCalls++;
   }
+}
+
+class _CleanupTrackingUpdater extends AppUpdater {
+  final Future<UpdateDecision?> Function(int currentBuild) onCheck;
+  final Future<void> Function() onCleanup;
+
+  _CleanupTrackingUpdater({required this.onCheck, required this.onCleanup});
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<UpdateDecision?> checkForUpdate({
+    required int currentBuild,
+    int? installApkBuild,
+    String? manifestUrl,
+  }) =>
+      onCheck(currentBuild);
+
+  @override
+  Future<void> cleanupStaleUpdates({int? keepBuild}) => onCleanup();
 }
