@@ -7,6 +7,7 @@ import '../config/app_config.dart';
 import '../domain/cairo_time.dart';
 import '../domain/readings.dart';
 import '../domain/reminders.dart';
+import 'error_reporting.dart';
 import 'firestore_readings_reader.dart';
 
 /// Outcome of [ReadingsStore.fetchReadings].
@@ -57,7 +58,11 @@ class ReadingsStore {
   final bool _ownsClient;
   final String _baseUrl;
   final String _katamerosApiBase;
-  final FirestoreReadingReader _firestoreReader;
+  final FirestoreReadingReader? _firestoreReader;
+  @visibleForTesting
+  final Future<Map<String, dynamic>?> Function(String dateIso, {Duration timeout})? firestoreTimedReader;
+  @visibleForTesting
+  final Stopwatch Function()? stopwatchFactory;
   final bool Function()? isOffline;
   final Future<void> Function()? yieldBetweenDays;
   @visibleForTesting
@@ -79,6 +84,8 @@ class ReadingsStore {
     String? baseUrl,
     String? katamerosApiBase,
     FirestoreReadingReader? firestoreReader,
+    this.firestoreTimedReader,
+    this.stopwatchFactory,
     this.isOffline,
     this.yieldBetweenDays,
     this.cacheWriter,
@@ -88,10 +95,41 @@ class ReadingsStore {
         _ownsClient = client == null,
         _baseUrl = _trimSlash(baseUrl ?? AppConfig.dataOrigin),
         _katamerosApiBase = _trimSlash(katamerosApiBase ?? defaultKatamerosApiBase),
-        _firestoreReader = firestoreReader ?? _defaultFirestoreReader;
+        // ignore: prefer_initializing_formals
+        _firestoreReader = firestoreReader;
 
-  static Future<Map<String, dynamic>?> _defaultFirestoreReader(String dateIso) =>
-      readFirestoreReadingDoc(dateIso, timeout: fetchTimeout);
+  static const List<String> _connectivityErrorMarkers = [
+    'socketexception',
+    'failed host lookup',
+    'network is unreachable',
+    'connection refused',
+    'connection reset',
+    'failed to fetch',
+    'xmlhttprequest',
+    'unavailable',
+    'offline',
+  ];
+
+  /// Returns `true` when [error] represents a transient connectivity/timeout failure.
+  static bool isConnectivityError(Object error) {
+    if (error is TimeoutException || error is http.ClientException) return true;
+    if (error is FormatException) return false;
+    final text = error.toString().toLowerCase();
+    return _connectivityErrorMarkers.any(text.contains);
+  }
+
+  void _reportFailure(Object error, StackTrace stack, String source) {
+    if (_currentlyOffline || isConnectivityError(error)) return;
+    ErrorReporting.capture(error, stack, section: 'content:readings', source: source);
+  }
+
+  Future<Map<String, dynamic>?> _readFirestoreDoc(String dateIso, Duration timeout) {
+    final timedReader = firestoreTimedReader;
+    if (timedReader != null) return timedReader(dateIso, timeout: timeout);
+    final customReader = _firestoreReader;
+    if (customReader != null) return customReader(dateIso).timeout(timeout);
+    return readFirestoreReadingDoc(dateIso, timeout: timeout);
+  }
 
   static String _trimSlash(String url) => url.endsWith('/') ? url.substring(0, url.length - 1) : url;
 
@@ -224,12 +262,15 @@ class ReadingsStore {
   Future<ReadingsFetchResult?> _fetchHostingTier(
     String dateIso,
     SharedPreferences prefs,
-    bool Function() isTimedOut, {
+    bool Function() isTimedOut,
+    Duration Function() remainingBudget, {
     Future<void> Function()? beforePersist,
   }) async {
+    final remaining = remainingBudget();
+    if (remaining <= Duration.zero || isTimedOut()) return const ReadingsNetworkError();
     try {
       final url = Uri.parse('$_baseUrl/data/readings/$dateIso.json');
-      final res = await _client.get(url, headers: const {'Accept': 'application/json'});
+      final res = await _client.get(url, headers: const {'Accept': 'application/json'}).timeout(remaining);
       if (isTimedOut()) return const ReadingsNetworkError();
       if (res.statusCode == 200) {
         final body = utf8.decode(res.bodyBytes);
@@ -243,10 +284,17 @@ class ReadingsStore {
             beforePersist: beforePersist,
           );
         }
-      } else if (_shouldFallbackFromHosting(res.statusCode)) {
-        return null; // Signal Firestore / Katameros fallback (404, 410, or 5xx/509).
+        _reportFailure(const FormatException('Readings hosting JSON is not a map'), StackTrace.current, 'hosting');
+      } else if (res.statusCode == 404 || res.statusCode == 410) {
+        return null; // Expected fallback to Firestore / Katameros.
+      } else {
+        _reportFailure(StateError('Readings hosting HTTP ${res.statusCode}'), StackTrace.current, 'hosting');
+        if (_shouldFallbackFromHosting(res.statusCode)) return null;
       }
-    } catch (_) {
+    } on FormatException catch (_, st) {
+      _reportFailure(const FormatException('Readings hosting response parse error'), st, 'hosting');
+    } catch (e, st) {
+      _reportFailure(e, st, 'hosting');
       // Offline, timeout, client exception, or corrupt JSON -> do NOT stall on fallback tiers.
     }
     return const ReadingsNetworkError();
@@ -255,11 +303,14 @@ class ReadingsStore {
   Future<ReadingsFetchResult?> _fetchFirestoreTier(
     String dateIso,
     SharedPreferences prefs,
-    bool Function() isTimedOut, {
+    bool Function() isTimedOut,
+    Duration Function() remainingBudget, {
     Future<void> Function()? beforePersist,
   }) async {
+    final remaining = remainingBudget();
+    if (remaining <= Duration.zero || isTimedOut()) return const ReadingsNetworkError();
     try {
-      final doc = await _firestoreReader(dateIso);
+      final doc = await _readFirestoreDoc(dateIso, remaining);
       if (isTimedOut()) return const ReadingsNetworkError();
       if (doc == null) return null;
       final readings = DayReadings.fromJson(doc);
@@ -271,7 +322,8 @@ class ReadingsStore {
         jsonEncode(readings.toJson()),
         beforePersist: beforePersist,
       );
-    } catch (_) {
+    } catch (e, st) {
+      _reportFailure(e, st, 'firestore');
       return null;
     }
   }
@@ -279,13 +331,16 @@ class ReadingsStore {
   Future<ReadingsFetchResult> _fetchKatamerosTier(
     String dateIso,
     SharedPreferences prefs,
-    bool Function() isTimedOut, {
+    bool Function() isTimedOut,
+    Duration Function() remainingBudget, {
     Future<void> Function()? beforePersist,
   }) async {
+    final remaining = remainingBudget();
+    if (remaining <= Duration.zero || isTimedOut()) return const ReadingsNetworkError();
     try {
       final apiDate = formatKatamerosApiDate(dateIso);
       final url = Uri.parse('$_katamerosApiBase/$apiDate?languageId=3');
-      final res = await _client.get(url, headers: const {'Accept': 'application/json'});
+      final res = await _client.get(url, headers: const {'Accept': 'application/json'}).timeout(remaining);
       if (isTimedOut()) return const ReadingsNetworkError();
       if (res.statusCode == 200) {
         final map = _asJsonMap(jsonDecode(utf8.decode(res.bodyBytes)));
@@ -300,10 +355,16 @@ class ReadingsStore {
             beforePersist: beforePersist,
           );
         }
+        _reportFailure(const FormatException('Readings katameros JSON is not a map'), StackTrace.current, 'katameros');
       } else if (res.statusCode == 400 || res.statusCode == 404 || res.statusCode == 410) {
         return const ReadingsNotAvailable();
+      } else {
+        _reportFailure(StateError('Readings katameros HTTP ${res.statusCode}'), StackTrace.current, 'katameros');
       }
-    } catch (_) {
+    } on FormatException catch (_, st) {
+      _reportFailure(const FormatException('Readings katameros response parse error'), st, 'katameros');
+    } catch (e, st) {
+      _reportFailure(e, st, 'katameros');
       // Network error / timeout / non-JSON on Katameros fallback
     }
     return const ReadingsNetworkError();
@@ -314,17 +375,31 @@ class ReadingsStore {
     SharedPreferences prefs, {
     Future<void> Function()? beforePersist,
   }) async {
-    var timedOut = false;
-    bool isTimedOut() => timedOut;
     try {
-      return await _runNetworkTiers(dateIso, prefs, isTimedOut, beforePersist: beforePersist).timeout(
+      final stopwatch = (stopwatchFactory?.call() ?? Stopwatch())..start();
+      var timedOut = false;
+      bool isTimedOut() => timedOut;
+      Duration remainingBudget() {
+        if (timedOut) return Duration.zero;
+        final remaining = fetchTimeout - stopwatch.elapsed;
+        return remaining > Duration.zero ? remaining : Duration.zero;
+      }
+
+      return await _runNetworkTiers(
+        dateIso,
+        prefs,
+        isTimedOut,
+        remainingBudget,
+        beforePersist: beforePersist,
+      ).timeout(
         fetchTimeout,
         onTimeout: () {
           timedOut = true;
           return const ReadingsNetworkError();
         },
       );
-    } catch (_) {
+    } catch (e, st) {
+      _reportFailure(e, st, 'network');
       return const ReadingsNetworkError();
     }
   }
@@ -332,16 +407,35 @@ class ReadingsStore {
   Future<ReadingsFetchResult> _runNetworkTiers(
     String dateIso,
     SharedPreferences prefs,
-    bool Function() isTimedOut, {
+    bool Function() isTimedOut,
+    Duration Function() remainingBudget, {
     Future<void> Function()? beforePersist,
   }) async {
-    final hostingResult = await _fetchHostingTier(dateIso, prefs, isTimedOut, beforePersist: beforePersist);
+    final hostingResult = await _fetchHostingTier(
+      dateIso,
+      prefs,
+      isTimedOut,
+      remainingBudget,
+      beforePersist: beforePersist,
+    );
     if (hostingResult != null) return hostingResult;
-    if (isTimedOut()) return const ReadingsNetworkError();
-    final firestoreResult = await _fetchFirestoreTier(dateIso, prefs, isTimedOut, beforePersist: beforePersist);
+    if (isTimedOut() || remainingBudget() <= Duration.zero) return const ReadingsNetworkError();
+    final firestoreResult = await _fetchFirestoreTier(
+      dateIso,
+      prefs,
+      isTimedOut,
+      remainingBudget,
+      beforePersist: beforePersist,
+    );
     if (firestoreResult != null) return firestoreResult;
-    if (isTimedOut()) return const ReadingsNetworkError();
-    return _fetchKatamerosTier(dateIso, prefs, isTimedOut, beforePersist: beforePersist);
+    if (isTimedOut() || remainingBudget() <= Duration.zero) return const ReadingsNetworkError();
+    return _fetchKatamerosTier(
+      dateIso,
+      prefs,
+      isTimedOut,
+      remainingBudget,
+      beforePersist: beforePersist,
+    );
   }
 
   /// Fetches readings for [dateIso] (`YYYY-MM-DD`) and distinguishes not-available

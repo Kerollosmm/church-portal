@@ -13,6 +13,7 @@ import '../../core/document_title.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
+import '../../data/error_reporting.dart';
 import '../../data/readings_store.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/coptic_calendar.dart';
@@ -559,7 +560,11 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             _isLoading = false;
           });
       }
-    } catch (_) {
+    } catch (e, st) {
+      final offline = mounted && !(ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline);
+      if (!offline && !ReadingsStore.isConnectivityError(e)) {
+        ErrorReporting.capture(e, st, section: 'content:readings', source: 'page');
+      }
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _readings = null;
