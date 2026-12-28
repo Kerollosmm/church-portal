@@ -470,6 +470,7 @@ void main() {
       await pumpEmptyHolyWeek(tester);
       expect(find.byKey(const Key('seasonModeBanner')), findsOneWidget);
       expect(find.byKey(const Key('seasonModeWeeklyLink')), findsNothing); // full pause has no regular masses
+      expect(find.byKey(const Key('seasonPendingWeeklyLink-holy_week')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -479,6 +480,10 @@ void main() {
       expect(find.byKey(const Key('seasonPendingNotice')), findsOneWidget);
       expect(find.text('أسبوع الآلام'), findsWidgets);
       expect(find.text('لا يوجد محتوى هنا حاليًا'), findsNothing);
+      expect(find.byKey(const Key('seasonPendingWeeklyLink-holy_week')), findsNothing);
+      expect(find.text(massSchedulePageStrings['seasonPendingFullPauseBody']![0]), findsOneWidget);
+      expect(find.text(massSchedulePageStrings['seasonPendingBody']![0]), findsNothing);
+      expect(find.byKey(const Key('seasonPendingContactLink-holy_week')), findsOneWidget);
     });
 
     testWidgets('TopEventCard passes parent season end date as recurUntil for undated seasonal programme service',

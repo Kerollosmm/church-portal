@@ -10,8 +10,8 @@ import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
-import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets;
 import 'package:church_portal/domain/schedule.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/mass_schedule_page.dart';
@@ -22,10 +22,27 @@ import 'package:timezone/timezone.dart' as tz;
 
 tz.TZDateTime cairo(int y, int m, int d, [int h = 0, int min = 0]) => CairoTime.at(y, m, d, h * 60 + min);
 
-Season season(String id, String nameAr, String nameEn, tz.TZDateTime? from, tz.TZDateTime? to,
-        {bool active = true}) =>
+Season season(
+  String id,
+  String nameAr,
+  String nameEn,
+  tz.TZDateTime? from,
+  tz.TZDateTime? to, {
+  bool active = true,
+  bool replacesRegular = false,
+  List<int> replaceWeekdays = const [],
+}) =>
     Season(
-        id: id, key: id, nameAr: nameAr, nameEn: nameEn, startsAt: from, endsAt: to, active: active);
+      id: id,
+      key: id,
+      nameAr: nameAr,
+      nameEn: nameEn,
+      startsAt: from,
+      endsAt: to,
+      active: active,
+      replacesRegular: replacesRegular,
+      replaceWeekdays: replaceWeekdays,
+    );
 
 Liturgy lit(String id, {required DateTime date, String? seasonKey}) => Liturgy(
       id: id,
@@ -48,8 +65,14 @@ class _Repo extends SeedRepository {
   Stream<List<Season>> seasons() => Stream.value(_seasons);
 }
 
-Future<void> pumpSeasonal(WidgetTester tester, DateTime now, List<Season> seasons,
-    {List<Liturgy> lits = const [], Locale locale = const Locale('ar')}) async {
+Future<void> pumpSeasonal(
+  WidgetTester tester,
+  DateTime now,
+  List<Season> seasons, {
+  List<Liturgy> lits = const [],
+  Locale locale = const Locale('ar'),
+  FeatureSettings? features,
+}) async {
   final raw = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
   tester.view.physicalSize = const Size(390, 2400);
   tester.view.devicePixelRatio = 1;
@@ -58,6 +81,7 @@ Future<void> pumpSeasonal(WidgetTester tester, DateTime now, List<Season> season
     overrides: [
       repositoryProvider.overrideWithValue(_Repo(SeedData(raw), lits, seasons)),
       nowProvider.overrideWith((ref) => Stream.value(now)),
+      if (features != null) featuresStreamProvider.overrideWithValue(AsyncData(features)),
     ],
     child: MaterialApp(
         theme: buildTheme(locale,
@@ -157,6 +181,113 @@ void main() {
           lits: [lit('r1', date: cairo(2026, 11, 7), seasonKey: 'now')]);
       expect(find.byKey(const Key('noCurrentSeasons')), findsNothing);
       expect(find.text('لا توجد مواسم حالية'), findsNothing);
+    });
+  });
+
+  group('/mass-schedule pending card mode awareness', () {
+    final activeFullPause = season(
+      'holy_week',
+      'أسبوع الآلام',
+      'Holy Week',
+      cairo(2026, 11, 1),
+      cairo(2026, 11, 10, 23, 59),
+      replacesRegular: true,
+    );
+    final activeAdditive = season(
+      'revival',
+      'نهضة القديسين',
+      'Saints Revival',
+      cairo(2026, 11, 1),
+      cairo(2026, 11, 10, 23, 59),
+    );
+    final activeWeekdayShift = season(
+      'great_lent_now',
+      'الصوم الكبير',
+      'Great Lent',
+      cairo(2026, 11, 1),
+      cairo(2026, 11, 20, 23, 59),
+      replaceWeekdays: const [1, 2, 3, 4, 5],
+    );
+
+    testWidgets('AR: active empty full-pause season suppresses weekly link and shows contact CTA', (tester) async {
+      await pumpSeasonal(tester, now, [activeFullPause]);
+      expect(find.byKey(const Key('seasonPendingNotice-holy_week')), findsOneWidget);
+      expect(find.byKey(const Key('seasonPendingWeeklyLink-holy_week')), findsNothing);
+      expect(find.text(massSchedulePageStrings['seasonPendingFullPauseBody']![0]), findsOneWidget);
+      expect(find.text(massSchedulePageStrings['seasonPendingBody']![0]), findsNothing);
+      expect(find.byKey(const Key('seasonPendingContactLink-holy_week')), findsOneWidget);
+      // Tapping without a GoRouter ancestor must not throw.
+      await tester.tap(find.byKey(const Key('seasonPendingContactLink-holy_week')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('EN: active empty full-pause season suppresses weekly link and shows contact CTA', (tester) async {
+      await pumpSeasonal(tester, now, [activeFullPause], locale: const Locale('en'));
+      expect(find.byKey(const Key('seasonPendingNotice-holy_week')), findsOneWidget);
+      expect(find.byKey(const Key('seasonPendingWeeklyLink-holy_week')), findsNothing);
+      expect(find.text(massSchedulePageStrings['seasonPendingFullPauseBody']![1]), findsOneWidget);
+      expect(find.text(massSchedulePageStrings['seasonPendingBody']![1]), findsNothing);
+      expect(find.byKey(const Key('seasonPendingContactLink-holy_week')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('full-pause pending card falls back to /ask when /contact is disabled', (tester) async {
+      const noContact = FeatureSettings(sections: {
+        Sections.contactInfo: false,
+        Sections.socials: false,
+        Sections.contactForm: false,
+        Sections.assistant: true,
+      });
+      await pumpSeasonal(tester, now, [activeFullPause], features: noContact);
+      expect(find.byKey(const Key('seasonPendingWeeklyLink-holy_week')), findsNothing);
+      expect(find.byKey(const Key('seasonPendingContactLink-holy_week')), findsNothing);
+      expect(find.byKey(const Key('seasonPendingAskLink-holy_week')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('full-pause pending card omits CTA when both /contact and /ask are disabled', (tester) async {
+      const neitherRoute = FeatureSettings(sections: {
+        Sections.contactInfo: false,
+        Sections.socials: false,
+        Sections.contactForm: false,
+        Sections.assistant: false,
+      });
+      await pumpSeasonal(tester, now, [activeFullPause], features: neitherRoute);
+      expect(find.byKey(const Key('seasonPendingWeeklyLink-holy_week')), findsNothing);
+      expect(find.byKey(const Key('seasonPendingContactLink-holy_week')), findsNothing);
+      expect(find.byKey(const Key('seasonPendingAskLink-holy_week')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('AR: active empty additive season keeps weekly link and seasonPendingBody', (tester) async {
+      await pumpSeasonal(tester, now, [activeAdditive]);
+      expect(find.byKey(const Key('seasonPendingNotice-revival')), findsOneWidget);
+      expect(find.byKey(const Key('seasonPendingWeeklyLink-revival')), findsOneWidget);
+      expect(find.text(massSchedulePageStrings['seasonPendingBody']![0]), findsOneWidget);
+      expect(find.text(massSchedulePageStrings['seasonPendingFullPauseBody']![0]), findsNothing);
+      expect(find.byKey(const Key('seasonPendingContactLink-revival')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('EN: active empty weekdayShift season keeps weekly link and seasonPendingBody', (tester) async {
+      await pumpSeasonal(tester, now, [activeWeekdayShift], locale: const Locale('en'));
+      expect(find.byKey(const Key('seasonPendingNotice-great_lent_now')), findsOneWidget);
+      expect(find.byKey(const Key('seasonPendingWeeklyLink-great_lent_now')), findsOneWidget);
+      expect(find.text(massSchedulePageStrings['seasonPendingBody']![1]), findsOneWidget);
+      expect(find.text(massSchedulePageStrings['seasonPendingFullPauseBody']![1]), findsNothing);
+      expect(find.byKey(const Key('seasonPendingContactLink-great_lent_now')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('overlapping active full-pause season suppresses weekly link on empty additive pending card',
+        (tester) async {
+      await pumpSeasonal(tester, now, [activeFullPause, activeAdditive]);
+      expect(find.byKey(const Key('seasonPendingWeeklyLink-holy_week')), findsNothing);
+      expect(find.byKey(const Key('seasonPendingWeeklyLink-revival')), findsNothing);
+      expect(find.byKey(const Key('seasonPendingContactLink-holy_week')), findsOneWidget);
+      expect(find.byKey(const Key('seasonPendingContactLink-revival')), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

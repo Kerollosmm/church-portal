@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
@@ -37,6 +38,7 @@ const Map<String, List<String>> massSchedulePageStrings = {
   'noCurrentSeasons': ['لا توجد مواسم حالية', 'No current seasons'],
   'nextSeasonLine': ['الموسم القادم: {name} — يبدأ {date}', 'Next season: {name} — starts {date}'],
   'seasonPendingBody': ['لم تُضَف مواعيد هذا الموسم بعد؛ يُرجى المراجعة لاحقًا أو الاطلاع على الجدول الأسبوعي والمناسبات القادمة.', 'Services for this season have not been posted yet. Check back soon or view the weekly schedule and upcoming special services.'],
+  'seasonPendingFullPauseBody': ['تتوقف القداسات الأسبوعية المعتادة خلال هذا الموسم ولم تُنشر مواعيد صلواته بعد؛ يُرجى المراجعة لاحقًا أو التواصل مع الكنيسة.', 'Regular weekly masses are paused during this season and seasonal service times have not been posted yet. Check back soon or contact the church.'],
   'specialServices': ['صلوات ومناسبات كنسية قادمة', 'Upcoming special liturgical services'],
 };
 
@@ -589,6 +591,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     }
 
     final out = <Widget>[];
+    final activeMode = classifyActiveSeasonsMode(activeNow);
     if (activeNow.isNotEmpty) {
       out.add(_seasonModeBanner(context, activeNow));
     }
@@ -597,7 +600,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         key: const Key('seasonPendingNotice'),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [for (final s in activeEmpty) _seasonPendingCard(context, s)],
+          children: [for (final s in activeEmpty) _seasonPendingCard(context, s, mode: activeMode!)],
         ),
       ));
     }
@@ -701,9 +704,35 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     );
   }
 
-  Widget _seasonPendingCard(BuildContext context, Season s) {
+  Widget? _pendingCardAction(BuildContext context, Season s, {required SeasonMode mode}) {
+    if (mode != SeasonMode.fullPause) {
+      return TextButton.icon(
+        key: ValueKey('seasonPendingWeeklyLink-${s.id}'),
+        onPressed: _switchToWeekly,
+        style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+        icon: const Icon(Icons.calendar_month_rounded, size: 18),
+        label: Text(context.tr('viewWeeklySchedule')),
+      );
+    }
+    final targetRoute = ref.watch(featuresProvider.select(
+      (f) => f.routeEnabled('/contact') ? '/contact' : (f.routeEnabled('/ask') ? '/ask' : null),
+    ));
+    if (targetRoute == null) return null;
+    final isContact = targetRoute == '/contact';
+    return TextButton.icon(
+      key: ValueKey('${isContact ? 'seasonPendingContactLink' : 'seasonPendingAskLink'}-${s.id}'),
+      onPressed: () => GoRouter.maybeOf(context)?.go(targetRoute),
+      style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+      icon: Icon(isContact ? Icons.contact_phone_rounded : Icons.forum_rounded, size: 18),
+      label: Text(context.tr(isContact ? 'contact' : 'ask')),
+    );
+  }
+
+  Widget _seasonPendingCard(BuildContext context, Season s, {required SeasonMode mode}) {
     final pal = context.pal;
     final range = _westernBidiScheduleText(formatSeasonDateRange(s, arabic: context.isAr));
+    final bodyKey = mode == SeasonMode.fullPause ? 'seasonPendingFullPauseBody' : 'seasonPendingBody';
+    final action = _pendingCardAction(context, s, mode: mode);
     return PosterSurfaceCard(
       key: ValueKey('seasonPendingNotice-${s.id}'),
       variant: PosterSurfaceVariant.parchment,
@@ -731,15 +760,11 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
               ProgramDetails(s.program),
             ],
             const SizedBox(height: 8),
-            Text(context.tr('seasonPendingBody'), style: TextStyle(color: pal.ink, height: 1.55)),
-            const SizedBox(height: 8),
-            TextButton.icon(
-              key: ValueKey('seasonPendingWeeklyLink-${s.id}'),
-              onPressed: _switchToWeekly,
-              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-              icon: const Icon(Icons.calendar_month_rounded, size: 18),
-              label: Text(context.tr('viewWeeklySchedule')),
-            ),
+            Text(context.tr(bodyKey), style: TextStyle(color: pal.ink, height: 1.55)),
+            if (action != null) ...[
+              const SizedBox(height: 8),
+              action,
+            ],
           ],
       ),
     );
