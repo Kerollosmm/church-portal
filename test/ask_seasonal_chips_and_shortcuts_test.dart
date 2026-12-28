@@ -72,6 +72,7 @@ class _AskTestConfig {
   DateTime now = CairoTime.at(2026, 10, 8, 10 * 60);
   Locale locale = const Locale('ar');
   FeatureSettings features = FeatureSettings.defaults;
+  AssistantSettings assistantSettings = AssistantSettings.defaults;
   bool online = true;
   bool settingsError = false;
   AssistantModel? model;
@@ -106,7 +107,7 @@ Future<GoRouter> _pumpAsk(WidgetTester tester, [_AskTestConfig? config]) async {
           cfg.settingsError ? AsyncError<ChurchSettings>(Exception('offline'), StackTrace.empty) : const AsyncData(_church),
         ),
         featuresStreamProvider.overrideWithValue(AsyncData(cfg.features)),
-        assistantSettingsProvider.overrideWithValue(const AsyncData(AssistantSettings.defaults)),
+        assistantSettingsProvider.overrideWithValue(AsyncData(cfg.assistantSettings)),
         assistantVisibleProvider.overrideWithValue(true),
         firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
         connectivityProvider.overrideWithValue(AsyncData(cfg.online)),
@@ -210,6 +211,7 @@ void _registerLocalSeasonWidgetTests() {
           _AskTestConfig()
             ..now = now
             ..locale = locale
+            ..assistantSettings = const AssistantSettings(showSuggestions: true)
             ..repo = repo
             ..model = model,
         );
@@ -241,6 +243,7 @@ void _registerLocalSeasonWidgetTests() {
           ..now = now
           ..locale = const Locale('ar')
           ..features = FeatureSettings.defaults.withSeasonPreset(preset)
+          ..assistantSettings = const AssistantSettings(showSuggestions: true)
           ..repo = repo
           ..model = model,
       );
@@ -254,6 +257,16 @@ void _registerLocalSeasonWidgetTests() {
       await tester.pumpAndSettle();
       _expectMinTouchTarget(tester, chip, label: 'revival_maximus ar chip');
       _expectNoHorizontalClip(tester, chip, maxWidth: 390, label: 'revival_maximus ar chip');
+    });
+
+    testWidgets('hides all starter chips when AssistantSettings.defaults has showSuggestions off while keeping shortcuts',
+        (tester) async {
+      await _pumpAsk(tester, _AskTestConfig()..online = false);
+
+      expect(find.byType(ActionChip), findsNothing);
+      expect(find.byKey(const Key('askSuggestedHeading')), findsNothing);
+      expect(find.byKey(const Key('askStarterMassScheduleButton')), findsOneWidget);
+      expect(find.byKey(const Key('askStarterReadingsButton')), findsOneWidget);
     });
   });
 }
@@ -371,6 +384,7 @@ void _registerLayoutAndTouchTargetTests() {
             _AskTestConfig()
               ..now = date
               ..locale = locale
+              ..assistantSettings = const AssistantSettings(showSuggestions: true)
               ..width = 390,
           );
           expect(tester.takeException(), isNull, reason: '$locale $date');
