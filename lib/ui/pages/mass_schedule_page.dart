@@ -184,6 +184,18 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   ScheduleIndex? _heldOnIndex;
   DateTime? _heldOnNow;
   final Map<String, bool Function(DateTime)> _heldOnCache = {};
+  final Map<String, bool Function(DateTime)> _seasonalHeldOnCache = {};
+  SeasonalSuppressionContext? _seasonalSuppression;
+
+  void _syncHeldOnCaches(ScheduleIndex? scheduleIndex, DateTime? now) {
+    if (!identical(_heldOnIndex, scheduleIndex) || _heldOnNow != now) {
+      _heldOnIndex = scheduleIndex;
+      _heldOnNow = now;
+      _heldOnCache.clear();
+      _seasonalHeldOnCache.clear();
+      _seasonalSuppression = null;
+    }
+  }
 
   bool Function(DateTime) _stableHeldOn(
     Liturgy l, {
@@ -192,11 +204,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     required DateTime now,
     required ScheduleIndex scheduleIndex,
   }) {
-    if (!identical(_heldOnIndex, scheduleIndex) || _heldOnNow != now) {
-      _heldOnIndex = scheduleIndex;
-      _heldOnNow = now;
-      _heldOnCache.clear();
-    }
+    _syncHeldOnCaches(scheduleIndex, now);
     return _heldOnCache.putIfAbsent(
       l.id,
       () => (day) => !regularSupersededOn(
@@ -207,6 +215,35 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
             index: scheduleIndex,
           ).any((x) => x.id == l.id),
     );
+  }
+
+  SeasonalSuppressionContext _suppressionContext(
+    List<Liturgy> all,
+    List<Season> seasons,
+    DateTime? now,
+    ScheduleIndex? scheduleIndex,
+  ) {
+    if (scheduleIndex == null) {
+      return SeasonalSuppressionContext(all: all, seasons: seasons, now: now);
+    }
+    _syncHeldOnCaches(scheduleIndex, now);
+    return _seasonalSuppression ??= SeasonalSuppressionContext(
+      all: all,
+      seasons: seasons,
+      now: now,
+      index: scheduleIndex,
+    );
+  }
+
+  bool Function(DateTime) _stableSeasonalHeldOn(
+    Liturgy l,
+    Season season,
+    SeasonalSuppressionContext suppression,
+    bool cacheable,
+  ) {
+    bool check(DateTime day) => seasonalServiceHeldOn(l, season, CairoTime.fromInstant(day), context: suppression);
+    if (!cacheable) return check;
+    return _seasonalHeldOnCache.putIfAbsent('${season.id}:${l.id}', () => check);
   }
 
   Widget _liturgyList(List<Widget> children) =>
@@ -890,6 +927,14 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         ),
       ];
     }
+    final suppression = season == null ? null : _suppressionContext(all, seasons, now, scheduleIndex);
+    final today = now == null ? null : CairoTime.startOfDay(CairoTime.fromInstant(now));
+    final seasonActiveToday = season != null && now != null && isSeasonActiveAt(season, now);
+    bool offToday(Liturgy l) =>
+        seasonActiveToday &&
+        l.date == null &&
+        l.weekday == today!.weekday &&
+        !seasonalServiceHeldOn(l, season, today, context: suppression!);
     return [
       _groupedLiturgies(context, now ?? DateTime.now(), [
         for (final l in shown)
@@ -899,6 +944,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
               liturgy: l,
               season: season,
               parallelText: parallelSummary(context, opts, parallel[l.id] ?? const []),
+              notHeldToday: offToday(l),
+              heldOn: season != null && l.date == null
+                  ? _stableSeasonalHeldOn(l, season, suppression!, scheduleIndex != null)
+                  : null,
               recurUntil: liturgyRecurUntil(l, season: season, seasons: seasons, now: now),
               notHeldOn: season == null
                   ? ''
