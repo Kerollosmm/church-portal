@@ -558,13 +558,7 @@ class _DirectoryWithCustom extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final customNow = ref.watch(customScheduleNowProvider);
-    final customCats = publicNonEmptyCategories(
-      ref.watch(categoriesProvider).value ?? const [],
-      ref.watch(entriesProvider).value ?? const [],
-      features.enabled(Sections.customPages) ? (ref.watch(customPagesProvider).value ?? const []) : const [],
-      now: customNow,
-    );
+    final customCats = ref.watch(publicNonEmptyCategoriesProvider).value ?? const <CustomCategory>[];
     final cards = [
       ...builtIn,
       for (final c in customCats)
@@ -658,22 +652,12 @@ class _AnnouncementBanner extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final text = localProseDigits(context, context.pick(features.bannerAr, features.bannerEn));
     final rawLink = features.bannerLink.trim();
-    final canonicalPath = isInternalAppLink(rawLink) ? canonicalRoute(rawLink) : null;
-    final pages = canonicalPath != null &&
-            canonicalPath.startsWith('/page/') &&
-            features.enabled(Sections.customPages)
-        ? ref.watch(customPagesProvider).value
-        : null;
-    final categories = canonicalPath != null &&
-            canonicalPath.startsWith('/section/') &&
-            features.enabled(Sections.customSections)
-        ? ref.watch(categoriesProvider).value
-        : null;
+    final slugs = watchCustomLinkSlugs(ref, features, [rawLink]);
     final link = resolvePublicLink(
           rawLink,
           features: features,
-          pages: pages,
-          categories: categories,
+          pageSlugs: slugs.pageSlugs,
+          categorySlugs: slugs.categorySlugs,
         ) ??
         '';
     final pal = context.pal;

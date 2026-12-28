@@ -84,7 +84,7 @@ class CustomPageView extends ConsumerWidget {
             }
             final p = page;
             final customSectionsOn = pageLinksToCustomSection(p) && ref.watch(sectionEnabled(Sections.customSections));
-            final categories = customSectionsOn ? ref.watch(categoriesProvider).value : null;
+            final categories = customSectionsOn ? ref.watch(publicNonEmptyCategoriesProvider).value : null;
             final title = context.pick(p.titleAr, p.titleEn);
             final subtitle = context.pick(p.subtitleAr.trim(), p.subtitleEn.trim());
             final showImages = ref.watch(featuresProvider.select((f) => f.showImages));

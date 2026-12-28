@@ -73,13 +73,7 @@ bool shouldSubscribeCustomNav({
 List<NavItem> _customNavCategories(WidgetRef ref) {
   final f = ref.watch(featuresProvider);
   if (!f.enabled(Sections.customSections)) return const [];
-  final customNow = ref.watch(customScheduleNowProvider);
-  final rawCats = ref.watch(categoriesProvider).value ?? const <CustomCategory>[];
-  final entries = ref.watch(entriesProvider).value ?? const <CategoryEntry>[];
-  final pages = f.enabled(Sections.customPages)
-      ? (ref.watch(customPagesProvider).value ?? const <CustomPage>[])
-      : const <CustomPage>[];
-  final cats = publicNonEmptyCategories(rawCats, entries, pages, now: customNow);
+  final cats = ref.watch(publicNonEmptyCategoriesProvider).value ?? const <CustomCategory>[];
   return [
     for (final c in cats)
       if (c.showInNav) NavItem('cat-${c.slug}', c.path, categoryIcon(c.icon), labelAr: c.nameAr, labelEn: c.nameEn),

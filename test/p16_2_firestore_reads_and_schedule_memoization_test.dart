@@ -358,7 +358,7 @@ void _registerNonCustomRouteTests() {
       expect(repo.count('categories'), 0);
     });
 
-    testWidgets('/page/<slug> with a /section/ link subscribes to categories but not entries', (tester) async {
+    testWidgets('/page/<slug> with a /section/ link subscribes to categories and entries', (tester) async {
       const page = CustomPage(
         id: 'p2',
         slug: 'links',
@@ -368,7 +368,7 @@ void _registerNonCustomRouteTests() {
       );
       const cat = CustomCategory(id: 'c1', slug: 'youth', nameAr: 'شباب', nameEn: 'Youth');
       final repo = await pumpRoute(tester, '/page/links', pages: const [page], categories: const [cat]);
-      expect(repo.count('entries'), 0);
+      expect(repo.count('entries'), greaterThan(0));
       expect(repo.count('categories'), greaterThan(0));
     });
   });

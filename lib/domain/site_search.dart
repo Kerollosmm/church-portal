@@ -983,14 +983,14 @@ String _alertRoute(
       '/';
 }
 
-List<_IndexedSearchEntry> _indexAlerts(SiteSearchInput input) {
+List<_IndexedSearchEntry> _indexAlerts(SiteSearchInput input, CustomContentIndex? customIndex) {
   final f = input.features;
   if (!f.enabled(Sections.alerts)) return const [];
   final visible = input.alerts.where((a) => a.visible);
   final active = (input.now != null ? visibleAlerts(visible, input.now!) : visible.where((a) => a.active)).toList();
   if (active.isEmpty) return const [];
-  final pageSlugs = {for (final p in publicPages(input.pages, now: input.now)) p.slug};
-  final categorySlugs = {for (final c in publicCategories(input.categories)) c.slug};
+  final pageSlugs = customIndex?.publicPageSlugs ?? const <String>{};
+  final categorySlugs = customIndex?.publicCategorySlugs ?? const <String>{};
   return [
     for (final a in active)
       _indexEntry(
@@ -1232,20 +1232,13 @@ List<_IndexedSearchEntry> _indexCustomPages(CustomContentIndex customIndex, Feat
 
 void _addCustomGroups(
   SiteSearchInput input,
+  CustomContentIndex? customIndex,
   void Function(SearchResultKind kind, List<_IndexedSearchEntry> entries) addGroup,
 ) {
+  if (customIndex == null) return;
   final f = input.features;
-  final customSectionsOn = f.enabled(Sections.customSections);
-  final customPagesOn = f.enabled(Sections.customPages);
-  if (!customSectionsOn && !customPagesOn) return;
-  final customIndex = CustomContentIndex.build(
-    categories: customSectionsOn ? input.categories : const [],
-    entries: customSectionsOn ? input.entries : const [],
-    pages: customPagesOn ? input.pages : const [],
-    now: input.now,
-  );
-  if (customSectionsOn) addGroup(SearchResultKind.customSection, _indexCustomSections(customIndex));
-  if (customPagesOn) addGroup(SearchResultKind.customPage, _indexCustomPages(customIndex, f));
+  if (f.enabled(Sections.customSections)) addGroup(SearchResultKind.customSection, _indexCustomSections(customIndex));
+  if (f.enabled(Sections.customPages)) addGroup(SearchResultKind.customPage, _indexCustomPages(customIndex, f));
 }
 
 /// Immutable pre-normalized search index built once per [SiteSearchInput]
@@ -1284,6 +1277,18 @@ class SearchIndex {
       }
     }
 
+    final f = input.features;
+    final customSectionsOn = f.enabled(Sections.customSections);
+    final customPagesOn = f.enabled(Sections.customPages);
+    final customIndex = (customSectionsOn || customPagesOn)
+        ? CustomContentIndex.build(
+            categories: customSectionsOn ? input.categories : const [],
+            entries: customSectionsOn ? input.entries : const [],
+            pages: customPagesOn ? input.pages : const [],
+            now: input.now,
+          )
+        : null;
+
     addGroup(SearchResultKind.liturgy, _indexLiturgies(input));
     addGroup(SearchResultKind.meeting, _indexMeetings(input));
     addGroup(SearchResultKind.activity, _indexActivities(input));
@@ -1291,9 +1296,9 @@ class SearchIndex {
     addGroup(SearchResultKind.priest, _indexPriests(input));
     addGroup(SearchResultKind.saint, _indexSaints(input));
     addGroup(SearchResultKind.milestone, _indexMilestones(input));
-    addGroup(SearchResultKind.alert, _indexAlerts(input));
+    addGroup(SearchResultKind.alert, _indexAlerts(input, customIndex));
     addGroup(SearchResultKind.churchInfo, _indexChurchInfo(input));
-    _addCustomGroups(input, addGroup);
+    _addCustomGroups(input, customIndex, addGroup);
 
     return SearchIndex._(List<_IndexedSearchGroup>.unmodifiable(groups));
   }
