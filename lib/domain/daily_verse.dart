@@ -123,26 +123,7 @@ class DailyVerseConfig {
     );
   }
 
-  /// The English keys are written only when set, so a verse without English
-  /// keeps the stored shape of before ADR-047.
-  Map<String, dynamic> toMap() => {
-        'mode': mode,
-        'textAr': textAr,
-        'refAr': refAr,
-        if (textEn.isNotEmpty) 'textEn': textEn,
-        if (refEn.isNotEmpty) 'refEn': refEn,
-      };
-
   bool get isDefault => mode == daily && textAr.isEmpty && refAr.isEmpty && textEn.isEmpty && refEn.isEmpty;
-
-  DailyVerseConfig copyWith({String? mode, String? textAr, String? refAr, String? textEn, String? refEn}) =>
-      DailyVerseConfig(
-        mode: mode ?? this.mode,
-        textAr: textAr ?? this.textAr,
-        refAr: refAr ?? this.refAr,
-        textEn: textEn ?? this.textEn,
-        refEn: refEn ?? this.refEn,
-      );
 
   @override
   bool operator ==(Object other) =>

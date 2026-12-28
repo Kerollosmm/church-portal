@@ -12,6 +12,7 @@ import 'package:church_portal/data/assistant_usage_store.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/assistant_context.dart';
 import 'package:church_portal/domain/assistant_conversation.dart';
 import 'package:church_portal/domain/assistant_quota.dart';

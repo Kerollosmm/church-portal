@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/assistant_context.dart';
 import 'package:church_portal/domain/attention.dart';
 import 'package:church_portal/domain/cairo_time.dart';

@@ -630,12 +630,6 @@ class SynaxariumData {
     return SynaxariumData(days: days, fetchedAt: parseDate(m['fetchedAt']));
   }
 
-  Map<String, dynamic> toMap() => {
-        'source': 'api.katameros.app',
-        'fetchedAt': ?fetchedAt?.toIso8601String(),
-        'days': {for (final e in days.entries) e.key: e.value.toMap()},
-      };
-
   SynaxariumDay? dayOf(DateTime date) => days[isoDate(date)];
 }
 

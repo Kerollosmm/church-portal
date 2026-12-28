@@ -9,6 +9,7 @@
 // the season with no write and no Cloud Function; the admin dashboard then
 // offers the restore button to make the stored values match. Pure Dart.
 
+import 'admin_serialization.dart' show SeasonPresetAdminSerialization;
 import 'cairo_time.dart';
 import 'models.dart' show Liturgy, Season;
 import 'schedule.dart' show occurrencesForDay;
@@ -180,20 +181,6 @@ class SeasonPreset {
       stagedLiveEndsAt: staged.liveEndsAt,
     );
   }
-
-  Map<String, dynamic> toMap() => {
-    'seasonId': seasonId,
-    'seasonKey': seasonKey,
-    'appliedAt': appliedAt,
-    if (startsAt != null) 'startsAt': startsAt,
-    'endsAt': endsAt,
-    'options': options,
-    'previous': previous,
-    // `{}` when nothing is staged (firestore.rules allows it); legacy
-    // presets omit the key entirely.
-    if (isStaged)
-      'staged': {if (stagedLiveUrl.isNotEmpty) 'liveUrl': stagedLiveUrl, if (stagedLiveEndsAt != null) 'liveEndsAt': stagedLiveEndsAt},
-  };
 
   bool has(String option) => options.contains(option);
 

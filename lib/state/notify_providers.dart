@@ -16,6 +16,7 @@ import '../data/local_notifications.dart';
 import '../data/push_messaging.dart';
 import '../data/readings_store.dart';
 import '../data/synaxarium_source.dart';
+import '../domain/admin_serialization.dart';
 import '../domain/cairo_time.dart';
 import '../domain/daily_verse.dart';
 import '../domain/features.dart';

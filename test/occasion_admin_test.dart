@@ -2,6 +2,7 @@
 // save writes, and that colour edits are stored auto-corrected for contrast.
 // The hero video library (ADR-026) was removed (ADR-036): no admin card, and
 // a library already stored in settings/features is ignored and never written.
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';

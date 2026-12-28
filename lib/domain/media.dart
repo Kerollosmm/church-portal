@@ -200,18 +200,6 @@ class MediaImage {
 
   double? get aspectRatio => (w != null && h != null && w! > 0 && h! > 0) ? w! / h! : null;
 
-  Map<String, dynamic> toMap() => {
-        'source': source,
-        if (url.isNotEmpty) 'url': url,
-        if (mediaId.isNotEmpty) 'mediaId': mediaId,
-        if (alt.isNotEmpty) 'alt': alt,
-        if (w != null) 'w': w,
-        if (h != null) 'h': h,
-      };
-
-  MediaImage copyWith({String? url, String? alt}) =>
-      MediaImage(source: source, url: url ?? this.url, mediaId: mediaId, alt: alt ?? this.alt, w: w, h: h);
-
   @override
   bool operator ==(Object other) =>
       other is MediaImage &&

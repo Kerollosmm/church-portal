@@ -230,15 +230,6 @@ class PageCustom {
         introEn: _str(m['introEn']),
       );
 
-  Map<String, dynamic> toMap() => {
-        'titleAr': titleAr,
-        'titleEn': titleEn,
-        'subtitleAr': subtitleAr,
-        'subtitleEn': subtitleEn,
-        'introAr': introAr,
-        'introEn': introEn,
-      };
-
   @override
   bool operator ==(Object other) =>
       other is PageCustom &&
@@ -276,14 +267,6 @@ class FooterConfig {
       noteEn: _str(v['noteEn']),
     );
   }
-
-  Map<String, dynamic> toMap() => {
-        'showPhones': showPhones,
-        'showSocials': showSocials,
-        'showQuickLinks': showQuickLinks,
-        'noteAr': noteAr,
-        'noteEn': noteEn,
-      };
 }
 
 /// Known pages only, empty entries dropped, in [CustomizablePages.all] order.
@@ -491,36 +474,6 @@ class FeatureSettings {
       reminderSources: reminderSources,
     );
   }
-
-  Map<String, dynamic> toMap() => {
-        'sections': {for (final s in Sections.all) s: enabled(s)},
-        'homeOrder': homeOrder,
-        'homeHidden': homeHidden.toList()..sort(),
-        'heroTitleAr': heroTitleAr,
-        'heroTitleEn': heroTitleEn,
-        'heroSubtitleAr': heroSubtitleAr,
-        'heroSubtitleEn': heroSubtitleEn,
-        'bannerEnabled': bannerEnabled,
-        'bannerAr': bannerAr,
-        'bannerEn': bannerEn,
-        'bannerLink': bannerLink,
-        'theme': ThemePresets.isFirestoreKey(theme) ? theme : ThemePresets.goldenHour,
-        'pageHeaders': {
-          for (final k in CustomizablePages.all)
-            if (pageHeaders[k] != null && !pageHeaders[k]!.isEmpty) k: pageHeaders[k]!.toMap(),
-        },
-        'footer': footer.toMap(),
-        'heroMotion': heroMotion,
-        'heroSeasonTint': heroSeasonTint,
-        'heroShowAddress': heroShowAddress,
-        'aboutMilestones': aboutMilestones,
-        'imageStyles': {for (final c in ImageStyles.collections) if (imageStyles[c] != null) c: imageStyles[c]},
-        'dailyVerse': dailyVerse.toMap(),
-        'occasions': occasions.toMap(),
-        'themeColors': occasions.colorsToMap(),
-        'errorReporting': errorReporting,
-        'englishEnabled': englishEnabled,
-      };
 
   FeatureSettings copyWith({
     Map<String, bool>? sections,

@@ -12,11 +12,11 @@ import 'rules.dart';
 import 'schedule.dart'
     show
         announcedSeasonsAt,
-        formatSeasonDateRange,
         isWithinValidityDates,
         scheduleTabForWeekday,
         scheduleTabQuerySlug,
         seasonalSchedule;
+import 'season_mode_banner.dart' show formatSeasonDateRange;
 import 'time_format.dart';
 
 bool _isSearchWhitespace(int c) {

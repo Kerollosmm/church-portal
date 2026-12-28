@@ -11,6 +11,7 @@ import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
 import '../../data/image_processing.dart';
 import '../../data/media_repository.dart';
+import '../../domain/admin_serialization.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/assistant_settings.dart'
     show

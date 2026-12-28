@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:church_portal/data/image_processing.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/assistant_context.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:church_portal/domain/cairo_time.dart';
