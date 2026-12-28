@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/push.dart';
@@ -79,7 +80,7 @@ class _FakeAdminRepo extends AdminBackend {
   }
 }
 
-class _FakePushEnv extends PushEnv {
+class _FakePushEnv extends PushEnv implements WebPushBridge {
   int shown = 0;
   @override
   bool get isSupported => true;
@@ -88,30 +89,27 @@ class _FakePushEnv extends PushEnv {
   @override
   Future<String> requestPermission() async => 'granted';
   @override
-  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async {
+  Future<bool> showLocalNotification(WebPushNotificationPayload payload) async {
     shown++;
     return true;
   }
   @override
-  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'test_token';
+  Future<String?> enableAndGetToken(WebPushTokenRequest request) async => 'test_token';
   @override
-  Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'test_token';
+  Future<String?> getWebToken(WebPushTokenRequest request) async => 'test_token';
   @override
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
   @override
-  Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
+  Future<bool> showSwTestNotification([
+    WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
+  ]) async =>
+      true;
   @override
   Future<List<WebInboxItem>> readInbox() async => const [];
   @override
   Future<bool> clearInbox() async => true;
   @override
-  Future<bool> syncQuietHours({
-    required bool enabled,
-    required String start,
-    required String end,
-    bool remindersRespectQuietHours = false,
-  }) async =>
-      true;
+  Future<bool> syncQuietHours(PushPrefs prefs) async => true;
   @override
   Stream<String> get deepLinks => const Stream.empty();
   @override
@@ -190,7 +188,7 @@ void main() {
     repo.dispose();
   });
 
-  Future<void> pump(WidgetTester tester, {Size size = const Size(1000, 4000), String role = 'owner', PushEnv? env, double textScale = 1}) async {
+  Future<void> pump(WidgetTester tester, {Size size = const Size(1000, 4000), String role = 'owner', _FakePushEnv? env, double textScale = 1}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -198,7 +196,7 @@ void main() {
     await tester.pumpWidget(_app(
       env == null
           ? AppAndNotificationsScreen(repo: repo, role: role)
-          : NotificationsAdminSection(repo: repo, role: role, pushEnv: env),
+          : NotificationsAdminSection(repo: repo, role: role, pushEnv: env, webPushBridge: env),
       textScale: textScale,
     ));
     await tester.pumpAndSettle();

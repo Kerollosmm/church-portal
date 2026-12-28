@@ -10,7 +10,7 @@ import 'package:church_portal/data/web_push_repository.dart';
 import 'package:church_portal/domain/push.dart';
 import 'package:church_portal/domain/reminders.dart';
 
-class FakePushEnv implements PushEnv {
+class FakePushEnv implements PushEnv, WebPushBridge {
   String _perm = 'granted';
   String? tokenToReturn = 'test_token_123';
   bool deleted = false;
@@ -42,15 +42,13 @@ class FakePushEnv implements PushEnv {
   Future<bool> openSystemSettings() async => false;
 
   @override
-  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async => true;
+  Future<bool> showLocalNotification(WebPushNotificationPayload payload) async => true;
 
   @override
-  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async =>
-      tokenToReturn;
+  Future<String?> enableAndGetToken(WebPushTokenRequest request) async => tokenToReturn;
 
   @override
-  Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async =>
-      tokenToReturn;
+  Future<String?> getWebToken(WebPushTokenRequest request) async => tokenToReturn;
 
   @override
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async {
@@ -59,7 +57,10 @@ class FakePushEnv implements PushEnv {
   }
 
   @override
-  Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
+  Future<bool> showSwTestNotification([
+    WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
+  ]) async =>
+      true;
 
   @override
   Future<List<WebInboxItem>> readInbox() async => mockInbox;
@@ -71,12 +72,7 @@ class FakePushEnv implements PushEnv {
   }
 
   @override
-  Future<bool> syncQuietHours({
-    required bool enabled,
-    required String start,
-    required String end,
-    bool remindersRespectQuietHours = false,
-  }) async {
+  Future<bool> syncQuietHours(PushPrefs prefs) async {
     quietSynced = true;
     return true;
   }
@@ -112,7 +108,7 @@ void main() {
   group('WebPushRepository', () {
     test('enable calls pushEnv and saves token', () async {
       final fakeEnv = FakePushEnv();
-      final repo = WebPushRepository(pushEnv: fakeEnv);
+      final repo = WebPushRepository(pushEnv: fakeEnv, bridge: fakeEnv);
 
       final token = await repo.enable(vapidKey: 'test_vapid');
       expect(token, 'test_token_123');
@@ -126,6 +122,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: fakeEnv,
+        bridge: fakeEnv,
         batchWriter: (qid, queueData, rateData, {bool isSetCount1 = false}) async {
           writtenBatches.add({
             'qid': qid,
@@ -179,6 +176,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: fakeEnv,
+        bridge: fakeEnv,
         fetchServerDate: () async => DateTime.utc(2026, 11, 10, 0, 1),
         batchWriter: (qid, queueData, rateData, {bool isSetCount1 = false}) async {
           attempt++;
@@ -215,7 +213,7 @@ void main() {
 
     test('syncPreferences returns true when syncedToken is null and types empty, false if types not empty', () async {
       final fakeEnv = FakePushEnv();
-      final repo = WebPushRepository(pushEnv: fakeEnv);
+      final repo = WebPushRepository(pushEnv: fakeEnv, bridge: fakeEnv);
 
       final okEmpty = await repo.syncPreferences(
         prefs: PushPrefs(types: const {}, updatedAt: DateTime.now().toUtc()),
@@ -236,6 +234,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: fakeEnv,
+        bridge: fakeEnv,
         batchWriter: (qid, queueData, rateData, {bool isSetCount1 = false}) async {
           order.add(1);
           await Future.delayed(const Duration(milliseconds: 20));
@@ -269,6 +268,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: fakeEnv,
+        bridge: fakeEnv,
         batchWriter: (qid, queueData, rateData, {bool isSetCount1 = false}) async {
           writtenBatches.add({
             'queueData': queueData,
@@ -293,6 +293,7 @@ void main() {
       final now = DateTime.now().toUtc();
       final repo = WebPushRepository(
         pushEnv: fakeEnv,
+        bridge: fakeEnv,
         fetchServerDate: () async => now,
         batchWriter: (qid, queueData, rateData, {bool isSetCount1 = false}) async {
           writes.add(Map<String, dynamic>.from(queueData));
@@ -347,6 +348,7 @@ void main() {
       final now = DateTime.now().toUtc();
       final repo = WebPushRepository(
         pushEnv: fakeEnv,
+        bridge: fakeEnv,
         fetchServerDate: () async => now,
         batchWriter: (qid, queueData, rateData, {bool isSetCount1 = false}) async {
           writes.add(Map<String, dynamic>.from(queueData));
@@ -374,6 +376,7 @@ void main() {
       final now = DateTime.now().toUtc();
       final repo = WebPushRepository(
         pushEnv: fakeEnv,
+        bridge: fakeEnv,
         fetchServerDate: () async => now,
         enableRetryTimer: true,
         retryBaseDelay: const Duration(milliseconds: 15),
@@ -429,8 +432,8 @@ void main() {
       addTearDown(() => WebPushRepository.debugBatchWriter = null);
 
       final now = DateTime.now().toUtc();
-      final repoA = WebPushRepository.sharedFor(fakeEnv);
-      final repoB = WebPushRepository.sharedFor(fakeEnv);
+      final repoA = WebPushRepository.sharedFor(fakeEnv, bridge: fakeEnv);
+      final repoB = WebPushRepository.sharedFor(fakeEnv, bridge: fakeEnv);
       addTearDown(repoA.dispose);
       expect(identical(repoA, repoB), isTrue);
 
@@ -455,6 +458,7 @@ void main() {
       final now = DateTime.now().toUtc();
       final repo = WebPushRepository(
         pushEnv: fakeEnv,
+        bridge: fakeEnv,
         batchWriter: (qid, queueData, rateData, {bool isSetCount1 = false}) async {
           writeCalls++;
         },
@@ -476,6 +480,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: fakeEnv,
+        bridge: fakeEnv,
         batchWriter: (qid, queueData, rateData, {bool isSetCount1 = false}) async {
           writes.add(Map<String, dynamic>.from(queueData));
         },
@@ -515,6 +520,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: fakeEnv,
+        bridge: fakeEnv,
         httpClient: client,
         workerUrl: 'https://church-portal-push-sender.example.workers.dev/push-queue',
         httpRetryDelay: Duration.zero,
@@ -553,6 +559,7 @@ void main() {
       });
       final repo400 = WebPushRepository(
         pushEnv: fakeEnv,
+        bridge: fakeEnv,
         httpClient: client400,
         workerUrl: 'https://church-portal-push-sender.example.workers.dev/push-queue',
         httpRetryDelay: Duration.zero,
@@ -573,8 +580,10 @@ void main() {
         if (calls503 == 1) return http.Response('{"error":"iid_unavailable"}', 503);
         return http.Response('{"ok":true,"id":"q456"}', 200);
       });
+      final fakeEnv503 = FakePushEnv()..tokenToReturn = 'valid_tok_${'c' * 110}';
       final repo503 = WebPushRepository(
-        pushEnv: FakePushEnv()..tokenToReturn = 'valid_tok_${'c' * 110}',
+        pushEnv: fakeEnv503,
+        bridge: fakeEnv503,
         httpClient: client503,
         workerUrl: 'https://church-portal-push-sender.example.workers.dev/push-queue',
         httpRetryDelay: Duration.zero,

@@ -5,6 +5,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:church_portal/core/launch.dart';
 import 'package:church_portal/core/push_env.dart';
+import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/content_repository.dart';
@@ -12,10 +13,8 @@ import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/data/local_notifications.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
-import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/notify_plan.dart';
-import 'package:church_portal/domain/push.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/notify_providers.dart';
 import 'package:church_portal/state/providers.dart';
@@ -91,7 +90,7 @@ class _TestContactRepository extends SeedRepository {
   }
 }
 
-class _FakePushEnv extends PushEnv {
+class _FakePushEnv extends PushEnv implements WebPushBridge {
   @override
   bool get isSupported => true;
   @override
@@ -99,27 +98,24 @@ class _FakePushEnv extends PushEnv {
   @override
   Future<String> requestPermission() async => 'granted';
   @override
-  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async => true;
+  Future<bool> showLocalNotification(WebPushNotificationPayload payload) async => true;
   @override
-  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'test_token';
+  Future<String?> enableAndGetToken(WebPushTokenRequest request) async => 'test_token';
   @override
-  Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'test_token';
+  Future<String?> getWebToken(WebPushTokenRequest request) async => 'test_token';
   @override
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
   @override
-  Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
+  Future<bool> showSwTestNotification([
+    WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
+  ]) async =>
+      true;
   @override
   Future<List<WebInboxItem>> readInbox() async => const [];
   @override
   Future<bool> clearInbox() async => true;
   @override
-  Future<bool> syncQuietHours({
-    required bool enabled,
-    required String start,
-    required String end,
-    bool remindersRespectQuietHours = false,
-  }) async =>
-      true;
+  Future<bool> syncQuietHours(PushPrefs prefs) async => true;
   @override
   Stream<String> get deepLinks => const Stream.empty();
   @override

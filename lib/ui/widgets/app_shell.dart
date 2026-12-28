@@ -470,7 +470,8 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
     );
     if (!loaded || !mounted) return;
     try {
-      final repo = web_push.WebPushRepository.sharedFor(pushEnv);
+      final bridge = ref.read(web_push.webPushBridgeProvider);
+      final repo = web_push.WebPushRepository.sharedFor(pushEnv, bridge: bridge);
       _webPushRepo = repo;
       if (repo.syncedToken == null) return;
       await repo.syncPreferences(
@@ -479,6 +480,21 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
       );
     } catch (e, st) {
       ErrorReporting.capture(e, st, section: 'notifications', source: 'web_push_sync');
+    }
+  }
+
+  Future<void> _syncWebPushQuietHours(PushPrefs prefs) async {
+    final loaded = await loadDeferredLibraryWithStaleReload(
+      loadLibrary: web_push.loadLibrary,
+      section: 'notifications',
+      source: 'web_push_quiet_hours',
+      handle: _deferredHandle,
+    );
+    if (!loaded || !mounted) return;
+    try {
+      await ref.read(web_push.webPushBridgeProvider).syncQuietHours(prefs);
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'notifications', source: 'web_push_quiet_hours');
     }
   }
 
@@ -508,12 +524,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
           prev.quiet.from != next.quiet.from ||
           prev.quiet.to != next.quiet.to ||
           prev.remindersRespectQuietHours != next.remindersRespectQuietHours) {
-        unawaited(pushEnv.syncQuietHours(
-          enabled: next.quietHoursEnabled,
-          start: next.quiet.from,
-          end: next.quiet.to,
-          remindersRespectQuietHours: next.remindersRespectQuietHours,
-        ));
+        unawaited(_syncWebPushQuietHours(next));
       }
       _syncWebPushState(prefs: next);
     });
@@ -536,16 +547,12 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
       );
       if (!loaded || !mounted) return;
       try {
-        final repo = web_push.WebPushRepository.sharedFor(pushEnv);
+        final bridge = ref.read(web_push.webPushBridgeProvider);
+        final repo = web_push.WebPushRepository.sharedFor(pushEnv, bridge: bridge);
         _webPushRepo = repo;
         if (repo.syncedToken == null) return;
         final freshPrefs = ref.read(pushPrefsProvider);
-        unawaited(pushEnv.syncQuietHours(
-          enabled: freshPrefs.quietHoursEnabled,
-          start: freshPrefs.quiet.from,
-          end: freshPrefs.quiet.to,
-          remindersRespectQuietHours: freshPrefs.remindersRespectQuietHours,
-        ));
+        unawaited(bridge.syncQuietHours(freshPrefs));
         if (hasPending && (pushEnv.permission == 'granted' || freshPrefs.types.isEmpty)) {
           await repo.resumePendingSync(
             prefs: freshPrefs,

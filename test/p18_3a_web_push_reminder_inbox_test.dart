@@ -55,7 +55,7 @@ class _MemInstallEnv implements InstallEnv {
   void remove(String key) => store.remove(key);
 }
 
-class _FakePushEnv implements PushEnv {
+class _FakePushEnv implements PushEnv, WebPushBridge {
   String _perm;
   String? token;
   Future<String?> Function()? onEnableAndGetToken;
@@ -89,23 +89,20 @@ class _FakePushEnv implements PushEnv {
   @override
   Future<bool> openSystemSettings() async => false;
   @override
-  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async => true;
+  Future<bool> showLocalNotification(WebPushNotificationPayload payload) async => true;
   @override
-  Future<String?> enableAndGetToken({
-    required String vapidKey,
-    required Map<String, dynamic> firebaseConfig,
-  }) async =>
+  Future<String?> enableAndGetToken(WebPushTokenRequest request) async =>
       onEnableAndGetToken != null ? onEnableAndGetToken!() : token;
   @override
-  Future<String?> getWebToken({
-    required String vapidKey,
-    required Map<String, dynamic> firebaseConfig,
-  }) async =>
+  Future<String?> getWebToken(WebPushTokenRequest request) async =>
       onGetWebToken != null ? onGetWebToken!() : token;
   @override
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
   @override
-  Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
+  Future<bool> showSwTestNotification([
+    WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
+  ]) async =>
+      true;
   @override
   Future<List<WebInboxItem>> readInbox() async => List<WebInboxItem>.from(items);
   @override
@@ -115,17 +112,12 @@ class _FakePushEnv implements PushEnv {
   }
 
   @override
-  Future<bool> syncQuietHours({
-    required bool enabled,
-    required String start,
-    required String end,
-    bool remindersRespectQuietHours = false,
-  }) async {
+  Future<bool> syncQuietHours(PushPrefs prefs) async {
     quietCalls.add({
-      'enabled': enabled,
-      'start': start,
-      'end': end,
-      'reminders': remindersRespectQuietHours,
+      'enabled': prefs.quietHoursEnabled,
+      'start': prefs.quiet.from,
+      'end': prefs.quiet.to,
+      'reminders': prefs.remindersRespectQuietHours,
     });
     return true;
   }
@@ -183,6 +175,7 @@ Widget _buildRouterApp({
     overrides: [
       repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
       pushEnvProvider.overrideWithValue(pushEnv),
+      webPushBridgeProvider.overrideWithValue(pushEnv),
       installEnvProvider.overrideWithValue(installEnv),
       featuresStreamProvider.overrideWithStream((_) => Stream.value(features)),
       pushSettingsProvider.overrideWithValue(features.pushSettings),
@@ -369,10 +362,11 @@ void main() {
       final env = _FakePushEnv();
       addTearDown(env.dispose);
 
-      final emptyRepo = WebPushRepository(pushEnv: env, workerUrl: '');
-      final urlRepo = WebPushRepository(pushEnv: env, workerUrl: 'https://push.example.workers.dev/push-queue');
+      final emptyRepo = WebPushRepository(pushEnv: env, bridge: env, workerUrl: '');
+      final urlRepo = WebPushRepository(pushEnv: env, bridge: env, workerUrl: 'https://push.example.workers.dev/push-queue');
       final batchRepo = WebPushRepository(
         pushEnv: env,
+        bridge: env,
         workerUrl: '',
         batchWriter: (_, _, _, {bool isSetCount1 = false}) async {},
       );
@@ -394,6 +388,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: env,
+        bridge: env,
         batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
           writes.add(Map<String, dynamic>.from(queueData));
         },
@@ -425,7 +420,7 @@ void main() {
       final env = _FakePushEnv(token: 'tok_old');
       addTearDown(env.dispose);
 
-      final repo1 = WebPushRepository(pushEnv: env);
+      final repo1 = WebPushRepository(pushEnv: env, bridge: env);
       addTearDown(repo1.dispose);
       await repo1.enable(vapidKey: 'vapid');
       env.token = 'tok_new';
@@ -439,6 +434,7 @@ void main() {
       final writes = <Map<String, dynamic>>[];
       final repo2 = WebPushRepository(
         pushEnv: env,
+        bridge: env,
         batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
           writes.add(Map<String, dynamic>.from(queueData));
         },
@@ -470,6 +466,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: env,
+        bridge: env,
         batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
           writes.add(Map<String, dynamic>.from(queueData));
           if (writes.length == 1) {
@@ -520,6 +517,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: env,
+        bridge: env,
         batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
           writes.add(Map<String, dynamic>.from(queueData));
         },
@@ -564,6 +562,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: env,
+        bridge: env,
         batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
           if (failWrites) throw UnsupportedError('simulated failure');
           writes.add(Map<String, dynamic>.from(queueData));
@@ -812,6 +811,7 @@ void main() {
       var failWrites = false;
       final repo = WebPushRepository(
         pushEnv: failEnv,
+        bridge: failEnv,
         batchWriter: (_, _, _, {bool isSetCount1 = false}) async {
           if (failWrites) throw UnsupportedError('simulated write failure');
         },
@@ -952,6 +952,7 @@ void main() {
         overrides: [
           repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
           pushEnvProvider.overrideWithValue(env),
+          webPushBridgeProvider.overrideWithValue(env),
           installEnvProvider.overrideWithValue(installEnv),
           featuresStreamProvider.overrideWithStream((_) => featuresCtrl.stream),
           nowProvider.overrideWith((_) => Stream.value(now)),

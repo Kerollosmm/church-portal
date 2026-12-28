@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/push_env.dart';
 import '../../core/theme.dart';
+import '../../core/web_push_bridge.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
 import '../../domain/admin_whatsapp.dart';
@@ -19,6 +20,7 @@ import '../../domain/custom_content.dart' show builtInLinkTargets, customPagePat
 import '../../domain/error_privacy.dart' show redact, scrubText;
 import '../../domain/features.dart' show FeatureSettings;
 import '../../domain/item_detail.dart' show DetailKind, detailPathFor;
+import '../../domain/notify_type_meta.dart';
 import '../../domain/push.dart';
 import '../../domain/reminders.dart' show EventKey, leadLabel;
 import '../../domain/rules.dart' show normalizeDigits;
@@ -173,12 +175,14 @@ class NotificationsAdminSection extends StatefulWidget {
 
   /// Device notification test (injectable for tests).
   final PushEnv pushEnv;
+  final WebPushBridge webPushBridge;
   const NotificationsAdminSection({
     super.key,
     required this.repo,
     this.role = 'editor',
     this.showTechnical = false,
     this.pushEnv = const PlatformPushEnv(),
+    this.webPushBridge = const PlatformWebPushBridge(),
   });
 
   @override
@@ -902,7 +906,12 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   Future<void> _testOnDevice() async {
     final title = _draftTitleAr.text.trim().isNotEmpty ? _draftTitleAr.text.trim() : context.tr('nm_testTitle');
     final body = _draftBodyAr.text.trim().isNotEmpty ? _draftBodyAr.text.trim() : context.tr('nm_testBody');
-    final ok = await widget.pushEnv.showLocalNotification(title, body, icon: '/icons/Icon-192.png');
+    final ok = await widget.webPushBridge.showLocalNotification((
+      title: title,
+      body: body,
+      icon: '/icons/Icon-192.png',
+      link: null,
+    ));
     if (!mounted) return;
     if (ok) {
       _snack(context.tr('deviceTestSuccess'));
