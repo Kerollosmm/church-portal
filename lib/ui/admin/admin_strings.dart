@@ -544,6 +544,7 @@ const Map<String, List<String>> adminStrings = {
   'spHolyWeekBtn': ['إنشاء جدول أسبوع الآلام الجاهز', 'Generate Holy Week schedule'],
   'spKiahkBtn': ['توليد سهرات تسبحة كيهك', 'Generate Kiahk vigils'],
   'spJonahFastBtn': ['توليد جدول صوم يونان', 'Generate Jonah\'s Fast schedule'],
+  'spMarianBtn': ['توليد جدول نهضة السيدة العذراء', 'Generate St. Mary\'s Revival schedule'],
   'spMoreTemplates': ['قوالب أخرى', 'Other templates'],
   'spNoKiahkWeekends': ['لا توجد عطلات سبت/أحد داخل فترة الموسم المحددة.', 'No Saturday–Sunday weekends fall within the selected season dates.'],
   'spRevivalBtn': ['توليد أيام النهضة تلقائياً', 'Auto-generate Revival days'],
