@@ -394,6 +394,49 @@ void main() {
       // Identifier prefix before underscore is not treated as a bare URL
       final prefixed = formatAssistantReply('foo_https://example.org/bar', arabic: false);
       expect(parseSimpleMarkdown(prefixed).single.spans.where((s) => s.link != null), isEmpty);
+
+      // Unwrapped URLs preserve valid RFC 3986 trailing asterisks; only matching Markdown markers are stripped
+      const wildcardUrl = 'https://example.org/search?q=church*';
+      final unwrappedWildcard = formatAssistantReply('Search $wildcardUrl', arabic: false);
+      final unwrappedLink = parseSimpleMarkdown(unwrappedWildcard).single.spans.singleWhere((s) => s.link != null);
+      expect(unwrappedLink.link, wildcardUrl);
+
+      final bulletWildcard = formatAssistantReply('* $wildcardUrl', arabic: false);
+      final bulletBlock = parseSimpleMarkdown(bulletWildcard).single;
+      expect(bulletBlock.kind, MdBlockKind.bullet);
+      expect(bulletBlock.spans.singleWhere((s) => s.link != null).link, wildcardUrl);
+
+      final twoWildcards = formatAssistantReply(
+        'Compare https://example.org/search?q=a* and https://example.org/search?q=b*',
+        arabic: false,
+      );
+      expect(
+        parseSimpleMarkdown(twoWildcards).single.spans.where((s) => s.link != null).map((s) => s.link).toList(),
+        ['https://example.org/search?q=a*', 'https://example.org/search?q=b*'],
+      );
+
+      final boldWildcard = formatAssistantReply('Search **$wildcardUrl**', arabic: false);
+      final boldWildcardLink = parseSimpleMarkdown(boldWildcard).single.spans.singleWhere((s) => s.link != null);
+      expect(boldWildcardLink.link, wildcardUrl);
+      expect(boldWildcardLink.bold, isTrue);
+
+      final boldPhraseUrl = formatAssistantReply('**See https://example.org/page**', arabic: false);
+      final boldPhraseLink = parseSimpleMarkdown(boldPhraseUrl).single.spans.singleWhere((s) => s.link != null);
+      expect(boldPhraseLink.link, 'https://example.org/page');
+      expect(boldPhraseLink.bold, isTrue);
+
+      final boldInteriorWildcard = formatAssistantReply('**See $wildcardUrl for details**', arabic: false);
+      final boldInteriorLink =
+          parseSimpleMarkdown(boldInteriorWildcard).single.spans.singleWhere((s) => s.link != null);
+      expect(boldInteriorLink.link, wildcardUrl);
+      expect(boldInteriorLink.bold, isTrue);
+
+      final boldInnerPunct = formatAssistantReply('**https://example.org/page.**', arabic: false);
+      final boldInnerPunctBlock = parseSimpleMarkdown(boldInnerPunct).single;
+      final boldInnerPunctLink = boldInnerPunctBlock.spans.singleWhere((s) => s.link != null);
+      expect(boldInnerPunctLink.link, 'https://example.org/page');
+      expect(boldInnerPunctLink.bold, isTrue);
+      expect(boldInnerPunctBlock.plainText, endsWith('.'));
     });
 
     test('bare phone numbers do not cross newlines into numbered lists while same-line separators still link', () {
@@ -416,7 +459,7 @@ void main() {
         expect(links.single.text, isNot(contains('\n')), reason: c.input);
       }
 
-      // Same-line space/hyphen separators still link cleanly; dates and times stay plain
+      // Same-line space/hyphen/NBSP/NNBSP separators still link cleanly; dates and times stay plain
       final sameLine = formatAssistantReply(
         'الأرقام: +20 3 536 8888 و 03-536-8888 و ٠٣ ٥٣٦ ٨٨٨٨ يوم 2026-12-23 الساعة 05:00.',
         arabic: true,
@@ -430,6 +473,20 @@ void main() {
       ]);
       expect(sameLineBlock.plainText, contains('2026-12-23'));
       expect(sameLineBlock.plainText, contains('05:00'));
+
+      final nbspPhones = formatAssistantReply(
+        'Call +20\u00A03\u00A0536\u00A08888 or +20\u202F3\u202F536\u202F8888 or '
+        '010\u00A00123\u202F4567 or ٠٣\u00A0٥٣٦\u202F٨٨٨٨ or tel:+20\u00A03\u00A0536\u00A08888.',
+        arabic: false,
+      );
+      final nbspLinks = parseSimpleMarkdown(nbspPhones).single.spans.where((s) => s.link != null).toList();
+      expect(nbspLinks.map((s) => s.link).toList(), [
+        'tel:+2035368888',
+        'tel:+2035368888',
+        'tel:01001234567',
+        'tel:035368888',
+        'tel:+2035368888',
+      ]);
     });
 
     test('parenthesized internal portal routes auto-link cleanly and respect routeEnabled', () {

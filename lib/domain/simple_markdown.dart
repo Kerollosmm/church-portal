@@ -259,8 +259,14 @@ final _bareRouteRe = RegExp(
 );
 final _readingsAliasRe = RegExp(r'^/readings?(?:/(\d{4}-\d{2}-\d{2}|today|yyyy-mm-dd))?/?$', caseSensitive: false);
 final _isoDateOnlyRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+const _hSpace = r' \t\u00A0\u2000-\u200A\u202F\u205F\u3000';
 final _barePhoneOrTelRe = RegExp(
-  r'(?<![A-Za-z0-9_/.:])(tel:\+?[0-9٠-٩](?:[ \-().]?[0-9٠-٩]){2,})|(?<![0-9٠-٩A-Za-z:/])(\+[0-9٠-٩]{1,3}(?:[ \t\-().]?[0-9٠-٩]){6,13}|(?:01|٠١)[0125٠١٢٥](?:[ \t\-]?[0-9٠-٩]){8}|(?:0|٠)[2-9٢-٩](?:[ \t\-]?[0-9٠-٩]){7,8})(?![0-9٠-٩A-Za-z:/])',
+  '(?<![A-Za-z0-9_/.:])(tel:\\+?[0-9٠-٩](?:[$_hSpace\\-().]?[0-9٠-٩]){2,})|'
+  '(?<![0-9٠-٩A-Za-z:/])('
+  '\\+[0-9٠-٩]{1,3}(?:[$_hSpace\\-().]?[0-9٠-٩]){6,13}|'
+  '(?:01|٠١)[0125٠١٢٥](?:[$_hSpace\\-]?[0-9٠-٩]){8}|'
+  '(?:0|٠)[2-9٢-٩](?:[$_hSpace\\-]?[0-9٠-٩]){7,8}'
+  ')(?![0-9٠-٩A-Za-z:/])',
   caseSensitive: false,
 );
 final _amRe = RegExp(r'(\d{1,2}(?::\d{2})?)\s*AM\b', caseSensitive: false);
@@ -278,7 +284,7 @@ const _portalHosts = <String>{
   'asafra-church-portal.web.app',
 };
 
-const _trailingUrlPunct = '.,;:!?،؛؟»«”"“\'\\]}>…*`';
+const _trailingUrlPunct = '.,;:!?،؛؟»«”"“\'\\]}>…`';
 
 const _routeLabels = <String, (String, String)>{
   '/mass-schedule': ('جدول القداسات والمواسم', 'Mass schedule'),
@@ -572,6 +578,88 @@ int _countLeadingUnderscores(String s) {
   return count;
 }
 
+({bool bold, bool italic}) _openAsteriskMarkers(String preceding) {
+  final nl = preceding.lastIndexOf('\n');
+  var line = nl < 0 ? preceding : preceding.substring(nl + 1);
+  // Ignore a leading bullet list marker (`* item`).
+  line = line.replaceFirst(RegExp(r'^\s*\*\s+'), '');
+  var bold = false;
+  var italic = false;
+  var i = 0;
+  while (i < line.length) {
+    final c = line[i];
+    if (c == '\\' && i + 1 < line.length) {
+      i += 2;
+      continue;
+    }
+    if (c == '`') {
+      final end = line.indexOf('`', i + 1);
+      if (end > i) {
+        i = end + 1;
+        continue;
+      }
+    }
+    if (c == '[') {
+      final close = line.indexOf(']', i + 1);
+      if (close > i && close + 1 < line.length && line[close + 1] == '(') {
+        var end = -1, depth = 0;
+        for (var j = close + 2; j < line.length; j++) {
+          if (line[j] == '(') depth++;
+          if (line[j] == ')') {
+            if (depth == 0) {
+              end = j;
+              break;
+            }
+            depth--;
+          }
+        }
+        if (end > close) {
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+    if (c == '*') {
+      if (i + 1 < line.length && line[i + 1] == '*') {
+        bold = !bold;
+        i += 2;
+        continue;
+      }
+      if (italic) {
+        if (i > 0 && line[i - 1].trim().isNotEmpty) {
+          italic = false;
+        }
+      } else {
+        final nextIsNonSpace = i + 1 >= line.length || line[i + 1].trim().isNotEmpty;
+        if (nextIsNonSpace) {
+          italic = true;
+        }
+      }
+    }
+    i++;
+  }
+  return (bold: bold, italic: italic);
+}
+
+int _closingAsterisksToStrip(String preceding, String url) {
+  if (!url.endsWith('*')) return 0;
+  final open = _openAsteriskMarkers(preceding);
+  if (!open.bold && !open.italic) return 0;
+  var trailingStars = 0;
+  for (var i = url.length - 1; i >= 0 && url[i] == '*'; i--) {
+    trailingStars++;
+  }
+  var strip = 0;
+  if (open.bold && trailingStars >= 2) {
+    strip += 2;
+    trailingStars -= 2;
+  }
+  if (open.italic && trailingStars >= 1) {
+    strip += 1;
+  }
+  return strip;
+}
+
 String _expandBareUrls(
   String chunk, {
   required bool arabic,
@@ -583,8 +671,15 @@ String _expandBareUrls(
   for (final m in _bareUrlRe.allMatches(chunk)) {
     out.write(chunk.substring(cursor, m.start));
     final raw = m.group(1)!;
+    final preceding = out.toString();
     var split = _splitTrailingUrlPunct(raw);
-    final leadingUnderscores = _countLeadingUnderscores(out.toString());
+    final closingAsterisks = _closingAsterisksToStrip(preceding, split.url);
+    if (closingAsterisks > 0) {
+      final trimmed = split.url.substring(0, split.url.length - closingAsterisks);
+      final resplit = _splitTrailingUrlPunct(trimmed);
+      split = (url: resplit.url, trailing: '${resplit.trailing}${'*' * closingAsterisks}${split.trailing}');
+    }
+    final leadingUnderscores = _countLeadingUnderscores(preceding);
     if (leadingUnderscores > 0 && split.url.endsWith('_')) {
       var stripped = 0;
       var url = split.url;
