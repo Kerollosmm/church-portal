@@ -571,12 +571,25 @@ void _appendCommunitySections(StringBuffer b, AssistantPromptData d, tz.TZDateTi
   );
 }
 
+String _meetingsPausedDirective(AssistantPromptData d) {
+  final reason = isHolyWeekDate(d.now)
+      ? 'during Holy Week (Cairo time) and will resume the following week'
+      : 'for the active church season (Cairo time)';
+  return 'Regular Sunday school & church meetings are currently paused $reason. '
+      'Do not report regular weekly meeting times as active right now; '
+      'direct visitors to /church-education or the church office for details.';
+}
+
 void _appendMeetings(StringBuffer b, AssistantPromptData d, tz.TZDateTime cairoNow) {
   final f = d.features;
   if (!f.enabled(Sections.meetings)) return;
   b
     ..writeln()
     ..writeln('## Sunday school & meetings');
+  if (isMeetingsPausedAt(d.now, preset: f.seasonPreset)) {
+    b.writeln(_meetingsPausedDirective(d));
+    return;
+  }
   for (final m in d.meetings) {
     if (m.weekday != null && !isWithinValidityDates(m.validFrom, m.validUntil, cairoNow)) continue;
     final day = m.weekday != null ? weekdayNamesEn[m.weekday!] : 'no fixed day (ask the church)';

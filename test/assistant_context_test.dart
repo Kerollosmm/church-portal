@@ -48,6 +48,7 @@ String _build({
   List<Activity>? activities,
   List<CustomCategory> categories = const [],
   List<CustomPage> pages = const [],
+  DateTime? now,
 }) =>
     buildAssistantInstruction(AssistantPromptData(
       settings: _settings,
@@ -61,7 +62,7 @@ String _build({
       milestones: milestones,
       categories: categories,
       pages: pages,
-      now: CairoTime.at(2026, 11, 2, 600),
+      now: now ?? CairoTime.at(2026, 11, 2, 600),
       features: f,
     ));
 
@@ -669,6 +670,8 @@ void main() {
       expect(unboundedOnly, isNot(contains('A season marked [ADDITIVE]')));
     });
   });
+
+  _registerMeetingsPauseTests();
 }
 
 Map<String, String> _compactionMatrix(
@@ -913,3 +916,102 @@ String _communityPrompt({required bool mentionUnconfirmed}) => buildAssistantIns
       now: CairoTime.at(2026, 11, 2, 23 * 60),
       assistant: AssistantSettings(mentionUnconfirmed: mentionUnconfirmed),
     ));
+
+String _pauseMeetingsPrompt({
+  required DateTime now,
+  FeatureSettings f = FeatureSettings.defaults,
+}) =>
+    _build(
+      now: now,
+      f: f,
+      meetings: [
+        Meeting.fromMap('m-weekly', {
+          'stage': 'youth',
+          'nameAr': 'اجتماع الشباب',
+          'nameEn': 'Youth Meeting',
+          'weekday': 5,
+          'start': '19:00',
+          'end': '20:30',
+        }),
+        Meeting.fromMap('m-flex', {
+          'stage': 'general',
+          'nameAr': 'اجتماع عام',
+          'nameEn': 'Open Meeting',
+          'start': '18:00',
+          'end': '19:00',
+        }),
+      ],
+    );
+
+void _registerMeetingsPauseTests() {
+  group('meetings paused during Holy Week and hideMeetings presets', () {
+    test('emits Holy Week paused directive across Palm Sunday through Bright Saturday without SeasonPreset', () {
+      for (var day = 5; day <= 11; day++) {
+        final prompt = _pauseMeetingsPrompt(now: CairoTime.at(2026, 4, day, 12 * 60));
+        expect(
+          prompt,
+          allOf(
+            contains('## Sunday school & meetings'),
+            contains('paused during Holy Week (Cairo time) and will resume the following week'),
+            contains('Do not report regular weekly meeting times as active right now'),
+            contains('/church-education'),
+          ),
+          reason: '2026-04-${day.toString().padLeft(2, '0')} should emit Holy Week pause directive',
+        );
+        expect(prompt, isNot(anyOf(contains('Youth Meeting'), contains('Open Meeting'))));
+      }
+    });
+
+    test('honors Cairo-time midnight boundaries before Palm Sunday and on Easter Sunday', () {
+      expect(
+        _pauseMeetingsPrompt(now: DateTime.utc(2026, 4, 4, 21, 59)),
+        allOf(contains('Youth Meeting'), contains('Open Meeting'), isNot(contains('paused during Holy Week'))),
+      );
+      expect(
+        _pauseMeetingsPrompt(now: DateTime.utc(2026, 4, 4, 22, 0)),
+        allOf(
+          contains('paused during Holy Week (Cairo time)'),
+          isNot(contains('Youth Meeting')),
+          isNot(contains('Open Meeting')),
+        ),
+      );
+      expect(
+        _pauseMeetingsPrompt(now: DateTime.utc(2026, 4, 11, 22, 0)),
+        allOf(contains('Youth Meeting'), contains('Open Meeting'), isNot(contains('paused during Holy Week'))),
+      );
+    });
+
+    test('suppresses active meetings when a hideMeetings SeasonPreset is active on raw FeatureSettings', () {
+      final features = FeatureSettings.fromMap({
+        'sections': {'meetings': true},
+        'seasonPreset': {
+          'seasonId': 's-revival',
+          'seasonKey': 'revival',
+          'options': ['hideMeetings'],
+          'startsAt': '2026-11-01T00:00:00Z',
+          'endsAt': '2026-11-10T00:00:00Z',
+        },
+      });
+      final prompt = _pauseMeetingsPrompt(now: CairoTime.at(2026, 11, 2, 600), f: features);
+      expect(
+        prompt,
+        allOf(
+          contains('## Sunday school & meetings'),
+          contains('paused for the active church season (Cairo time)'),
+          contains('/church-education'),
+        ),
+      );
+      expect(
+        prompt,
+        isNot(anyOf(contains('paused during Holy Week'), contains('Youth Meeting'), contains('Open Meeting'))),
+      );
+    });
+
+    test('keeps meetings section omitted when Sections.meetings is disabled during Holy Week', () {
+      final features = FeatureSettings.fromMap({'sections': {'meetings': false}});
+      final prompt = _pauseMeetingsPrompt(now: CairoTime.at(2026, 4, 8, 600), f: features);
+      expect(prompt, isNot(contains('## Sunday school & meetings')));
+      expect(prompt, isNot(contains('paused during Holy Week')));
+    });
+  });
+}
