@@ -74,8 +74,5 @@ Widget readingsPage({required String dateIso, String? initialTab}) =>
 Widget itemDetailPage({required DetailKind kind, required String id}) =>
     _syncDeferred('item_detail_page', (_) => ItemDetailPage(kind: kind, id: id));
 Widget assistantPage() => _syncDeferred('assistant_page', (_) => const AssistantPage());
-Widget assistantGatePage() => _syncDeferred(
-      'assistant_gate',
-      (_) => AssistantGate(builder: (_) => assistantPage()),
-    );
+Widget assistantGatePage() => AssistantGate(builder: (_) => assistantPage());
 Widget notFoundPage() => _syncDeferred('not_found_page', (_) => const NotFoundPage());
