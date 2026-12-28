@@ -131,6 +131,11 @@ ProviderContainer _createContainer(ContentRepository repo) {
   return container;
 }
 
+void _listenBootstrap(ProviderContainer container) {
+  container.listen(settingsProvider, (_, _) {});
+  container.listen(featuresStreamProvider, (_, _) {});
+}
+
 void _expectCachedBootstrap(FirestoreRepository repo) {
   expect(repo.initialSettings?.nameEn, 'Cached Church');
   expect(repo.initialFeatures?.errorReporting, isFalse);
@@ -231,6 +236,7 @@ void _registerWarmAndColdBootProviderTests() {
       final h = _createRepo(populateCache: true);
       await _prewarmRepo(h.repo);
       final container = _createContainer(h.repo);
+      _listenBootstrap(container);
 
       // Synchronous read on Frame 1 before any microtasks flush.
       _expectWarmProviders(container);
@@ -260,6 +266,7 @@ void _registerWarmAndColdBootProviderTests() {
       expect(h.repo.initialFeatures, isNull);
 
       final container = _createContainer(h.repo);
+      _listenBootstrap(container);
 
       expect(container.read(settingsProvider).isLoading, isTrue);
       expect(container.read(featuresStreamProvider).isLoading, isTrue);

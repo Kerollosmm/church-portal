@@ -190,6 +190,12 @@ class HydratedStreamNotifier<T> extends Notifier<AsyncValue<T>> {
       },
     );
     building = false;
+    ref.onCancel(() {
+      if (active && !sub.isPaused) sub.pause();
+    });
+    ref.onResume(() {
+      if (active && sub.isPaused) sub.resume();
+    });
     ref.onDispose(() {
       active = false;
       unawaited(sub.cancel());
