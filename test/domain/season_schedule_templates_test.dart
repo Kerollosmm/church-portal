@@ -23,25 +23,28 @@ void _registerTimeNormalizationTests() {
 
 void _registerHolyWeekTests() {
   group('buildHolyWeekTemplate', () {
-    test('generates complete 13-row Coptic Pascha sequence across Egypt spring DST boundary', () {
-      final start = CairoTime.at(2027, 4, 25, 4); // Palm Sunday (before Apr 30 spring DST)
+    test('generates complete 15-row Coptic Pascha sequence across Egypt spring DST boundary', () {
+      final start = CairoTime.at(2027, 4, 24, 4); // Lazarus Saturday (before Apr 30 spring DST)
       final end = CairoTime.at(2027, 5, 1, 22); // Bright Saturday (after Apr 30 spring DST)
       final rows = buildHolyWeekTemplate(HolyWeekConfig(startsAt: start, endsAt: end, placeAr: 'الكنيسة الكبرى'));
 
-      expect(rows, hasLength(13));
+      expect(rows, hasLength(15));
       expect(
         {
-          'palmSunday': (rows[0].nameAr, rows[0].date),
-          'generalFuneral': (rows[1].nameAr, rows[1].date),
-          'monMorning': rows[2].nameAr.contains('البصخة الصباحية'),
-          'monEvening': rows[3].nameAr.contains('البصخة المسائية'),
-          'lakkan': (rows[8].nameAr.contains('صلاة اللقان'), rows[8].date),
-          'thursday': (rows[9].nameAr, rows[9].date),
-          'friday': (rows[10].nameAr, rows[10].date),
-          'abuGhalamsees': (rows[11].nameAr.contains('أبو غلمسيس'), rows[11].date),
-          'easterEve': (rows[12].nameAr, rows[12].date),
+          'lazarusSat': (rows[0].nameAr, rows[0].type, rows[0].date),
+          'palmSunday': (rows[1].nameAr, rows[1].date),
+          'generalFuneral': (rows[2].nameAr, rows[2].date),
+          'monMorning': rows[3].nameAr.contains('البصخة الصباحية'),
+          'monEvening': rows[4].nameAr.contains('البصخة المسائية'),
+          'lakkan': (rows[9].nameAr.contains('صلاة اللقان'), rows[9].date),
+          'thursday': (rows[10].nameAr, rows[10].date),
+          'friday': (rows[11].nameAr, rows[11].date),
+          'abuGhalamsees': (rows[12].nameAr, rows[12].type, rows[12].date, rows[12].start, rows[12].end),
+          'brightSatMass': (rows[13].nameAr, rows[13].type, rows[13].date, rows[13].start, rows[13].end),
+          'easterEve': (rows[14].nameAr, rows[14].type, rows[14].date, rows[14].start, rows[14].end),
         },
         {
+          'lazarusSat': ('سبت لعازر', 'mass', CairoTime.at(2027, 4, 24)),
           'palmSunday': ('أحد الشعانين', CairoTime.at(2027, 4, 25)),
           'generalFuneral': ('الجناز العام', CairoTime.at(2027, 4, 25)),
           'monMorning': true,
@@ -49,19 +52,20 @@ void _registerHolyWeekTests() {
           'lakkan': (true, CairoTime.at(2027, 4, 29)),
           'thursday': ('خميس العهد', CairoTime.at(2027, 4, 29)),
           'friday': ('الجمعة العظيمة', CairoTime.at(2027, 4, 30)),
-          'abuGhalamsees': (true, CairoTime.at(2027, 5, 1)),
-          'easterEve': ('قداس عيد القيامة', CairoTime.at(2027, 5, 1)),
+          'abuGhalamsees': ('سبت النور — أبو غلمسيس', 'praise', CairoTime.at(2027, 5, 1), '00:00', '04:00'),
+          'brightSatMass': ('قداس سبت النور', 'mass', CairoTime.at(2027, 5, 1), '04:00', '06:00'),
+          'easterEve': ('قداس عيد القيامة', 'mass', CairoTime.at(2027, 5, 1), '19:00', '00:30'),
         },
       );
       expect(
         {
           'orders': [for (final r in rows) r.order],
           'places': rows.map((r) => r.placeAr).toSet(),
-          'inWindow': rows.every((r) => !r.date!.isBefore(CairoTime.at(2027, 4, 25)) && !r.date!.isAfter(CairoTime.at(2027, 5, 1))),
+          'inWindow': rows.every((r) => !r.date!.isBefore(CairoTime.at(2027, 4, 24)) && !r.date!.isAfter(CairoTime.at(2027, 5, 1))),
           'validation': validateSeasonProgram(rows),
         },
         {
-          'orders': [for (var i = 1; i <= 13; i++) i * 10],
+          'orders': [for (var i = 1; i <= 15; i++) i * 10],
           'places': {'الكنيسة الكبرى'},
           'inWindow': true,
           'validation': null,
@@ -69,8 +73,8 @@ void _registerHolyWeekTests() {
       );
     });
 
-    test('clamps dates to endsAt when season window is shorter than 7 days', () {
-      final start = CairoTime.at(2027, 4, 25);
+    test('clamps dates to endsAt when season window is shorter than 8 days', () {
+      final start = CairoTime.at(2027, 4, 24);
       final end = CairoTime.at(2027, 4, 28);
       final rows = buildHolyWeekTemplate(HolyWeekConfig(startsAt: start, endsAt: end));
       expect(rows.every((r) => !r.date!.isAfter(end)), isTrue);
@@ -153,12 +157,14 @@ void _registerKiahkAndJonahTests() {
   });
 
   group('template registry lookup', () {
-    test('maps holy_week, kiahk, and jonah_fast to primary templates and revivals to null', () {
+    test('maps holy_week, kiahk, jonah_fast, and marian to primary templates and generic revivals to null', () {
       expect(
         {
           'holy_week': primaryTemplateForSeasonKey('holy_week')?.kind,
           'kiahk': primaryTemplateForSeasonKey('kiahk')?.kind,
           'jonah_fast': primaryTemplateForSeasonKey('jonah_fast')?.kind,
+          'marian': primaryTemplateForSeasonKey('marian')?.kind,
+          'marianBtn': primaryTemplateForSeasonKey('marian')?.buttonKey,
           'revival_moses': primaryTemplateForSeasonKey('revival_moses'),
           'kiahkSecondary': secondaryTemplatesForSeasonKey('kiahk').map((s) => s.seasonKey).toList(),
         },
@@ -166,8 +172,111 @@ void _registerKiahkAndJonahTests() {
           'holy_week': SeasonScheduleTemplateKind.holyWeek,
           'kiahk': SeasonScheduleTemplateKind.kiahk,
           'jonah_fast': SeasonScheduleTemplateKind.jonahFast,
+          'marian': SeasonScheduleTemplateKind.marianRevival,
+          'marianBtn': 'sp-marian-btn',
           'revival_moses': null,
-          'kiahkSecondary': ['holy_week', 'jonah_fast'],
+          'kiahkSecondary': ['holy_week', 'jonah_fast', 'marian'],
+        },
+      );
+    });
+  });
+}
+
+void _registerMarianAndDynamicAnchorTests() {
+  group('buildMarianRevivalTemplate', () {
+    test('generates 15 evening revivals (1-15 Mesra) with Western numerals plus Assumption liturgy (16 Mesra)', () {
+      final rows = buildMarianRevivalTemplate(SeasonTemplateConfig(
+        fallbackAnchor: CairoTime.at(2027, 7, 15),
+        placeAr: 'الكنيسة الكبرى',
+      ));
+      expect(rows, hasLength(16));
+      expect(
+        {
+          'first': (rows.first.type, rows.first.nameAr, rows.first.date, rows.first.start, rows.first.end),
+          'day15': (rows[14].type, rows[14].nameAr, rows[14].date),
+          'assumption': (rows.last.type, rows.last.nameAr, rows.last.date, rows.last.start, rows.last.end),
+          'vespersCount': rows.where((r) => r.type == 'vespers').length,
+          'massCount': rows.where((r) => r.type == 'mass').length,
+          'places': rows.map((r) => r.placeAr).toSet(),
+          'validation': validateSeasonProgram(rows),
+        },
+        {
+          'first': ('vespers', 'نهضة صوم السيدة العذراء — اليوم 1', CairoTime.at(2027, 8, 7), '18:30', '21:00'),
+          'day15': ('vespers', 'نهضة صوم السيدة العذراء — اليوم 15', CairoTime.at(2027, 8, 21)),
+          'assumption': ('mass', 'قداس عيد صعود جسد السيدة العذراء', CairoTime.at(2027, 8, 22), '07:00', '10:00'),
+          'vespersCount': 15,
+          'massCount': 1,
+          'places': {'الكنيسة الكبرى'},
+          'validation': null,
+        },
+      );
+    });
+
+    test('respects explicit startsAt/endsAt overrides and inverted range guard', () {
+      final custom = buildMarianRevivalTemplate(SeasonTemplateConfig(
+        startsAt: CairoTime.at(2028, 8, 7),
+        endsAt: CairoTime.at(2028, 8, 15),
+      ));
+      final inv = buildMarianRevivalTemplate(SeasonTemplateConfig(
+        startsAt: CairoTime.at(2028, 8, 22),
+        endsAt: CairoTime.at(2028, 8, 7),
+      ));
+      expect((custom.length, custom.every((r) => !r.date!.isAfter(CairoTime.at(2028, 8, 15))), inv.isEmpty), (16, true, true));
+    });
+  });
+
+  group('dynamic multi-year liturgical fallback derivation', () {
+    test('derives upcoming Holy Week and Jonah Fast dates for 2026, 2027, 2028 and rolls over after season ends', () {
+      expect(
+        {
+          'hw2026': buildHolyWeekTemplate(HolyWeekConfig(fallbackAnchor: CairoTime.at(2026, 3, 1))).first.date,
+          'hw2026LastDay': buildHolyWeekTemplate(HolyWeekConfig(fallbackAnchor: CairoTime.at(2026, 4, 11))).first.date,
+          'hw2026Rollover': buildHolyWeekTemplate(HolyWeekConfig(fallbackAnchor: CairoTime.at(2026, 4, 12))).first.date,
+          'hw2027': buildHolyWeekTemplate(HolyWeekConfig(fallbackAnchor: CairoTime.at(2027, 1, 15))).first.date,
+          'hw2027Rollover': buildHolyWeekTemplate(HolyWeekConfig(fallbackAnchor: CairoTime.at(2027, 5, 2))).first.date,
+          'hw2028': buildHolyWeekTemplate(HolyWeekConfig(fallbackAnchor: CairoTime.at(2028, 2, 1))).first.date,
+          'jf2026': buildJonahFastTemplate(SeasonTemplateConfig(fallbackAnchor: CairoTime.at(2026, 1, 10))).first.date,
+          'jf2026Rollover': buildJonahFastTemplate(SeasonTemplateConfig(fallbackAnchor: CairoTime.at(2026, 2, 6))).first.date,
+          'jf2027': buildJonahFastTemplate(SeasonTemplateConfig(fallbackAnchor: CairoTime.at(2027, 2, 25))).first.date,
+          'jf2027Rollover': buildJonahFastTemplate(SeasonTemplateConfig(fallbackAnchor: CairoTime.at(2027, 2, 26))).first.date,
+        },
+        {
+          'hw2026': CairoTime.at(2026, 4, 4), // Easter 2026-04-12 minus 8
+          'hw2026LastDay': CairoTime.at(2026, 4, 4),
+          'hw2026Rollover': CairoTime.at(2027, 4, 24), // Easter 2027-05-02 minus 8
+          'hw2027': CairoTime.at(2027, 4, 24),
+          'hw2027Rollover': CairoTime.at(2028, 4, 8), // Easter 2028-04-16 minus 8
+          'hw2028': CairoTime.at(2028, 4, 8),
+          'jf2026': CairoTime.at(2026, 2, 2), // Easter 2026-04-12 minus 69
+          'jf2026Rollover': CairoTime.at(2027, 2, 22), // Easter 2027-05-02 minus 69
+          'jf2027': CairoTime.at(2027, 2, 22),
+          'jf2027Rollover': CairoTime.at(2028, 2, 7), // Easter 2028-04-16 minus 69
+        },
+      );
+    });
+
+    test('derives upcoming Kiahk (leap & non-leap Coptic years) and St. Mary Revival dates with post-end rollover', () {
+      // Coptic 1743 (1 Kiahk = 2026-12-10, 28 Kiahk = 2027-01-06; first Sat = 2026-12-12)
+      // Coptic 1744 (leap year after 1743: 1 Kiahk = 2027-12-11, 28 Kiahk = 2028-01-07; first Sat = 2027-12-11)
+      // Coptic 1745 (1 Kiahk = 2028-12-10, 28 Kiahk = 2029-01-06; first Sat = 2028-12-16)
+      expect(
+        {
+          'kiahk1743': buildKiahkVigilsTemplate(SeasonTemplateConfig(fallbackAnchor: CairoTime.at(2026, 10, 1))).first.date,
+          'kiahk1743Rollover': buildKiahkVigilsTemplate(SeasonTemplateConfig(fallbackAnchor: CairoTime.at(2027, 1, 7))).first.date,
+          'kiahk1744': buildKiahkVigilsTemplate(SeasonTemplateConfig(fallbackAnchor: CairoTime.at(2027, 11, 1))).first.date,
+          'kiahk1744Rollover': buildKiahkVigilsTemplate(SeasonTemplateConfig(fallbackAnchor: CairoTime.at(2028, 1, 8))).first.date,
+          'marian2027': buildMarianRevivalTemplate(SeasonTemplateConfig(fallbackAnchor: CairoTime.at(2027, 8, 22))).first.date,
+          'marian2027Rollover': buildMarianRevivalTemplate(SeasonTemplateConfig(fallbackAnchor: CairoTime.at(2027, 8, 23))).first.date,
+          'marian2028': buildMarianRevivalTemplate(SeasonTemplateConfig(fallbackAnchor: CairoTime.at(2028, 3, 1))).first.date,
+        },
+        {
+          'kiahk1743': CairoTime.at(2026, 12, 12),
+          'kiahk1743Rollover': CairoTime.at(2027, 12, 11),
+          'kiahk1744': CairoTime.at(2027, 12, 11),
+          'kiahk1744Rollover': CairoTime.at(2028, 12, 16),
+          'marian2027': CairoTime.at(2027, 8, 7),
+          'marian2027Rollover': CairoTime.at(2028, 8, 7),
+          'marian2028': CairoTime.at(2028, 8, 7),
         },
       );
     });
@@ -355,11 +464,11 @@ void _registerCairoBoundsAndValidatorTests() {
     test('Holy Week, Jonah, Kiahk, and Revival respect UTC-to-Cairo boundaries with zero 2027 leaks or gaps', () {
       // UTC late-night timestamps map to Cairo next calendar day (UTC+2 / UTC+3).
       final hw = buildHolyWeekTemplate(HolyWeekConfig(
-        startsAt: DateTime.utc(2026, 4, 4, 22, 0), // 2026-04-05 00:00 Cairo
-        endsAt: DateTime.utc(2026, 4, 11, 21, 59), // 2026-04-11 23:59 Cairo
+        startsAt: DateTime.utc(2026, 4, 3, 22, 0), // 2026-04-04 00:00 Cairo (Lazarus Saturday)
+        endsAt: DateTime.utc(2026, 4, 11, 21, 59), // 2026-04-11 23:59 Cairo (Bright Saturday)
       ));
       expect(ymds(hw).toSet(), {
-        '2026-04-05', '2026-04-06', '2026-04-07', '2026-04-08', '2026-04-09', '2026-04-10', '2026-04-11',
+        '2026-04-04', '2026-04-05', '2026-04-06', '2026-04-07', '2026-04-08', '2026-04-09', '2026-04-10', '2026-04-11',
       });
       expect(ymds(hw).any((d) => d.startsWith('2027-')), isFalse);
 
@@ -453,6 +562,7 @@ void main() {
   _registerTimeNormalizationTests();
   _registerHolyWeekTests();
   _registerKiahkAndJonahTests();
+  _registerMarianAndDynamicAnchorTests();
   _registerRevivalBulkTests();
   _registerApplyDraftsTests();
   _registerBatchAndValidationTests();
