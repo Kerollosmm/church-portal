@@ -13,6 +13,7 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/liturgical_guidance.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/season_keys.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/state/assistant_providers.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
@@ -148,15 +149,20 @@ void main() {
 
 void _registerPureDartSeasonTests() {
   group('Pure-Dart localLiturgicalSeasonKey & defaultAssistantSuggestions', () {
-    test('maps dates across all 7 liturgical seasons deterministically', () {
-      // 2026 Orthodox Easter is April 12, 2026.
+    test('maps dates across all local liturgical seasons deterministically', () {
+      // 2026 Orthodox Easter is April 12, 2026; 2027 Orthodox Easter is May 2, 2027.
       final cases = <(DateTime, String?, String, String)>[
+        (DateTime.utc(2026, 11, 26), SeasonKeys.fast, 'قداسات الصوم', 'fasting season'),
         (DateTime.utc(2026, 12, 20), SeasonKeys.kiahk, 'كيهك', 'Kiahk'),
+        (DateTime.utc(2027, 1, 7), SeasonKeys.nativity, 'عيد الميلاد', 'Nativity Eve'),
+        (DateTime.utc(2027, 1, 19), SeasonKeys.epiphany, 'اللقان', 'Lakkan'),
+        (DateTime.utc(2027, 2, 22), SeasonKeys.jonahFast, 'صوم يونان', "Jonah's Fast"),
         (DateTime.utc(2026, 3, 15), SeasonKeys.greatLent, 'الصوم الكبير', 'Great Lent'),
         (DateTime.utc(2026, 4, 9), SeasonKeys.holyWeek, 'البصخة', 'Pascha'),
         (DateTime.utc(2026, 4, 20), SeasonKeys.pascha, 'الخماسين', 'Resurrection'),
         (DateTime.utc(2026, 6, 15), SeasonKeys.apostles, 'صوم الرسل', "Apostles' Fast"),
         (DateTime.utc(2026, 8, 15), SeasonKeys.marian, 'صوم العذراء', "St. Mary's Fast"),
+        (DateTime.utc(2026, 9, 11), SeasonKeys.nayrouz, 'عيد النيروز', 'Nayrouz'),
         (DateTime.utc(2026, 10, 8), null, 'قداسات بكرة', "tomorrow's liturgy"),
       ];
 
@@ -189,6 +195,8 @@ void _registerLocalSeasonWidgetTests() {
     testWidgets('shows local season chips across seasons with 0 seasons reads and submits cleanly on tap', (tester) async {
       final cases = <(DateTime, Locale, String)>[
         (CairoTime.at(2026, 12, 20, 10 * 60), const Locale('ar'), 'مواعيد سهرات وتسابيح كيهك إيه؟'),
+        (CairoTime.at(2027, 1, 7, 10 * 60), const Locale('ar'), 'مواعيد قداس ليلة عيد الميلاد والبرمون إيه؟'),
+        (CairoTime.at(2027, 2, 22, 10 * 60), const Locale('ar'), 'مواعيد قداسات صوم يونان وفصح يونان إيه؟'),
         (CairoTime.at(2026, 6, 15, 10 * 60), const Locale('en'), "What are the Apostles' Fast liturgy times?"),
         (CairoTime.at(2026, 4, 9, 10 * 60), const Locale('en'), 'What are the Holy Week Pascha service times?'),
         (CairoTime.at(2026, 8, 15, 10 * 60), const Locale('ar'), 'مواعيد نهضة وقداسات صوم العذراء إيه؟'),
@@ -215,6 +223,37 @@ void _registerLocalSeasonWidgetTests() {
         await tester.pumpAndSettle();
         expect((repo.seasonsCalls, model.prompts.length, model.prompts.single.contains(expectedChip)), (0, 1, true));
       }
+    });
+
+    testWidgets('renders Arabic RTL seasonal starter chips for active revival_maximus preset', (tester) async {
+      final now = CairoTime.at(2026, 10, 8, 10 * 60);
+      final preset = SeasonPreset(
+        seasonId: 'revival-maximus-2026',
+        seasonKey: SeasonKeys.revivalMaximus,
+        startsAt: CairoTime.at(2026, 10, 1).toUtc(),
+        endsAt: CairoTime.at(2026, 10, 15, 23 * 60 + 59).toUtc(),
+      );
+      final repo = _SpyRepo();
+      final model = _ServerGroundedSpyModel();
+      await _pumpAsk(
+        tester,
+        _AskTestConfig()
+          ..now = now
+          ..locale = const Locale('ar')
+          ..features = FeatureSettings.defaults.withSeasonPreset(preset)
+          ..repo = repo
+          ..model = model,
+      );
+
+      const expectedChip = 'مواعيد نهضة وقداسات مكسيموس ودوماديوس إيه؟';
+      final chip = find.widgetWithText(ActionChip, expectedChip);
+      expect((repo.seasonsCalls, chip.evaluate().length), (0, 1));
+      expect(find.widgetWithText(ActionChip, 'مواعيد مدارس الأحد'), findsNothing);
+
+      await tester.ensureVisible(chip);
+      await tester.pumpAndSettle();
+      _expectMinTouchTarget(tester, chip, label: 'revival_maximus ar chip');
+      _expectNoHorizontalClip(tester, chip, maxWidth: 390, label: 'revival_maximus ar chip');
     });
   });
 }
@@ -319,6 +358,8 @@ void _registerLayoutAndTouchTargetTests() {
       const locales = [Locale('ar'), Locale('en')];
       final dates = [
         CairoTime.at(2026, 12, 20, 10 * 60),
+        CairoTime.at(2027, 1, 7, 10 * 60),
+        CairoTime.at(2027, 2, 22, 10 * 60),
         CairoTime.at(2026, 4, 9, 10 * 60),
         CairoTime.at(2026, 6, 15, 10 * 60),
       ];
