@@ -166,13 +166,21 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   bool _disposed = false;
   bool _authDisabledLatched = false;
   bool _authDisabledReported = false;
+  final Map<String, ProviderSubscription<Object?>> _groundingSubs = {};
+  ProviderSubscription<FeatureSettings>? _featuresSub;
+  bool _groundingActive = false;
 
   @visibleForTesting
   Future<void>? debugWarmUpFuture;
 
   @override
   AssistantSessionState build() {
-    ref.onDispose(() => _disposed = true);
+    ref.onDispose(() {
+      _disposed = true;
+      _closeGroundingSubscriptions();
+    });
+    // Keep local platform/browser connectivity signal active without rebuilding AssistantPage.
+    ref.listen(connectivityProvider, (_, _) {});
     conversation = AssistantConversation(
       ref.read(assistantModelProvider),
       defaultModel: AppConfig.geminiModel,
@@ -182,6 +190,57 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     );
     _attachUsageStore();
     return const AssistantSessionState();
+  }
+
+  void _activateGroundingSubscriptions() {
+    if (_disposed || _groundingActive) return;
+    _groundingActive = true;
+    _featuresSub = ref.listen(featuresProvider, (_, next) {
+      if (!_disposed) _syncGroundingSubscriptions(next);
+    });
+    _syncGroundingSubscriptions(ref.read(featuresProvider));
+  }
+
+  void _syncSub(String key, bool enabled, ProviderListenable<Object?> provider) {
+    if (enabled) {
+      _groundingSubs.putIfAbsent(key, () => ref.listen(provider, (_, _) {}));
+    } else {
+      _groundingSubs.remove(key)?.close();
+    }
+  }
+
+  void _syncGroundingSubscriptions(FeatureSettings f) {
+    final scheduleOn = f.enabled(Sections.schedule);
+    final contactOn = f.enabled(Sections.contactForm);
+    final priestsOn = f.enabled(Sections.priests) || f.enabled(Sections.departedPriests);
+    final customSectionsOn = f.enabled(Sections.customSections);
+    final customPagesOn = f.enabled(Sections.customPages);
+    _syncSub(Sections.schedule, scheduleOn, liturgiesProvider);
+    _syncSub('seasons', scheduleOn || contactOn, seasonsProvider);
+    _syncSub(Sections.meetings, f.enabled(Sections.meetings), meetingsProvider);
+    _syncSub(Sections.activities, f.enabled(Sections.activities), activitiesProvider);
+    _syncSub(Sections.services, f.enabled(Sections.services), facilitiesProvider);
+    _syncSub(Sections.alerts, f.enabled(Sections.alerts), alertsProvider);
+    _syncSub(Sections.priests, priestsOn, priestsProvider);
+    _syncSub(Sections.saints, f.enabled(Sections.saints), saintsProvider);
+    _syncSub('synaxarium', f.today.commemoration, synaxariumProvider);
+    _syncSub(Sections.milestones, f.enabled(Sections.milestones), milestonesProvider);
+    _syncSub(Sections.contactForm, contactOn, contactSettingsProvider);
+    _syncSub('rawCategories', customSectionsOn, rawCategoriesProvider);
+    _syncSub('categories', customSectionsOn, categoriesProvider);
+    _syncSub('entries', customSectionsOn, entriesProvider);
+    _syncSub('rawPages', customPagesOn, rawPagesProvider);
+    _syncSub('customPages', customPagesOn, customPagesProvider);
+  }
+
+  void _closeGroundingSubscriptions() {
+    _featuresSub?.close();
+    _featuresSub = null;
+    for (final sub in _groundingSubs.values) {
+      sub.close();
+    }
+    _groundingSubs.clear();
+    _groundingActive = false;
   }
 
   void _onConversationError(AssistantFailure failure, StackTrace st) {
@@ -598,7 +657,10 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         state = state.copyWith(messages: [...state.messages, AssistantMessage(true, q)]);
       }
       final clientGrounding = ref.read(assistantClientGroundingProvider);
-      if (clientGrounding) await _awaitContent();
+      if (clientGrounding) {
+        _activateGroundingSubscriptions();
+        await _awaitContent();
+      }
       final askNow = ref.read(nowProvider).value ?? DateTime.now();
       activeNow = askNow;
       final f = ref.read(featuresProvider);
