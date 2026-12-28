@@ -134,6 +134,32 @@ void main() {
       expect(off.routeEnabled('/church-educationx'), isTrue);
     });
 
+    test('routeEnabled ignores query strings, fragments, and trailing slashes', () {
+      final f = FeatureSettings.fromMap({
+        'sections': {
+          'contactInfo': false,
+          'socials': false,
+          'contactForm': false,
+          'meetings': false,
+        },
+      });
+      for (final p in [
+        '/contact',
+        '/contact/',
+        '/contact?tab=form',
+        '/contact/?tab=form',
+        '/contact#hours',
+        '/contact?tab=form#hours',
+        '/church-education?day=fri',
+        '/church-education/youth?tab=1#top',
+        '/notifications?unread=1',
+        '/notifications/#all',
+      ]) {
+        expect(f.routeEnabled(p), isFalse, reason: p);
+      }
+      expect(f.routeEnabled('/mass-schedule?day=fri#morning'), isTrue);
+    });
+
     test('sectionsForPath maps exact and sub paths', () {
       expect(sectionsForPath('/church-education'), [Sections.meetings]);
       expect(sectionsForPath('/church-education/a'), [Sections.meetings]);

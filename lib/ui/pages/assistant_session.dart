@@ -503,9 +503,17 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         failureKind: kind,
       );
 
-  static LocalizedMessage _blockedMessage(AssistantOutcome o, AssistantSettings s) => switch (o) {
+  static LocalizedMessage _blockedMessage(
+    AssistantOutcome o,
+    AssistantSettings s, {
+    bool contactEnabled = true,
+  }) =>
+      switch (o) {
         AssistantOutcome.rateLimitedMinute => const LocalizedMessage('askSlowDown'),
-        AssistantOutcome.rateLimitedDay => LocalizedMessage('askDayLimit', numericArgs: {'n': s.perDay}),
+        AssistantOutcome.rateLimitedDay => LocalizedMessage(
+            contactEnabled ? 'askDayLimit' : 'askDayLimitNoContact',
+            numericArgs: {'n': s.perDay},
+          ),
         AssistantOutcome.serverRateLimitedMinute => const LocalizedMessage('askServerMinuteLimit'),
         AssistantOutcome.serverRateLimitedDay => const LocalizedMessage('askServerDayLimit'),
         AssistantOutcome.serverBusyOrQuota => const LocalizedMessage('askServerBusyOrQuota'),
@@ -514,29 +522,56 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         _ => const LocalizedMessage('askError'),
       };
 
-  static String _sourceSearchText(String question, AssistantSettings s) {
+  static String _sourceSearchText(
+    String question,
+    AssistantSettings s, {
+    required bool contactEnabled,
+  }) {
     final ar = looksArabic(question);
     final domains = s.effectiveSourceDomains;
     final searchLabel = ar ? 'ابحث في ${domains.join('، ')}' : 'Search ${domains.join(', ')}';
     final contactLabel = ar ? 'صفحة تواصل معنا' : 'Contact page';
-    return '${s.faithReply(ar)}\n'
-        '- [$searchLabel](${sourceSearchUrl(domains, question)})\n'
-        '- [$contactLabel](/contact)';
+    final lines = [
+      s.faithReply(ar),
+      '- [$searchLabel](${sourceSearchUrl(domains, question)})',
+      if (contactEnabled) '- [$contactLabel](/contact)',
+    ];
+    return lines.join('\n');
   }
 
-  static AssistantMessage _replyToMsg(AssistantReply r, String q, AssistantSettings s) => switch (r.outcome) {
+  static AssistantMessage _replyToMsg(
+    AssistantReply r,
+    String q,
+    AssistantSettings s, {
+    required bool contactEnabled,
+  }) =>
+      switch (r.outcome) {
         AssistantOutcome.answer || AssistantOutcome.refused => AssistantMessage(false, r.text, outcome: r.outcome),
-        AssistantOutcome.sourceSearch => AssistantMessage(false, _sourceSearchText(q, s), outcome: r.outcome),
+        AssistantOutcome.sourceSearch => AssistantMessage(
+            false,
+            _sourceSearchText(q, s, contactEnabled: contactEnabled),
+            outcome: r.outcome,
+          ),
         AssistantOutcome.error => _failureMsg(r.failureKind ?? AssistantFailureKind.generic, q),
         AssistantOutcome.serverRateLimitedMinute => AssistantMessage(
             false,
             '',
-            localizedText: _blockedMessage(AssistantOutcome.serverRateLimitedMinute, s),
+            localizedText: _blockedMessage(
+              AssistantOutcome.serverRateLimitedMinute,
+              s,
+              contactEnabled: contactEnabled,
+            ),
             error: true,
             retryQuestion: q,
             outcome: AssistantOutcome.serverRateLimitedMinute,
           ),
-        final o => AssistantMessage(false, '', localizedText: _blockedMessage(o, s), error: true, outcome: o),
+        final o => AssistantMessage(
+            false,
+            '',
+            localizedText: _blockedMessage(o, s, contactEnabled: contactEnabled),
+            error: true,
+            outcome: o,
+          ),
       };
 
   void _applyOutcomeMessage(
@@ -643,8 +678,15 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       activeNow = now;
       final blocked = conversation.precheck(q, s, now);
       if (blocked != null) {
+        final contactEnabled = ref.read(featuresProvider).routeEnabled('/contact');
         _applyOutcomeMessage(
-          AssistantMessage(false, '', localizedText: _blockedMessage(blocked, s), error: true, outcome: blocked),
+          AssistantMessage(
+            false,
+            '',
+            localizedText: _blockedMessage(blocked, s, contactEnabled: contactEnabled),
+            error: true,
+            outcome: blocked,
+          ),
           cairoDay: cairoDayKey(now),
           replaceIndex: isRetry ? replaceIndex : null,
           replyOutcome: blocked,
@@ -675,8 +717,10 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         stamp: '[Current Cairo time: ${_cairoStamp(askNow)}]',
         enabled: f.enabled,
       );
+      final liveSettings = _settings;
+      final contactEnabled = ref.read(featuresProvider).routeEnabled('/contact');
       _applyOutcomeMessage(
-        _replyToMsg(r, q, s),
+        _replyToMsg(r, q, liveSettings, contactEnabled: contactEnabled),
         cairoDay: cairoDayKey(askNow),
         replaceIndex: isRetry ? replaceIndex : null,
         replyOutcome: r.outcome,
@@ -697,7 +741,11 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
           ? AssistantMessage(
               false,
               '',
-              localizedText: _blockedMessage(typed, _settings),
+              localizedText: _blockedMessage(
+                typed,
+                _settings,
+                contactEnabled: ref.read(featuresProvider).routeEnabled('/contact'),
+              ),
               error: true,
               retryQuestion: typed == AssistantOutcome.serverRateLimitedMinute ? q : null,
               outcome: typed,
