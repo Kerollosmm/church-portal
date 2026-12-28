@@ -19,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 void main() {
   _registerPrewarmedGetterTests();
   _registerWarmAndColdBootProviderTests();
+  _registerMarkerAbsentGuardTests();
   _registerFeatureGateFrame1Tests();
   _registerDirectSignalTests();
 }
@@ -293,6 +294,37 @@ void _registerWarmAndColdBootProviderTests() {
       container.invalidate(settingsProvider);
       await Future<void>.delayed(Duration.zero);
       expect(container.read(settingsProvider).value?.nameEn, 'Recovered');
+    });
+  });
+}
+
+void _registerMarkerAbsentGuardTests() {
+  group('Seeding guard consistency on initial hydration', () {
+    test('withholds initialFeatures when settings/church is known absent and emits bundled features', () async {
+      final h = _createRepo(populateCache: true);
+      await _prewarmRepo(h.repo);
+
+      // Server confirms settings/church is absent (unseeded database).
+      h.db.docs['settings/church']!.controller.add(_FakeDocSnapshot('church', null));
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(h.repo.initialFeatures, isNull);
+      expect(h.repo.initialSettings, isNull);
+
+      final container = _createContainer(h.repo);
+      final seen = <AsyncValue<FeatureSettings>>[];
+      container.listen(featuresStreamProvider, (_, next) => seen.add(next), fireImmediately: true);
+
+      expect(seen.first.isLoading, isTrue);
+
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      final current = container.read(featuresStreamProvider);
+      expect(current.value, same(h.repo.seed!.features));
+      expect(container.read(featuresLiveProvider), isFalse);
+      expect(seen.any((s) => s.value?.errorReporting == false), isFalse);
     });
   });
 }

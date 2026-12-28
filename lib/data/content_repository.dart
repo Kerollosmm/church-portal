@@ -1093,10 +1093,12 @@ class FirestoreRepository implements ContentRepository {
   FeatureSettings? _initialFeatures;
 
   @override
-  ChurchSettings? get initialSettings => _prewarmedSettings?.latestValue ?? _initialSettings;
+  ChurchSettings? get initialSettings =>
+      _gate.markerAbsent ? null : (_prewarmedSettings?.latestValue ?? _initialSettings);
 
   @override
-  FeatureSettings? get initialFeatures => _prewarmedFeatures?.latestValue ?? _initialFeatures;
+  FeatureSettings? get initialFeatures =>
+      _gate.markerAbsent ? null : (_prewarmedFeatures?.latestValue ?? _initialFeatures);
 
   /// Starts the `settings/church` and `settings/features` snapshot listeners
   /// immediately on cold boot so the browser dispatches those requests before
