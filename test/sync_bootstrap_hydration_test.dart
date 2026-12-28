@@ -119,6 +119,67 @@ class _FakeFirestore implements FirebaseFirestore {
   return (repo: repo, db: db, cache: cache);
 }
 
+Future<void> _prewarmRepo(FirestoreRepository repo) async {
+  repo.prewarmBootstrap();
+  await Future<void>.delayed(Duration.zero);
+}
+
+ProviderContainer _createContainer(ContentRepository repo) {
+  final container = ProviderContainer(overrides: [repositoryProvider.overrideWithValue(repo)]);
+  addTearDown(container.dispose);
+  return container;
+}
+
+void _expectCachedBootstrap(FirestoreRepository repo) {
+  expect(repo.initialSettings?.nameEn, 'Cached Church');
+  expect(repo.initialFeatures?.errorReporting, isFalse);
+}
+
+void _expectSingleListeners(_FakeFirestore db) {
+  expect(db.docs['settings/church']!.listenCount, 1);
+  expect(db.docs['settings/features']!.listenCount, 1);
+}
+
+void _expectReadiness(ProviderContainer container, Matcher matcher) {
+  expect(container.read(featuresReadyProvider), matcher);
+  expect(container.read(contentReadyProvider), matcher);
+}
+
+void _expectWarmProviders(ProviderContainer container) {
+  final settings = container.read(settingsProvider);
+  expect(settings, isA<AsyncData<ChurchSettings>>());
+  expect(settings.value?.nameEn, 'Cached Church');
+
+  final features = container.read(featuresStreamProvider);
+  expect(features, isA<AsyncData<FeatureSettings>>());
+  expect(features.value?.errorReporting, isFalse);
+}
+
+Future<void> _emitLiveDocs(
+  _FakeFirestore db,
+  Map<String, dynamic> church,
+  Map<String, dynamic> features,
+) async {
+  db.docs['settings/church']!.controller.add(_FakeDocSnapshot('church', church));
+  db.docs['settings/features']!.controller.add(_FakeDocSnapshot('features', features));
+  await Future<void>.delayed(Duration.zero);
+  await Future<void>.delayed(Duration.zero);
+}
+
+Future<void> _pumpFeatureGate(WidgetTester tester, ContentRepository repo) => tester.pumpWidget(
+      ProviderScope(
+        overrides: [repositoryProvider.overrideWithValue(repo)],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          supportedLocales: [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(
+            body: FeatureGate(path: '/', child: Text('FRAME_1_HOME', key: Key('frame1Home'))),
+          ),
+        ),
+      ),
+    );
+
 void _registerPrewarmedGetterTests() {
   group('PrewarmedStream.latestValue & ContentRepository initial getters', () {
     test('PrewarmedStream.latestValue is null before data and holds latest value', () async {
@@ -147,11 +208,8 @@ void _registerPrewarmedGetterTests() {
 
     test('FirestoreRepository exposes cached bootstrap values before and after take()', () async {
       final h = _createRepo(populateCache: true);
-      h.repo.prewarmBootstrap();
-      await Future<void>.delayed(Duration.zero);
-
-      expect(h.repo.initialSettings?.nameEn, 'Cached Church');
-      expect(h.repo.initialFeatures?.errorReporting, isFalse);
+      await _prewarmRepo(h.repo);
+      _expectCachedBootstrap(h.repo);
 
       final sSub = h.repo.settings().listen((_) {});
       final fSub = h.repo.features().listen((_) {});
@@ -160,10 +218,8 @@ void _registerPrewarmedGetterTests() {
         await fSub.cancel();
       });
 
-      expect(h.repo.initialSettings?.nameEn, 'Cached Church');
-      expect(h.repo.initialFeatures?.errorReporting, isFalse);
-      expect(h.db.docs['settings/church']!.listenCount, 1);
-      expect(h.db.docs['settings/features']!.listenCount, 1);
+      _expectCachedBootstrap(h.repo);
+      _expectSingleListeners(h.db);
     });
   });
 }
@@ -172,72 +228,59 @@ void _registerWarmAndColdBootProviderTests() {
   group('Synchronous bootstrap provider hydration', () {
     test('warm boot hydrates settingsProvider, featuresStreamProvider, and readiness flags synchronously on Frame 1', () async {
       final h = _createRepo(populateCache: true);
-      h.repo.prewarmBootstrap();
-      await Future<void>.delayed(Duration.zero);
-
-      final container = ProviderContainer(overrides: [repositoryProvider.overrideWithValue(h.repo)]);
-      addTearDown(container.dispose);
+      await _prewarmRepo(h.repo);
+      final container = _createContainer(h.repo);
 
       // Synchronous read on Frame 1 before any microtasks flush.
-      final settings = container.read(settingsProvider);
-      final features = container.read(featuresStreamProvider);
-      expect(settings, isA<AsyncData<ChurchSettings>>());
-      expect(settings.value?.nameEn, 'Cached Church');
-      expect(features, isA<AsyncData<FeatureSettings>>());
-      expect(features.value?.errorReporting, isFalse);
-      expect(container.read(featuresReadyProvider), isTrue);
-      expect(container.read(contentReadyProvider), isTrue);
+      _expectWarmProviders(container);
+      _expectReadiness(container, isTrue);
       expect(container.read(featuresLiveProvider), isTrue);
       expect(container.read(errorReportingSwitchProvider), isFalse);
 
       // Single Firestore listener per doc; live update propagates after Frame 1.
-      expect(h.db.docs['settings/church']!.listenCount, 1);
-      expect(h.db.docs['settings/features']!.listenCount, 1);
+      _expectSingleListeners(h.db);
 
-      h.db.docs['settings/church']!.controller
-          .add(_FakeDocSnapshot('church', const {'nameAr': 'محدث', 'nameEn': 'Live Church'}));
-      h.db.docs['settings/features']!.controller.add(_FakeDocSnapshot('features', const {'errorReporting': true}));
-      await Future<void>.delayed(Duration.zero);
-      await Future<void>.delayed(Duration.zero);
+      await _emitLiveDocs(
+        h.db,
+        const {'nameAr': 'محدث', 'nameEn': 'Live Church'},
+        const {'errorReporting': true},
+      );
 
       expect(container.read(settingsProvider).value?.nameEn, 'Live Church');
       expect(container.read(featuresStreamProvider).value?.errorReporting, isTrue);
-      expect(h.db.docs['settings/church']!.listenCount, 1);
-      expect(h.db.docs['settings/features']!.listenCount, 1);
+      _expectSingleListeners(h.db);
     });
 
     test('cold boot with empty cache starts in AsyncLoading and gates readiness until stream emits', () async {
       final h = _createRepo(populateCache: false);
-      h.repo.prewarmBootstrap();
-      await Future<void>.delayed(Duration.zero);
+      await _prewarmRepo(h.repo);
 
       expect(h.repo.initialSettings, isNull);
       expect(h.repo.initialFeatures, isNull);
 
-      final container = ProviderContainer(overrides: [repositoryProvider.overrideWithValue(h.repo)]);
-      addTearDown(container.dispose);
+      final container = _createContainer(h.repo);
 
       expect(container.read(settingsProvider).isLoading, isTrue);
       expect(container.read(featuresStreamProvider).isLoading, isTrue);
-      expect(container.read(featuresReadyProvider), isFalse);
-      expect(container.read(contentReadyProvider), isFalse);
+      _expectReadiness(container, isFalse);
 
-      h.db.docs['settings/church']!.controller
-          .add(_FakeDocSnapshot('church', const {'nameAr': 'حي', 'nameEn': 'Cold Live'}));
-      h.db.docs['settings/features']!.controller.add(_FakeDocSnapshot('features', const {'errorReporting': true}));
-      await Future<void>.delayed(Duration.zero);
-      await Future<void>.delayed(Duration.zero);
+      await _emitLiveDocs(
+        h.db,
+        const {'nameAr': 'حي', 'nameEn': 'Cold Live'},
+        const {'errorReporting': true},
+      );
 
       expect(container.read(settingsProvider).value?.nameEn, 'Cold Live');
-      expect(container.read(featuresReadyProvider), isTrue);
-      expect(container.read(contentReadyProvider), isTrue);
+      _expectReadiness(container, isTrue);
     });
 
     test('stream error transitions to AsyncError and ref.invalidate(settingsProvider) retries cleanly', () async {
       var fail = true;
       final container = ProviderContainer(overrides: [
         settingsProvider.overrideWithStream(
-          (_) => fail ? Stream<ChurchSettings>.error(StateError('offline')) : Stream.value(const ChurchSettings(nameAr: 'تم', nameEn: 'Recovered', addressAr: '', addressEn: '')),
+          (_) => fail
+              ? Stream<ChurchSettings>.error(StateError('offline'))
+              : Stream.value(const ChurchSettings(nameAr: 'تم', nameEn: 'Recovered', addressAr: '', addressEn: '')),
         ),
       ]);
       addTearDown(container.dispose);
@@ -258,24 +301,8 @@ void _registerFeatureGateFrame1Tests() {
   group('FeatureGate Frame 1 rendering', () {
     testWidgets('warm boot mounts child on Frame 1 without ever mounting featuresLoading spinner', (tester) async {
       final h = _createRepo(populateCache: true);
-      await tester.runAsync(() async {
-        h.repo.prewarmBootstrap();
-        await Future<void>.delayed(Duration.zero);
-      });
-
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [repositoryProvider.overrideWithValue(h.repo)],
-          child: const MaterialApp(
-            locale: Locale('en'),
-            supportedLocales: [Locale('ar'), Locale('en')],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: Scaffold(
-              body: FeatureGate(path: '/', child: Text('FRAME_1_HOME', key: Key('frame1Home'))),
-            ),
-          ),
-        ),
-      );
+      await tester.runAsync(() => _prewarmRepo(h.repo));
+      await _pumpFeatureGate(tester, h.repo);
 
       // Assert immediately after the very first build/frame — before any extra pump().
       expect(find.byKey(const Key('featuresLoading')), findsNothing);
@@ -288,34 +315,15 @@ void _registerFeatureGateFrame1Tests() {
 
     testWidgets('cold boot with empty cache shows featuresLoading spinner on Frame 1 until stream emits', (tester) async {
       final h = _createRepo(populateCache: false);
-      await tester.runAsync(() async {
-        h.repo.prewarmBootstrap();
-        await Future<void>.delayed(Duration.zero);
-      });
-
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [repositoryProvider.overrideWithValue(h.repo)],
-          child: const MaterialApp(
-            locale: Locale('en'),
-            supportedLocales: [Locale('ar'), Locale('en')],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: Scaffold(
-              body: FeatureGate(path: '/', child: Text('FRAME_1_HOME', key: Key('frame1Home'))),
-            ),
-          ),
-        ),
-      );
+      await tester.runAsync(() => _prewarmRepo(h.repo));
+      await _pumpFeatureGate(tester, h.repo);
 
       expect(find.byKey(const Key('featuresLoading')), findsOneWidget);
       expect(find.byKey(const Key('frame1Home')), findsNothing);
 
-      await tester.runAsync(() async {
-        h.db.docs['settings/church']!.controller.add(_FakeDocSnapshot('church', const {'nameEn': 'Live Church'}));
-        h.db.docs['settings/features']!.controller.add(_FakeDocSnapshot('features', const {}));
-        await Future<void>.delayed(Duration.zero);
-        await Future<void>.delayed(Duration.zero);
-      });
+      await tester.runAsync(
+        () => _emitLiveDocs(h.db, const {'nameEn': 'Live Church'}, const {}),
+      );
       await tester.pump();
       await tester.pump();
 
