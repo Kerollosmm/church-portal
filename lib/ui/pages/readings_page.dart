@@ -104,6 +104,7 @@ const Map<String, List<String>> readingsPageStrings = {
   'readingsOfflineSaved': ['محفوظ بدون إنترنت', 'Saved offline'],
   'readingsOfflineSavedShort': ['محفوظ', 'Offline'],
   'readingsOfflineCache': ['نسخة محفوظة بدون إنترنت', 'Offline cached copy'],
+  'katamerosCredit': ['المصدر: القطمارس (katameros.app)', 'Source: Katameros (katameros.app)'],
 };
 
 enum _ReadingsErrorKind { notAvailable, networkError }

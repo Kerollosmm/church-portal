@@ -28,6 +28,50 @@ import 'contact_form_fields.dart';
 import 'contact_info_column.dart';
 import 'contact_wedding_pause_banner.dart';
 
+const Map<String, List<String>> contactPageStrings = {
+  'contactForm': ['راسلنا', 'Send us a message'],
+  'emailOptional': ['البريد الإلكتروني (اختياري)', 'Email (optional)'],
+  'contactMethodHint': ['أدخل رقم الموبايل أو البريد الإلكتروني للتواصل معك', 'Enter a mobile number or email so we can reply'],
+  'contactRetryingIn': ['جارٍ إعادة محاولة الإرسال خلال {t} ثانية… رسالتك محفوظة في النموذج.', 'Retrying send in {t}s… your message is still in the form.'],
+  'sentBooking': ['تم إرسال طلب حجز ({occasion}) بتاريخ {date}. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.', 'Booking request ({occasion}) for {date} sent. The church office will contact you to confirm.'],
+  'sentBookingDateOnly': ['تم إرسال طلب الحجز بتاريخ {date}. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.', 'Booking request for {date} sent. The church office will contact you to confirm.'],
+  'contactReceiptTitle': ['تم استلام رسالتك بنجاح', 'Message received'],
+  'contactReceiptTitleBooking': ['تم استلام طلب الحجز', 'Booking request received'],
+  'contactReceiptTitleAnon': ['تم استلام رسالتك بسرية', 'Anonymous message received'],
+  'sendTimeoutRetry': ['لم نتمكن من تأكيد وصول رسالتك بسبب ضعف الاتصال، وقد تصل لاحقًا. لا تُعِد إرسالها (رسالتك ما زالت في النموذج)، واتصل بمكتب الكنيسة للتأكد من وصولها.', 'We could not confirm that your message arrived (weak connection); it may still arrive. Please do not send it again (it is still in the form) — call the church office to check.'],
+  'sendFailed': ['تعذّر إرسال الرسالة (بياناتك ما زالت محفوظة في النموذج). راجعها وحاول مرة أخرى أو اتصل بنا.', 'Could not send your message (your draft is still in the form). Review your details and try again, or call us.'],
+  'contactQueuedOffline': ['تم حفظ رسالتك وستُرسَل تلقائيًا عند عودة الاتصال بالإنترنت — يُرجى إبقاء التطبيق مفتوحًا.', 'Saved — it will be sent when internet returns. Keep the app open.'],
+  'contactUnverifiedPrevious': ['قد لا تكون رسالتك السابقة قد أُرسلت — يُرجى الاتصال بالكنيسة للتأكد.', 'Your previous message may not have been sent — please call the church to confirm'],
+  'contactUnavailable': ['النموذج غير متاح حاليًا — برجاء الاتصال بنا هاتفيًا.', 'The form is unavailable right now — please call us.'],
+  'rateLimited': ['برجاء الانتظار {t} ثانية قبل إرسال رسالة أخرى.', 'Please wait {t} seconds before sending another message.'],
+  'errNameEmpty': ['اكتب اسمك', 'Please enter your name'],
+  'errNameTooShort': ['الاسم قصير جدًا (على الأقل حرفان)', 'Name is too short (at least 2 characters)'],
+  'errNameTooLong': ['الاسم طويل جدًا (بحد أقصى 80 حرفًا)', 'Name is too long (maximum 80 characters)'],
+  'errPhone': ['رقم مصري غير صحيح (مثال: 01012345678)', 'Invalid Egyptian number (e.g. 01012345678)'],
+  'errPhoneOrEmail': ['أدخل رقم الموبايل أو البريد الإلكتروني', 'Enter a mobile number or an email'],
+  'errMessageEmpty': ['اكتب رسالتك', 'Please enter your message'],
+  'errMessageTooShort': ['الرسالة قصيرة جدًا (على الأقل 5 أحرف)', 'Message is too short (at least 5 characters)'],
+  'errMessageTooLong': ['الرسالة طويلة جدًا (بحد أقصى 1000 حرف)', 'Message is too long (maximum 1000 characters)'],
+  'phoneHelper': ['مثال: 01012345678 أو رقم أرضي (يقبل +20)', 'e.g. 01012345678 or landline (+20 accepted)'],
+  'messageHelper': ['على الأقل 5 أحرف', 'At least 5 characters'],
+  'privacyNotice': ['خصوصيتك: اسمك وبيانات التواصل ورسالتك يطّلع عليها فقط الآباء الكهنة وسكرتارية الكنيسة المفوَّضون، لغرض الرد عليك فقط، ولا تتم مشاركتها مع أي جهة أخرى. تُحفَظ الرسائل على خدمة Google Firebase السحابية، وقد تكون خوادمها خارج مصر.', 'Your privacy: your name, contact details and message are read only by the church\'s authorized clergy and secretariat, solely to reply to you, and are never shared with anyone else. Messages are stored on Google Firebase cloud servers, which may be outside Egypt.'],
+  'consentLabel': ['أوافق على استخدام بياناتي للرد على رسالتي', 'I agree to my details being used to reply to my message'],
+  'errConsent': ['برجاء الموافقة على إشعار الخصوصية لإرسال الرسالة', 'Please accept the privacy notice to send your message'],
+  'contactCategory': ['نوع الرسالة', 'Message type'],
+  'sendAnonymously': ['إرسال دون ذكر الاسم', 'Send anonymously'],
+  'anonymousHint': ['لن يُحفَظ اسمك أو رقمك أو بريدك على الإطلاق، ولذلك لن نستطيع الرد عليك. لتبقى مجهولًا لا تكتب داخل الرسالة ما يدل على شخصيتك.', 'Your name, phone and email are not stored at all, so we cannot reply to you. To stay anonymous, leave anything that identifies you out of the message.'],
+  'privacyNoticeAnon': ['خصوصيتك: تُرسَل هذه الرسالة دون أي بيانات شخصية؛ يُحفَظ نص الرسالة فقط ويطّلع عليه الآباء الكهنة وسكرتارية الكنيسة المفوَّضون لغرض المتابعة فقط، ولا تتم مشاركته مع أي جهة أخرى. تُحفَظ الرسائل على خدمة Google Firebase السحابية، وقد تكون خوادمها خارج مصر.', 'Your privacy: this message is sent without any personal details; only the message text is stored, read by the church\'s authorized clergy and secretariat for follow-up only, and never shared with anyone else. Messages are stored on Google Firebase cloud servers, which may be outside Egypt.'],
+  'consentLabelAnon': ['أوافق على حفظ نص رسالتي ليطّلع عليه المسؤولون', 'I agree to my message text being stored and read by those responsible'],
+  'errPhoneRequired': ['رقم الموبايل مطلوب لطلب الحجز', 'A mobile number is required for a booking request'],
+  'errSubtype': ['اختر نوع المناسبة', 'Choose the occasion'],
+  'errDate': ['اختر تاريخًا صحيحًا من اليوم فصاعدًا', 'Choose a valid date from today on'],
+  'errWeddingDateForbidden': ['لا تُعقد الأكاليل والأفراح في هذا التاريخ ({reason})؛ يُرجى اختيار يوم آخر.', 'Weddings are not held on this date ({reason}); please choose another day.'],
+  'errWeddingDateForbiddenGeneric': ['لا تُعقد الأكاليل والأفراح في أيام الأصوام أو الأربعاء والجمعة؛ يُرجى اختيار يوم آخر.', 'Weddings are not held during fasts or on Wednesdays and Fridays; please choose another day.'],
+  'errTime': ['اختر الوقت المفضل', 'Choose a preferred time'],
+  'errTimePast': ['اختر وقتًا لاحقًا للوقت الحالي', 'Choose a time later than now'],
+  'errDeceasedName': ['اسم المنتقل من 2 إلى 80 حرفًا', 'Deceased name must be 2–80 characters'],
+};
+
 /// Shared across visits to the page within a session.
 var _rateLimiter = ContactRateLimiter();
 
@@ -73,6 +117,7 @@ class _ContactPageState extends ConsumerState<ContactPage> {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(contactPageStrings);
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final showInfo = ref.watch(sectionEnabled(Sections.contactInfo));
     final showSocial = ref.watch(sectionEnabled(Sections.socials));
@@ -977,6 +1022,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(contactPageStrings);
     ref.listen<ContactQueueState>(contactQueueProvider, (prev, next) {
       if (!mounted) return;
       if (_dismissedQueueReceipt && next.phase != ContactQueuePhase.sent) {

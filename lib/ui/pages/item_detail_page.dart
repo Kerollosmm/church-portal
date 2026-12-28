@@ -33,6 +33,30 @@ import 'activities_page.dart' show activityIcon;
 import 'education_page.dart' show meetingGroupOf, stageLabels;
 import 'public_services_page.dart' show facilityIcon;
 
+const Map<String, List<String>> itemDetailPageStrings = {
+  'currentlyPaused': ['متوقف حاليًا', 'Currently paused'],
+  'factValidity': ['فترة السريان', 'Active window'],
+  'validFromDate': ['من {d}', 'From {d}'],
+  'validUntilDate': ['حتى {d}', 'Until {d}'],
+  'audienceLabel': ['الفئة', 'Audience'],
+  'itemUnavailableHint': ['ربما أُخفي هذا العنصر أو لم تُفعَّل صفحة تفاصيله بعد.', 'This item may be hidden, or its details page is not switched on yet.'],
+  'moreInfo': ['معلومات إضافية', 'More information'],
+  'photos': ['الصور', 'Photos'],
+  'photoOf': ['صورة {n} — {s}', 'Photo {n} — {s}'],
+  'contactRegister': ['التواصل والتسجيل', 'Contact & registration'],
+  'itemLinks': ['الروابط والصفحات', 'Links & pages'],
+  'factDay': ['اليوم', 'Day'],
+  'factTime': ['الموعد', 'Time'],
+  'factNotes': ['ملاحظات', 'Notes'],
+  'factHours': ['ساعات العمل', 'Hours'],
+  'factYear': ['السنة', 'Year'],
+  'factGregorian': ['بالتقويم الميلادي', 'Gregorian date'],
+  'keyFacts': ['المعلومات الأساسية', 'Key information'],
+  'relatedItems': ['من نفس القسم', 'More in this section'],
+  'whatsappGroup': ['مجموعة واتساب', 'WhatsApp group'],
+  'youtubeLink': ['يوتيوب', 'YouTube'],
+};
+
 /// Public detail page of one item (`/church-education/<id>`, `/about/priests/<id>`…,
 /// ADR-020). Resolves the item from the collection stream the list page
 /// already uses (no extra Firestore read); only the inline gallery images
@@ -53,6 +77,7 @@ class ItemDetailPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    registerStrings(itemDetailPageStrings);
     final provider = _provider;
     final items = ref.watch(provider);
     final parentPath = ref.watch(featuresProvider.select((f) => kind.parentPathIn(f)));

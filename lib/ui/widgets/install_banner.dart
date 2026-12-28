@@ -18,6 +18,16 @@ import 'deferred_action.dart';
 // chunk, fetched on tap (ADR-057 size budget).
 import 'apk_install_guide.dart' deferred as guide;
 
+const Map<String, List<String>> installBannerStrings = {
+  'installAppTitle': ['تطبيق الكنيسة على هاتفك', 'Church app on your phone'],
+  'installAppBody': ['تابع القداسات والصلوات والمواسم وتلقّ التنبيهات بسهولة من هاتفك.', 'Follow liturgies, prayers and seasons with easy updates on your phone.'],
+  'installDownloadApk': ['تحميل التطبيق', 'Download app'],
+  'installPwa': ['ثبّت التطبيق', 'Install app'],
+  'installLater': ['لاحقًا', 'Later'],
+  'installOpenMethod': ['طريقة التثبيت', 'Install guide'],
+  'installIosAction': ['طريقة الإضافة', 'How to add'],
+};
+
 /// App install banner shown at the bottom of the viewport on mobile web (ADR-057).
 class InstallBanner extends ConsumerStatefulWidget {
   /// Preloads the deferred install-guide chunk outside `FakeAsync` test zones
@@ -140,6 +150,7 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(installBannerStrings);
     if (widget.hidden || _dismissedThisSession) {
       _scheduleInsetMeasurement(visible: false);
       return const SizedBox.shrink();

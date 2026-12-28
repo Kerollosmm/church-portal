@@ -20,6 +20,26 @@ import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 
+const Map<String, List<String>> massSchedulePageStrings = {
+  'allAudiences': ['كل الفئات', 'Everyone'],
+  'showAllAudiences': ['إظهار كل الفئات', 'Show all audiences'],
+  'noAudienceServices': ['لا توجد مواعيد مطابقة لهذه الفئة في هذا الموسم', 'No services match this audience in this season'],
+  'friday': ['الجمعة', 'Friday'],
+  'sunday': ['الأحد', 'Sunday'],
+  'wednesday': ['الأربعاء', 'Wednesday'],
+  'saturday': ['السبت', 'Saturday'],
+  'otherDays': ['باقي الأيام', 'Other days'],
+  'vespersPraise': ['صلوات العشية والتسبحة', 'Vespers & Midnight Praise'],
+  'churchSeasons': ['المواسم الكنسية', 'Liturgical seasons'],
+  'regularSchedule': ['الجدول الأسبوعي', 'Weekly schedule'],
+  'viewWeeklySchedule': ['عرض الجدول الأسبوعي', 'View weekly schedule'],
+  'activeNow': ['مُفعّل الآن', 'Active now'],
+  'noCurrentSeasons': ['لا توجد مواسم حالية', 'No current seasons'],
+  'nextSeasonLine': ['الموسم القادم: {name} — يبدأ {date}', 'Next season: {name} — starts {date}'],
+  'seasonPendingBody': ['لم تُضَف مواعيد هذا الموسم بعد؛ يُرجى المراجعة لاحقًا أو الاطلاع على الجدول الأسبوعي والمناسبات القادمة.', 'Services for this season have not been posted yet. Check back soon or view the weekly schedule and upcoming special services.'],
+  'specialServices': ['صلوات ومناسبات كنسية قادمة', 'Upcoming special liturgical services'],
+};
+
 final RegExp _scheduleNumericTokenRe = RegExp(r'[0-9٠-٩۰-۹]+(?:[:./\-][0-9٠-٩۰-۹]+)*');
 
 String _westernBidiScheduleText(String text) =>
@@ -277,6 +297,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(massSchedulePageStrings);
     // Open the seasonal view by default once seasons and clock resolve while a
     // season that REPLACES the regular schedule is in effect (ADR-172: reactive
     // listeners so state never mutates during build).
