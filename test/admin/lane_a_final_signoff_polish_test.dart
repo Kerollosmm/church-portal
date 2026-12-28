@@ -143,7 +143,7 @@ void _testRebaseSeasonDraftsUnit() {
       'docIdsNull': res.items.every((d) => d.docId == null),
       'dates': [for (final d in res.items) '${CairoTime.calendarDate(d.date!).year}-${CairoTime.calendarDate(d.date!).month}-${CairoTime.calendarDate(d.date!).day}'],
     },
-    {'rebased': true, 'docIdsNull': true, 'dates': ['2026-12-20', '2026-12-24', '2026-12-24']},
+    {'rebased': true, 'docIdsNull': true, 'dates': ['2026-12-20', '2026-12-23', '2026-12-23']},
   );
 }
 

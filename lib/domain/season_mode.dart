@@ -45,17 +45,24 @@ SeasonMode? classifyActiveSeasonsMode(Iterable<Season> seasons) {
   return _modePrecedence.cast<SeasonMode?>().firstWhere(modes.contains, orElse: () => null);
 }
 
+/// Inclusive Cairo calendar end date derived from an exclusive half-open
+/// `endsAt` bound.
+///
+/// Any instant matching Cairo's start of day for its calendar date (including
+/// `01:00 EEST` on Egypt's April DST spring-forward Friday when `00:00`–`00:59`
+/// does not exist) belongs to the end of the preceding Cairo calendar day; any
+/// later instant on that day keeps that calendar day.
+DateTime inclusiveSeasonEndDate(DateTime endsAt) {
+  final c = CairoTime.fromInstant(endsAt);
+  final isStartOfDay = c.isAtSameMomentAs(CairoTime.startOfDay(c));
+  return DateTime(c.year, c.month, isStartOfDay ? c.day - 1 : c.day);
+}
+
 /// Inclusive Cairo calendar end date derived from a season's half-open
 /// `[startsAt, endsAt)` window.
-///
-/// Exact Cairo midnight (`00:00:00.000`) belongs to the end of the previous
-/// Cairo calendar day; any later time on that day keeps that calendar day.
 DateTime? seasonInclusiveEndDate(Season season) {
   final end = season.endsAt;
-  if (end == null) return null;
-  final c = CairoTime.fromInstant(end);
-  final isMidnight = (c.hour | c.minute | c.second | c.millisecond | c.microsecond) == 0;
-  return DateTime(c.year, c.month, isMidnight ? c.day - 1 : c.day);
+  return end == null ? null : inclusiveSeasonEndDate(end);
 }
 
 /// Calendar / reminder recurrence upper bound for [liturgy].

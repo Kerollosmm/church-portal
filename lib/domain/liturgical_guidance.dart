@@ -10,11 +10,11 @@
 //    configured custom starter suggestions.
 
 import 'assistant_notices.dart';
-import 'cairo_time.dart';
 import 'coptic_feasts.dart';
 import 'features.dart' show Sections;
 import 'models.dart' show Season;
 import 'season_keys.dart';
+import 'season_mode.dart' show inclusiveSeasonEndDate;
 import 'season_preset.dart' show SeasonPresetPhase;
 
 /// Canonical Coptic Orthodox hall-booking rule for assistant system prompts
@@ -53,7 +53,7 @@ String contactWeddingPauseNotice({
     activeFast: activeFast,
     activeFastingSeason: activeFastingSeason,
   );
-  final resumeDate = resumeAt == null ? '' : _formatCairoDate(resumeAt);
+  final resumeDate = resumeAt == null ? '' : _formatCalendarDate(inclusiveSeasonEndDate(resumeAt));
   return _formatWeddingPauseNotice(
     arabic: arabic,
     seasonName: seasonName,
@@ -276,9 +276,8 @@ String _pickLocale(String ar, String en, {required bool arabic}) {
   return e.isNotEmpty ? e : a;
 }
 
-String _formatCairoDate(DateTime d) {
-  final c = CairoTime.fromInstant(d);
-  final mm = c.month.toString().padLeft(2, '0');
-  final dd = c.day.toString().padLeft(2, '0');
-  return '${c.year}-$mm-$dd';
+String _formatCalendarDate(DateTime d) {
+  final mm = d.month.toString().padLeft(2, '0');
+  final dd = d.day.toString().padLeft(2, '0');
+  return '${d.year}-$mm-$dd';
 }

@@ -147,6 +147,46 @@ void main() {
       expect(seasonInclusiveEndDate(openEnded), isNull);
     });
 
+    test('inclusiveSeasonEndDate handles standard midnight, April DST spring-forward, and non-midnight end times', () {
+      // Standard midnight (EET +02:00): 2026-04-12 00:00 Cairo -> 2026-04-11
+      expect(inclusiveSeasonEndDate(_cairo(2026, 4, 12)), DateTime(2026, 4, 11));
+      expect(inclusiveSeasonEndDate(_cairo(2026, 4, 12).toUtc()), DateTime(2026, 4, 11));
+
+      // Egypt April DST spring-forward Friday (2026-04-24 01:00 EEST == 2026-04-23T22:00:00Z) -> 2026-04-23
+      expect(inclusiveSeasonEndDate(_cairo(2026, 4, 24)), DateTime(2026, 4, 23));
+      expect(inclusiveSeasonEndDate(DateTime.utc(2026, 4, 23, 22, 0)), DateTime(2026, 4, 23));
+
+      // 01:01 EEST on spring-forward Friday (strictly after start of day) -> 2026-04-24
+      expect(inclusiveSeasonEndDate(_cairo(2026, 4, 24, 61)), DateTime(2026, 4, 24));
+      // Mid-day and 23:59 end times keep their same Cairo calendar day
+      expect(inclusiveSeasonEndDate(_cairo(2026, 4, 24, 12 * 60)), DateTime(2026, 4, 24));
+      expect(inclusiveSeasonEndDate(_cairo(2026, 4, 24, 23 * 60 + 59)), DateTime(2026, 4, 24));
+
+      final dstSeason = Season(
+        id: 'dst-end',
+        key: 'great_lent',
+        nameAr: 'الصوم الكبير',
+        nameEn: 'Great Lent',
+        startsAt: _cairo(2026, 4, 15),
+        endsAt: DateTime.utc(2026, 4, 23, 22, 0), // 2026-04-24 01:00 EEST
+        active: true,
+      );
+      expect(seasonInclusiveEndDate(dstSeason), DateTime(2026, 4, 23));
+      expect(formatSeasonDateRange(dstSeason, arabic: false), '15 Apr – 23 Apr');
+      expect(formatSeasonDateRange(dstSeason, arabic: true), '15 أبريل – 23 أبريل');
+      const lentMass = Liturgy(
+        id: 'dst-mass',
+        type: 'mass',
+        nameAr: 'قداس',
+        nameEn: 'Mass',
+        weekday: 1,
+        start: '08:00',
+        end: '10:00',
+        seasonKey: 'great_lent',
+      );
+      expect(liturgyRecurUntil(lentMass, season: dstSeason), DateTime(2026, 4, 23));
+    });
+
     test('inherits parent season inclusive end date for undated seasonal liturgies', () {
       const lentMass = Liturgy(
         id: 'lent-mon',
