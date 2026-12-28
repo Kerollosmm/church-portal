@@ -153,9 +153,9 @@ class HydratedStreamNotifier<T> extends Notifier<AsyncValue<T>> {
     final Stream<T> source;
     final T? initial;
     try {
-      final customStream = _customStream;
-      if (customStream != null) {
-        source = customStream(ref);
+      final custom = _customStream;
+      if (custom != null) {
+        source = custom(ref);
         initial = null;
       } else {
         final repo = ref.watch(repositoryProvider);
@@ -165,42 +165,42 @@ class HydratedStreamNotifier<T> extends Notifier<AsyncValue<T>> {
     } catch (error, stackTrace) {
       return AsyncError<T>(error, stackTrace);
     }
+    return _attachStream(source, initial != null ? AsyncData<T>(initial) : AsyncLoading<T>());
+  }
 
+  AsyncValue<T> _attachStream(Stream<T> source, AsyncValue<T> initialState) {
     var building = true;
     var active = true;
-    AsyncValue<T> initialState = initial != null ? AsyncData<T>(initial) : AsyncLoading<T>();
+    var seed = initialState;
+    void apply(AsyncValue<T> next) {
+      if (!active) return;
+      if (building) {
+        seed = next;
+      } else {
+        state = next;
+      }
+    }
+
     final sub = source.listen(
-      (data) {
-        if (!active) return;
-        final next = AsyncData<T>(data);
-        if (building) {
-          initialState = next;
-        } else {
-          state = next;
-        }
-      },
-      onError: (Object error, StackTrace stackTrace) {
-        if (!active) return;
-        final next = AsyncError<T>(error, stackTrace);
-        if (building) {
-          initialState = next;
-        } else {
-          state = next;
-        }
-      },
+      (data) => apply(AsyncData<T>(data)),
+      onError: (Object error, StackTrace stackTrace) => apply(AsyncError<T>(error, stackTrace)),
     );
     building = false;
-    ref.onCancel(() {
-      if (active && !sub.isPaused) sub.pause();
-    });
-    ref.onResume(() {
-      if (active && sub.isPaused) sub.resume();
-    });
+    ref.onCancel(() => _pauseIfActive(sub, active));
+    ref.onResume(() => _resumeIfActive(sub, active));
     ref.onDispose(() {
       active = false;
       unawaited(sub.cancel());
     });
-    return initialState;
+    return seed;
+  }
+
+  void _pauseIfActive(StreamSubscription<T> sub, bool active) {
+    if (active && !sub.isPaused) sub.pause();
+  }
+
+  void _resumeIfActive(StreamSubscription<T> sub, bool active) {
+    if (active && sub.isPaused) sub.resume();
   }
 }
 
