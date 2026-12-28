@@ -354,17 +354,59 @@ class PlatformAppUpdater {
     );
   }
 
-  /// Removes stale `.apk` and `.apk.part` files from the updates cache directory,
-  /// preserving files for [keepBuild] when provided (ADR-204).
-  Future<void> cleanupStaleUpdates({int? keepBuild}) async {
-    final updatesDir = await getUpdatesDirectory();
-    _cleanupStaleFiles(updatesDir, keepBuild: keepBuild);
+  final Map<int, int> _activeDownloadCounts = <int, int>{};
+
+  static final RegExp _updateFileBuildPattern = RegExp(r'^church-portal-(\d+)\.apk(?:\.part)?$');
+
+  /// The build number of an active [downloadUpdate] stream, if any.
+  int? get activeDownloadBuild =>
+      _activeDownloadCounts.isEmpty ? null : _activeDownloadCounts.keys.last;
+
+  void _beginActiveDownload(int build) {
+    _activeDownloadCounts[build] = (_activeDownloadCounts[build] ?? 0) + 1;
   }
 
-  static void _cleanupStaleFiles(Directory updatesDir, {int? keepBuild}) {
+  void _endActiveDownload(int build) {
+    final remaining = (_activeDownloadCounts[build] ?? 0) - 1;
+    if (remaining <= 0) {
+      _activeDownloadCounts.remove(build);
+    } else {
+      _activeDownloadCounts[build] = remaining;
+    }
+  }
+
+  static int? _parseBuildFromFilename(String name) {
+    final match = _updateFileBuildPattern.firstMatch(name);
+    if (match == null) return null;
+    return int.tryParse(match.group(1)!);
+  }
+
+  /// Removes stale `.apk` and `.apk.part` files from the updates cache directory,
+  /// preserving files for [keepBuild] and any active downloads (ADR-204).
+  ///
+  /// When [maxBuild] is provided, only files whose build number is `<= maxBuild`
+  /// are deleted so pending newer downloads are preserved across offline checks.
+  Future<void> cleanupStaleUpdates({int? keepBuild, int? maxBuild}) async {
+    final updatesDir = await getUpdatesDirectory();
+    _cleanupStaleFiles(
+      updatesDir,
+      keepBuild: keepBuild,
+      maxBuild: maxBuild,
+      protectedBuilds: _activeDownloadCounts.keys,
+    );
+  }
+
+  static void _cleanupStaleFiles(
+    Directory updatesDir, {
+    int? keepBuild,
+    int? maxBuild,
+    Iterable<int> protectedBuilds = const <int>[],
+  }) {
     if (!updatesDir.existsSync()) return;
-    final keepApk = keepBuild == null ? null : 'church-portal-$keepBuild.apk';
-    final keepPart = keepBuild == null ? null : 'church-portal-$keepBuild.apk.part';
+    final protected = <int>{
+      ?keepBuild,
+      ...protectedBuilds,
+    };
     final List<FileSystemEntity> entries;
     try {
       entries = updatesDir.listSync(followLinks: false);
@@ -375,7 +417,9 @@ class PlatformAppUpdater {
       if (entity is! File) continue;
       final name = entity.uri.pathSegments.isEmpty ? '' : entity.uri.pathSegments.last;
       if (!name.endsWith('.apk') && !name.endsWith('.apk.part')) continue;
-      if (name == keepApk || name == keepPart) continue;
+      final fileBuild = _parseBuildFromFilename(name);
+      if (fileBuild != null && protected.contains(fileBuild)) continue;
+      if (maxBuild != null && (fileBuild == null || fileBuild > maxBuild)) continue;
       try {
         entity.deleteSync();
       } catch (_) {}
@@ -388,6 +432,7 @@ class PlatformAppUpdater {
     required int build,
     void Function()? onCancel,
   }) async* {
+    _beginActiveDownload(build);
     try {
       await for (final progress in _downloadUpdateInternal(asset, build: build, onCancel: onCancel)) {
         yield progress;
@@ -398,6 +443,8 @@ class PlatformAppUpdater {
     } catch (e, st) {
       _reportUpdateError(e, st, source: 'download');
       rethrow;
+    } finally {
+      _endActiveDownload(build);
     }
   }
 
@@ -422,7 +469,11 @@ class PlatformAppUpdater {
     }
 
     final updatesDir = await getUpdatesDirectory();
-    _cleanupStaleFiles(updatesDir, keepBuild: build);
+    _cleanupStaleFiles(
+      updatesDir,
+      keepBuild: build,
+      protectedBuilds: _activeDownloadCounts.keys,
+    );
     final partFile = File('${updatesDir.path}/church-portal-$build.apk.part');
     final finalFile = File('${updatesDir.path}/church-portal-$build.apk');
 

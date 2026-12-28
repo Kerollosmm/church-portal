@@ -933,21 +933,24 @@ void main() {
   });
 
   group('Post-upgrade cleanup, signature deletion, and updater telemetry', () {
-    test('updateDecisionProvider invokes cleanupStaleUpdates when up to date or null and skips when update is pending',
+    test('updateDecisionProvider cleans builds <= currentBuild, skips null/pending, and forwards activeDownloadBuild',
         () async {
-      var cleanupCalls = 0;
+      final cleanupCalls = <(int? keepBuild, int? maxBuild)>[];
       UpdateDecision? nextDecision = UpdateDecision.none;
+      int? fakeActiveBuild;
       var throwOnCleanup = false;
 
       final updater = _CleanupTrackingUpdater(
         onCheck: (_) async => nextDecision,
-        onCleanup: () async {
-          cleanupCalls++;
+        getActiveDownloadBuild: () => fakeActiveBuild,
+        onCleanup: ({int? keepBuild, int? maxBuild}) async {
+          cleanupCalls.add((keepBuild, maxBuild));
           if (throwOnCleanup) throw StateError('disk error');
         },
       );
 
-      // 1. UpdateDecision.none triggers cleanup.
+      // 1. UpdateDecision.none triggers cleanup with maxBuild == currentBuild and tolerates errors.
+      throwOnCleanup = true;
       final containerNone = ProviderContainer(
         overrides: [
           appUpdaterProvider.overrideWithValue(updater),
@@ -958,11 +961,26 @@ void main() {
       final decisionNone = await containerNone.read(updateDecisionProvider.future);
       await Future<void>.delayed(Duration.zero);
       expect(decisionNone, same(UpdateDecision.none));
-      expect(cleanupCalls, 1);
+      expect(cleanupCalls, [(null, 10)]);
 
-      // 2. null decision triggers cleanup and tolerates cleanup errors.
+      // 2. Active download build is forwarded as keepBuild.
+      throwOnCleanup = false;
+      fakeActiveBuild = 11;
+      final containerActive = ProviderContainer(
+        overrides: [
+          appUpdaterProvider.overrideWithValue(updater),
+          currentAppBuildProvider.overrideWith((ref) async => 10),
+        ],
+      );
+      addTearDown(containerActive.dispose);
+      final decisionActive = await containerActive.read(updateDecisionProvider.future);
+      await Future<void>.delayed(Duration.zero);
+      expect(decisionActive, same(UpdateDecision.none));
+      expect(cleanupCalls, [(null, 10), (11, 10)]);
+
+      // 3. null decision does NOT invoke cleanupStaleUpdates.
+      fakeActiveBuild = null;
       nextDecision = null;
-      throwOnCleanup = true;
       final containerNull = ProviderContainer(
         overrides: [
           appUpdaterProvider.overrideWithValue(updater),
@@ -973,10 +991,9 @@ void main() {
       final decisionNull = await containerNull.read(updateDecisionProvider.future);
       await Future<void>.delayed(Duration.zero);
       expect(decisionNull, isNull);
-      expect(cleanupCalls, 2);
+      expect(cleanupCalls.length, 2);
 
-      // 3. Pending update does NOT invoke cleanupStaleUpdates.
-      throwOnCleanup = false;
+      // 4. Pending update does NOT invoke cleanupStaleUpdates.
       nextDecision = const UpdateDecision(
         hasUpdate: true,
         targetBuild: 11,
@@ -993,7 +1010,117 @@ void main() {
       final decisionPending = await containerPending.read(updateDecisionProvider.future);
       await Future<void>.delayed(Duration.zero);
       expect(decisionPending?.hasUpdate, isTrue);
-      expect(cleanupCalls, 2);
+      expect(cleanupCalls.length, 2);
+    });
+
+    test('offline updateDecisionProvider check preserves cached newer APK and resumable partial file', () async {
+      final updatesDir = Directory('${tempDir.path}/updates')..createSync(recursive: true);
+      final obsoleteApk = File('${updatesDir.path}/church-portal-8.apk')..writeAsStringSync('obsolete');
+      final installedApk = File('${updatesDir.path}/church-portal-10.apk')..writeAsStringSync('installed');
+      final pendingApk = File('${updatesDir.path}/church-portal-11.apk')..writeAsStringSync('pending-apk');
+      final pendingPart = File('${updatesDir.path}/church-portal-11.apk.part')..writeAsStringSync('pending-part');
+
+      final offlineUpdater = _SupportedAppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'https://example.com/version.json',
+        clientFactory: () => throw const SocketException('Failed host lookup'),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appUpdaterProvider.overrideWithValue(offlineUpdater),
+          currentAppBuildProvider.overrideWith((ref) async => 10),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final decision = await container.read(updateDecisionProvider.future);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(decision, same(UpdateDecision.none));
+      // Known installed/obsolete builds (<= currentBuild) are removed.
+      expect(obsoleteApk.existsSync(), isFalse);
+      expect(installedApk.existsSync(), isFalse);
+      // Pending newer update files (> currentBuild) survive the offline check.
+      expect(pendingApk.existsSync(), isTrue);
+      expect(pendingPart.existsSync(), isTrue);
+    });
+
+    test('cleanup during active download preserves its partial file and allows download to complete', () async {
+      final updatesDir = Directory('${tempDir.path}/updates')..createSync(recursive: true);
+      final staleApk = File('${updatesDir.path}/church-portal-8.apk')..writeAsStringSync('stale');
+
+      final firstChunkSent = Completer<void>();
+      final allowFinish = Completer<void>();
+      final splitAt = samplePayload.length ~/ 2;
+
+      testServer.listen((HttpRequest request) async {
+        if (request.uri.path == '/version.json') {
+          request.response
+            ..statusCode = HttpStatus.serviceUnavailable
+            ..close();
+          return;
+        }
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..headers.contentLength = samplePayload.length;
+        request.response.add(samplePayload.sublist(0, splitAt));
+        await request.response.flush();
+        if (!firstChunkSent.isCompleted) firstChunkSent.complete();
+        await allowFinish.future;
+        request.response.add(samplePayload.sublist(splitAt));
+        await request.response.close();
+      });
+
+      final updater = _SupportedAppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'http://${testServer.address.host}:${testServer.port}/version.json',
+      );
+      final asset = ApkAsset(
+        url: 'http://${testServer.address.host}:${testServer.port}/church-portal.apk',
+        sha256: sampleSha256,
+        size: samplePayload.length,
+      );
+
+      final events = <UpdateDownloadProgress>[];
+      final downloadDone = Completer<void>();
+      final sub = updater.downloadUpdate(asset, build: 11).listen(
+            events.add,
+            onError: downloadDone.completeError,
+            onDone: downloadDone.complete,
+          );
+      addTearDown(sub.cancel);
+
+      await firstChunkSent.future;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(updater.activeDownloadBuild, 11);
+
+      final partFile = File('${updatesDir.path}/church-portal-11.apk.part');
+      expect(partFile.existsSync(), isTrue);
+
+      // Re-create a stale file and trigger both updateDecisionProvider (failing check)
+      // and a direct cleanupStaleUpdates() call without keepBuild while download is active.
+      staleApk.writeAsStringSync('stale-again');
+      final container = ProviderContainer(
+        overrides: [
+          appUpdaterProvider.overrideWithValue(updater),
+          currentAppBuildProvider.overrideWith((ref) async => 11),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(updateDecisionProvider.future);
+      await updater.cleanupStaleUpdates();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(staleApk.existsSync(), isFalse);
+      expect(partFile.existsSync(), isTrue);
+
+      allowFinish.complete();
+      await downloadDone.future;
+
+      expect(updater.activeDownloadBuild, isNull);
+      expect(events.last.isDone, isTrue);
+      expect(File(events.last.filePath!).existsSync(), isTrue);
     });
 
     test('updateDecisionProvider deletes stale APK and .part files on disk when installed build is current', () async {
@@ -1346,7 +1473,11 @@ void main() {
 class _RealHttpOverrides extends HttpOverrides {}
 
 class _SupportedAppUpdater extends AppUpdater {
-  _SupportedAppUpdater({super.cacheDirectory, super.defaultManifestUrl});
+  _SupportedAppUpdater({
+    super.cacheDirectory,
+    super.defaultManifestUrl,
+    super.clientFactory,
+  });
 
   @override
   bool get isSupported => true;
@@ -1401,12 +1532,20 @@ class _FakeResumeAppUpdater extends AppUpdater {
 
 class _CleanupTrackingUpdater extends AppUpdater {
   final Future<UpdateDecision?> Function(int currentBuild) onCheck;
-  final Future<void> Function() onCleanup;
+  final int? Function()? getActiveDownloadBuild;
+  final Future<void> Function({int? keepBuild, int? maxBuild}) onCleanup;
 
-  _CleanupTrackingUpdater({required this.onCheck, required this.onCleanup});
+  _CleanupTrackingUpdater({
+    required this.onCheck,
+    required this.onCleanup,
+    this.getActiveDownloadBuild,
+  });
 
   @override
   bool get isSupported => true;
+
+  @override
+  int? get activeDownloadBuild => getActiveDownloadBuild?.call();
 
   @override
   Future<UpdateDecision?> checkForUpdate({
@@ -1417,5 +1556,6 @@ class _CleanupTrackingUpdater extends AppUpdater {
       onCheck(currentBuild);
 
   @override
-  Future<void> cleanupStaleUpdates({int? keepBuild}) => onCleanup();
+  Future<void> cleanupStaleUpdates({int? keepBuild, int? maxBuild}) =>
+      onCleanup(keepBuild: keepBuild, maxBuild: maxBuild);
 }

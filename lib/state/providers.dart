@@ -1040,8 +1040,16 @@ final updateDecisionProvider = FutureProvider<UpdateDecision?>((ref) async {
   final currentBuild = await ref.watch(currentAppBuildProvider.future);
 
   final decision = await updater.checkForUpdate(currentBuild: currentBuild);
-  if (decision == null || !decision.hasUpdate) {
-    unawaited(Future<void>.sync(updater.cleanupStaleUpdates).catchError((Object _) {}));
+  if (decision != null && !decision.hasUpdate) {
+    final activeBuild = updater.activeDownloadBuild;
+    unawaited(
+      Future<void>.sync(
+        () => updater.cleanupStaleUpdates(
+          keepBuild: activeBuild,
+          maxBuild: currentBuild,
+        ),
+      ).catchError((Object _) {}),
+    );
   }
   return decision;
 });
