@@ -1309,6 +1309,23 @@ class OccasionConfig {
     ];
   }
 
+  ThemeResolution? _matchRange(List<ThemeRange> ranges, DateTime day, ThemeSource source) {
+    for (final r in ranges) {
+      if (r.covers(day)) return ThemeResolution(r.theme, source, r);
+    }
+    return null;
+  }
+
+  ThemeResolution? _matchSeason(Iterable<String> activeSeasonKeys) {
+    if (!followSeason) return null;
+    final active = activeSeasonKeys.toSet();
+    for (final k in SeasonThemes.seasonKeys.where(active.contains)) {
+      final t = themeForSeason(k);
+      if (t != null) return ThemeResolution(t, ThemeSource.season, null, k);
+    }
+    return null;
+  }
+
   /// The theme in force on the Cairo calendar day [cairoDay] (y/m/d only)
   /// while the seasons [activeSeasonKeys] are active (see the precedence on
   /// the class): an admin range (with [auto]), else the active season's
@@ -1317,28 +1334,13 @@ class OccasionConfig {
   ThemeResolution resolve(String selected, DateTime cairoDay, {Iterable<String> activeSeasonKeys = const []}) {
     final sel = ThemePresets.normalize(selected);
     final day = DateTime.utc(cairoDay.year, cairoDay.month, cairoDay.day);
-    if (auto) {
-      for (final r in schedule) {
-        if (r.covers(day)) return ThemeResolution(r.theme, ThemeSource.schedule, r);
-      }
-    }
-    if (followSeason) {
-      final active = activeSeasonKeys.toSet();
-      for (final k in SeasonThemes.seasonKeys) {
-        if (!active.contains(k)) continue;
-        final t = themeForSeason(k);
-        if (t != null) return ThemeResolution(t, ThemeSource.season, null, k);
-      }
-    }
+    final scheduled = auto ? _matchRange(schedule, day, ThemeSource.schedule) : null;
+    if (scheduled != null) return scheduled;
+    final seasonal = _matchSeason(activeSeasonKeys);
+    if (seasonal != null) return seasonal;
     if (!auto) return ThemeResolution(sel, ThemeSource.manual);
-    if (easter) {
-      // The Fifty Days can spill into the next year's calendar only in
-      // theory (Easter is in April / May), so this year's Easter is enough.
-      for (final r in easterRanges(day.year)) {
-        if (r.covers(day)) return ThemeResolution(r.theme, ThemeSource.easter, r);
-      }
-    }
-    return ThemeResolution(sel, ThemeSource.fallback);
+    final easterHit = easter ? _matchRange(easterRanges(day.year), day, ThemeSource.easter) : null;
+    return easterHit ?? ThemeResolution(sel, ThemeSource.fallback);
   }
 
   @override
@@ -1350,7 +1352,7 @@ class OccasionConfig {
       other.followSeason == followSeason &&
       _listEq(other.schedule, schedule) &&
       _customEq(other.custom, custom) &&
-      _customEq({'s': other.seasonThemes}, {'s': seasonThemes});
+      _strMapEq(other.seasonThemes, seasonThemes);
 
   @override
   int get hashCode =>
@@ -1365,17 +1367,11 @@ bool _listEq<T>(List<T> a, List<T> b) {
   return true;
 }
 
-bool _customEq(Map<String, Map<String, String>> a, Map<String, Map<String, String>> b) {
-  if (a.length != b.length) return false;
-  for (final e in a.entries) {
-    final o = b[e.key];
-    if (o == null || o.length != e.value.length) return false;
-    for (final c in e.value.entries) {
-      if (o[c.key] != c.value) return false;
-    }
-  }
-  return true;
-}
+bool _strMapEq(Map<String, String> a, Map<String, String>? b) =>
+    b != null && a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+
+bool _customEq(Map<String, Map<String, String>> a, Map<String, Map<String, String>> b) =>
+    a.length == b.length && a.entries.every((e) => _strMapEq(e.value, b[e.key]));
 
 enum ThemeSource { manual, schedule, season, easter, fallback }
 
