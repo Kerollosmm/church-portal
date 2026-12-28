@@ -43,7 +43,9 @@ class PlatformAppUpdater {
   }) =>
       const Stream.empty();
 
-  Future<void> cleanupStaleUpdates({int? keepBuild}) async {}
+  int? get activeDownloadBuild => null;
+
+  Future<void> cleanupStaleUpdates({int? keepBuild, int? maxBuild}) async {}
 
   Future<void> installDownloadedUpdate(String filePath, {String? expectedCertSha256}) async {}
 

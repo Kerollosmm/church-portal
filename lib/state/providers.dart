@@ -1047,7 +1047,19 @@ final updateDecisionProvider = FutureProvider<UpdateDecision?>((ref) async {
 
   final currentBuild = await ref.watch(currentAppBuildProvider.future);
 
-  return updater.checkForUpdate(currentBuild: currentBuild);
+  final decision = await updater.checkForUpdate(currentBuild: currentBuild);
+  if (decision != null && !decision.hasUpdate) {
+    final activeBuild = updater.activeDownloadBuild;
+    unawaited(
+      Future<void>.sync(
+        () => updater.cleanupStaleUpdates(
+          keepBuild: activeBuild,
+          maxBuild: currentBuild,
+        ),
+      ).catchError((Object _) {}),
+    );
+  }
+  return decision;
 });
 
 /// Deferred loader for the live `/app/android/version.json` release manifest.
