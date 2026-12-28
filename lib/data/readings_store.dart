@@ -113,6 +113,7 @@ class ReadingsStore {
   /// Returns `true` when [error] represents a transient connectivity/timeout failure.
   static bool isConnectivityError(Object error) {
     if (error is TimeoutException || error is http.ClientException) return true;
+    if (error is FormatException) return false;
     final text = error.toString().toLowerCase();
     return _connectivityErrorMarkers.any(text.contains);
   }
@@ -290,6 +291,8 @@ class ReadingsStore {
         _reportFailure(StateError('Readings hosting HTTP ${res.statusCode}'), StackTrace.current, 'hosting');
         if (_shouldFallbackFromHosting(res.statusCode)) return null;
       }
+    } on FormatException catch (_, st) {
+      _reportFailure(const FormatException('Readings hosting response parse error'), st, 'hosting');
     } catch (e, st) {
       _reportFailure(e, st, 'hosting');
       // Offline, timeout, client exception, or corrupt JSON -> do NOT stall on fallback tiers.
@@ -358,6 +361,8 @@ class ReadingsStore {
       } else {
         _reportFailure(StateError('Readings katameros HTTP ${res.statusCode}'), StackTrace.current, 'katameros');
       }
+    } on FormatException catch (_, st) {
+      _reportFailure(const FormatException('Readings katameros response parse error'), st, 'katameros');
     } catch (e, st) {
       _reportFailure(e, st, 'katameros');
       // Network error / timeout / non-JSON on Katameros fallback

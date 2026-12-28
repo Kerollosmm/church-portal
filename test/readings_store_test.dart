@@ -1006,11 +1006,27 @@ void main() {
       events.clear();
       final storeBadJson = ReadingsStore(
         baseUrl: 'https://hosting.example',
-        client: MockClient((_) async => http.Response('{not-json', 200)),
+        client: MockClient((_) async => http.Response('<html><a href="/login?client=secret">offline</a></html>', 200)),
       );
       expect(await storeBadJson.fetchReadings('2026-12-12'), isA<ReadingsNetworkError>());
       expect(events, hasLength(1));
       expect(events.single.tags, {'section': 'content:readings', 'source': 'hosting'});
+      expect(events.single.error, isA<FormatException>());
+      expect((events.single.error as FormatException).source, isNull);
+      expect(events.single.error.toString(), isNot(contains('/login?client=secret')));
+      expect(events.single.error.toString(), isNot(contains('offline')));
+    });
+
+    test('isConnectivityError excludes FormatException even when source text contains connectivity markers', () {
+      expect(
+        ReadingsStore.isConnectivityError(
+          const FormatException('Unexpected character', '<html>Service offline / unavailable</html>', 0),
+        ),
+        isFalse,
+      );
+      expect(ReadingsStore.isConnectivityError(TimeoutException('timed out')), isTrue);
+      expect(ReadingsStore.isConnectivityError(http.ClientException('Failed to fetch')), isTrue);
+      expect(ReadingsStore.isConnectivityError(Exception('device offline')), isTrue);
     });
 
     test('reports Firestore non-connectivity and parse errors, and Katameros 5xx/non-map/parse errors', () async {
@@ -1055,13 +1071,17 @@ void main() {
         firestoreReader: (_) async => null,
         client: MockClient((req) async {
           if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
-          return http.Response('{broken', 200);
+          return http.Response('<html><a href="/login?client=token123">offline</a></html>', 200);
         }),
       );
       expect(await storeKatBadJson.fetchReadings('2026-12-15'), isA<ReadingsNetworkError>());
       expect(events.map((e) => e.tags).toList(), [
         {'section': 'content:readings', 'source': 'katameros'},
       ]);
+      expect(events.single.error, isA<FormatException>());
+      expect((events.single.error as FormatException).source, isNull);
+      expect(events.single.error.toString(), isNot(contains('/login?client=token123')));
+      expect(events.single.error.toString(), isNot(contains('offline')));
 
       events.clear();
       final storeNetworkWrapperError = ReadingsStore(
