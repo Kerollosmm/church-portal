@@ -41,9 +41,26 @@ class PushMessaging {
   const PushMessaging._();
 
   static const Duration topicSyncTimeout = Duration(seconds: 20);
+  static const Duration initStepTimeout = Duration(seconds: 2);
 
   static void Function(String route)? _onSelectRoute;
   static bool _initializedInMainIsolate = false;
+
+  @visibleForTesting
+  static void Function(BackgroundMessageHandler)? debugOnBackgroundMessage;
+  @visibleForTesting
+  static Stream<RemoteMessage>? debugOnMessage;
+  @visibleForTesting
+  static Stream<RemoteMessage>? debugOnMessageOpenedApp;
+
+  @visibleForTesting
+  static void resetForTesting() {
+    _onSelectRoute = null;
+    _initializedInMainIsolate = false;
+    debugOnBackgroundMessage = null;
+    debugOnMessage = null;
+    debugOnMessageOpenedApp = null;
+  }
 
   /// Loads stored [PushPrefs] from [SharedPreferences] (`church_portal_push`).
   static PushPrefs loadStoredPushPrefs(SharedPreferences sp) {
@@ -237,49 +254,109 @@ class PushMessaging {
   }
 
   /// Initializes native Firebase Messaging listeners and foreground presentation.
-  static Future<void> initialize({void Function(String route)? onSelectRoute}) async {
+  static Future<void> initialize({
+    void Function(String route)? onSelectRoute,
+    FirebaseMessaging? messagingInstance,
+    Duration timeout = initStepTimeout,
+  }) async {
     if (kIsWeb) return;
     _onSelectRoute = onSelectRoute;
     _initializedInMainIsolate = true;
+
+    final FirebaseMessaging messaging;
     try {
-      final messaging = FirebaseMessaging.instance;
+      messaging = messagingInstance ?? FirebaseMessaging.instance;
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'fcm_init');
+      return;
+    }
 
-      // Register background handler
-      FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+    _registerBackgroundHandler();
+    await _configureForegroundPresentation(messaging, timeout);
+    _attachMessageListeners(onSelectRoute);
+    await _resolveInitialMessage(messaging, onSelectRoute, timeout);
+  }
 
-      // Foreground presentation is handled uniformly by handleIncomingMessage
-      // (with seenNids deduplication and local-type filtering); disabling iOS
-      // system foreground presentation avoids duplicate banners when aps.alert is set.
-      await messaging.setForegroundNotificationPresentationOptions(
-        alert: false,
-        badge: false,
-        sound: false,
-      );
+  static void _registerBackgroundHandler() {
+    try {
+      (debugOnBackgroundMessage ?? FirebaseMessaging.onBackgroundMessage)(_firebaseMessagingBackgroundHandler);
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'fcm_background_handler');
+    }
+  }
 
-      // Foreground message listener
-      FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-        handleIncomingMessage(message, onSelectRoute: onSelectRoute ?? _onSelectRoute);
+  static Future<void> _configureForegroundPresentation(FirebaseMessaging messaging, Duration timeout) async {
+    // Foreground presentation is handled uniformly by handleIncomingMessage
+    // (with seenNids deduplication and local-type filtering); disabling iOS
+    // system foreground presentation avoids duplicate banners when aps.alert is set.
+    try {
+      await messaging
+          .setForegroundNotificationPresentationOptions(alert: false, badge: false, sound: false)
+          .timeout(timeout);
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'fcm_foreground_options');
+    }
+  }
+
+  static void _attachMessageListeners(void Function(String route)? onSelectRoute) {
+    try {
+      (debugOnMessage ?? FirebaseMessaging.onMessage).listen((RemoteMessage message) {
+        unawaited(
+          handleIncomingMessage(message, onSelectRoute: onSelectRoute ?? _onSelectRoute).catchError(
+            (Object e, StackTrace st) {
+              ErrorReporting.capture(e, st, section: 'notifications', source: 'fcm_on_message');
+              return false;
+            },
+          ),
+        );
       });
 
-      // App opened from notification in background
-      FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+      (debugOnMessageOpenedApp ?? FirebaseMessaging.onMessageOpenedApp).listen((RemoteMessage message) {
         if (message.data.isEmpty) return;
         final route = notificationRouteFromPayload(jsonEncode(message.data));
         if (route.isNotEmpty) {
           (onSelectRoute ?? _onSelectRoute)?.call(route);
         }
       });
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'fcm_listeners');
+    }
+  }
 
-      // App launched from terminated state via notification tap
-      final initialMessage = await messaging.getInitialMessage();
-      if (initialMessage != null && initialMessage.data.isNotEmpty) {
-        final route = notificationRouteFromPayload(jsonEncode(initialMessage.data));
-        if (route.isNotEmpty && route != '/') {
-          (onSelectRoute ?? _onSelectRoute)?.call(route);
-        }
-      }
-    } catch (_) {
-      // Ignore if Firebase Messaging is not available (e.g. without google-services on test device)
+  static void _routeInitialMessage(
+    RemoteMessage? initialMessage,
+    void Function(String route)? onSelectRoute,
+  ) {
+    if (initialMessage == null || initialMessage.data.isEmpty) return;
+    final route = notificationRouteFromPayload(jsonEncode(initialMessage.data));
+    if (route.isNotEmpty && route != '/') {
+      (onSelectRoute ?? _onSelectRoute)?.call(route);
+    }
+  }
+
+  static Future<void> _resolveInitialMessage(
+    FirebaseMessaging messaging,
+    void Function(String route)? onSelectRoute,
+    Duration timeout,
+  ) async {
+    final Future<RemoteMessage?> pending;
+    try {
+      pending = messaging.getInitialMessage();
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'fcm_initial_message');
+      return;
+    }
+
+    final handled = pending
+        .then<void>((initialMessage) => _routeInitialMessage(initialMessage, onSelectRoute))
+        .catchError((Object e, StackTrace st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'fcm_initial_message');
+    });
+
+    try {
+      await handled.timeout(timeout);
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'fcm_initial_message');
     }
   }
 

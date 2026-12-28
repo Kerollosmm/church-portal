@@ -1,11 +1,14 @@
 // Native (Android / IO) implementation of LocalNotifier (ADR-058 / PR B).
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../domain/cairo_time.dart';
 import '../domain/notify_plan.dart';
+import 'error_reporting.dart';
 import 'local_notifications.dart';
 
 /// Creates the native platform local notifier.
@@ -14,10 +17,15 @@ LocalNotifier createLocalNotifier({dynamic plugin}) =>
 
 /// Concrete Android/IO implementation using [FlutterLocalNotificationsPlugin].
 class LocalNotifierImpl implements LocalNotifier {
-  final FlutterLocalNotificationsPlugin _plugin;
+  static const Duration defaultStartupTimeout = Duration(seconds: 2);
 
-  LocalNotifierImpl({FlutterLocalNotificationsPlugin? plugin})
-      : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
+  final FlutterLocalNotificationsPlugin _plugin;
+  final Duration startupTimeout;
+
+  LocalNotifierImpl({
+    FlutterLocalNotificationsPlugin? plugin,
+    this.startupTimeout = defaultStartupTimeout,
+  }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
   /// Canonical 6 notification channels configured for the church app.
   static const channels = [
@@ -71,6 +79,14 @@ class LocalNotifierImpl implements LocalNotifier {
 
   @override
   Future<void> initialize({void Function(String? payload)? onSelectNotification}) async {
+    try {
+      await _initializeInternal(onSelectNotification: onSelectNotification).timeout(startupTimeout);
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'local_notifications_init');
+    }
+  }
+
+  Future<void> _initializeInternal({void Function(String? payload)? onSelectNotification}) async {
     const androidSettings = AndroidInitializationSettings(notificationSmallIcon);
     const darwinSettings = DarwinInitializationSettings(
       requestAlertPermission: false,
@@ -98,7 +114,9 @@ class LocalNotifierImpl implements LocalNotifier {
       for (final channel in channels) {
         try {
           await androidPlugin.createNotificationChannel(channel);
-        } catch (_) {}
+        } catch (e, st) {
+          ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'local_notifications_channel');
+        }
       }
     }
   }
@@ -177,7 +195,9 @@ class LocalNotifierImpl implements LocalNotifier {
       if (details != null && details.didNotificationLaunchApp) {
         return details.notificationResponse?.payload;
       }
-    } catch (_) {}
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'local_notifications_launch_payload');
+    }
     return null;
   }
 

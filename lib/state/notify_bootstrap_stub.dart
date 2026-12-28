@@ -6,4 +6,4 @@ void watchNotifyPlanner(WidgetRef ref) {}
 
 void scheduleNotifyReplan(WidgetRef ref, Duration delay) {}
 
-void registerAndroidBackgroundWork() {}
+Future<void> registerAndroidBackgroundWork() async {}
