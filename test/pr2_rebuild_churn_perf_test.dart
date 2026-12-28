@@ -66,7 +66,7 @@ void main() {
     final featCtrl = StreamController<FeatureSettings>.broadcast();
     addTearDown(() async { await nowCtrl.close(); await featCtrl.close(); });
     const mass = Liturgy(id: 'm1', type: 'mass', nameAr: 'قداس', nameEn: 'Mass', weekday: 5, start: '07:00', end: '09:00');
-    final c = ProviderContainer(overrides: [nowProvider.overrideWith((_) => nowCtrl.stream), featuresStreamProvider.overrideWith((_) => featCtrl.stream), liturgiesProvider.overrideWith((_) => Stream.value([mass])), seasonsProvider.overrideWith((_) => Stream.value(const [])), rawPagesProvider.overrideWith((_) => Stream.value(const [])), entriesProvider.overrideWith((_) => Stream.value(const []))]);
+    final c = ProviderContainer(overrides: [nowProvider.overrideWith((_) => nowCtrl.stream), featuresStreamProvider.overrideWithStream((_) => featCtrl.stream), liturgiesProvider.overrideWith((_) => Stream.value([mass])), seasonsProvider.overrideWith((_) => Stream.value(const [])), rawPagesProvider.overrideWith((_) => Stream.value(const [])), entriesProvider.overrideWith((_) => Stream.value(const []))]);
     addTearDown(c.dispose);
     var massN = 0, customN = 0, themeN = 0;
     c.listen(nextMassProvider, (_, _) => massN++);

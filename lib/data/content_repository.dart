@@ -98,6 +98,16 @@ abstract class ContentRepository {
   /// (no Firebase, database not seeded yet, or a query fell back).
   ValueListenable<bool> get servingSeed;
 
+  /// Synchronously available `settings/church` decoded before first build
+  /// (e.g. `WebBootstrapCache` on web warm boot or [SeedRepository]), or `null`
+  /// when callers must wait for [settings].
+  ChurchSettings? get initialSettings => null;
+
+  /// Synchronously available `settings/features` decoded before first build
+  /// (e.g. `WebBootstrapCache` on web warm boot or [SeedRepository]), or `null`
+  /// when callers must wait for [features].
+  FeatureSettings? get initialFeatures => null;
+
   Stream<ChurchSettings> settings();
 
   /// Section toggles + home layout (`settings/features`; defaults = all on).
@@ -161,6 +171,12 @@ class SeedRepository implements ContentRepository {
   final ValueListenable<bool> servingSeed = ValueNotifier<bool>(true);
 
   Stream<T> _once<T>(T v) => Stream<T>.value(v);
+
+  @override
+  ChurchSettings? get initialSettings => runtimeType == SeedRepository ? seed.settings : null;
+
+  @override
+  FeatureSettings? get initialFeatures => runtimeType == SeedRepository ? seed.features : null;
 
   @override
   Stream<ChurchSettings> settings() => _once(seed.settings);
@@ -982,6 +998,9 @@ class PrewarmedStream<T> {
   /// Whether [take] has already handed this stream to a downstream consumer.
   bool get isConsumed => _consumed;
 
+  /// The most recent buffered value, or `null` if none has arrived yet.
+  T? get latestValue => _hasValue ? _latestValue : null;
+
   /// Consumes the prewarmed stream, immediately replaying the buffered latest
   /// value and/or error (value first, then error) before forwarding subsequent
   /// events from the same subscription.
@@ -1070,6 +1089,14 @@ class FirestoreRepository implements ContentRepository {
   int _settingsListenerCount = 0;
   PrewarmedStream<ChurchSettings>? _prewarmedSettings;
   PrewarmedStream<FeatureSettings>? _prewarmedFeatures;
+  ChurchSettings? _initialSettings;
+  FeatureSettings? _initialFeatures;
+
+  @override
+  ChurchSettings? get initialSettings => _prewarmedSettings?.latestValue ?? _initialSettings;
+
+  @override
+  FeatureSettings? get initialFeatures => _prewarmedFeatures?.latestValue ?? _initialFeatures;
 
   /// Starts the `settings/church` and `settings/features` snapshot listeners
   /// immediately on cold boot so the browser dispatches those requests before
@@ -1308,6 +1335,7 @@ class FirestoreRepository implements ContentRepository {
         _onSettingsListener(1);
         final cached = _readBootstrapDoc(BootstrapDoc.church, ChurchSettings.fromMap);
         if (cached != null) {
+          _initialSettings = cached.value;
           lastJson = cached.raw;
           controller.add(cached.value);
         } else if (_bootstrapCache != null && isOffline?.call() != true) {
@@ -1390,6 +1418,7 @@ class FirestoreRepository implements ContentRepository {
       onListen: () {
         final cached = _readBootstrapDoc(BootstrapDoc.features, FeatureSettings.fromMap);
         if (cached != null) {
+          _initialFeatures = cached.value;
           lastJson = cached.raw;
           controller.add(cached.value);
         } else if (_bootstrapCache != null && isOffline?.call() != true) {
@@ -1443,6 +1472,7 @@ class FirestoreRepository implements ContentRepository {
   Stream<ChurchSettings> _takeSettingsLive() {
     final pre = _prewarmedSettings;
     if (pre != null && !pre.isConsumed) {
+      _initialSettings = pre.latestValue ?? _initialSettings;
       _prewarmedSettings = null;
       return pre.take();
     }
@@ -1452,6 +1482,7 @@ class FirestoreRepository implements ContentRepository {
   Stream<FeatureSettings> _takeFeaturesLive() {
     final pre = _prewarmedFeatures;
     if (pre != null && !pre.isConsumed) {
+      _initialFeatures = pre.latestValue ?? _initialFeatures;
       _prewarmedFeatures = null;
       return pre.take();
     }

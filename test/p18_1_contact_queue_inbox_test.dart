@@ -366,8 +366,8 @@ void main() {
           overrides: [
             firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
             repositoryProvider.overrideWithValue(repo),
-            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
-            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            featuresStreamProvider.overrideWithStream((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWithStream((_) => Stream.value(seed.settings)),
             dailyVersesProvider.overrideWith((_) async => const []),
             connectivityEnvProvider.overrideWithValue(env),
             connectivityProvider.overrideWith((_) => Stream.value(false)),
@@ -459,8 +459,8 @@ void main() {
           overrides: [
             firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
             repositoryProvider.overrideWithValue(repo),
-            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
-            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            featuresStreamProvider.overrideWithStream((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWithStream((_) => Stream.value(seed.settings)),
             dailyVersesProvider.overrideWith((_) async => const []),
             connectivityEnvProvider.overrideWithValue(env),
             connectivityProvider.overrideWith((_) => Stream.value(false)),
@@ -542,8 +542,8 @@ void main() {
           overrides: [
             firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
             repositoryProvider.overrideWithValue(repo),
-            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
-            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            featuresStreamProvider.overrideWithStream((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWithStream((_) => Stream.value(seed.settings)),
             dailyVersesProvider.overrideWith((_) async => const []),
             connectivityEnvProvider.overrideWithValue(env),
             connectivityProvider.overrideWith((_) => Stream.value(false)),

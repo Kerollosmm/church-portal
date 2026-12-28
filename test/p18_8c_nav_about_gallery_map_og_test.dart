@@ -407,7 +407,7 @@ void main() {
           repositoryProvider.overrideWithValue(SeedRepository(seed)),
           featuresProvider.overrideWithValue(const FeatureSettings(homeOrder: [HomeBlocks.map])),
           nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 1, 12 * 60))),
-          settingsProvider.overrideWith((_) => fail ? Stream.error(Exception('offline')) : Stream.value(seed.settings)),
+          settingsProvider.overrideWithStream((_) => fail ? Stream.error(Exception('offline')) : Stream.value(seed.settings)),
         ],
         child: MaterialApp(
           locale: const Locale('en'),
@@ -484,7 +484,7 @@ void main() {
         overrides: [
           repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
           featuresProvider.overrideWithValue(FeatureSettings.defaults),
-          settingsProvider.overrideWith((_) => Stream.value(
+          settingsProvider.overrideWithStream((_) => Stream.value(
             ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'ع', addressEn: 'A', historyEn: longHistory),
           )),
           milestonesProvider.overrideWith((_) => Stream.value(const <Milestone>[])),

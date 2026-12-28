@@ -1600,7 +1600,7 @@ void main() {
       final errState = container.read(settingsProvider);
       expect(errState.hasError, isTrue);
       expect(errState.hasValue, isFalse);
-      expect(errState.isLoading, isTrue);
+      expect(errState, isA<AsyncError<ChurchSettings>>());
       expect(find.byType(ErrorState), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('AssistantLoaded'), findsNothing);
@@ -1643,7 +1643,7 @@ void main() {
       final errState = container.read(settingsProvider);
       expect(errState.hasError, isTrue);
       expect(errState.hasValue, isFalse);
-      expect(errState.isLoading, isTrue);
+      expect(errState, isA<AsyncError<ChurchSettings>>());
       expect(find.byType(PosterStateCard), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('Retry'), findsOneWidget);

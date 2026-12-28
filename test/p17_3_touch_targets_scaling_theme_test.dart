@@ -41,7 +41,7 @@ Widget _scaledHarness(Widget child, Locale locale, {double scale = 2.0}) {
       featuresProvider.overrideWithValue(FeatureSettings.defaults),
       featuresReadyProvider.overrideWithValue(true),
       repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
-      settingsProvider.overrideWith((ref) => Stream.value(_church)),
+      settingsProvider.overrideWithStream((ref) => Stream.value(_church)),
       assistantVisibleProvider.overrideWithValue(true),
     ],
     child: MaterialApp(
@@ -95,7 +95,7 @@ void main() {
             featuresProvider.overrideWithValue(FeatureSettings.defaults),
             featuresReadyProvider.overrideWithValue(true),
             repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
-            settingsProvider.overrideWith((ref) => Stream.value(_church)),
+            settingsProvider.overrideWithStream((ref) => Stream.value(_church)),
           ],
           child: MaterialApp.router(
             locale: locale,

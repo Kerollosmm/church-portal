@@ -48,6 +48,12 @@ class _SpyRepository extends SeedRepository {
   int count(String name) => calls[name] ?? 0;
 
   @override
+  ChurchSettings? get initialSettings => settingsOverride ?? super.initialSettings;
+
+  @override
+  FeatureSettings? get initialFeatures => featureOverride ?? super.initialFeatures;
+
+  @override
   Stream<ChurchSettings> settings() =>
       _track('settings', settingsOverride != null ? Stream.value(settingsOverride!) : super.settings());
 
@@ -386,8 +392,8 @@ void _registerScheduleMemoizationTests() {
           liturgiesProvider.overrideWith((ref) => litCtrl.stream),
           seasonsProvider.overrideWith((ref) => Stream.value(const <Season>[])),
           nowProvider.overrideWith((ref) => nowCtrl.stream),
-          featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
-          settingsProvider.overrideWith((ref) => Stream.value(_testSettings)),
+          featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
+          settingsProvider.overrideWithStream((ref) => Stream.value(_testSettings)),
           synaxariumProvider.overrideWith((ref) async => SynaxariumData.empty),
           repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
         ],

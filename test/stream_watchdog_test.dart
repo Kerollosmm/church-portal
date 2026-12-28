@@ -823,7 +823,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings())),
+            featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings())),
             alertsProvider.overrideWith((ref) => Stream<List<Alert>>.error(TimeoutException('alerts timed out'))),
           ],
           child: const MaterialApp(

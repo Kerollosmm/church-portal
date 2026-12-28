@@ -341,8 +341,8 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     final done = <String>{};
     try {
       await Future.wait<Object?>([
-        ref.read(settingsProvider.future),
-        ref.read(featuresStreamProvider.future),
+        waitForAsyncProvider(ref, settingsProvider),
+        waitForAsyncProvider(ref, featuresStreamProvider),
         ref.read(assistantSettingsProvider.future),
       ]).timeout(deadline.difference(DateTime.now()));
       while (true) {

@@ -203,7 +203,7 @@ void main() {
       overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
         nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 6, 12 * 60).toUtc())),
-        featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+        featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
         pushSettingsProvider.overrideWithValue(pushSettings),
         pushEnvProvider.overrideWithValue(pushEnv),
         installEnvProvider.overrideWithValue(installEnv),
@@ -1241,7 +1241,7 @@ void main() {
         overrides: [
           repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
           nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 6, 12 * 60).toUtc())),
-          featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+          featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
           pushSettingsProvider.overrideWithValue(const PushSettings(
             enabled: true,
             offered: [NotifyType.announcements],

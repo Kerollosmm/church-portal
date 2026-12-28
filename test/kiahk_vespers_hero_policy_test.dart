@@ -137,7 +137,7 @@ void _registerHeroPolicyAndVespersUnitTests() {
         nowProvider.overrideWithValue(AsyncData(DateTime.utc(2027, 4, 24, 16, 1))),
       ]);
       addTearDown(c.dispose);
-      await c.listen(featuresStreamProvider.future, (_, _) {}).read();
+      c.listen(featuresStreamProvider, (_, _) {});
       expect(c.read(featuresProvider).heroMotion, isTrue);
       expect(c.read(activeThemeProvider).key, ThemePresets.holyWeek);
       expect(c.read(activeThemeProvider).allowsHeroMotion, isFalse);
@@ -154,7 +154,7 @@ void _registerHeroPolicyAndVespersUnitTests() {
           nowProvider.overrideWithValue(AsyncData(utc)),
         ]);
         addTearDown(c.dispose);
-        await c.listen(featuresStreamProvider.future, (_, _) {}).read();
+        c.listen(featuresStreamProvider, (_, _) {});
         return c.read(activeThemeProvider).key;
       }
 
