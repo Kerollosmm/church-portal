@@ -190,8 +190,8 @@ void main() {
     });
 
     test('Holy Week day names match between holyWeekDayName and copticFeastsOn', () {
-      // Easter 2027 = 2 May; Holy Monday = 26 April .. Joyous Saturday = 1 May.
-      for (var offset = -7; offset <= -1; offset++) {
+      // Easter 2027 = 2 May; Lazarus Saturday = 24 April .. Glorious Resurrection = 2 May.
+      for (var offset = -8; offset <= 0; offset++) {
         final d = DateTime.utc(2027, 5, 2).add(Duration(days: offset));
         final calAr = holyWeekDayName(d, arabic: true);
         final feastAr = copticFeastsOn(d).first.ar;

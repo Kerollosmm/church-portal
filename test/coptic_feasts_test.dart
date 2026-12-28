@@ -161,6 +161,38 @@ void main() {
         contains(const CopticFeast('برمون عيد الميلاد المجيد', 'Nativity Paramoun', FeastRank.fast)),
       );
     });
+
+    test('post-Coptic-leap years recognize 28–29 Kiahk Nativity and Paramoun before 28 Kiahk', () {
+      const np = 'Nativity Paramoun';
+      const nf = 'Nativity Fast';
+      // 1744 AM (after leap 1743 AM): 28 Kiahk = Fri 2028-01-07, 29 Kiahk = Sat 2028-01-08.
+      // 1-day Paramoun on Thu 2028-01-06 (27 Kiahk); Nativity on both Jan 7 and Jan 8.
+      expect(
+        [
+          DateTime(2028, 1, 5),
+          DateTime(2028, 1, 6),
+          DateTime(2028, 1, 7),
+          DateTime(2028, 1, 8),
+        ].map((d) => copticFastOn(d)?.en).toList(),
+        [nf, np, null, null],
+      );
+      expect(copticFeastsOn(DateTime(2028, 1, 6)).single.en, np);
+      expect(copticFeastsOn(DateTime(2028, 1, 7)).single.en, contains('Nativity'));
+      expect(copticFeastsOn(DateTime(2028, 1, 8)).single.en, contains('Nativity'));
+
+      // 1752 AM (after leap 1751 AM): 28 Kiahk = Mon 2036-01-07 -> 3-day Paramoun Fri..Sun Jan 4..6.
+      expect(
+        [
+          DateTime(2036, 1, 3),
+          DateTime(2036, 1, 4),
+          DateTime(2036, 1, 5),
+          DateTime(2036, 1, 6),
+          DateTime(2036, 1, 7),
+          DateTime(2036, 1, 8),
+        ].map((d) => copticFastOn(d)?.en).toList(),
+        [nf, np, np, np, null, null],
+      );
+    });
   });
 
   group('Glorious Cross & Holy Week Annunciation suppression', () {
@@ -200,14 +232,20 @@ void main() {
     });
 
     test('excludes Wednesday/Friday during Holy Fifty Days, Nativity, and Theophany', () {
-      // Holy Fifty Days (2027 Easter May 2: May 5 Wed, May 7 Fri), Nativity (Jan 7, 2026 Wed), Theophany (Jan 19, 2022 Wed).
+      // Holy Fifty Days (2027 Easter May 2: May 5 Wed, May 7 Fri), Nativity (Jan 7, 2026 Wed),
+      // post-Coptic-leap 29 Kiahk Nativity (Fri 2044-01-08 / 1760 AM, Wed 2048-01-08 / 1764 AM),
+      // and Theophany (Jan 19, 2022 Wed).
       final excluded = [
         DateTime(2027, 5, 5),
         DateTime(2027, 5, 7),
         DateTime(2026, 1, 7),
+        DateTime(2044, 1, 8),
+        DateTime(2048, 1, 8),
         DateTime(2022, 1, 19),
       ].map(copticFastOn).toList();
       expect(excluded, everyElement(isNull));
+      // Normal year Jan 8 (30 Kiahk 1743 = Fri 2027-01-08) is not Nativity and remains a weekly fast.
+      expect(copticFastOn(DateTime(2027, 1, 8))?.en, 'Wednesday/Friday weekly fast');
     });
   });
 
