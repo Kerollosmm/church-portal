@@ -170,4 +170,115 @@ void main() {
       expect(find.byKey(const Key('presetReplaceLongWarn')), findsNothing);
     });
   });
+
+  group('SeasonPresetScreen inclusive endsAt displays (midnight & April DST)', () {
+    testWidgets('formats dropdown range and confirmation auto-revert using inclusive end date while keeping startsAt unchanged',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final dstStart = CairoTime.at(2026, 4, 15).toUtc();
+      final dstEnd = DateTime.utc(2026, 4, 23, 22, 0); // 2026-04-24 01:00 EEST -> inclusive 2026-04-23
+      final repo = TestAdminBackend(initialCollections: {
+        'seasons': [
+          AdminDoc('gl26', {
+            'key': 'great_lent',
+            'nameAr': 'الصوم الكبير',
+            'nameEn': 'Great Lent',
+            'startsAt': dstStart,
+            'endsAt': dstEnd,
+            'replacesRegular': false,
+          }),
+        ],
+        'liturgies': const [],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        SeasonPresetScreen(repo: repo, now: () => CairoTime.at(2026, 4, 10, 12 * 60).toUtc()),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // 1. Season selector dropdown range shows inclusive end date (23 Apr 2026) and keeps startsAt (15 Apr 2026).
+      await tester.tap(find.byKey(const Key('presetSeason')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('15 Apr 2026 – 23 Apr 2026'), findsWidgets);
+      expect(find.textContaining('24 Apr 2026'), findsNothing);
+
+      await tester.tap(find.textContaining('Great Lent').last);
+      await tester.pumpAndSettle();
+
+      // 2. Confirmation auto-revert dialog shows inclusive end date (23 Apr 2026).
+      await tester.tap(find.byKey(const Key('presetApply')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('presetApplyDialog')), findsOneWidget);
+      expect(
+        find.descendant(of: find.byKey(const Key('presetApplyDialog')), matching: find.textContaining('23 Apr 2026')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: find.byKey(const Key('presetApplyDialog')), matching: find.textContaining('24 Apr 2026')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('formats applied preset summary and date-drift warning using inclusive endsAt while keeping startsAt and appliedAt unchanged',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final presetStart = CairoTime.at(2026, 4, 15).toUtc();
+      final presetEnd = DateTime.utc(2026, 4, 23, 22, 0); // 2026-04-24 01:00 EEST -> inclusive 2026-04-23
+      final appliedAt = CairoTime.at(2026, 4, 14).toUtc(); // Cairo midnight -> must stay 14 Apr 2026!
+      final shiftedSeasonEnd = CairoTime.at(2026, 4, 26).toUtc(); // standard midnight -> inclusive 25 Apr 2026
+
+      final repo = TestAdminBackend(
+        initialCollections: {
+          'seasons': [
+            AdminDoc('gl26', {
+              'key': 'great_lent',
+              'nameAr': 'الصوم الكبير',
+              'nameEn': 'Great Lent',
+              'startsAt': presetStart,
+              'endsAt': shiftedSeasonEnd,
+              'replacesRegular': false,
+            }),
+          ],
+          'liturgies': const [],
+        },
+        initialDocs: {
+          'settings/features': {
+            'seasonPreset': {
+              'seasonId': 'gl26',
+              'seasonKey': 'great_lent',
+              'appliedAt': appliedAt,
+              'startsAt': presetStart,
+              'endsAt': presetEnd,
+              'options': ['weddingOff'],
+              'prev': {'weddingOff': false},
+            },
+          },
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        SeasonPresetScreen(repo: repo, now: () => CairoTime.at(2026, 4, 16, 12 * 60).toUtc()),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // 3. Applied preset summary keeps appliedAt on 14 Apr 2026 and formats p.endsAt as inclusive 23 Apr 2026.
+      expect(find.byKey(const Key('presetApplied')), findsOneWidget);
+      expect(find.textContaining('14 Apr 2026'), findsOneWidget);
+      expect(find.textContaining('23 Apr 2026'), findsOneWidget);
+      expect(find.textContaining('24 Apr 2026'), findsNothing);
+
+      // 4. Date-drift warning keeps season.startsAt on 15 Apr 2026 and formats season.endsAt as inclusive 25 Apr 2026.
+      expect(find.textContaining('15 Apr 2026'), findsOneWidget);
+      expect(find.textContaining('25 Apr 2026'), findsOneWidget);
+      expect(find.textContaining('26 Apr 2026'), findsNothing);
+    });
+  });
 }

@@ -98,7 +98,7 @@ void _registerPauseNoticeTests() {
         endsAt: CairoTime.at(2026, 8, 22).toUtc(),
       );
       final fromSeasonEn = contactWeddingPauseNotice(arabic: false, activeFastingSeason: season);
-      expect(fromSeasonEn, _containsAllSubstrings(const ["St. Mary's Fast", '2026-08-22', 'Condolence (عزاء)']));
+      expect(fromSeasonEn, _containsAllSubstrings(const ["St. Mary's Fast", 'resumes after 2026-08-21', 'Condolence (عزاء)']));
 
       final fromFastAr = contactWeddingPauseNotice(
         arabic: true,
@@ -110,6 +110,48 @@ void _registerPauseNoticeTests() {
       final genericEn = contactWeddingPauseNotice(arabic: false);
       expect(genericAr, _containsAllSubstrings(const ['الأفراح', 'العزاء']));
       expect(genericEn, _containsAllSubstrings(const ['Wedding (فرح)', 'Condolence (عزاء)']));
+    });
+
+    test('formats inclusive end date for midnight and April DST spring-forward endsAt while preserving non-midnight endsAt', () {
+      // April DST spring-forward Friday: 2026-04-24 01:00 EEST == 2026-04-23T22:00:00Z -> resumes after 2026-04-23
+      final dstPreset = SeasonPresetNotice(
+        seasonId: 'gl-2026',
+        seasonKey: SeasonKeys.greatLent,
+        seasonNameAr: 'الصوم الكبير',
+        seasonNameEn: 'Great Lent',
+        phase: SeasonPresetPhase.running,
+        isStaged: false,
+        hideMeetings: false,
+        weddingOff: true,
+        startsAt: CairoTime.at(2026, 4, 15).toUtc(),
+        endsAt: DateTime.utc(2026, 4, 23, 22, 0),
+      );
+      expect(
+        contactWeddingPauseNotice(arabic: true, presetNotice: dstPreset),
+        _containsAllSubstrings(const ['الصوم الكبير', 'يُستأنف بعد 2026-04-23', 'العزاء']),
+      );
+      expect(
+        contactWeddingPauseNotice(arabic: false, presetNotice: dstPreset),
+        _containsAllSubstrings(const ['Great Lent', 'resumes after 2026-04-23', 'Condolence (عزاء)']),
+      );
+
+      // 01:01 EEST on spring-forward Friday keeps 2026-04-24
+      final dstAfterStartSeason = Season(
+        id: 'gl-2026-after',
+        key: SeasonKeys.greatLent,
+        nameAr: 'الصوم الكبير',
+        nameEn: 'Great Lent',
+        startsAt: CairoTime.at(2026, 4, 15).toUtc(),
+        endsAt: CairoTime.at(2026, 4, 24, 61).toUtc(),
+      );
+      expect(
+        contactWeddingPauseNotice(arabic: true, activeFastingSeason: dstAfterStartSeason),
+        contains('يُستأنف بعد 2026-04-24'),
+      );
+      expect(
+        contactWeddingPauseNotice(arabic: false, activeFastingSeason: dstAfterStartSeason),
+        contains('resumes after 2026-04-24'),
+      );
     });
   });
 }

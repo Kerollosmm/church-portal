@@ -6,6 +6,7 @@ import '../../../domain/cairo_time.dart';
 import '../../../domain/rules.dart' show normalizeDigits;
 import '../../../domain/donations.dart' show validateDonationMethods;
 import '../../../domain/models.dart' show Season, isSoftDeleted, parseDate;
+import '../../../domain/season_mode.dart' show inclusiveSeasonEndDate;
 import 'admin_block_validators.dart';
 import 'admin_field_validators.dart';
 import 'admin_input_parsers.dart';
@@ -151,7 +152,7 @@ String? _validateSeasonDocument(
 String? _validateSeasonReplaceDates(Object? replaceDates, DateTime? startsAt, DateTime? endsAt) {
   if (replaceDates is! List || (startsAt == null && endsAt == null)) return null;
   final startDay = startsAt == null ? null : CairoTime.calendarDate(startsAt);
-  final endDay = endsAt == null ? null : CairoTime.calendarDate(endsAt);
+  final endDay = endsAt == null ? null : inclusiveSeasonEndDate(endsAt);
   for (final raw in replaceDates) {
     if (raw is! String) continue;
     final day = _parseCalendarDay(raw.trim());

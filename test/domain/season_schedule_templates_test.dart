@@ -587,6 +587,123 @@ void _registerCairoBoundsAndValidatorTests() {
       expect(hwDrafts.every((d) => validateDocument(def, d.toFirestoreMap(const SeasonWriteContext(seasonKey: 'holy_week', order: 10, isCreate: true)), seasons: [dayEnd]) == null), isTrue);
       expect(seasonalSchedule([dayEnd], hwLiturgies, now: CairoTime.at(2026, 4, 5, 10))[dayEnd]?.length, hwDrafts.length);
     });
+
+    test('all five builders and rebaser respect half-open midnight and April DST spring-forward endsAt bounds', () {
+      final litDef = collectionById('liturgies')!;
+      void expectAllValidInSeason(List<SeasonPrayerDraft> drafts, Season season) {
+        expect(countOutOfRangeSeasonDrafts(drafts, season.startsAt, season.endsAt), 0);
+        for (final d in drafts) {
+          final map = d.toFirestoreMap(SeasonWriteContext(seasonKey: season.key, order: d.order, isCreate: true));
+          expect(validateDocument(litDef, map, seasons: [season]), isNull, reason: '${season.key} ${d.nameAr} ${d.date}');
+        }
+      }
+
+      // 1. Holy Week: half-open [Palm Sunday Apr 5 00:00, Easter Sunday Apr 12 00:00) -> last day Apr 11;
+      //    shortened window [Apr 20 00:00, Apr 24 00:00 (01:00 EEST)) -> clamps to Apr 23.
+      final hwMidnight = Season(
+        id: 'hw-mid', key: 'holy_week', nameAr: 'أسبوع الآلام', nameEn: 'Holy Week',
+        startsAt: CairoTime.at(2026, 4, 5).toUtc(), endsAt: CairoTime.at(2026, 4, 12).toUtc(), active: true,
+      );
+      final hwRows = buildHolyWeekTemplate(HolyWeekConfig(startsAt: hwMidnight.startsAt, endsAt: hwMidnight.endsAt));
+      expect(ymds(hwRows).contains('2026-04-12'), isFalse);
+      expect(ymds(hwRows).last, '2026-04-11');
+      expectAllValidInSeason(hwRows, hwMidnight);
+
+      final hwEndAnchored = buildHolyWeekTemplate(HolyWeekConfig(endsAt: CairoTime.at(2026, 4, 12).toUtc()));
+      expect((ymds(hwEndAnchored).first, ymds(hwEndAnchored).last), ('2026-04-04', '2026-04-11'));
+
+      final hwDst = Season(
+        id: 'hw-dst', key: 'holy_week', nameAr: 'أسبوع الآلام', nameEn: 'Holy Week',
+        startsAt: CairoTime.at(2026, 4, 20).toUtc(), endsAt: DateTime.utc(2026, 4, 23, 22, 0), active: true,
+      );
+      final hwDstRows = buildHolyWeekTemplate(HolyWeekConfig(startsAt: hwDst.startsAt, endsAt: hwDst.endsAt));
+      expect(ymds(hwDstRows).contains('2026-04-24'), isFalse);
+      expect(ymds(hwDstRows).last, '2026-04-23');
+      expectAllValidInSeason(hwDstRows, hwDst);
+
+      // 2. Jonah's Fast: half-open midnight and April DST spring-forward bounds.
+      final jfMidnight = Season(
+        id: 'jf-mid', key: 'jonah_fast', nameAr: 'صوم يونان', nameEn: "Jonah's Fast",
+        startsAt: CairoTime.at(2026, 2, 2).toUtc(), endsAt: CairoTime.at(2026, 2, 4).toUtc(), active: true,
+      );
+      final jfRows = buildJonahFastTemplate(SeasonTemplateConfig(startsAt: jfMidnight.startsAt, endsAt: jfMidnight.endsAt));
+      expect(ymds(jfRows), ['2026-02-02', '2026-02-03', '2026-02-03', '2026-02-03']);
+      expectAllValidInSeason(jfRows, jfMidnight);
+
+      final jfEndAnchored = buildJonahFastTemplate(SeasonTemplateConfig(endsAt: DateTime.utc(2026, 4, 23, 22, 0)));
+      expect(ymds(jfEndAnchored), ['2026-04-20', '2026-04-21', '2026-04-22', '2026-04-23']);
+
+      // 3. Kiahk Vigils: midnight end on Sunday excludes Sunday dawn liturgy; midnight end on Saturday excludes Saturday vigil.
+      final kiahkSunEnd = Season(
+        id: 'k-sun', key: 'kiahk', nameAr: 'كيهك', nameEn: 'Kiahk',
+        startsAt: CairoTime.at(2026, 12, 10).toUtc(), endsAt: CairoTime.at(2026, 12, 27).toUtc(), active: true,
+      );
+      final kiahkSunRows = buildKiahkVigilsTemplate(SeasonTemplateConfig(startsAt: kiahkSunEnd.startsAt, endsAt: kiahkSunEnd.endsAt));
+      expect(ymds(kiahkSunRows), ['2026-12-12', '2026-12-13', '2026-12-19', '2026-12-20', '2026-12-26']);
+      expectAllValidInSeason(kiahkSunRows, kiahkSunEnd);
+
+      final kiahkSatEnd = Season(
+        id: 'k-sat', key: 'kiahk', nameAr: 'كيهك', nameEn: 'Kiahk',
+        startsAt: CairoTime.at(2026, 12, 10).toUtc(), endsAt: CairoTime.at(2026, 12, 26).toUtc(), active: true,
+      );
+      final kiahkSatRows = buildKiahkVigilsTemplate(SeasonTemplateConfig(startsAt: kiahkSatEnd.startsAt, endsAt: kiahkSatEnd.endsAt));
+      expect(ymds(kiahkSatRows), ['2026-12-12', '2026-12-13', '2026-12-19', '2026-12-20']);
+      expectAllValidInSeason(kiahkSatRows, kiahkSatEnd);
+
+      // 4. Revival Bulk: midnight end emits 7 rows (not 8); single-day midnight-to-midnight emits 1; April DST ends Apr 23; 01:01 EEST includes Apr 24.
+      final revMidnight = Season(
+        id: 'rev-mid', key: 'revival_moses', nameAr: 'نهضة', nameEn: 'Revival',
+        startsAt: CairoTime.at(2026, 6, 25).toUtc(), endsAt: CairoTime.at(2026, 7, 2).toUtc(), active: true,
+      );
+      final revRows = buildRevivalBulkSchedule(RevivalBulkConfig(
+        startsAt: revMidnight.startsAt!, endsAt: revMidnight.endsAt!, startTime: '18:30',
+      ));
+      expect(ymds(revRows.items), ['2026-06-25', '2026-06-26', '2026-06-27', '2026-06-28', '2026-06-29', '2026-06-30', '2026-07-01']);
+      expectAllValidInSeason(revRows.items, revMidnight);
+
+      final singleDayRev = buildRevivalBulkSchedule(RevivalBulkConfig(
+        startsAt: CairoTime.at(2026, 4, 23).toUtc(), endsAt: DateTime.utc(2026, 4, 23, 22, 0), startTime: '18:30',
+      ));
+      expect(ymds(singleDayRev.items), ['2026-04-23']);
+
+      final dstRev = Season(
+        id: 'rev-dst', key: 'revival_moses', nameAr: 'نهضة', nameEn: 'Revival',
+        startsAt: CairoTime.at(2026, 4, 20).toUtc(), endsAt: DateTime.utc(2026, 4, 23, 22, 0), active: true,
+      );
+      final dstRevRows = buildRevivalBulkSchedule(RevivalBulkConfig(
+        startsAt: dstRev.startsAt!, endsAt: dstRev.endsAt!, startTime: '18:30',
+      ));
+      expect(ymds(dstRevRows.items), ['2026-04-20', '2026-04-21', '2026-04-22', '2026-04-23']);
+      expectAllValidInSeason(dstRevRows.items, dstRev);
+
+      final dstAfterStartRev = buildRevivalBulkSchedule(RevivalBulkConfig(
+        startsAt: CairoTime.at(2026, 4, 23).toUtc(), endsAt: CairoTime.at(2026, 4, 24, 61).toUtc(), startTime: '00:30',
+      ));
+      expect(ymds(dstAfterStartRev.items), ['2026-04-23', '2026-04-24']);
+
+      // 5. rebaseSeasonDraftsToWindow: exclusive midnight / April DST end day triggers rebase and clamps to inclusive day.
+      final draftsOnExclusiveDay = [
+        SeasonPrayerDraft(uid: 'r1', docId: 'd1', nameAr: 'أول', date: CairoTime.at(2026, 4, 20), start: '18:00', order: 10),
+        SeasonPrayerDraft(uid: 'r2', docId: 'd2', nameAr: 'خارج', date: CairoTime.at(2026, 4, 24), start: '18:00', order: 20),
+      ];
+      final rebasedDst = rebaseSeasonDraftsToWindow(
+        draftsOnExclusiveDay,
+        SeasonDateWindow(startsAt: dstRev.startsAt, endsAt: dstRev.endsAt),
+      );
+      expect(rebasedDst.rebased, isTrue);
+      expect(ymds(rebasedDst.items), ['2026-04-20', '2026-04-23']);
+      expectAllValidInSeason(rebasedDst.items, dstRev);
+
+      final endAnchoredRebase = rebaseSeasonDraftsToWindow(
+        [
+          SeasonPrayerDraft(uid: 'e1', nameAr: 'أول', date: CairoTime.at(2027, 4, 1), start: '18:00', order: 10),
+          SeasonPrayerDraft(uid: 'e2', nameAr: 'آخر', date: CairoTime.at(2027, 4, 4), start: '18:00', order: 20),
+        ],
+        SeasonDateWindow(endsAt: DateTime.utc(2026, 4, 23, 22, 0)),
+      );
+      expect(endAnchoredRebase.rebased, isTrue);
+      expect(ymds(endAnchoredRebase.items), ['2026-04-20', '2026-04-23']);
+    });
   });
 }
 

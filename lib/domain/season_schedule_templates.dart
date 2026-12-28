@@ -4,6 +4,7 @@ import 'coptic_calendar.dart';
 import 'models.dart';
 import 'occasion_theme.dart' show orthodoxEaster;
 import 'season_keys.dart';
+import 'season_mode.dart' show inclusiveSeasonEndDate;
 
 const int maxBulkRevivalDays = 31;
 enum ScheduleApplyMode { append, replace }
@@ -79,6 +80,8 @@ class SeasonPrayerDraft {
 }
 
 DateTime _cairoDay(DateTime t) { final c = CairoTime.calendarDate(t); return CairoTime.at(c.year, c.month, c.day); }
+
+DateTime _cairoInclusiveEndDay(DateTime t) { final c = inclusiveSeasonEndDate(t); return CairoTime.at(c.year, c.month, c.day); }
 
 const _holyWeekSpec = [
   (0, 'mass', 'سبت لعازر', '07:00', '10:00'),
@@ -247,7 +250,7 @@ List<SeasonPrayerDraft> detachSeasonDrafts(List<SeasonPrayerDraft> drafts) => [
   final days = [for (final d in drafts) if (d.date != null) _cairoDay(d.date!)];
   if (days.isEmpty) return (items: drafts, rebased: false);
   final startDay = window.startsAt == null ? null : _cairoDay(window.startsAt!);
-  final endDay = window.endsAt == null ? null : _cairoDay(window.endsAt!);
+  final endDay = window.endsAt == null ? null : _cairoInclusiveEndDay(window.endsAt!);
   if (startDay != null && endDay != null && endDay.isBefore(startDay)) return (items: drafts, rebased: false);
   final fallbackDay = window.fallbackAnchor == null ? null : _cairoDay(window.fallbackAnchor!);
   if (_draftsWithinWindow(days, startDay, endDay, fallbackDay)) return (items: drafts, rebased: false);
@@ -283,7 +286,7 @@ List<SeasonPrayerDraft> _buildOffsetTemplate(
   required int defaultSpanDays,
   required DateTime defaultFallback,
 }) {
-  final endDay = cfg.endsAt == null ? null : _cairoDay(cfg.endsAt!);
+  final endDay = cfg.endsAt == null ? null : _cairoInclusiveEndDay(cfg.endsAt!);
   final anchor = _anchoredStart(cfg, endDay, defaultSpanDays, defaultFallback);
   if (endDay != null && endDay.isBefore(anchor)) return const [];
   return [
@@ -338,11 +341,11 @@ List<SeasonPrayerDraft> buildMarianRevivalTemplate([SeasonTemplateConfig cfg = c
 (DateTime, DateTime) _kiahkRange(SeasonTemplateConfig cfg) {
   if (cfg.startsAt != null) {
     final startDay = _cairoDay(cfg.startsAt!);
-    final endDay = cfg.endsAt != null ? _cairoDay(cfg.endsAt!) : CairoTime.at(startDay.year, startDay.month, startDay.day + 27);
+    final endDay = cfg.endsAt != null ? _cairoInclusiveEndDay(cfg.endsAt!) : CairoTime.at(startDay.year, startDay.month, startDay.day + 27);
     return (startDay, endDay);
   }
   if (cfg.endsAt != null) {
-    final endDay = _cairoDay(cfg.endsAt!);
+    final endDay = _cairoInclusiveEndDay(cfg.endsAt!);
     return (CairoTime.at(endDay.year, endDay.month, endDay.day - 27), endDay);
   }
   final startDay = _upcomingCopticSeasonStart(cfg.fallbackAnchor, month: 4, startDay: 1, endDay: 28);
@@ -437,7 +440,7 @@ class RevivalBulkConfig {
 }
 
 ({List<SeasonPrayerDraft> items, bool capped}) buildRevivalBulkSchedule(RevivalBulkConfig cfg) {
-  final startDay = _cairoDay(cfg.startsAt), endDay = _cairoDay(cfg.endsAt);
+  final startDay = _cairoDay(cfg.startsAt), endDay = _cairoInclusiveEndDay(cfg.endsAt);
   if (endDay.isBefore(startDay) || cfg.maxDays <= 0) return (items: const [], capped: false);
   final sTime = normalizeSeasonHm(cfg.startTime), eTime = cfg.endTime.trim().isEmpty ? '' : normalizeSeasonHm(cfg.endTime);
   final prefix = cfg.titlePrefix.trim().isEmpty ? 'صلاة النهضة' : cfg.titlePrefix.trim();

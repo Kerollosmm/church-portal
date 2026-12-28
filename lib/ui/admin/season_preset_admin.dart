@@ -8,6 +8,7 @@ import '../../data/admin_repository.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
+import '../../domain/season_mode.dart' show inclusiveSeasonEndDate;
 import '../../domain/season_preset.dart';
 import '../../domain/time_format.dart';
 import '../widgets/common.dart' show localDigits;
@@ -281,6 +282,9 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
   String _date(BuildContext context, DateTime? d) =>
       d == null ? '—' : formatDate(CairoTime.calendarDate(d), arabic: context.isAr);
 
+  String _endDate(BuildContext context, DateTime? d) =>
+      d == null ? '—' : formatDate(inclusiveSeasonEndDate(d), arabic: context.isAr);
+
   Future<bool> _confirm(BuildContext context, String title, List<String> lines, String action,
       {Key? key, List<({Key key, String text})> warnings = const []}) async {
     final ok = await showDialog<bool>(
@@ -382,7 +386,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
             if (_options.contains(o)) context.tr('presetOpt_$o'),
           if (_options.contains(PresetOption.live) && _liveEnd != null)
             context.tr('presetLiveEnd', {'t': _liveEndText(context, _liveEnd!)}),
-          context.tr('presetAutoRevert', {'d': _date(context, season.endsAt)}),
+          context.tr('presetAutoRevert', {'d': _endDate(context, season.endsAt)}),
         ];
         final liveEnd = _liveEnd;
         // ADR-054 (sims r3 O-3) + shared replace guardrails: hard-block 0-prayer
@@ -615,13 +619,13 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
           Text(context.tr('presetAppliedTitle', {'s': name}),
               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           const SizedBox(height: 6),
-          Text(context.tr('presetAppliedOn', {'a': _date(context, p.appliedAt), 'e': _date(context, p.endsAt)})),
+          Text(context.tr('presetAppliedOn', {'a': _date(context, p.appliedAt), 'e': _endDate(context, p.endsAt)})),
           // The season's dates changed after the apply: offer to move the
           // preset window to the new dates (Sentry review on PR #33; ADR-141
           // also syncs a moved startsAt).
           if (datesChanged) ...[
             const SizedBox(height: 8),
-            Text(context.tr('presetDatesChanged', {'s': _date(context, season.startsAt), 'e': _date(context, season.endsAt)}),
+            Text(context.tr('presetDatesChanged', {'s': _date(context, season.startsAt), 'e': _endDate(context, season.endsAt)}),
                 style: TextStyle(color: context.pal.alert, fontSize: 12)),
             Align(
               alignment: AlignmentDirectional.centerStart,
@@ -702,7 +706,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
               for (final s in seasons)
                 DropdownMenuItem(
                   value: s.id,
-                  child: Text('${_seasonLabel(context, s)} (${_date(context, s.startsAt)} – ${_date(context, s.endsAt)})',
+                  child: Text('${_seasonLabel(context, s)} (${_date(context, s.startsAt)} – ${_endDate(context, s.endsAt)})',
                       key: ValueKey('presetSeasonItem-${s.id}'), overflow: TextOverflow.ellipsis),
                 ),
             ],

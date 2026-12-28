@@ -3,6 +3,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/season_keys.dart';
 import 'package:church_portal/domain/season_preset.dart';
+import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/validators/admin_doc_validator.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -183,6 +184,58 @@ void main() {
         now: now,
       );
       expect(shortWithPrayers.hasAnyIssue, isFalse);
+    });
+  });
+
+  group('validateDocument seasons replaceDates inclusive end-date bounds', () {
+    final seasonsDef = collectionById('seasons')!;
+
+    test('rejects exclusive midnight endsAt day and accepts inclusive preceding day (standard & April DST)', () {
+      // Standard midnight: [2026-04-05 00:00, 2026-04-12 00:00) -> inclusive last day 2026-04-11
+      final stdStart = CairoTime.at(2026, 4, 5).toUtc();
+      final stdEnd = CairoTime.at(2026, 4, 12).toUtc();
+      expect(
+        validateDocument(seasonsDef, {'key': SeasonKeys.greatLent, 'startsAt': stdStart, 'endsAt': stdEnd, 'replaceDates': ['2026-04-11']}),
+        isNull,
+      );
+      expect(
+        validateDocument(seasonsDef, {'key': SeasonKeys.greatLent, 'startsAt': stdStart, 'endsAt': stdEnd, 'replaceDates': ['2026-04-12']}),
+        'seasonReplaceDateOutsideWindow',
+      );
+
+      // April DST spring-forward Friday: [2026-04-15 00:00, 2026-04-24 01:00 EEST) -> inclusive last day 2026-04-23
+      final dstStart = CairoTime.at(2026, 4, 15).toUtc();
+      final dstEnd = DateTime.utc(2026, 4, 23, 22, 0);
+      expect(
+        validateDocument(seasonsDef, {'key': SeasonKeys.greatLent, 'startsAt': dstStart, 'endsAt': dstEnd, 'replaceDates': ['2026-04-23']}),
+        isNull,
+      );
+      expect(
+        validateDocument(seasonsDef, {'key': SeasonKeys.greatLent, 'startsAt': dstStart, 'endsAt': dstEnd, 'replaceDates': ['2026-04-24']}),
+        'seasonReplaceDateOutsideWindow',
+      );
+
+      // Single-day midnight-to-midnight ending on April DST spring-forward Friday
+      final singleStart = CairoTime.at(2026, 4, 23).toUtc();
+      expect(
+        validateDocument(seasonsDef, {'key': SeasonKeys.greatLent, 'startsAt': singleStart, 'endsAt': dstEnd, 'replaceDates': ['2026-04-23']}),
+        isNull,
+      );
+      expect(
+        validateDocument(seasonsDef, {'key': SeasonKeys.greatLent, 'startsAt': singleStart, 'endsAt': dstEnd, 'replaceDates': ['2026-04-24']}),
+        'seasonReplaceDateOutsideWindow',
+      );
+
+      // Non-midnight endsAt (01:01 EEST on spring-forward Friday) keeps 2026-04-24 inclusive
+      final afterStartEnd = CairoTime.at(2026, 4, 24, 61).toUtc();
+      expect(
+        validateDocument(seasonsDef, {'key': SeasonKeys.greatLent, 'startsAt': dstStart, 'endsAt': afterStartEnd, 'replaceDates': ['2026-04-24']}),
+        isNull,
+      );
+      expect(
+        validateDocument(seasonsDef, {'key': SeasonKeys.greatLent, 'startsAt': dstStart, 'endsAt': afterStartEnd, 'replaceDates': ['2026-04-25']}),
+        'seasonReplaceDateOutsideWindow',
+      );
     });
   });
 }
