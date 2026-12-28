@@ -11,6 +11,8 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
+import 'package:church_portal/ui/pages/contact_form_fields.dart';
+import 'package:church_portal/ui/pages/contact_info_column.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
 import 'package:church_portal/ui/pages/custom_page.dart';
 import 'package:church_portal/ui/pages/donations_page.dart';
@@ -32,6 +34,8 @@ const _donationBlock = PageBlock(
 
 final _allChunkKeys = <String>{
   ...contactPageStrings.keys,
+  ...contactInfoColumnStrings.keys,
+  ...contactFormFieldsStrings.keys,
   ...massSchedulePageStrings.keys,
   ...itemDetailPageStrings.keys,
   ...customPageStrings.keys,

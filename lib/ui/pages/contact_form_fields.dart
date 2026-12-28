@@ -6,6 +6,21 @@ import '../../domain/rules.dart';
 import '../widgets/common.dart';
 import '../widgets/poster_system.dart';
 
+const Map<String, List<String>> contactFormFieldsStrings = {
+  'contactJumpPhones': ['التليفونات', 'Phones'],
+  'contactJumpAddress': ['العنوان', 'Address'],
+  'contactJumpMap': ['الخريطة', 'Map'],
+  'contactJumpSocial': ['تابعنا', 'Follow us'],
+  'contactJumpStripLabel': ['انتقال سريع لمعلومات الكنيسة', 'Quick jump to parish info'],
+  'contactSendAnother': ['إرسال رسالة أخرى', 'Send another message'],
+  'errFormSummary': ['يرجى مراجعة الحقول المطلوبة أعلاه', 'Please review the required fields above'],
+  'contactCategory': ['نوع الرسالة', 'Message type'],
+  'preferredDateHint': ['اختر التاريخ', 'YYYY-MM-DD'],
+  'deceasedNameHint': ['أدخل اسم المنتقل', 'Enter the name of the deceased'],
+  'weddingDatePolicyNote': ['لا تُعقد الأكاليل والأفراح أيام الأربعاء والجمعة أو خلال فترات الأصوام (ما عدا أيام الخماسين المقدسة وعيدَي الميلاد والغطاس).', 'Weddings are not held on Wednesdays, Fridays, or during Coptic fasting seasons (except during the Holy Fifty Days, Nativity, and Epiphany).'],
+  'pickTime': ['اختر الوقت', 'Pick a time'],
+};
+
 /// RTL-mirrored schedule-send icon for queued contact submissions.
 const IconData kContactScheduleSendRtlIcon =
     IconData(0xf012c, fontFamily: 'MaterialIcons', matchTextDirection: true);
@@ -131,6 +146,7 @@ class ContactBookingDateTimeFields extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(contactFormFieldsStrings);
     final dateField = KeyedSubtree(
       key: dateKey,
       child: TextField(
@@ -213,23 +229,26 @@ class ContactDeceasedNameField extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => KeyedSubtree(
-        key: fieldKey,
-        child: TextField(
-          key: const Key('deceasedName'),
-          controller: controller,
-          focusNode: focusNode,
-          maxLength: contactNameMax,
-          textInputAction: TextInputAction.next,
-          onChanged: onChanged,
-          decoration: InputDecoration(
-            labelText: '${context.tr('deceasedName')} *',
-            hintText: context.tr('deceasedNameHint'),
-            errorText: errorText,
-            prefixIcon: Icon(Icons.local_florist_outlined, color: context.pal.goldText),
-          ),
+  Widget build(BuildContext context) {
+    registerStrings(contactFormFieldsStrings);
+    return KeyedSubtree(
+      key: fieldKey,
+      child: TextField(
+        key: const Key('deceasedName'),
+        controller: controller,
+        focusNode: focusNode,
+        maxLength: contactNameMax,
+        textInputAction: TextInputAction.next,
+        onChanged: onChanged,
+        decoration: InputDecoration(
+          labelText: '${context.tr('deceasedName')} *',
+          hintText: context.tr('deceasedNameHint'),
+          errorText: errorText,
+          prefixIcon: Icon(Icons.local_florist_outlined, color: context.pal.goldText),
         ),
-      );
+      ),
+    );
+  }
 }
 
 /// Informational note about liturgical wedding date restrictions.
@@ -238,6 +257,7 @@ class ContactWeddingDatePolicyNote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(contactFormFieldsStrings);
     return Container(
       key: const Key('weddingDatePolicyNote'),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -272,6 +292,7 @@ class ContactValidationSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(contactFormFieldsStrings);
     return Semantics(
       liveRegion: true,
       child: Container(
@@ -417,6 +438,7 @@ class ContactMobileJumpStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(contactFormFieldsStrings);
     final actions = <Widget>[
       if (onJumpPhones != null)
         _jumpAction(
@@ -566,6 +588,7 @@ class ContactConfirmationReceipt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(contactFormFieldsStrings);
     final pal = context.pal;
     final poster = pal.poster;
     final bg = pal.dark

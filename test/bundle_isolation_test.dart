@@ -163,10 +163,6 @@ void main() {
         'priest',
         'nextPrayer',
         'nextMass',
-        'privacyNoticeAnon',
-        'privacyNotice',
-        'consentLabelAnon',
-        'consentLabel',
         'sending',
         'send',
         'tonightProgramme',
@@ -198,6 +194,21 @@ void main() {
         'opt_people',
       ]) {
         expect(baseKeys.contains(requiredDynamic), isTrue, reason: 'Dynamic public key missing: $requiredDynamic');
+      }
+
+      // Deferred `/contact` ternary keys live in `contactPageStrings` rather than eager `l10n.dart`.
+      final contactKeys = _extractDeferredMapKeys(File('lib/ui/pages/contact_page.dart').readAsStringSync());
+      for (final requiredContactDynamic in [
+        'privacyNoticeAnon',
+        'privacyNotice',
+        'consentLabelAnon',
+        'consentLabel',
+      ]) {
+        expect(
+          contactKeys.contains(requiredContactDynamic),
+          isTrue,
+          reason: 'Dynamic contact key missing from contactPageStrings: $requiredContactDynamic',
+        );
       }
     });
 

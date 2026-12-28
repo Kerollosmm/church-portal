@@ -10,6 +10,13 @@ import '../widgets/common.dart';
 import '../widgets/poster_system.dart';
 import 'home_page.dart' show PhoneRow;
 
+const Map<String, List<String>> contactInfoColumnStrings = {
+  'copyAddress': ['نسخ العنوان', 'Copy address'],
+  'social': ['تابعنا', 'Follow us'],
+  'transport': ['المواصلات', 'Getting here'],
+  'addressCopyFailed': ['تعذّر نسخ العنوان: {a}', 'Could not copy the address: {a}'],
+};
+
 /// Parish contact info column displayed beside (or above) [ContactForm]:
 /// phones, social channels, address, transport directions, and quick actions.
 class ContactInfoColumn extends StatelessWidget {
@@ -146,6 +153,7 @@ class ContactInfoColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(contactInfoColumnStrings);
     final address = context.pick(s.addressAr, s.addressEn).trim();
     final displayAddress = context.isAr ? localizeArabicDisplayDigits(address) : address;
     final transport = formatTransportDisplay(context.pick(s.transportAr, s.transportEn), arabic: context.isAr);

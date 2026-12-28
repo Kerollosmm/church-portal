@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:church_portal/core/l10n.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
+import 'package:church_portal/ui/pages/contact_form_fields.dart';
+import 'package:church_portal/ui/pages/contact_info_column.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
 import 'package:church_portal/ui/pages/custom_page.dart';
 import 'package:church_portal/ui/pages/donations_page.dart';
@@ -207,6 +209,8 @@ void main() {
     for (final locale in const [Locale('ar'), Locale('en')]) {
       testWidgets('all extracted chunk tables resolve in ${locale.languageCode}', (tester) async {
         await verifyTableResolved(tester, contactPageStrings, locale);
+        await verifyTableResolved(tester, contactInfoColumnStrings, locale);
+        await verifyTableResolved(tester, contactFormFieldsStrings, locale);
         await verifyTableResolved(tester, massSchedulePageStrings, locale);
         await verifyTableResolved(tester, itemDetailPageStrings, locale);
         await verifyTableResolved(tester, customPageStrings, locale);
