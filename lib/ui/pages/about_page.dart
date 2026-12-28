@@ -27,8 +27,9 @@ class AboutPage extends ConsumerStatefulWidget {
 
 class _AboutPageState extends ConsumerState<AboutPage> {
   final _historyKey = GlobalKey(), _milestonesKey = GlobalKey(), _saintsKey = GlobalKey(), _priestsKey = GlobalKey();
+  bool _jumpEager = false;
 
-  void _jumpTo(GlobalKey key) {
+  void _scrollToKey(GlobalKey key) {
     final ctx = key.currentContext;
     if (ctx == null) return;
     Scrollable.ensureVisible(
@@ -37,6 +38,17 @@ class _AboutPageState extends ConsumerState<AboutPage> {
       curve: Curves.easeOutCubic,
       alignment: 0.08,
     );
+  }
+
+  void _jumpTo(GlobalKey key) {
+    if (key.currentContext != null) {
+      _scrollToKey(key);
+      return;
+    }
+    if (!_jumpEager) setState(() => _jumpEager = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scrollToKey(key);
+    });
   }
 
   List<(String, String, IconData, GlobalKey)> _jumpEntries(BuildContext context, FeatureSettings f) {
@@ -105,7 +117,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
     final hasLinkedPages = linked.hasPages;
     final jumps = _jumpEntries(context, f);
     return PageBody(
-      eager: (highlightId ?? '').isNotEmpty || jumps.length >= 2,
+      eager: (highlightId ?? '').isNotEmpty || _jumpEager,
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.about,
           title: context.tr('about'), subtitle: context.tr('dir_about'), icon: Icons.church_rounded),

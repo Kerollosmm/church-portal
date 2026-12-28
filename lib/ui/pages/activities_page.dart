@@ -5,6 +5,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/bidi.dart';
+import '../../domain/custom_content.dart' show BuiltInSections;
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
@@ -75,11 +76,97 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
   static String _categoryLabel(BuildContext context, String c) =>
       context.trOrNull('opt_$c') ?? context.tr('opt_other');
 
+  static Map<String, List<Activity>> _groupActivities(List<Activity> items) {
+    int idx(String c) {
+      final i = _categoryOrder.indexOf(c);
+      return i < 0 ? 99 : i;
+    }
+
+    // Stable: within a category the admin's order (already applied by the provider) is kept.
+    final indexed = items.asMap().entries.toList()
+      ..sort((a, b) {
+        final c = idx(a.value.category).compareTo(idx(b.value.category));
+        return c != 0 ? c : a.key.compareTo(b.key);
+      });
+    final grouped = <String, List<Activity>>{};
+    for (final e in indexed) {
+      grouped.putIfAbsent(_normalizeCategory(e.value.category), () => []).add(e.value);
+    }
+    return grouped;
+  }
+
+  Widget _buildCategoryChips(BuildContext context, List<String> categories, String selected) => Padding(
+        padding: const EdgeInsets.only(top: Space.s),
+        child: Wrap(spacing: 8, runSpacing: 8, children: [
+          ChoiceChip(
+            key: const Key('activityCat-all'),
+            label: Text(context.tr('allCategories')),
+            selected: selected.isEmpty,
+            labelStyle: TextStyle(
+              color: selected.isEmpty ? context.pal.onBar : context.pal.primary,
+              fontWeight: FontWeight.w700,
+            ),
+            onSelected: (_) => _selectCategory(''),
+          ),
+          for (final cat in categories)
+            ChoiceChip(
+              key: Key('activityCat-$cat'),
+              label: Text(_categoryLabel(context, cat)),
+              selected: selected == cat,
+              labelStyle: TextStyle(
+                color: selected == cat ? context.pal.onBar : context.pal.primary,
+                fontWeight: FontWeight.w700,
+              ),
+              onSelected: (_) => _selectCategory(cat),
+            ),
+        ]),
+      );
+
+  List<Widget> _buildActivitySlivers(BuildContext context, List<Activity> items, double maxWidth, bool eager) {
+    final grouped = _groupActivities(items);
+    final categories = grouped.keys.toList();
+    final selected = categories.length >= 2 && categories.contains(_category) ? _category : '';
+    final visibleCategories = selected.isEmpty ? categories : [selected];
+    return [
+      if (categories.length >= 2) SliverToBoxAdapter(child: _buildCategoryChips(context, categories, selected)),
+      for (final cat in visibleCategories) ...[
+        SliverToBoxAdapter(
+          child: SectionTitle(_categoryLabel(context, cat), key: Key('activityHeader-$cat'), icon: activityIcon(cat)),
+        ),
+        if (grouped[cat]!.length == 1)
+          SliverToBoxAdapter(
+            child: HighlightTarget(
+              highlighted: widget.highlightId != null && widget.highlightId == grouped[cat]!.first.id,
+              child: _ActivityCard(grouped[cat]!.first, wide: maxWidth >= 640),
+            ),
+          )
+        else
+          SliverResponsiveGrid(
+            maxWidth: maxWidth,
+            eager: eager,
+            itemCount: grouped[cat]!.length,
+            itemBuilder: (context, i) {
+              final a = grouped[cat]![i];
+              return HighlightTarget(
+                highlighted: widget.highlightId != null && widget.highlightId == a.id,
+                child: _ActivityCard(a),
+              );
+            },
+          ),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final activities = ref.watch(activitiesProvider).value;
+    final activitiesAsync = ref.watch(activitiesProvider);
+    final activities = activitiesAsync.value;
+    final linked = activities != null && activities.isEmpty
+        ? linkedBuiltInState(ref, BuiltInSections.activities)
+        : (waiting: false, hasPages: false);
+    final eager = (widget.highlightId ?? '').isNotEmpty;
     return PageBody(
-      eager: (widget.highlightId ?? '').isNotEmpty,
+      eager: eager,
       header: CustomizablePageHeader(
         pageKey: CustomizablePages.activities,
         title: context.tr('activities'),
@@ -87,84 +174,14 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
         icon: Icons.groups_rounded,
         lastUpdated: activities == null ? null : latestUpdatedAt([for (final a in activities) a.updatedAt]),
       ),
-      children: [
-        const PageIntro(pageKey: CustomizablePages.activities),
-        AsyncSection<List<Activity>>(
-          provider: activitiesProvider,
-          retry: activitiesProvider,
+      sliverBuilder: (context, maxWidth) => [
+        sliverBox(const PageIntro(pageKey: CustomizablePages.activities), revealKey: 'activities-intro'),
+        ...asyncSlivers<List<Activity>>(
+          value: activitiesAsync,
+          linked: linked,
+          onRetry: () => ref.invalidate(activitiesProvider),
           isEmpty: (d) => d.isEmpty,
-          builder: (context, items) {
-            int idx(String c) {
-              final i = _categoryOrder.indexOf(c);
-              return i < 0 ? 99 : i;
-            }
-
-            // Stable: within a category the admin's order (already applied
-            // by the provider) is kept.
-            final indexed = items.asMap().entries.toList()
-              ..sort((a, b) {
-                final c = idx(a.value.category).compareTo(idx(b.value.category));
-                return c != 0 ? c : a.key.compareTo(b.key);
-              });
-            final grouped = <String, List<Activity>>{};
-            for (final e in indexed) {
-              final cat = _normalizeCategory(e.value.category);
-              grouped.putIfAbsent(cat, () => []).add(e.value);
-            }
-            final categories = grouped.keys.toList();
-            final selected = categories.length >= 2 && categories.contains(_category) ? _category : '';
-            final visibleCategories = selected.isEmpty ? categories : [selected];
-
-            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (categories.length >= 2)
-                Padding(
-                  padding: const EdgeInsets.only(top: Space.s),
-                  child: Wrap(spacing: 8, runSpacing: 8, children: [
-                    ChoiceChip(
-                      key: const Key('activityCat-all'),
-                      label: Text(context.tr('allCategories')),
-                      selected: selected.isEmpty,
-                      labelStyle: TextStyle(
-                        color: selected.isEmpty ? context.pal.onBar : context.pal.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      onSelected: (_) => _selectCategory(''),
-                    ),
-                    for (final cat in categories)
-                      ChoiceChip(
-                        key: Key('activityCat-$cat'),
-                        label: Text(_categoryLabel(context, cat)),
-                        selected: selected == cat,
-                        labelStyle: TextStyle(
-                          color: selected == cat ? context.pal.onBar : context.pal.primary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        onSelected: (_) => _selectCategory(cat),
-                      ),
-                  ]),
-                ),
-              for (final cat in visibleCategories) ...[
-                SectionTitle(_categoryLabel(context, cat),
-                    key: Key('activityHeader-$cat'), icon: activityIcon(cat)),
-                if (grouped[cat]!.length == 1)
-                  LayoutBuilder(builder: (context, c) {
-                    final a = grouped[cat]!.first;
-                    return HighlightTarget(
-                      highlighted: widget.highlightId != null && widget.highlightId == a.id,
-                      child: _ActivityCard(a, wide: c.maxWidth >= 640),
-                    );
-                  })
-                else
-                  ResponsiveGrid(children: [
-                    for (final a in grouped[cat]!)
-                      HighlightTarget(
-                        highlighted: widget.highlightId != null && widget.highlightId == a.id,
-                        child: _ActivityCard(a),
-                      ),
-                  ]),
-              ],
-            ]);
-          },
+          data: (items) => _buildActivitySlivers(context, items, maxWidth, eager),
         ),
       ],
     );
