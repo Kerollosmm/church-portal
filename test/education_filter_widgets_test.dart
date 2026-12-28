@@ -112,7 +112,15 @@ Future<void> _testChipTapFiltering(WidgetTester tester) async {
   expect(find.byKey(const Key('educationFilter-youthGraduates')), findsOneWidget);
   expect(find.byKey(const Key('educationFilter-specialMeetings')), findsOneWidget);
   expect(find.byKey(const Key('educationFilter-today')), findsOneWidget);
+  final scrollable = find.byType(Scrollable).first;
+  await tester.scrollUntilVisible(find.text('Extra stage meeting'), 300, scrollable: scrollable);
   expect(find.text('Extra stage meeting'), findsOneWidget);
+  await tester.scrollUntilVisible(
+    find.byKey(const Key('educationFilter-youthGraduates')),
+    -300,
+    scrollable: scrollable,
+  );
+  await tester.pumpAndSettle();
 
   await tester.tap(find.byKey(const Key('educationFilter-youthGraduates')));
   await tester.pumpAndSettle();
