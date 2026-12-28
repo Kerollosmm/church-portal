@@ -530,13 +530,15 @@ final publicNonEmptyCategoriesProvider = Provider<AsyncValue<List<CustomCategory
             p.categoryId.isNotEmpty &&
             (p.startsAt != null || p.endsAt != null),
       );
-  DateTime? now;
   if (hasScheduledEntries) {
-    now = ref.watch(customEntriesScheduleNowProvider);
+    ref.watch(customEntriesScheduleNowProvider);
   }
   if (hasScheduledSectionPages) {
-    now = ref.watch(customPagesScheduleNowProvider);
+    ref.watch(customPagesScheduleNowProvider);
   }
+  final now = (hasScheduledEntries || hasScheduledSectionPages)
+      ? (ref.read(nowProvider).value ?? DateTime.now())
+      : null;
   return AsyncData<List<CustomCategory>>(
     publicNonEmptyCategories(catList, entryList, pageList, now: now),
   );

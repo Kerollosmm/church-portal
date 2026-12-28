@@ -966,6 +966,69 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(schedContainer.read(publicNonEmptyCategoriesProvider).value, isEmpty);
     });
+
+    test('handles mixed scheduled entry and scheduled section page across all boundaries', () async {
+      final nowCtrl = StreamController<DateTime>.broadcast();
+      addTearDown(nowCtrl.close);
+
+      // Entry on empty-cat active 10:00–12:00; section page on page-cat active 08:30–18:00.
+      final schedEntry = CategoryEntry(
+        id: 'e-mixed',
+        categoryId: _emptyCategory.id,
+        titleAr: 'عنصر مجدول',
+        titleEn: 'Mixed Entry',
+        startsAt: CairoTime.at(2026, 6, 20, 10 * 60),
+        endsAt: CairoTime.at(2026, 6, 20, 12 * 60),
+      );
+      final schedSectionPage = CustomPage(
+        id: 'p-mixed-sec',
+        slug: 'mixed-sec',
+        titleAr: 'صفحة قسم مجدولة',
+        titleEn: 'Mixed Section Page',
+        placement: PagePlacements.section,
+        categoryId: _sectionPageCategory.id,
+        startsAt: CairoTime.at(2026, 6, 20, 8 * 60 + 30),
+        endsAt: CairoTime.at(2026, 6, 20, 18 * 60),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          nowProvider.overrideWith((_) => nowCtrl.stream),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          rawCategoriesProvider.overrideWith((_) => Stream.value([_emptyCategory, _sectionPageCategory])),
+          entriesProvider.overrideWith((_) => Stream.value([schedEntry])),
+          rawPagesProvider.overrideWith((_) => Stream.value([schedSectionPage])),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.listen(publicNonEmptyCategoriesProvider, (_, _) {});
+      await Future.wait([
+        container.read(rawCategoriesProvider.future),
+        container.read(entriesProvider.future),
+        container.read(rawPagesProvider.future),
+      ]);
+
+      Future<List<String>?> slugsAt(int minutes) async {
+        nowCtrl.add(CairoTime.at(2026, 6, 20, minutes));
+        await Future<void>.delayed(Duration.zero);
+        return container.read(publicNonEmptyCategoriesProvider).value?.map((c) => c.slug).toList();
+      }
+
+      // 08:00: neither active yet.
+      expect(await slugsAt(8 * 60), isEmpty);
+      // 09:00: section page started at 08:30, entry not yet started (starts 10:00).
+      expect(await slugsAt(9 * 60), ['page-cat']);
+      // 10:00: entry starts while section page boundary has NOT changed -> both must be visible.
+      expect(await slugsAt(10 * 60), ['empty-cat', 'page-cat']);
+      // 12:00: inclusive endsAt -> both still visible.
+      expect(await slugsAt(12 * 60), ['empty-cat', 'page-cat']);
+      // 12:01: entry ended while section page is still active -> only page-cat remains visible.
+      expect(await slugsAt(12 * 60 + 1), ['page-cat']);
+      // 18:00: inclusive endsAt on section page -> page-cat still visible.
+      expect(await slugsAt(18 * 60), ['page-cat']);
+      // 18:01: section page ended -> neither is visible.
+      expect(await slugsAt(18 * 60 + 1), isEmpty);
+    });
   });
 
   group('CustomPageView: non-empty section block gating, optimistic loading & zero reads', () {
