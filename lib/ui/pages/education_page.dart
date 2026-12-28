@@ -184,11 +184,13 @@ class _EducationPageState extends ConsumerState<EducationPage> {
     final cairoNow = CairoTime.fromInstant(cairoDate);
     final meetingsAsync = ref.watch(meetingsProvider);
     final meetings = meetingsAsync.value;
-    final linked = linkedBuiltInState(ref, BuiltInSections.meetings);
     // FR-E-03: meetings held today (Cairo calendar) get a "Today" badge.
     final todayWeekday = cairoNow.weekday;
     final eager = (widget.highlightId ?? '').isNotEmpty;
     bool isCurrent(Meeting m) => isMeetingCurrent(m, cairoNow);
+    final linked = meetings != null && !meetings.any(isCurrent)
+        ? linkedBuiltInState(ref, BuiltInSections.meetings)
+        : (waiting: false, hasPages: false);
     return PageBody(
       eager: eager,
       header: CustomizablePageHeader(

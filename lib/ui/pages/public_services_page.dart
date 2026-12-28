@@ -130,8 +130,10 @@ class PublicServicesPage extends ConsumerWidget {
     final contactFormOn = ref.watch(featuresProvider.select((f) => f.enabled(Sections.contactForm)));
     final weddingBookingOff = ref.watch(featuresProvider.select((f) => f.weddingBookingOff));
     final facilitiesAsync = ref.watch(facilitiesProvider);
-    final linked = linkedBuiltInState(ref, BuiltInSections.services);
     final items = facilitiesAsync.value;
+    final linked = (items == null ? !facilitiesAsync.hasError : items.isEmpty)
+        ? linkedBuiltInState(ref, BuiltInSections.services)
+        : (waiting: false, hasPages: false);
     final hasHalls = contactFormOn && (items?.any((f) => f.type == 'halls') ?? false);
     final hallRoute = hasHalls ? _resolveHallsRoute(ref, weddingBookingOff) : null;
     final eager = (highlightId ?? '').isNotEmpty;

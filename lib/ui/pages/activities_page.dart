@@ -161,7 +161,9 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
   Widget build(BuildContext context) {
     final activitiesAsync = ref.watch(activitiesProvider);
     final activities = activitiesAsync.value;
-    final linked = linkedBuiltInState(ref, BuiltInSections.activities);
+    final linked = activities != null && activities.isEmpty
+        ? linkedBuiltInState(ref, BuiltInSections.activities)
+        : (waiting: false, hasPages: false);
     final eager = (widget.highlightId ?? '').isNotEmpty;
     return PageBody(
       eager: eager,
