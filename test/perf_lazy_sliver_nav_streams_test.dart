@@ -105,6 +105,12 @@ class _TrackingRepository implements ContentRepository {
 
   @override
   bool get isLive => true;
+
+  @override
+  ChurchSettings? get initialSettings => null;
+
+  @override
+  FeatureSettings? get initialFeatures => null;
   @override
   ValueListenable<bool> get servingSeed => ValueNotifier<bool>(false);
   @override

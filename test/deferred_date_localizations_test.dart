@@ -451,7 +451,7 @@ void main() {
           overrides: [
             repositoryProvider.overrideWithValue(seed),
             nowProvider.overrideWith((_) => Stream.value(_fixedNow)),
-            featuresStreamProvider.overrideWith((_) => Stream.value(FeatureSettings.defaults)),
+            featuresStreamProvider.overrideWithStream((_) => Stream.value(FeatureSettings.defaults)),
             pushSettingsProvider.overrideWithValue(const PushSettings(enabled: true, offered: [NotifyType.announcements])),
             pushEnvProvider.overrideWithValue(FakeTestPushEnv(permission: 'granted')),
             installEnvProvider.overrideWithValue(FakeTestInstallEnv()),
@@ -505,7 +505,7 @@ void main() {
             key: UniqueKey(),
             overrides: [
               repositoryProvider.overrideWithValue(SeedRepository(_seedData)),
-              featuresStreamProvider.overrideWith((_) => Stream.value(FeatureSettings.defaults)),
+              featuresStreamProvider.overrideWithStream((_) => Stream.value(FeatureSettings.defaults)),
               localeProvider.overrideWith(() => _FixedLocale(const Locale('ar'))),
             ],
             child: _wrapApp(locale: const Locale('ar'), home: const Scaffold(body: NotificationHealthPage(isWeb: false))),

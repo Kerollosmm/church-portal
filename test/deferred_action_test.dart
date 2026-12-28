@@ -80,7 +80,7 @@ Widget _wrapApp({
       contentReadyProvider.overrideWithValue(true),
       featuresProvider.overrideWithValue(features),
       featuresReadyProvider.overrideWithValue(true),
-      settingsProvider.overrideWith((_) => Stream.value(ChurchSettings.fromMap(const {}))),
+      settingsProvider.overrideWithStream((_) => Stream.value(ChurchSettings.fromMap(const {}))),
       nowProvider.overrideWith((_) => Stream.value(DateTime.utc(2026, 12, 1, 8, 0))),
       pushSettingsProvider.overrideWithValue(const PushSettings(enabled: true)),
     ],

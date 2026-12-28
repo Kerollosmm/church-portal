@@ -520,7 +520,7 @@ void main() {
           featuresProvider.overrideWithValue(FeatureSettings.defaults),
           featuresReadyProvider.overrideWithValue(true),
           assistantVisibleProvider.overrideWithValue(true),
-          settingsProvider.overrideWith((ref) => Stream.value(const ChurchSettings(
+          settingsProvider.overrideWithStream((ref) => Stream.value(const ChurchSettings(
                 nameAr: 'كنيسة',
                 nameEn: 'Church',
                 addressAr: 'الإسكندرية',

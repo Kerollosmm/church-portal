@@ -41,12 +41,7 @@ Future<void> _pumpHome(
         repositoryProvider.overrideWithValue(SeedRepository(seed)),
         nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 1, 10 * 60).toUtc())),
         contentReadyProvider.overrideWith((ref) => true),
-        if (settingsOverride != null)
-          settingsProvider.overrideWith((ref) => settingsOverride.when(
-                data: (d) => Stream.value(d),
-                loading: () => const Stream.empty(),
-                error: (e, st) => Stream.error(e, st),
-              )),
+        if (settingsOverride != null) settingsProvider.overrideWithValue(settingsOverride),
       ],
       child: MediaQuery(
         data: MediaQueryData(

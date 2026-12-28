@@ -231,7 +231,7 @@ void _registerAboutTests() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final longHistory = List.filled(80, 'Long parish history paragraph.').join('\n\n');
       final overrides = [
-        settingsProvider.overrideWith((_) => Stream.value(
+        settingsProvider.overrideWithStream((_) => Stream.value(
               ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'ع', addressEn: 'A', historyEn: longHistory),
             )),
         milestonesProvider.overrideWith((_) => Stream.value(const <Milestone>[])),
@@ -380,7 +380,7 @@ void _registerHighlightDeepLinkTests() {
         tester,
         page: const AboutPage(highlightId: 'p-tail'),
         overrides: [
-          settingsProvider.overrideWith((_) => Stream.value(
+          settingsProvider.overrideWithStream((_) => Stream.value(
                 ChurchSettings(nameAr: 'ك', nameEn: 'C', addressAr: 'ع', addressEn: 'A', historyEn: longHistory),
               )),
           milestonesProvider.overrideWith((_) => Stream.value(const <Milestone>[])),

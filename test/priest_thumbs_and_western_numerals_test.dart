@@ -39,7 +39,7 @@ class _FakeMediaRepo implements MediaRepository {
 Widget _wrapApp(Widget child, {MediaRepository? repo, Locale locale = const Locale('ar')}) => ProviderScope(
       overrides: [
         if (repo != null) mediaRepositoryProvider.overrideWithValue(repo),
-        featuresStreamProvider.overrideWith((_) => Stream.value(FeatureSettings.defaults)),
+        featuresStreamProvider.overrideWithStream((_) => Stream.value(FeatureSettings.defaults)),
       ],
       child: MaterialApp(
         locale: locale,

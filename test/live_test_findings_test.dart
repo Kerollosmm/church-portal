@@ -39,6 +39,10 @@ class _Fs implements FirestoreRepository {
   final SeedData seed;
   final Stream<FeatureSettings> _features;
   @override
+  ChurchSettings? get initialSettings => null;
+  @override
+  FeatureSettings? get initialFeatures => null;
+  @override
   Stream<FeatureSettings> features() => _features;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

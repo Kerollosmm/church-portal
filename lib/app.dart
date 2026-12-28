@@ -38,7 +38,7 @@ class ChurchPortalApp extends ConsumerWidget {
     WidgetsBinding.instance.addPostFrameCallback((_) => reapplyActiveDocumentHead());
     // The HTML loading screen waits for the first real content (ADR-038):
     // tell it once that content has been painted (on the first painted frame).
-    if (ref.watch(contentReadyProvider)) _signalContentPainted();
+    if (ref.watch(contentReadyProvider)) signalContentPainted();
     return MaterialApp.router(
       onGenerateTitle: (context) {
         final path = router.routerDelegate.currentConfiguration.uri.path;
@@ -58,7 +58,13 @@ class ChurchPortalApp extends ConsumerWidget {
 bool _contentSignalPending = false;
 int _contentSignalGeneration = -1;
 
-void _signalContentPainted() {
+@visibleForTesting
+void signalContentPainted({
+  bool? isWeb,
+  bool? firstFrameRasterized,
+  Future<void>? waitUntilFirstFrameRasterized,
+  void Function(void Function(Duration))? addPostFrameCallback,
+}) {
   if (ContentReady.signalled) return;
   final gen = ContentReady.generation;
   if (_contentSignalPending && _contentSignalGeneration == gen) return;
@@ -66,26 +72,18 @@ void _signalContentPainted() {
   _contentSignalGeneration = gen;
 
   final binding = WidgetsBinding.instance;
-  void scheduleSignal() {
+  final web = isWeb ?? kIsWeb;
+  final rasterized = firstFrameRasterized ?? binding.firstFrameRasterized;
+
+  void finish() {
     if (gen != ContentReady.generation) return;
-    binding.addPostFrameCallback((_) {
-      if (gen != ContentReady.generation) return;
-      _contentSignalPending = false;
-      if (!ContentReady.signalled) ContentReady.signal();
-    });
+    _contentSignalPending = false;
+    if (!ContentReady.signalled) ContentReady.signal();
   }
 
-  if (!kIsWeb || binding.firstFrameRasterized) {
-    scheduleSignal();
+  if (!web || rasterized) {
+    (addPostFrameCallback ?? binding.addPostFrameCallback)((_) => finish());
   } else {
-    binding.waitUntilFirstFrameRasterized.then((_) {
-      if (gen != ContentReady.generation) return;
-      if (ContentReady.signalled) {
-        _contentSignalPending = false;
-        return;
-      }
-      scheduleSignal();
-      binding.ensureVisualUpdate();
-    });
+    (waitUntilFirstFrameRasterized ?? binding.waitUntilFirstFrameRasterized).then((_) => finish());
   }
 }

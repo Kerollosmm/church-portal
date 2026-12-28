@@ -129,7 +129,7 @@ Future<GoRouter> _pumpRouterApp(
       assistantModelProvider.overrideWithValue(model),
       assistantUsageStoreProvider.overrideWith((_) async => usage ?? MemoryUsageStore()),
       if (nowStream != null) nowProvider.overrideWith((_) => nowStream),
-      if (features != null) featuresStreamProvider.overrideWith((_) => Stream.value(features)),
+      if (features != null) featuresStreamProvider.overrideWithStream((_) => Stream.value(features)),
       if (seasons != null) seasonsProvider.overrideWith((_) => Stream.value(seasons)),
       if (contactSettings != null) contactSettingsProvider.overrideWith((_) => Stream.value(contactSettings)),
     ],

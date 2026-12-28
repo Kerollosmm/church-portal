@@ -153,7 +153,7 @@ void main() {
         installSettingsProvider.overrideWithValue(settings),
         featuresProvider.overrideWithValue(features),
         featuresReadyProvider.overrideWithValue(true),
-        settingsProvider.overrideWith((_) => Stream.value(ChurchSettings.fromMap(const {}))),
+        settingsProvider.overrideWithStream((_) => Stream.value(ChurchSettings.fromMap(const {}))),
       ],
       child: MaterialApp(
         locale: locale,

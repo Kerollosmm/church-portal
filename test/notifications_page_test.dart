@@ -183,7 +183,7 @@ void main() {
       overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
         nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 6, 12 * 60).toUtc())),
-        featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+        featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
         pushSettingsProvider.overrideWithValue(pushSettings),
         pushEnvProvider.overrideWithValue(pushEnv),
         installEnvProvider.overrideWithValue(installEnv),
@@ -680,7 +680,7 @@ void main() {
         overrides: [
           repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
           nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 6, 12 * 60).toUtc())),
-          featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+          featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
           pushSettingsProvider.overrideWithValue(pushSettings),
           pushEnvProvider.overrideWithValue(pushEnv),
           installEnvProvider.overrideWithValue(installEnv),
@@ -962,7 +962,7 @@ void main() {
         overrides: [
           repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
           nowProvider.overrideWith((ref) => Stream.value(now)),
-          featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+          featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
           pushSettingsProvider.overrideWithValue(const PushSettings(
             enabled: true,
             offered: [NotifyType.announcements, NotifyType.seasons, NotifyType.reminders],
@@ -1272,7 +1272,7 @@ void main() {
         ProviderScope(
           overrides: [
             repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
-            featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+            featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
           ],
           child: MaterialApp(
             locale: const Locale('ar'),
@@ -1302,7 +1302,7 @@ void main() {
         ProviderScope(
           overrides: [
             repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
-            featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+            featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
           ],
           child: MaterialApp(
             locale: const Locale('ar'),

@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
+import 'package:flutter_riverpod/misc.dart' show Override, ProviderListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -121,10 +121,133 @@ final repositoryProvider = Provider<ContentRepository>((ref) => throw Unimplemen
 /// Firebase is unavailable (inline images then show their placeholder).
 final mediaRepositoryProvider = Provider<MediaRepository?>((ref) => null);
 
-final settingsProvider = StreamProvider<ChurchSettings>((ref) => ref.watch(repositoryProvider).settings());
+/// Riverpod [Notifier] that hydrates synchronously with [AsyncData] when a
+/// prewarmed bootstrap value is already in memory (eliminating the Frame 1
+/// `AsyncLoading` spinner on warm web reloads), while immediately subscribing
+/// to the live Firestore stream for revalidation, updates, and error handling.
+class HydratedStreamNotifier<T> extends Notifier<AsyncValue<T>> {
+  final T? Function(ContentRepository repo)? _initial;
+  final Stream<T> Function(ContentRepository repo)? _repoStream;
+  final Stream<T> Function(Ref ref)? _customStream;
+  final AsyncValue<T>? _fixed;
+
+  HydratedStreamNotifier(this._initial, this._repoStream)
+      : _customStream = null,
+        _fixed = null;
+
+  HydratedStreamNotifier.fromStream(this._customStream)
+      : _initial = null,
+        _repoStream = null,
+        _fixed = null;
+
+  HydratedStreamNotifier.fixed(this._fixed)
+      : _initial = null,
+        _repoStream = null,
+        _customStream = null;
+
+  @override
+  AsyncValue<T> build() {
+    final fixed = _fixed;
+    if (fixed != null) return fixed;
+
+    final Stream<T> source;
+    final T? initial;
+    try {
+      final custom = _customStream;
+      if (custom != null) {
+        source = custom(ref);
+        initial = null;
+      } else {
+        final repo = ref.watch(repositoryProvider);
+        initial = _initial!(repo);
+        source = _repoStream!(repo);
+      }
+    } catch (error, stackTrace) {
+      return AsyncError<T>(error, stackTrace);
+    }
+    return _attachStream(source, initial != null ? AsyncData<T>(initial) : AsyncLoading<T>());
+  }
+
+  AsyncValue<T> _attachStream(Stream<T> source, AsyncValue<T> initialState) {
+    var building = true;
+    var active = true;
+    var seed = initialState;
+    void apply(AsyncValue<T> next) {
+      if (!active) return;
+      if (building) {
+        seed = next;
+      } else {
+        state = next;
+      }
+    }
+
+    final sub = source.listen(
+      (data) => apply(AsyncData<T>(data)),
+      onError: (Object error, StackTrace stackTrace) => apply(AsyncError<T>(error, stackTrace)),
+    );
+    building = false;
+    ref.onCancel(() => _pauseIfActive(sub, active));
+    ref.onResume(() => _resumeIfActive(sub, active));
+    ref.onDispose(() {
+      active = false;
+      unawaited(sub.cancel());
+    });
+    return seed;
+  }
+
+  void _pauseIfActive(StreamSubscription<T> sub, bool active) {
+    if (active && !sub.isPaused) sub.pause();
+  }
+
+  void _resumeIfActive(StreamSubscription<T> sub, bool active) {
+    if (active && sub.isPaused) sub.resume();
+  }
+}
+
+/// Test override helpers matching [StreamProvider] ergonomics for hydrated
+/// bootstrap stream providers ([settingsProvider], [featuresStreamProvider]).
+extension HydratedStreamProviderOverrides<T> on NotifierProvider<HydratedStreamNotifier<T>, AsyncValue<T>> {
+  Override overrideWithValue(AsyncValue<T> value) => overrideWith(() => HydratedStreamNotifier<T>.fixed(value));
+
+  Override overrideWithStream(Stream<T> Function(Ref ref) create) =>
+      overrideWith(() => HydratedStreamNotifier<T>.fromStream(create));
+}
+
+/// Completes with the current or next value/error of a hydrated [AsyncValue]
+/// provider (replacing `StreamProvider.future`).
+Future<T> waitForAsyncProvider<T>(Ref ref, ProviderListenable<AsyncValue<T>> provider) {
+  final current = ref.read(provider);
+  if (current.hasValue) return Future<T>.value(current.value as T);
+  if (current.hasError) return Future<T>.error(current.error!, current.stackTrace);
+  final completer = Completer<T>();
+  late final ProviderSubscription<AsyncValue<T>> sub;
+  sub = ref.listen(provider, (_, next) {
+    if (completer.isCompleted) return;
+    if (next.hasValue) {
+      sub.close();
+      completer.complete(next.value as T);
+    } else if (next.hasError) {
+      sub.close();
+      completer.completeError(next.error!, next.stackTrace);
+    }
+  });
+  ref.onDispose(() {
+    sub.close();
+    if (!completer.isCompleted) {
+      completer.completeError(StateError('Provider disposed before emitting a value'));
+    }
+  });
+  return completer.future;
+}
+
+final settingsProvider = NotifierProvider<HydratedStreamNotifier<ChurchSettings>, AsyncValue<ChurchSettings>>(
+  () => HydratedStreamNotifier<ChurchSettings>((repo) => repo.initialSettings, (repo) => repo.settings()),
+);
 
 /// Raw `settings/features` stream (one doc, streamed and cached by Firestore).
-final featuresStreamProvider = StreamProvider<FeatureSettings>((ref) => ref.watch(repositoryProvider).features());
+final featuresStreamProvider = NotifierProvider<HydratedStreamNotifier<FeatureSettings>, AsyncValue<FeatureSettings>>(
+  () => HydratedStreamNotifier<FeatureSettings>((repo) => repo.initialFeatures, (repo) => repo.features()),
+);
 
 /// Current feature toggles. Until the doc arrives, everything is on (the
 /// bundled defaults), so the first paint never blanks the page.

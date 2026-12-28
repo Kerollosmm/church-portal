@@ -193,7 +193,7 @@ Widget _wrapSection(Locale locale, _HolyWeekFixture fixture) {
       seasonsProvider.overrideWith((_) => Stream.value([fixture.holyWeek])),
       meetingsProvider.overrideWith((_) => Stream.value(fixture.meetings)),
       featuresStreamProvider
-          .overrideWith((_) => Stream.value(fixture.features)),
+          .overrideWithStream((_) => Stream.value(fixture.features)),
     ],
     child: MaterialApp(
       locale: locale,
@@ -581,7 +581,7 @@ void main() {
               liturgiesProvider.overrideWith((_) => Stream.value([movedLiturgy])),
               seasonsProvider.overrideWith((_) => Stream.value(const <Season>[])),
               meetingsProvider.overrideWith((_) => Stream.value(const <Meeting>[])),
-              featuresStreamProvider.overrideWith((_) => Stream.value(FeatureSettings.defaults)),
+              featuresStreamProvider.overrideWithStream((_) => Stream.value(FeatureSettings.defaults)),
             ],
             child: MaterialApp(
               locale: const Locale('en'),
@@ -659,7 +659,7 @@ void main() {
               liturgiesProvider.overrideWith((_) => Stream.value([movedLiturgy])),
               seasonsProvider.overrideWith((_) => Stream.value(const <Season>[])),
               meetingsProvider.overrideWith((_) => Stream.value(const <Meeting>[])),
-              featuresStreamProvider.overrideWith((_) => Stream.value(FeatureSettings.defaults)),
+              featuresStreamProvider.overrideWithStream((_) => Stream.value(FeatureSettings.defaults)),
             ],
             child: MaterialApp(
               locale: const Locale('en'),
@@ -714,7 +714,7 @@ void main() {
               liturgiesProvider.overrideWith((_) => liturgiesCtrl.stream),
               seasonsProvider.overrideWith((_) => Stream.value(const <Season>[])),
               meetingsProvider.overrideWith((_) => Stream.value(const <Meeting>[])),
-              featuresStreamProvider.overrideWith((_) => Stream.value(FeatureSettings.defaults)),
+              featuresStreamProvider.overrideWithStream((_) => Stream.value(FeatureSettings.defaults)),
             ],
             child: MaterialApp(
               locale: const Locale('en'),
