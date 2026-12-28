@@ -901,6 +901,206 @@ void main() {
       expect(find.text('Building donations'), findsNothing);
     });
 
+    testWidgets('EntryCard gates internal links via resolvePublicLink, omits empty action row, and keeps external links',
+        (tester) async {
+      final expiredPage = CustomPage(
+        id: 'p-expired',
+        slug: 'expired-page',
+        titleAr: 'منتهية',
+        titleEn: 'Expired Page',
+        endsAt: CairoTime.at(2026, 10, 1).toUtc(),
+      );
+      final futurePage = CustomPage(
+        id: 'p-future',
+        slug: 'future-page',
+        titleAr: 'قادمة',
+        titleEn: 'Future Page',
+        startsAt: CairoTime.at(2026, 12, 1).toUtc(),
+      );
+      const testEntries = [
+        CategoryEntry(
+          id: 'e-valid-page',
+          categoryId: 'k1',
+          titleAr: 'صفحة متاحة',
+          titleEn: 'Valid page entry',
+          externalUrl: '/page/donate',
+          externalLabelEn: 'Live Page',
+          order: 1,
+        ),
+        CategoryEntry(
+          id: 'e-valid-section',
+          categoryId: 'k1',
+          titleAr: 'قسم متاح',
+          titleEn: 'Valid section entry',
+          externalUrl: '/section/youth-trips',
+          externalLabelEn: 'Live Section',
+          order: 2,
+        ),
+        CategoryEntry(
+          id: 'e-valid-alias',
+          categoryId: 'k1',
+          titleAr: 'رابط بديل',
+          titleEn: 'Valid alias entry',
+          externalUrl: '/priests',
+          externalLabelEn: 'Priests Alias',
+          order: 3,
+        ),
+        CategoryEntry(
+          id: 'e-external',
+          categoryId: 'k1',
+          titleAr: 'رابط خارجي',
+          titleEn: 'External entry',
+          externalUrl: 'https://example.org',
+          externalLabelEn: 'External Site',
+          order: 4,
+        ),
+        CategoryEntry(
+          id: 'e-dead-disabled',
+          categoryId: 'k1',
+          titleAr: 'نشاط معطل',
+          titleEn: 'Disabled route entry',
+          externalUrl: '/activities',
+          externalLabelEn: 'Disabled Activities',
+          order: 5,
+        ),
+        CategoryEntry(
+          id: 'e-dead-hidden-page',
+          categoryId: 'k1',
+          titleAr: 'صفحة مخفية',
+          titleEn: 'Hidden page entry',
+          externalUrl: '/page/draft',
+          externalLabelEn: 'Hidden Page',
+          order: 6,
+        ),
+        CategoryEntry(
+          id: 'e-dead-expired-page',
+          categoryId: 'k1',
+          titleAr: 'صفحة منتهية',
+          titleEn: 'Expired page entry',
+          externalUrl: '/page/expired-page',
+          externalLabelEn: 'Expired Page',
+          order: 7,
+        ),
+        CategoryEntry(
+          id: 'e-dead-future-page',
+          categoryId: 'k1',
+          titleAr: 'صفحة قادمة',
+          titleEn: 'Future page entry',
+          externalUrl: '/page/future-page',
+          externalLabelEn: 'Future Page',
+          order: 8,
+        ),
+        CategoryEntry(
+          id: 'e-dead-empty-cat',
+          categoryId: 'k1',
+          titleAr: 'قسم فارغ',
+          titleEn: 'Empty section entry',
+          externalUrl: '/section/library',
+          externalLabelEn: 'Empty Section',
+          order: 9,
+        ),
+        CategoryEntry(
+          id: 'e-dead-with-phone',
+          categoryId: 'k1',
+          titleAr: 'هاتف فقط',
+          titleEn: 'Dead link with phone',
+          contactPhone: '01012345678',
+          externalUrl: '/page/draft',
+          externalLabelEn: 'Dead With Phone',
+          order: 10,
+        ),
+      ];
+      final repo = _ControlledPagesRepoWithSections(
+        Stream.value([..._pages, expiredPage, futurePage]),
+        entries: testEntries,
+        sections: const {Sections.activities: false},
+      );
+      final (router, _) = await _pump(tester, '/section/youth-trips', size: const Size(800, 4000), repo: repo);
+
+      // Valid internal links render with arrow_forward_rounded.
+      for (final (id, label) in const [
+        ('e-valid-page', 'Live Page'),
+        ('e-valid-section', 'Live Section'),
+        ('e-valid-alias', 'Priests Alias'),
+      ]) {
+        final card = find.byKey(Key('entry-$id'));
+        expect(card, findsOneWidget);
+        expect(find.descendant(of: card, matching: find.text(label)), findsOneWidget);
+        expect(find.descendant(of: card, matching: find.byIcon(Icons.arrow_forward_rounded)), findsOneWidget);
+      }
+
+      // External link renders unaffected with open_in_new_rounded.
+      final extCard = find.byKey(const Key('entry-e-external'));
+      expect(find.descendant(of: extCard, matching: find.text('External Site')), findsOneWidget);
+      expect(find.descendant(of: extCard, matching: find.byIcon(Icons.open_in_new_rounded)), findsOneWidget);
+
+      // Dead internal links without phone hide the chip AND omit the action row (SizedBox + Wrap).
+      for (final (id, label) in const [
+        ('e-dead-disabled', 'Disabled Activities'),
+        ('e-dead-hidden-page', 'Hidden Page'),
+        ('e-dead-expired-page', 'Expired Page'),
+        ('e-dead-future-page', 'Future Page'),
+        ('e-dead-empty-cat', 'Empty Section'),
+      ]) {
+        final card = find.byKey(Key('entry-$id'));
+        expect(card, findsOneWidget);
+        expect(find.descendant(of: card, matching: find.text(label)), findsNothing);
+        expect(find.descendant(of: card, matching: find.byType(Wrap)), findsNothing,
+            reason: 'EntryCard $id should omit action-chip Wrap when no phone or valid link exists');
+      }
+
+      // Dead internal link with phone still shows Call + WhatsApp but hides the dead link chip.
+      final phoneCard = find.byKey(const Key('entry-e-dead-with-phone'));
+      expect(find.descendant(of: phoneCard, matching: find.byType(Wrap)), findsOneWidget);
+      expect(find.descendant(of: phoneCard, matching: find.byIcon(Icons.call)), findsOneWidget);
+      expect(find.descendant(of: phoneCard, matching: find.byIcon(Icons.chat_rounded)), findsOneWidget);
+      expect(find.descendant(of: phoneCard, matching: find.text('Dead With Phone')), findsNothing);
+
+      // Tapping a valid canonicalized alias link navigates to the canonical route.
+      await tester.ensureVisible(find.text('Priests Alias'));
+      await tester.tap(find.text('Priests Alias'));
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/about');
+    });
+
+    testWidgets('EntryCard hides /page/ links when customPages is disabled while keeping external URLs', (tester) async {
+      const testEntries = [
+        CategoryEntry(
+          id: 'e-page',
+          categoryId: 'k1',
+          titleAr: 'صفحة مخصصة',
+          titleEn: 'Custom page entry',
+          externalUrl: '/page/donate',
+          externalLabelEn: 'Donate Page',
+          order: 1,
+        ),
+        CategoryEntry(
+          id: 'e-ext',
+          categoryId: 'k1',
+          titleAr: 'خارجي',
+          titleEn: 'External entry',
+          externalUrl: 'https://example.org',
+          externalLabelEn: 'External Link',
+          order: 2,
+        ),
+      ];
+      final repo = _ControlledPagesRepoWithSections(
+        Stream.value(_pages),
+        entries: testEntries,
+        sections: const {Sections.customPages: false},
+      );
+      await _pump(tester, '/section/youth-trips', size: const Size(800, 2000), repo: repo);
+
+      final pageCard = find.byKey(const Key('entry-e-page'));
+      expect(pageCard, findsOneWidget);
+      expect(find.descendant(of: pageCard, matching: find.text('Donate Page')), findsNothing);
+      expect(find.descendant(of: pageCard, matching: find.byType(Wrap)), findsNothing);
+
+      final extCard = find.byKey(const Key('entry-e-ext'));
+      expect(find.descendant(of: extCard, matching: find.text('External Link')), findsOneWidget);
+      expect(find.descendant(of: extCard, matching: find.byIcon(Icons.open_in_new_rounded)), findsOneWidget);
+    });
+
     testWidgets('contact form: choose a type; anonymous hides identity fields and says so', (tester) async {
       final (_, repo) = await _pump(tester, '/contact', size: const Size(420, 4000));
       expect(find.byKey(const Key('contactCategory')), findsOneWidget);
