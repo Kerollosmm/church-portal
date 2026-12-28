@@ -1333,16 +1333,32 @@ void main() {
       expect(find.byKey(const Key('safeMarkdownLink_2')), findsNothing);
     });
 
-    testWidgets('shows built-in default suggested-question chips under welcome message when admin suggestions are off',
+    testWidgets('hides all suggested-question chips when showSuggestions is off (even with custom text)',
         (tester) async {
+      await pump(
+        tester,
+        settings: AssistantSettings.defaults,
+        now: CairoTime.at(2026, 10, 8, 10 * 60),
+      );
+      expect(find.byType(ActionChip), findsNothing);
+      expect(find.byKey(const Key('askSuggestedHeading')), findsNothing);
+
       await pump(
         tester,
         settings: AssistantSettings.fromMap({'suggestionsEn': 'When is mass?'}),
         now: CairoTime.at(2026, 10, 8, 10 * 60),
       );
-      expect(find.byType(ActionChip), findsNWidgets(4));
-      expect(find.widgetWithText(ActionChip, "What are tomorrow's liturgy times?"), findsOneWidget);
-      expect(find.widgetWithText(ActionChip, 'When is mass?'), findsNothing);
+      expect(find.byType(ActionChip), findsNothing);
+      expect(find.byKey(const Key('askSuggestedHeading')), findsNothing);
+
+      await pump(
+        tester,
+        locale: 'ar',
+        settings: AssistantSettings.fromMap({'suggestionsAr': 'متى القداس؟'}),
+        now: CairoTime.at(2026, 10, 8, 10 * 60),
+      );
+      expect(find.byType(ActionChip), findsNothing);
+      expect(find.byKey(const Key('askSuggestedHeading')), findsNothing);
     });
 
     testWidgets('"Show suggested questions" on shows only the admin questions', (tester) async {
@@ -1436,6 +1452,49 @@ void main() {
     testWidgets('"Show suggested questions" on with an empty list falls back to built-in starter chips', (tester) async {
       await pump(tester, settings: AssistantSettings.fromMap({'showSuggestions': true}));
       expect(find.byType(ActionChip), findsNWidgets(4));
+    });
+
+    testWidgets('"Show suggested questions" on with all custom questions gated by disabled sections falls back safely',
+        (tester) async {
+      await pump(
+        tester,
+        locale: 'ar',
+        repo: _HiddenRepo.new,
+        now: CairoTime.at(2026, 10, 8, 10 * 60),
+        settings: AssistantSettings.fromMap({
+          'showSuggestions': true,
+          'suggestionsAr': 'اجتماع الشباب امتى؟',
+        }),
+      );
+      expect(find.byType(ActionChip), findsWidgets);
+      expect(find.widgetWithText(ActionChip, 'اجتماع الشباب امتى؟'), findsNothing);
+      expect(find.widgetWithText(ActionChip, 'مواعيد مدارس الأحد'), findsNothing);
+      expect(find.widgetWithText(ActionChip, 'مواعيد قداسات بكرة إيه؟'), findsOneWidget);
+    });
+
+    testWidgets('"Show suggested questions" on with custom questions in one language falls back in the other',
+        (tester) async {
+      final cfg = AssistantSettings.fromMap({
+        'showSuggestions': true,
+        'suggestionsAr': 'سؤال مخصص بالعربي',
+      });
+      await pump(
+        tester,
+        locale: 'ar',
+        settings: cfg,
+        now: CairoTime.at(2026, 10, 8, 10 * 60),
+      );
+      expect(find.widgetWithText(ActionChip, 'سؤال مخصص بالعربي'), findsOneWidget);
+      expect(find.byType(ActionChip), findsOneWidget);
+
+      await pump(
+        tester,
+        locale: 'en',
+        settings: cfg,
+        now: CairoTime.at(2026, 10, 8, 10 * 60),
+      );
+      expect(find.byType(ActionChip), findsNWidgets(4));
+      expect(find.widgetWithText(ActionChip, "What are tomorrow's liturgy times?"), findsOneWidget);
     });
 
     testWidgets('double-tapping Send while seasonsProvider is pending triggers only one generate call', (tester) async {
@@ -2046,6 +2105,7 @@ Future<void> _testPr4ActiveAsk(WidgetTester tester) async {
     key: UniqueKey(),
     overrides: [
       repositoryProvider.overrideWithValue(spy),
+      assistantSettingsProvider.overrideWithValue(const AsyncData(AssistantSettings(showSuggestions: true))),
       featuresProvider.overrideWithValue(FeatureSettings.defaults),
       featuresReadyProvider.overrideWithValue(true),
       assistantVisibleProvider.overrideWithValue(true),

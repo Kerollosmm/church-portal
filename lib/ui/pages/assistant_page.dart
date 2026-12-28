@@ -277,14 +277,16 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     );
     final quotaExhausted = effectiveRemaining != null && effectiveRemaining <= 0;
     final configuredSuggestions = cfg.visibleSuggestions(context.isAr, features.enabled);
-    final suggestions = configuredSuggestions.isNotEmpty
-        ? configuredSuggestions
-        : defaultAssistantSuggestions(
-            arabic: context.isAr,
-            enabled: features.enabled,
-            activeSeasonKeys: activeSeasonKeys,
-            liturgicalDate: liturgicalDate,
-          );
+    final suggestions = !cfg.showSuggestions
+        ? const <String>[]
+        : configuredSuggestions.isNotEmpty
+            ? configuredSuggestions
+            : defaultAssistantSuggestions(
+                arabic: context.isAr,
+                enabled: features.enabled,
+                activeSeasonKeys: activeSeasonKeys,
+                liturgicalDate: liturgicalDate,
+              );
     final welcome = cfg.welcome(context.isAr);
 
     final hasUserQuestion = session.messages.any((m) => m.user);

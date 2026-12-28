@@ -326,6 +326,7 @@ void _registerAskSuggestionAndCaptionTests() {
         tester,
         _AskOptions()
           ..activeSeasonKeys = SeasonKeys.holyWeek
+          ..assistantSettings = const AssistantSettings(showSuggestions: true)
           ..locale = const Locale('en'),
       );
 
