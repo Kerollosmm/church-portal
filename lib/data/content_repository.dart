@@ -13,83 +13,7 @@ import 'firebase_bootstrap.dart' show firestoreSettings;
 import 'seed_data.dart';
 import 'stream_watchdog.dart';
 
-class ContactUnavailableException implements Exception {
-  @override
-  String toString() => 'Contact form is unavailable (Firebase not configured).';
-}
-
-/// Outcome of a public contact form submission ([ContentRepository.submitContact]).
-enum ContactSubmitStatus { sent, queuedOffline }
-
-class ContactSubmitResult {
-  final ContactSubmitStatus status;
-
-  /// Generated document ID in `contact_messages/{msgId}` for this submission.
-  final String? msgId;
-
-  /// When [status] is [ContactSubmitStatus.queuedOffline], completes when
-  /// Firestore syncs the queued batch or errors if security rules reject it.
-  final Future<void>? pendingCommit;
-
-  const ContactSubmitResult._(this.status, {this.msgId, this.pendingCommit});
-
-  static const sent = ContactSubmitResult._(ContactSubmitStatus.sent);
-
-  const ContactSubmitResult.queuedOffline({String? msgId, Future<void>? pendingCommit})
-      : this._(ContactSubmitStatus.queuedOffline, msgId: msgId, pendingCommit: pendingCommit);
-
-  bool get isSent => status == ContactSubmitStatus.sent;
-  bool get isQueuedOffline => status == ContactSubmitStatus.queuedOffline;
-}
-
-/// Default page size for the `/news` archive cursor pagination (ADR-224).
-const int newsArchivePageSize = 20;
-
-/// One page of `/news` archive announcements sorted newest-first.
-class NewsArchivePage {
-  final List<Alert> items;
-  final Object? lastDoc;
-  final bool hasMore;
-  const NewsArchivePage({required this.items, this.lastDoc, this.hasMore = false});
-}
-
-int compareNewsAlerts(Alert a, Alert b) {
-  final da = a.updatedAt ?? a.startsAt ?? a.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-  final db = b.updatedAt ?? b.startsAt ?? b.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-  final byDate = db.compareTo(da);
-  if (byDate != 0) return byDate;
-  final byOrder = a.order.compareTo(b.order);
-  return byOrder != 0 ? byOrder : a.id.compareTo(b.id);
-}
-
-class _NewsArchiveCursor {
-  final List<Alert> items;
-  final int offset;
-  const _NewsArchiveCursor(this.items, this.offset);
-}
-
-NewsArchivePage _sliceNewsArchive(List<Alert> sorted, {required int limit, int offset = 0}) {
-  final pageSize = limit < 1 ? 1 : limit;
-  final start = offset > 0 ? offset : 0;
-  if (start >= sorted.length) return const NewsArchivePage(items: []);
-  final end = start + pageSize < sorted.length ? start + pageSize : sorted.length;
-  final hasMore = end < sorted.length;
-  return NewsArchivePage(
-    items: sorted.sublist(start, end),
-    lastDoc: hasMore ? _NewsArchiveCursor(sorted, end) : null,
-    hasMore: hasMore,
-  );
-}
-
-NewsArchivePage _paginateSeedAlerts(Iterable<Alert> alerts, {required int limit, Object? startAfter}) {
-  if (startAfter is _NewsArchiveCursor) {
-    return _sliceNewsArchive(startAfter.items, limit: limit, offset: startAfter.offset);
-  }
-  final sorted = alerts.where((a) => a.visible && !isTestOrDraftAlert(a)).toList()..sort(compareNewsAlerts);
-  return _sliceNewsArchive(sorted, limit: limit, offset: startAfter is int ? startAfter : 0);
-}
-
-/// Read access to the public content + the one public write (contact form).
+/// Read access to the public content.
 abstract class ContentRepository {
   /// True when content comes from Firestore (false = bundled seed data).
   bool get isLive;
@@ -113,9 +37,6 @@ abstract class ContentRepository {
   /// Section toggles + home layout (`settings/features`; defaults = all on).
   Stream<FeatureSettings> features();
   Stream<List<Alert>> alerts();
-
-  /// One newest-first page of public announcements for `/news` (ADR-224).
-  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter});
   Stream<List<Season>> seasons();
   Stream<List<Liturgy>> liturgies();
   Stream<List<Milestone>> milestones();
@@ -150,17 +71,6 @@ abstract class ContentRepository {
     T Function(Map<String, dynamic> data) fromMap, {
     required T fallback,
   });
-
-  /// Writes a validated contact message (payload from validateContactForm).
-  Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang});
-
-  /// Best-effort check after restart whether previously queued offline writes
-  /// have been flushed to Firestore and exist on the server (returns true only
-  /// when the server confirms the document exists).
-  Future<bool> verifyPendingContactWrites({
-    String? msgId,
-    Duration timeout = const Duration(seconds: 5),
-  });
 }
 
 /// Offline / unconfigured implementation backed by assets/seed/seed.json.
@@ -188,9 +98,6 @@ class SeedRepository implements ContentRepository {
   Stream<FeatureSettings> features() => _once(seed.features);
   @override
   Stream<List<Alert>> alerts() => _once(seed.alerts);
-  @override
-  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter}) async =>
-      _paginateSeedAlerts(seed.alerts, limit: limit, startAfter: startAfter);
   @override
   Stream<List<Season>> seasons() => _once(seed.seasons);
   @override
@@ -226,17 +133,6 @@ class SeedRepository implements ContentRepository {
     required T fallback,
   }) =>
       _once(fallback);
-
-  @override
-  Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async =>
-      throw ContactUnavailableException();
-
-  @override
-  Future<bool> verifyPendingContactWrites({
-    String? msgId,
-    Duration timeout = const Duration(seconds: 5),
-  }) async =>
-      false;
 }
 
 /// Converts Firestore-specific values to plain Dart (Timestamp -> UTC DateTime).
@@ -1074,6 +970,12 @@ class FirestoreRepository implements ContentRepository {
   /// `assets/seed/seed.json`.
   SeedData? get seed => _seed;
 
+  /// Seeding gate exposed for deferred services (e.g. `NewsArchiveService`).
+  SeedGate get seedGate => _gate;
+
+  /// Loads and caches the bundled seed on demand for deferred services.
+  Future<SeedData> ensureSeed() => _ensureSeed();
+
   Future<SeedData> _ensureSeed() {
     final existing = _seed;
     if (existing != null) return Future<SeedData>.value(existing);
@@ -1550,41 +1452,6 @@ class FirestoreRepository implements ContentRepository {
       );
   @override
   Stream<List<Alert>> alerts() => _col('alerts', Alert.fromMap);
-
-  Future<bool> _isSeededForArchive() async {
-    if (!_gate.isSeeded && _servingSeed.value) return false;
-    try {
-      return await _gate.check().timeout(streamWatchdogTimeout);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  @override
-  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter}) async {
-    final pageSize = limit < 1 ? 1 : limit;
-    if (startAfter is _NewsArchiveCursor) {
-      return _sliceNewsArchive(startAfter.items, limit: pageSize, offset: startAfter.offset);
-    }
-    if (startAfter is int) {
-      return _paginateSeedAlerts((await _ensureSeed()).alerts, limit: pageSize, startAfter: startAfter);
-    }
-    if (!await _isSeededForArchive()) {
-      return _paginateSeedAlerts((await _ensureSeed()).alerts, limit: pageSize);
-    }
-    // Equality-only public query (no orderBy('updatedAt')): requires zero
-    // composite indexes, includes seeded alerts that omit updatedAt
-    // (preserving tool/seed_firestore.js admin-edit provenance), and sorts
-    // the full public archive newest-first before slicing so pagination never
-    // drops newer items or silently truncates on error.
-    final snap = await publicContentQuery(db.collection('alerts'), 'alerts', limit: 0)
-        .get()
-        .timeout(streamWatchdogTimeout);
-    final items = _docs(snap, Alert.fromMap, sort: compareNewsAlerts)
-        .where((a) => !isTestOrDraftAlert(a))
-        .toList();
-    return _sliceNewsArchive(items, limit: pageSize);
-  }
   @override
   Stream<List<Season>> seasons() => _col('seasons', Season.fromMap);
   @override
@@ -1630,107 +1497,4 @@ class FirestoreRepository implements ContentRepository {
         // defaults even while the seeding check cannot answer (PR #23).
         confirms: (v) => !identical(v, fallback),
       );
-
-  @override
-  Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async {
-    // Batched with a global throttle doc so the rules can rate-limit public
-    // submissions on the server (see firestore.rules: meta/contact_rate).
-    // meta/contact_rate.lastMsgId names the message created in the same
-    // batch, so the rules can reject a standalone write to the throttle doc.
-    final batch = db.batch();
-    final msgRef = db.collection('contact_messages').doc();
-    // The payload's own keys only: an anonymous message (ADR-028) has no
-    // name / phone / email key at all.
-    batch.set(msgRef, {
-      ...payload,
-      'lang': lang,
-      'status': 'new',
-      'deletedAt': null,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    batch.set(db.doc('meta/contact_rate'), {
-      'lastAt': FieldValue.serverTimestamp(),
-      'lastMsgId': msgRef.id,
-    });
-    final commitFuture = batch.commit();
-    if (isOffline?.call() ?? false) {
-      final result = await _checkQueuedOrSent(commitFuture, msgRef);
-      if (result != null) return result;
-    }
-    try {
-      await commitFuture.timeout(contactSubmitTimeout);
-      return ContactSubmitResult.sent;
-    } on TimeoutException {
-      // On slow / lie-fi networks where navigator.onLine stays true, Firestore
-      // may still have queued the batch in local persistence before the 15 s
-      // timeout fired. Hand off to the pending-write queue so the marker is
-      // persisted and commitFuture is observed; otherwise absorb late errors
-      // on the orphaned future before propagating TimeoutException (ADR-181).
-      final result = await _checkQueuedOrSent(commitFuture, msgRef);
-      if (result != null) return result;
-      commitFuture.ignore();
-      rethrow;
-    }
-  }
-
-  static Future<ContactSubmitResult?> _checkQueuedOrSent(
-    Future<void> commitFuture,
-    DocumentReference<Map<String, dynamic>> msgRef,
-  ) async {
-    var done = false;
-    String outcome;
-    try {
-      outcome = await Future.any<String>([
-        commitFuture.then((_) => 'sent'),
-        _waitForPendingWrite(msgRef, isDone: () => done).then((observed) => observed ? 'queued' : 'unobserved'),
-      ]);
-    } finally {
-      done = true;
-    }
-    if (outcome == 'sent') return ContactSubmitResult.sent;
-    if (outcome == 'queued') {
-      return ContactSubmitResult.queuedOffline(msgId: msgRef.id, pendingCommit: commitFuture);
-    }
-    return null;
-  }
-
-  @override
-  Future<bool> verifyPendingContactWrites({
-    String? msgId,
-    Duration timeout = const Duration(seconds: 5),
-  }) async {
-    if (isOffline?.call() ?? false) return false;
-    final id = msgId?.trim() ?? '';
-    if (id.isEmpty) return false;
-    try {
-      await db.waitForPendingWrites().timeout(timeout);
-      if (isOffline?.call() ?? false) return false;
-      final snap = await db
-          .collection('contact_messages')
-          .doc(id)
-          .get(const GetOptions(source: Source.server))
-          .timeout(timeout);
-      if (isOffline?.call() ?? false) return false;
-      return snap.exists && !snap.metadata.isFromCache && !snap.metadata.hasPendingWrites;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  static Future<bool> _waitForPendingWrite(
-    DocumentReference<Map<String, dynamic>> ref, {
-    bool Function()? isDone,
-  }) async {
-    for (var i = 0; i < 40; i++) {
-      if (isDone?.call() ?? false) return false;
-      try {
-        final snap = await ref.get(const GetOptions(source: Source.cache));
-        if (snap.exists && snap.metadata.hasPendingWrites) return true;
-      } catch (_) {
-        // Not yet in local persistence cache; poll briefly until queued.
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-    }
-    return false;
-  }
 }

@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:church_portal/core/document_lang.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/news_archive_service.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
@@ -149,7 +150,7 @@ class _FakeFirestore implements FirebaseFirestore {
 
 // ---- Fake ContentRepository for widget tests ----
 
-class _PagedNewsRepo extends SeedRepository {
+class _PagedNewsRepo extends SeedRepository implements NewsArchiveService {
   final Future<NewsArchivePage> Function(int limit, Object? startAfter) onFetch;
   final FeatureSettings testFeatures;
   final List<Alert> liveAlerts;
@@ -288,8 +289,8 @@ void main() {
       final db = _FakeFirestore(docs);
       final repo = FirestoreRepository(db, SeedData(const {}));
 
-      final page1 = await repo.newsArchivePage();
-      final page2 = await repo.newsArchivePage(startAfter: page1.lastDoc);
+      final page1 = await RepositoryNewsArchiveService(repo).newsArchivePage();
+      final page2 = await RepositoryNewsArchiveService(repo).newsArchivePage(startAfter: page1.lastDoc);
       expect({
         'p1Count': page1.items.length,
         'p1HasMore': page1.hasMore,
@@ -327,7 +328,7 @@ void main() {
       );
       final repo = FirestoreRepository(db, SeedData(const {}));
       await expectLater(
-        repo.newsArchivePage(),
+        RepositoryNewsArchiveService(repo).newsArchivePage(),
         throwsA(isA<FirebaseException>().having((e) => e.code, 'code', 'failed-precondition')),
       );
     });
@@ -342,8 +343,8 @@ void main() {
         },
       });
       final repo = SeedRepository(seed);
-      final p1 = await repo.newsArchivePage(limit: 2);
-      final p2 = await repo.newsArchivePage(limit: 2, startAfter: p1.lastDoc);
+      final p1 = await RepositoryNewsArchiveService(repo).newsArchivePage(limit: 2);
+      final p2 = await RepositoryNewsArchiveService(repo).newsArchivePage(limit: 2, startAfter: p1.lastDoc);
       expect({
         'p1': [for (final a in p1.items) a.id],
         'p1More': p1.hasMore,
@@ -363,16 +364,16 @@ void main() {
         _FakeDocSnap('draft', {'titleAr': 'مسودة خبر', 'active': true, 'visible': true, 'deletedAt': null}),
         _FakeDocSnap('pending', {'titleAr': 'في انتظار تأكيد الكنيسة.', 'active': true, 'visible': true, 'deletedAt': null}),
       ]);
-      final fsPage = await FirestoreRepository(db, SeedData(const {})).newsArchivePage();
+      final fsPage = await RepositoryNewsArchiveService(FirestoreRepository(db, SeedData(const {}))).newsArchivePage();
       expect(fsPage.items.map((a) => a.id), ['real']);
 
-      final seedPage = await SeedRepository(SeedData({
+      final seedPage = await RepositoryNewsArchiveService(SeedRepository(SeedData({
         'alerts': {
           'real': {'titleAr': 'خبر حقيقي', 'active': true, 'visible': true},
           'test': {'titleAr': 'اختبار 1', 'active': true, 'visible': true},
           'pending': {'titleAr': 'Pending church confirmation', 'active': true, 'visible': true},
         },
-      })).newsArchivePage();
+      }))).newsArchivePage();
       expect(seedPage.items.map((a) => a.id), ['real']);
     });
   });

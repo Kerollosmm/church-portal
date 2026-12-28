@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:church_portal/core/bootstrap_cache.dart';
 import 'package:church_portal/core/bootstrap_rest_fetch.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/news_archive_service.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
@@ -233,7 +234,7 @@ void _registerRaceTests() {
         );
 
         // SeedGate.isSeeded is true: newsArchivePage() does not issue a server get for settings/church.
-        unawaited(h.repo.newsArchivePage());
+        unawaited(RepositoryNewsArchiveService(h.repo).newsArchivePage());
         async.flushMicrotasks();
         expect(h.db.serverGets(BootstrapDoc.church), 0);
 

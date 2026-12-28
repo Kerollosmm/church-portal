@@ -20,6 +20,7 @@ import '../core/content_ready.dart';
 import '../core/install_env.dart';
 import '../core/locale_storage.dart';
 import '../core/push_env.dart';
+import '../data/contact_submit_service.dart';
 import '../data/content_repository.dart';
 import '../data/error_reporting.dart';
 import '../data/firebase_bootstrap.dart';
@@ -41,6 +42,8 @@ import '../domain/schedule.dart' show NextMassResult, activeSeasonsAt, computeNe
 import '../domain/schedule_index.dart';
 import '../domain/season_preset.dart' show SeasonPresetPhase;
 import '../domain/today.dart';
+
+export '../core/contact_marker_storage.dart' show contactPendingMarkerKey;
 
 /// Connectivity environment provider (overridable in tests).
 final connectivityEnvProvider = Provider<ConnectivityEnv>((ref) => const PlatformConnectivityEnv());
@@ -1094,10 +1097,6 @@ class ReaderFocusModeNotifier extends Notifier<bool> {
 
 // ------------------- Offline Contact Queue (PR 6F-2) -------------------
 
-/// SharedPreferences key storing ONLY `{msgId, timestamp}` when a contact
-/// submission is queued offline (never message text/name/phone per ADR-034).
-const contactPendingMarkerKey = 'church_portal_contact_pending_marker';
-
 /// Preserved form draft for an offline-queued contact message so a later
 /// Firestore rules/throttle rejection in the current session keeps the
 /// visitor's text.
@@ -1414,7 +1413,7 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
 
   Future<bool> _verifyServerFlush(_MarkerCheck check) async {
     if (!await _isOnlineSafe() || _isStale(check.token)) return false;
-    final verified = await ref.read(repositoryProvider).verifyPendingContactWrites(msgId: check.msgId);
+    final verified = await ref.read(contactSubmitServiceProvider).verifyPendingContactWrites(msgId: check.msgId);
     if (_isStale(check.token) || !verified) return false;
     if (!await _isOnlineSafe() || _isStale(check.token)) return false;
     return true;
@@ -1444,7 +1443,7 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
   Future<ContactSubmitResult> submit(ContactSubmissionRequest request) async {
     final token = _QueueToken();
     _token = token;
-    final result = await ref.read(repositoryProvider).submitContact(
+    final result = await ref.read(contactSubmitServiceProvider).submitContact(
           request.payload,
           lang: request.lang,
         );

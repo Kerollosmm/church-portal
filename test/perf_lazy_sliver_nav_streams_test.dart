@@ -120,9 +120,6 @@ class _TrackingRepository implements ContentRepository {
   @override
   Stream<List<Alert>> alerts() => _track('alerts', () => const [], _alerts.stream);
   @override
-  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter}) async =>
-      const NewsArchivePage(items: []);
-  @override
   Stream<List<Season>> seasons() => _track('seasons', () => const [], _seasons.stream);
   @override
   Stream<List<Liturgy>> liturgies() => _track('liturgies', () => const [], _liturgies.stream);
@@ -157,15 +154,6 @@ class _TrackingRepository implements ContentRepository {
     required T fallback,
   }) =>
       Stream.value(fallback);
-  @override
-  Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async =>
-      ContactSubmitResult.sent;
-  @override
-  Future<bool> verifyPendingContactWrites({
-    String? msgId,
-    Duration timeout = const Duration(seconds: 5),
-  }) async =>
-      true;
 }
 
 class _BuildCounter extends StatelessWidget {

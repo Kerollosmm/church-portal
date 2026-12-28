@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
-import '../../data/content_repository.dart';
+import '../../data/contact_submit_service.dart';
 import '../../data/error_reporting.dart';
 import '../../domain/booking_policy.dart';
 import '../../domain/cairo_time.dart';

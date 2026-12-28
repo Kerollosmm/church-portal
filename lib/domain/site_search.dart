@@ -1165,7 +1165,7 @@ List<_IndexedSearchEntry> _indexCustomSections(CustomContentIndex customIndex) {
 ) {
   final texts = <String>[];
   final deepFields = <_DeepField>[];
-  for (final b in page.blocks) {
+  for (final b in parseCustomPageBlocks(page)) {
     final visible = !b.isEmpty &&
         isPageBlockVisible(
           b,

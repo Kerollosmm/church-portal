@@ -13,6 +13,7 @@ import 'dart:io';
 import 'package:church_portal/core/theme.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -42,7 +43,7 @@ const _page = CustomPage(id: 'p9', slug: 'hark-page', titleAr: 'صفحة', title
 
 /// Seed data with custom content / contact types fed by test controllers, so
 /// a test decides when (and whether) each stream answers.
-class _LateRepo extends SeedRepository {
+class _LateRepo extends SeedRepository with ContactSubmitService {
   _LateRepo() : super(_seed());
   final cats = StreamController<List<CustomCategory>>.broadcast();
   final entriesCtl = StreamController<List<CategoryEntry>>.broadcast();
