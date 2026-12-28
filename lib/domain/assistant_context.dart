@@ -13,6 +13,7 @@ import 'models.dart';
 import 'rules.dart';
 import 'schedule.dart';
 import 'schedule_snapshot.dart';
+import 'season_preset.dart' show PresetOption, SeasonPreset;
 import 'time_format.dart';
 import 'today.dart' show SynaxariumData;
 
@@ -571,10 +572,19 @@ void _appendCommunitySections(StringBuffer b, AssistantPromptData d, tz.TZDateTi
   );
 }
 
+bool _isHideMeetingsPresetActive(SeasonPreset? preset, DateTime instant) {
+  if (preset == null || !preset.has(PresetOption.hideMeetings)) return false;
+  return preset.isStaged ? preset.seasonRunningAt(instant) : !preset.expiredAt(instant);
+}
+
 String _meetingsPausedDirective(AssistantPromptData d) {
-  final reason = isHolyWeekDate(d.now)
-      ? 'during Holy Week (Cairo time) and will resume the following week'
-      : 'for the active church season (Cairo time)';
+  final holyWeek = isHolyWeekDate(d.now);
+  final presetPause = _isHideMeetingsPresetActive(d.features.seasonPreset, d.now);
+  final reason = switch ((holyWeek, presetPause)) {
+    (true, true) => 'during Holy Week and the active church season (Cairo time)',
+    (true, false) => 'during Holy Week (Cairo time)',
+    (false, _) => 'for the active church season (Cairo time)',
+  };
   return 'Regular Sunday school & church meetings are currently paused $reason. '
       'Do not report regular weekly meeting times as active right now; '
       'direct visitors to /church-education or the church office for details.';

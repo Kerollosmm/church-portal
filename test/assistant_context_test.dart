@@ -952,13 +952,16 @@ void _registerMeetingsPauseTests() {
           prompt,
           allOf(
             contains('## Sunday school & meetings'),
-            contains('paused during Holy Week (Cairo time) and will resume the following week'),
+            contains('paused during Holy Week (Cairo time).'),
             contains('Do not report regular weekly meeting times as active right now'),
             contains('/church-education'),
           ),
           reason: '2026-04-${day.toString().padLeft(2, '0')} should emit Holy Week pause directive',
         );
-        expect(prompt, isNot(anyOf(contains('Youth Meeting'), contains('Open Meeting'))));
+        expect(
+          prompt,
+          isNot(anyOf(contains('resume the following week'), contains('Youth Meeting'), contains('Open Meeting'))),
+        );
       }
     });
 
@@ -1005,6 +1008,34 @@ void _registerMeetingsPauseTests() {
         prompt,
         isNot(anyOf(contains('paused during Holy Week'), contains('Youth Meeting'), contains('Open Meeting'))),
       );
+    });
+
+    test('does not promise next-week resumption when Holy Week overlaps a hideMeetings preset', () {
+      for (final endsAt in ['2026-04-30T00:00:00Z', null]) {
+        final features = FeatureSettings.fromMap({
+          'sections': {'meetings': true},
+          'seasonPreset': {
+            'seasonId': 's-extended',
+            'seasonKey': 'holy_week',
+            'options': ['hideMeetings'],
+            'startsAt': '2026-04-05T00:00:00Z',
+            'endsAt': ?endsAt,
+          },
+        });
+        final prompt = _pauseMeetingsPrompt(now: CairoTime.at(2026, 4, 8, 600), f: features);
+        expect(
+          prompt,
+          allOf(
+            contains('## Sunday school & meetings'),
+            contains('paused during Holy Week and the active church season (Cairo time)'),
+            contains('/church-education'),
+          ),
+        );
+        expect(
+          prompt,
+          isNot(anyOf(contains('resume the following week'), contains('Youth Meeting'), contains('Open Meeting'))),
+        );
+      }
     });
 
     test('keeps meetings section omitted when Sections.meetings is disabled during Holy Week', () {
