@@ -279,11 +279,19 @@ void _registerAndroidAskTests() {
       );
       await tester.pumpAndSettle();
 
+      // Lazy grounding (PR #567): 0 grounding streams on cold mount before first send.
+      expect(repo.count('liturgies'), 0);
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+
       expect(repo.count('liturgies'), greaterThan(0));
       expect(repo.count('meetings'), 0);
       expect(repo.count('activities'), 0);
       expect(repo.count('categories'), 0);
       expect(repo.count('entries'), 0);
+      expect(repo.count('pages'), 0);
     });
   });
 }
