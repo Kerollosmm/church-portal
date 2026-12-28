@@ -27,91 +27,136 @@ import 'package:material_ui/material_ui.dart';
 const _uiOrCorePrefixes = ['lib/ui/', 'lib/core/'];
 const _dynamicKeyPrefixes = ['opt_', 'accent_'];
 
+final _mainTableRe = RegExp(
+  r'const Map<String, List<String>> _strings\s*=\s*\{(.*?)\n\};',
+  dotAll: true,
+);
 final _tableDeclRe = RegExp(
   r'const Map<String, List<String>> (\w+)\s*=\s*\{(.*?)\n\};',
   dotAll: true,
 );
 final _tableKeyRe = RegExp(r"^\s*'([^']+)':\s*\[", multiLine: true);
 
-bool _isUiOrCorePath(String path) {
-  if (path == 'lib/router.dart') return true;
-  return _uiOrCorePrefixes.any(path.startsWith);
+class _SourceFile {
+  final String path;
+  final String content;
+
+  const _SourceFile(this.path, this.content);
+
+  bool get isUi => path.startsWith('lib/ui/');
+  bool get isAdmin => path.startsWith('lib/ui/admin/');
+  bool get isUiOrCore => path == 'lib/router.dart' || _uiOrCorePrefixes.any(path.startsWith);
 }
 
-bool _isDynamicPrefixKey(String key) => _dynamicKeyPrefixes.any(key.startsWith);
+class _KeyMatcher {
+  final String key;
+  final RegExp literalRe;
+  final RegExp trCallRe;
 
-Map<String, String> _parseStringTable(String source, String mapName) {
-  final re = RegExp('const Map<String, List<String>> $mapName\\s*=\\s*\\{(.*?)\\n\\};', dotAll: true);
-  final match = re.firstMatch(source);
-  if (match == null) return const {};
-  final body = match.group(1)!;
-  return {
-    for (final km in _tableKeyRe.allMatches(body)) km.group(1)!: km.group(0)!,
-  };
+  _KeyMatcher(this.key)
+      : literalRe = RegExp('[\'"]${RegExp.escape(key)}[\'"]'),
+        trCallRe = RegExp('(?:\\.tr|trOrNull|LocalizedMessage)\\s*\\(\\s*[\'"]${RegExp.escape(key)}[\'"]');
+
+  bool get isDynamicPrefix => _dynamicKeyPrefixes.any(key.startsWith);
 }
 
-List<File> _allDartFiles(String root) => Directory(root)
-    .listSync(recursive: true)
-    .whereType<File>()
-    .where((f) => f.path.endsWith('.dart'))
-    .toList()
-  ..sort((a, b) => a.path.compareTo(b.path));
+class _L10nGuardWorkspace {
+  final Set<String> mainTableKeys;
+  final String l10nAfterMap;
+  final List<_SourceFile> libFiles;
 
-List<String> _findTableDuplicates(
-  String filePath,
-  String tableName,
-  String body,
-  Set<String> mainTableKeys,
-) =>
-    _tableKeyRe
+  const _L10nGuardWorkspace({
+    required this.mainTableKeys,
+    required this.l10nAfterMap,
+    required this.libFiles,
+  });
+
+  factory _L10nGuardWorkspace.load() {
+    final l10nSource = File('lib/core/l10n.dart').readAsStringSync();
+    final match = _mainTableRe.firstMatch(l10nSource);
+    final body = match?.group(1) ?? '';
+    final mainTableKeys = _tableKeyRe.allMatches(body).map((m) => m.group(1)!).toSet();
+    final l10nAfterMap = l10nSource.substring(l10nSource.indexOf('\n};') + 3);
+    final files = Directory('lib')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.dart'))
+        .map((f) => _SourceFile(f.path.replaceAll('\\', '/'), f.readAsStringSync()))
+        .where((f) => f.path != 'lib/core/l10n.dart')
+        .toList()
+      ..sort((a, b) => a.path.compareTo(b.path));
+    return _L10nGuardWorkspace(
+      mainTableKeys: mainTableKeys,
+      l10nAfterMap: l10nAfterMap,
+      libFiles: files,
+    );
+  }
+
+  List<String> findDuplicates() {
+    final duplicates = <String>[];
+    for (final file in libFiles.where((f) => f.isUi)) {
+      duplicates.addAll(_findFileDuplicates(file));
+    }
+    return duplicates;
+  }
+
+  List<String> _findFileDuplicates(_SourceFile file) {
+    final duplicates = <String>[];
+    for (final match in _tableDeclRe.allMatches(file.content)) {
+      duplicates.addAll(_findTableDuplicates(file, match));
+    }
+    return duplicates;
+  }
+
+  List<String> _findTableDuplicates(_SourceFile file, RegExpMatch match) {
+    final tableName = match.group(1)!;
+    final body = match.group(2)!;
+    return _tableKeyRe
         .allMatches(body)
         .map((km) => km.group(1)!)
         .where(mainTableKeys.contains)
-        .map((k) => '$filePath:$tableName -> $k')
+        .map((k) => '${file.path}:$tableName -> $k')
         .toList();
-
-List<String> _findFileDuplicates(
-  String filePath,
-  String source,
-  Set<String> mainTableKeys,
-) {
-  final duplicates = <String>[];
-  for (final m in _tableDeclRe.allMatches(source)) {
-    duplicates.addAll(_findTableDuplicates(filePath, m.group(1)!, m.group(2)!, mainTableKeys));
   }
-  return duplicates;
-}
 
-bool _fileReferencesKey(String path, String source, String escaped, RegExp literalRe) {
-  if (!literalRe.hasMatch(source)) return false;
-  if (_isUiOrCorePath(path)) return true;
-  final trCallRe = RegExp('(?:\\.tr|trOrNull|LocalizedMessage)\\s*\\(\\s*[\'"]$escaped[\'"]');
-  return trCallRe.hasMatch(source);
-}
+  List<String> findDeadKeys() => mainTableKeys
+      .map(_KeyMatcher.new)
+      .where((matcher) => !_isKeyReachable(matcher))
+      .map((matcher) => matcher.key)
+      .toList();
 
-bool _isKeyReachable(String key, String l10nAfterMap, Map<String, String> libContents) {
-  if (_isDynamicPrefixKey(key)) return true;
-  final escaped = RegExp.escape(key);
-  final literalRe = RegExp('[\'"]$escaped[\'"]');
-  if (literalRe.hasMatch(l10nAfterMap)) return true;
-  return libContents.entries.any((e) => _fileReferencesKey(e.key, e.value, escaped, literalRe));
-}
+  bool _isKeyReachable(_KeyMatcher matcher) {
+    if (matcher.isDynamicPrefix) return true;
+    if (matcher.literalRe.hasMatch(l10nAfterMap)) return true;
+    return libFiles.any((file) => _fileReferencesKey(file, matcher));
+  }
 
-List<String> _matchingUiFiles(RegExp literalRe, Map<String, String> libContents) =>
-    libContents.entries
-        .where((e) => _isUiOrCorePath(e.key))
-        .where((e) => literalRe.hasMatch(e.value))
-        .map((e) => e.key)
-        .toList();
+  bool _fileReferencesKey(_SourceFile file, _KeyMatcher matcher) {
+    if (!matcher.literalRe.hasMatch(file.content)) return false;
+    if (file.isUiOrCore) return true;
+    return matcher.trCallRe.hasMatch(file.content);
+  }
 
-String? _adminOnlyKeyViolation(String key, String l10nAfterMap, Map<String, String> libContents) {
-  if (_isDynamicPrefixKey(key)) return null;
-  final literalRe = RegExp('[\'"]${RegExp.escape(key)}[\'"]');
-  if (literalRe.hasMatch(l10nAfterMap)) return null;
-  final uiFiles = _matchingUiFiles(literalRe, libContents);
-  if (uiFiles.isEmpty) return null;
-  if (!uiFiles.every((p) => p.startsWith('lib/ui/admin/'))) return null;
-  return '$key (${uiFiles.join(', ')})';
+  List<String> findAdminOnlyKeys() => mainTableKeys
+      .map(_KeyMatcher.new)
+      .map(_adminOnlyViolation)
+      .whereType<String>()
+      .toList();
+
+  List<_SourceFile> _matchingUiFiles(_KeyMatcher matcher) => libFiles
+      .where((file) => file.isUiOrCore)
+      .where((file) => matcher.literalRe.hasMatch(file.content))
+      .toList();
+
+  String? _adminOnlyViolation(_KeyMatcher matcher) {
+    if (matcher.isDynamicPrefix) return null;
+    if (matcher.literalRe.hasMatch(l10nAfterMap)) return null;
+    final uiFiles = _matchingUiFiles(matcher);
+    if (uiFiles.isEmpty) return null;
+    if (!uiFiles.every((file) => file.isAdmin)) return null;
+    final paths = uiFiles.map((file) => file.path).join(', ');
+    return '${matcher.key} ($paths)';
+  }
 }
 
 List<String> _findRawKeyLeaks(WidgetTester tester, Set<String> allChunkKeys) =>
@@ -128,39 +173,27 @@ void main() {
   });
 
   group('l10n.dart reachability & duplicate guard (Golden Rule 12)', () {
-    final l10nFile = File('lib/core/l10n.dart');
-    final l10nSource = l10nFile.readAsStringSync();
-    final mainTableKeys = _parseStringTable(l10nSource, '_strings').keys.toSet();
-    final l10nAfterMap = l10nSource.substring(l10nSource.indexOf('\n};') + 3);
-    final libFiles = _allDartFiles('lib')
-        .where((f) => f.path.replaceAll('\\', '/') != 'lib/core/l10n.dart')
-        .toList();
-    final libContents = <String, String>{
-      for (final f in libFiles) f.path.replaceAll('\\', '/'): f.readAsStringSync(),
-    };
+    final workspace = _L10nGuardWorkspace.load();
 
     test('zero duplicate keys between _strings and any deferred chunk table', () {
-      final duplicates = <String>[];
-      for (final entry in libContents.entries.where((e) => e.key.startsWith('lib/ui/'))) {
-        duplicates.addAll(_findFileDuplicates(entry.key, entry.value, mainTableKeys));
-      }
-      expect(duplicates, isEmpty, reason: 'Keys in _strings must not be duplicated in deferred chunk tables');
+      expect(
+        workspace.findDuplicates(),
+        isEmpty,
+        reason: 'Keys in _strings must not be duplicated in deferred chunk tables',
+      );
     });
 
     test('zero dead keys in lib/core/l10n.dart _strings', () {
-      final dead = mainTableKeys
-          .where((key) => !_isKeyReachable(key, l10nAfterMap, libContents))
-          .toList();
-      expect(dead, isEmpty, reason: 'Dead l10n keys with no UI/l10n caller must not remain in lib/core/l10n.dart');
+      expect(
+        workspace.findDeadKeys(),
+        isEmpty,
+        reason: 'Dead l10n keys with no UI/l10n caller must not remain in lib/core/l10n.dart',
+      );
     });
 
     test('zero admin-only keys remain in lib/core/l10n.dart _strings', () {
-      final adminOnly = mainTableKeys
-          .map((key) => _adminOnlyKeyViolation(key, l10nAfterMap, libContents))
-          .whereType<String>()
-          .toList();
       expect(
-        adminOnly,
+        workspace.findAdminOnlyKeys(),
         isEmpty,
         reason: 'Admin-only keys belong in lib/ui/admin/admin_strings.dart, not lib/core/l10n.dart',
       );
