@@ -26,8 +26,8 @@ import 'custom_section_widgets.dart' show categoryIcon;
 import 'common.dart' show launchInstallEntry;
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
+import 'deferred_install_banner_host.dart';
 import 'golden.dart';
-import 'install_banner.dart';
 import 'landmarks.dart';
 import 'offline_banner.dart';
 import 'today_widgets.dart';
@@ -1074,7 +1074,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
             order: const NumericFocusOrder(3),
             child: Offstage(
               offstage: _drawerOpen || focusMode,
-              child: InstallBanner(
+              child: DeferredInstallBannerHost(
                 currentPath: location,
                 hidden: _drawerOpen || focusMode,
               ),
