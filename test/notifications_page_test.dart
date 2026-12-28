@@ -5,6 +5,7 @@ import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/seed_data.dart';
@@ -31,7 +32,7 @@ typedef _QuietSyncCall = ({
   bool remindersRespectQuietHours,
 });
 
-class _RecordingPushEnv implements PushEnv {
+class _RecordingPushEnv implements PushEnv, WebPushBridge {
   @override
   bool isSupported;
   @override
@@ -186,6 +187,7 @@ void main() {
         featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
         pushSettingsProvider.overrideWithValue(pushSettings),
         pushEnvProvider.overrideWithValue(pushEnv),
+        webPushBridgeProvider.overrideWithValue(pushEnv),
         installEnvProvider.overrideWithValue(installEnv),
         connectivityProvider.overrideWith((ref) => Stream.value(true)),
         userRemindersProvider.overrideWith(_FakeRemindersNotifier.new),
@@ -683,6 +685,7 @@ void main() {
           featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
           pushSettingsProvider.overrideWithValue(pushSettings),
           pushEnvProvider.overrideWithValue(pushEnv),
+          webPushBridgeProvider.overrideWithValue(pushEnv),
           installEnvProvider.overrideWithValue(installEnv),
           connectivityProvider.overrideWith((ref) => Stream.value(true)),
           userRemindersProvider.overrideWith(_FakeRemindersNotifier.new),
@@ -969,6 +972,7 @@ void main() {
             reminderSources: {'lit', 'mtg'},
           )),
           pushEnvProvider.overrideWithValue(pushEnv),
+          webPushBridgeProvider.overrideWithValue(pushEnv),
           installEnvProvider.overrideWithValue(installEnv),
           connectivityProvider.overrideWith((ref) => Stream.value(true)),
           userRemindersProvider.overrideWith(_FakeRemindersNotifier.new),

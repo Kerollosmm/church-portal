@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -15,7 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _TrackingPushEnv extends PlatformPushEnv {
+class _TrackingPushEnv extends PlatformPushEnv implements WebPushBridge {
   int deepLinksReads = 0;
   final List<({bool enabled, String start, String end})> syncQuietCalls = [];
 
@@ -23,6 +24,24 @@ class _TrackingPushEnv extends PlatformPushEnv {
   bool get isSupported => true;
   @override
   String get permission => 'granted';
+  @override
+  Future<String> requestPermission() async => permission;
+  @override
+  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async => true;
+  @override
+  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => null;
+  @override
+  Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => null;
+  @override
+  Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => false;
+  @override
+  Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => false;
+  @override
+  Future<List<WebInboxItem>> readInbox() async => const [];
+  @override
+  Future<bool> clearInbox() async => false;
+  @override
+  Stream<WebInboxItem> get inboxEvents => const Stream.empty();
   @override
   Future<bool> syncQuietHours({
     required bool enabled,
@@ -71,13 +90,17 @@ ProviderContainer _makeContainer(_TrackingPushEnv pushEnv) {
       featuresReadyProvider.overrideWithValue(true),
       nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
       pushEnvProvider.overrideWithValue(pushEnv),
+      webPushBridgeProvider.overrideWithValue(pushEnv),
       userRemindersProvider.overrideWith(_EmptyRemindersNotifier.new),
     ],
   );
 }
 
 void main() {
-  setUpAll(CairoTime.ensureInitialized);
+  setUpAll(() async {
+    CairoTime.ensureInitialized();
+    await AppShell.preloadWebPushForTest();
+  });
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('AppShell lazy Web Push boot (ADR-201)', () {
@@ -112,7 +135,7 @@ void main() {
 
       // Updating quiet hours now propagates through the attached pushPrefs listener.
       container.read(pushPrefsProvider.notifier).setQuietHours(const QuietHours(from: '23:00', to: '06:00'));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(pushEnv.syncQuietCalls, isNotEmpty);
       expect(pushEnv.syncQuietCalls.last.start, '23:00');
       expect(pushEnv.syncQuietCalls.last.end, '06:00');

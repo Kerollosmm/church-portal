@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/data/web_push_repository.dart' as web_push;
@@ -21,7 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-class FakeTestPushEnv implements PushEnv {
+class FakeTestPushEnv implements PushEnv, WebPushBridge {
   @override
   bool isSupported;
   @override
@@ -194,7 +195,7 @@ void main() {
   Widget buildTestable({
     required Widget child,
     required PushSettings pushSettings,
-    required PushEnv pushEnv,
+    required FakeTestPushEnv pushEnv,
     required InstallEnv installEnv,
     List<Reminder> initialReminders = const [],
     Locale locale = const Locale('ar'),
@@ -206,6 +207,7 @@ void main() {
         featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
         pushSettingsProvider.overrideWithValue(pushSettings),
         pushEnvProvider.overrideWithValue(pushEnv),
+        webPushBridgeProvider.overrideWithValue(pushEnv),
         installEnvProvider.overrideWithValue(installEnv),
         userRemindersProvider.overrideWith(() => _FakeRemindersNotifier(initialReminders)),
       ],
@@ -1248,6 +1250,7 @@ void main() {
             vapidKey: 'test_vapid_key_01234567890123456789012345678901234567890123456789012345678901234567890123456789',
           )),
           pushEnvProvider.overrideWithValue(pushEnv),
+          webPushBridgeProvider.overrideWithValue(pushEnv),
           installEnvProvider.overrideWithValue(installEnv),
           userRemindersProvider.overrideWith(() => _FakeRemindersNotifier(const [])),
         ],

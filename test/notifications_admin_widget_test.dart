@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/push.dart';
@@ -79,7 +80,7 @@ class _FakeAdminRepo extends AdminBackend {
   }
 }
 
-class _FakePushEnv extends PushEnv {
+class _FakePushEnv extends PushEnv implements WebPushBridge {
   int shown = 0;
   @override
   bool get isSupported => true;
@@ -190,7 +191,7 @@ void main() {
     repo.dispose();
   });
 
-  Future<void> pump(WidgetTester tester, {Size size = const Size(1000, 4000), String role = 'owner', PushEnv? env, double textScale = 1}) async {
+  Future<void> pump(WidgetTester tester, {Size size = const Size(1000, 4000), String role = 'owner', _FakePushEnv? env, double textScale = 1}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -198,7 +199,7 @@ void main() {
     await tester.pumpWidget(_app(
       env == null
           ? AppAndNotificationsScreen(repo: repo, role: role)
-          : NotificationsAdminSection(repo: repo, role: role, pushEnv: env),
+          : NotificationsAdminSection(repo: repo, role: role, pushEnv: env, webPushBridge: env),
       textScale: textScale,
     ));
     await tester.pumpAndSettle();

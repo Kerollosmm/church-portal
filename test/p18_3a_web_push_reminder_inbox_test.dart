@@ -55,7 +55,7 @@ class _MemInstallEnv implements InstallEnv {
   void remove(String key) => store.remove(key);
 }
 
-class _FakePushEnv implements PushEnv {
+class _FakePushEnv implements PushEnv, WebPushBridge {
   String _perm;
   String? token;
   Future<String?> Function()? onEnableAndGetToken;
@@ -183,6 +183,7 @@ Widget _buildRouterApp({
     overrides: [
       repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
       pushEnvProvider.overrideWithValue(pushEnv),
+      webPushBridgeProvider.overrideWithValue(pushEnv),
       installEnvProvider.overrideWithValue(installEnv),
       featuresStreamProvider.overrideWithStream((_) => Stream.value(features)),
       pushSettingsProvider.overrideWithValue(features.pushSettings),
@@ -369,10 +370,11 @@ void main() {
       final env = _FakePushEnv();
       addTearDown(env.dispose);
 
-      final emptyRepo = WebPushRepository(pushEnv: env, workerUrl: '');
-      final urlRepo = WebPushRepository(pushEnv: env, workerUrl: 'https://push.example.workers.dev/push-queue');
+      final emptyRepo = WebPushRepository(pushEnv: env, bridge: env, workerUrl: '');
+      final urlRepo = WebPushRepository(pushEnv: env, bridge: env, workerUrl: 'https://push.example.workers.dev/push-queue');
       final batchRepo = WebPushRepository(
         pushEnv: env,
+        bridge: env,
         workerUrl: '',
         batchWriter: (_, _, _, {bool isSetCount1 = false}) async {},
       );
@@ -394,6 +396,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: env,
+        bridge: env,
         batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
           writes.add(Map<String, dynamic>.from(queueData));
         },
@@ -425,7 +428,7 @@ void main() {
       final env = _FakePushEnv(token: 'tok_old');
       addTearDown(env.dispose);
 
-      final repo1 = WebPushRepository(pushEnv: env);
+      final repo1 = WebPushRepository(pushEnv: env, bridge: env);
       addTearDown(repo1.dispose);
       await repo1.enable(vapidKey: 'vapid');
       env.token = 'tok_new';
@@ -439,6 +442,7 @@ void main() {
       final writes = <Map<String, dynamic>>[];
       final repo2 = WebPushRepository(
         pushEnv: env,
+        bridge: env,
         batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
           writes.add(Map<String, dynamic>.from(queueData));
         },
@@ -470,6 +474,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: env,
+        bridge: env,
         batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
           writes.add(Map<String, dynamic>.from(queueData));
           if (writes.length == 1) {
@@ -520,6 +525,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: env,
+        bridge: env,
         batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
           writes.add(Map<String, dynamic>.from(queueData));
         },
@@ -564,6 +570,7 @@ void main() {
 
       final repo = WebPushRepository(
         pushEnv: env,
+        bridge: env,
         batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
           if (failWrites) throw UnsupportedError('simulated failure');
           writes.add(Map<String, dynamic>.from(queueData));
@@ -812,6 +819,7 @@ void main() {
       var failWrites = false;
       final repo = WebPushRepository(
         pushEnv: failEnv,
+        bridge: failEnv,
         batchWriter: (_, _, _, {bool isSetCount1 = false}) async {
           if (failWrites) throw UnsupportedError('simulated write failure');
         },
@@ -952,6 +960,7 @@ void main() {
         overrides: [
           repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
           pushEnvProvider.overrideWithValue(env),
+          webPushBridgeProvider.overrideWithValue(env),
           installEnvProvider.overrideWithValue(installEnv),
           featuresStreamProvider.overrideWithStream((_) => featuresCtrl.stream),
           nowProvider.overrideWith((_) => Stream.value(now)),

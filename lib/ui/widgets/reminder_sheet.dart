@@ -8,6 +8,7 @@ import '../../core/launch.dart';
 import '../../core/l10n.dart';
 import '../../core/push_env.dart';
 import '../../core/theme.dart';
+import '../../core/web_push_bridge.dart';
 import '../../data/error_reporting.dart';
 import '../../data/reminder_store.dart';
 import '../../data/web_push_repository.dart' deferred as web_push;
@@ -807,7 +808,8 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     setState(() => _enabling = true);
 
     try {
-      final granted = await _ensurePermissionGranted(pushEnv);
+      final bridge = ref.read(webPushBridgeProvider);
+      final granted = await _ensurePermissionGranted(bridge);
       if (!mounted || !context.mounted) return;
       if (!granted) {
         setState(() => _enabling = false);
@@ -834,6 +836,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
       final outcome = await _syncAfterReminderSaved(
         web: web,
         pushEnv: pushEnv,
+        bridge: bridge,
         pushSettings: currentPushSettings,
         lang: lang,
       );
@@ -853,9 +856,9 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     }
   }
 
-  Future<bool> _ensurePermissionGranted(PushEnv pushEnv) async {
+  Future<bool> _ensurePermissionGranted(WebPushBridge bridge) async {
     if (ref.read(pushPermissionProvider) == 'granted') return true;
-    final res = await pushEnv.requestPermission();
+    final res = await bridge.requestPermission();
     if (mounted) ref.invalidate(pushPermissionProvider);
     return res == 'granted';
   }
@@ -890,6 +893,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
   Future<_ReminderWebSyncOutcome> _syncAfterReminderSaved({
     required bool web,
     required PushEnv pushEnv,
+    required WebPushBridge bridge,
     required PushSettings pushSettings,
     required String lang,
   }) async {
@@ -900,6 +904,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     try {
       return await _syncWebPushOnEnable(
         pushEnv,
+        bridge,
         pushSettings,
         lang: lang,
       );
@@ -911,9 +916,10 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
 
   Future<bool> _ensureWebToken(
     PushEnv pushEnv,
+    WebPushBridge bridge,
     PushSettings pushSettings,
   ) async {
-    final repo = web_push.WebPushRepository.sharedFor(pushEnv, now: _readLiveNow);
+    final repo = web_push.WebPushRepository.sharedFor(pushEnv, bridge: bridge, now: _readLiveNow);
     if (repo.syncedToken != null) return true;
     if (pushSettings.vapidKey.trim().isEmpty) return false;
     final token = await repo.enable(vapidKey: pushSettings.vapidKey);
@@ -932,6 +938,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
 
   Future<_ReminderWebSyncOutcome> _syncWebPushOnEnable(
     PushEnv pushEnv,
+    WebPushBridge bridge,
     PushSettings pushSettings, {
     required String lang,
   }) async {
@@ -948,7 +955,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
           ? _ReminderWebSyncOutcome.dismissed
           : _ReminderWebSyncOutcome.enableFailed;
     }
-    final repo = web_push.WebPushRepository.sharedFor(pushEnv, now: _readLiveNow);
+    final repo = web_push.WebPushRepository.sharedFor(pushEnv, bridge: bridge, now: _readLiveNow);
     if (!repo.canWriteInEnvironment) return _ReminderWebSyncOutcome.ok;
     final hadTokenBefore = repo.syncedToken != null;
 
@@ -959,13 +966,13 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
       prefs = prefs.copyWith(lang: lang);
     }
 
-    if (!await _ensureWebToken(pushEnv, pushSettings)) {
+    if (!await _ensureWebToken(pushEnv, bridge, pushSettings)) {
       return _ReminderWebSyncOutcome.enableFailed;
     }
 
     final livePrefs = _readLivePrefs(fallback: prefs);
     if (!hadTokenBefore && livePrefs.types.isNotEmpty) {
-      unawaited(pushEnv.syncQuietHours(
+      unawaited(bridge.syncQuietHours(
         enabled: livePrefs.quietHoursEnabled,
         start: livePrefs.quiet.from,
         end: livePrefs.quiet.to,

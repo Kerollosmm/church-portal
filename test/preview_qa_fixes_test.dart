@@ -5,6 +5,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:church_portal/core/launch.dart';
 import 'package:church_portal/core/push_env.dart';
+import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/content_repository.dart';
@@ -91,7 +92,7 @@ class _TestContactRepository extends SeedRepository {
   }
 }
 
-class _FakePushEnv extends PushEnv {
+class _FakePushEnv extends PushEnv implements WebPushBridge {
   @override
   bool get isSupported => true;
   @override

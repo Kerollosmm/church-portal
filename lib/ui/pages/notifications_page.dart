@@ -10,11 +10,13 @@ import '../../core/document_title.dart';
 import '../../core/l10n.dart';
 import '../../core/push_env.dart';
 import '../../core/theme.dart';
+import '../../core/web_push_bridge.dart';
 import '../../data/error_reporting.dart';
 import '../../data/web_push_repository.dart' deferred as web_push;
 import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart' show parseHm;
+import '../../domain/notify_type_meta.dart';
 import '../../domain/reminders.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
@@ -197,6 +199,7 @@ class NotificationsPage extends ConsumerStatefulWidget {
 class _NotificationsPageState extends ConsumerState<NotificationsPage> with WidgetsBindingObserver {
   dynamic _webPushRepo;
   PushEnv? _webPushEnv;
+  WebPushBridge? _webPushBridge;
   Future<bool>? _syncInFlight;
   bool _copyFailed = false;
 
@@ -230,7 +233,8 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         );
         if (!loaded || !mounted) return;
         try {
-          final repo = _repoFor(pushEnv);
+          final bridge = ref.read(webPushBridgeProvider);
+          final repo = _repoFor(pushEnv, bridge);
           if (!repo.canWriteInEnvironment) return;
           final reminders = mounted ? ref.read(userRemindersProvider) : <Reminder>[];
           await repo.resumePendingSync(prefs: prefs, reminders: reminders);
@@ -268,10 +272,11 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
     super.dispose();
   }
 
-  dynamic _repoFor(PushEnv pushEnv) {
-    if (_webPushRepo == null || !identical(_webPushEnv, pushEnv)) {
+  dynamic _repoFor(PushEnv pushEnv, WebPushBridge bridge) {
+    if (_webPushRepo == null || !identical(_webPushEnv, pushEnv) || !identical(_webPushBridge, bridge)) {
       _webPushEnv = pushEnv;
-      _webPushRepo = web_push.WebPushRepository.sharedFor(pushEnv);
+      _webPushBridge = bridge;
+      _webPushRepo = web_push.WebPushRepository.sharedFor(pushEnv, bridge: bridge);
     }
     return _webPushRepo;
   }
@@ -344,6 +349,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
     // Capture fallback snapshots synchronously before any await so unmounting
     // mid-flight never aborts the server sync or touches a disposed WidgetRef.
     final fallbackLang = _currentLang(context);
+    final bridge = ref.read(webPushBridgeProvider);
     final PushPrefs fallbackPrefs = overridePrefs ?? ref.read(pushPrefsProvider);
     final List<Reminder> fallbackReminders = ref.read(userRemindersProvider);
     final prev = _syncInFlight;
@@ -356,6 +362,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
       return _syncWebPushSerialized(
         ref,
         pushEnv,
+        bridge,
         pushSettings,
         fallbackLang: fallbackLang,
         fallbackPrefs: fallbackPrefs,
@@ -380,6 +387,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
   Future<bool> _syncWebPushSerialized(
     WidgetRef ref,
     PushEnv pushEnv,
+    WebPushBridge bridge,
     PushSettings pushSettings, {
     required String fallbackLang,
     required PushPrefs fallbackPrefs,
@@ -398,7 +406,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
       return false;
     }
     try {
-      final repo = _repoFor(pushEnv);
+      final repo = _repoFor(pushEnv, bridge);
       if (!repo.canWriteInEnvironment) return true;
       final hadTokenBefore = repo.syncedToken != null;
       final liveLang = mounted && context.mounted ? _currentLang(context) : fallbackLang;
@@ -443,7 +451,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
 
       if (repo.syncedToken != null) {
         if (!hadTokenBefore) {
-          unawaited(pushEnv.syncQuietHours(
+          unawaited(bridge.syncQuietHours(
             enabled: prefs.quietHoursEnabled,
             start: prefs.quiet.from,
             end: prefs.quiet.to,
@@ -683,7 +691,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
 
           if (web) ...[
             const SizedBox(height: 28),
-            _WebPushInboxSection(pushEnv: pushEnv, isWeb: web),
+            _WebPushInboxSection(bridge: ref.watch(webPushBridgeProvider), isWeb: web),
           ],
 
           const SizedBox(height: 32),
@@ -961,7 +969,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                         });
                         String res;
                         try {
-                          res = await pushEnv.requestPermission();
+                          res = await ref.read(webPushBridgeProvider).requestPermission();
                         } catch (_) {
                           res = 'default';
                         }
@@ -1056,16 +1064,17 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                 icon: const Icon(Icons.notifications_none, size: 16),
                 label: Text(context.tr('notificationsTestButton'), style: const TextStyle(fontSize: 12)),
                 onPressed: () async {
+                  final bridge = ref.read(webPushBridgeProvider);
                   final title = context.isAr ? 'اختبار الإشعارات' : 'Notification Test';
                   final ok = isWeb
-                      ? await pushEnv.showSwTestNotification(
+                      ? await bridge.showSwTestNotification(
                           title: title,
                           body: context.isAr
                               ? 'إشعار تجريبي يعمل بنجاح على هذا المتصفح'
                               : 'Test notification received successfully on this browser',
                           link: '/notifications',
                         )
-                      : await pushEnv.showLocalNotification(
+                      : await bridge.showLocalNotification(
                           title,
                           context.isAr
                               ? 'تم إرسال إشعار تجريبي بنجاح على هذا الجهاز'
@@ -1184,7 +1193,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         if (turnOn && permState != PushPermissionState.granted) {
           if (isWeb) {
             if (!pushSettings.canRequestPermission) return;
-            final res = await pushEnv.requestPermission();
+            final res = await ref.read(webPushBridgeProvider).requestPermission();
             if (!mounted) return;
             if (res == 'granted') {
               prefsNotifier.toggleType(type);
@@ -1206,7 +1215,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               }
             }
           } else {
-            final res = await pushEnv.requestPermission();
+            final res = await ref.read(webPushBridgeProvider).requestPermission();
             if (!mounted) return;
             if (res == 'granted') {
               prefsNotifier.toggleType(type);
@@ -1452,9 +1461,9 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
 }
 
 class _WebPushInboxSection extends StatefulWidget {
-  final PushEnv pushEnv;
+  final WebPushBridge bridge;
   final bool isWeb;
-  const _WebPushInboxSection({required this.pushEnv, required this.isWeb});
+  const _WebPushInboxSection({required this.bridge, required this.isWeb});
 
   @override
   State<_WebPushInboxSection> createState() => _WebPushInboxSectionState();
@@ -1474,7 +1483,7 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
   @override
   void didUpdateWidget(covariant _WebPushInboxSection oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.pushEnv, widget.pushEnv)) {
+    if (!identical(oldWidget.bridge, widget.bridge)) {
       _sub?.cancel();
       _sub = null;
       _loading = true;
@@ -1485,7 +1494,7 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
 
   void _bindAndLoad() {
     _load();
-    _sub = widget.pushEnv.inboxEvents.listen((item) {
+    _sub = widget.bridge.inboxEvents.listen((item) {
       if (!mounted) return;
       setState(() {
         _items = _prependDeduplicated(_items, item);
@@ -1522,17 +1531,17 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
   }
 
   Future<void> _load() async {
-    final env = widget.pushEnv;
+    final bridge = widget.bridge;
     try {
-      final res = await env.readInbox();
-      if (mounted && identical(widget.pushEnv, env)) {
+      final res = await bridge.readInbox();
+      if (mounted && identical(widget.bridge, bridge)) {
         setState(() {
           _items = _deduplicateItems([..._items, ...res]);
           _loading = false;
         });
       }
     } catch (_) {
-      if (mounted && identical(widget.pushEnv, env)) {
+      if (mounted && identical(widget.bridge, bridge)) {
         setState(() => _loading = false);
       }
     }
@@ -1545,7 +1554,7 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
       body: context.tr('notificationsConfirmInboxClearBody'),
     );
     if (!confirmed || !mounted) return;
-    await widget.pushEnv.clearInbox();
+    await widget.bridge.clearInbox();
     if (mounted) {
       setState(() {
         _items = const [];
