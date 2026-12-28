@@ -1597,10 +1597,8 @@ void main() {
           // TopUtilityBar is hidden on landscape < 420 px
           expect(find.byType(TopUtilityBar), findsNothing);
 
-          // InstallBanner renders collapsed
-          final bannerFinder = find.byType(InstallBanner);
-          expect(bannerFinder, findsOneWidget);
-          expect(tester.getSize(bannerFinder).height, 0.0);
+          // InstallBanner is deferred and not mounted on landscape < 420 px
+          expect(find.byType(InstallBanner), findsNothing);
 
           // At 740 x 420, TopUtilityBar is shown again
           tester.view.physicalSize = const Size(740, 420);
