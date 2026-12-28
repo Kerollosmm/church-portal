@@ -517,7 +517,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: _askMaxContentWidth),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(wide ? 24 : 16, wide ? 12 : 8, wide ? 24 : 16, wide ? 14 : 10),
+              padding: EdgeInsets.fromLTRB(wide ? 24 : 16, wide ? 12 : 8, wide ? 24 : 16, wide ? 12 : 8),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -609,6 +609,20 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                 icon: const Icon(Icons.send_rounded),
               ),
             ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              context.tr('askDisclaimer'),
+              key: const Key('askDisclaimerCaption'),
+              softWrap: true,
+              textAlign: TextAlign.start,
+              style: TextStyle(
+                color: poster.parchmentMuted,
+                fontSize: 12,
+                height: 1.35,
+              ),
+            ),
           ),
                 ],
               ),
