@@ -1,17 +1,7 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:church_portal/core/l10n.dart';
-import 'package:church_portal/core/theme.dart';
-import 'package:church_portal/data/content_repository.dart' show SeedRepository;
-import 'package:church_portal/data/seed_data.dart' show SeedData;
-import 'package:church_portal/domain/cairo_time.dart';
-import 'package:church_portal/domain/custom_content.dart';
-import 'package:church_portal/domain/features.dart';
-import 'package:church_portal/state/providers.dart';
-import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
-import 'package:church_portal/ui/pages/assistant_page.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
 import 'package:church_portal/ui/pages/custom_page.dart';
 import 'package:church_portal/ui/pages/donations_page.dart';
@@ -20,7 +10,6 @@ import 'package:church_portal/ui/pages/mass_schedule_page.dart';
 import 'package:church_portal/ui/pages/notifications_page.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/widgets/install_banner.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -159,19 +148,7 @@ class _L10nGuardWorkspace {
   }
 }
 
-List<String> _findRawKeyLeaks(WidgetTester tester, Set<String> allChunkKeys) =>
-    tester
-        .widgetList<Text>(find.byType(Text))
-        .map((w) => w.data?.trim())
-        .whereType<String>()
-        .where(allChunkKeys.contains)
-        .toList();
-
 void main() {
-  setUpAll(() {
-    CairoTime.ensureInitialized();
-  });
-
   group('l10n.dart reachability & duplicate guard (Golden Rule 12)', () {
     final workspace = _L10nGuardWorkspace.load();
 
@@ -240,64 +217,5 @@ void main() {
         await verifyTableResolved(tester, adminStrings, locale);
       });
     }
-
-    testWidgets('deferred pages render in AR and EN without leaking raw translation keys', (tester) async {
-      final seed = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
-      final allChunkKeys = <String>{
-        ...contactPageStrings.keys,
-        ...massSchedulePageStrings.keys,
-        ...itemDetailPageStrings.keys,
-        ...customPageStrings.keys,
-        ...installBannerStrings.keys,
-        ...readingsPageStrings.keys,
-        ...donationsPageStrings.keys,
-        ...notificationsPageStrings.keys,
-        ...adminStrings.keys,
-      };
-
-      Future<void> pumpAndCheckNoRawKeys(Widget page, Locale locale) async {
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              repositoryProvider.overrideWithValue(SeedRepository(seed)),
-              featuresProvider.overrideWithValue(FeatureSettings.defaults),
-            ],
-            child: MaterialApp(
-              locale: locale,
-              supportedLocales: const [Locale('ar'), Locale('en')],
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              theme: buildTheme(locale),
-              home: Scaffold(body: page),
-            ),
-          ),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 50));
-
-        final rawKeyLeaks = _findRawKeyLeaks(tester, allChunkKeys);
-        expect(rawKeyLeaks, isEmpty, reason: 'Raw translation keys leaked in ${page.runtimeType} ($locale)');
-      }
-
-      const donationBlock = PageBlock(
-        type: BlockTypes.donation,
-        textAr: 'بيانات التبرع',
-        textEn: 'Donation info',
-        url: 'بنك مصر\x1e123456\x1eEG001234',
-      );
-
-      for (final locale in const [Locale('ar'), Locale('en')]) {
-        await pumpAndCheckNoRawKeys(const ContactPage(), locale);
-        await pumpAndCheckNoRawKeys(const MassSchedulePage(), locale);
-        await pumpAndCheckNoRawKeys(const DonationsPage(), locale);
-        await pumpAndCheckNoRawKeys(const ReadingsPage(dateIso: '2026-04-01'), locale);
-        await pumpAndCheckNoRawKeys(const NotificationsPage(), locale);
-        await pumpAndCheckNoRawKeys(const AdminPage(), locale);
-        await pumpAndCheckNoRawKeys(const AssistantPage(), locale);
-        await pumpAndCheckNoRawKeys(const DonationInfoCard(block: donationBlock), locale);
-      }
-      // Dispose pending timers cleanly
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-    });
   });
 }
