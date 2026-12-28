@@ -251,16 +251,16 @@ bool startsRtl(String s) {
 final arabicScriptRe = RegExp(r'[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]');
 final _mdLinkRe = RegExp(r'\[([^\[\]]+)\]\(([^()\r\n]+)\)');
 final _bareUrlRe = RegExp(
-  r'(?<![A-Za-z0-9_+.-]:)(?<![A-Za-z0-9_])(https?://[^\s<>]+)',
+  r'(?<![A-Za-z0-9_+.-]:)(?<![A-Za-z0-9])(?<![A-Za-z0-9]__?)(https?://[^\s<>`]+)',
   caseSensitive: false,
 );
 final _bareRouteRe = RegExp(
-  r'(?<![A-Za-z0-9_/.:(])(/(?:mass-schedule|readings?(?:/(?:\d{4}-\d{2}-\d{2}|[Tt][Oo][Dd][Aa][Yy]|[Yy]{4}-[Mm]{2}-[Dd]{2}))?|church-education|church-activities|public-services|about|contact|news|donations|notifications|search|(?:section|page)/[A-Za-z0-9_-]+))(?![A-Za-z0-9_/-])',
+  r'(?<![A-Za-z0-9_/.:])(/(?:mass-schedule|readings?(?:/(?:\d{4}-\d{2}-\d{2}|[Tt][Oo][Dd][Aa][Yy]|[Yy]{4}-[Mm]{2}-[Dd]{2}))?|church-education|church-activities|public-services|about|contact|news|donations|notifications|search|(?:section|page)/[A-Za-z0-9_-]+))(?![A-Za-z0-9_/-])',
 );
 final _readingsAliasRe = RegExp(r'^/readings?(?:/(\d{4}-\d{2}-\d{2}|today|yyyy-mm-dd))?/?$', caseSensitive: false);
 final _isoDateOnlyRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
 final _barePhoneOrTelRe = RegExp(
-  r'(?<![A-Za-z0-9_/.:])(tel:\+?[0-9٠-٩](?:[ \-().]?[0-9٠-٩]){2,})|(?<![0-9٠-٩A-Za-z:/])(\+[0-9٠-٩]{1,3}(?:[\s\-().]?[0-9٠-٩]){6,13}|(?:01|٠١)[0125٠١٢٥](?:[\s\-]?[0-9٠-٩]){8}|(?:0|٠)[2-9٢-٩](?:[\s\-]?[0-9٠-٩]){7,8})(?![0-9٠-٩A-Za-z:/])',
+  r'(?<![A-Za-z0-9_/.:])(tel:\+?[0-9٠-٩](?:[ \-().]?[0-9٠-٩]){2,})|(?<![0-9٠-٩A-Za-z:/])(\+[0-9٠-٩]{1,3}(?:[ \t\-().]?[0-9٠-٩]){6,13}|(?:01|٠١)[0125٠١٢٥](?:[ \t\-]?[0-9٠-٩]){8}|(?:0|٠)[2-9٢-٩](?:[ \t\-]?[0-9٠-٩]){7,8})(?![0-9٠-٩A-Za-z:/])',
   caseSensitive: false,
 );
 final _amRe = RegExp(r'(\d{1,2}(?::\d{2})?)\s*AM\b', caseSensitive: false);
@@ -278,7 +278,7 @@ const _portalHosts = <String>{
   'asafra-church-portal.web.app',
 };
 
-const _trailingUrlPunct = '.,;:!?،؛؟»«”"“\'\\]}>…';
+const _trailingUrlPunct = '.,;:!?،؛؟»«”"“\'\\]}>…*`';
 
 const _routeLabels = <String, (String, String)>{
   '/mass-schedule': ('جدول القداسات والمواسم', 'Mass schedule'),
@@ -560,6 +560,18 @@ String _formatExternalOrRewrittenUrl(
   return '[$label]($cleanUrl)';
 }
 
+int _countLeadingUnderscores(String s) {
+  var count = 0;
+  var i = s.length - 1;
+  while (i >= 0 && s[i] == '_') {
+    count++;
+    i--;
+  }
+  if (count == 0) return 0;
+  if (i >= 0 && _isWordChar(s[i])) return 0;
+  return count;
+}
+
 String _expandBareUrls(
   String chunk, {
   required bool arabic,
@@ -571,11 +583,37 @@ String _expandBareUrls(
   for (final m in _bareUrlRe.allMatches(chunk)) {
     out.write(chunk.substring(cursor, m.start));
     final raw = m.group(1)!;
-    final split = _splitTrailingUrlPunct(raw);
+    var split = _splitTrailingUrlPunct(raw);
+    final leadingUnderscores = _countLeadingUnderscores(out.toString());
+    if (leadingUnderscores > 0 && split.url.endsWith('_')) {
+      var stripped = 0;
+      var url = split.url;
+      while (stripped < leadingUnderscores && url.endsWith('_')) {
+        url = url.substring(0, url.length - 1);
+        stripped++;
+      }
+      final resplit = _splitTrailingUrlPunct(url);
+      split = (url: resplit.url, trailing: '${resplit.trailing}${'_' * stripped}${split.trailing}');
+    }
     final safe = safeLinkTarget(split.url);
+    var nextCursor = m.end;
     if (safe == null) {
       out.write(raw);
     } else {
+      // Unwrap enclosing backtick pair(s) so _inline parses the generated link
+      // instead of rendering it verbatim as a code span.
+      var prefix = out.toString();
+      var unwrapped = false;
+      while (prefix.endsWith('`') && nextCursor < chunk.length && chunk[nextCursor] == '`') {
+        prefix = prefix.substring(0, prefix.length - 1);
+        nextCursor++;
+        unwrapped = true;
+      }
+      if (unwrapped) {
+        out
+          ..clear()
+          ..write(prefix);
+      }
       out
         ..write(_formatExternalOrRewrittenUrl(
           safe,
@@ -586,7 +624,7 @@ String _expandBareUrls(
         ))
         ..write(split.trailing);
     }
-    cursor = m.end;
+    cursor = nextCursor;
   }
   out.write(chunk.substring(cursor));
   return out.toString();
