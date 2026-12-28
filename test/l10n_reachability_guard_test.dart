@@ -24,16 +24,30 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+const _uiOrCorePrefixes = ['lib/ui/', 'lib/core/'];
+const _dynamicKeyPrefixes = ['opt_', 'accent_'];
+
+final _tableDeclRe = RegExp(
+  r'const Map<String, List<String>> (\w+)\s*=\s*\{(.*?)\n\};',
+  dotAll: true,
+);
+final _tableKeyRe = RegExp(r"^\s*'([^']+)':\s*\[", multiLine: true);
+
+bool _isUiOrCorePath(String path) {
+  if (path == 'lib/router.dart') return true;
+  return _uiOrCorePrefixes.any(path.startsWith);
+}
+
+bool _isDynamicPrefixKey(String key) => _dynamicKeyPrefixes.any(key.startsWith);
+
 Map<String, String> _parseStringTable(String source, String mapName) {
   final re = RegExp('const Map<String, List<String>> $mapName\\s*=\\s*\\{(.*?)\\n\\};', dotAll: true);
   final match = re.firstMatch(source);
   if (match == null) return const {};
   final body = match.group(1)!;
-  final out = <String, String>{};
-  for (final km in RegExp(r"^\s*'([^']+)':\s*\[", multiLine: true).allMatches(body)) {
-    out[km.group(1)!] = km.group(0)!;
-  }
-  return out;
+  return {
+    for (final km in _tableKeyRe.allMatches(body)) km.group(1)!: km.group(0)!,
+  };
 }
 
 List<File> _allDartFiles(String root) => Directory(root)
@@ -42,6 +56,71 @@ List<File> _allDartFiles(String root) => Directory(root)
     .where((f) => f.path.endsWith('.dart'))
     .toList()
   ..sort((a, b) => a.path.compareTo(b.path));
+
+List<String> _findTableDuplicates(
+  String filePath,
+  String tableName,
+  String body,
+  Set<String> mainTableKeys,
+) =>
+    _tableKeyRe
+        .allMatches(body)
+        .map((km) => km.group(1)!)
+        .where(mainTableKeys.contains)
+        .map((k) => '$filePath:$tableName -> $k')
+        .toList();
+
+List<String> _findFileDuplicates(
+  String filePath,
+  String source,
+  Set<String> mainTableKeys,
+) {
+  final duplicates = <String>[];
+  for (final m in _tableDeclRe.allMatches(source)) {
+    duplicates.addAll(_findTableDuplicates(filePath, m.group(1)!, m.group(2)!, mainTableKeys));
+  }
+  return duplicates;
+}
+
+bool _fileReferencesKey(String path, String source, String escaped, RegExp literalRe) {
+  if (!literalRe.hasMatch(source)) return false;
+  if (_isUiOrCorePath(path)) return true;
+  final trCallRe = RegExp('(?:\\.tr|trOrNull|LocalizedMessage)\\s*\\(\\s*[\'"]$escaped[\'"]');
+  return trCallRe.hasMatch(source);
+}
+
+bool _isKeyReachable(String key, String l10nAfterMap, Map<String, String> libContents) {
+  if (_isDynamicPrefixKey(key)) return true;
+  final escaped = RegExp.escape(key);
+  final literalRe = RegExp('[\'"]$escaped[\'"]');
+  if (literalRe.hasMatch(l10nAfterMap)) return true;
+  return libContents.entries.any((e) => _fileReferencesKey(e.key, e.value, escaped, literalRe));
+}
+
+List<String> _matchingUiFiles(RegExp literalRe, Map<String, String> libContents) =>
+    libContents.entries
+        .where((e) => _isUiOrCorePath(e.key))
+        .where((e) => literalRe.hasMatch(e.value))
+        .map((e) => e.key)
+        .toList();
+
+String? _adminOnlyKeyViolation(String key, String l10nAfterMap, Map<String, String> libContents) {
+  if (_isDynamicPrefixKey(key)) return null;
+  final literalRe = RegExp('[\'"]${RegExp.escape(key)}[\'"]');
+  if (literalRe.hasMatch(l10nAfterMap)) return null;
+  final uiFiles = _matchingUiFiles(literalRe, libContents);
+  if (uiFiles.isEmpty) return null;
+  if (!uiFiles.every((p) => p.startsWith('lib/ui/admin/'))) return null;
+  return '$key (${uiFiles.join(', ')})';
+}
+
+List<String> _findRawKeyLeaks(WidgetTester tester, Set<String> allChunkKeys) =>
+    tester
+        .widgetList<Text>(find.byType(Text))
+        .map((w) => w.data?.trim())
+        .whereType<String>()
+        .where(allChunkKeys.contains)
+        .toList();
 
 void main() {
   setUpAll(() {
@@ -62,64 +141,24 @@ void main() {
 
     test('zero duplicate keys between _strings and any deferred chunk table', () {
       final duplicates = <String>[];
-      final tableRe = RegExp(r'const Map<String, List<String>> (\w+)\s*=\s*\{(.*?)\n\};', dotAll: true);
-      for (final entry in libContents.entries) {
-        if (!entry.key.startsWith('lib/ui/')) continue;
-        for (final m in tableRe.allMatches(entry.value)) {
-          final tableName = m.group(1)!;
-          final body = m.group(2)!;
-          for (final km in RegExp(r"^\s*'([^']+)':\s*\[", multiLine: true).allMatches(body)) {
-            final k = km.group(1)!;
-            if (mainTableKeys.contains(k)) {
-              duplicates.add('${entry.key}:$tableName -> $k');
-            }
-          }
-        }
+      for (final entry in libContents.entries.where((e) => e.key.startsWith('lib/ui/'))) {
+        duplicates.addAll(_findFileDuplicates(entry.key, entry.value, mainTableKeys));
       }
       expect(duplicates, isEmpty, reason: 'Keys in _strings must not be duplicated in deferred chunk tables');
     });
 
     test('zero dead keys in lib/core/l10n.dart _strings', () {
-      final dead = <String>[];
-      for (final key in mainTableKeys) {
-        // Dynamic prefix keys are resolved via 'opt_$v' / 'accent_$v'.
-        if (key.startsWith('opt_') || key.startsWith('accent_')) continue;
-        final escaped = RegExp.escape(key);
-        final literalRe = RegExp('[\'"]$escaped[\'"]');
-        if (literalRe.hasMatch(l10nAfterMap)) continue;
-        // Require at least one UI/core/router/state caller (not solely a Firestore field name in models/push/etc.).
-        final hasUiOrTrCaller = libContents.entries.any((e) {
-          if (!literalRe.hasMatch(e.value)) return false;
-          if (e.key.startsWith('lib/ui/') || e.key.startsWith('lib/core/') || e.key == 'lib/router.dart') {
-            return true;
-          }
-          // Domain/state files returning l10n keys directly (e.g. LocalizedMessage / tr).
-          return RegExp('(?:\\.tr|trOrNull|LocalizedMessage)\\s*\\(\\s*[\'"]$escaped[\'"]').hasMatch(e.value);
-        });
-        if (!hasUiOrTrCaller) {
-          dead.add(key);
-        }
-      }
+      final dead = mainTableKeys
+          .where((key) => !_isKeyReachable(key, l10nAfterMap, libContents))
+          .toList();
       expect(dead, isEmpty, reason: 'Dead l10n keys with no UI/l10n caller must not remain in lib/core/l10n.dart');
     });
 
     test('zero admin-only keys remain in lib/core/l10n.dart _strings', () {
-      final adminOnly = <String>[];
-      for (final key in mainTableKeys) {
-        if (key.startsWith('opt_') || key.startsWith('accent_')) continue;
-        final escaped = RegExp.escape(key);
-        final literalRe = RegExp('[\'"]$escaped[\'"]');
-        if (literalRe.hasMatch(l10nAfterMap)) continue;
-        final uiFiles = libContents.entries
-            .where((e) =>
-                (e.key.startsWith('lib/ui/') || e.key.startsWith('lib/core/') || e.key == 'lib/router.dart') &&
-                literalRe.hasMatch(e.value))
-            .map((e) => e.key)
-            .toList();
-        if (uiFiles.isNotEmpty && uiFiles.every((p) => p.startsWith('lib/ui/admin/'))) {
-          adminOnly.add('$key (${uiFiles.join(', ')})');
-        }
-      }
+      final adminOnly = mainTableKeys
+          .map((key) => _adminOnlyKeyViolation(key, l10nAfterMap, libContents))
+          .whereType<String>()
+          .toList();
       expect(
         adminOnly,
         isEmpty,
@@ -202,13 +241,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
-        final rawKeyLeaks = <String>[];
-        for (final w in tester.widgetList<Text>(find.byType(Text))) {
-          final data = w.data?.trim();
-          if (data != null && data.isNotEmpty && allChunkKeys.contains(data)) {
-            rawKeyLeaks.add(data);
-          }
-        }
+        final rawKeyLeaks = _findRawKeyLeaks(tester, allChunkKeys);
         expect(rawKeyLeaks, isEmpty, reason: 'Raw translation keys leaked in ${page.runtimeType} ($locale)');
       }
 
