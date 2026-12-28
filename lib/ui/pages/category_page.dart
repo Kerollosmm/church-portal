@@ -215,6 +215,14 @@ class EntryCard extends ConsumerWidget {
     // The item's own style, else the category's default (ADR-023).
     final style = e.imageStyle.isNotEmpty ? e.imageStyle : category.imageStyle;
     final linkLabel = context.pick(e.externalLabelAr.trim(), e.externalLabelEn.trim());
+    final features = ref.watch(featuresProvider);
+    final slugs = watchCustomLinkSlugs(ref, features, [e.externalUrl]);
+    final resolvedLink = resolvePublicLink(
+      e.externalUrl,
+      features: features,
+      pageSlugs: slugs.pageSlugs,
+      categorySlugs: slugs.categorySlugs,
+    );
     final primary = context.pal.primary;
     return PosterSurfaceCard(
       key: Key('entry-${e.id}'),
@@ -247,7 +255,7 @@ class EntryCard extends ConsumerWidget {
               const SizedBox(height: Space.s),
               Text(desc, style: const TextStyle(height: 1.7)),
             ],
-            if (e.contactPhone.isNotEmpty || e.externalUrl.isNotEmpty) ...[
+            if (e.contactPhone.isNotEmpty || resolvedLink != null) ...[
               const SizedBox(height: 8),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 if (e.contactPhone.isNotEmpty)
@@ -264,15 +272,15 @@ class EntryCard extends ConsumerWidget {
                       semanticLabel: actionSemanticLabel(context.tr('whatsapp'), title),
                       color: whatsappGreen,
                       onTap: () => openWhatsApp(e.contactPhone)),
-                if (e.externalUrl.isNotEmpty)
+                if (resolvedLink != null)
                   ActionChipButton(
-                      icon: isInternalAppLink(e.externalUrl)
+                      icon: isInternalAppLink(resolvedLink)
                           ? Icons.arrow_forward_rounded
                           : Icons.open_in_new_rounded,
                       label: linkLabel.isEmpty ? context.tr('learnMore') : linkLabel,
                       semanticLabel: actionSemanticLabel(linkLabel.isEmpty ? context.tr('learnMore') : linkLabel, title),
                       color: context.pal.bar,
-                      onTap: () => openLink(context, e.externalUrl)),
+                      onTap: () => openLink(context, resolvedLink)),
               ]),
             ],
           ]),
