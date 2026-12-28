@@ -1,8 +1,8 @@
 import 'package:timezone/timezone.dart' as tz;
 
 import 'cairo_time.dart';
-import 'coptic_calendar.dart' show holyWeekDayName;
 import 'models.dart';
+import 'occasion_theme.dart' show orthodoxEaster;
 import 'season_preset.dart' show PresetOption, SeasonPreset;
 
 /// A concrete liturgy occurrence on a given Cairo day.
@@ -92,8 +92,11 @@ DateTime? _pickEarliest(DateTime? current, DateTime? candidate) {
 }
 
 /// Whether [instant] falls in computed Holy Week (Palm Sunday–Bright Saturday, Cairo).
-bool isHolyWeekDate(DateTime instant) =>
-    holyWeekDayName(CairoTime.calendarDate(CairoTime.fromInstant(instant)), arabic: true) != null;
+bool isHolyWeekDate(DateTime instant) {
+  final d = CairoTime.calendarDate(CairoTime.fromInstant(instant));
+  final offset = DateTime.utc(d.year, d.month, d.day).difference(orthodoxEaster(d.year)).inDays;
+  return offset >= -7 && offset <= -1;
+}
 
 /// Whether meetings are paused at [instant] (computed Holy Week or active `hideMeetings` preset).
 bool isMeetingsPausedAt(DateTime instant, {SeasonPreset? preset}) {

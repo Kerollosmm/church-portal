@@ -150,9 +150,10 @@ void main() {
   });
 
   group('issue 13: Holy Week day names', () {
-    test('Palm Sunday … Joyous Saturday from the Easter computus', () {
+    test('Lazarus Saturday … Glorious Resurrection from the Easter computus', () {
       // Easter 2027 = 2 May.
       final names = {
+        DateTime.utc(2027, 4, 24): ('سبت لعازر', 'Lazarus Saturday'),
         DateTime.utc(2027, 4, 25): ('أحد الشعانين', 'Palm Sunday'),
         DateTime.utc(2027, 4, 26): ('اثنين البصخة', 'Holy Monday'),
         DateTime.utc(2027, 4, 27): ('ثلاثاء البصخة', 'Holy Tuesday'),
@@ -160,13 +161,14 @@ void main() {
         DateTime.utc(2027, 4, 29): ('خميس العهد', 'Covenant Thursday'),
         DateTime.utc(2027, 4, 30): ('الجمعة العظيمة', 'Good Friday'),
         DateTime.utc(2027, 5, 1): ('سبت النور', 'Joyous Saturday'),
+        DateTime.utc(2027, 5, 2): ('عيد القيامة المجيد', 'Glorious Resurrection'),
       };
       names.forEach((d, n) {
         expect(holyWeekDayName(d, arabic: true), n.$1);
         expect(holyWeekDayName(d, arabic: false), n.$2);
       });
-      expect(holyWeekDayName(DateTime.utc(2027, 5, 2), arabic: true), isNull, reason: 'Easter Sunday');
-      expect(holyWeekDayName(DateTime.utc(2027, 4, 24), arabic: true), isNull, reason: 'Lazarus Saturday');
+      expect(holyWeekDayName(DateTime.utc(2027, 4, 23), arabic: true), isNull, reason: 'Offset -9 (Friday before Lazarus Saturday)');
+      expect(holyWeekDayName(DateTime.utc(2027, 5, 3), arabic: true), isNull, reason: 'Offset +1 (Sham El-Nessim / Bright Monday)');
       // 2026: Easter 12 April → Good Friday 10 April.
       expect(holyWeekDayName(DateTime.utc(2026, 4, 10), arabic: true), 'الجمعة العظيمة');
     });
@@ -175,10 +177,13 @@ void main() {
       expect(liturgicalDayAt(cairo(2027, 4, 29, 18, 30)).label(arabic: true), 'ليلة الجمعة العظيمة 22 برموده 1743 ش');
       expect(liturgicalDayAt(cairo(2027, 4, 29, 18, 30)).label(arabic: false), 'Eve of Good Friday 22 Baramouda 1743 AM');
       expect(liturgicalDayAt(cairo(2027, 4, 29, 10)).label(arabic: true), 'خميس العهد 21 برموده 1743 ش');
+      expect(liturgicalDayAt(cairo(2027, 4, 23, 19)).label(arabic: true), startsWith('ليلة سبت لعازر'));
       expect(liturgicalDayAt(cairo(2027, 4, 24, 19)).label(arabic: true), startsWith('ليلة أحد الشعانين'));
-      // Outside Holy Week: unchanged.
+      expect(liturgicalDayAt(cairo(2027, 5, 1, 19)).label(arabic: true), startsWith('ليلة عيد القيامة المجيد'));
+      expect(liturgicalDayAt(cairo(2027, 5, 1, 19)).label(arabic: false), startsWith('Eve of Glorious Resurrection'));
+      // Outside Holy Week & Easter: unchanged.
       expect(liturgicalDayAt(cairo(2026, 11, 4, 10)).label(arabic: true), 'الأربعاء 25 بابه 1743 ش');
-      expect(liturgicalDayAt(cairo(2027, 5, 1, 19)).label(arabic: true), startsWith('ليلة الأحد'));
+      expect(liturgicalDayAt(cairo(2027, 5, 2, 19)).label(arabic: true), startsWith('ليلة الاثنين'));
     });
   });
 
