@@ -217,6 +217,12 @@ void _registerHighlightTargetTests() {
   });
 }
 
+bool _intersectsViewport(WidgetTester tester, Finder target) {
+  final viewport = tester.getRect(find.byType(Scrollable).first);
+  final bounds = tester.getRect(target);
+  return viewport.overlaps(bounds);
+}
+
 void _registerAboutTests() {
   group('/about lazy virtualization and jump chips', () {
     testWidgets('uses SliverList on normal visit and mounts Priests on demand when tapping jump chip', (tester) async {
@@ -240,21 +246,22 @@ void _registerAboutTests() {
 
       await tester.tap(find.byKey(const Key('aboutJump-priests')));
       await tester.pumpAndSettle();
-      final priestMountedAfterJump = find.text('Fr. Peter').evaluate().isNotEmpty;
-      final scrolledDown = tester.state<ScrollableState>(find.byType(Scrollable).first).position.pixels > 100;
+      final priest = find.text('Fr. Peter');
+      final priestMountedAfterJump = priest.evaluate().isNotEmpty;
+      final priestInViewport = priestMountedAfterJump && _intersectsViewport(tester, priest);
 
       expect(
         {
           'hasSliverList': hasSliverList,
           'priestUnmountedInitially': priestUnmountedInitially,
           'priestMountedAfterJump': priestMountedAfterJump,
-          'scrolledDown': scrolledDown,
+          'priestInViewport': priestInViewport,
         },
         {
           'hasSliverList': true,
           'priestUnmountedInitially': true,
           'priestMountedAfterJump': true,
-          'scrolledDown': true,
+          'priestInViewport': true,
         },
       );
     });
@@ -362,7 +369,7 @@ Future<void> _expectHighlightMountsTarget(
   await tester.pump(const Duration(seconds: 4));
   expect(target, findsOneWidget);
   expect(find.byKey(const Key('highlighted-target')), findsOneWidget);
-  expect(tester.state<ScrollableState>(find.byType(Scrollable).first).position.pixels, greaterThan(100));
+  expect(_intersectsViewport(tester, target), isTrue);
 }
 
 void _registerHighlightDeepLinkTests() {
