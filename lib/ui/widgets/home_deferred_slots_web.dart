@@ -7,9 +7,14 @@ import 'milestone_card.dart' deferred as milestone_card;
 
 /// Web implementation: keeps [map_embed] (and Flutter's PlatformView layer)
 /// isolated in a deferred JS chunk loaded only when Home's map section activates.
-Widget buildDeferredChurchMap({required ChurchSettings settings}) => DeferredLoader(
+Widget buildDeferredChurchMap({
+  required ChurchSettings settings,
+  Widget? loadingPlaceholder,
+}) =>
+    DeferredLoader(
       source: 'map_embed',
       loadLibrary: map_embed.loadLibrary,
+      loadingPlaceholder: loadingPlaceholder,
       builder: (_) => map_embed.ChurchMap(settings: settings),
     );
 
@@ -18,10 +23,12 @@ Widget buildDeferredChurchMap({required ChurchSettings settings}) => DeferredLoa
 Widget buildDeferredMilestoneGrid({
   required List<Milestone> items,
   required Widget Function(List<Widget> children) gridBuilder,
+  Widget? loadingPlaceholder,
 }) =>
     DeferredLoader(
       source: 'milestone_card',
       loadLibrary: milestone_card.loadLibrary,
+      loadingPlaceholder: loadingPlaceholder,
       builder: (_) => gridBuilder([
         for (final m in items) milestone_card.MilestoneCard(m, key: ValueKey('homeMilestone-${m.id}')),
       ]),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,6 +11,8 @@ import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
 import 'package:church_portal/ui/pages/not_found_page.dart';
+import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/widgets/deferred_loader.dart';
 import 'package:church_portal/ui/widgets/map_embed.dart';
 import 'package:church_portal/ui/widgets/milestone_card.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,28 +25,39 @@ SeedData _loadSeed() => SeedData(
 
 final _fixedNow = CairoTime.at(2026, 11, 1, 12 * 60);
 
+class _HomePumpConfig {
+  final Size surfaceSize;
+  final Locale locale;
+  final FeatureSettings features;
+  final bool settingsError;
+
+  const _HomePumpConfig({
+    this.surfaceSize = const Size(390, 844),
+    this.locale = const Locale('ar'),
+    this.features = FeatureSettings.defaults,
+    this.settingsError = false,
+  });
+}
+
 Future<SeedData> _pumpHome(
-  WidgetTester tester, {
-  Size surfaceSize = const Size(390, 844),
-  Locale locale = const Locale('ar'),
-  FeatureSettings features = FeatureSettings.defaults,
-  bool settingsError = false,
-}) async {
-  await tester.binding.setSurfaceSize(surfaceSize);
+  WidgetTester tester, [
+  _HomePumpConfig config = const _HomePumpConfig(),
+]) async {
+  await tester.binding.setSurfaceSize(config.surfaceSize);
   addTearDown(() => tester.binding.setSurfaceSize(null));
   final seed = _loadSeed();
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(seed)),
-        featuresProvider.overrideWithValue(features),
+        featuresProvider.overrideWithValue(config.features),
         nowProvider.overrideWith((_) => Stream.value(_fixedNow)),
-        if (settingsError)
+        if (config.settingsError)
           settingsProvider.overrideWithStream((_) => Stream.error(Exception('offline'))),
       ],
       child: MaterialApp(
-        locale: locale,
-        theme: buildTheme(locale),
+        locale: config.locale,
+        theme: buildTheme(config.locale),
         home: const Scaffold(body: HomePage()),
       ),
     ),
@@ -69,10 +83,12 @@ Future<void> _expectMapLoadsOnScroll(WidgetTester tester) async {
 Future<void> _expectMapErrorCard(WidgetTester tester) async {
   await _pumpHome(
     tester,
-    surfaceSize: const Size(800, 1400),
-    locale: const Locale('en'),
-    features: const FeatureSettings(homeOrder: [HomeBlocks.map]),
-    settingsError: true,
+    const _HomePumpConfig(
+      surfaceSize: Size(800, 1400),
+      locale: Locale('en'),
+      features: FeatureSettings(homeOrder: [HomeBlocks.map]),
+      settingsError: true,
+    ),
   );
   expect(find.byKey(const Key('homeMapError')), findsOneWidget);
   expect(find.byType(ChurchMap), findsNothing);
@@ -91,6 +107,40 @@ Future<void> _expectMilestonesLoadOnScroll(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(find.byKey(firstKey), findsOneWidget);
   expect(find.byType(MilestoneCard), findsWidgets);
+}
+
+Future<void> _expectCustomLoadingPlaceholderAndRetry(WidgetTester tester) async {
+  var attempt = 0;
+  Completer<void> pending = Completer<void>();
+  Future<void> load() {
+    attempt++;
+    return attempt == 1 ? pending.future : Future<void>.value();
+  }
+
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: DeferredLoader(
+          source: 'map_embed',
+          loadLibrary: load,
+          loadingPlaceholder: const SizedBox(key: Key('customSkeleton'), height: 300),
+          builder: (_) => const Text('loaded-map'),
+        ),
+      ),
+    ),
+  );
+
+  expect(find.byKey(const Key('customSkeleton')), findsOneWidget);
+  expect(tester.getSize(find.byKey(const Key('customSkeleton'))).height, 300);
+  expect(find.byType(BootSafeSpinner), findsNothing);
+
+  pending.completeError(Exception('offline'));
+  await tester.pumpAndSettle();
+  expect(find.byType(ErrorState), findsOneWidget);
+
+  await tester.tap(find.byIcon(Icons.refresh));
+  await tester.pumpAndSettle();
+  expect(find.text('loaded-map'), findsOneWidget);
 }
 
 Future<void> _expectNotFoundRoute(WidgetTester tester) async {
@@ -131,6 +181,7 @@ void main() {
     testWidgets('scrolling to HomeBlocks.map loads ChurchMap on demand', _expectMapLoadsOnScroll);
     testWidgets('HomeBlocks.map renders Key(homeMapError) when settingsProvider errors', _expectMapErrorCard);
     testWidgets('scrolling to _MilestonesBlock loads MilestoneCard with homeMilestone keys', _expectMilestonesLoadOnScroll);
+    testWidgets('DeferredLoader preserves custom loadingPlaceholder height and keeps retry', _expectCustomLoadingPlaceholderAndRetry);
     testWidgets('navigating to an unknown route renders NotFoundPage via deferred router page', _expectNotFoundRoute);
   });
 }

@@ -148,7 +148,10 @@ class HomePage extends ConsumerWidget {
             _DeferredHomeSection(
               storageKey: 'map',
               placeholder: const PosterStateCard.loading(skeletonHeight: 300),
-              builder: (_) => buildDeferredChurchMap(settings: s),
+              builder: (_) => buildDeferredChurchMap(
+                settings: s,
+                loadingPlaceholder: const PosterStateCard.loading(skeletonHeight: 300),
+              ),
             )
           else if (settings.hasError)
             _HomeErrorCard(
@@ -411,6 +414,7 @@ class _MilestonesBlock extends StatelessWidget {
               builder: (context, items) => buildDeferredMilestoneGrid(
                 items: items,
                 gridBuilder: (children) => ResponsiveGrid(children: children),
+                loadingPlaceholder: const PosterStateCard.loading(lineCount: 3, skeletonHeight: 120),
               ),
             ),
           ),
