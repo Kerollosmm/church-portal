@@ -37,6 +37,7 @@ import 'package:church_portal/ui/pages/category_page.dart' show CustomPageCard;
 import 'package:church_portal/ui/pages/contact_page.dart' show resetContactRateLimiterForTest;
 import 'package:church_portal/ui/pages/custom_page.dart' show CustomPageView, PageBlockView;
 import 'package:church_portal/ui/widgets/cards.dart' show NextMassCard;
+import 'package:church_portal/ui/pages/not_found_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/feature_gate.dart';
 import 'package:church_portal/ui/widgets/golden.dart' show Reveal;

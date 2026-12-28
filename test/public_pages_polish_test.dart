@@ -19,6 +19,7 @@ import 'package:church_portal/ui/pages/item_detail_page.dart';
 import 'package:church_portal/ui/pages/public_services_page.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/pages/search_page.dart';
+import 'package:church_portal/ui/pages/not_found_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/custom_section_widgets.dart';
 import 'package:church_portal/ui/widgets/item_image.dart';

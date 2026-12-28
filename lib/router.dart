@@ -22,7 +22,6 @@ import 'router_pages_stub.dart' if (dart.library.js_interop) 'router_pages_web.d
 import 'ui/pages/home_page.dart';
 import 'ui/widgets/app_shell.dart';
 import 'ui/widgets/assistant_gate.dart';
-import 'ui/widgets/common.dart';
 import 'ui/widgets/feature_gate.dart';
 
 /// Every public page is wrapped in a [FeatureGate]: a section switched off in
@@ -235,7 +234,7 @@ Widget _notFound(BuildContext context, GoRouterState state, {required bool web, 
     isWeb: web ? null : false,
     preserveBackHistory: priorLocation != null,
     priorLocation: priorLocation,
-    child: const NotFoundPage(),
+    child: pages.notFoundPage(),
   );
 }
 

@@ -13,6 +13,7 @@ import 'ui/pages/education_page.dart' deferred as education_page;
 import 'ui/pages/item_detail_page.dart' deferred as item_detail_page;
 import 'ui/pages/mass_schedule_page.dart' deferred as mass_schedule_page;
 import 'ui/pages/news_page.dart' deferred as news_page;
+import 'ui/pages/not_found_page.dart' deferred as not_found_page;
 import 'ui/pages/notification_health_page.dart' deferred as health_page;
 import 'ui/pages/notifications_page.dart' deferred as notifications_page;
 import 'ui/pages/public_services_page.dart' deferred as public_services_page;
@@ -106,3 +107,5 @@ Widget itemDetailPage({required DetailKind kind, required String id}) => _webDef
     );
 Widget assistantPage() =>
     _webDeferred('assistant_page', assistant_page.loadLibrary, (_) => assistant_page.AssistantPage());
+Widget notFoundPage() =>
+    _webDeferred('not_found_page', not_found_page.loadLibrary, (_) => not_found_page.NotFoundPage());

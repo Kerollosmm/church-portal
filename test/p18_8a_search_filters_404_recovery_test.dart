@@ -10,7 +10,7 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/site_search.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
-import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/pages/not_found_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
