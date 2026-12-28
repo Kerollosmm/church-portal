@@ -31,8 +31,17 @@ class _PerfRepo extends SeedRepository {
   int seasonsSubscribes = 0;
   _PerfRepo({required this.featuresCtrl, this.meetingList = const [], this.activityList = const [], this.categoryList = const [], this.pageList = const []}) : super(SeedData(const {}));
   @override Stream<FeatureSettings> features() => featuresCtrl.stream;
-  @override Stream<List<Meeting>> meetings() => Stream.value(meetingList);
-  @override Stream<List<Activity>> activities() => Stream.value(activityList);
+  @override
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      switch (collection) {
+        'meetings' => Stream.value(meetingList as List<T>),
+        'activities' => Stream.value(activityList as List<T>),
+        _ => super.watchCollection(collection, fromMap, sort: sort),
+      };
   @override Stream<List<CustomCategory>> categories() => Stream.value(categoryList);
   @override Stream<List<CustomPage>> pages() => Stream.value(pageList);
   @override Stream<List<Season>> seasons() { seasonsSubscribes++; return Stream.value(const []); }

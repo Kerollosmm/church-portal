@@ -1077,16 +1077,16 @@ void main() {
         expect(instr, contains(formatRangeLatin(l.start, l.end)));
       }
       expect(instr, contains('## Holy seasons'));
-      for (final m in s.meetings) {
+      for (final m in s.list('meetings', Meeting.fromMap)) {
         expect(instr, contains(m.nameAr));
       }
-      for (final a in s.activities) {
+      for (final a in s.list('activities', Activity.fromMap)) {
         expect(instr, contains(a.titleAr));
       }
-      for (final x in s.facilities) {
+      for (final x in s.list('facilities', Facility.fromMap)) {
         expect(instr, contains(x.nameAr));
       }
-      for (final p in s.priests) {
+      for (final p in s.list('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order))) {
         expect(instr, contains(p.name));
       }
       for (final x in s.saints) {

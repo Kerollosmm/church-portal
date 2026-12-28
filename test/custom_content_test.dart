@@ -6413,15 +6413,21 @@ class _BuiltInSectionRepo extends _Repo {
   Stream<List<CustomPage>> pages() =>
       pagesProviderOverride?.call() ?? pagesStream ?? Stream.value(pagesList);
   @override
-  Stream<List<Activity>> activities() => activitiesList == null ? super.activities() : Stream.value(activitiesList!);
-  @override
-  Stream<List<Facility>> facilities() => facilitiesList == null ? super.facilities() : Stream.value(facilitiesList!);
-  @override
   Stream<List<Milestone>> milestones() => milestonesList == null ? super.milestones() : Stream.value(milestonesList!);
   @override
   Stream<List<Saint>> saints() => saintsList == null ? super.saints() : Stream.value(saintsList!);
   @override
-  Stream<List<Priest>> priests() => priestsList == null ? super.priests() : Stream.value(priestsList!);
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      switch (collection) {
+        'activities' when activitiesList != null => Stream.value(activitiesList! as List<T>),
+        'facilities' when facilitiesList != null => Stream.value(facilitiesList! as List<T>),
+        'priests' when priestsList != null => Stream.value(priestsList! as List<T>),
+        _ => super.watchCollection(collection, fromMap, sort: sort),
+      };
   @override
   Stream<List<Liturgy>> liturgies() => liturgiesList == null ? super.liturgies() : Stream.value(liturgiesList!);
   @override

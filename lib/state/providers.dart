@@ -393,11 +393,19 @@ final alertsProvider = StreamProvider<List<Alert>>(
 );
 final seasonsProvider = StreamProvider<List<Season>>((ref) => ref.watch(repositoryProvider).seasons());
 final liturgiesProvider = StreamProvider<List<Liturgy>>((ref) => _public(ref.watch(repositoryProvider).liturgies()));
-final meetingsProvider = StreamProvider<List<Meeting>>((ref) => _public(ref.watch(repositoryProvider).meetings()));
-final activitiesProvider = StreamProvider<List<Activity>>((ref) => _public(ref.watch(repositoryProvider).activities()));
-final facilitiesProvider = StreamProvider<List<Facility>>((ref) => _public(ref.watch(repositoryProvider).facilities()));
+final meetingsProvider = StreamProvider<List<Meeting>>(
+  (ref) => _public(ref.watch(repositoryProvider).watchCollection('meetings', Meeting.fromMap)),
+);
+final activitiesProvider = StreamProvider<List<Activity>>(
+  (ref) => _public(ref.watch(repositoryProvider).watchCollection('activities', Activity.fromMap)),
+);
+final facilitiesProvider = StreamProvider<List<Facility>>(
+  (ref) => _public(ref.watch(repositoryProvider).watchCollection('facilities', Facility.fromMap)),
+);
 final priestsProvider = StreamProvider<List<Priest>>(
-  (ref) => _public(ref.watch(repositoryProvider).priests())
+  (ref) => _public(ref
+          .watch(repositoryProvider)
+          .watchCollection('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order)))
       .map((items) => items.where((p) => !isTestOrDraftPriest(p)).toList()),
 );
 final milestonesProvider = StreamProvider<List<Milestone>>(

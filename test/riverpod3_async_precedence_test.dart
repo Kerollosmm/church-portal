@@ -286,7 +286,14 @@ class _BackoffSearchRepo extends SeedRepository {
   _BackoffSearchRepo(super.seed, {this.activitiesStream, this.pagesStream});
 
   @override
-  Stream<List<Activity>> activities() => activitiesStream?.call() ?? super.activities();
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      collection == 'activities' && activitiesStream != null
+          ? activitiesStream!() as Stream<List<T>>
+          : super.watchCollection(collection, fromMap, sort: sort);
 
   @override
   Stream<List<CustomPage>> pages() => pagesStream?.call() ?? super.pages();

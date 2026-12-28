@@ -75,7 +75,14 @@ class _FakeMedia implements MediaRepository {
 class _ErrorRepository extends SeedRepository {
   _ErrorRepository(super.seed);
   @override
-  Stream<List<Facility>> facilities() => Stream.error(StateError('offline'));
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      collection == 'facilities'
+          ? Stream<List<T>>.error(StateError('offline'))
+          : super.watchCollection(collection, fromMap, sort: sort);
 }
 
 class _PendingFeaturesRepository extends SeedRepository {

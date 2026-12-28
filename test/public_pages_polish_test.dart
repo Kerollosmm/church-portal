@@ -44,13 +44,17 @@ class _PolishRepo extends SeedRepository {
   }) : super(SeedData(const {}));
 
   @override
-  Stream<List<Activity>> activities() => Stream.value(activitiesList);
-
-  @override
-  Stream<List<Facility>> facilities() => Stream.value(facilitiesList);
-
-  @override
-  Stream<List<Priest>> priests() => Stream.value(priestsList);
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      switch (collection) {
+        'activities' => Stream.value(activitiesList as List<T>),
+        'facilities' => Stream.value(facilitiesList as List<T>),
+        'priests' => Stream.value(priestsList as List<T>),
+        _ => super.watchCollection(collection, fromMap, sort: sort),
+      };
 
   @override
   Stream<List<Milestone>> milestones() => Stream.value(milestonesList);

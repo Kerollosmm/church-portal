@@ -11,6 +11,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/item_detail.dart';
+import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -256,10 +257,10 @@ void main() {
     testWidgets('all DetailKind routes set item titles and unavailable/section-off fallbacks', (tester) async {
       final seed = _seedData();
       final h = await _pumpPortal(tester, const _HarnessConfig(savedLang: 'en'));
-      final meeting = seed.meetings.first;
-      final activity = seed.activities.first;
-      final facility = seed.facilities.firstWhere((f) => detailItemHasContent(f));
-      final priest = seed.priests.first;
+      final meeting = seed.list('meetings', Meeting.fromMap).first;
+      final activity = seed.list('activities', Activity.fromMap).first;
+      final facility = seed.list('facilities', Facility.fromMap).firstWhere((f) => detailItemHasContent(f));
+      final priest = seed.list('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order)).first;
       final saint = seed.saints.first;
       final milestone = seed.milestones.first;
 

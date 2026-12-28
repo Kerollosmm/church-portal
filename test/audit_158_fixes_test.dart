@@ -83,16 +83,17 @@ class _AuditRepo extends SeedRepository {
       overrideEntries != null ? Stream.value(overrideEntries!) : super.entries();
 
   @override
-  Stream<List<Meeting>> meetings() =>
-      overrideMeetings != null ? Stream.value(overrideMeetings!) : super.meetings();
-
-  @override
-  Stream<List<Activity>> activities() =>
-      overrideActivities != null ? Stream.value(overrideActivities!) : super.activities();
-
-  @override
-  Stream<List<Facility>> facilities() =>
-      overrideFacilities != null ? Stream.value(overrideFacilities!) : super.facilities();
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      switch (collection) {
+        'meetings' when overrideMeetings != null => Stream.value(overrideMeetings! as List<T>),
+        'activities' when overrideActivities != null => Stream.value(overrideActivities! as List<T>),
+        'facilities' when overrideFacilities != null => Stream.value(overrideFacilities! as List<T>),
+        _ => super.watchCollection(collection, fromMap, sort: sort),
+      };
 }
 
 class _AuditAdminBackend extends AdminBackend {

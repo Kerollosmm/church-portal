@@ -127,17 +127,16 @@ class _TrackingRepository implements ContentRepository {
   @override
   Stream<List<Liturgy>> liturgies() => _track('liturgies', () => const [], _liturgies.stream);
   @override
-  Stream<List<Meeting>> meetings() => _track('meetings', () => const [], const Stream.empty());
-  @override
-  Stream<List<Activity>> activities() => _track('activities', () => const [], const Stream.empty());
-  @override
-  Stream<List<Facility>> facilities() => _track('facilities', () => const [], const Stream.empty());
-  @override
-  Stream<List<Priest>> priests() => _track('priests', () => const [], const Stream.empty());
-  @override
   Stream<List<Milestone>> milestones() => _track('milestones', () => currentMilestones, _milestones.stream);
   @override
   Stream<List<Saint>> saints() => _track('saints', () => currentSaints, _saints.stream);
+  @override
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      _track<List<T>>(collection, () => const [], const Stream.empty());
   @override
   Stream<List<CustomCategory>> categories() => _track('categories', () => currentCategories, _categories.stream);
   @override

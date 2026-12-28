@@ -30,7 +30,8 @@ class MilestoneCard extends StatelessWidget {
     final pal = context.pal;
     final poster = pal.poster;
     final title = localProseDigits(context, context.pick(m.titleAr, m.titleEn));
-    final detail = cardDetailPath(DetailKind.milestone, m.id, m.details, hasContent: itemHasDetailOnlyContent(m));
+    final detail =
+        cardDetailPath(DetailKind.milestone, m.id, m.details, hasContent: itemDetailsHasDetailOnlyContent(m.details));
     final desc = localProseDigits(context, context.pick(m.descAr, m.descEn));
     final iconBadge = ExcludeSemantics(
       child: Container(

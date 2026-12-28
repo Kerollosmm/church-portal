@@ -298,14 +298,21 @@ class _FixtureSearchRepo extends SeedRepository {
       ]);
 
   @override
-  Stream<List<Meeting>> meetings() => Stream.value(const [
-        Meeting(
-          id: 'search-youth',
-          stage: 'youth',
-          nameAr: 'اجتماع الشباب',
-          nameEn: 'ZZYouthUnique meeting',
-          hallAr: 'قاعة مكسيموس',
-          hallEn: 'Maximus Hall',
-        ),
-      ]);
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      collection == 'meetings'
+          ? Stream.value(const [
+              Meeting(
+                id: 'search-youth',
+                stage: 'youth',
+                nameAr: 'اجتماع الشباب',
+                nameEn: 'ZZYouthUnique meeting',
+                hallAr: 'قاعة مكسيموس',
+                hallEn: 'Maximus Hall',
+              ),
+            ] as List<T>)
+          : super.watchCollection(collection, fromMap, sort: sort);
 }

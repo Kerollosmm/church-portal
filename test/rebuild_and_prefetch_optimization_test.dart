@@ -52,10 +52,16 @@ class _TestRepo extends SeedRepository {
   Stream<List<Season>> seasons() => Stream.value(const []);
 
   @override
-  Stream<List<Meeting>> meetings() => Stream.value(meetingList);
-
-  @override
-  Stream<List<Priest>> priests() => Stream.value(priestList);
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      switch (collection) {
+        'meetings' => Stream.value(meetingList as List<T>),
+        'priests' => Stream.value(priestList as List<T>),
+        _ => super.watchCollection(collection, fromMap, sort: sort),
+      };
 }
 
 Future<int> _countRebuilds(
