@@ -317,6 +317,214 @@ void main() {
       expect(links.single.link, _whatsappChannelUrl);
       expect(links.single.text, 'قناة الكنيسة على واتساب');
     });
+
+    test('formatted bare URLs (bold, italic, underscore, backticks) parse cleanly without leaking Markdown', () {
+      const wikiUrl = 'https://en.wikipedia.org/wiki/Coptic_Orthodox_Church_(Alexandria)';
+      const underscoreUrl = 'https://example.org/mass_schedule';
+      const portalMassUrl = 'https://maximos-domadios-church.web.app/mass-schedule';
+
+      // Bold WhatsApp URL (Arabic)
+      final boldWa = formatAssistantReply('تابع **$_whatsappChannelUrl**', arabic: true);
+      final boldWaBlock = parseSimpleMarkdown(boldWa).single;
+      final boldWaLink = boldWaBlock.spans.singleWhere((s) => s.link != null);
+      expect(boldWaLink.link, _whatsappChannelUrl);
+      expect(boldWaLink.text, 'قناة الكنيسة على واتساب');
+      expect(boldWaLink.bold, isTrue);
+      expect(boldWaBlock.plainText, isNot(contains('](')));
+      expect(boldWaBlock.plainText, isNot(contains('*')));
+
+      // Bold portal URL rewrites via _portalInternalRoute (Arabic & English)
+      final boldPortalAr = formatAssistantReply('راجع **$portalMassUrl**', arabic: true);
+      final boldPortalArLink = parseSimpleMarkdown(boldPortalAr).single.spans.singleWhere((s) => s.link != null);
+      expect(boldPortalArLink.link, '/mass-schedule');
+      expect(boldPortalArLink.text, 'جدول القداسات والمواسم');
+      expect(boldPortalArLink.bold, isTrue);
+
+      final boldPortalEn = formatAssistantReply('See **$portalMassUrl**.', arabic: false);
+      final boldPortalEnBlock = parseSimpleMarkdown(boldPortalEn).single;
+      final boldPortalEnLink = boldPortalEnBlock.spans.singleWhere((s) => s.link != null);
+      expect(boldPortalEnLink.link, '/mass-schedule');
+      expect(boldPortalEnLink.text, 'Mass schedule');
+      expect(boldPortalEnLink.bold, isTrue);
+      expect(boldPortalEnBlock.plainText, endsWith('.'));
+
+      // Italic *...* and _..._ and strong __...__ bare URLs
+      final italicStar = formatAssistantReply('Check *$_whatsappChannelUrl* now', arabic: false);
+      final italicStarLink = parseSimpleMarkdown(italicStar).single.spans.singleWhere((s) => s.link != null);
+      expect(italicStarLink.link, _whatsappChannelUrl);
+      expect(italicStarLink.italic, isTrue);
+
+      final italicUnderscore = formatAssistantReply('See _${underscoreUrl}_ for details', arabic: false);
+      final italicUnderscoreBlock = parseSimpleMarkdown(italicUnderscore).single;
+      final italicUnderscoreLink = italicUnderscoreBlock.spans.singleWhere((s) => s.link != null);
+      expect(italicUnderscoreLink.link, underscoreUrl);
+      expect(italicUnderscoreLink.italic, isTrue);
+      expect(italicUnderscoreBlock.plainText, isNot(contains('](')));
+
+      final boldUnderscore = formatAssistantReply('راجع __${portalMassUrl}__', arabic: true);
+      final boldUnderscoreLink = parseSimpleMarkdown(boldUnderscore).single.spans.singleWhere((s) => s.link != null);
+      expect(boldUnderscoreLink.link, '/mass-schedule');
+      expect(boldUnderscoreLink.bold, isTrue);
+
+      // Backtick-wrapped bare external and portal URLs unwrap so _inline parses the link
+      final backtickAr = formatAssistantReply('تابع `$_whatsappChannelUrl` أو `$portalMassUrl`.', arabic: true);
+      final backtickArBlock = parseSimpleMarkdown(backtickAr).single;
+      final backtickArLinks = backtickArBlock.spans.where((s) => s.link != null).toList();
+      expect(backtickArLinks.map((s) => s.link).toList(), [_whatsappChannelUrl, '/mass-schedule']);
+      expect(backtickArBlock.plainText, isNot(contains('`')));
+      expect(backtickArBlock.plainText, isNot(contains('](')));
+
+      final backtickEn = formatAssistantReply('Open `https://example.org/page.`', arabic: false);
+      final backtickEnBlock = parseSimpleMarkdown(backtickEn).single;
+      final backtickEnLink = backtickEnBlock.spans.singleWhere((s) => s.link != null);
+      expect(backtickEnLink.link, 'https://example.org/page');
+      expect(backtickEnBlock.plainText, endsWith('.'));
+
+      // Balanced parentheses inside bolded URL are preserved while trailing ** is stripped
+      final boldWiki = formatAssistantReply('Read **$wikiUrl**', arabic: false);
+      final boldWikiLink = parseSimpleMarkdown(boldWiki).single.spans.singleWhere((s) => s.link != null);
+      expect(boldWikiLink.link, wikiUrl);
+      expect(boldWikiLink.bold, isTrue);
+
+      // Legitimate URLs with interior/trailing underscores stay intact when not wrapped in leading _
+      final plainUnderscore = formatAssistantReply('Visit $underscoreUrl and ${underscoreUrl}_', arabic: false);
+      final plainUnderscoreLinks = parseSimpleMarkdown(plainUnderscore).single.spans.where((s) => s.link != null).toList();
+      expect(plainUnderscoreLinks.map((s) => s.link).toList(), [underscoreUrl, '${underscoreUrl}_']);
+
+      // Identifier prefix before underscore is not treated as a bare URL
+      final prefixed = formatAssistantReply('foo_https://example.org/bar', arabic: false);
+      expect(parseSimpleMarkdown(prefixed).single.spans.where((s) => s.link != null), isEmpty);
+
+      // Unwrapped URLs preserve valid RFC 3986 trailing asterisks; only matching Markdown markers are stripped
+      const wildcardUrl = 'https://example.org/search?q=church*';
+      final unwrappedWildcard = formatAssistantReply('Search $wildcardUrl', arabic: false);
+      final unwrappedLink = parseSimpleMarkdown(unwrappedWildcard).single.spans.singleWhere((s) => s.link != null);
+      expect(unwrappedLink.link, wildcardUrl);
+
+      final bulletWildcard = formatAssistantReply('* $wildcardUrl', arabic: false);
+      final bulletBlock = parseSimpleMarkdown(bulletWildcard).single;
+      expect(bulletBlock.kind, MdBlockKind.bullet);
+      expect(bulletBlock.spans.singleWhere((s) => s.link != null).link, wildcardUrl);
+
+      final twoWildcards = formatAssistantReply(
+        'Compare https://example.org/search?q=a* and https://example.org/search?q=b*',
+        arabic: false,
+      );
+      expect(
+        parseSimpleMarkdown(twoWildcards).single.spans.where((s) => s.link != null).map((s) => s.link).toList(),
+        ['https://example.org/search?q=a*', 'https://example.org/search?q=b*'],
+      );
+
+      final boldWildcard = formatAssistantReply('Search **$wildcardUrl**', arabic: false);
+      final boldWildcardLink = parseSimpleMarkdown(boldWildcard).single.spans.singleWhere((s) => s.link != null);
+      expect(boldWildcardLink.link, wildcardUrl);
+      expect(boldWildcardLink.bold, isTrue);
+
+      final boldPhraseUrl = formatAssistantReply('**See https://example.org/page**', arabic: false);
+      final boldPhraseLink = parseSimpleMarkdown(boldPhraseUrl).single.spans.singleWhere((s) => s.link != null);
+      expect(boldPhraseLink.link, 'https://example.org/page');
+      expect(boldPhraseLink.bold, isTrue);
+
+      final boldInteriorWildcard = formatAssistantReply('**See $wildcardUrl for details**', arabic: false);
+      final boldInteriorLink =
+          parseSimpleMarkdown(boldInteriorWildcard).single.spans.singleWhere((s) => s.link != null);
+      expect(boldInteriorLink.link, wildcardUrl);
+      expect(boldInteriorLink.bold, isTrue);
+
+      final boldInnerPunct = formatAssistantReply('**https://example.org/page.**', arabic: false);
+      final boldInnerPunctBlock = parseSimpleMarkdown(boldInnerPunct).single;
+      final boldInnerPunctLink = boldInnerPunctBlock.spans.singleWhere((s) => s.link != null);
+      expect(boldInnerPunctLink.link, 'https://example.org/page');
+      expect(boldInnerPunctLink.bold, isTrue);
+      expect(boldInnerPunctBlock.plainText, endsWith('.'));
+    });
+
+    test('bare phone numbers do not cross newlines into numbered lists while same-line separators still link', () {
+      final cases = <({String input, String expectedTel, bool arabic})>[
+        (input: 'اتصل على 035368888\n1. مواعيد القداسات', expectedTel: 'tel:035368888', arabic: true),
+        (input: 'اتصل على ٠٣٥٣٦٨٨٨٨\n1. مواعيد القداسات', expectedTel: 'tel:035368888', arabic: true),
+        (input: 'اتصل على +20 3 536 8888\n1. مواعيد القداسات', expectedTel: 'tel:+2035368888', arabic: true),
+        (input: 'Call +20 3 536 8888\n1. Mass schedule', expectedTel: 'tel:+2035368888', arabic: false),
+        (input: 'Call 035368888\n1. Mass schedule', expectedTel: 'tel:035368888', arabic: false),
+      ];
+
+      for (final c in cases) {
+        final formatted = formatAssistantReply(c.input, arabic: c.arabic);
+        final blocks = parseSimpleMarkdown(formatted);
+        expect(blocks.map((b) => b.kind).toList(), [MdBlockKind.paragraph, MdBlockKind.numbered], reason: c.input);
+        expect(blocks[1].marker, '1.', reason: c.input);
+        final links = blocks[0].spans.where((s) => s.link != null).toList();
+        expect(links, hasLength(1), reason: c.input);
+        expect(links.single.link, c.expectedTel, reason: c.input);
+        expect(links.single.text, isNot(contains('\n')), reason: c.input);
+      }
+
+      // Same-line space/hyphen/NBSP/NNBSP separators still link cleanly; dates and times stay plain
+      final sameLine = formatAssistantReply(
+        'الأرقام: +20 3 536 8888 و 03-536-8888 و ٠٣ ٥٣٦ ٨٨٨٨ يوم 2026-12-23 الساعة 05:00.',
+        arabic: true,
+      );
+      final sameLineBlock = parseSimpleMarkdown(sameLine).single;
+      final sameLineLinks = sameLineBlock.spans.where((s) => s.link != null).toList();
+      expect(sameLineLinks.map((s) => s.link).toList(), [
+        'tel:+2035368888',
+        'tel:035368888',
+        'tel:035368888',
+      ]);
+      expect(sameLineBlock.plainText, contains('2026-12-23'));
+      expect(sameLineBlock.plainText, contains('05:00'));
+
+      final nbspPhones = formatAssistantReply(
+        'Call +20\u00A03\u00A0536\u00A08888 or +20\u202F3\u202F536\u202F8888 or '
+        '010\u00A00123\u202F4567 or ٠٣\u00A0٥٣٦\u202F٨٨٨٨ or tel:+20\u00A03\u00A0536\u00A08888.',
+        arabic: false,
+      );
+      final nbspLinks = parseSimpleMarkdown(nbspPhones).single.spans.where((s) => s.link != null).toList();
+      expect(nbspLinks.map((s) => s.link).toList(), [
+        'tel:+2035368888',
+        'tel:+2035368888',
+        'tel:01001234567',
+        'tel:035368888',
+        'tel:+2035368888',
+      ]);
+    });
+
+    test('parenthesized internal portal routes auto-link cleanly and respect routeEnabled', () {
+      final ar = formatAssistantReply(
+        'يمكنك التواصل عبر صفحة التواصل (/contact) أو مراجعة القراءات (/readings) '
+        'أو قراءات اليوم (/readings/2026-12-23) أو [تواصل معنا](/contact).',
+        arabic: true,
+      );
+      final arBlock = parseSimpleMarkdown(ar).single;
+      final arLinks = arBlock.spans.where((s) => s.link != null).toList();
+      expect(arLinks.map((s) => s.link).toList(), [
+        '/contact',
+        '/readings',
+        '/readings/2026-12-23',
+        '/contact',
+      ]);
+      expect(arLinks[0].text, 'صفحة تواصل معنا');
+      expect(arLinks[1].text, 'القراءات اليومية');
+      expect(arLinks[3].text, 'تواصل معنا');
+      expect(arBlock.plainText, isNot(contains('](')));
+
+      final en = formatAssistantReply(
+        'Visit the contact page (/contact) or daily readings (/readings).',
+        arabic: false,
+      );
+      final enLinks = parseSimpleMarkdown(en).single.spans.where((s) => s.link != null).toList();
+      expect(enLinks.map((s) => s.link).toList(), ['/contact', '/readings']);
+      expect(enLinks.map((s) => s.text).toList(), ['Contact page', 'Daily readings']);
+
+      final disabled = formatAssistantReply(
+        'See (/contact) and (/readings).',
+        arabic: false,
+        routeEnabled: (p) => p != '/contact',
+      );
+      final enabledLinks = parseSimpleMarkdown(disabled).single.spans.where((s) => s.link != null).toList();
+      expect(enabledLinks.map((s) => s.link).toList(), ['/readings']);
+      expect(disabled, contains('(/contact)'));
+    });
   });
 
   group('SafeMarkdown widget', () {
@@ -450,6 +658,27 @@ void main() {
       expect(_allText(tester), contains('Meetings'));
       expect(find.byKey(const Key('safeMarkdownLink_0')), findsOneWidget);
       expect(find.byKey(const Key('safeMarkdownLink_1')), findsNothing);
+    });
+
+    testWidgets('formatted bare URL, phone before numbered list, and parenthesized route render action pills',
+        (tester) async {
+      final reply = formatAssistantReply(
+        'تابع **$_whatsappChannelUrl** أو اتصل على 035368888\n'
+        '1. راجع صفحة التواصل (/contact)',
+        arabic: true,
+      );
+      await _pump(tester, reply);
+
+      expect(find.byKey(const Key('safeMarkdownLinksBar')), findsOneWidget);
+      expect(find.byKey(const Key('safeMarkdownLink_0')), findsOneWidget);
+      expect(find.byKey(const Key('safeMarkdownLink_1')), findsOneWidget);
+      expect(find.byKey(const Key('safeMarkdownLink_2')), findsOneWidget);
+      expect(find.text('1.'), findsOneWidget);
+      final rendered = _allText(tester);
+      expect(rendered, isNot(contains('](')));
+      expect(rendered, isNot(contains('*')));
+      expect(rendered, contains('قناة الكنيسة على واتساب'));
+      expect(rendered, contains('صفحة تواصل معنا'));
     });
   });
 
