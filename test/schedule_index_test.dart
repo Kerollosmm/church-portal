@@ -1,5 +1,6 @@
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/reminders.dart';
 import 'package:church_portal/domain/schedule.dart';
 import 'package:church_portal/domain/schedule_snapshot.dart';
 import 'package:church_portal/state/notify_providers.dart';
@@ -422,6 +423,96 @@ void main() {
           ),
       ];
       expect(_occKeys(swept), equals(_occKeys(direct)));
+    });
+
+    test('computeLiturgyOccurrences suppresses regular liturgies for unannounced active future replacing seasons while ignoring drafts and honoring mid-day startsAt', () {
+      // Planning from Sunday 2026-04-05 06:00 Cairo.
+      final cNow = CairoTime.at(2026, 4, 5, 6 * 60);
+
+      // Active replacing season starting Sunday 2026-04-12 at 12:00 (mid-day) with announceUpcoming: false.
+      final unannouncedHolyWeek = sea(SeasonFixture(
+        id: 'hw-unannounced',
+        key: 'holy_week',
+        startsAt: CairoTime.at(2026, 4, 12, 12 * 60),
+        endsAt: CairoTime.at(2026, 4, 18, 23 * 60 + 59),
+        active: true,
+        replacesRegular: true,
+        announceUpcoming: false,
+      ));
+
+      // Active replacing season starting Wednesday 2026-04-22 with announceUpcoming: true but future announceFrom.
+      final futureAnnounceSeason = sea(SeasonFixture(
+        id: 'future-announce',
+        key: 'revival',
+        startsAt: CairoTime.at(2026, 4, 22, 0),
+        endsAt: CairoTime.at(2026, 4, 23, 0),
+        active: true,
+        replacesRegular: true,
+        announceUpcoming: true,
+        announceFrom: CairoTime.at(2026, 4, 20, 0),
+      ));
+
+      // Inactive draft replacing season covering Wednesday 2026-04-29: must be ignored.
+      final inactiveDraft = sea(SeasonFixture(
+        id: 'draft-season',
+        key: 'draft',
+        startsAt: CairoTime.at(2026, 4, 29, 0),
+        endsAt: CairoTime.at(2026, 4, 30, 0),
+        active: false,
+        replacesRegular: true,
+        announceUpcoming: false,
+      ));
+
+      final lits = [
+        lit(LiturgyFixture(id: 'reg-sun-morning', weekday: 7, start: '08:00', end: '10:00')),
+        lit(LiturgyFixture(id: 'reg-sun-evening', weekday: 7, start: '18:00', end: '20:00')),
+        lit(LiturgyFixture(id: 'reg-wed', weekday: 3, start: '07:00', end: '09:00')),
+        // Visible seasonal prayers inside each active replacing season's window (on other days/times)
+        // so the season is effective while leaving the tested regular-mass slots replaced.
+        lit(LiturgyFixture(
+          id: 'hw-pascha-mon',
+          seasonKey: 'holy_week',
+          date: DateTime.utc(2026, 4, 13),
+          start: '17:00',
+          end: '20:00',
+        )),
+        lit(LiturgyFixture(
+          id: 'revival-evening',
+          seasonKey: 'revival',
+          date: DateTime.utc(2026, 4, 22),
+          start: '18:00',
+          end: '20:00',
+        )),
+        lit(LiturgyFixture(
+          id: 'draft-prayer',
+          seasonKey: 'draft',
+          date: DateTime.utc(2026, 4, 29),
+          start: '18:00',
+          end: '20:00',
+        )),
+      ];
+
+      final occs = computeLiturgyOccurrences(
+        lits,
+        [unannouncedHolyWeek, futureAnnounceSeason, inactiveDraft],
+        cNow,
+      );
+
+      bool hasOcc(String id, String iso) =>
+          occs.any((o) => o.liturgy.id == id && isoDate(o.start) == iso);
+
+      // Mid-day startsAt on 2026-04-12 12:00: 08:00 regular mass is preserved, 18:00 is suppressed.
+      expect(hasOcc('reg-sun-morning', '2026-04-12'), isTrue);
+      expect(hasOcc('reg-sun-evening', '2026-04-12'), isFalse);
+
+      // Wednesday 2026-04-15 is inside unannouncedHolyWeek -> suppressed.
+      expect(hasOcc('reg-wed', '2026-04-15'), isFalse);
+
+      // Wednesday 2026-04-22 is inside futureAnnounceSeason (future announceFrom) -> suppressed.
+      expect(hasOcc('reg-wed', '2026-04-22'), isFalse);
+
+      // Wednesday 2026-04-29 is inside inactiveDraft (active: false) -> preserved.
+      expect(hasOcc('reg-wed', '2026-04-29'), isTrue);
     });
   });
 }

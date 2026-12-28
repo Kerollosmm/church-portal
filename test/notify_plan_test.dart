@@ -445,6 +445,180 @@ void main() {
         isTrue,
       );
     });
+
+    test('triggers on crossed active season startsAt, endsAt, or announceFrom after lastPlannedAt', () {
+      final t0 = CairoTime.at(2026, 11, 7, 10 * 60);
+      final tStart = CairoTime.at(2026, 11, 9, 0);
+      final tAnnounce = CairoTime.at(2026, 11, 8, 12 * 60);
+      final tEnd = CairoTime.at(2026, 11, 12, 0);
+
+      final recurring = Reminder(
+        eventKey: 'lit-sun',
+        lead: 30,
+        every: true,
+        title: const {'ar': 'قداس الأحد', 'en': 'Sunday Mass'},
+        startsAt: CairoTime.at(2026, 11, 8, 7 * 60),
+        createdAt: t0,
+      );
+      // 9 future daily days and 4 future reminder occurrences (horizons fully satisfied).
+      final fullDaily = [
+        for (var i = 1; i <= 10; i++)
+          PlannedNotification(
+            id: 900 + i,
+            key: 'local:verse_daily:${isoDate(CairoTime.at(2026, 11, 7 + i))}:verse',
+            type: NotifyType.verse_daily,
+            scheduledAt: CairoTime.at(2026, 11, 7 + i, 7 * 60),
+            titleAr: 'آية',
+            titleEn: 'Verse',
+            bodyAr: 'نص',
+            bodyEn: 'Text',
+            channelId: 'verse_daily',
+          ),
+      ];
+      final fullReminders = [
+        for (var w = 0; w < 4; w++)
+          PlannedNotification(
+            id: 950 + w,
+            key: 'local:reminders:${isoDate(CairoTime.at(2026, 11, 15 + w * 7))}:lit-sun:30',
+            type: NotifyType.reminders,
+            scheduledAt: CairoTime.at(2026, 11, 15 + w * 7, 6 * 60 + 30),
+            titleAr: 'تذكير',
+            titleEn: 'Reminder',
+            bodyAr: 'قداس الأحد',
+            bodyEn: 'Sunday Mass',
+            exact: true,
+            channelId: 'reminders',
+          ),
+      ];
+      final fullPlan = [...fullDaily, ...fullReminders];
+
+      final activeSeason = Season(
+        id: 'hw',
+        key: 'holy_week',
+        nameAr: 'أسبوع الآلام',
+        nameEn: 'Holy Week',
+        startsAt: tStart,
+        endsAt: tEnd,
+        active: true,
+        replacesRegular: true,
+        announceUpcoming: false,
+        announceFrom: tAnnounce,
+      );
+      final draftSeason = Season(
+        id: 'hw-draft',
+        key: 'holy_week',
+        nameAr: 'مسودة',
+        nameEn: 'Draft',
+        startsAt: tStart,
+        endsAt: tEnd,
+        active: false,
+        replacesRegular: true,
+        announceUpcoming: false,
+        announceFrom: tAnnounce,
+      );
+
+      // Before any boundary is crossed -> false
+      expect(
+        needsReplenishment(
+          fullPlan,
+          CairoTime.at(2026, 11, 8, 11 * 60),
+          enabledTypes: {NotifyType.verse_daily, NotifyType.reminders},
+          reminders: [recurring],
+          seasons: [activeSeason],
+          lastPlannedAt: t0,
+        ),
+        isFalse,
+      );
+
+      // Crossed announceFrom (exact equality) -> true
+      expect(
+        needsReplenishment(
+          fullPlan,
+          tAnnounce,
+          enabledTypes: {NotifyType.verse_daily, NotifyType.reminders},
+          reminders: [recurring],
+          seasons: [activeSeason],
+          lastPlannedAt: t0,
+        ),
+        isTrue,
+      );
+
+      // Crossed startsAt after lastPlannedAt -> true
+      expect(
+        needsReplenishment(
+          fullPlan,
+          CairoTime.at(2026, 11, 9, 1 * 60),
+          enabledTypes: {NotifyType.verse_daily, NotifyType.reminders},
+          reminders: [recurring],
+          seasons: [activeSeason],
+          lastPlannedAt: tAnnounce,
+        ),
+        isTrue,
+      );
+
+      // Already replanned at/after startsAt, before endsAt -> false (single-shot)
+      expect(
+        needsReplenishment(
+          fullPlan,
+          CairoTime.at(2026, 11, 10, 8 * 60),
+          enabledTypes: {NotifyType.verse_daily, NotifyType.reminders},
+          reminders: [recurring],
+          seasons: [activeSeason],
+          lastPlannedAt: CairoTime.at(2026, 11, 9, 1 * 60),
+        ),
+        isFalse,
+      );
+
+      // Crossed endsAt -> true
+      expect(
+        needsReplenishment(
+          fullPlan,
+          CairoTime.at(2026, 11, 12, 1 * 60),
+          enabledTypes: {NotifyType.verse_daily, NotifyType.reminders},
+          reminders: [recurring],
+          seasons: [activeSeason],
+          lastPlannedAt: CairoTime.at(2026, 11, 10, 8 * 60),
+        ),
+        isTrue,
+      );
+
+      // Inactive draft season boundary is ignored -> false
+      expect(
+        needsReplenishment(
+          fullPlan,
+          CairoTime.at(2026, 11, 9, 1 * 60),
+          enabledTypes: {NotifyType.verse_daily, NotifyType.reminders},
+          reminders: [recurring],
+          seasons: [draftSeason],
+          lastPlannedAt: t0,
+        ),
+        isFalse,
+      );
+
+      // All local types disabled -> false even when boundary is crossed
+      expect(
+        needsReplenishment(
+          fullPlan,
+          CairoTime.at(2026, 11, 9, 1 * 60),
+          enabledTypes: const {},
+          reminders: [recurring],
+          seasons: [activeSeason],
+          lastPlannedAt: t0,
+        ),
+        isFalse,
+      );
+
+      // Legacy signature (enabledTypes: null) also respects crossed active boundary
+      expect(
+        needsReplenishment(
+          fullPlan,
+          CairoTime.at(2026, 11, 9, 1 * 60),
+          seasons: [activeSeason],
+          lastPlannedAt: t0,
+        ),
+        isTrue,
+      );
+    });
   });
 
   group('Quiet hours', () {
@@ -1133,6 +1307,115 @@ void main() {
       expect(dates, contains('2026-11-08'));
       expect(dates, contains('2026-11-22'));
       expect(dates, isNot(contains('2026-11-15')), reason: 'replaced day without any liturgy');
+    });
+
+    test('plannedLiturgyDays suppresses recurring and one-off lit- reminders on empty day-0, leading, trailing, and full windows', () {
+      final now = CairoTime.at(2026, 11, 8, 5 * 60); // Sunday (day 0)
+      final sixtyDays = {
+        for (var d = 0; d < 60; d++)
+          isoDate(CairoTime.at(now.year, now.month, now.day + d)),
+      };
+      final sunday = const Liturgy(
+        id: 'sun',
+        type: 'mass',
+        nameAr: 'قداس الأحد',
+        nameEn: 'Sunday Mass',
+        weekday: 7,
+        start: '08:00',
+        end: '10:00',
+      );
+      LiturgyOccurrence occOn(int year, int month, int day) {
+        final s = CairoTime.at(year, month, day, 8 * 60);
+        return LiturgyOccurrence(sunday, s, s.add(const Duration(hours: 2)), 0);
+      }
+
+      final recurringSun = Reminder(
+        eventKey: 'lit-sun',
+        every: true,
+        lead: 60,
+        title: const {'ar': 'قداس الأحد', 'en': 'Sunday Mass'},
+        startsAt: CairoTime.at(2026, 11, 8, 8 * 60),
+        createdAt: now,
+      );
+      final day0OneOff = Reminder(
+        eventKey: 'lit-sun',
+        occurrence: '2026-11-08',
+        lead: 60,
+        title: const {'ar': 'قداس الأحد', 'en': 'Sunday Mass'},
+        startsAt: CairoTime.at(2026, 11, 8, 8 * 60),
+        createdAt: now,
+      );
+      final trailingOneOff = Reminder(
+        eventKey: 'lit-sun',
+        occurrence: '2026-11-29',
+        lead: 60,
+        title: const {'ar': 'قداس الأحد', 'en': 'Sunday Mass'},
+        startsAt: CairoTime.at(2026, 11, 29, 8 * 60),
+        createdAt: now,
+      );
+
+      List<PlannedNotification> runPlan({
+        required List<Reminder> reminders,
+        required List<LiturgyOccurrence> liturgies,
+        Set<String>? plannedLiturgyDays,
+      }) =>
+          planNotifications(
+            now: now,
+            prefs: prefs,
+            features: features,
+            reminders: reminders,
+            verseConfig: DailyVerseConfig.defaults,
+            verses: const [],
+            liturgies: liturgies,
+            meetings: const [],
+            dayEvents: const [],
+            cachedReadings: const {},
+            computedFeasts: const [],
+            plannedLiturgyDays: plannedLiturgyDays,
+          );
+
+      // 1. Empty day-0 + leading days (only Nov 22 has an occurrence): Nov 8, Nov 15, and Nov 29 (trailing) are all suppressed.
+      final partialDates = runPlan(
+        reminders: [recurringSun],
+        liturgies: [occOn(2026, 11, 22)],
+        plannedLiturgyDays: sixtyDays,
+      ).map((p) => isoDate(CairoTime.fromInstant(p.scheduledAt))).toList();
+      expect(partialDates, equals(['2026-11-22']));
+
+      // 2. One-off reminders on empty day-0 and trailing empty day are suppressed when plannedLiturgyDays covers them.
+      expect(
+        runPlan(
+          reminders: [day0OneOff, trailingOneOff],
+          liturgies: [occOn(2026, 11, 22)],
+          plannedLiturgyDays: sixtyDays,
+        ),
+        isEmpty,
+      );
+
+      // 3. Full 60-day window with zero liturgies suppresses both recurring and one-off lit- reminders.
+      expect(
+        runPlan(
+          reminders: [recurringSun, day0OneOff, trailingOneOff],
+          liturgies: const [],
+          plannedLiturgyDays: sixtyDays,
+        ),
+        isEmpty,
+      );
+
+      // 4. When plannedLiturgyDays is null (e.g. liturgies not loaded yet) and liturgies is empty, reminders are preserved.
+      final unloadedRecurring = runPlan(
+        reminders: [recurringSun],
+        liturgies: const [],
+        plannedLiturgyDays: null,
+      );
+      expect(unloadedRecurring.length, equals(4));
+
+      final unloadedOneOff = runPlan(
+        reminders: [day0OneOff],
+        liturgies: const [],
+        plannedLiturgyDays: null,
+      );
+      expect(unloadedOneOff.length, equals(1));
     });
   });
 

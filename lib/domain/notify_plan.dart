@@ -328,6 +328,7 @@ List<PlannedNotification> planNotifications({
   required List<CopticFeast> computedFeasts,
   bool exactAlarmsAllowed = true,
   List<Season> seasons = const [],
+  Set<String>? plannedLiturgyDays,
 }) {
   CairoTime.ensureInitialized();
   final cairoNow = CairoTime.fromInstant(now);
@@ -564,9 +565,12 @@ List<PlannedNotification> planNotifications({
     // Liturgy occurrences cover a known date range (the provider computes ~60 days). Inside it, a
     // `lit-` reminder whose service has no occurrence that day is replaced / removed; outside it (or
     // before the liturgies have loaded) nothing can be concluded, so the stored time is kept.
-    final litDays = liturgies.map((o) => isoDate(o.start)).toList()..sort();
-    bool covered(String iso) =>
-        litDays.isNotEmpty && iso.compareTo(litDays.first) >= 0 && iso.compareTo(litDays.last) <= 0;
+    final litDays = plannedLiturgyDays == null
+        ? (liturgies.map((o) => isoDate(o.start)).toList()..sort())
+        : const <String>[];
+    bool covered(String iso) => plannedLiturgyDays != null
+        ? plannedLiturgyDays.contains(iso)
+        : (litDays.isNotEmpty && iso.compareTo(litDays.first) >= 0 && iso.compareTo(litDays.last) <= 0);
 
     for (final reminder in reminders) {
       if (!features.pushSettings.reminderSources.contains(PushSettings.sourceOf(reminder.eventKey))) continue;
@@ -770,10 +774,27 @@ bool _matchesReminderNotificationKey(String notifKey, Reminder reminder) {
   return rest.substring(sep + 1) == '${reminder.eventKey}:${reminder.lead}';
 }
 
+bool _hasCrossedActiveSeasonBoundary(
+  List<Season> seasons,
+  DateTime lastPlannedAt,
+  DateTime now,
+) {
+  bool crossed(DateTime? boundary) =>
+      boundary != null && boundary.isAfter(lastPlannedAt) && !boundary.isAfter(now);
+  for (final s in seasons) {
+    if (!s.active) continue;
+    if (crossed(s.startsAt) || crossed(s.endsAt) || crossed(s.announceFrom)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Replenishment check: returns true if enabled daily types have fewer than
-/// [minRemainingDays] future calendar days scheduled, or if enabled
+/// [minRemainingDays] future calendar days scheduled, if enabled
 /// [NotifyType.reminders] have a recurring window running low or an unscheduled
-/// upcoming one-off reminder.
+/// upcoming one-off reminder, or if [now] has crossed an active season's
+/// `startsAt`, `endsAt`, or `announceFrom` boundary since [lastPlannedAt].
 ///
 /// When [enabledTypes] is omitted (legacy callers), falls back to inspecting
 /// the notification types present in [currentPlan] (evaluating daily types if
@@ -785,7 +806,12 @@ bool needsReplenishment(
   Set<NotifyType>? enabledTypes,
   List<Reminder>? reminders,
   Set<String>? reminderSources,
+  List<Season> seasons = const [],
+  DateTime? lastPlannedAt,
 }) {
+  final crossedSeasonBoundary = lastPlannedAt != null &&
+      _hasCrossedActiveSeasonBoundary(seasons, lastPlannedAt, now);
+
   final dailyRemainingDays = <String>{};
   final reminderRemainingDays = <String>{};
   var hasDailyInPlan = false;
@@ -808,6 +834,9 @@ bool needsReplenishment(
   }
 
   if (enabledTypes == null) {
+    if (crossedSeasonBoundary) {
+      return true;
+    }
     if (hasDailyInPlan) {
       return dailyRemainingDays.length < minRemainingDays;
     }
@@ -822,6 +851,10 @@ bool needsReplenishment(
 
   if (!dailyEnabled && !remindersEnabled) {
     return false;
+  }
+
+  if (crossedSeasonBoundary) {
+    return true;
   }
 
   if (dailyEnabled && dailyRemainingDays.length < minRemainingDays) {
