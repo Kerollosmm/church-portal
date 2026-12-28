@@ -1158,6 +1158,33 @@ List<_IndexedSearchEntry> _indexCustomSections(CustomContentIndex customIndex) {
   return items;
 }
 
+void _appendDonationBlockData(
+  PageDonationData d,
+  List<String> texts,
+  List<_DeepField> deepFields,
+) {
+  final accountParts = [d.bank, d.account, d.iban].where((v) => v.isNotEmpty).join(' — ');
+  if (accountParts.isNotEmpty) {
+    texts.add(accountParts);
+    deepFields.add(
+      _DeepField(
+        labelAr: 'بيانات الحساب',
+        labelEn: 'account',
+        textAr: d.bank.isEmpty ? ltrIsolate(accountParts) : accountParts,
+        textEn: accountParts,
+      ),
+    );
+  }
+  if (d.instapay.isNotEmpty) {
+    texts.add(d.instapay);
+    deepFields.add(_DeepField(labelAr: 'إنستاباي', labelEn: 'InstaPay', textAr: ltrIsolate(d.instapay), textEn: d.instapay));
+  }
+  if (d.wallet.isNotEmpty) {
+    texts.add(d.wallet);
+    deepFields.add(_DeepField(labelAr: 'المحفظة', labelEn: 'wallet', textAr: ltrIsolate(d.wallet), textEn: d.wallet));
+  }
+}
+
 ({List<String> texts, List<_DeepField> deepFields}) _visiblePageBlockData(
   CustomPage page,
   FeatureSettings features,
@@ -1181,30 +1208,7 @@ List<_IndexedSearchEntry> _indexCustomSections(CustomContentIndex customIndex) {
       deepFields.add(_DeepField(labelAr: 'محتوى الصفحة', labelEn: 'page content', textAr: ar, textEn: en));
     }
     if (b.isDonation) {
-      final d = b.donation;
-      final accountParts = [d.bank, d.account, d.iban].where((v) => v.isNotEmpty).join(' — ');
-      if (accountParts.isNotEmpty) {
-        texts.add(accountParts);
-        deepFields.add(
-          _DeepField(
-            labelAr: 'بيانات الحساب',
-            labelEn: 'account',
-            textAr: d.bank.isEmpty ? ltrIsolate(accountParts) : accountParts,
-            textEn: accountParts,
-          ),
-        );
-      }
-    } else if (b.account.isNotEmpty) {
-      texts.add(b.account);
-      deepFields.add(_DeepField(labelAr: 'بيانات الحساب', labelEn: 'account', textAr: ltrIsolate(b.account), textEn: b.account));
-    }
-    if (b.instapay.isNotEmpty) {
-      texts.add(b.instapay);
-      deepFields.add(_DeepField(labelAr: 'إنستاباي', labelEn: 'InstaPay', textAr: ltrIsolate(b.instapay), textEn: b.instapay));
-    }
-    if (b.wallet.isNotEmpty) {
-      texts.add(b.wallet);
-      deepFields.add(_DeepField(labelAr: 'المحفظة', labelEn: 'wallet', textAr: ltrIsolate(b.wallet), textEn: b.wallet));
+      _appendDonationBlockData(b.donation, texts, deepFields);
     }
   }
   return (texts: texts, deepFields: deepFields);

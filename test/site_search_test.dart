@@ -1304,6 +1304,86 @@ void _registerDeepLinkAndChurchInfoTests() {
       expect(titleHit.matchSnippetAr, isEmpty);
     });
   });
+
+  group('custom-page block financial indexing', () {
+    test('list blocks skip style tokens and index item text as page content', _testListBlockIndexing);
+    test('packed and legacy donation blocks index financial fields cleanly', _testDonationBlockIndexing);
+    test('non-donation blocks ignore stray account, instapay, and wallet values', _testNonDonationStrayFields);
+  });
+}
+
+SearchResult _singlePageHit(String q, List<CustomPage> pages) =>
+    searchSite(q, SiteSearchInput(pages: pages)).single.items.single;
+
+void _testListBlockIndexing() {
+  final pages = [
+    CustomPage(
+      id: 'pg-list', slug: 'guidelines', titleAr: 'إرشادات الخدمة',
+      blocks: [
+        PageBlock.list(style: ListStyles.bullet, items: const [(ar: 'إحضار الكتاب المقدس', en: 'Bring the Holy Bible')]),
+        PageBlock.list(style: ListStyles.numbered, items: const [(ar: 'الحضور قبل الموعد', en: 'Arrive before start')]),
+      ],
+    ),
+  ];
+  for (final q in ['bullet', 'numbered', 'num']) {
+    expect(searchSite(q, SiteSearchInput(pages: pages)), isEmpty, reason: 'query=$q');
+  }
+  final arHit = _singlePageHit('الكتاب المقدس', pages);
+  expect(arHit.matchSnippetAr, startsWith('تطابق في محتوى الصفحة:'));
+  expect(arHit.matchSnippetEn, startsWith('Matched in page content:'));
+  expect(_singlePageHit('Arrive before', pages).matchSnippetEn, startsWith('Matched in page content:'));
+
+  final literalPage = [
+    CustomPage(id: 'pg-lit', slug: 'notes', titleAr: 'ملاحظات', blocks: [
+      PageBlock.list(style: ListStyles.numbered, items: const [(ar: 'نقطة bullet مهمة', en: 'Important bullet note')]),
+    ]),
+  ];
+  expect(_singlePageHit('bullet', literalPage).matchSnippetAr, startsWith('تطابق في محتوى الصفحة:'));
+  expect(_singlePageHit('bullet', literalPage).matchSnippetEn, startsWith('Matched in page content:'));
+}
+
+void _testDonationBlockIndexing() {
+  final packed = [
+    CustomPage(id: 'pg-don-packed', slug: 'give-packed', titleAr: 'التبرعات', blocks: [
+      PageBlock.donation((
+        bank: 'البنك الأهلي المصري', account: '100200300400', iban: 'EG380019000500000000263180002',
+        instapay: 'church.pack@instapay', wallet: '01200011223',
+        notesAr: 'لخدمة إخوة الرب', notesEn: 'For charity ministry', warningAr: 'التحويل الرسمي فقط', warningEn: 'Official transfers only',
+      )),
+    ]),
+  ];
+  for (final q in ['الأهلي', '100200300400', 'EG380019000500000000263180002']) {
+    expect(_singlePageHit(q, packed).matchSnippetAr, startsWith('تطابق في بيانات الحساب:'), reason: q);
+    expect(_singlePageHit(q, packed).matchSnippetEn, startsWith('Matched in account:'), reason: q);
+  }
+  expect(_singlePageHit('church.pack@instapay', packed).matchSnippetAr, startsWith('تطابق في إنستاباي:'));
+  expect(_singlePageHit('church.pack@instapay', packed).matchSnippetEn, startsWith('Matched in InstaPay:'));
+  expect(_singlePageHit('01200011223', packed).matchSnippetAr, startsWith('تطابق في المحفظة:'));
+  expect(_singlePageHit('01200011223', packed).matchSnippetEn, startsWith('Matched in wallet:'));
+
+  const legacy = [
+    CustomPage(id: 'pg-don-legacy', slug: 'give-legacy', titleAr: 'تبرع قديم', blocks: [
+      PageBlock(type: BlockTypes.donation, account: '555666777888', instapay: ' legacy@instapay ', wallet: ' 01099887766 '),
+      PageBlock(type: BlockTypes.donation, account: '111222', instapay: '   ', wallet: '   '),
+    ]),
+  ];
+  expect(_singlePageHit('555666777888', legacy).matchSnippetEn, startsWith('Matched in account:'));
+  expect(_singlePageHit('legacy@instapay', legacy).matchSnippetEn, startsWith('Matched in InstaPay:'));
+  expect(_singlePageHit('01099887766', legacy).matchSnippetEn, startsWith('Matched in wallet:'));
+  expect(_singlePageHit('111222', legacy).matchSnippetEn, startsWith('Matched in account:'));
+}
+
+void _testNonDonationStrayFields() {
+  const pages = [
+    CustomPage(id: 'pg-stray', slug: 'stray-fields', titleAr: 'صفحة عامة', blocks: [
+      PageBlock(type: BlockTypes.paragraph, textAr: 'فقرة تعريفية', account: '999888777', instapay: 'stray@instapay', wallet: '01511122233'),
+      PageBlock(type: BlockTypes.details, textAr: 'سؤال\u001eإجابة', account: '444333222', instapay: 'details@instapay', wallet: '01144455566'),
+    ]),
+  ];
+  for (final q in ['999888777', 'stray@instapay', '01511122233', '444333222', 'details@instapay', '01144455566']) {
+    expect(searchSite(q, const SiteSearchInput(pages: pages)), isEmpty, reason: 'query=$q');
+  }
+  expect(_singlePageHit('فقرة تعريفية', pages).matchSnippetAr, startsWith('تطابق في محتوى الصفحة:'));
 }
 
 Future<void> _enterDebouncedQuery(WidgetTester tester, String value) async {
