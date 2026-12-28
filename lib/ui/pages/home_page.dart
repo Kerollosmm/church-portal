@@ -22,9 +22,8 @@ import '../widgets/a11y.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/coptic_cross.dart' show ChurchSeal;
+import '../widgets/home_deferred_slots.dart';
 import '../widgets/item_image.dart';
-import '../widgets/map_embed.dart';
-import '../widgets/milestone_card.dart';
 import '../widgets/golden.dart';
 import '../widgets/poster_system.dart';
 import '../widgets/today_widgets.dart';
@@ -146,7 +145,11 @@ class HomePage extends ConsumerWidget {
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _HomeSectionHeader(title: context.tr('location'), accent: context.tr('accentLocation')),
           if (s != null)
-            ChurchMap(settings: s)
+            _DeferredHomeSection(
+              storageKey: 'map',
+              placeholder: const PosterStateCard.loading(skeletonHeight: 300),
+              builder: (_) => buildDeferredChurchMap(settings: s),
+            )
           else if (settings.hasError)
             _HomeErrorCard(
               key: const Key('homeMapError'),
@@ -405,8 +408,9 @@ class _MilestonesBlock extends StatelessWidget {
               retry: milestonesProvider,
               isEmpty: (d) => d.isEmpty,
               loading: const PosterStateCard.loading(lineCount: 3, skeletonHeight: 120),
-              builder: (context, items) => ResponsiveGrid(
-                children: [for (final m in items) MilestoneCard(m, key: ValueKey('homeMilestone-${m.id}'))],
+              builder: (context, items) => buildDeferredMilestoneGrid(
+                items: items,
+                gridBuilder: (children) => ResponsiveGrid(children: children),
               ),
             ),
           ),

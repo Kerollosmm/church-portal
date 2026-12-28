@@ -14,6 +14,7 @@ import 'ui/pages/education_page.dart';
 import 'ui/pages/item_detail_page.dart';
 import 'ui/pages/mass_schedule_page.dart';
 import 'ui/pages/news_page.dart';
+import 'ui/pages/not_found_page.dart';
 import 'ui/pages/notification_health_page.dart';
 import 'ui/pages/notifications_page.dart';
 import 'ui/pages/public_services_page.dart';
@@ -72,3 +73,4 @@ Widget readingsPage({required String dateIso, String? initialTab}) =>
 Widget itemDetailPage({required DetailKind kind, required String id}) =>
     _syncDeferred('item_detail_page', (_) => ItemDetailPage(kind: kind, id: id));
 Widget assistantPage() => _syncDeferred('assistant_page', (_) => const AssistantPage());
+Widget notFoundPage() => _syncDeferred('not_found_page', (_) => const NotFoundPage());
