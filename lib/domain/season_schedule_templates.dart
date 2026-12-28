@@ -301,9 +301,16 @@ List<SeasonPrayerDraft> _buildOffsetTemplate(
   ];
 }
 
+final List<(int, String, String, String, String)> _holyWeekSundayStartSpec = List.unmodifiable([
+  for (final s in _holyWeekSpec)
+    if (s.$1 > 0) (s.$1 - 1, s.$2, s.$3, s.$4, s.$5),
+]);
+
+bool _isSundayStart(DateTime? startsAt) => startsAt != null && CairoTime.calendarDate(startsAt).weekday == DateTime.sunday;
+
 List<SeasonPrayerDraft> buildHolyWeekTemplate([SeasonTemplateConfig cfg = const HolyWeekConfig()]) =>
     _buildOffsetTemplate(
-      _holyWeekSpec,
+      _isSundayStart(cfg.startsAt) ? _holyWeekSundayStartSpec : _holyWeekSpec,
       cfg,
       uidPrefix: 'hw',
       defaultSpanDays: 7,

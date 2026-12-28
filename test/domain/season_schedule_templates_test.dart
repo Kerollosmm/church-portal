@@ -21,6 +21,37 @@ void _registerTimeNormalizationTests() {
   });
 }
 
+void _testLegacySundayStartHolyWeek() {
+  // Matches seed.json holy-week-2027 (Palm Sunday Apr 25 -> Bright Saturday May 1).
+  final start = DateTime.utc(2027, 4, 24, 22, 0); // 2027-04-25 00:00+02:00 Cairo (Sunday)
+  final end = CairoTime.at(2027, 5, 1, 18 * 60);
+  final rows = buildHolyWeekTemplate(HolyWeekConfig(startsAt: start, endsAt: end));
+
+  expect(rows, hasLength(14));
+  expect(
+    {
+      'palmSunday': (rows[0].nameAr, rows[0].date),
+      'generalFuneral': (rows[1].nameAr, rows[1].date),
+      'thursday': (rows[9].nameAr, rows[9].date),
+      'friday': (rows[10].nameAr, rows[10].date),
+      'abuGhalamsees': (rows[11].nameAr, rows[11].date, rows[11].start, rows[11].end),
+      'brightSatMass': (rows[12].nameAr, rows[12].date, rows[12].start, rows[12].end),
+      'easterEve': (rows[13].nameAr, rows[13].date, rows[13].start, rows[13].end),
+      'validation': validateSeasonProgram(rows),
+    },
+    {
+      'palmSunday': ('أحد الشعانين', CairoTime.at(2027, 4, 25)),
+      'generalFuneral': ('الجناز العام', CairoTime.at(2027, 4, 25)),
+      'thursday': ('خميس العهد', CairoTime.at(2027, 4, 29)),
+      'friday': ('الجمعة العظيمة', CairoTime.at(2027, 4, 30)),
+      'abuGhalamsees': ('سبت النور — أبو غلمسيس', CairoTime.at(2027, 5, 1), '00:00', '04:00'),
+      'brightSatMass': ('قداس سبت النور', CairoTime.at(2027, 5, 1), '04:00', '06:00'),
+      'easterEve': ('قداس عيد القيامة', CairoTime.at(2027, 5, 1), '19:00', '00:30'),
+      'validation': null,
+    },
+  );
+}
+
 void _registerHolyWeekTests() {
   group('buildHolyWeekTemplate', () {
     test('generates complete 15-row Coptic Pascha sequence across Egypt spring DST boundary', () {
@@ -79,6 +110,8 @@ void _registerHolyWeekTests() {
       final rows = buildHolyWeekTemplate(HolyWeekConfig(startsAt: start, endsAt: end));
       expect(rows.every((r) => !r.date!.isAfter(end)), isTrue);
     });
+
+    test('preserves liturgical day alignment for legacy Sunday-start Holy Week windows', _testLegacySundayStartHolyWeek);
   });
 }
 
