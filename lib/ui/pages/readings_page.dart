@@ -27,6 +27,7 @@ import '../../state/providers.dart';
 import '../../state/readings_providers.dart';
 import '../widgets/cards.dart' show EdgeAccent, whatsappGreen;
 import '../widgets/common.dart' show BootSafeSpinner, EmptyState, SkeletonList, localProseDigits;
+import '../widgets/deferred_action.dart' show DeferredActionHandle, DeferredActionSpinner, runDeferredAction;
 import 'readings_date_picker.dart' deferred as date_picker;
 import 'readings_widgets.dart';
 
@@ -208,6 +209,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   Set<String> _cachedOutlineIds = const {};
   int? _cachedWindowDays;
   int _offlineCountGeneration = 0;
+  final DeferredActionHandle _datePickerHandle = DeferredActionHandle();
+  bool _loadingDatePicker = false;
 
   @override
   void initState() {
@@ -259,6 +262,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   @override
   void dispose() {
+    _datePickerHandle.dispose();
     _store.cacheRevision.removeListener(_onStoreCacheChanged);
     _activeOutlineId.dispose();
     _scrollController.dispose();
@@ -601,30 +605,39 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   OccasionColors _effectivePalette(BuildContext context, bool darkReadingMode) =>
       (darkReadingMode && !context.pal.dark) ? kDarkReadingColors : context.pal;
 
-  Future<void> _pickDate() async {
-    final today = _todayCairoDate();
-    final firstDate = DateTime(today.year - 1, today.month, today.day);
-    final lastDate = DateTime(today.year + 1, today.month, today.day);
-    var initialDate = DateTime(_currentDate.year, _currentDate.month, _currentDate.day);
-    if (initialDate.isBefore(firstDate)) {
-      initialDate = firstDate;
-    } else if (initialDate.isAfter(lastDate)) {
-      initialDate = lastDate;
-    }
-    await date_picker.loadLibrary();
-    if (!mounted) return;
-    final pal = _effectivePalette(context, ref.read(readingDarkModeProvider));
-    final picked = await date_picker.showReadingsDatePicker(
-      context,
-      initialDate: initialDate,
-      range: DateTimeRange(start: firstDate, end: lastDate),
-      pal: pal,
-    );
-    if (picked == null || !mounted) return;
-    final target = DateTime.utc(picked.year, picked.month, picked.day);
-    if (_dateValid && _formatIso(target) == _currentIso) return;
-    _navigateToDate(target);
-  }
+  Future<void> _pickDate() => runDeferredAction(
+        context: context,
+        loadLibrary: date_picker.loadLibrary,
+        source: 'readings_date_picker',
+        handle: _datePickerHandle,
+        guardKey: _datePickerHandle,
+        onLoadingChanged: (loading) {
+          if (mounted) setState(() => _loadingDatePicker = loading);
+        },
+        onLoaded: () async {
+          if (!mounted) return;
+          final today = _todayCairoDate();
+          final firstDate = DateTime(today.year - 1, today.month, today.day);
+          final lastDate = DateTime(today.year + 1, today.month, today.day);
+          var initialDate = DateTime(_currentDate.year, _currentDate.month, _currentDate.day);
+          if (initialDate.isBefore(firstDate)) {
+            initialDate = firstDate;
+          } else if (initialDate.isAfter(lastDate)) {
+            initialDate = lastDate;
+          }
+          final pal = _effectivePalette(context, ref.read(readingDarkModeProvider));
+          final picked = await date_picker.showReadingsDatePicker(
+            context,
+            initialDate: initialDate,
+            range: DateTimeRange(start: firstDate, end: lastDate),
+            pal: pal,
+          );
+          if (picked == null || !mounted) return;
+          final target = DateTime.utc(picked.year, picked.month, picked.day);
+          if (_dateValid && _formatIso(target) == _currentIso) return;
+          _navigateToDate(target);
+        },
+      );
 
   void _syncRoute({String? iso, int? tab}) {
     final targetIso = iso ?? _currentIso;
@@ -1162,7 +1175,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       textAlign: TextAlign.center,
       style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: pal.goldText, height: 1.45),
     );
-    final calIcon = Icon(Icons.calendar_today_rounded, size: 13.5, color: pal.muted);
+    final calIcon = _loadingDatePicker
+        ? DeferredActionSpinner(size: 13.5, color: pal.muted)
+        : Icon(Icons.calendar_today_rounded, size: 13.5, color: pal.muted);
     if (status.narrow) {
       return Column(
         mainAxisSize: MainAxisSize.min,

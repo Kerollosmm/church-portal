@@ -29,6 +29,7 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/state/readings_providers.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
+import 'package:church_portal/ui/widgets/deferred_action.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -960,6 +961,250 @@ void main() {
       expect(find.textContaining(formatDate(DateTime.utc(2026, 11, 8), arabic: true)), findsOneWidget);
       expect(find.text('قراءات اليوم 8'), findsOneWidget);
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
+    });
+
+    group('Deferred date picker loading, error, stale-chunk reload & disposal', () {
+      Object? capturedError;
+      Map<String, String>? capturedTags;
+
+      setUp(() {
+        SharedPreferences.setMockInitialValues({});
+        capturedError = null;
+        capturedTags = null;
+        ErrorReporting.debugSink = (error, stack, tags) {
+          capturedError = error;
+          capturedTags = tags;
+        };
+      });
+
+      tearDown(() {
+        ErrorReporting.debugSink = null;
+        debugDeferredActionLoader = null;
+        debugDeferredActionAttemptReload = null;
+        debugDeferredActionForceReload = null;
+        debugDeferredActionIsOnline = null;
+      });
+
+      ReadingsStore makeStore() => ReadingsStore(
+            baseUrl: 'https://hosting.example',
+            katamerosApiBase: 'https://katameros.example/readings/gregorian',
+            client: MockClient((req) async {
+              final iso = RegExp(r'\d{4}-\d{2}-\d{2}').firstMatch(req.url.path)?.group(0) ?? '2026-11-08';
+              return http.Response.bytes(
+                utf8.encode(jsonEncode(readingsFor(iso, 'قراءات $iso', 'Readings $iso'))),
+                200,
+              );
+            }),
+          );
+
+      for (final (locale, expectedErr, expectedRetry) in [
+        (const Locale('ar'), 'تعذّر تحميل المحتوى الآن', 'إعادة المحاولة'),
+        (const Locale('en'), 'Could not load data', 'Retry'),
+      ]) {
+        testWidgets(
+            'shows inline spinner, deduplicates concurrent taps, reports error, and retries on network failure (${locale.languageCode})',
+            (tester) async {
+          final fixedNow = CairoTime.at(2026, 11, 8, 12 * 60).toUtc();
+          final store = makeStore();
+          addTearDown(store.close);
+
+          var loadCalls = 0;
+          final firstCompleter = Completer<void>();
+          debugDeferredActionLoader = (source, load) {
+            expect(source, 'readings_date_picker');
+            loadCalls++;
+            if (loadCalls == 1) return firstCompleter.future;
+            return load();
+          };
+
+          await tester.pumpWidget(buildHarness(
+            store: store,
+            dateIso: '2026-11-08',
+            fixedNow: fixedNow,
+            locale: locale,
+          ));
+          await tester.pumpAndSettle();
+
+          final pickBtn = find.byKey(const Key('pickReadingsDateButton'));
+          final headerTap = find.byKey(const Key('readingsDateHeaderTap'));
+          expect(find.byType(DeferredActionSpinner), findsNothing);
+
+          // First tap starts deferred load and swaps calendar icon for inline spinner.
+          await tester.tap(pickBtn);
+          await tester.pump();
+          expect(loadCalls, 1);
+          expect(find.descendant(of: pickBtn, matching: find.byType(DeferredActionSpinner)), findsOneWidget);
+
+          // Rapid duplicate tap and cross-trigger tap while in flight are deduplicated.
+          await tester.tap(pickBtn);
+          await tester.tap(headerTap);
+          await tester.pump();
+          expect(loadCalls, 1);
+
+          // Transient failure clears spinner, reports to ErrorReporting, and shows localized Retry SnackBar.
+          firstCompleter.completeError(Exception('Failed to fetch date picker chunk'));
+          await tester.pumpAndSettle();
+
+          expect(find.byType(DeferredActionSpinner), findsNothing);
+          expect(capturedError, isA<Exception>());
+          expect(capturedTags?['section'], 'deferred_chunk');
+          expect(capturedTags?['source'], 'readings_date_picker');
+          expect(find.text(expectedErr), findsOneWidget);
+          expect(find.text(expectedRetry), findsOneWidget);
+
+          // Tapping Retry re-runs loadLibrary() and opens readingsDatePickerDialog.
+          await tester.tap(find.text(expectedRetry));
+          await tester.pumpAndSettle();
+          expect(loadCalls, 2);
+          expect(find.byKey(const Key('readingsDatePickerDialog')), findsOneWidget);
+        });
+      }
+
+      testWidgets('stale DeferredLoadException triggers auto-reload with 4s fallback and online Retry calls forceReload',
+          (tester) async {
+        final fixedNow = CairoTime.at(2026, 11, 8, 12 * 60).toUtc();
+        final store = makeStore();
+        addTearDown(store.close);
+
+        var autoReloadCalls = 0;
+        var forceReloadCalls = 0;
+        var loadCalls = 0;
+        const mismatch = 'Loading https://maximos-domadios-church.web.app/main.dart.js_12.part.js failed: '
+            'Success callback invoked but part main.dart.js_12.part.js not loaded.';
+        debugDeferredActionLoader = (source, load) {
+          expect(source, 'readings_date_picker');
+          loadCalls++;
+          return Future<void>.error(DeferredLoadException(mismatch));
+        };
+        debugDeferredActionAttemptReload = (err) {
+          autoReloadCalls++;
+          return true;
+        };
+        debugDeferredActionForceReload = () {
+          forceReloadCalls++;
+          return true;
+        };
+        debugDeferredActionIsOnline = () => true;
+
+        await tester.pumpWidget(buildHarness(
+          store: store,
+          dateIso: '2026-11-08',
+          fixedNow: fixedNow,
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('pickReadingsDateButton')));
+        await tester.pump();
+
+        // Auto-reload triggered; spinner stays visible during 4s fallback window.
+        expect(autoReloadCalls, 1);
+        expect(find.byType(DeferredActionSpinner), findsOneWidget);
+        expect(find.text('Could not load data'), findsNothing);
+
+        await tester.pump(const Duration(seconds: 3, milliseconds: 900));
+        expect(find.byType(DeferredActionSpinner), findsOneWidget);
+        expect(find.text('Could not load data'), findsNothing);
+
+        // Past 4s: falls back to retry SnackBar + ErrorReporting.
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+        expect(find.byType(DeferredActionSpinner), findsNothing);
+        expect(capturedError, isA<DeferredLoadException>());
+        expect(capturedTags?['section'], 'deferred_chunk');
+        expect(capturedTags?['source'], 'readings_date_picker');
+        expect(find.text('Could not load data'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+
+        // Online Retry invokes forceReload instead of calling loadLibrary() again.
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        expect(forceReloadCalls, 1);
+        expect(loadCalls, 1);
+        expect(find.byType(DeferredActionSpinner), findsOneWidget);
+
+        // Drain the 4s fallback timer cleanly so no timers remain pending.
+        await tester.pump(const Duration(seconds: 4, milliseconds: 100));
+        await tester.pumpAndSettle();
+        expect(find.byType(DeferredActionSpinner), findsNothing);
+      });
+
+      testWidgets('unmounting ReadingsPage during pending 4s reload fallback cancels timer cleanly', (tester) async {
+        final fixedNow = CairoTime.at(2026, 11, 8, 12 * 60).toUtc();
+        final store = makeStore();
+        addTearDown(store.close);
+
+        var autoReloadCalls = 0;
+        const mismatch = 'Loading https://maximos-domadios-church.web.app/main.dart.js_12.part.js failed: '
+            'Success callback invoked but part main.dart.js_12.part.js not loaded.';
+        debugDeferredActionLoader = (source, load) => Future<void>.error(DeferredLoadException(mismatch));
+        debugDeferredActionAttemptReload = (err) {
+          autoReloadCalls++;
+          return true;
+        };
+
+        await tester.pumpWidget(buildHarness(
+          store: store,
+          dateIso: '2026-11-08',
+          fixedNow: fixedNow,
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('pickReadingsDateButton')));
+        await tester.pump();
+        expect(autoReloadCalls, 1);
+        expect(find.byType(DeferredActionSpinner), findsOneWidget);
+
+        // Unmount ReadingsPage while the 4s fallback timer is still active.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 5));
+
+        expect(capturedError, isNull);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('retrying after date change uses updated currentDate rather than stale closure state',
+          (tester) async {
+        final fixedNow = CairoTime.at(2026, 11, 8, 12 * 60).toUtc();
+        final store = makeStore();
+        addTearDown(store.close);
+
+        var loadCalls = 0;
+        debugDeferredActionLoader = (source, load) {
+          loadCalls++;
+          if (loadCalls == 1) return Future<void>.error(Exception('Temporary offline error'));
+          return load();
+        };
+
+        await tester.pumpWidget(buildHarness(
+          store: store,
+          dateIso: '2026-11-08',
+          fixedNow: fixedNow,
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        // Fail first open on 2026-11-08 -> Retry SnackBar appears.
+        await tester.tap(find.byKey(const Key('pickReadingsDateButton')));
+        await tester.pumpAndSettle();
+        expect(find.text('Retry'), findsOneWidget);
+
+        // Navigate to 2026-11-09 before tapping Retry.
+        await tester.tap(find.byKey(const Key('nextDayButton')));
+        await tester.pumpAndSettle();
+        expect(find.text('Readings 2026-11-09'), findsOneWidget);
+
+        // Retry opens picker initialized to 2026-11-09; confirming without changing day stays on 2026-11-09.
+        await tester.tap(find.text('Retry'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('readingsDatePickerDialog')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('datePickerConfirmButton')));
+        await tester.pumpAndSettle();
+        expect(find.text('Readings 2026-11-09'), findsOneWidget);
+        expect(find.text('Readings 2026-11-08'), findsNothing);
+      });
     });
 
     testWidgets('Today button shows English label on off-today date (incl. Verse tab) and wraps without overflow at 320/400/1400 px x 2.0x scale',
