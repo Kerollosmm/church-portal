@@ -676,10 +676,30 @@ void _registerCairoBoundsAndValidatorTests() {
       expect(ymds(dstRevRows.items), ['2026-04-20', '2026-04-21', '2026-04-22', '2026-04-23']);
       expectAllValidInSeason(dstRevRows.items, dstRev);
 
+      final dstAfterStartSeason = Season(
+        id: 'rev-dst-after', key: 'revival_moses', nameAr: 'نهضة', nameEn: 'Revival',
+        startsAt: CairoTime.at(2026, 4, 23).toUtc(), endsAt: CairoTime.at(2026, 4, 24, 61).toUtc(), active: true,
+      );
       final dstAfterStartRev = buildRevivalBulkSchedule(RevivalBulkConfig(
-        startsAt: CairoTime.at(2026, 4, 23).toUtc(), endsAt: CairoTime.at(2026, 4, 24, 61).toUtc(), startTime: '00:30',
+        startsAt: dstAfterStartSeason.startsAt!, endsAt: dstAfterStartSeason.endsAt!, startTime: '01:00',
       ));
       expect(ymds(dstAfterStartRev.items), ['2026-04-23', '2026-04-24']);
+      expectAllValidInSeason(dstAfterStartRev.items, dstAfterStartSeason);
+
+      // On Egypt's April DST spring-forward day, 00:30 does not exist and resolves to 01:30 EEST (after 01:01 end).
+      final dstGapRev = buildRevivalBulkSchedule(RevivalBulkConfig(
+        startsAt: dstAfterStartSeason.startsAt!, endsAt: dstAfterStartSeason.endsAt!, startTime: '00:30',
+      ));
+      expect(ymds(dstGapRev.items), ['2026-04-23', '2026-04-24']);
+      expect(countOutOfRangeSeasonDrafts(dstGapRev.items, dstAfterStartSeason.startsAt, dstAfterStartSeason.endsAt), 1);
+      expect(
+        validateDocument(
+          litDef,
+          dstGapRev.items.last.toFirestoreMap(SeasonWriteContext(seasonKey: dstAfterStartSeason.key, order: dstGapRev.items.last.order, isCreate: true)),
+          seasons: [dstAfterStartSeason],
+        ),
+        'seasonalLiturgyOutsideWindow',
+      );
 
       // 5. rebaseSeasonDraftsToWindow: exclusive midnight / April DST end day triggers rebase and clamps to inclusive day.
       final draftsOnExclusiveDay = [
