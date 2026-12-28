@@ -106,7 +106,7 @@ Future<void> _start() async {
       status.available ? createPublicMediaRepository(FirebaseFirestore.instance) : null;
 
   if (!kIsWeb) {
-    await _initNativeNotifications();
+    await initNativeNotificationsPreRender();
   }
 
   runApp(ProviderScope(
@@ -117,6 +117,12 @@ Future<void> _start() async {
     ],
     child: const ChurchPortalApp(),
   ));
+
+  if (!kIsWeb) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(runPostFrameNativeNotifications());
+    });
+  }
 }
 
 Future<void> _prewarmRepository(ContentRepository repo) async {
@@ -125,38 +131,83 @@ Future<void> _prewarmRepository(ContentRepository repo) async {
   if (kIsWeb) await Future<void>.delayed(Duration.zero);
 }
 
-Future<void> _initNativeNotifications() async {
-  final isAndroid = defaultTargetPlatform == TargetPlatform.android;
-  final isApple = defaultTargetPlatform == TargetPlatform.iOS ||
-      defaultTargetPlatform == TargetPlatform.macOS;
-  final isLinux = defaultTargetPlatform == TargetPlatform.linux;
+const Duration _nativePreRenderTimeout = Duration(seconds: 2);
 
-  if (isAndroid || isApple || isLinux) {
-    final notifier = LocalNotifier();
-    await notifier.initialize(
-      onSelectNotification: (payload) {
-        if (payload != null && payload.isNotEmpty) {
-          navigateToNotification(payload);
-        }
-      },
-    );
-    final launchPayload = await notifier.getLaunchPayload();
-    if (launchPayload != null && launchPayload.isNotEmpty) {
-      navigateToNotification(launchPayload);
-    }
-    // Re-check OS permission now that flutter_local_notifications is initialized.
-    await const PlatformPushEnv().refreshPermission();
+bool _supportsLocalNotifications(TargetPlatform platform) =>
+    platform == TargetPlatform.android ||
+    platform == TargetPlatform.iOS ||
+    platform == TargetPlatform.macOS ||
+    platform == TargetPlatform.linux;
+
+/// Runs launch-critical local notification setup and cold-start launch-payload
+/// lookup before the first frame, strictly bounded to [timeout].
+@visibleForTesting
+Future<void> initNativeNotificationsPreRender({
+  TargetPlatform? platform,
+  LocalNotifier? notifier,
+  void Function(String payload)? onNavigate,
+  Duration timeout = _nativePreRenderTimeout,
+}) async {
+  final target = platform ?? defaultTargetPlatform;
+  if (!_supportsLocalNotifications(target)) return;
+  final navigate = onNavigate ?? navigateToNotification;
+
+  try {
+    await _runPreRenderLocalSetup(notifier ?? LocalNotifier(), navigate).timeout(timeout);
+  } catch (e, st) {
+    ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'pre_render_local_notifications');
   }
+}
 
-  if (isAndroid || defaultTargetPlatform == TargetPlatform.iOS) {
-    await PushMessaging.initialize(
-      onSelectRoute: (route) {
-        navigateToNotification(route);
-      },
+Future<void> _runPreRenderLocalSetup(
+  LocalNotifier notifier,
+  void Function(String payload) navigate,
+) async {
+  await notifier.initialize(
+    onSelectNotification: (payload) {
+      if (payload != null && payload.isNotEmpty) navigate(payload);
+    },
+  );
+  final launchPayload = await notifier.getLaunchPayload();
+  if (launchPayload != null && launchPayload.isNotEmpty) navigate(launchPayload);
+}
+
+/// Runs non-launch-critical native notification tasks after the first frame is
+/// scheduled so permission refresh, FCM setup, and WorkManager registration
+/// cannot block or abort cold launch.
+@visibleForTesting
+Future<void> runPostFrameNativeNotifications({
+  TargetPlatform? platform,
+  Future<Object?> Function()? refreshPermission,
+  Future<void> Function(void Function(String route) onSelectRoute)? initMessaging,
+  Future<void> Function()? registerBackgroundWork,
+}) async {
+  final target = platform ?? defaultTargetPlatform;
+
+  if (_supportsLocalNotifications(target)) {
+    await _runGuardedBootstrapStep(
+      'post_frame_permission_refresh',
+      () => (refreshPermission ?? const PlatformPushEnv().refreshPermission)(),
     );
   }
+  if (target == TargetPlatform.android || target == TargetPlatform.iOS) {
+    await _runGuardedBootstrapStep(
+      'post_frame_fcm_init',
+      () => (initMessaging ?? (cb) => PushMessaging.initialize(onSelectRoute: cb))(navigateToNotification),
+    );
+  }
+  if (target == TargetPlatform.android) {
+    await _runGuardedBootstrapStep(
+      'post_frame_workmanager',
+      () => (registerBackgroundWork ?? registerAndroidBackgroundWork)(),
+    );
+  }
+}
 
-  if (isAndroid) {
-    registerAndroidBackgroundWork();
+Future<void> _runGuardedBootstrapStep(String source, Future<Object?> Function() action) async {
+  try {
+    await action();
+  } catch (e, st) {
+    ErrorReporting.capture(e, st, section: 'startup_notifications', source: source);
   }
 }

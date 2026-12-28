@@ -312,9 +312,9 @@ void _registerSharedProviderTests() {
     });
 
     test('registerAndroidBackgroundWorkWith registers readings prefetch with NetworkType.connected and update policy',
-        () {
+        () async {
       final wm = _FakeWorkmanager();
-      registerAndroidBackgroundWorkWith(wm);
+      await registerAndroidBackgroundWorkWith(wm);
 
       expect(wm.initialized, isTrue);
       final readingsTask = wm.periodicTasks.firstWhere((t) => t.taskName == readingsPrefetchTaskName);

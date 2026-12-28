@@ -2,29 +2,65 @@
 
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../data/error_reporting.dart';
 import '../data/local_notifications.dart';
 import '../domain/notify_plan.dart';
 import '../domain/push.dart';
 
 const _deviceChannel = MethodChannel('church_portal/device');
 const _pushAskedKey = 'church_portal_notif_asked';
+const Duration pushPermissionTimeout = Duration(seconds: 2);
 
 SharedPreferences? _prefs;
 final Map<String, String> _memory = {};
 bool _memoryAsked = false;
 String _cachedPermission = 'default';
 
+@visibleForTesting
+Duration debugPushPermissionTimeout = pushPermissionTimeout;
+
+@visibleForTesting
+LocalNotifier Function()? debugLocalNotifierFactory;
+
+@visibleForTesting
+Future<SharedPreferences> Function()? debugSharedPreferencesLoader;
+
+@visibleForTesting
+void resetPushEnvForTest() {
+  _prefs = null;
+  _memory.clear();
+  _memoryAsked = false;
+  _cachedPermission = 'default';
+  debugPushPermissionTimeout = pushPermissionTimeout;
+  debugLocalNotifierFactory = null;
+  debugSharedPreferencesLoader = null;
+}
+
 /// Loads native notification permission state before the first frame so
 /// synchronous readers (`PushEnv.permission`) start with the true OS state.
 Future<void> initPushStore() async {
+  final timeout = debugPushPermissionTimeout;
   try {
-    _prefs = await SharedPreferences.getInstance();
-  } catch (_) {}
+    await _initPushStoreInternal(timeout).timeout(timeout);
+  } catch (e, st) {
+    ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_store_init');
+  }
+}
+
+Future<void> _initPushStoreInternal(Duration timeout) async {
+  try {
+    final loadPrefs = debugSharedPreferencesLoader ?? SharedPreferences.getInstance;
+    _prefs = await loadPrefs().timeout(timeout);
+  } catch (e, st) {
+    ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_store_prefs');
+    if (e is TimeoutException) return;
+  }
   await refreshPermission();
 }
 
@@ -36,15 +72,28 @@ bool getIsSupported() =>
 String getPermission() => getIsSupported() ? _cachedPermission : 'denied';
 
 Future<bool> _osNotificationsAllowed() async {
+  final timeout = debugPushPermissionTimeout;
+  final elapsed = Stopwatch()..start();
   if (defaultTargetPlatform == TargetPlatform.android) {
     try {
-      final diag = await _deviceChannel.invokeMapMethod<dynamic, dynamic>('getDiagnostics');
+      final diag = await _deviceChannel.invokeMapMethod<dynamic, dynamic>('getDiagnostics').timeout(timeout);
       if (diag != null && diag.containsKey('notificationsAllowed')) {
         return diag['notificationsAllowed'] == true;
       }
-    } catch (_) {}
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_env_diagnostics');
+      if (e is TimeoutException) return false;
+    }
   }
-  return await LocalNotifier().areNotificationsEnabled();
+  final remaining = timeout - elapsed.elapsed;
+  if (remaining <= Duration.zero) return false;
+  try {
+    final notifier = debugLocalNotifierFactory?.call() ?? LocalNotifier();
+    return await notifier.areNotificationsEnabled().timeout(remaining);
+  } catch (e, st) {
+    ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_env_local_permission');
+    return false;
+  }
 }
 
 /// Re-queries the operating system notification permission and updates the cached status.
@@ -53,7 +102,12 @@ Future<String> refreshPermission() async {
     _cachedPermission = 'denied';
     return _cachedPermission;
   }
-  final allowed = await _osNotificationsAllowed();
+  var allowed = false;
+  try {
+    allowed = await _osNotificationsAllowed();
+  } catch (e, st) {
+    ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_env_refresh_permission');
+  }
   if (allowed) {
     _cachedPermission = 'granted';
     return _cachedPermission;
@@ -61,7 +115,9 @@ Future<String> refreshPermission() async {
   var asked = _memoryAsked;
   try {
     asked = _prefs?.getBool(_pushAskedKey) ?? _memoryAsked;
-  } catch (_) {}
+  } catch (e, st) {
+    ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_env_read_asked');
+  }
   _cachedPermission = asked ? 'denied' : 'default';
   return _cachedPermission;
 }
