@@ -371,7 +371,7 @@ void _registerPushEnvTests() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_deviceChannel, (_) => Completer<Object?>().future);
 
-      final perm = await push_env_io.refreshPermission();
+      final perm = await push_env_io.refreshPermission(timeout: _shortTimeout);
 
       expect(perm, 'default');
       expect(captured, isNotEmpty);
@@ -386,7 +386,7 @@ void _registerPushEnvTests() {
           .setMockMethodCallHandler(_deviceChannel, (_) => throw MissingPluginException('no channel'));
       push_env_io.debugLocalNotifierFactory = () => _FakeLocalNotifier()..hangEnabled = true;
 
-      final perm = await push_env_io.refreshPermission();
+      final perm = await push_env_io.refreshPermission(timeout: _shortTimeout);
 
       expect(perm, 'default');
       expect(captured.any((c) => c.tags['source'] == 'push_env_diagnostics'), isTrue);

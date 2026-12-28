@@ -91,7 +91,7 @@ Future<void> _initPushStoreInternal(Duration timeout) async {
     prefsFuture = loadPrefs();
   } catch (e, st) {
     ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_store_prefs');
-    await refreshPermission();
+    await refreshPermission(timeout: timeout);
     return;
   }
 
@@ -109,7 +109,7 @@ Future<void> _initPushStoreInternal(Duration timeout) async {
     ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_store_prefs');
     if (e is TimeoutException) return;
   }
-  await refreshPermission();
+  await refreshPermission(timeout: timeout);
 }
 
 bool getIsSupported() =>
@@ -119,25 +119,37 @@ bool getIsSupported() =>
 
 String getPermission() => getIsSupported() ? _cachedPermission : 'denied';
 
-Future<bool> _osNotificationsAllowed() async {
-  final timeout = debugPushPermissionTimeout;
-  final elapsed = Stopwatch()..start();
-  if (defaultTargetPlatform == TargetPlatform.android) {
-    try {
-      final diag = await _deviceChannel.invokeMapMethod<dynamic, dynamic>('getDiagnostics').timeout(timeout);
-      if (diag != null && diag.containsKey('notificationsAllowed')) {
-        return diag['notificationsAllowed'] == true;
-      }
-    } catch (e, st) {
-      ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_env_diagnostics');
-      if (e is TimeoutException) return false;
-    }
-  }
-  final remaining = timeout - elapsed.elapsed;
-  if (remaining <= Duration.zero) return false;
+Future<T> _awaitMaybeTimeout<T>(Future<T> future, Duration? timeout) =>
+    timeout == null ? future : future.timeout(timeout);
+
+LocalNotifier _localNotifier() => debugLocalNotifierFactory?.call() ?? LocalNotifier();
+
+Future<bool?> _androidDiagnosticsAllowed(Duration? timeout) async {
+  if (defaultTargetPlatform != TargetPlatform.android) return null;
   try {
-    final notifier = debugLocalNotifierFactory?.call() ?? LocalNotifier();
-    return await notifier.areNotificationsEnabled().timeout(remaining);
+    final diag = await _awaitMaybeTimeout(
+      _deviceChannel.invokeMapMethod<dynamic, dynamic>('getDiagnostics'),
+      timeout,
+    );
+    if (diag != null && diag.containsKey('notificationsAllowed')) {
+      return diag['notificationsAllowed'] == true;
+    }
+  } catch (e, st) {
+    ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_env_diagnostics');
+    if (e is TimeoutException) return false;
+  }
+  return null;
+}
+
+Future<bool> _osNotificationsAllowed({Duration? timeout}) async {
+  final elapsed = timeout == null ? null : (Stopwatch()..start());
+  final fromDiag = await _androidDiagnosticsAllowed(timeout);
+  if (fromDiag != null) return fromDiag;
+
+  final remaining = timeout == null ? null : timeout - elapsed!.elapsed;
+  if (remaining != null && remaining <= Duration.zero) return false;
+  try {
+    return await _awaitMaybeTimeout(_localNotifier().areNotificationsEnabled(), remaining);
   } catch (e, st) {
     ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_env_local_permission');
     return false;
@@ -145,14 +157,16 @@ Future<bool> _osNotificationsAllowed() async {
 }
 
 /// Re-queries the operating system notification permission and updates the cached status.
-Future<String> refreshPermission() async {
+/// Pass [timeout] during startup bootstrap to bound slow OS IPC calls without
+/// creating dangling timers in widget tests that mount notification surfaces.
+Future<String> refreshPermission({Duration? timeout}) async {
   if (!getIsSupported()) {
     _cachedPermission = 'denied';
     return _cachedPermission;
   }
   var allowed = false;
   try {
-    allowed = await _osNotificationsAllowed();
+    allowed = await _osNotificationsAllowed(timeout: timeout);
   } catch (e, st) {
     ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_env_refresh_permission');
   }

@@ -192,7 +192,8 @@ Future<void> runPostFrameNativeNotifications({
   if (_supportsLocalNotifications(target)) {
     await _runGuardedBootstrapStep(
       'post_frame_permission_refresh',
-      () => (refreshPermission ?? const PlatformPushEnv().refreshPermission)(),
+      () => (refreshPermission ?? const PlatformPushEnv().refreshPermission)()
+          .timeout(_nativePreRenderTimeout),
     );
   }
   if (target == TargetPlatform.android || target == TargetPlatform.iOS) {
