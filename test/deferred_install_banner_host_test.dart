@@ -9,6 +9,7 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/deferred_action.dart';
+import 'package:church_portal/ui/widgets/deferred_install_banner_host.dart';
 import 'package:church_portal/ui/widgets/install_banner.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -96,16 +97,17 @@ Widget _buildShellApp({
       ),
     );
 
-void _registerHostTests() {
-  testWidgets('does not load install_banner chunk on desktop web', (tester) async {
-    tester.view.physicalSize = const Size(1366, 800);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+void _setViewport(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+}
 
+void _registerSuppressionTests() {
+  testWidgets('does not load install_banner chunk on desktop web', (tester) async {
+    _setViewport(tester, const Size(1366, 800));
     final loadedSources = <String>[];
-    debugDeferredActionLoader = (source, load) async {
-      loadedSources.add(source);
-    };
+    debugDeferredActionLoader = (source, load) async => loadedSources.add(source);
 
     final env = _TestInstallEnv(
       userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36',
@@ -120,14 +122,9 @@ void _registerHostTests() {
   });
 
   testWidgets('does not load install_banner chunk on suppressed routes', (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
+    _setViewport(tester, const Size(390, 844));
     final loadedSources = <String>[];
-    debugDeferredActionLoader = (source, load) async {
-      loadedSources.add(source);
-    };
+    debugDeferredActionLoader = (source, load) async => loadedSources.add(source);
 
     for (final path in const ['/admin', '/ask', '/contact', '/notifications', '/search']) {
       await tester.pumpWidget(
@@ -141,16 +138,13 @@ void _registerHostTests() {
       expect(find.byType(InstallBanner), findsNothing, reason: 'no banner on $path');
     }
   });
+}
 
+void _registerLifecycleTests() {
   testWidgets('loads chunk behind 4s delay and mounts InstallBanner on eligible mobile web', (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
+    _setViewport(tester, const Size(390, 844));
     final loadedSources = <String>[];
-    debugDeferredActionLoader = (source, load) async {
-      loadedSources.add(source);
-    };
+    debugDeferredActionLoader = (source, load) async => loadedSources.add(source);
 
     await tester.pumpWidget(_buildShellApp(router: _makeRouter('/'), env: _TestInstallEnv()));
     await tester.pump();
@@ -167,10 +161,7 @@ void _registerHostTests() {
   });
 
   testWidgets('keeps banner unmounted if user navigates to suppressed route during 4s window', (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
+    _setViewport(tester, const Size(390, 844));
     debugDeferredActionLoader = (source, load) async {};
     final router = _makeRouter('/');
     await tester.pumpWidget(_buildShellApp(router: router, env: _TestInstallEnv()));
@@ -182,10 +173,7 @@ void _registerHostTests() {
   });
 
   testWidgets('fails silently without reload loop when chunk load fails offline', (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
+    _setViewport(tester, const Size(390, 844));
     var loadAttempts = 0;
     var reloadAttempts = 0;
     debugDeferredActionLoader = (source, load) async {
@@ -212,7 +200,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     CairoTime.ensureInitialized();
-    await AppShell.preloadInstallBannerForTest();
+    await DeferredInstallBannerHost.preloadForTest();
   });
 
   setUp(() {
@@ -225,5 +213,8 @@ void main() {
     debugDeferredActionAttemptReload = null;
   });
 
-  group('AppShell deferred InstallBanner host', _registerHostTests);
+  group('AppShell deferred InstallBanner host', () {
+    _registerSuppressionTests();
+    _registerLifecycleTests();
+  });
 }

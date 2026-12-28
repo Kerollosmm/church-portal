@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/back_navigation.dart';
 import '../../core/content_ready.dart';
-import '../../core/install_env.dart';
 import '../../core/l10n.dart';
 import '../../core/motion_env.dart';
 import '../../core/push_env.dart' show hasPendingWebPushSync, readWebPushStorageState;
@@ -27,8 +26,8 @@ import 'custom_section_widgets.dart' show categoryIcon;
 import 'common.dart' show launchInstallEntry;
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
+import 'deferred_install_banner_host.dart';
 import 'golden.dart';
-import 'install_banner.dart' deferred as install_banner;
 import 'landmarks.dart';
 import 'offline_banner.dart';
 import 'today_widgets.dart';
@@ -281,10 +280,6 @@ SystemUiOverlayStyle statusBarStyleOn(Color band) =>
 /// drawer group); the rest sit under «الكنيسة / The church».
 const serviceNavPaths = ['/mass-schedule', '/church-education', '/church-activities', '/public-services', '/donations'];
 
-/// Test seam overriding `kIsWeb` for [AppShell]'s deferred install-banner host.
-@visibleForTesting
-bool? debugInstallBannerIsWeb;
-
 /// Common chrome for all public pages ("Golden hour"): a translucent cream
 /// app bar with the church name, the maroon seal tab hanging from its start
 /// corner (as on the posters), the grouped menu (Home · About · Church
@@ -310,10 +305,6 @@ class AppShell extends ConsumerStatefulWidget {
   /// Preloads the deferred web-push library outside `FakeAsync` test zones.
   @visibleForTesting
   static Future<void> preloadWebPushForTest() => web_push.loadLibrary();
-
-  /// Preloads the deferred install-banner library outside `FakeAsync` test zones.
-  @visibleForTesting
-  static Future<void> preloadInstallBannerForTest() => install_banner.loadLibrary();
 
   @override
   ConsumerState<AppShell> createState() => _AppShellState();
@@ -1083,7 +1074,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
             order: const NumericFocusOrder(3),
             child: Offstage(
               offstage: _drawerOpen || focusMode,
-              child: _DeferredInstallBannerHost(
+              child: DeferredInstallBannerHost(
                 currentPath: location,
                 hidden: _drawerOpen || focusMode,
               ),
@@ -1726,109 +1717,5 @@ class _AppDrawer extends ConsumerWidget {
       ]),
       ),
     );
-  }
-}
-
-/// Lightweight eager host that gates `install_banner.dart`'s deferred chunk
-/// behind `contentReadyProvider` and [shouldShowInstallBanner].
-class _DeferredInstallBannerHost extends ConsumerStatefulWidget {
-  final String currentPath;
-  final bool hidden;
-  const _DeferredInstallBannerHost({required this.currentPath, required this.hidden});
-
-  @override
-  ConsumerState<_DeferredInstallBannerHost> createState() => _DeferredInstallBannerHostState();
-}
-
-class _DeferredInstallBannerHostState extends ConsumerState<_DeferredInstallBannerHost> {
-  static const _delay = Duration(seconds: 4);
-  final DeferredActionHandle _handle = DeferredActionHandle();
-  Timer? _timer;
-  bool _loadStarted = false, _loaded = false, _delayElapsed = false, _mountedBanner = false;
-  void Function()? _unlistenInstall;
-
-  @override
-  void initState() {
-    super.initState();
-    if (debugInstallBannerIsWeb ?? kIsWeb) {
-      _unlistenInstall = ref.read(installEnvProvider).listenInstallChanges(() {
-        if (mounted) setState(() {});
-      });
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _DeferredInstallBannerHost oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.hidden && !oldWidget.hidden) setInstallBannerBottomInset(0);
-  }
-
-  @override
-  void dispose() {
-    setInstallBannerBottomInset(0);
-    _timer?.cancel();
-    _handle.dispose();
-    _unlistenInstall?.call();
-    super.dispose();
-  }
-
-  DateTime? _readDismissedUntil(InstallEnv env) {
-    final untilStr = env.readJson(installStorageKey)?['until'];
-    return untilStr is String ? DateTime.tryParse(untilStr) : null;
-  }
-
-  bool _isEligible(BuildContext context) {
-    final isWeb = debugInstallBannerIsWeb ?? kIsWeb;
-    if (!isWeb || widget.hidden || MediaQuery.sizeOf(context).height < kLandscapeShortHeight) return false;
-    if (!ref.watch(contentReadyProvider)) return false;
-    final env = ref.watch(installEnvProvider);
-    final osInfo = detectInstallOs(userAgent: env.userAgent, platform: env.platform, maxTouchPoints: env.maxTouchPoints);
-    return shouldShowInstallBanner(
-      settings: ref.watch(installSettingsProvider),
-      os: osInfo.os,
-      isStandalone: env.isStandalone,
-      installedEventReceived: env.installedEventReceived,
-      dismissedUntil: _readDismissedUntil(env),
-      now: DateTime.now().toUtc(),
-      path: widget.currentPath,
-      isWeb: isWeb,
-      isOnline: ref.watch(connectivityProvider).value ?? true,
-      keyboardOpen: MediaQuery.viewInsetsOf(context).bottom > 0,
-    );
-  }
-
-  void _startDeferredLoad() {
-    _loadStarted = true;
-    _timer = Timer(_delay, () {
-      if (mounted) setState(() => _delayElapsed = true);
-    });
-    unawaited(_loadBannerLibrary());
-  }
-
-  Future<void> _loadBannerLibrary() async {
-    final ok = await loadDeferredLibraryWithStaleReload(
-      loadLibrary: install_banner.loadLibrary,
-      section: 'deferred_chunk',
-      source: 'install_banner',
-      handle: _handle,
-    );
-    if (mounted && ok) setState(() => _loaded = true);
-  }
-
-  Widget _buildBanner() => install_banner.InstallBanner(
-        currentPath: widget.currentPath,
-        delay: Duration.zero,
-        isWeb: debugInstallBannerIsWeb,
-        hidden: widget.hidden,
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    if (_mountedBanner) return _buildBanner();
-    if (!_isEligible(context)) return const SizedBox.shrink();
-    if (!_loadStarted) _startDeferredLoad();
-    if (!_loaded || !_delayElapsed) return const SizedBox.shrink();
-    _mountedBanner = true;
-    return _buildBanner();
   }
 }
