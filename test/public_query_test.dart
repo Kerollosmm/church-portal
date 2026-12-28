@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/models.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -175,10 +176,12 @@ void main() {
         repo.alerts().listen((_) {}, onError: ignoreError),
         repo.seasons().listen((_) {}, onError: ignoreError),
         repo.liturgies().listen((_) {}, onError: ignoreError),
-        repo.meetings().listen((_) {}, onError: ignoreError),
-        repo.activities().listen((_) {}, onError: ignoreError),
-        repo.facilities().listen((_) {}, onError: ignoreError),
-        repo.priests().listen((_) {}, onError: ignoreError),
+        repo.watchCollection('meetings', Meeting.fromMap).listen((_) {}, onError: ignoreError),
+        repo.watchCollection('activities', Activity.fromMap).listen((_) {}, onError: ignoreError),
+        repo.watchCollection('facilities', Facility.fromMap).listen((_) {}, onError: ignoreError),
+        repo
+            .watchCollection('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order))
+            .listen((_) {}, onError: ignoreError),
         repo.milestones().listen((_) {}, onError: ignoreError),
         repo.saints().listen((_) {}, onError: ignoreError),
         repo.categories().listen((_) {}, onError: ignoreError),

@@ -58,20 +58,21 @@ void main() {
 
   test('unpublished schedules stay flagged as pending confirmation', () {
     expect(seed.liturgies.every((l) => l.sample), isTrue);
-    expect(seed.meetings.every((m) => m.sample), isTrue);
+    expect(seed.list('meetings', Meeting.fromMap).every((m) => m.sample), isTrue);
   });
 
   test('priests: departed fathers are not listed as serving', () {
-    final tadros = seed.priests.firstWhere((p) => p.id == 'tadros');
+    final priests = seed.list('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order));
+    final tadros = priests.firstWhere((p) => p.id == 'tadros');
     expect(tadros.departed, isTrue);
     expect(tadros.departedDate, '2022-02-10');
-    final maximus = seed.priests.firstWhere((p) => p.id == 'maximus');
+    final maximus = priests.firstWhere((p) => p.id == 'maximus');
     expect(maximus.departed, isTrue);
     expect(maximus.departedDate, '2021-02-04');
-    final bemwa = seed.priests.firstWhere((p) => p.id == 'bemwa');
+    final bemwa = priests.firstWhere((p) => p.id == 'bemwa');
     expect(bemwa.rank, 'hegumen');
     expect(bemwa.sample, isFalse);
-    expect(seed.priests.firstWhere((p) => p.id == 'saleeb').sample, isTrue);
+    expect(priests.firstWhere((p) => p.id == 'saleeb').sample, isTrue);
   });
 
   test('retired seed ids are not part of the current seed', () {
@@ -156,9 +157,9 @@ void main() {
       settings: seed.settings,
       liturgies: seed.liturgies,
       seasons: seed.seasons,
-      meetings: seed.meetings,
-      activities: seed.activities,
-      facilities: seed.facilities,
+      meetings: seed.list('meetings', Meeting.fromMap),
+      activities: seed.list('activities', Activity.fromMap),
+      facilities: seed.list('facilities', Facility.fromMap),
       now: CairoTime.at(2026, 11, 1, 600),
     ));
     expect(text, contains('Friday'));

@@ -68,25 +68,21 @@ class _SpyRepository extends SeedRepository {
   Stream<List<Season>> seasons() => _track('seasons', super.seasons());
 
   @override
-  Stream<List<Meeting>> meetings() => _track('meetings', super.meetings());
-
-  @override
-  Stream<List<Activity>> activities() => _track('activities', super.activities());
-
-  @override
-  Stream<List<Facility>> facilities() => _track('facilities', super.facilities());
-
-  @override
   Stream<List<Alert>> alerts() => _track('alerts', super.alerts());
-
-  @override
-  Stream<List<Priest>> priests() => _track('priests', super.priests());
 
   @override
   Stream<List<Saint>> saints() => _track('saints', super.saints());
 
   @override
   Stream<List<Milestone>> milestones() => _track('milestones', super.milestones());
+
+  @override
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      _track(collection, super.watchCollection(collection, fromMap, sort: sort));
 
   @override
   Stream<T> watchGuardedDoc<T>(

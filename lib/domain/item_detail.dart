@@ -256,6 +256,18 @@ bool _hasCommonDetailOnlyFields(ItemDetails d) =>
     d.youtubeUrl.trim().isNotEmpty ||
     d.instagramUrl.trim().isNotEmpty;
 
+/// Whether [d] has detail-only content not already shown on list cards for
+/// models without card-level contact/link fields (`Priest`, `Saint`,
+/// `Milestone`). Model-agnostic so eager home widgets avoid pulling deferred
+/// directory models into `main.dart.js`.
+bool itemDetailsHasDetailOnlyContent(ItemDetails d) =>
+    _hasCommonDetailOnlyFields(d) ||
+    d.contactPhone.trim().isNotEmpty ||
+    d.whatsapp.trim().isNotEmpty ||
+    d.whatsappUrl.trim().isNotEmpty ||
+    d.facebookUrl.trim().isNotEmpty ||
+    d.externalUrl.trim().isNotEmpty;
+
 /// Whether [o] has detail-only content not already shown on its directory list
 /// card (ADR-190). Used to gate card-level `DetailsLink` and `DetailTapArea`
 /// across all six directory collections (`meetings`, `activities`, `facilities`,
@@ -277,12 +289,7 @@ bool itemHasDetailOnlyContent(Object o) {
       d.whatsappUrl.trim().isNotEmpty ||
       d.facebookUrl.trim().isNotEmpty ||
       d.externalUrl.trim().isNotEmpty,
-    Priest _ || Saint _ || Milestone _ =>
-      d.contactPhone.trim().isNotEmpty ||
-      d.whatsapp.trim().isNotEmpty ||
-      d.whatsappUrl.trim().isNotEmpty ||
-      d.facebookUrl.trim().isNotEmpty ||
-      d.externalUrl.trim().isNotEmpty,
+    Priest _ || Saint _ || Milestone _ => itemDetailsHasDetailOnlyContent(d),
     _ => false,
   };
 }

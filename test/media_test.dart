@@ -285,7 +285,10 @@ void main() {
 
     test('every seeded document has no image', () {
       final seed = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
-      expect([...seed.priests.map((p) => p.displayImage), ...seed.saints.map((s) => s.image)], everyElement(isNull));
+      expect(
+        [...seed.list('priests', Priest.fromMap).map((p) => p.displayImage), ...seed.saints.map((s) => s.image)],
+        everyElement(isNull),
+      );
     });
   });
 

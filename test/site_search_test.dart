@@ -1345,14 +1345,21 @@ class _SearchSeedRepo extends SeedRepository {
   _SearchSeedRepo(super.seed);
 
   @override
-  Stream<List<Meeting>> meetings() => Stream.value(const [
-        Meeting(
-          id: 'search-youth',
-          stage: 'youth',
-          nameAr: 'اجتماع تجربة',
-          nameEn: 'ZZYouthUnique meeting',
-        ),
-      ]);
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      collection == 'meetings'
+          ? Stream.value(const [
+              Meeting(
+                id: 'search-youth',
+                stage: 'youth',
+                nameAr: 'اجتماع تجربة',
+                nameEn: 'ZZYouthUnique meeting',
+              ),
+            ] as List<T>)
+          : super.watchCollection(collection, fromMap, sort: sort);
 }
 
 class _ControllableSearchRepo extends SeedRepository {
@@ -1387,10 +1394,16 @@ class _ControllableSearchRepo extends SeedRepository {
   Stream<List<Season>> seasons() => seasonsStream?.call() ?? super.seasons();
 
   @override
-  Stream<List<Meeting>> meetings() => meetingsStream?.call() ?? super.meetings();
-
-  @override
-  Stream<List<Activity>> activities() => activitiesStream?.call() ?? super.activities();
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      switch (collection) {
+        'meetings' when meetingsStream != null => meetingsStream!() as Stream<List<T>>,
+        'activities' when activitiesStream != null => activitiesStream!() as Stream<List<T>>,
+        _ => super.watchCollection(collection, fromMap, sort: sort),
+      };
 
   @override
   Stream<List<CustomCategory>> categories() => categoriesStream?.call() ?? super.categories();

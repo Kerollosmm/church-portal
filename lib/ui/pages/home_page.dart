@@ -991,7 +991,7 @@ class _PatronsTeaserContent extends ConsumerWidget {
         DetailKind.saint,
         saint.id,
         saint.details,
-        hasContent: hasBio || itemHasDetailOnlyContent(saint),
+        hasContent: hasBio || itemDetailsHasDetailOnlyContent(saint.details),
       );
       final hasAdminImage = f.showImages && saint.image != null;
       final painting = hasAdminImage ? null : ArtAssets.paintingForSaint(saint.id);

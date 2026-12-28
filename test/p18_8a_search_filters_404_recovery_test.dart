@@ -487,5 +487,12 @@ class _P18SearchRepo extends SeedRepository {
       ]);
 
   @override
-  Stream<List<Meeting>> meetings() => meetingsStream ?? Stream.value(const [_youthMeeting]);
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      collection == 'meetings'
+          ? (meetingsStream ?? Stream.value(const [_youthMeeting])) as Stream<List<T>>
+          : super.watchCollection(collection, fromMap, sort: sort);
 }

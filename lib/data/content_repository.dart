@@ -118,12 +118,16 @@ abstract class ContentRepository {
   Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter});
   Stream<List<Season>> seasons();
   Stream<List<Liturgy>> liturgies();
-  Stream<List<Meeting>> meetings();
-  Stream<List<Activity>> activities();
-  Stream<List<Facility>> facilities();
-  Stream<List<Priest>> priests();
   Stream<List<Milestone>> milestones();
   Stream<List<Saint>> saints();
+
+  /// Generic guarded stream for a seeded public collection (e.g.
+  /// `meetings`, `activities`, `facilities`, `priests`).
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  });
 
   /// Admin-defined categories, their items and custom pages (ADR-027). Not
   /// in the bundled seed: empty until an admin creates some.
@@ -192,17 +196,16 @@ class SeedRepository implements ContentRepository {
   @override
   Stream<List<Liturgy>> liturgies() => _once(seed.liturgies);
   @override
-  Stream<List<Meeting>> meetings() => _once(seed.meetings);
-  @override
-  Stream<List<Activity>> activities() => _once(seed.activities);
-  @override
-  Stream<List<Facility>> facilities() => _once(seed.facilities);
-  @override
-  Stream<List<Priest>> priests() => _once(seed.priests);
-  @override
   Stream<List<Milestone>> milestones() => _once(seed.milestones);
   @override
   Stream<List<Saint>> saints() => _once(seed.saints);
+  @override
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      _once(seed.list(collection, fromMap, sort: sort));
   @override
   Stream<List<CustomCategory>> categories() => _once(const []);
   @override
@@ -1587,17 +1590,16 @@ class FirestoreRepository implements ContentRepository {
   @override
   Stream<List<Liturgy>> liturgies() => _col('liturgies', Liturgy.fromMap);
   @override
-  Stream<List<Meeting>> meetings() => _col('meetings', Meeting.fromMap);
-  @override
-  Stream<List<Activity>> activities() => _col('activities', Activity.fromMap);
-  @override
-  Stream<List<Facility>> facilities() => _col('facilities', Facility.fromMap);
-  @override
-  Stream<List<Priest>> priests() => _col('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order));
-  @override
   Stream<List<Milestone>> milestones() => _col('milestones', Milestone.fromMap, sort: compareMilestonesByYear);
   @override
   Stream<List<Saint>> saints() => _col('saints', Saint.fromMap, sort: (a, b) => a.order.compareTo(b.order));
+  @override
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      _col(collection, fromMap, sort: sort);
   @override
   Stream<List<CustomCategory>> categories() => _custom('categories', CustomCategory.fromMap);
   @override

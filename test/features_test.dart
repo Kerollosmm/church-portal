@@ -296,9 +296,9 @@ void main() {
           settings: seed.settings,
           liturgies: seed.liturgies,
           seasons: seed.seasons,
-          meetings: seed.meetings,
-          activities: seed.activities,
-          facilities: seed.facilities,
+          meetings: seed.list('meetings', Meeting.fromMap),
+          activities: seed.list('activities', Activity.fromMap),
+          facilities: seed.list('facilities', Facility.fromMap),
           now: CairoTime.at(2026, 11, 1, 600),
           features: f,
         ));

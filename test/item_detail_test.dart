@@ -249,5 +249,16 @@ void main() {
       );
       expect(itemHasDetailOnlyContent('not-an-item'), isFalse);
     });
+
+    test('itemDetailsHasDetailOnlyContent matches Priest/Saint/Milestone detail fields without model switch', () {
+      expect(itemDetailsHasDetailOnlyContent(ItemDetails.none), isFalse);
+      expect(itemDetailsHasDetailOnlyContent(const ItemDetails(detailsAr: '   ', contactPhone: '  ')), isFalse);
+      expect(itemDetailsHasDetailOnlyContent(const ItemDetails(detailsAr: 'تفاصيل')), isTrue);
+      expect(itemDetailsHasDetailOnlyContent(const ItemDetails(contactPhone: '0123')), isTrue);
+      expect(itemDetailsHasDetailOnlyContent(const ItemDetails(whatsapp: '0123')), isTrue);
+      expect(itemDetailsHasDetailOnlyContent(const ItemDetails(whatsappUrl: 'https://wa.me/20123')), isTrue);
+      expect(itemDetailsHasDetailOnlyContent(const ItemDetails(facebookUrl: 'https://fb.com/x')), isTrue);
+      expect(itemDetailsHasDetailOnlyContent(const ItemDetails(externalUrl: 'https://example.org')), isTrue);
+    });
   });
 }

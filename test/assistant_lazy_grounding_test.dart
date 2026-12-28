@@ -72,10 +72,14 @@ class _TrackingRepo extends SeedRepository {
   late final _TrackedStream<List<Alert>> alertsStream = _track('alerts', seed.alerts);
   late final _TrackedStream<List<Liturgy>> liturgiesStream = _track('liturgies', seed.liturgies);
   late final _TrackedStream<List<Season>> seasonsStream = _track('seasons', seed.seasons);
-  late final _TrackedStream<List<Meeting>> meetingsStream = _track('meetings', seed.meetings);
-  late final _TrackedStream<List<Activity>> activitiesStream = _track('activities', seed.activities);
-  late final _TrackedStream<List<Facility>> facilitiesStream = _track('facilities', seed.facilities);
-  late final _TrackedStream<List<Priest>> priestsStream = _track('priests', seed.priests);
+  late final _TrackedStream<List<Meeting>> meetingsStream =
+      _track('meetings', seed.list('meetings', Meeting.fromMap));
+  late final _TrackedStream<List<Activity>> activitiesStream =
+      _track('activities', seed.list('activities', Activity.fromMap));
+  late final _TrackedStream<List<Facility>> facilitiesStream =
+      _track('facilities', seed.list('facilities', Facility.fromMap));
+  late final _TrackedStream<List<Priest>> priestsStream =
+      _track('priests', seed.list('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order)));
   late final _TrackedStream<List<Saint>> saintsStream = _track('saints', seed.saints);
   late final _TrackedStream<List<Milestone>> milestonesStream = _track('milestones', seed.milestones);
   late final _TrackedStream<List<CustomCategory>> categoriesStream = _track('categories', const []);
@@ -105,13 +109,18 @@ class _TrackingRepo extends SeedRepository {
   @override
   Stream<List<Season>> seasons() => seasonsStream.stream;
   @override
-  Stream<List<Meeting>> meetings() => meetingsStream.stream;
-  @override
-  Stream<List<Activity>> activities() => activitiesStream.stream;
-  @override
-  Stream<List<Facility>> facilities() => facilitiesStream.stream;
-  @override
-  Stream<List<Priest>> priests() => priestsStream.stream;
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      switch (collection) {
+        'meetings' => meetingsStream.stream as Stream<List<T>>,
+        'activities' => activitiesStream.stream as Stream<List<T>>,
+        'facilities' => facilitiesStream.stream as Stream<List<T>>,
+        'priests' => priestsStream.stream as Stream<List<T>>,
+        _ => super.watchCollection(collection, fromMap, sort: sort),
+      };
   @override
   Stream<List<Saint>> saints() => saintsStream.stream;
   @override
@@ -269,10 +278,10 @@ Future<void> _testLiveUpdateWithoutPageRebuild(WidgetTester tester) async {
     ),
   ]);
   repo.liturgiesStream.emit(repo.seed.liturgies);
-  repo.meetingsStream.emit(repo.seed.meetings);
-  repo.activitiesStream.emit(repo.seed.activities);
-  repo.facilitiesStream.emit(repo.seed.facilities);
-  repo.priestsStream.emit(repo.seed.priests);
+  repo.meetingsStream.emit(repo.seed.list('meetings', Meeting.fromMap));
+  repo.activitiesStream.emit(repo.seed.list('activities', Activity.fromMap));
+  repo.facilitiesStream.emit(repo.seed.list('facilities', Facility.fromMap));
+  repo.priestsStream.emit(repo.seed.list('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order)));
   repo.saintsStream.emit(repo.seed.saints);
   repo.milestonesStream.emit(repo.seed.milestones);
   repo.categoriesStream.emit(const []);
