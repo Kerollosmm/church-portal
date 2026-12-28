@@ -27,6 +27,7 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets, contrastRatio;
 import 'package:church_portal/domain/share.dart' show kCanonicalOrigin;
 import 'package:church_portal/domain/time_format.dart';
+import 'package:church_portal/state/assistant_providers.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
@@ -1181,6 +1182,155 @@ void main() {
       final search = spans.firstWhere((s) => s.text == 'Search st-takla.org');
       expect(search.recognizer, isNotNull);
       expect(spans.firstWhere((s) => s.text == 'Contact page').recognizer, isNotNull);
+    });
+
+    testWidgets('faith-search omits /contact when /contact is disabled and reads live settings after content load',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final noContactFeatures = FeatureSettings.fromMap({
+        'sections': {'contactInfo': false, 'socials': false, 'contactForm': false},
+      });
+      final settingsController = StreamController<AssistantSettings>();
+      addTearDown(settingsController.close);
+      final model = _FakeModel(reply: sourceSearchToken);
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(_Repo(seed(), AssistantSettings.defaults)),
+          featuresStreamProvider.overrideWithValue(AsyncData(noContactFeatures)),
+          assistantSettingsProvider.overrideWith((ref) => settingsController.stream),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          assistantModelProvider.overrideWithValue(model),
+          assistantUsageStoreProvider.overrideWith((ref) async => MemoryUsageStore()),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          supportedLocales: [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(body: AssistantPage()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'Who was Saint Moses the Black?');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      // Emit live assistant settings while _awaitContent() is waiting.
+      settingsController.add(AssistantSettings.fromMap({
+        'faithReplyEn': 'Live Orthodox faith reply.',
+        'sourceDomains': 'copticchurch.net',
+      }));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Live Orthodox faith reply.'), findsOneWidget);
+      final spans = _spansIn(tester);
+      expect(spans.firstWhere((s) => s.text == 'Search copticchurch.net').recognizer, isNotNull);
+      expect(spans.where((s) => (s.text ?? '').contains('Contact page')), isEmpty);
+      expect(find.byKey(const Key('safeMarkdownLink_0')), findsOneWidget);
+      expect(find.byKey(const Key('safeMarkdownLink_1')), findsNothing);
+    });
+
+    testWidgets('daily-limit bubble omits /contact link and prompt when /contact is disabled (AR & EN)',
+        (tester) async {
+      final noContactFeatures = FeatureSettings.fromMap({
+        'sections': {'contactInfo': false, 'socials': false, 'contactForm': false},
+      });
+      for (final (locale, expectedLimitText, forbiddenContactText) in const [
+        ('en', "You've reached today's limit of 1 questions on this device. It resets at midnight.", 'contact page'),
+        ('ar', 'وصلت إلى حد الأسئلة اليومي (\u20661\u2069) على هذا الجهاز. يتجدد بعد منتصف الليل.', 'صفحة تواصل معنا'),
+      ]) {
+        tester.view.physicalSize = const Size(900, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final usage = MemoryUsageStore(usage: DailyUsage(cairoDayKey(DateTime.now()), 1));
+        final container = ProviderContainer(overrides: [
+          repositoryProvider.overrideWithValue(_Repo(seed(), AssistantSettings.fromMap({'perDay': 1}))),
+          featuresStreamProvider.overrideWithValue(AsyncData(noContactFeatures)),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          assistantModelProvider.overrideWithValue(_FakeModel(reply: 'unused')),
+          assistantUsageStoreProvider.overrideWith((ref) async => usage),
+        ]);
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: Locale(locale),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(body: AssistantPage()),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        // Trigger precheck rateLimitedDay directly to produce the daily-limit message bubble.
+        await container.read(assistantSessionProvider.notifier).send('When is mass?');
+        await tester.pumpAndSettle();
+
+        final text = tester
+            .widgetList<RichText>(find.descendant(of: find.byType(SafeMarkdown), matching: find.byType(RichText)))
+            .map((r) => r.text.toPlainText())
+            .join('\n');
+        expect(text, contains(expectedLimitText), reason: locale);
+        expect(text.toLowerCase(), isNot(contains(forbiddenContactText.toLowerCase())), reason: locale);
+        expect(text, isNot(contains('/contact')), reason: locale);
+        expect(_spansIn(tester).where((s) => s.recognizer != null), isEmpty, reason: locale);
+        expect(find.byKey(const Key('safeMarkdownLink_0')), findsNothing, reason: locale);
+        expect(find.byKey(const Key('askQuotaContactButton')), findsNothing, reason: locale);
+      }
+    });
+
+    testWidgets('/ask bubble degrades disabled internal Markdown links to plain text while keeping enabled and external links clickable',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final features = FeatureSettings.fromMap({
+        'sections': {
+          'contactInfo': false,
+          'socials': false,
+          'contactForm': false,
+          'meetings': false,
+        },
+      });
+      final model = _FakeModel(
+        reply: 'Check [Contact](/contact), [Meetings](/church-education), [Contact Form](/contact?tab=form), '
+            '[Schedule](/mass-schedule), and [St-Takla](https://st-takla.org).',
+      );
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(_Repo(seed(), AssistantSettings.defaults)),
+          featuresStreamProvider.overrideWithValue(AsyncData(features)),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          assistantModelProvider.overrideWithValue(model),
+          assistantUsageStoreProvider.overrideWith((ref) async => MemoryUsageStore()),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          supportedLocales: [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(body: AssistantPage()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'Where are meetings and contact?');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+
+      final tappable = _spansIn(tester).where((s) => s.recognizer != null).map((s) => s.text).toList();
+      expect(tappable, ['Schedule', 'St-Takla']);
+      expect(find.byKey(const Key('safeMarkdownLink_0')), findsOneWidget);
+      expect(find.byKey(const Key('safeMarkdownLink_1')), findsOneWidget);
+      expect(find.byKey(const Key('safeMarkdownLink_2')), findsNothing);
     });
 
     testWidgets('shows built-in default suggested-question chips under welcome message when admin suggestions are off',

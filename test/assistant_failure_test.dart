@@ -15,6 +15,7 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
 import 'package:church_portal/ui/widgets/assistant_gate.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -96,15 +97,20 @@ class _PageOptions {
     this.locale = 'ar',
     this.size = const Size(400, 800),
     this.withWhatsApp = false,
+    this.features,
+    this.phones,
   });
   final bool online;
   final String locale;
   final Size size;
   final bool withWhatsApp;
+  final FeatureSettings? features;
+  final List<PhoneEntry>? phones;
 }
 
 class _ContactChurchRepo extends SeedRepository {
-  _ContactChurchRepo(super.seed);
+  _ContactChurchRepo(super.seed, {this.overridePhones});
+  final List<PhoneEntry>? overridePhones;
   @override
   Stream<ChurchSettings> settings() => Stream.value(
         ChurchSettings(
@@ -112,7 +118,7 @@ class _ContactChurchRepo extends SeedRepository {
           nameEn: seed.settings.nameEn,
           addressAr: seed.settings.addressAr,
           addressEn: seed.settings.addressEn,
-          phones: seed.settings.phones,
+          phones: overridePhones ?? seed.settings.phones,
           whatsapp: '201234567890',
         ),
       );
@@ -135,11 +141,14 @@ Future<GoRouter> _pumpAssistantPage(
   );
   addTearDown(router.dispose);
   final seed = _loadSeed();
-  final repo = options.withWhatsApp ? _ContactChurchRepo(seed) : SeedRepository(seed);
+  final repo = (options.withWhatsApp || options.phones != null)
+      ? _ContactChurchRepo(seed, overridePhones: options.phones)
+      : SeedRepository(seed);
   await tester.pumpWidget(ProviderScope(
     key: ValueKey('ask-fail-${options.locale}-${options.size.width}-${options.online}-${identityHashCode(model)}'),
     overrides: [
       repositoryProvider.overrideWithValue(repo),
+      if (options.features != null) featuresStreamProvider.overrideWithValue(AsyncData(options.features!)),
       assistantVisibleProvider.overrideWithValue(true),
       firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
       connectivityProvider.overrideWithValue(AsyncData(options.online)),
@@ -593,6 +602,102 @@ void _registerFailureRenderingTests() {
           reason: '$locale ${size.width}px',
         );
       }
+    });
+
+    testWidgets('gates Call on Sections.contactInfo and WhatsApp on Sections.socials across error, quota, and safety bubbles',
+        (tester) async {
+      final outcomes = <(String, Object, bool)>[
+        ('error', TimeoutException('45 s'), true),
+        ('server_quota', const AssistantWorkerException(429, 'ip_cap_day'), false),
+        ('safety_blocked', const AssistantWorkerException(422, 'safety_blocked'), false),
+      ];
+      final noContactInfo = FeatureSettings.fromMap({'sections': {'contactInfo': false}});
+      final noSocials = FeatureSettings.fromMap({'sections': {'socials': false}});
+      final noContactAll = FeatureSettings.fromMap({
+        'sections': {'contactInfo': false, 'socials': false, 'contactForm': false},
+      });
+
+      for (final (label, err, expectRetry) in outcomes) {
+        // contactInfo off -> Call hidden, WhatsApp & Contact shown.
+        await _pumpAssistantPage(
+          tester,
+          _StubModel(error: err),
+          options: _PageOptions(locale: 'en', withWhatsApp: true, features: noContactInfo),
+        );
+        await _submitQuestion(tester, 'When is mass?', tooltip: 'Send');
+        expect(
+          (
+            find.byKey(const Key('askRetryButton')).evaluate().length,
+            find.byKey(const Key('askFailureCallButton')).evaluate().length,
+            find.byKey(const Key('askFailureWhatsAppButton')).evaluate().length,
+            find.byKey(const Key('askFailureContactChip')).evaluate().length,
+          ),
+          (expectRetry ? 1 : 0, 0, 1, 1),
+          reason: '$label with contactInfo=false',
+        );
+
+        // socials off -> WhatsApp hidden, Call & Contact shown.
+        await _pumpAssistantPage(
+          tester,
+          _StubModel(error: err),
+          options: _PageOptions(locale: 'en', withWhatsApp: true, features: noSocials),
+        );
+        await _submitQuestion(tester, 'When is mass?', tooltip: 'Send');
+        expect(
+          (
+            find.byKey(const Key('askFailureCallButton')).evaluate().length,
+            find.byKey(const Key('askFailureWhatsAppButton')).evaluate().length,
+            find.byKey(const Key('askFailureContactChip')).evaluate().length,
+          ),
+          (1, 0, 1),
+          reason: '$label with socials=false',
+        );
+
+        // All /contact sections off -> Call, WhatsApp, and Contact all hidden.
+        await _pumpAssistantPage(
+          tester,
+          _StubModel(error: err),
+          options: _PageOptions(locale: 'en', withWhatsApp: true, features: noContactAll),
+        );
+        await _submitQuestion(tester, 'When is mass?', tooltip: 'Send');
+        expect(
+          (
+            find.byKey(const Key('askFailureCallButton')).evaluate().length,
+            find.byKey(const Key('askFailureWhatsAppButton')).evaluate().length,
+            find.byKey(const Key('askFailureContactChip')).evaluate().length,
+          ),
+          (0, 0, 0),
+          reason: '$label with all contact sections off',
+        );
+      }
+
+      // When contactInfo is enabled, Call uses the first non-empty phone number.
+      final launched = <String>[];
+      const channel = MethodChannel('plugins.flutter.io/url_launcher');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments;
+        if (args is Map && args['url'] is String) launched.add(args['url'] as String);
+        return true;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+
+      await _pumpAssistantPage(
+        tester,
+        _StubModel(error: TimeoutException('45 s')),
+        options: const _PageOptions(
+          locale: 'en',
+          withWhatsApp: true,
+          phones: [
+            PhoneEntry(labelAr: 'فارغ', labelEn: 'Blank', number: '   '),
+            PhoneEntry(labelAr: 'المكتب', labelEn: 'Office', number: '+2035368888'),
+          ],
+        ),
+      );
+      await _submitQuestion(tester, 'When is mass?', tooltip: 'Send');
+      expect(find.byKey(const Key('askFailureCallButton')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('askFailureCallButton')));
+      await tester.pump();
+      expect(launched, contains('tel:+2035368888'));
     });
 
     test('bounded overload fallback verifies requested model sequence, routes unavailable->default 503 to fallback, and skips Worker quota/billing codes', () async {

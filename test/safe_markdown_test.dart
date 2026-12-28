@@ -186,6 +186,36 @@ void main() {
       expect(enabledLinks.map((s) => s.link).toList(), ['/donations']);
     });
 
+    test('direct internal Markdown links respect routeEnabled including sub-paths, queries, fragments, and slashes', () {
+      final disabled = formatAssistantReply(
+        'Visit [Contact](/contact), [Contact slash](/contact/), [Contact query](/contact?tab=form), '
+        '[Contact frag](/contact#hours), [Meetings](/church-education), [Youth](/church-education/youth?x=1#top), '
+        '[Schedule](/mass-schedule?day=fri), [St-Takla](https://st-takla.org), and [Office](tel:+2035368888).',
+        arabic: false,
+        routeEnabled: (p) => p != '/contact' && p != '/church-education' && !p.startsWith('/church-education/'),
+      );
+      final links = parseSimpleMarkdown(disabled).single.spans.where((s) => s.link != null).toList();
+      expect(links.map((s) => s.link).toList(), [
+        '/mass-schedule?day=fri',
+        'https://st-takla.org',
+        'tel:+2035368888',
+      ]);
+      expect(disabled, contains('Visit Contact, Contact slash, Contact query, Contact frag, Meetings, Youth,'));
+      expect(disabled, isNot(contains('](/contact')));
+      expect(disabled, isNot(contains('](/church-education')));
+
+      // Arabic AM/PM localization is preserved on both degraded labels and enabled links.
+      final ar = formatAssistantReply(
+        'تواصل عبر [مكتب الساعة 7 PM](/contact?tab=form) أو [قداس 8 AM](/mass-schedule) أو [المصدر 9 PM](https://st-takla.org).',
+        arabic: true,
+        routeEnabled: (p) => p != '/contact',
+      );
+      expect(ar, contains('مكتب الساعة 7 م'));
+      expect(ar, contains('[قداس 8 ص](/mass-schedule)'));
+      expect(ar, contains('[المصدر 9 م](https://st-takla.org)'));
+      expect(ar, isNot(contains('/contact')));
+    });
+
     test('external Katameros URLs rewrite to internal /readings and respect routeEnabled', () {
       expect(isExternalKatamerosUrl('https://katameros.app'), isTrue);
       expect(isExternalKatamerosUrl('https://api.katameros.app/readings/gregorian/23-12-2026'), isTrue);
@@ -404,6 +434,22 @@ void main() {
       final dir = tester.widget<Directionality>(
           find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
       expect(dir.textDirection, TextDirection.ltr);
+    });
+
+    testWidgets('disabled internal Markdown links render as untappable plain text with no link pill', (tester) async {
+      final reply = formatAssistantReply(
+        'See [Contact](/contact?tab=form) or [Meetings](/church-education) or [Schedule](/mass-schedule).',
+        arabic: false,
+        routeEnabled: (p) => p == '/mass-schedule',
+      );
+      await _pump(tester, reply);
+      final spans = _spans(tester);
+      final tappable = spans.where((s) => s.recognizer != null).toList();
+      expect(tappable.map((s) => s.text).toList(), ['Schedule']);
+      expect(_allText(tester), contains('Contact'));
+      expect(_allText(tester), contains('Meetings'));
+      expect(find.byKey(const Key('safeMarkdownLink_0')), findsOneWidget);
+      expect(find.byKey(const Key('safeMarkdownLink_1')), findsNothing);
     });
   });
 

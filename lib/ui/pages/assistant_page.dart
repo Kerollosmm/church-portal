@@ -49,6 +49,10 @@ const Map<String, List<String>> _assistantStrings = {
     'وصلت إلى حد الأسئلة اليومي ({n}) على هذا الجهاز. يتجدد بعد منتصف الليل. وللاستفسار يسعدنا تواصلك عبر [صفحة تواصل معنا](/contact).',
     "You've reached today's limit of {n} questions on this device. It resets at midnight. Meanwhile, we're happy to help via the [contact page](/contact).",
   ],
+  'askDayLimitNoContact': [
+    'وصلت إلى حد الأسئلة اليومي ({n}) على هذا الجهاز. يتجدد بعد منتصف الليل.',
+    "You've reached today's limit of {n} questions on this device. It resets at midnight.",
+  ],
   'askServerMinuteLimit': [
     'أُرسلت أسئلة كثيرة من هذه الشبكة خلال دقيقة. انتظر دقيقة ثم حاول مرة أخرى.',
     'Many questions were sent from this network in the last minute. Please wait a minute and try again.',
@@ -743,7 +747,9 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   }) {
     final pal = context.pal;
     final poster = pal.poster;
-    final displayText = m.resolveText(context);
+    final displayText = m.localizedText?.key == 'askDayLimit' && !features.routeEnabled('/contact')
+        ? LocalizedMessage('askDayLimitNoContact', numericArgs: m.localizedText!.numericArgs).resolve(context)
+        : m.resolveText(context);
     final Widget content;
     if (m.user) {
       content = ConstrainedBox(
@@ -860,8 +866,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     if (!m.showContactActions && m.retryQuestion == null) return const [];
     final pal = context.pal;
     final quietStyle = _outlinedActionStyle(context, weight: FontWeight.w500, hPad: 12);
-    final phone = church != null && church.phones.isNotEmpty ? church.phones.first.number.trim() : '';
-    final whatsapp = church?.whatsapp.trim() ?? '';
+    final phone = features.enabled(Sections.contactInfo) && church != null
+        ? church.phones.map((p) => p.number.trim()).firstWhere((n) => n.isNotEmpty, orElse: () => '')
+        : '';
+    final whatsapp = features.enabled(Sections.socials) && church != null ? church.whatsapp.trim() : '';
 
     return [
       if (m.retryQuestion != null)

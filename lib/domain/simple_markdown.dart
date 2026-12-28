@@ -319,17 +319,33 @@ String? _validIsoDate(String? raw) {
   return _isValidDayMonthYear(day, month, year) ? trimmed : null;
 }
 
+String _routeCheckPath(String rawPath) {
+  var p = rawPath;
+  final hashIdx = p.indexOf('#');
+  if (hashIdx >= 0) p = p.substring(0, hashIdx);
+  final qIdx = p.indexOf('?');
+  if (qIdx >= 0) p = p.substring(0, qIdx);
+  while (p.length > 1 && p.endsWith('/')) {
+    p = p.substring(0, p.length - 1);
+  }
+  return p;
+}
+
 String _normalizeInternalRoute(String rawPath, {String? todayReadingsIso}) {
   final qIdx = rawPath.indexOf('?');
-  final pathPart = qIdx < 0 ? rawPath : rawPath.substring(0, qIdx);
-  final queryPart = qIdx < 0 ? '' : rawPath.substring(qIdx);
+  final hIdx = rawPath.indexOf('#');
+  final splitIdx = (qIdx >= 0 && hIdx >= 0)
+      ? (qIdx < hIdx ? qIdx : hIdx)
+      : (qIdx >= 0 ? qIdx : hIdx);
+  final pathPart = splitIdx < 0 ? rawPath : rawPath.substring(0, splitIdx);
+  final suffixPart = splitIdx < 0 ? '' : rawPath.substring(splitIdx);
   final m = _readingsAliasRe.firstMatch(pathPart);
   if (m == null) return rawPath;
   final date = _validIsoDate(m.group(1));
   final base = date != null
       ? '/readings/$date'
       : (todayReadingsIso != null ? '/readings/$todayReadingsIso' : '/readings');
-  return '$base$queryPart';
+  return '$base$suffixPart';
 }
 
 String _normalizeHost(Uri uri) {
@@ -522,7 +538,7 @@ String _formatExternalOrRewrittenUrl(
     final label = (existingLabel != null && existingLabel.isNotEmpty && !_rawHttpUrlRe.hasMatch(existingLabel))
         ? existingLabel
         : _routeLabel(target, arabic: arabic);
-    if (routeEnabled != null && !routeEnabled(target)) return label;
+    if (routeEnabled != null && !routeEnabled(_routeCheckPath(target))) return label;
     if (preceding != null) _trimDuplicateLabelPrefix(preceding, label);
     return '[$label]($target)';
   }
@@ -533,7 +549,7 @@ String _formatExternalOrRewrittenUrl(
     final label = (existingLabel != null && existingLabel.isNotEmpty && !_rawHttpUrlRe.hasMatch(existingLabel))
         ? existingLabel
         : _routeLabel(target, arabic: arabic);
-    if (routeEnabled != null && !routeEnabled(target)) return label;
+    if (routeEnabled != null && !routeEnabled(_routeCheckPath(target))) return label;
     if (preceding != null) _trimDuplicateLabelPrefix(preceding, label);
     return '[$label]($target)';
   }
@@ -629,7 +645,7 @@ String formatAssistantReply(
       }
       if (safe != null && safe.startsWith('/')) {
         final normalized = _normalizeInternalRoute(safe, todayReadingsIso: validToday);
-        if (normalized != safe && routeEnabled != null && !routeEnabled(normalized)) {
+        if (routeEnabled != null && !routeEnabled(_routeCheckPath(normalized))) {
           return rawLabel;
         }
         return '[$rawLabel]($normalized)';
@@ -651,7 +667,7 @@ String formatAssistantReply(
         onMatch: (m) => m[0]!,
         onNonMatch: (part) => part.replaceAllMapped(_bareRouteRe, (m) {
           final path = _normalizeInternalRoute(m[1]!, todayReadingsIso: validToday);
-          if (routeEnabled != null && !routeEnabled(path)) return path;
+          if (routeEnabled != null && !routeEnabled(_routeCheckPath(path))) return path;
           return '[${_routeLabel(path, arabic: arabic)}]($path)';
         }),
       );
