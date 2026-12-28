@@ -12,6 +12,10 @@ import 'schedule.dart';
 import 'today.dart';
 
 /// Computes liturgy occurrences for up to 60 days in Cairo time.
+///
+/// Passes `includeUnannounced: true` so every active (`s.active == true`)
+/// season is evaluated against each future day's window and exact service start
+/// time while inactive drafts (`s.active == false`) remain ignored.
 List<LiturgyOccurrence> computeLiturgyOccurrences(
   List<Liturgy> liturgies,
   List<Season> seasons,
@@ -24,6 +28,7 @@ List<LiturgyOccurrence> computeLiturgyOccurrences(
       dayCount: 60,
       startOffset: 0,
       now: cNow,
+      includeUnannounced: true,
     );
 
 /// Computes meeting occurrences for up to 60 days in Cairo time.

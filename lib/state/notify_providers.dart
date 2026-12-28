@@ -86,6 +86,13 @@ Future<List<PlannedNotification>> loadStoredPlan({SharedPreferences? prefs}) asy
   }
 }
 
+/// Returns the 60 Cairo ISO date strings (`YYYY-MM-DD`) swept by
+/// [computeLiturgyOccurrences]: `[cNow .. cNow + 59 days]`.
+Set<String> plannedLiturgyDaysWindow(tz.TZDateTime cNow, {int dayCount = 60}) => {
+      for (var d = 0; d < dayCount; d++)
+        isoDate(CairoTime.at(cNow.year, cNow.month, cNow.day + d)),
+    };
+
 /// Reads cached readings for the rolling 9-day window from storage.
 Map<String, DayReadings> loadCachedReadingsFromStorage(
   SharedPreferences sp,
@@ -554,7 +561,8 @@ class NotifyPlanner {
       final reminders = ref.read(userRemindersProvider);
       final verseConfig = ref.read(dailyVerseConfigProvider);
       final verses = ref.read(dailyVersesProvider).value ?? const [];
-      final liturgies = ref.read(liturgiesProvider).value ?? const [];
+      final liturgiesAsync = ref.read(liturgiesProvider);
+      final liturgies = liturgiesAsync.value ?? const [];
       final meetings = ref.read(meetingsProvider).value ?? const [];
       final seasons = ref.read(seasonsProvider).value ?? const [];
       final notifier = ref.read(localNotifierProvider);
@@ -564,6 +572,9 @@ class NotifyPlanner {
 
       final liturgyOccurrences = computeLiturgyOccurrences(liturgies, seasons, cNow);
       final meetingOccurrences = computeMeetingOccurrences(meetings, cNow);
+      final plannedLiturgyDays = liturgiesAsync.hasValue
+          ? plannedLiturgyDaysWindow(cNow)
+          : null;
 
       final cachedReadings = loadCachedReadingsFromStorage(sp, cNow);
 
@@ -581,6 +592,7 @@ class NotifyPlanner {
         computedFeasts: const [],
         exactAlarmsAllowed: exactAllowed,
         seasons: seasons,
+        plannedLiturgyDays: plannedLiturgyDays,
       );
       final plan = (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS)
           ? capPlanForPlatform(rawPlan, now: effectiveNow, maxPending: iosPendingNotificationCap)
@@ -719,7 +731,8 @@ Future<bool> executeReplenishmentTask({
       .where((t) => isLocalOwned(t, 'app') && offered.contains(t))
       .toSet();
 
-  // If enabled daily types and reminders still satisfy the horizon, skip rescheduling.
+  // If enabled daily types and reminders still satisfy the horizon and no
+  // active season boundary was crossed since the last plan, skip rescheduling.
   if (!needsReplenishment(
     currentPlan,
     effectiveNow,
@@ -727,6 +740,8 @@ Future<bool> executeReplenishmentTask({
     enabledTypes: enabledLocalTypes,
     reminders: snapshot.reminders,
     reminderSources: snapshot.features.pushSettings.reminderSources,
+    seasons: snapshot.seasons,
+    lastPlannedAt: snapshot.savedAt,
   )) {
     return true;
   }
@@ -755,6 +770,7 @@ Future<bool> executeReplenishmentTask({
     computedFeasts: const [],
     exactAlarmsAllowed: exactAllowed,
     seasons: snapshot.seasons,
+    plannedLiturgyDays: plannedLiturgyDaysWindow(cNow),
   );
   final newPlan = (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS)
       ? capPlanForPlatform(rawPlan, now: effectiveNow, maxPending: iosPendingNotificationCap)
@@ -764,6 +780,19 @@ Future<bool> executeReplenishmentTask({
 
   final planJson = jsonEncode(newPlan.map((n) => n.toJson()).toList());
   await sp.setString(notifyPlanStorageKey, planJson);
+
+  await savePlannerSnapshot(
+    prefs: sp,
+    now: effectiveNow,
+    pushPrefs: snapshot.pushPrefs,
+    features: snapshot.features,
+    reminders: snapshot.reminders,
+    verseConfig: snapshot.verseConfig,
+    verses: snapshot.verses,
+    liturgies: snapshot.liturgies,
+    meetings: snapshot.meetings,
+    seasons: snapshot.seasons,
+  );
 
   return true;
 }
