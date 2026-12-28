@@ -121,6 +121,7 @@ class PlannerSnapshot {
   final DailyVerseConfig verseConfig;
   final List<Verse> verses;
   final List<Liturgy> liturgies;
+  final bool liturgiesLoaded;
   final List<Meeting> meetings;
   final List<Season> seasons;
 
@@ -132,6 +133,7 @@ class PlannerSnapshot {
     required this.verseConfig,
     required this.verses,
     required this.liturgies,
+    this.liturgiesLoaded = true,
     required this.meetings,
     required this.seasons,
   });
@@ -151,6 +153,7 @@ class PlannerSnapshot {
                 })
             .toList(),
         'liturgies': liturgies.map(_liturgyToMap).toList(),
+        'liturgiesLoaded': liturgiesLoaded,
         'meetings': meetings.map(_meetingToMap).toList(),
         'seasons': seasons.map(_seasonToMap).toList(),
       };
@@ -161,6 +164,14 @@ class PlannerSnapshot {
 
     final featuresJson = json['features'];
     final featuresMap = featuresJson is Map ? Map<String, dynamic>.from(featuresJson) : null;
+
+    final liturgies = (json['liturgies'] as List? ?? const [])
+        .whereType<Map>()
+        .map((m) => Liturgy.fromMap(m['id'] as String? ?? '', Map<String, dynamic>.from(m)))
+        .toList();
+    final liturgiesLoaded = json['liturgiesLoaded'] is bool
+        ? json['liturgiesLoaded'] as bool
+        : liturgies.isNotEmpty;
 
     return PlannerSnapshot(
       savedAt: DateTime.tryParse(json['savedAt'] as String? ?? '') ?? DateTime.now(),
@@ -180,10 +191,8 @@ class PlannerSnapshot {
                 textEn: m['textEn'] as String? ?? '',
               ))
           .toList(),
-      liturgies: (json['liturgies'] as List? ?? const [])
-          .whereType<Map>()
-          .map((m) => Liturgy.fromMap(m['id'] as String? ?? '', Map<String, dynamic>.from(m)))
-          .toList(),
+      liturgies: liturgies,
+      liturgiesLoaded: liturgiesLoaded,
       meetings: (json['meetings'] as List? ?? const [])
           .whereType<Map>()
           .map((m) => Meeting.fromMap(m['id'] as String? ?? '', Map<String, dynamic>.from(m)))
@@ -315,6 +324,7 @@ Future<void> savePlannerSnapshot({
   required DailyVerseConfig verseConfig,
   required List<Verse> verses,
   required List<Liturgy> liturgies,
+  bool liturgiesLoaded = true,
   required List<Meeting> meetings,
   required List<Season> seasons,
 }) async {
@@ -326,6 +336,7 @@ Future<void> savePlannerSnapshot({
     verseConfig: verseConfig,
     verses: verses,
     liturgies: liturgies,
+    liturgiesLoaded: liturgiesLoaded,
     meetings: meetings,
     seasons: seasons,
   );
@@ -626,6 +637,7 @@ class NotifyPlanner {
         verseConfig: verseConfig,
         verses: verses,
         liturgies: liturgies,
+        liturgiesLoaded: liturgiesAsync.hasValue,
         meetings: meetings,
         seasons: seasons,
       );
@@ -703,6 +715,13 @@ Future<bool> executeReadingsPrefetchTask({
   return true;
 }
 
+Future<bool> _isSnapshotUnchanged(SharedPreferences sp, String initialSnapshotRaw) async {
+  try {
+    await sp.reload();
+  } catch (_) {}
+  return sp.getString(notifySnapshotStorageKey) == initialSnapshotRaw;
+}
+
 /// Executes daily replenishment check and re-schedules local notifications if needed.
 Future<bool> executeReplenishmentTask({
   DateTime? now,
@@ -720,9 +739,14 @@ Future<bool> executeReplenishmentTask({
     return true;
   }
 
+  try {
+    await sp.reload();
+  } catch (_) {}
+
   final currentPlan = await loadStoredPlan(prefs: sp);
+  final initialSnapshotRaw = sp.getString(notifySnapshotStorageKey);
   final snapshot = await loadPlannerSnapshot(prefs: sp);
-  if (snapshot == null) {
+  if (snapshot == null || initialSnapshotRaw == null) {
     return true;
   }
 
@@ -770,13 +794,24 @@ Future<bool> executeReplenishmentTask({
     computedFeasts: const [],
     exactAlarmsAllowed: exactAllowed,
     seasons: snapshot.seasons,
-    plannedLiturgyDays: plannedLiturgyDaysWindow(cNow),
+    plannedLiturgyDays: snapshot.liturgiesLoaded ? plannedLiturgyDaysWindow(cNow) : null,
   );
   final newPlan = (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS)
       ? capPlanForPlatform(rawPlan, now: effectiveNow, maxPending: iosPendingNotificationCap)
       : rawPlan;
 
+  // Abort if a foreground replan updated the snapshot while initializing/probing.
+  if (!await _isSnapshotUnchanged(sp, initialSnapshotRaw)) {
+    return true;
+  }
+
   await localNotifier.schedulePlan(newPlan, lang: snapshot.pushPrefs.lang);
+
+  // Do not overwrite a newer snapshot or plan saved by a foreground replan while
+  // schedulePlan was in flight.
+  if (!await _isSnapshotUnchanged(sp, initialSnapshotRaw)) {
+    return true;
+  }
 
   final planJson = jsonEncode(newPlan.map((n) => n.toJson()).toList());
   await sp.setString(notifyPlanStorageKey, planJson);
@@ -790,6 +825,7 @@ Future<bool> executeReplenishmentTask({
     verseConfig: snapshot.verseConfig,
     verses: snapshot.verses,
     liturgies: snapshot.liturgies,
+    liturgiesLoaded: snapshot.liturgiesLoaded,
     meetings: snapshot.meetings,
     seasons: snapshot.seasons,
   );
