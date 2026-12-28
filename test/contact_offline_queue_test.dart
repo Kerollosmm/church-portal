@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:church_portal/core/connectivity_env.dart';
 import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/seed_data.dart';
@@ -23,7 +24,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _QueuedContactRepo extends SeedRepository {
+class _QueuedContactRepo extends SeedRepository with ContactSubmitService {
   Completer<void>? nextCommit;
   bool queueNext = true;
   bool verifyResult = false;
@@ -277,7 +278,7 @@ void main() {
       final db = _FakeContactFirestore(msgDoc: msgDoc, rateDoc: rateDoc, activeBatch: batch);
       final repo = FirestoreRepository(db, seed, isOffline: () => true);
 
-      final result = await repo.submitContact(
+      final result = await RepositoryContactSubmitService(repo).submitContact(
         {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Hello church'},
         lang: 'ar',
       );
@@ -309,7 +310,7 @@ void main() {
       final db = _FakeContactFirestore(msgDoc: msgDoc, rateDoc: rateDoc, activeBatch: batch);
       final repo = FirestoreRepository(db, seed, isOffline: () => true);
 
-      final result = await repo.submitContact(
+      final result = await RepositoryContactSubmitService(repo).submitContact(
         {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Hello church'},
         lang: 'en',
       );
@@ -329,7 +330,7 @@ void main() {
       final repo = FirestoreRepository(db, seed, isOffline: () => true);
 
       ContactSubmitResult? result;
-      final submitFuture = repo.submitContact(
+      final submitFuture = RepositoryContactSubmitService(repo).submitContact(
         {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Hello church'},
         lang: 'en',
       ).then((r) => result = r);
@@ -357,22 +358,22 @@ void main() {
       );
 
       var offline = true;
-      final repo = FirestoreRepository(db, seed, isOffline: () => offline);
+      final service = RepositoryContactSubmitService(FirestoreRepository(db, seed, isOffline: () => offline));
 
-      expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 20)), isFalse);
+      expect(await service.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 20)), isFalse);
 
       offline = false;
       // Missing or empty msgId cannot be verified on server.
-      expect(await repo.verifyPendingContactWrites(timeout: const Duration(milliseconds: 20)), isFalse);
-      expect(await repo.verifyPendingContactWrites(msgId: '   ', timeout: const Duration(milliseconds: 20)), isFalse);
+      expect(await service.verifyPendingContactWrites(timeout: const Duration(milliseconds: 20)), isFalse);
+      expect(await service.verifyPendingContactWrites(msgId: '   ', timeout: const Duration(milliseconds: 20)), isFalse);
 
       db.waitForPendingCompleter = Completer<void>(); // hangs
-      expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 20)), isFalse);
+      expect(await service.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 20)), isFalse);
 
       db.waitForPendingCompleter = Completer<void>()..complete();
       // Server does not have the doc (e.g. rules silently dropped queued write).
       msgDoc.cacheState.existsOnServer = false;
-      expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 50)), isFalse);
+      expect(await service.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 50)), isFalse);
 
       // Server read rejected with permission-denied -> cannot prove delivery, returns false.
       msgDoc.cacheState.serverError = FirebaseException(
@@ -380,12 +381,12 @@ void main() {
         code: 'permission-denied',
         message: 'Missing or insufficient permissions',
       );
-      expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 50)), isFalse);
+      expect(await service.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 50)), isFalse);
 
       // Server confirms doc exists with no pending writes -> true.
       msgDoc.cacheState.serverError = null;
       msgDoc.cacheState.existsOnServer = true;
-      expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 50)), isTrue);
+      expect(await service.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 50)), isTrue);
     });
   });
 
@@ -844,16 +845,16 @@ void main() {
         rateDoc: rateDoc,
         nextBatch: () => batches[batchIndex++],
       );
-      final repo = FirestoreRepository(db, seed, isOffline: () => false);
+      final service = RepositoryContactSubmitService(FirestoreRepository(db, seed, isOffline: () => false));
 
       await expectLater(
-        () => repo.submitContact({'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Hello church'},
+        () => service.submitContact({'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Hello church'},
             lang: 'ar'),
         throwsA(isA<FirebaseException>().having((e) => e.code, 'code', 'permission-denied')),
       );
       recordedLastMsgIds.add(batches[0].writes.last.data['lastMsgId'] as String);
 
-      final second = await repo.submitContact(
+      final second = await service.submitContact(
         {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Hello church'},
         lang: 'ar',
       );
@@ -2023,7 +2024,7 @@ void main() {
         ContactSubmitResult? result;
         Object? error;
         unawaited(
-          repo
+          RepositoryContactSubmitService(repo)
               .submitContact(
                 {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Slow network test'},
                 lang: 'ar',
@@ -2072,7 +2073,7 @@ void main() {
         );
 
         await expectLater(
-          repo.submitContact(
+          RepositoryContactSubmitService(repo).submitContact(
             {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Unqueued timeout'},
             lang: 'ar',
           ),

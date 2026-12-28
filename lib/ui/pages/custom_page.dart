@@ -26,7 +26,7 @@ bool _blockTargetsCustomSection(PageBlock block) {
 
 /// Whether [page] contains any internal link/button pointing to `/section/...`,
 /// which is the only case where [isPageBlockVisible] consults `categories`.
-bool pageLinksToCustomSection(CustomPage page) => page.blocks.any(_blockTargetsCustomSection);
+bool pageLinksToCustomSection(CustomPage page) => parseCustomPageBlocks(page).any(_blockTargetsCustomSection);
 
 /// `/page/<slug>`: an admin-built page (ADR-027): optional hero image, then
 /// heading / paragraph / image / button / link / donation-info blocks.
@@ -84,10 +84,11 @@ class CustomPageView extends ConsumerWidget {
               imageUrl: hero?.url,
             );
             final shareUrl = shareableUrlForPath(path, english: !context.isAr);
+            final pageBlocks = parseCustomPageBlocks(p);
             final visibleKey = ref.watch(featuresProvider.select((f) => [
-                  for (final b in p.blocks) !b.isEmpty && isPageBlockVisible(b, features: f, pages: pages, categories: categories) ? '1' : '0',
+                  for (final b in pageBlocks) !b.isEmpty && isPageBlockVisible(b, features: f, pages: pages, categories: categories) ? '1' : '0',
                 ].join()));
-            final visibleBlocks = [for (var i = 0; i < p.blocks.length; i++) if (visibleKey[i] == '1') p.blocks[i]];
+            final visibleBlocks = [for (var i = 0; i < pageBlocks.length; i++) if (visibleKey[i] == '1') pageBlocks[i]];
             return PageBody(
               key: Key('page-${p.slug}'),
               header: PageHeader(title: title, subtitle: subtitle.isEmpty ? null : subtitle),

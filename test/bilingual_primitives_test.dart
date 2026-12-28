@@ -6,6 +6,7 @@ import 'package:church_portal/core/l10n.dart';
 import 'package:church_portal/core/launch.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/app_updater.dart';
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/seed_data.dart';
@@ -64,7 +65,7 @@ class _FakeInstallEnv implements InstallEnv {
   void Function() listenInstallChanges(void Function() onChange) => () {};
 }
 
-class _StubContactRepo extends SeedRepository {
+class _StubContactRepo extends SeedRepository with ContactSubmitService {
   _StubContactRepo(super.seed);
 
   @override

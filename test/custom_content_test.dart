@@ -11,6 +11,7 @@ import 'dart:ui' show Tristate;
 import 'package:church_portal/core/document_lang.dart' show kCanonicalOrigin;
 import 'package:church_portal/core/l10n.dart';
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
@@ -89,7 +90,7 @@ const _pages = [
 ];
 
 /// Seed data plus custom categories / pages; records contact submissions.
-class _Repo extends SeedRepository {
+class _Repo extends SeedRepository with ContactSubmitService {
   _Repo([Map<String, bool> sections = const {}]) : super(_seed(sections));
   final sent = <Map<String, dynamic>>[];
   @override
@@ -273,7 +274,9 @@ void main() {
           {'type': 'donation', 'wallet': '010'},
         ],
       });
-      expect(p.blocks.map((b) => b.type), ['paragraph', 'link', 'donation']);
+      expect(p.blocks, isEmpty, reason: 'CustomPage.fromMap defers block parsing out of eager bundle');
+      expect(p.rawBlocks, hasLength(5));
+      expect(parseCustomPageBlocks(p).map((b) => b.type), ['paragraph', 'link', 'donation']);
       expect(p.showInNav, isFalse, reason: 'pages are off the menu by default');
       expect(const PageBlock(type: BlockTypes.button, textEn: 'x').isEmpty, isTrue);
       expect(const PageBlock(type: BlockTypes.image, url: 'https://x.org/a.jpg').isEmpty, isFalse);
@@ -436,9 +439,10 @@ void main() {
           {'type': 'video', 'url': 'https://x.org'},
         ],
       });
-      expect(page.blocks.length, 1);
-      expect(page.blocks.first.type, BlockTypes.list);
-      expect(page.blocks.first.listItems, [(ar: 'تجربة عنصر', en: 'Item')]);
+      final parsedList = parseCustomPageBlocks(page);
+      expect(parsedList.length, 1);
+      expect(parsedList.first.type, BlockTypes.list);
+      expect(parsedList.first.listItems, [(ar: 'تجربة عنصر', en: 'Item')]);
     });
 
     test('list blocks: assistant grounding formats with "; " and omits raw \\u001e and empty lists', () {
@@ -573,8 +577,9 @@ void main() {
           {'type': 'callout', 'textAr': 'x'},
         ],
       });
-      expect(compatPage.blocks.length, 1);
-      expect(compatPage.blocks.first.type, BlockTypes.details);
+      final parsedDetails = parseCustomPageBlocks(compatPage);
+      expect(parsedDetails.length, 1);
+      expect(parsedDetails.first.type, BlockTypes.details);
     });
 
     test('details blocks: resolveDetails enforces block-level language selection (never mixed)', () {

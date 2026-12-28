@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/back_navigation.dart';
+import '../../core/contact_marker_storage.dart';
 import '../../core/content_ready.dart';
 import '../../core/l10n.dart';
 import '../../core/motion_env.dart';
@@ -19,9 +20,10 @@ import '../../domain/item_detail.dart';
 import '../../domain/reminders.dart';
 import '../../router.dart' show consumePendingNotificationRoute, isWebProvider;
 import '../../state/notify_bootstrap.dart';
-import '../../state/providers.dart';
+import '../../state/providers.dart' hide ContactQueuePhase, ContactQueueState, contactQueueProvider;
 import 'a11y.dart';
 import 'accessible_nav.dart';
+import 'contact_queue_bridge_stub.dart' if (dart.library.js_interop) 'contact_queue_bridge_web.dart' as contact_queue;
 import 'custom_section_widgets.dart' show categoryIcon;
 import 'common.dart' show launchInstallEntry;
 import 'coptic_cross.dart';
@@ -32,6 +34,14 @@ import 'landmarks.dart';
 import 'offline_banner.dart';
 import 'today_widgets.dart';
 import 'update_banner.dart';
+
+/// Test seam overriding web contact-marker lookup in [AppShell].
+@visibleForTesting
+String? Function(String key)? debugReadWebContactMarkerRaw;
+
+/// Test seam invoked when [AppShell] attaches the deferred contact-queue listener.
+@visibleForTesting
+VoidCallback? debugOnContactQueueAttach;
 
 class NavItem {
   final String key;
@@ -339,7 +349,9 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
   ProviderSubscription<List<Reminder>>? _remindersSub;
   ProviderSubscription<Locale>? _localeSub;
   ProviderSubscription<PushPrefs>? _pushPrefsSub;
-  ProviderSubscription<ContactQueueState>? _contactQueueSub;
+  ProviderSubscription<Object?>? _contactQueueSub;
+  bool _contactQueueAttaching = false;
+  bool _contactQueueIdleReady = false;
   void Function()? _unlistenInstall;
   dynamic _webPushRepo;
   final DeferredActionHandle _deferredHandle = DeferredActionHandle();
@@ -392,13 +404,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
     _contactQueueWaiter.waitOnce(
       () => ContentReady.whenIdlePriority(IdlePriority.background),
       isMounted: () => mounted,
-      onReady: () {
-        _contactQueueSub ??= ref.listenManual<ContactQueueState>(
-          contactQueueProvider,
-          _onContactQueueChanged,
-          fireImmediately: true,
-        );
-      },
+      onReady: _maybeAttachContactQueueOnIdle,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -425,18 +431,44 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
     }
   }
 
-  void _onContactQueueChanged(ContactQueueState? prev, ContactQueueState next) {
+  void _maybeAttachContactQueueOnIdle() {
+    _contactQueueIdleReady = true;
+    if (widget.isWeb ?? kIsWeb) {
+      final raw = (debugReadWebContactMarkerRaw ?? readWebContactMarkerRaw)(contactPendingMarkerKey);
+      if (raw == null || raw.isEmpty) return;
+    }
+    unawaited(_attachContactQueue());
+  }
+
+  Future<void> _attachContactQueue() async {
+    if (_contactQueueSub != null || _contactQueueAttaching) return;
+    _contactQueueAttaching = true;
+    try {
+      final loaded = await loadDeferredLibraryWithStaleReload(
+        loadLibrary: contact_queue.loadContactQueueLibrary,
+        section: 'contact',
+        source: 'contact_queue',
+        handle: _deferredHandle,
+      );
+      if (!loaded || !mounted || _contactQueueSub != null) return;
+      debugOnContactQueueAttach?.call();
+      _contactQueueSub = contact_queue.listenContactQueue(ref, _onContactQueueEvent);
+    } finally {
+      _contactQueueAttaching = false;
+    }
+  }
+
+  void _onContactQueueEvent({required bool isSent, required bool isFailed, required bool anonymous}) {
     if (!mounted || location == '/contact') return;
-    if (prev?.phase != ContactQueuePhase.pending) return;
-    if (next.phase == ContactQueuePhase.sent) {
-      final msgKey = next.summary?.anonymous == true ? 'sentAnonymous' : 'sent';
+    if (isSent) {
+      final msgKey = anonymous ? 'sentAnonymous' : 'sent';
       _showContactQueueSnackBar(
         SnackBar(
           key: const Key('contactSentSnackBar'),
           content: Text(context.tr(msgKey)),
         ),
       );
-    } else if (next.phase == ContactQueuePhase.failed) {
+    } else if (isFailed) {
       _showContactQueueSnackBar(
         SnackBar(
           key: const Key('contactFailedSnackBar'),
@@ -610,6 +642,13 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
       if (oldPath != newPath) {
         _previousInAppLocation = oldFull;
       }
+    }
+    if ((widget.isWeb ?? kIsWeb) &&
+        _contactQueueIdleReady &&
+        oldWidget.location == '/contact' &&
+        widget.location != '/contact' &&
+        _contactQueueSub == null) {
+      unawaited(_attachContactQueue());
     }
     if (oldWidget.location != widget.location) {
       final resetScroll = _scrolled.value;

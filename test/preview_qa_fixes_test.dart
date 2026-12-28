@@ -8,6 +8,7 @@ import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/data/local_notifications.dart';
@@ -74,7 +75,7 @@ SeedData _loadSeed({Map<String, dynamic> featuresOverride = const {}}) {
   return SeedData(raw);
 }
 
-class _TestContactRepository extends SeedRepository {
+class _TestContactRepository extends SeedRepository with ContactSubmitService {
   bool shouldSucceed = true;
   bool shouldTimeout = false;
   Map<String, dynamic>? lastPayload;

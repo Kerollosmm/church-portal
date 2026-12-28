@@ -975,16 +975,17 @@ void _appendCustomPage(StringBuffer b, CustomPage p, FeatureSettings f, _PublicS
     ..writeln('## ${_bi(p.titleAr, p.titleEn)} (page ${customPagePath(p.slug)})');
   if (sub.isNotEmpty) b.writeln(sub);
 
-  final reserved = _reserveCompactBlocks(p.blocks, f, slugs);
+  final blocks = parseCustomPageBlocks(p);
+  final reserved = _reserveCompactBlocks(blocks, f, slugs);
   var narrativeBudget = _pageTextBudget - reserved.chars;
   var emittedNarrative = 0;
-  for (var i = 0; i < p.blocks.length; i++) {
+  for (var i = 0; i < blocks.length; i++) {
     final compact = reserved.lines[i];
     if (compact != null) {
       b.writeln(compact);
       continue;
     }
-    final x = p.blocks[i];
+    final x = blocks[i];
     if (x.isEmpty || x.type == BlockTypes.image) continue;
     final sep = emittedNarrative > 0 ? 1 : 0;
     if (_isCompactStructuredBlock(x) || narrativeBudget - sep <= 0) continue;

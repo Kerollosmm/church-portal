@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -21,7 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _TestContactRepo extends SeedRepository {
+class _TestContactRepo extends SeedRepository with ContactSubmitService {
   final List<Map<String, dynamic>> submitted = [];
   final ChurchSettings? overrideSettings;
   final FeatureSettings? overrideFeatures;

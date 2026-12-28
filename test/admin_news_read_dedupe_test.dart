@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/news_archive_service.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
@@ -282,7 +283,7 @@ class _TrackingOverviewBackend extends AdminBackend {
 
 // ---- NewsPage warm alertsProvider fake ----
 
-class _WarmAlertsRepo extends SeedRepository {
+class _WarmAlertsRepo extends SeedRepository implements NewsArchiveService {
   final List<Alert> liveAlerts;
   int archiveCalls = 0;
 

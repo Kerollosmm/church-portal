@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:church_portal/core/bootstrap_cache.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/news_archive_service.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
@@ -416,13 +417,13 @@ void _registerSourceCacheBypassTests() {
       final webDb = _FakeBootstrapFirestore();
       final webCache = WebBootstrapCache(store: _FakeBootstrapStore());
       final webRepo = FirestoreRepository(webDb, _testSeed(), bootstrapCache: webCache);
-      await webRepo.newsArchivePage();
+      await RepositoryNewsArchiveService(webRepo).newsArchivePage();
       expect((webDb.cacheGets(BootstrapDoc.church), webDb.serverGets(BootstrapDoc.church)), (0, 1));
       webDb.dispose();
 
       final nativeDb = _FakeBootstrapFirestore();
       final nativeRepo = FirestoreRepository(nativeDb, _testSeed());
-      await nativeRepo.newsArchivePage();
+      await RepositoryNewsArchiveService(nativeRepo).newsArchivePage();
       expect((nativeDb.cacheGets(BootstrapDoc.church), nativeDb.serverGets(BootstrapDoc.church)), (1, 1));
       nativeDb.dispose();
     });

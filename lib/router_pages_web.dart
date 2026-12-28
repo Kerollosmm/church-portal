@@ -19,6 +19,7 @@ import 'ui/pages/notifications_page.dart' deferred as notifications_page;
 import 'ui/pages/public_services_page.dart' deferred as public_services_page;
 import 'ui/pages/readings_page.dart' deferred as readings_page;
 import 'ui/pages/search_page.dart' deferred as search_page;
+import 'ui/widgets/assistant_gate.dart' deferred as assistant_gate;
 import 'ui/widgets/deferred_loader.dart';
 
 Widget _webDeferred(
@@ -107,5 +108,10 @@ Widget itemDetailPage({required DetailKind kind, required String id}) => _webDef
     );
 Widget assistantPage() =>
     _webDeferred('assistant_page', assistant_page.loadLibrary, (_) => assistant_page.AssistantPage());
+Widget assistantGatePage() => _webDeferred(
+      'assistant_gate',
+      assistant_gate.loadLibrary,
+      (_) => assistant_gate.AssistantGate(builder: (_) => assistantPage()),
+    );
 Widget notFoundPage() =>
     _webDeferred('not_found_page', not_found_page.loadLibrary, (_) => not_found_page.NotFoundPage());

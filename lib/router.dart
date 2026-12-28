@@ -21,7 +21,6 @@ import 'state/providers.dart';
 import 'router_pages_stub.dart' if (dart.library.js_interop) 'router_pages_web.dart' as pages;
 import 'ui/pages/home_page.dart';
 import 'ui/widgets/app_shell.dart';
-import 'ui/widgets/assistant_gate.dart';
 import 'ui/widgets/feature_gate.dart';
 
 /// Every public page is wrapped in a [FeatureGate]: a section switched off in
@@ -436,11 +435,11 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
           GoRoute(
             path: '/ask',
             pageBuilder: (c, s) => _page(
-                s,
-                // The chunk is fetched only when the assistant is actually on.
-                AssistantGate(
-                  builder: (_) => pages.assistantPage(),
-                )),
+              s,
+              // Two-stage deferral: gate chunk loads first; assistant chunk + AI
+              // SDK are fetched only when the assistant is actually on.
+              pages.assistantGatePage(),
+            ),
           ),
         ],
       ),

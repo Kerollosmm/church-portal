@@ -7,6 +7,7 @@ import 'package:church_portal/core/launch.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/app_updater.dart';
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/data/media_repository.dart';
@@ -3127,7 +3128,7 @@ class _OrphanMediaRepo implements MediaRepository {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _PendingContactRepo extends SeedRepository {
+class _PendingContactRepo extends SeedRepository with ContactSubmitService {
   final Completer<ContactSubmitResult> completer;
   _PendingContactRepo(super.seed, this.completer);
 

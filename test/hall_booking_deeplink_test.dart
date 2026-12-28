@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:church_portal/core/date_localizations.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
@@ -33,7 +34,7 @@ class _FixedLocale extends LocaleNotifier {
   Locale build() => _loc;
 }
 
-class _FakeHallRepo extends SeedRepository {
+class _FakeHallRepo extends SeedRepository with ContactSubmitService {
   final List<Map<String, dynamic>> sent = [];
   Completer<void>? queueCommit;
 

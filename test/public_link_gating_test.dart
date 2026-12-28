@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:church_portal/core/document_lang.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/news_archive_service.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
@@ -67,7 +68,7 @@ Alert _alert(String id, String? link, {DateTime? startsAt, DateTime? endsAt}) =>
       link: link,
     );
 
-class _NewsRepo extends SeedRepository {
+class _NewsRepo extends SeedRepository implements NewsArchiveService {
   final List<Alert> items;
   _NewsRepo(this.items) : super(SeedData(const {}));
 
