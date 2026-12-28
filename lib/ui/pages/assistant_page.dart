@@ -99,6 +99,12 @@ const Map<String, List<String>> _assistantStrings = {
   ],
   'askCopyReplySemantics': ['نسخ الإجابة', 'Copy reply'],
   'askShareWhatsappSemantics': ['مشاركة الإجابة على واتساب', 'Share reply on WhatsApp'],
+  'askErrorOffline': ['لا يوجد اتصال بالإنترنت حاليًا. يُرجى التحقق من الاتصال والمحاولة مرة أخرى، أو التواصل معنا.', 'You appear to be offline right now. Check your connection and try again, or contact us.'],
+  'askErrorOverloaded': ['المساعد مشغول حاليًا بسبب كثرة الطلبات. يُرجى الانتظار قليلًا والمحاولة مرة أخرى، أو التواصل معنا.', 'The assistant is busy right now due to high demand. Please wait a moment and try again, or contact us.'],
+  'askErrorTimeout': ['استغرق الرد وقتًا أطول من المعتاد بسبب بطء الاتصال. يُرجى المحاولة مرة أخرى، أو التواصل معنا مباشرة.', 'The reply took too long on a slow connection. Please try again, or contact us directly.'],
+  'askErrorThrottled': ['الخدمة غير متاحة مؤقتًا على هذا الجهاز. يمكنك التواصل مع الكنيسة مباشرة عبر صفحة التواصل.', 'The assistant is temporarily unavailable on this device. You can reach the church directly via the contact page.'],
+  'askErrorUnconfigured': ['المساعد غير مُفعَّل في هذا الإصدار من التطبيق. يمكنك التواصل مع الكنيسة مباشرة عبر صفحة التواصل.', 'The assistant is not configured in this build. You can reach the church directly via the contact page.'],
+  'askErrorGeneric': ['حدث خطأ وتعذّر الرد حاليًا. يُرجى المحاولة مرة أخرى، أو التواصل معنا.', 'Something went wrong and we could not answer right now. Please try again, or contact us.'],
 };
 
 /// "Ask the church" assistant — Gemini via Firebase AI Logic (ADR-014,

@@ -18,6 +18,18 @@ import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVari
 import '../widgets/styled_image.dart';
 import 'category_page.dart' show ContentUnavailable, openLink;
 
+const Map<String, List<String>> customPageStrings = {
+  'pageEmptyContent': ['لا يوجد محتوى في هذه الصفحة بعد', 'No content on this page yet'],
+  'donationTitle': ['بيانات التبرع', 'Donation details'],
+  'donationBank': ['اسم البنك', 'Bank name'],
+  'donationAccount': ['الحساب البنكي', 'Bank account'],
+  'donationIban': ['رقم الآيبان (IBAN)', 'IBAN'],
+  'donationInstapay': ['إنستاباي', 'InstaPay'],
+  'donationVodafoneCash': ['فودافون كاش / محفظة الموبايل', 'Vodafone Cash / Mobile wallet'],
+  'donationWarningTitle': ['تنبيه مهم', 'Important notice'],
+  'donationDisplayOnly': ['للعلم فقط: لا يتم أي دفع عبر الموقع.', 'For information only: no payment is made on this site.'],
+};
+
 bool _blockTargetsCustomSection(PageBlock block) {
   if (block.type != BlockTypes.button && block.type != BlockTypes.link) return false;
   final path = canonicalRoute(block.url);
@@ -38,6 +50,7 @@ class CustomPageView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    registerStrings(customPageStrings);
     final path = customPagePath(slug);
     return ref.watch(rawPagesProvider).when(
           skipLoadingOnReload: true,
@@ -439,6 +452,7 @@ class _DonationInfoCardState extends State<DonationInfoCard> {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(customPageStrings);
     final d = widget.block.donation;
     final notes = context.pick(d.notesAr, d.notesEn);
     final warning = context.pick(d.warningAr, d.warningEn);
