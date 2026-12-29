@@ -37,6 +37,64 @@ class _FixedLocaleNotifier extends LocaleNotifier {
   Locale build() => _initial;
 }
 
+List<Liturgy> _eveningSeasonLiturgies() => [
+      const Liturgy(
+        id: 'wed-mass',
+        type: 'mass',
+        nameAr: 'قداس الأربعاء',
+        nameEn: 'Wednesday Mass',
+        weekday: DateTime.wednesday,
+        start: '07:00',
+        end: '09:00',
+      ),
+      const Liturgy(
+        id: 'wed-vespers',
+        type: 'vespers',
+        nameAr: 'عشية الأربعاء',
+        nameEn: 'Wednesday Vespers',
+        weekday: DateTime.wednesday,
+        start: '19:00',
+        end: '20:30',
+      ),
+      Liturgy(
+        id: 'paramoun-eve',
+        type: 'vespers',
+        nameAr: 'عشية البرامون',
+        nameEn: 'Paramoun Vespers',
+        date: DateTime.utc(2027, 1, 6),
+        start: '18:00',
+        end: '19:30',
+        seasonKey: 'nativity_eve',
+      ),
+    ];
+
+Reminder _eveReminder(String eventKey, String ar, String en, int hour) => Reminder(
+      eventKey: eventKey,
+      occurrence: '2027-01-06',
+      lead: 30,
+      title: {'ar': ar, 'en': en},
+      startsAt: CairoTime.at(2027, 1, 6, hour * 60).toUtc(),
+      createdAt: DateTime.utc(2027, 1, 1),
+    );
+
+({DateTime now, Season season, List<Liturgy> liturgies, Reminder morning, Reminder evening})
+    _eveningSeasonFixture() => (
+          now: CairoTime.at(2027, 1, 5, 10 * 60),
+          season: Season(
+            id: 'eve-season',
+            key: 'nativity_eve',
+            nameAr: 'برامون',
+            nameEn: 'Paramoun Eve',
+            startsAt: CairoTime.at(2027, 1, 6, 18 * 60),
+            endsAt: CairoTime.at(2027, 1, 7, 23 * 60),
+            active: true,
+            replacesRegular: true,
+          ),
+          liturgies: _eveningSeasonLiturgies(),
+          morning: _eveReminder('lit-wed-mass', 'قداس الأربعاء', 'Wednesday Mass', 7),
+          evening: _eveReminder('lit-wed-vespers', 'عشية الأربعاء', 'Wednesday Vespers', 19),
+        );
+
 class _HolyWeekFixture {
   final DateTime now = CairoTime.at(2026, 4, 18, 10 * 60);
   late final Season holyWeek = _buildHolyWeekSeason();
@@ -802,87 +860,32 @@ void main() {
     });
 
     test('checks season active window against liturgy time instead of day midnight (#11)', () {
-      final now = CairoTime.at(2027, 1, 5, 10 * 60);
-      final eveningSeason = Season(
-        id: 'eve-season',
-        key: 'nativity_eve',
-        nameAr: 'برامون',
-        nameEn: 'Paramoun Eve',
-        startsAt: CairoTime.at(2027, 1, 6, 18 * 60),
-        endsAt: CairoTime.at(2027, 1, 7, 23 * 60),
-        active: true,
-        replacesRegular: true,
-      );
-      final seasonalEve = Liturgy(
-        id: 'paramoun-eve',
-        type: 'vespers',
-        nameAr: 'عشية البرامون',
-        nameEn: 'Paramoun Vespers',
-        date: DateTime.utc(2027, 1, 6),
-        start: '18:00',
-        end: '19:30',
-        seasonKey: 'nativity_eve',
-      );
-      const wedMorning = Liturgy(
-        id: 'wed-mass',
-        type: 'mass',
-        nameAr: 'قداس الأربعاء',
-        nameEn: 'Wednesday Mass',
-        weekday: DateTime.wednesday,
-        start: '07:00',
-        end: '09:00',
-      );
-      const wedEvening = Liturgy(
-        id: 'wed-vespers',
-        type: 'vespers',
-        nameAr: 'عشية الأربعاء',
-        nameEn: 'Wednesday Vespers',
-        weekday: DateTime.wednesday,
-        start: '19:00',
-        end: '20:30',
-      );
-      final rMorning = Reminder(
-        eventKey: 'lit-wed-mass',
-        occurrence: '2027-01-06',
-        lead: 30,
-        title: const {'ar': 'قداس الأربعاء', 'en': 'Wednesday Mass'},
-        startsAt: CairoTime.at(2027, 1, 6, 7 * 60).toUtc(),
-        createdAt: DateTime.utc(2027, 1, 1),
-      );
-      final rEvening = Reminder(
-        eventKey: 'lit-wed-vespers',
-        occurrence: '2027-01-06',
-        lead: 30,
-        title: const {'ar': 'عشية الأربعاء', 'en': 'Wednesday Vespers'},
-        startsAt: CairoTime.at(2027, 1, 6, 19 * 60).toUtc(),
-        createdAt: DateTime.utc(2027, 1, 1),
-      );
-
+      final f = _eveningSeasonFixture();
       // Even before liturgies load (liturgiesLoaded: false), _seasonReplacesDay uses
       // cTarget (19:00 >= 18:00 -> superseded) rather than dayStart midnight (00:00).
       final coldRes = reconcileLiveReminders(
-        reminders: [rMorning, rEvening],
-        now: now,
+        reminders: [f.morning, f.evening],
+        now: f.now,
         liturgies: const [],
         liturgiesLoaded: false,
-        seasons: [eveningSeason],
+        seasons: [f.season],
         meetings: const [],
         features: FeatureSettings.defaults,
       );
-      expect(coldRes.isSuperseded(rMorning), isFalse);
-      expect(coldRes.isSuperseded(rEvening), isTrue);
+      expect(coldRes.isSuperseded(f.morning), isFalse);
+      expect(coldRes.isSuperseded(f.evening), isTrue);
 
       // When liturgies are loaded with the evening seasonal service, 19:00 is superseded and 07:00 stays scheduled.
       final liveRes = reconcileLiveReminders(
-        reminders: [rMorning, rEvening],
-        now: now,
-        liturgies: [wedMorning, wedEvening, seasonalEve],
-        seasons: [eveningSeason],
+        reminders: [f.morning, f.evening],
+        now: f.now,
+        liturgies: f.liturgies,
+        seasons: [f.season],
         meetings: const [],
         features: FeatureSettings.defaults,
       );
-      expect(liveRes.isSuperseded(rMorning), isFalse);
-      expect(liveRes.isSuperseded(rEvening), isTrue);
+      expect(liveRes.isSuperseded(f.morning), isFalse);
+      expect(liveRes.isSuperseded(f.evening), isTrue);
     });
 
     testWidgets('MyRemindersSection passes raw featuresStreamProvider so active-now preset does not pause post-season reminder (#21)', (tester) async {
