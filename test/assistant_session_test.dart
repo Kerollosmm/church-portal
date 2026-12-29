@@ -409,6 +409,7 @@ void main() {
       await _pumpRouterApp(tester, model: model);
 
       await tester.enterText(find.byKey(const Key('askInput')), 'When is Friday mass?');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
@@ -445,6 +446,7 @@ void main() {
       await _pumpRouterApp(tester, model: model);
 
       await tester.enterText(find.byKey(const Key('askInput')), 'Blocked question');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
@@ -468,6 +470,7 @@ void main() {
       final router = await _pumpRouterApp(tester, model: model, usage: MemoryUsageStore());
 
       await tester.enterText(find.byKey(const Key('askInput')), 'Hello?');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
@@ -498,6 +501,7 @@ void main() {
       );
 
       await tester.enterText(find.byKey(const Key('askInput')), 'First question');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
       expect(find.text('First reply about Friday mass.'), findsOneWidget);
@@ -516,6 +520,7 @@ void main() {
 
       // Rolling 1-minute rate limit is still enforced across navigation.
       await tester.enterText(find.byKey(const Key('askInput')), 'Too fast follow-up');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
       expect(model.calls, hasLength(1));
@@ -529,6 +534,7 @@ void main() {
       final router = await _pumpRouterApp(tester, model: model);
 
       await tester.enterText(find.byKey(const Key('askInput')), 'In-flight question');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pump();
       expect(find.byKey(const Key('askStatusBubble')), findsOneWidget);
@@ -567,6 +573,7 @@ void main() {
       );
 
       await tester.enterText(find.byKey(const Key('askInput')), 'Question one');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
       expect(find.text('Reply one.'), findsOneWidget);
@@ -584,6 +591,7 @@ void main() {
 
       // Next question is sent with empty multi-turn history.
       await tester.enterText(find.byKey(const Key('askInput')), 'Fresh question');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
       expect(model.calls, hasLength(2));
@@ -626,6 +634,7 @@ void main() {
 
       // Subsequent sends short-circuit locally with zero auth calls and zero extra Sentry events.
       await tester.enterText(find.byKey(const Key('askInput')), 'When is Friday mass?');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
@@ -655,6 +664,7 @@ void main() {
 
       // Submit a question before warm-up completes.
       await tester.enterText(find.byKey(const Key('askInput')), 'Private question about Friday liturgy');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pump();
 
@@ -664,6 +674,7 @@ void main() {
 
       // Second send must short-circuit locally without calling tokenProvider again or re-reporting to Sentry.
       await tester.enterText(find.byKey(const Key('askInput')), 'Second question');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
@@ -775,6 +786,7 @@ void main() {
       await _pumpRouterApp(tester, model: model, usage: MemoryUsageStore());
 
       await tester.enterText(find.byKey(const Key('askInput')), 'When is Friday mass?');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
@@ -815,6 +827,7 @@ void main() {
       await _pumpRouterApp(tester, model: model, usage: MemoryUsageStore());
 
       await tester.enterText(find.byKey(const Key('askInput')), 'When is Sunday mass?');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
@@ -866,6 +879,7 @@ void main() {
 
       // Hit daily server quota lock on Cairo Day 1.
       await tester.enterText(find.byKey(const Key('askInput')), 'Day 1 question');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
@@ -883,6 +897,7 @@ void main() {
       // A transient timeout on Day 2 must NOT re-apply Day 1's remaining=0 snapshot.
       mode = 'timeout';
       await tester.enterText(find.byKey(const Key('askInput')), 'Day 2 question');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
@@ -927,6 +942,7 @@ void main() {
       );
 
       await tester.enterText(find.byKey(const Key('askInput')), 'Can I book a wedding?');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 

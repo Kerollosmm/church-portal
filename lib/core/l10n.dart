@@ -52,6 +52,7 @@ const Map<String, List<String>> _strings = {
   'parallelThen': ['وبعدها {t}: {v}', 'Then at {t}: {v}'],
   'allCategories': ['الكل', 'All'],
   'readReadings': ['اقرأ القراءات', 'Read the readings'],
+  'readSynaxarium': ['اقرأ السنكسار', 'Read Synaxarium'],
   'readings': ['قراءات اليوم', 'Daily readings'],
   'inDays': ['بعد {n} أيام', 'In {n} days'],
   'inTwoDays': ['بعد يومين', 'In 2 days'],

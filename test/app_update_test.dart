@@ -310,9 +310,9 @@ void main() {
       );
 
       for (final (locale, scale, expectedVer, expectedProgress) in const [
-        (Locale('ar'), 1.6, 'إصدار 2.1.0', '9.2 م.ب / 18.4 م.ب (50%)'),
-        (Locale('ar'), 1.3, 'إصدار 2.1.0', '9.2 م.ب / 18.4 م.ب (50%)'),
-        (Locale('en'), 1.0, 'v2.1.0', '9.2 MB / 18.4 MB (50%)'),
+        (Locale('ar'), 1.6, 'إصدار \u20662.1.0\u2069', '\u20669.2\u2069 م.ب / \u206618.4\u2069 م.ب (50%)'),
+        (Locale('ar'), 1.3, 'إصدار \u20662.1.0\u2069', '\u20669.2\u2069 م.ب / \u206618.4\u2069 م.ب (50%)'),
+        (Locale('en'), 1.0, 'v\u20662.1.0\u2069', '\u20669.2\u2069 MB / \u206618.4\u2069 MB (50%)'),
       ]) {
         final ctrl = StreamController<UpdateDownloadProgress>.broadcast();
         addTearDown(ctrl.close);

@@ -1272,6 +1272,9 @@ class _FooterState extends ConsumerState<Footer> {
                               installEnv,
                               installSettings,
                               releaseManifest: releaseManifest,
+                              loadReleaseManifest: releaseManifest != null
+                                  ? null
+                                  : () => ref.read(appReleaseManifestProvider.future),
                               handle: _installActionHandle,
                               onLoadingChanged: (loading) {
                                 if (mounted) setState(() => _loadingInstall = loading);

@@ -693,11 +693,12 @@ void main() {
       final send = find.byTooltip('Send');
       expect(send, findsOneWidget);
       await tester.enterText(find.byType(TextField), 'When is the next liturgy?');
+      await tester.pump();
       await tester.tap(send);
       await tester.pump();
-      final spinner = find.byType(CircularProgressIndicator);
-      expect(spinner, findsOneWidget);
-      final live = find.ancestor(of: spinner, matching: find.byWidgetPredicate(isLiveRegion));
+      final typingDots = find.byKey(const Key('askTypingDots'));
+      expect(typingDots, findsOneWidget);
+      final live = find.ancestor(of: typingDots, matching: find.byWidgetPredicate(isLiveRegion));
       expect(live, findsOneWidget);
       expect(tester.widget<Semantics>(live).properties.label, 'Searching parish information…');
       pending.complete('Friday at 7:00 AM');

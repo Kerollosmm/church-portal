@@ -465,6 +465,9 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
   /// Called when [visibleViewportFraction] changes.
   void onViewportFractionChanged(double fraction) {}
 
+  /// Called after each viewport visibility check (layout or scroll tick).
+  void onViewportChecked() {}
+
   /// Extra distance below the viewport that already counts as visible.
   double get viewportLead => 120;
 
@@ -511,6 +514,7 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
     visibleViewportFraction = fraction;
     if (v != prevVisible) onViewportVisibility(v);
     if (fraction != prevFraction) onViewportFractionChanged(fraction);
+    onViewportChecked();
   }
 
   @override
@@ -797,6 +801,7 @@ class _HeroStageState extends State<HeroStage>
   Timer? _quietTimer;
   ValueNotifier<bool>? _scrollIdleNotifier;
   final _idleWaiter = ContentReadyWaiter();
+  final GlobalKey _toggleKey = GlobalKey();
 
   @override
   void initState() {
@@ -978,6 +983,26 @@ class _HeroStageState extends State<HeroStage>
     }
   }
 
+  @override
+  void onViewportChecked() => _syncHeroToggleVisible();
+
+  void _syncHeroToggleVisible() {
+    var visible = false;
+    if (mounted && _canAnimate) {
+      final toggleBox = _toggleKey.currentContext?.findRenderObject();
+      if (toggleBox is RenderBox && toggleBox.hasSize && toggleBox.attached) {
+        final top = toggleBox.localToGlobal(Offset.zero).dy;
+        final bottom = top + toggleBox.size.height;
+        final scrollBox = Scrollable.maybeOf(context)?.context.findRenderObject();
+        final hasScroll = scrollBox is RenderBox && scrollBox.hasSize && scrollBox.attached;
+        final viewTop = hasScroll ? scrollBox.localToGlobal(Offset.zero).dy : 0.0;
+        final viewBottom = hasScroll ? viewTop + scrollBox.size.height : MediaQuery.sizeOf(context).height;
+        visible = top >= viewTop - 4 && bottom <= viewBottom + 4;
+      }
+    }
+    setHeroMotionToggleVisible(this, visible: visible);
+  }
+
   bool get _ambientInDom => HeroStage.debugHeroAmbientInDomOverride ?? heroAmbientInDom;
 
   /// Web: the haze and the soft top-down warmth are a CSS-animated DOM layer
@@ -1013,6 +1038,7 @@ class _HeroStageState extends State<HeroStage>
 
   @override
   void dispose() {
+    setHeroMotionToggleVisible(this, visible: false);
     _quietTimer?.cancel();
     _quietTimer = null;
     _detachScrollIdleListener();
@@ -1189,7 +1215,11 @@ class _HeroStageState extends State<HeroStage>
                 alignment: AlignmentDirectional.bottomEnd,
                 child: Padding(
                   padding: const EdgeInsetsDirectional.only(end: 20, bottom: 14),
-                  child: HeroMotionToggle(paused: paused, onToggle: toggleUserMotionPaused),
+                  child: HeroMotionToggle(
+                    key: _toggleKey,
+                    paused: paused,
+                    onToggle: toggleUserMotionPaused,
+                  ),
                 ),
               ),
             ),

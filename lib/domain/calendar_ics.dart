@@ -74,13 +74,39 @@ String? _effectiveWeeklyRrule(DateTime startsAt, int weekday, {DateTime? recurUn
   return '$base;UNTIL=${_formatUtc(untilUtc)}';
 }
 
+/// RFC 5545 VTIMEZONE definition for Africa/Cairo encoding Egypt Law No. 24 of
+/// 2023 statutory DST rules (spring forward: last Friday of April 00:00 EET;
+/// fall back: end of last Thursday of October EEST).
+const List<String> _africaCairoVtimezoneLines = [
+  'BEGIN:VTIMEZONE',
+  'TZID:Africa/Cairo',
+  'X-LIC-LOCATION:Africa/Cairo',
+  'BEGIN:DAYLIGHT',
+  'TZOFFSETFROM:+0200',
+  'TZOFFSETTO:+0300',
+  'TZNAME:EEST',
+  'DTSTART:20230428T000000',
+  'RRULE:FREQ=YEARLY;BYMONTH=4;BYDAY=-1FR',
+  'END:DAYLIGHT',
+  'BEGIN:STANDARD',
+  'TZOFFSETFROM:+0300',
+  'TZOFFSETTO:+0200',
+  'TZNAME:EET',
+  'DTSTART:20231026T235959',
+  'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1TH',
+  'END:STANDARD',
+  'END:VTIMEZONE',
+];
+
 /// Builds an RFC 5545 compliant `.ics` calendar string for an event reminder.
 ///
-/// If [recurringWeekly] is true, emits a `TZID=Africa/Cairo` DTSTART and an
+/// If [recurringWeekly] is true, emits a matching `VTIMEZONE` component for
+/// `Africa/Cairo`, `TZID=Africa/Cairo` `DTSTART`/`DTEND`, and an
 /// `RRULE:FREQ=WEEKLY;BYDAY=...` so recurring weekly events preserve wall time
 /// across Cairo DST transitions. When [recurUntil] is provided for a recurring
 /// event, appends `;UNTIL=<UTC>` for the end (`23:59:59`) of that inclusive
-/// Cairo calendar day. One-off events use UTC timestamps (`...Z`).
+/// Cairo calendar day. One-off events use compact UTC timestamps (`...Z`)
+/// without a `VTIMEZONE` block.
 ///
 /// Includes an RFC 5545 `VALARM` displaying [title] with a trigger offset of
 /// [leadMinutes] (e.g. `-PT60M`, or `-PT0S` when [leadMinutes] <= 0).
@@ -99,6 +125,9 @@ String buildReminderIcs({
   final effectiveUid = uid ?? 'rem_${startsAt.millisecondsSinceEpoch}@maximos-domadios';
   final effectiveEndsAt = endsAt ?? startsAt.add(const Duration(hours: 1));
   final stamp = _formatUtc(nowUtc ?? DateTime.now().toUtc());
+  final rrule = recurringWeekly
+      ? _effectiveWeeklyRrule(startsAt, CairoTime.fromInstant(startsAt).weekday, recurUntil: recurUntil)
+      : null;
 
   final rawLines = <String>[
     'BEGIN:VCALENDAR',
@@ -106,14 +135,12 @@ String buildReminderIcs({
     'PRODID:-//Maximos Domadios Church//Portal//AR',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
+    if (rrule != null) ..._africaCairoVtimezoneLines,
     'BEGIN:VEVENT',
     'UID:$effectiveUid',
     'DTSTAMP:$stamp',
   ];
 
-  final rrule = recurringWeekly
-      ? _effectiveWeeklyRrule(startsAt, CairoTime.fromInstant(startsAt).weekday, recurUntil: recurUntil)
-      : null;
   if (rrule != null) {
     rawLines.add('DTSTART;TZID=Africa/Cairo:${_formatCairoWall(startsAt)}');
     rawLines.add('DTEND;TZID=Africa/Cairo:${_formatCairoWall(effectiveEndsAt)}');

@@ -12,6 +12,7 @@ import '../../domain/bidi.dart';
 import '../../domain/custom_content.dart' show isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart';
 import '../../domain/models.dart';
+import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
@@ -179,19 +180,11 @@ class _NewsPageState extends ConsumerState<NewsPage> {
     if (_loadMoreError) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: Space.m),
-        child: PosterSurfaceCard(
-          variant: PosterSurfaceVariant.parchment,
-          child: Column(children: [
-            Text(context.tr('newsLoadMoreError'), style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w600)),
-            const SizedBox(height: Space.s),
-            OutlinedButton.icon(
-              key: const Key('newsLoadMoreRetry'),
-              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-              onPressed: _loadMore,
-              icon: const Icon(Icons.refresh_rounded),
-              label: Text(context.tr('retry')),
-            ),
-          ]),
+        child: PosterStateCard.error(
+          key: const Key('newsLoadMoreErrorState'),
+          message: context.tr('newsLoadMoreError'),
+          retryLabel: context.tr('retry'),
+          onRetry: _loadMore,
         ),
       );
     }
@@ -313,6 +306,14 @@ class _NewsCard extends StatelessWidget {
     final (badgeText, badgeColor, badgeTone) = _statusBadge(context);
     final isPast = status == NewsItemStatus.past;
     final link = resolvedLink;
+    final rawBody = context.pick(alert.bodyAr, alert.bodyEn);
+    final sharePath = link != null && isInternalAppLink(link) ? link : '/news';
+    String newsShareText() => formatNewsShareText(
+          title: title,
+          body: rawBody,
+          path: sharePath,
+          english: !context.isAr,
+        );
 
     return PosterSurfaceCard(
       key: Key('newsCard-${alert.id}'),
@@ -342,24 +343,45 @@ class _NewsCard extends StatelessWidget {
               ),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    PosterStatusBadge(label: badgeText, tone: badgeTone),
-                    if (date != null)
-                      Text(
-                        posterIsolateBidi(formatDate(date, arabic: context.isAr)),
-                        style: TextStyle(fontSize: 12, color: pal.muted),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                          PosterStatusBadge(label: badgeText, tone: badgeTone),
+                          if (date != null)
+                            Text(
+                              formatDate(date, arabic: context.isAr),
+                              style: TextStyle(fontSize: 12, color: pal.muted),
+                            ),
+                        ]),
                       ),
-                  ]),
-                  const SizedBox(height: 6),
+                      WhatsAppShareAction.icon(
+                        key: ValueKey('newsWhatsappShare-${alert.id}'),
+                        title: title,
+                        path: sharePath,
+                        textBuilder: newsShareText,
+                      ),
+                      CompactShareButton(
+                        key: ValueKey('newsShare-${alert.id}'),
+                        title: title,
+                        onTap: () => shareCardText(context, title: title, text: newsShareText()),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
                   Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: isPast ? pal.ink : pal.alert)),
                   if (body.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(body, style: TextStyle(height: 1.5, color: pal.ink))),
                   if (link != null)
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: TextButton(
-                        style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.dark && !isPast ? pal.alert : null),
-                        onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
-                        child: Semantics(label: actionSemanticLabel(context.tr('learnMore'), title), child: ExcludeSemantics(child: Text(context.tr('learnMore')))),
+                    Padding(
+                      padding: const EdgeInsets.only(top: Space.s),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: _NewsLearnMoreButton(
+                          key: Key('newsLearnMore-${alert.id}'),
+                          link: link,
+                          title: title,
+                        ),
                       ),
                     ),
                 ]),
@@ -367,6 +389,39 @@ class _NewsCard extends StatelessWidget {
             ]),
           ),
         ]),
+      ),
+    );
+  }
+}
+
+class _NewsLearnMoreButton extends StatelessWidget {
+  final String link;
+  final String title;
+  const _NewsLearnMoreButton({super.key, required this.link, required this.title});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    final label = context.tr('learnMore');
+    final bg = poster.parchmentSurface;
+    final fg = readableOn(pal.primary, [bg]);
+    return OutlinedButton.icon(
+      onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: fg,
+        backgroundColor: bg,
+        side: BorderSide(color: poster.goldBorder.withValues(alpha: 0.85), width: 1.2),
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+      ),
+      iconAlignment: IconAlignment.end,
+      icon: const ExcludeSemantics(child: Icon(Icons.chevron_right_rounded, size: 18)),
+      label: Semantics(
+        label: actionSemanticLabel(label, title),
+        child: ExcludeSemantics(child: Text(label)),
       ),
     );
   }

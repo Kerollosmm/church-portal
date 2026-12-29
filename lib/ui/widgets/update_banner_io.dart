@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../domain/app_update.dart';
+import '../../domain/bidi.dart' show formatWesternBidi;
 import '../../state/providers.dart';
 
 /// Visual kind for a cleaned release-notes line in [UpdateSheet].
@@ -178,9 +179,11 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> with WidgetsBinding
     final startPadding = widget.startInset > 0 ? widget.startInset : 14.0;
     final topPadding = 10.0 + widget.topInset;
 
+    final formattedVersion = formatWesternBidi(decision.targetVersion);
+
     return Semantics(
       container: true,
-      label: context.tr('updateAvailable', {'version': decision.targetVersion}),
+      label: context.tr('updateAvailable', {'version': formattedVersion}),
       child: Container(
         key: const Key('appUpdateBanner'),
         width: double.infinity,
@@ -212,7 +215,7 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> with WidgetsBinding
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    context.tr('updateAvailable', {'version': decision.targetVersion}),
+                    context.tr('updateAvailable', {'version': formattedVersion}),
                     key: const Key('updateBannerText'),
                     style: TextStyle(
                       color: pal.noticeInk,
@@ -580,7 +583,7 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
                                 ),
                               ),
                               Text(
-                                context.tr('versionLabel', {'v': widget.decision.targetVersion}),
+                                context.tr('versionLabel', {'v': formatWesternBidi(widget.decision.targetVersion)}),
                                 style: TextStyle(
                                   color: pal.muted,
                                   fontWeight: FontWeight.w600,
@@ -900,8 +903,8 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
             builder: (context, constraints) {
               final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
               final isNarrow = constraints.maxWidth < 280 || textScale >= 1.5;
-              final downloadedLabel = context.tr('sizeMb', {'mb': currentMb.toStringAsFixed(1)});
-              final totalLabel = context.tr('sizeMb', {'mb': totalMb.toStringAsFixed(1)});
+              final downloadedLabel = context.tr('sizeMb', {'mb': formatWesternBidi(currentMb.toStringAsFixed(1))});
+              final totalLabel = context.tr('sizeMb', {'mb': formatWesternBidi(totalMb.toStringAsFixed(1))});
               final textWidget = Text(
                 '$downloadedLabel / $totalLabel ($pct%)',
                 style: TextStyle(

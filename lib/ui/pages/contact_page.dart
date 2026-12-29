@@ -914,13 +914,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
 
   /// The selected category (the first visible one by default), or null when
   /// none is configured (legacy message without a category).
-  ContactCategory? _category(ContactSettings cfg) {
-    final list = cfg.visible;
-    for (final c in list) {
-      if (c.slot == _slot) return c;
-    }
-    return list.isEmpty ? null : list.first;
-  }
+  ContactCategory? _category(ContactSettings cfg) => cfg.resolveVisibleCategory(_slot);
 
   ContactCategory? _categoryForSlot(ContactSettings cfg, ContactSettings rawCfg, String? slot) {
     if (slot != null && slot.isNotEmpty) {

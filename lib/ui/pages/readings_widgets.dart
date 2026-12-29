@@ -6,6 +6,7 @@ import '../../core/theme.dart';
 import '../../domain/coptic_feasts.dart' show copticFastOn;
 import '../../domain/occasion_theme.dart' show ThemePalette;
 import '../../domain/readings.dart';
+import '../widgets/whatsapp_share_action.dart' show whatsappGreen;
 
 /// Concise fasting status for the slim `/readings` top status line (ADR-226).
 ({String label, bool isFasting}) formatReadingsFastStatus(
@@ -143,6 +144,7 @@ String _resolveJumpBarActiveId(List<ReadingsOutlineEntry> entries, String? rawId
 class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
   final List<ReadingsOutlineEntry> entries;
   final ValueListenable<String?> activeIdListenable;
+  final ValueListenable<double>? scrollProgressListenable;
   final OccasionColors pal;
   final bool isAr;
   final String semanticsLabel;
@@ -154,6 +156,7 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
   const ReadingsSectionJumpBarDelegate({
     required this.entries,
     required this.activeIdListenable,
+    this.scrollProgressListenable,
     required this.pal,
     required this.isAr,
     required this.semanticsLabel,
@@ -168,6 +171,39 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   double get maxExtent => extent;
+
+  Widget _buildProgressHairline() {
+    final listenable = scrollProgressListenable;
+    if (listenable == null) return const SizedBox.shrink();
+    final barColor = pal.dark ? pal.primary : pal.goldText;
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: 2,
+      child: IgnorePointer(
+        child: ExcludeSemantics(
+          child: SizedBox(
+            key: const Key('readingsScrollProgressBar'),
+            width: double.infinity,
+            height: 2,
+            child: ValueListenableBuilder<double>(
+              valueListenable: listenable,
+              builder: (context, progress, _) => Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FractionallySizedBox(
+                  key: const Key('readingsScrollProgressFill'),
+                  widthFactor: progress.clamp(0.0, 1.0),
+                  heightFactor: 1.0,
+                  child: ColoredBox(color: barColor),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
@@ -189,24 +225,31 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
                 ),
               ),
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: maxWidth),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: ValueListenableBuilder<String?>(
-                    valueListenable: activeIdListenable,
-                    builder: (context, rawActiveId, _) => _ReadingsJumpBarStrip(
-                      entries: entries,
-                      activeId: _resolveJumpBarActiveId(entries, rawActiveId),
-                      pal: pal,
-                      isAr: isAr,
-                      onSelect: onSelect,
+            child: Stack(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxWidth),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: ValueListenableBuilder<String?>(
+                          valueListenable: activeIdListenable,
+                          builder: (context, rawActiveId, _) => _ReadingsJumpBarStrip(
+                            entries: entries,
+                            activeId: _resolveJumpBarActiveId(entries, rawActiveId),
+                            pal: pal,
+                            isAr: isAr,
+                            onSelect: onSelect,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
+                _buildProgressHairline(),
+              ],
             ),
           ),
         ),
@@ -218,6 +261,7 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
   bool shouldRebuild(ReadingsSectionJumpBarDelegate oldDelegate) =>
       entries != oldDelegate.entries ||
       activeIdListenable != oldDelegate.activeIdListenable ||
+      scrollProgressListenable != oldDelegate.scrollProgressListenable ||
       pal != oldDelegate.pal ||
       isAr != oldDelegate.isAr ||
       extent != oldDelegate.extent ||
@@ -532,12 +576,12 @@ class _ReadingsActionSheet extends StatelessWidget {
   }
 }
 
-/// Opens a themed compact bottom sheet with Share and Copy actions for a reading passage (ADR-226).
+/// Opens a themed compact bottom sheet with WhatsApp, Share, and Copy actions for a reading passage (ADR-226).
 void showReadingPassageMenu(
   BuildContext context, {
   required OccasionColors pal,
-  required ({String title, String share, String copy}) labels,
-  required ({VoidCallback onShare, VoidCallback onCopy}) actions,
+  required ({String title, String whatsapp, String share, String copy}) labels,
+  required ({VoidCallback onWhatsapp, VoidCallback onShare, VoidCallback onCopy}) actions,
 }) =>
     showReadingsActionSheet(
       context,
@@ -545,6 +589,13 @@ void showReadingPassageMenu(
       sheetKey: const Key('readingPassageMenu'),
       title: labels.title,
       actions: [
+        ReadingsMenuAction(
+          key: const Key('passageMenuWhatsappShare'),
+          icon: Icons.chat_rounded,
+          iconColor: whatsappGreen,
+          label: labels.whatsapp,
+          onTap: actions.onWhatsapp,
+        ),
         ReadingsMenuAction(
           key: const Key('passageMenuShare'),
           icon: Icons.share_rounded,
@@ -570,6 +621,7 @@ class ReadingPassageCard extends StatelessWidget {
   final String actionsHint;
   final VoidCallback? onOpenMenu;
   final VoidCallback? onTapSurface;
+  final Widget? trailingAction;
 
   const ReadingPassageCard({
     super.key,
@@ -581,10 +633,11 @@ class ReadingPassageCard extends StatelessWidget {
     this.actionsHint = '',
     this.onOpenMenu,
     this.onTapSurface,
+    this.trailingAction,
   });
 
   Widget _buildHeader() {
-    return Wrap(
+    final headerWrap = Wrap(
       spacing: 10,
       runSpacing: 4,
       alignment: WrapAlignment.spaceBetween,
@@ -612,6 +665,14 @@ class ReadingPassageCard extends StatelessWidget {
               height: 1.45,
             ),
           ),
+      ],
+    );
+    if (trailingAction == null) return headerWrap;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: headerWrap),
+        trailingAction!,
       ],
     );
   }
@@ -672,7 +733,7 @@ class ReadingPassageCard extends StatelessWidget {
             border: Border(bottom: BorderSide(color: pal.hairline.withValues(alpha: 0.6))),
           );
     return Container(
-      padding: EdgeInsets.fromLTRB(focused ? 8 : 0, 12, focused ? 8 : 0, 16),
+      padding: EdgeInsets.fromLTRB(focused ? 8 : 0, trailingAction != null ? 2 : 12, focused ? 8 : 0, 16),
       decoration: decoration,
       child: content,
     );
@@ -694,7 +755,7 @@ class ReadingPassageCard extends StatelessWidget {
         if (intro.isNotEmpty) _buildItalicNote(intro, isRtl: item.isIntroRtl(isAr)),
         if (text.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.only(top: 10),
+            padding: EdgeInsets.only(top: trailingAction != null ? 2 : 10),
             child: _buildPassageBody(text),
           ),
         if (conclusion.isNotEmpty) _buildItalicNote(conclusion, isRtl: item.isConclusionRtl(isAr)),
@@ -725,6 +786,418 @@ class ReadingPassageCard extends StatelessWidget {
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact warm-parchment status card shown when Katameros fails to load or is unavailable.
+class ReadingsErrorStatusCard extends StatelessWidget {
+  final OccasionColors pal;
+  final IconData icon;
+  final String message;
+  final Widget actions;
+
+  const ReadingsErrorStatusCard({
+    super.key,
+    required this.pal,
+    required this.icon,
+    required this.message,
+    required this.actions,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('readingsErrorStatusCard'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: pal.surface,
+        borderRadius: BorderRadius.circular(kPanelRadius),
+        border: Border.all(color: pal.ornamentLine),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(icon, size: 22, color: pal.muted),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    message,
+                    style: TextStyle(fontSize: 14, color: pal.ink, height: 1.55, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          actions,
+        ],
+      ),
+    );
+  }
+}
+
+/// Button labels and keys for [ReadingsVerseCard] direct sharing controls.
+class ReadingsVerseActionConfig {
+  final Key shareKey;
+  final Key whatsappKey;
+  final Key copyKey;
+  final String shareLabel;
+  final String whatsappLabel;
+  final String copyLabel;
+  final VoidCallback onShare;
+  final VoidCallback onWhatsapp;
+  final VoidCallback onCopy;
+
+  const ReadingsVerseActionConfig({
+    required this.shareKey,
+    required this.whatsappKey,
+    required this.copyKey,
+    required this.shareLabel,
+    required this.whatsappLabel,
+    required this.copyLabel,
+    required this.onShare,
+    required this.onWhatsapp,
+    required this.onCopy,
+  });
+}
+
+/// Warm-parchment Daily Verse card with direct 1-tap Share, WhatsApp, and Copy actions.
+class ReadingsVerseCard extends StatelessWidget {
+  final OccasionColors pal;
+  final String verseText;
+  final String formattedRef;
+  final TextDirection textDirection;
+  final String? heading;
+  final ReadingsVerseActionConfig actions;
+
+  const ReadingsVerseCard({
+    super.key,
+    required this.pal,
+    required this.verseText,
+    required this.formattedRef,
+    required this.textDirection,
+    this.heading,
+    required this.actions,
+  });
+
+  Widget _buildHeading(Color goldAccent) {
+    final title = heading;
+    if (title == null || title.isEmpty) {
+      return Icon(Icons.format_quote_rounded, size: 36, color: pal.primary);
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.format_quote_rounded, size: 28, color: goldAccent),
+        const SizedBox(height: 2),
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: pal.primary,
+              height: 1.35,
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Container(
+          key: const Key('verseHeadingGoldRule'),
+          width: 48,
+          height: 2,
+          decoration: BoxDecoration(
+            color: goldAccent,
+            borderRadius: BorderRadius.circular(999),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildActionButton({
+    required Key key,
+    required IconData icon,
+    required Color iconColor,
+    required Color textColor,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return OutlinedButton(
+      key: key,
+      onPressed: onTap,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: textColor,
+        backgroundColor: pal.background,
+        side: BorderSide(color: pal.ornamentLine),
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        tapTargetSize: MaterialTapTargetSize.padded,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 18, color: iconColor),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: textColor, height: 1.25),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionBar(BuildContext context) {
+    final shareBtn = _buildActionButton(
+      key: actions.shareKey,
+      icon: Icons.share_rounded,
+      iconColor: pal.primary,
+      textColor: pal.primary,
+      label: actions.shareLabel,
+      onTap: actions.onShare,
+    );
+    final whatsappBtn = _buildActionButton(
+      key: actions.whatsappKey,
+      icon: Icons.chat_rounded,
+      iconColor: whatsappGreen,
+      textColor: pal.ink,
+      label: actions.whatsappLabel,
+      onTap: actions.onWhatsapp,
+    );
+    final copyBtn = _buildActionButton(
+      key: actions.copyKey,
+      icon: Icons.copy_rounded,
+      iconColor: pal.muted,
+      textColor: pal.ink,
+      label: actions.copyLabel,
+      onTap: actions.onCopy,
+    );
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 2.0,
+      child: LayoutBuilder(
+        builder: (ctx, constraints) {
+          final scale = MediaQuery.textScalerOf(ctx).scale(16) / 16;
+          if (constraints.maxWidth >= 300 && scale <= 1.35) {
+            return Row(
+              children: [
+                Expanded(child: shareBtn),
+                const SizedBox(width: 8),
+                Expanded(child: whatsappBtn),
+                const SizedBox(width: 8),
+                Expanded(child: copyBtn),
+              ],
+            );
+          }
+          return Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [shareBtn, whatsappBtn, copyBtn],
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final goldAccent = pal.dark ? pal.primary : pal.goldText;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+      decoration: BoxDecoration(
+        color: pal.surface,
+        borderRadius: BorderRadius.circular(kPanelRadius),
+        border: Border.all(color: pal.ornamentLine),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SelectionArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                _buildHeading(goldAccent),
+                const SizedBox(height: 14),
+                Text(
+                  verseText,
+                  textAlign: TextAlign.center,
+                  textDirection: textDirection,
+                  style: TextStyle(
+                    fontSize: 19,
+                    height: 1.9,
+                    fontWeight: FontWeight.bold,
+                    color: pal.primary,
+                  ),
+                ),
+                if (formattedRef.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    formattedRef,
+                    textAlign: TextAlign.center,
+                    textDirection: textDirection,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: pal.goldText,
+                      height: 1.45,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          Container(height: 1, color: pal.ornamentLine),
+          const SizedBox(height: 14),
+          _buildActionBar(context),
+        ],
+      ),
+    );
+  }
+}
+
+/// Configuration for [ReadingsEndFooter] labels and actions.
+class ReadingsEndFooterConfig {
+  final String backToTopLabel;
+  final String shareLabel;
+  final String dailyVerseLabel;
+  final String nextDayLabel;
+  final VoidCallback onBackToTop;
+  final VoidCallback onShare;
+  final VoidCallback onDailyVerse;
+  final VoidCallback onNextDay;
+
+  const ReadingsEndFooterConfig({
+    required this.backToTopLabel,
+    required this.shareLabel,
+    required this.dailyVerseLabel,
+    required this.nextDayLabel,
+    required this.onBackToTop,
+    required this.onShare,
+    required this.onDailyVerse,
+    required this.onNextDay,
+  });
+}
+
+/// Calm devotional footer rendered at the end of loaded Katameros readings above attribution.
+class ReadingsEndFooter extends StatelessWidget {
+  final OccasionColors pal;
+  final ReadingsEndFooterConfig config;
+
+  const ReadingsEndFooter({
+    super.key,
+    required this.pal,
+    required this.config,
+  });
+
+  Widget _footerButton({
+    required Key key,
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+    bool emphasize = false,
+  }) {
+    final fg = emphasize ? pal.primary : pal.ink;
+    return OutlinedButton.icon(
+      key: key,
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: fg,
+        backgroundColor: emphasize ? pal.surfaceAlt : pal.background,
+        side: BorderSide(color: emphasize ? pal.controlBorder : pal.ornamentLine),
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        tapTargetSize: MaterialTapTargetSize.padded,
+      ),
+      icon: Icon(icon, size: 18, color: pal.primary),
+      label: Text(
+        label,
+        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: fg, height: 1.35),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final goldAccent = pal.dark ? pal.primary : pal.goldText;
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 2.0,
+      child: Padding(
+        key: const Key('readingsEndFooter'),
+        padding: const EdgeInsets.only(top: 18, bottom: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 44,
+                height: 2,
+                decoration: BoxDecoration(
+                  color: goldAccent,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                _footerButton(
+                  key: const Key('readingsFooterBackToTop'),
+                  icon: Icons.arrow_upward_rounded,
+                  label: config.backToTopLabel,
+                  onPressed: config.onBackToTop,
+                ),
+                _footerButton(
+                  key: const Key('readingsFooterShare'),
+                  icon: Icons.share_rounded,
+                  label: config.shareLabel,
+                  onPressed: config.onShare,
+                ),
+                _footerButton(
+                  key: const Key('readingsFooterDailyVerse'),
+                  icon: Icons.format_quote_rounded,
+                  label: config.dailyVerseLabel,
+                  onPressed: config.onDailyVerse,
+                ),
+                _footerButton(
+                  key: const Key('readingsFooterNextDay'),
+                  icon: Icons.calendar_today_rounded,
+                  label: config.nextDayLabel,
+                  onPressed: config.onNextDay,
+                  emphasize: true,
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

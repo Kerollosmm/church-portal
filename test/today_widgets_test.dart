@@ -83,10 +83,10 @@ void main() {
       expect(find.byKey(const Key('copticDateStrip')), findsNothing);
     });
 
-    testWidgets('height is 32px with liturgical styling', (tester) async {
+    testWidgets('height is 48px with liturgical styling', (tester) async {
       await pump(tester, const CopticDateStrip(location: '/'), now: cairo(2026, 11, 4, 10));
       final size = tester.getSize(find.byKey(const Key('copticDateStrip')));
-      expect(size.height, 32.0);
+      expect(size.height, 48.0);
     });
 
     testWidgets('shows pulsing live badge when live stream is active and opens url on tap', (tester) async {
@@ -211,8 +211,8 @@ void main() {
           features: live, now: cairo(2026, 11, 4, 19), physicalSize: const Size(320, 800), textScale: 2);
       expect(tester.takeException(), isNull);
       final h = tester.getSize(find.byKey(const Key('copticDateStrip'))).height;
-      expect(h, greaterThan(32));
-      expect(h, 44);
+      expect(h, greaterThan(48));
+      expect(h, 60);
     });
   });
 
@@ -376,7 +376,7 @@ void main() {
       expect(stripTop, 0.0);
 
       final sealTop = tester.getTopLeft(find.byKey(const Key('sealTabHome'))).dy;
-      expect(sealTop, 32.0);
+      expect(sealTop, 48.0);
     });
 
     testWidgets('status-bar icons contrast with the top bar on every theme (Sentry review on PR #35)', (tester) async {

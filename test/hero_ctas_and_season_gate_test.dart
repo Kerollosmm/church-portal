@@ -10,6 +10,7 @@ import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/daily_verse.dart';
+import 'package:church_portal/domain/today.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
 import 'package:church_portal/ui/pages/mass_schedule_page.dart';
@@ -22,6 +23,8 @@ void main() {
   setUpAll(CairoTime.ensureInitialized);
   testWidgets('Home hero CTAs stay at identical Y on mobile before and after verse hydration', _testHeroCtaMobile);
   testWidgets('Home hero CTAs stay at identical Y on desktop before and after verse hydration', _testHeroCtaDesktop);
+  testWidgets('Home hero CTAs split into two tiers and TopEventCard readings CTA is a quiet TextButton',
+      _testTwoTierHeroAndQuietKatameros);
   testWidgets('Replacing season never flashes weekly masses in NextMassCard or MassSchedulePage', _testReplacingGate);
   testWidgets('Symmetric mode toggle clears audience filter and respects explicit user choice', _testModeToggle);
   testWidgets('Empty audience-filtered season shows one-tap reset button restoring all audiences', _testAudienceReset);
@@ -132,6 +135,53 @@ Future<void> _verifyHeroCtaZeroShift(WidgetTester tester, Size viewport) async {
 Future<void> _testHeroCtaMobile(WidgetTester tester) => _verifyHeroCtaZeroShift(tester, const Size(390, 844));
 
 Future<void> _testHeroCtaDesktop(WidgetTester tester) => _verifyHeroCtaZeroShift(tester, const Size(1280, 800));
+
+Future<void> _testTwoTierHeroAndQuietKatameros(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(390, 1200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final overrides = [
+    repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+    settingsProvider.overrideWithValue(const AsyncData(_church)),
+    featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings(heroMotion: false))),
+    nowProvider.overrideWithValue(AsyncData(_hwNow)),
+    liturgiesProvider.overrideWithValue(const AsyncData([_weeklyMass])),
+    seasonsProvider.overrideWithValue(const AsyncData(<Season>[])),
+    alertsProvider.overrideWithValue(const AsyncData(<Alert>[])),
+    topEventProvider.overrideWithValue(
+      const TopEvent(kind: TopEventKind.feast, titleAr: 'عيد الرسل', titleEn: 'Apostles Feast'),
+    ),
+    dailyVersesProvider.overrideWithValue(const AsyncData([
+      Verse(textAr: 'الرب نوري وخلاصي', refAr: 'مزمور ٢٧: ١'),
+    ])),
+  ];
+
+  await tester.pumpWidget(_appShell(const HomePage(), overrides));
+  await tester.pumpAndSettle();
+
+  final cluster = find.byKey(const Key('heroCtaCluster'));
+  final filled = find.descendant(of: cluster, matching: find.byType(FilledButton));
+  final outlined = find.descendant(of: cluster, matching: find.byType(OutlinedButton));
+  final secondary = find.descendant(of: cluster, matching: find.byType(TextButton));
+  expect(filled, findsOneWidget);
+  expect(outlined, findsOneWidget);
+  expect(secondary, findsNWidgets(2));
+  expect(
+    tester.getTopLeft(find.byKey(const Key('heroDonationsButton'))).dy,
+    greaterThanOrEqualTo(tester.getBottomLeft(find.byKey(const Key('heroReadingsButton'))).dy),
+  );
+  for (final btn in [
+    filled,
+    find.byKey(const Key('heroReadingsButton')),
+    find.byKey(const Key('heroDonationsButton')),
+    find.byKey(const Key('readKatamerosButton')),
+  ]) {
+    final sz = tester.getSize(btn);
+    expect(sz.width >= 48 && sz.height >= 48, isTrue, reason: 'size=$sz');
+  }
+  expect(tester.widget(find.byKey(const Key('readKatamerosButton'))), isA<TextButton>());
+}
 
 Future<void> _testReplacingGate(WidgetTester tester) async {
   tester.view.physicalSize = const Size(420, 1200);

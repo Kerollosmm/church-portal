@@ -6,9 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
+import '../../core/launch.dart';
+import '../../domain/app_update.dart';
 import '../../domain/features.dart';
 import '../../state/providers.dart';
+import 'apk_install_guide.dart' deferred as guide;
 import 'app_latest_release_card.dart';
+import 'deferred_action.dart';
 import 'poster_system.dart';
 
 /// Local string table owned by this deferred chunk so static isolation checks
@@ -30,11 +34,52 @@ class AppLatestReleaseSection extends ConsumerWidget {
   @visibleForTesting
   final bool? isWebOverride;
 
+  /// Preloads the deferred install-guide chunk outside `FakeAsync` test zones
+  /// so Dart VM deferred loading completes reliably across widget tests.
+  @visibleForTesting
+  static Future<void> preloadInstallGuideForTest() => guide.loadLibrary();
+
   const AppLatestReleaseSection({
     super.key,
     this.onDownload,
     this.isWebOverride,
   });
+
+  static double _matchedApkSizeMb(UpdateManifest? manifest, String resolvedUrl) {
+    if (manifest == null) return 0.0;
+    for (final abi in const [kArm64Abi, kArm32Abi]) {
+      final asset = releaseApkForAbi(manifest, abi);
+      if (asset != null && resolveInstallUrl(asset.url, Uri.base) == resolvedUrl) {
+        return releaseApkSizeMb(asset.size);
+      }
+    }
+    return 0.0;
+  }
+
+  Future<void> _handleDefaultDownload(
+    BuildContext context,
+    UpdateManifest? manifest,
+    String resolvedUrl,
+  ) {
+    final sizeMb = _matchedApkSizeMb(manifest, resolvedUrl);
+    var launched = false;
+    return runDeferredAction(
+      context: context,
+      loadLibrary: guide.loadLibrary,
+      source: 'apk_install_guide',
+      guardKey: context,
+      onLoadingChanged: (loading) {
+        if (loading && !launched) {
+          launched = true;
+          openUrl(resolvedUrl);
+        }
+      },
+      onLoaded: () => guide.showApkInstallGuide(
+        context,
+        apkSizeMb: sizeMb > 0 ? sizeMb : null,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -70,7 +115,8 @@ class AppLatestReleaseSection extends ConsumerWidget {
             error: releaseAsync.hasError ? releaseAsync.error : null,
             manifest: releaseAsync.value,
             showTitle: false,
-            onDownload: onDownload,
+            onDownload: onDownload ??
+                (resolvedUrl) => _handleDefaultDownload(context, releaseAsync.value, resolvedUrl),
             onRetry: () => ref.invalidate(appReleaseManifestProvider),
           ),
         ],

@@ -13,6 +13,8 @@ import 'package:church_portal/ui/pages/home_page.dart';
 import 'package:church_portal/ui/widgets/app_latest_release_card.dart';
 import 'package:church_portal/ui/widgets/app_latest_release_section.dart';
 import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/widgets/deferred_action.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -64,7 +66,10 @@ Widget _app(Widget child, {Locale locale = const Locale('ar')}) => MaterialApp(
     );
 
 void main() {
-  setUpAll(CairoTime.ensureInitialized);
+  setUpAll(() async {
+    CairoTime.ensureInitialized();
+    await AppLatestReleaseSection.preloadInstallGuideForTest();
+  });
   _registerCardStateTests();
   _registerCardResponsiveTests();
   _registerSectionTests();
@@ -254,6 +259,22 @@ void _registerSectionTests() {
       _testSectionHiddenOnIosBrowsers,
     );
     testWidgets('transitions loading -> error -> retry -> loaded cleanly on mobile web', _testSectionLifecycle);
+    testWidgets(
+      'tapping arm64 or arm32 button launches APK download and opens 5-step install guide with matched size',
+      _testSectionDownloadOpensInstallGuide,
+    );
+    testWidgets(
+      'guards download and install guide as one operation across rapid or cross-ABI taps while loading',
+      _testSectionDownloadDeduplicatesDoubleTap,
+    );
+    testWidgets(
+      'scopes deferred action guard to mounted section context so replacement instance is not suppressed',
+      _testSectionGuardScopedToMountedContext,
+    );
+    testWidgets(
+      'preserves explicit onDownload override without opening default install guide',
+      _testSectionExplicitOnDownloadOverride,
+    );
   });
 }
 
@@ -451,6 +472,216 @@ Future<void> _testSectionLifecycle(WidgetTester tester) async {
   expect(find.byKey(const ValueKey('app-release-card')), findsOneWidget);
   expect(find.textContaining('1.5.2'), findsOneWidget);
   expect(calls, 2);
+}
+
+List<String> _mockUrlLauncher(WidgetTester tester) {
+  final launched = <String>[];
+  const channel = MethodChannel('plugins.flutter.io/url_launcher');
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+    final args = call.arguments;
+    if (args is Map && args['url'] is String) launched.add(args['url'] as String);
+    return true;
+  });
+  addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+  return launched;
+}
+
+Future<void> _testSectionDownloadOpensInstallGuide(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final launched = _mockUrlLauncher(tester);
+  final manifest = _testManifest();
+
+  for (final testCase in [
+    (
+      buttonKey: const ValueKey('app-release-download-arm64'),
+      expectedUrl: manifest.apks['arm64-v8a']!.url,
+      expectedSize: '15.0',
+    ),
+    (
+      buttonKey: const ValueKey('app-release-download-arm32'),
+      expectedUrl: manifest.apks['armeabi-v7a']!.url,
+      expectedSize: '14.6',
+    ),
+  ]) {
+    launched.clear();
+    await tester.pumpWidget(ProviderScope(
+      key: UniqueKey(),
+      overrides: [
+        installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+        appReleaseLoaderProvider.overrideWithValue(() async => manifest),
+      ],
+      child: _app(const AppLatestReleaseSection(isWebOverride: true)),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(testCase.buttonKey));
+    await tester.pumpAndSettle();
+
+    expect(launched, [testCase.expectedUrl], reason: '${testCase.buttonKey}');
+    expect(find.text('دليل تثبيت تطبيق الكنيسة (APK)'), findsOneWidget, reason: '${testCase.buttonKey}');
+    expect(find.text('الخطوة 1 من 5'), findsOneWidget, reason: '${testCase.buttonKey}');
+
+    // Advance to step 2 to confirm the matched APK size is rendered in the guide.
+    final nextBtn = find.text('التالي');
+    await tester.ensureVisible(nextBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(nextBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('الخطوة 2 من 5'), findsOneWidget, reason: '${testCase.buttonKey}');
+    expect(find.textContaining('حجم الملف تقريبًا ${testCase.expectedSize} م.ب'), findsOneWidget,
+        reason: '${testCase.buttonKey}');
+
+    // Close the modal bottom sheet before the next iteration.
+    final closeBtn = find.byIcon(Icons.close);
+    await tester.ensureVisible(closeBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(closeBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('دليل تثبيت تطبيق الكنيسة (APK)'), findsNothing);
+  }
+}
+
+Future<void> _testSectionDownloadDeduplicatesDoubleTap(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final launched = _mockUrlLauncher(tester);
+  final manifest = _testManifest();
+  final loadCompleter = Completer<void>();
+  var loadCalls = 0;
+  debugDeferredActionLoader = (source, load) {
+    if (source == 'apk_install_guide') {
+      loadCalls++;
+      return loadCompleter.future.then((_) => load());
+    }
+    return load();
+  };
+  addTearDown(() => debugDeferredActionLoader = null);
+
+  await tester.pumpWidget(ProviderScope(
+    overrides: [
+      installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+      appReleaseLoaderProvider.overrideWithValue(() async => manifest),
+    ],
+    child: _app(const AppLatestReleaseSection(isWebOverride: true)),
+  ));
+  await tester.pumpAndSettle();
+
+  final arm64Btn = find.byKey(const ValueKey('app-release-download-arm64'));
+  final arm32Btn = find.byKey(const ValueKey('app-release-download-arm32'));
+  await tester.tap(arm64Btn);
+  await tester.tap(arm64Btn);
+  await tester.tap(arm32Btn);
+  await tester.pump();
+  expect(loadCalls, 1);
+  expect(launched, [manifest.apks['arm64-v8a']!.url]);
+
+  loadCompleter.complete();
+  await tester.pumpAndSettle();
+  expect(find.text('دليل تثبيت تطبيق الكنيسة (APK)'), findsOneWidget);
+
+  final nextBtn = find.text('التالي');
+  await tester.ensureVisible(nextBtn);
+  await tester.pumpAndSettle();
+  await tester.tap(nextBtn);
+  await tester.pumpAndSettle();
+  expect(find.textContaining('حجم الملف تقريبًا 15.0 م.ب'), findsOneWidget);
+}
+
+Future<void> _testSectionGuardScopedToMountedContext(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final launched = _mockUrlLauncher(tester);
+  final manifest = _testManifest();
+  final completers = <Completer<void>>[];
+  debugDeferredActionLoader = (source, load) {
+    if (source == 'apk_install_guide') {
+      final completer = Completer<void>();
+      completers.add(completer);
+      return completer.future.then((_) => load());
+    }
+    return load();
+  };
+  addTearDown(() => debugDeferredActionLoader = null);
+
+  Widget buildSection(Key key) => ProviderScope(
+        key: key,
+        overrides: [
+          installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+          appReleaseLoaderProvider.overrideWithValue(() async => manifest),
+        ],
+        child: _app(const AppLatestReleaseSection(isWebOverride: true)),
+      );
+
+  await tester.pumpWidget(buildSection(const ValueKey('section-1')));
+  await tester.pumpAndSettle();
+
+  // Start loading the guide on the first section instance.
+  await tester.tap(find.byKey(const ValueKey('app-release-download-arm64')));
+  await tester.pump();
+  expect(completers.length, 1);
+  expect(launched, [manifest.apks['arm64-v8a']!.url]);
+
+  // Unmount the first instance and mount a replacement before the first load completes.
+  await tester.pumpWidget(buildSection(const ValueKey('section-2')));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const ValueKey('app-release-download-arm32')));
+  await tester.pump();
+  expect(completers.length, 2);
+  expect(launched, [manifest.apks['arm64-v8a']!.url, manifest.apks['armeabi-v7a']!.url]);
+
+  // Completing the obsolete load does not open a guide.
+  completers[0].complete();
+  await tester.pumpAndSettle();
+  expect(find.text('دليل تثبيت تطبيق الكنيسة (APK)'), findsNothing);
+
+  // Completing the replacement instance's load opens its matching guide (14.6 MB).
+  completers[1].complete();
+  await tester.pumpAndSettle();
+  expect(find.text('دليل تثبيت تطبيق الكنيسة (APK)'), findsOneWidget);
+
+  final nextBtn = find.text('التالي');
+  await tester.ensureVisible(nextBtn);
+  await tester.pumpAndSettle();
+  await tester.tap(nextBtn);
+  await tester.pumpAndSettle();
+  expect(find.textContaining('حجم الملف تقريبًا 14.6 م.ب'), findsOneWidget);
+}
+
+Future<void> _testSectionExplicitOnDownloadOverride(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final launched = _mockUrlLauncher(tester);
+  final overridden = <String>[];
+  final manifest = _testManifest();
+
+  await tester.pumpWidget(ProviderScope(
+    overrides: [
+      installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+      appReleaseLoaderProvider.overrideWithValue(() async => manifest),
+    ],
+    child: _app(AppLatestReleaseSection(
+      isWebOverride: true,
+      onDownload: (url) async => overridden.add(url),
+    )),
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const ValueKey('app-release-download-arm64')));
+  await tester.pumpAndSettle();
+
+  expect(overridden, [manifest.apks['arm64-v8a']!.url]);
+  expect(launched, isEmpty);
+  expect(find.text('دليل تثبيت تطبيق الكنيسة (APK)'), findsNothing);
 }
 
 Widget _buildHomeApp({bool? isWebOverride, bool failOnFetch = false, InstallEnv? installEnv}) {

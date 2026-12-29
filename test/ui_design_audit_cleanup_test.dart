@@ -311,6 +311,7 @@ void main() {
       expect(find.byKey(const Key('askComposer')), findsOneWidget);
 
       await tester.enterText(find.byKey(const Key('askInput')), 'ما مواعيد القداسات؟');
+      await tester.pump();
       await tester.tap(find.byTooltip('إرسال'));
       await tester.pump();
 

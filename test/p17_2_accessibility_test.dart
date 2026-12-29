@@ -267,6 +267,7 @@ void main() {
       expect(_hasLiveRegion(tester, find.byKey(const Key('askQuotaCaption'))), isTrue);
 
       await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 

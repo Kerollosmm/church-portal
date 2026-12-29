@@ -32,6 +32,7 @@ import 'deferred_install_banner_host.dart';
 import 'golden.dart';
 import 'landmarks.dart';
 import 'offline_banner.dart';
+import 'poster_system.dart' show FocusRingInkWell;
 import 'today_widgets.dart';
 import 'update_banner.dart';
 
@@ -1019,7 +1020,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const OfflineBanner(),
-                        LiveStreamBanner(location: location),
+                        _ShellLiveStreamBanner(location: location),
                       ],
                     ),
             ),
@@ -1645,17 +1646,25 @@ class _AppDrawer extends ConsumerWidget {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      GestureDetector(
-                        key: const ValueKey('drawer-seal-open-notifications'),
-                        onLongPress: () => _popAndGo(context, '/notifications'),
-                        child: Container(
-                          padding: const EdgeInsets.all(1.5),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: context.pal.onBarAccent,
-                            boxShadow: [BoxShadow(color: context.pal.shadow(0.45), blurRadius: 8, offset: const Offset(0, 2))],
+                      Semantics(
+                        button: true,
+                        label: context.tr('notifications'),
+                        child: FocusRingInkWell(
+                          inkWellKey: const ValueKey('drawer-seal-open-notifications'),
+                          onTap: () => _popAndGo(context, '/notifications'),
+                          onLongPress: () => _popAndGo(context, '/notifications'),
+                          customBorder: const CircleBorder(),
+                          focusBorderColor: context.pal.onBarAccent,
+                          focusBorderWidth: 2.5,
+                          child: Container(
+                            padding: const EdgeInsets.all(1.5),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: context.pal.onBarAccent,
+                              boxShadow: [BoxShadow(color: context.pal.shadow(0.45), blurRadius: 8, offset: const Offset(0, 2))],
+                            ),
+                            child: const ChurchSeal(size: 52),
                           ),
-                          child: const ChurchSeal(size: 52),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -1705,8 +1714,9 @@ class _AppDrawer extends ConsumerWidget {
                   leading: Icon(Icons.download_for_offline_outlined, color: primary, size: 22),
                   title: Text(context.tr('installAppLink'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                   onTap: () {
-                    final releaseManifest = ref.exists(appReleaseManifestProvider)
-                        ? ref.read(appReleaseManifestProvider).value
+                    final container = ProviderScope.containerOf(hostContext, listen: false);
+                    final releaseManifest = container.exists(appReleaseManifestProvider)
+                        ? container.read(appReleaseManifestProvider).value
                         : null;
                     Navigator.of(context).pop();
                     launchInstallEntry(
@@ -1714,6 +1724,9 @@ class _AppDrawer extends ConsumerWidget {
                       installEnv,
                       installSettings,
                       releaseManifest: releaseManifest,
+                      loadReleaseManifest: releaseManifest != null
+                          ? null
+                          : () => container.read(appReleaseManifestProvider.future),
                     );
                   },
                 ),
@@ -1756,6 +1769,31 @@ class _AppDrawer extends ConsumerWidget {
         ),
         ),
       ]),
+      ),
+    );
+  }
+}
+
+/// Mounts [LiveStreamBanner] inside [AppShell], suppressing its icon-only
+/// motion toggle on Home (`'/'`) only while [HeroStage]'s labeled
+/// [HeroMotionToggle] is actually visible inside the viewport. As soon as the
+/// visitor scrolls below the hero (or when no animated hero toggle is rendered),
+/// the banner toggle is restored so WCAG 2.2 SC 2.2.2 pause control stays
+/// reachable without scrolling back up. Non-Home routes return
+/// [LiveStreamBanner] directly without listening to hero visibility or
+/// `seasonsProvider`.
+class _ShellLiveStreamBanner extends StatelessWidget {
+  final String location;
+  const _ShellLiveStreamBanner({required this.location});
+
+  @override
+  Widget build(BuildContext context) {
+    if (location != '/') return LiveStreamBanner(location: location);
+    return ValueListenableBuilder<bool>(
+      valueListenable: heroMotionToggleVisible,
+      builder: (context, heroToggleVisible, _) => LiveStreamBanner(
+        location: location,
+        showMotionToggle: !heroToggleVisible,
       ),
     );
   }

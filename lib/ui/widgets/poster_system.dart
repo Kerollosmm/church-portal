@@ -39,10 +39,75 @@ int posterSealCacheWidth(
 /// Surface tone for poster cards and state boxes.
 enum PosterSurfaceVariant { parchment, espresso }
 
+/// Zero-bloat interactive focus ring wrapper (WCAG 2.4.7 / 2.4.13) modeled on
+/// `SealTabHomeLink`. Paints a high-contrast foreground [DecoratedBox] border
+/// only while keyboard-focused, with zero `BackdropFilter`, `ShaderMask`,
+/// `saveLayer`, or extra shadows.
+class FocusRingInkWell extends StatefulWidget {
+  final Key? inkWellKey;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final BorderRadius? borderRadius;
+  final ShapeBorder? customBorder;
+  final Color? focusBorderColor;
+  final double focusBorderWidth;
+  final FocusNode? focusNode;
+  final bool autofocus;
+  final Widget child;
+
+  const FocusRingInkWell({
+    super.key,
+    this.inkWellKey,
+    this.onTap,
+    this.onLongPress,
+    this.borderRadius,
+    this.customBorder,
+    this.focusBorderColor,
+    this.focusBorderWidth = 2.5,
+    this.focusNode,
+    this.autofocus = false,
+    required this.child,
+  });
+
+  @override
+  State<FocusRingInkWell> createState() => _FocusRingInkWellState();
+}
+
+class _FocusRingInkWellState extends State<FocusRingInkWell> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = widget.focusBorderColor ?? context.pal.primary;
+    final isCircle = widget.customBorder is CircleBorder;
+    return InkWell(
+      key: widget.inkWellKey,
+      focusNode: widget.focusNode,
+      autofocus: widget.autofocus,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      borderRadius: widget.customBorder == null ? widget.borderRadius : null,
+      customBorder: widget.customBorder,
+      onFocusChange: (focused) {
+        if (mounted && _focused != focused) setState(() => _focused = focused);
+      },
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
+          borderRadius: isCircle ? null : widget.borderRadius,
+          border: _focused ? Border.all(color: color, width: widget.focusBorderWidth) : null,
+        ),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 /// 1. Unified poster surface card: warm parchment or translucent deep-brown
 /// espresso (~92% alpha) with cream ink, 18px radius, and 1px antique-gold
 /// hairline border. Never uses BackdropFilter, ShaderMask, or Opacity layers.
-class PosterSurfaceCard extends StatelessWidget {
+class PosterSurfaceCard extends StatefulWidget {
   final Widget child;
   final PosterSurfaceVariant variant;
   final EdgeInsetsGeometry padding;
@@ -67,37 +132,83 @@ class PosterSurfaceCard extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final pal = context.pal;
+  State<PosterSurfaceCard> createState() => _PosterSurfaceCardState();
+}
+
+class _PosterSurfaceCardState extends State<PosterSurfaceCard> {
+  static const Duration _hoverDuration = Duration(milliseconds: 150);
+
+  bool _hovered = false;
+
+  @override
+  void didUpdateWidget(covariant PosterSurfaceCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onTap == null && _hovered) _hovered = false;
+  }
+
+  void _setHovered(bool value) {
+    if (_hovered != value) setState(() => _hovered = value);
+  }
+
+  Color _borderColor(OccasionColors pal, bool isEspresso, bool hovered) {
     final poster = pal.poster;
-    final isEspresso = variant == PosterSurfaceVariant.espresso;
-    final bg = isEspresso ? poster.espressoTranslucent : poster.parchmentTranslucent;
-    final fg = isEspresso ? poster.espressoInk : poster.parchmentInk;
-    final borderColor = isEspresso
-        ? poster.gold.withValues(alpha: 0.42)
-        : (pal.dark ? pal.controlBorder.withValues(alpha: 0.65) : poster.goldBorder.withValues(alpha: 0.35));
-    final borderRadius = BorderRadius.circular(radius);
-    final deepEspresso = Color(mixColor(poster.espressoSurface.toARGB32(), kBlack, 0.12));
-    final surfaceGradient = isEspresso
-        ? LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              poster.maroonSurface.withValues(alpha: poster.espressoTranslucent.a),
-              deepEspresso.withValues(alpha: 0.96),
-            ],
-            stops: const [0.0, 1.0],
-          )
-        : LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              poster.mist.withValues(alpha: 0.96),
-              poster.parchmentTranslucent,
-              Color.alphaBlend(poster.gold.withValues(alpha: 0.06), poster.parchmentSurface).withValues(alpha: 0.90),
-            ],
-            stops: const [0.0, 0.52, 1.0],
-          );
+    if (isEspresso) return poster.gold.withValues(alpha: hovered ? 0.80 : 0.42);
+    if (pal.dark) {
+      return hovered ? poster.gold.withValues(alpha: 0.72) : pal.controlBorder.withValues(alpha: 0.65);
+    }
+    return poster.goldBorder.withValues(alpha: hovered ? 0.72 : 0.32);
+  }
+
+  List<BoxShadow>? _cardShadows(OccasionColors pal, bool isEspresso, bool hovered) {
+    if (widget.elevated) {
+      return <BoxShadow>[
+        BoxShadow(
+          color: pal.shadow(hovered ? (isEspresso ? 0.30 : 0.18) : (isEspresso ? 0.22 : 0.12)),
+          blurRadius: hovered ? 24 : 20,
+          offset: Offset(0, hovered ? 10 : 8),
+          spreadRadius: -6,
+        ),
+      ];
+    }
+    if (!hovered) return null;
+    return <BoxShadow>[
+      BoxShadow(
+        color: pal.shadow(isEspresso ? 0.20 : 0.10),
+        blurRadius: 16,
+        offset: const Offset(0, 6),
+        spreadRadius: -6,
+      ),
+    ];
+  }
+
+  LinearGradient _surfaceGradient(OccasionColors pal, bool isEspresso) {
+    final poster = pal.poster;
+    if (isEspresso) {
+      final deepEspresso = Color(mixColor(poster.espressoSurface.toARGB32(), kBlack, 0.12));
+      return LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          poster.maroonSurface.withValues(alpha: poster.espressoTranslucent.a),
+          deepEspresso.withValues(alpha: 0.96),
+        ],
+        stops: const [0.0, 1.0],
+      );
+    }
+    return LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        poster.mist.withValues(alpha: 0.96),
+        poster.parchmentTranslucent,
+        Color.alphaBlend(poster.gold.withValues(alpha: 0.06), poster.parchmentSurface).withValues(alpha: 0.90),
+      ],
+      stops: const [0.0, 0.52, 1.0],
+    );
+  }
+
+  List<Widget> _buildEdgeOverlays(OccasionColors pal, bool isEspresso) {
+    final poster = pal.poster;
     final topEdgeGlow = LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
@@ -126,95 +237,109 @@ class PosterSurfaceCard extends StatelessWidget {
       ],
       stops: const [0.08, 0.5, 0.92],
     );
-    final cardShadows = elevated
-        ? <BoxShadow>[
-            BoxShadow(
-              color: pal.shadow(isEspresso ? 0.22 : 0.12),
-              blurRadius: 20,
-              offset: const Offset(0, 8),
-              spreadRadius: -6,
-            ),
-          ]
-        : null;
+    return [
+      Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        height: 18,
+        child: IgnorePointer(
+          child: ExcludeSemantics(
+            child: DecoratedBox(decoration: BoxDecoration(gradient: topEdgeGlow)),
+          ),
+        ),
+      ),
+      Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        height: 1.5,
+        child: IgnorePointer(
+          child: ExcludeSemantics(
+            child: DecoratedBox(decoration: BoxDecoration(gradient: topGoldFade)),
+          ),
+        ),
+      ),
+      Positioned(
+        bottom: 0,
+        left: 0,
+        right: 0,
+        height: 1.5,
+        child: IgnorePointer(
+          child: ExcludeSemantics(
+            child: DecoratedBox(decoration: BoxDecoration(gradient: bottomGoldFade)),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    final isEspresso = widget.variant == PosterSurfaceVariant.espresso;
+    final hovered = widget.onTap != null && _hovered;
+    final bg = isEspresso ? poster.espressoTranslucent : poster.parchmentTranslucent;
+    final fg = isEspresso ? poster.espressoInk : poster.parchmentInk;
+    final borderRadius = BorderRadius.circular(widget.radius);
+    final animDuration = MediaQuery.disableAnimationsOf(context) ? Duration.zero : _hoverDuration;
 
     Widget content = Padding(
-      padding: padding,
+      padding: widget.padding,
       child: DefaultTextStyle.merge(
         style: TextStyle(color: fg),
         child: IconTheme.merge(
           data: IconThemeData(color: fg),
-          child: child,
+          child: widget.child,
         ),
       ),
     );
 
-    if (onTap != null) {
+    if (widget.onTap != null) {
       content = ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
         child: Material(
           type: MaterialType.transparency,
-          child: InkWell(
-            onTap: onTap,
+          child: FocusRingInkWell(
+            onTap: widget.onTap,
             borderRadius: borderRadius,
+            focusBorderColor: isEspresso ? poster.espressoInk : pal.primary,
             child: content,
           ),
         ),
       );
     }
 
-    Widget box = Container(
-      margin: margin,
-      clipBehavior: clipBehavior,
+    Widget box = AnimatedContainer(
+      duration: animDuration,
+      curve: Curves.easeOut,
+      margin: widget.margin,
+      clipBehavior: widget.clipBehavior,
       decoration: BoxDecoration(
         color: bg,
-        gradient: surfaceGradient,
+        gradient: _surfaceGradient(pal, isEspresso),
         borderRadius: borderRadius,
-        border: Border.all(color: borderColor, width: kPosterBorderWidth),
-        boxShadow: cardShadows,
+        border: Border.all(color: _borderColor(pal, isEspresso, hovered), width: kPosterBorderWidth),
+        boxShadow: _cardShadows(pal, isEspresso, hovered),
       ),
       child: Stack(
         fit: StackFit.passthrough,
-        children: [
-          content,
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: 18,
-            child: IgnorePointer(
-              child: ExcludeSemantics(
-                child: DecoratedBox(decoration: BoxDecoration(gradient: topEdgeGlow)),
-              ),
-            ),
-          ),
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: 1.5,
-            child: IgnorePointer(
-              child: ExcludeSemantics(
-                child: DecoratedBox(decoration: BoxDecoration(gradient: topGoldFade)),
-              ),
-            ),
-          ),
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            height: 1.5,
-            child: IgnorePointer(
-              child: ExcludeSemantics(
-                child: DecoratedBox(decoration: BoxDecoration(gradient: bottomGoldFade)),
-              ),
-            ),
-          ),
-        ],
+        children: [content, ..._buildEdgeOverlays(pal, isEspresso)],
       ),
     );
 
-    if (semanticLabel != null && semanticLabel!.isNotEmpty) {
-      box = Semantics(label: semanticLabel, button: onTap != null, child: box);
+    if (widget.onTap != null) {
+      box = MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => _setHovered(true),
+        onExit: (_) => _setHovered(false),
+        child: box,
+      );
+    }
+
+    if (widget.semanticLabel != null && widget.semanticLabel!.isNotEmpty) {
+      box = Semantics(label: widget.semanticLabel, button: widget.onTap != null, child: box);
     }
     return box;
   }
@@ -278,6 +403,10 @@ class PosterSectionHeader extends StatelessWidget {
         ],
         const SizedBox(height: Space.s),
         _GoldFadeRule(centered: centered, gold: poster.gold, goldDeep: poster.goldDeep),
+        if (centered && trailing != null) ...[
+          const SizedBox(height: Space.s),
+          trailing!,
+        ],
       ],
     );
   }
@@ -291,9 +420,9 @@ class PosterSectionHeader extends StatelessWidget {
         style: AppFonts.heading(size: titleSize, color: titleColor, height: 1.25),
       ),
     );
-    if (trailing == null) return heading;
+    if (trailing == null || centered) return heading;
     return Wrap(
-      alignment: centered ? WrapAlignment.center : WrapAlignment.spaceBetween,
+      alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: Space.s,
       runSpacing: Space.s,
@@ -388,9 +517,10 @@ class PosterDateTab extends StatelessWidget {
           ),
           child: Material(
             type: MaterialType.transparency,
-            child: InkWell(
+            child: FocusRingInkWell(
               onTap: onTap,
               borderRadius: borderRadius,
+              focusBorderColor: selected ? poster.espressoInk : context.pal.primary,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: Space.s),
                 child: Column(

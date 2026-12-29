@@ -424,6 +424,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byKey(const Key('askInput')), 'What is today feast?');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pump();
 
@@ -452,6 +453,7 @@ void main() {
 
       // Same grounding -> conversation history carries forward.
       await tester.enterText(find.byKey(const Key('askInput')), 'Follow up?');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       expect(model.calls, hasLength(2));
@@ -471,6 +473,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byKey(const Key('askInput')), 'Any alert?');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       expect(model.calls, hasLength(3));

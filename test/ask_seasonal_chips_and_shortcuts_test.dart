@@ -330,6 +330,7 @@ void _registerErrorAndAuthShortcutTests() {
         _AskTestConfig()..model = _ServerGroundedSpyModel(error: Exception('503 overloaded')),
       );
       await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const Key('askFailureMassScheduleButton')));

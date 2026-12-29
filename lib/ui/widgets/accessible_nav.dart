@@ -101,13 +101,23 @@ class AccessibleNavLabel extends StatelessWidget {
       ),
       child: text,
     );
-    if (onTap == null) return Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: decorated);
+    if (onTap == null) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        child: Center(
+          widthFactor: 1.0,
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: decorated),
+        ),
+      );
+    }
     return Semantics(
       selected: selected,
       child: TextButton(
         onPressed: onTap,
         style: ButtonStyle(
           foregroundColor: WidgetStatePropertyAll(color),
+          minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+          tapTargetSize: MaterialTapTargetSize.padded,
           padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 2)),
           side: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.focused) ? BorderSide(color: pal.primary, width: 2) : BorderSide.none,
@@ -170,15 +180,12 @@ class _AccessibleServicesMenuState extends State<AccessibleServicesMenu> {
           },
           position: PopupMenuPosition.under,
           itemBuilder: widget.itemBuilder,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: AccessibleNavLabel(
-              label: widget.label,
-              selected: widget.selected,
-              color: widget.selected ? pal.primary : pal.ink,
-              caret: true,
-              focused: _focused,
-            ),
+          child: AccessibleNavLabel(
+            label: widget.label,
+            selected: widget.selected,
+            color: widget.selected ? pal.primary : pal.ink,
+            caret: true,
+            focused: _focused,
           ),
         ),
       ),
