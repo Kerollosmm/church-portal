@@ -103,8 +103,6 @@ const Map<String, List<String>> readingsPageStrings = {
   'readingsNonFasting': ['فطر', 'Non-fasting'],
   'readingsWeeklyFast': ['يوم صوم', 'Fast day'],
   'readingsPassageActionsHint': ['اضغط مطولاً للمشاركة أو النسخ', 'Long-press to share or copy'],
-  'readingsOfflineSaved': ['محفوظ بدون إنترنت', 'Saved offline'],
-  'readingsOfflineSavedShort': ['محفوظ', 'Offline'],
   'readingsOfflineCache': ['نسخة محفوظة بدون إنترنت', 'Offline cached copy'],
   'katamerosCredit': ['المصدر: القطمارس (katameros.app)', 'Source: Katameros (katameros.app)'],
 };
@@ -211,8 +209,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   DayReadings? _cachedOutlineReadings;
   List<ReadingsOutlineEntry> _cachedOutline = const [];
   Set<String> _cachedOutlineIds = const {};
-  int? _cachedWindowDays;
-  int _offlineCountGeneration = 0;
   final DeferredActionHandle _datePickerHandle = DeferredActionHandle();
   bool _loadingDatePicker = false;
 
@@ -220,7 +216,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   void initState() {
     super.initState();
     _store = widget.store ?? ref.read(readingsStoreProvider);
-    _store.cacheRevision.addListener(_onStoreCacheChanged);
     final parsed = _tryParseIsoDate(widget.dateIso);
     _dateValid = parsed != null;
     _currentDate = parsed ?? _todayCairoDate();
@@ -230,7 +225,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       _selectedTab = 0;
     }
     _loadReadings();
-    _refreshOfflineCount();
   }
 
   @override
@@ -238,9 +232,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     super.didUpdateWidget(oldWidget);
     var storeChanged = false;
     if (!identical(oldWidget.store, widget.store)) {
-      _store.cacheRevision.removeListener(_onStoreCacheChanged);
       _store = widget.store ?? ref.read(readingsStoreProvider);
-      _store.cacheRevision.addListener(_onStoreCacheChanged);
       storeChanged = true;
     }
     if (oldWidget.dateIso != widget.dateIso || storeChanged) {
@@ -249,9 +241,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       _currentDate = parsed ?? _todayCairoDate();
       _resetScroll(postFrame: true);
       _loadReadings();
-      if (storeChanged) {
-        _refreshOfflineCount();
-      }
     }
     if (oldWidget.initialTab != widget.initialTab) {
       final newTab = widget.initialTab == 'verse' ? 1 : 0;
@@ -267,7 +256,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   @override
   void dispose() {
     _datePickerHandle.dispose();
-    _store.cacheRevision.removeListener(_onStoreCacheChanged);
     _activeOutlineId.dispose();
     _scrollProgress.dispose();
     _scrollController.dispose();
@@ -277,22 +265,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       } catch (_) {}
     });
     super.dispose();
-  }
-
-  void _onStoreCacheChanged() => _refreshOfflineCount();
-
-  Future<void> _refreshOfflineCount({DateTime? todayCairo}) async {
-    final generation = ++_offlineCountGeneration;
-    try {
-      final today = todayCairo ?? ref.read(cairoDateProvider);
-      final count = await _store.countCachedWindowDays(todayCairo: today);
-      if (!mounted || generation != _offlineCountGeneration) return;
-      if (_cachedWindowDays != count) {
-        setState(() => _cachedWindowDays = count);
-      }
-    } catch (_) {
-      // Best-effort status badge; never disrupt readings display.
-    }
   }
 
   void _resetFocusPostFrame() {
@@ -961,7 +933,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   Widget build(BuildContext context) {
     debugOnReadingsPageBuild?.call();
     registerStrings(readingsPageStrings);
-    ref.listen<DateTime>(cairoDateProvider, (_, next) => _refreshOfflineCount(todayCairo: next));
     ref.listen<AsyncValue<bool>>(connectivityProvider, (prev, next) {
       if (prev?.value == false &&
           next.value == true &&
@@ -1134,63 +1105,10 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
-  Widget _buildOfflineStatusBadge(
-    OccasionColors pal,
-    int cachedDays, {
-    bool compact = false,
-    bool countOnly = false,
-  }) {
-    const totalDays = ReadingsStore.defaultForegroundPrefetchDays;
-    final isReady = cachedDays >= totalDays;
-    final fg = isReady ? pal.primary : pal.muted;
-    final count = '\u2066$cachedDays/$totalDays\u2069';
-    final fullLabel = '${context.tr('readingsOfflineSaved')} $count';
-    final visibleLabel = countOnly
-        ? count
-        : (compact ? '${context.tr('readingsOfflineSavedShort')} $count' : fullLabel);
-    return Semantics(
-      excludeSemantics: true,
-      label: fullLabel,
-      child: Container(
-        key: const Key('readingsOfflineStatusBadge'),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-        decoration: BoxDecoration(
-          color: pal.surfaceAlt,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              isReady ? Icons.offline_pin_rounded : Icons.cloud_download_outlined,
-              size: 13,
-              color: fg,
-            ),
-            const SizedBox(width: 3),
-            Flexible(
-              child: Text(
-                visibleLabel,
-                key: const Key('readingsOfflineStatusText'),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: countOnly ? 12 : 12.5,
-                  fontWeight: isReady ? FontWeight.w700 : FontWeight.w600,
-                  color: fg,
-                  height: 1.45,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildStatusLineContent(
     OccasionColors pal,
     bool isAr,
-    ({String coptic, bool isTomorrow, bool narrow, bool ultraNarrow, bool hideOfflineBadge}) status,
+    ({String coptic, bool isTomorrow, bool narrow}) status,
   ) {
     final gregorianLabel = '${weekdayName(_currentDate.weekday, arabic: isAr)} ${formatDate(_currentDate, arabic: isAr)}';
     final tomorrowBadge = status.isTomorrow
@@ -1205,15 +1123,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
           )
         : null;
     final fastBadge = _buildFastingBadge(pal, isAr);
-    final cachedDays = _cachedWindowDays ?? 0;
-    final offlineBadge = cachedDays > 0 && !status.hideOfflineBadge
-        ? _buildOfflineStatusBadge(
-            pal,
-            cachedDays,
-            compact: status.narrow,
-            countOnly: status.ultraNarrow,
-          )
-        : null;
     final gregorianText = Semantics(
       header: true,
       child: Text(
@@ -1242,7 +1151,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 6,
             runSpacing: 0,
-            children: [?tomorrowBadge, fastBadge, ?offlineBadge, gregorianText, calIcon],
+            children: [?tomorrowBadge, fastBadge, gregorianText, calIcon],
           ),
           copticText,
         ],
@@ -1253,7 +1162,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 10,
       runSpacing: 2,
-      children: [?tomorrowBadge, fastBadge, gregorianText, copticText, calIcon, ?offlineBadge],
+      children: [?tomorrowBadge, fastBadge, gregorianText, copticText, calIcon],
     );
   }
 
@@ -1356,8 +1265,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                         coptic: status.coptic,
                         isTomorrow: status.isTomorrow,
                         narrow: narrow,
-                        ultraNarrow: constraints.maxWidth < 340,
-                        hideOfflineBadge: constraints.maxWidth < 340 && stackNav && status.isNotToday,
                       ),
                     ),
                   ),
