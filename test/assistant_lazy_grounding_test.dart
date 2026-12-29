@@ -217,6 +217,7 @@ Future<void> _pumpAsk(WidgetTester tester, List<Override> overrides) async {
 
 Future<void> _sendQuestion(WidgetTester tester, String text) async {
   await tester.enterText(find.byKey(const Key('askInput')), text);
+  await tester.pump();
   await tester.tap(find.byTooltip('Send'));
   await tester.pumpAndSettle();
 }

@@ -371,6 +371,7 @@ void _registerAskOfflineFailureTests() {
       );
 
       await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 

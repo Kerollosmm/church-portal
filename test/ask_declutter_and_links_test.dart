@@ -264,6 +264,7 @@ Future<void> _testKatamerosInternalNavigation(WidgetTester tester) async {
 
   final navigated = await _pumpAsk(tester);
   await tester.enterText(find.byKey(const Key('askInput')), 'ما قراءات اليوم؟');
+  await tester.pump();
   await tester.tap(find.byKey(const Key('askSendButton')));
   await tester.pumpAndSettle();
 
@@ -298,11 +299,16 @@ Future<void> _testEmptyAndActiveDeclutter(WidgetTester tester) async {
 
   final askInput = tester.widget<TextField>(find.byKey(const Key('askInput')));
   expect(askInput.decoration?.counterText, isNull);
+  expect(find.byKey(const Key('askCharCounter')), findsNothing);
+  final threshold = (AssistantSettings.defaults.maxChars * 0.8).ceil();
+  await tester.enterText(find.byKey(const Key('askInput')), 'أ' * threshold);
+  await tester.pump();
   final quotaY = tester.getCenter(find.byKey(const Key('askQuotaCaption'))).dy;
   final counterY = tester.getCenter(find.byKey(const Key('askCharCounter'))).dy;
   expect((quotaY - counterY).abs(), lessThan(6));
 
   await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+  await tester.pump();
   await tester.tap(find.byKey(const Key('askSendButton')));
   await tester.pumpAndSettle();
 
@@ -359,6 +365,7 @@ Future<void> _testAssistantReadingAliasNav(WidgetTester tester) async {
     const _AskHarnessOpts(replyOverride: 'يمكنك قراءة اليوم من /reading أو /readings.'),
   );
   await tester.enterText(find.byKey(const Key('askInput')), 'ما قراءات اليوم؟');
+  await tester.pump();
   await tester.tap(find.byKey(const Key('askSendButton')));
   await tester.pumpAndSettle();
 
@@ -406,6 +413,7 @@ void _registerResponsiveAndContrastTests() {
     for (final opts in cases) {
       await _pumpAsk(tester, opts);
       await tester.enterText(find.byKey(const Key('askInput')), 'Question');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
       _expectLinkPillsAccessible(tester);
@@ -419,6 +427,7 @@ void _registerResponsiveAndContrastTests() {
     _expectMinContrast(tester.widget<IconButton>(find.byKey(const Key('askSendButton'))).style);
 
     await tester.enterText(find.byKey(const Key('askInput')), 'مواعيد القداس؟');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('askSendButton')));
     await tester.pumpAndSettle();
     final ctx = tester.element(find.byKey(const Key('askNewConversationButton')));
@@ -437,6 +446,7 @@ void _registerResponsiveAndContrastTests() {
 
     await _pumpAsk(tester, const _AskHarnessOpts(themeKey: ThemePresets.holyWeek, fail: true));
     await tester.enterText(find.byKey(const Key('askInput')), 'سؤال اختبار');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('askSendButton')));
     await tester.pumpAndSettle();
 

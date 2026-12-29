@@ -830,3 +830,69 @@ class AssistantConversation {
 /// The model marked the question out of scope: the token anywhere in the
 /// reply (never shown raw; the admin's refusal replaces the whole reply).
 bool isOutOfScopeReply(String text) => text.contains(outOfScopeToken);
+
+const List<List<String>> _followUpTopicBuckets = [
+  ['قداس', 'القداس', 'القداسات', 'بصخة', 'تسابيح', 'سهرات', 'نهضة', 'لقان', 'عشية', 'liturgy', 'mass', 'pascha', 'vigil', 'revival', 'lakkan', 'service'],
+  ['قراءات', 'القطمارس', 'قطمارس', 'سنكسار', 'إنجيل', 'آية', 'reading', 'katameros', 'synaxarium', 'gospel', 'verse'],
+  ['اجتماع', 'اجتماعات', 'شباب', 'خدمة', 'مدارس', 'meeting', 'youth', 'activity', 'ministry'],
+  ['تواصل', 'عنوان', 'مواصلات', 'تليفون', 'هاتف', 'واتساب', 'قاعة', 'فرح', 'أفراح', 'عزاء', 'حجز', 'contact', 'address', 'direction', 'phone', 'whatsapp', 'hall', 'booking', 'wedding', 'condolence'],
+  ['صوم', 'الصوم', 'كيهك', 'الميلاد', 'القيامة', 'الخماسين', 'العذراء', 'الغطاس', 'النيروز', 'يونان', 'الرسل', 'fast', 'lent', 'kiahk', 'nativity', 'resurrection', 'epiphany', 'nayrouz'],
+];
+
+final _followUpWordRe = RegExp(r'[\p{L}\p{N}]{4,}', unicode: true);
+
+/// Selects up to [maxCount] unasked follow-up prompts from [candidates],
+/// excluding any prompt already sent by the user (trimmed, case-insensitive)
+/// and ranking remaining candidates by lightweight topic affinity with
+/// [lastQuestion] and [lastReply].
+List<String> rankAssistantFollowUps({
+  required List<String> candidates,
+  required Iterable<String> askedQuestions,
+  String lastQuestion = '',
+  String lastReply = '',
+  int maxCount = 3,
+}) {
+  if (maxCount <= 0 || candidates.isEmpty) return const <String>[];
+  final asked = <String>{
+    for (final q in askedQuestions)
+      if (q.trim().isNotEmpty) q.trim().toLowerCase(),
+  };
+  final seen = <String>{};
+  final remaining = <String>[];
+  for (final raw in candidates) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) continue;
+    final norm = trimmed.toLowerCase();
+    if (asked.contains(norm) || !seen.add(norm)) continue;
+    remaining.add(trimmed);
+  }
+  if (remaining.length <= 1) return remaining.take(maxCount).toList(growable: false);
+
+  final contextLower = '$lastQuestion $lastReply'.toLowerCase();
+  final activeBuckets = <int>{
+    for (var i = 0; i < _followUpTopicBuckets.length; i++)
+      if (_followUpTopicBuckets[i].any(contextLower.contains)) i,
+  };
+  final contextWords = _followUpWordRe.allMatches(contextLower).map((m) => m.group(0)!).toSet();
+
+  final scored = <(int score, int index, String text)>[];
+  for (var i = 0; i < remaining.length; i++) {
+    final text = remaining[i];
+    final lower = text.toLowerCase();
+    var score = 0;
+    for (final b in activeBuckets) {
+      if (_followUpTopicBuckets[b].any(lower.contains)) score += 2;
+    }
+    if (contextWords.isNotEmpty) {
+      for (final m in _followUpWordRe.allMatches(lower)) {
+        if (contextWords.contains(m.group(0))) score += 1;
+      }
+    }
+    scored.add((score, i, text));
+  }
+  scored.sort((a, b) {
+    final byScore = b.$1.compareTo(a.$1);
+    return byScore != 0 ? byScore : a.$2.compareTo(b.$2);
+  });
+  return [for (var i = 0; i < math.min(maxCount, scored.length); i++) scored[i].$3];
+}

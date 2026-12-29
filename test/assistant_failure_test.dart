@@ -168,6 +168,7 @@ Future<GoRouter> _pumpAssistantPage(
 
 Future<void> _submitQuestion(WidgetTester tester, String question, {String tooltip = 'إرسال'}) async {
   await tester.enterText(find.byKey(const Key('askInput')), question);
+  await tester.pump();
   await tester.tap(find.byTooltip(tooltip));
   await tester.pumpAndSettle();
 }

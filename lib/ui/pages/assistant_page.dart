@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -96,6 +98,7 @@ const Map<String, List<String>> assistantPageStrings = {
   ],
   'askNewConversation': ['محادثة جديدة', 'New conversation'],
   'askSuggestedQuestions': ['أسئلة مقترحة', 'Suggested questions'],
+  'askFollowUpHeading': ['أسئلة أخرى', 'More questions'],
   'askCallChurch': ['اتصال', 'Call'],
   'askCopyFailed': [
     'تعذّر النسخ تلقائيًا. يمكنك تحديد النص ونسخه يدويًا.',
@@ -296,6 +299,23 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     final welcome = cfg.welcome(context.isAr);
 
     final hasUserQuestion = session.messages.any((m) => m.user);
+    final lastMessage = session.messages.isNotEmpty ? session.messages.last : null;
+    final showFollowUps = hasUserQuestion &&
+        !session.busy &&
+        !quotaExhausted &&
+        lastMessage != null &&
+        !lastMessage.user &&
+        !lastMessage.error &&
+        !lastMessage.retrying &&
+        !lastMessage.showContactActions;
+    final followUps = showFollowUps
+        ? rankAssistantFollowUps(
+            candidates: suggestions,
+            askedQuestions: [for (final m in session.messages) if (m.user) m.text],
+            lastQuestion: session.messages.lastWhere((m) => m.user).text,
+            lastReply: lastMessage.resolveText(context),
+          )
+        : const <String>[];
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final chatListView = ListView(
       key: const Key('askChatList'),
@@ -339,6 +359,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                           todayReadingsIso: todayReadingsIso,
                         ),
                 if (session.busy && !session.hasInPlaceRetry) _statusBubble(context),
+                if (followUps.isNotEmpty) _followUpStrip(context, followUps),
               ],
             ),
           ),
@@ -439,6 +460,59 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     ];
   }
 
+  Widget _followUpStrip(BuildContext context, List<String> followUps) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    return Padding(
+      key: const Key('askFollowUpStrip'),
+      padding: const EdgeInsets.only(top: 4, bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            context.tr('askFollowUpHeading'),
+            key: const Key('askFollowUpHeading'),
+            style: TextStyle(
+              color: poster.parchmentMuted,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final s in followUps)
+                ActionChip(
+                  shape: const StadiumBorder(),
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  backgroundColor: pal.dark ? pal.surfaceAlt : pal.surface,
+                  side: BorderSide(
+                    color: pal.dark ? pal.controlBorder : poster.goldBorder,
+                    width: 1.0,
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  label: Text(
+                    s,
+                    softWrap: true,
+                    style: TextStyle(
+                      color: poster.parchmentInk,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onPressed: () => _send(s),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _newConversationButton(BuildContext context, VoidCallback onNew) {
     final pal = context.pal;
     return Padding(
@@ -497,19 +571,24 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       borderRadius: BorderRadius.circular(24),
       borderSide: BorderSide(color: pal.primary, width: 1.6),
     );
+    final counterThreshold = (cfg.maxChars * 0.8).ceil();
     final counter = ValueListenableBuilder<TextEditingValue>(
       valueListenable: _input,
-      builder: (context, value, _) => Text(
-        formatWesternBidi('${value.text.characters.length}/${cfg.maxChars}'),
-        key: const Key('askCharCounter'),
-        style: TextStyle(
-          color: poster.parchmentMuted,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          height: 1.3,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      ),
+      builder: (context, value, _) {
+        final count = value.text.characters.length;
+        if (count < counterThreshold) return const SizedBox.shrink();
+        return Text(
+          formatWesternBidi('$count/${cfg.maxChars}'),
+          key: const Key('askCharCounter'),
+          style: TextStyle(
+            color: poster.parchmentMuted,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            height: 1.3,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        );
+      },
     );
     return Container(
       key: const Key('askComposer'),
@@ -601,18 +680,24 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                 ),
               ),
               const SizedBox(width: 8),
-              IconButton.filled(
-                key: const Key('askSendButton'),
-                tooltip: context.tr('send'),
-                style: IconButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  backgroundColor: pal.barEdge ?? pal.bar,
-                  foregroundColor: pal.onBar,
-                  disabledBackgroundColor: pal.disabledControl.withValues(alpha: 0.25),
-                  disabledForegroundColor: pal.muted,
-                ),
-                onPressed: disabled ? null : _send,
-                icon: const Icon(Icons.send_rounded),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _input,
+                builder: (context, value, _) {
+                  final canSend = !disabled && value.text.trim().isNotEmpty;
+                  return IconButton.filled(
+                    key: const Key('askSendButton'),
+                    tooltip: context.tr('send'),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                      backgroundColor: pal.barEdge ?? pal.bar,
+                      foregroundColor: pal.onBar,
+                      disabledBackgroundColor: pal.disabledControl.withValues(alpha: 0.25),
+                      disabledForegroundColor: pal.muted,
+                    ),
+                    onPressed: canSend ? _send : null,
+                    icon: const Icon(Icons.send_rounded),
+                  );
+                },
               ),
             ],
           ),
@@ -740,10 +825,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const SizedBox.square(
-                dimension: 16,
-                child: CircularProgressIndicator(strokeWidth: 2), // poster-guard-exempt: inline chat status busy indicator
-              ),
+              const ExcludeSemantics(child: _WarmTypingDots(key: Key('askTypingDots'))),
               const SizedBox(width: 10),
               Flexible(
                 child: Text(
@@ -953,4 +1035,79 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
             (Icons.chat_rounded, context.tr('whatsapp')), () => openWhatsApp(whatsapp)),
     ];
   }
+}
+
+class _WarmTypingDots extends StatefulWidget {
+  const _WarmTypingDots({super.key});
+
+  @override
+  State<_WarmTypingDots> createState() => _WarmTypingDotsState();
+}
+
+class _WarmTypingDotsState extends State<_WarmTypingDots> with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    if (disableAnimations) {
+      _ctrl?.dispose();
+      _ctrl = null;
+    } else {
+      _ctrl ??= AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dotColor = context.pal.poster.gold;
+    return SizedBox(
+      width: 28,
+      height: 14,
+      child: CustomPaint(
+        painter: _WarmTypingDotsPainter(color: dotColor, animation: _ctrl),
+      ),
+    );
+  }
+}
+
+class _WarmTypingDotsPainter extends CustomPainter {
+  final Color color;
+  final Animation<double>? animation;
+
+  _WarmTypingDotsPainter({required this.color, required this.animation}) : super(repaint: animation);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const double radius = 3.0;
+    const double gap = 5.0;
+    const staticAlphas = [1.0, 0.72, 0.48];
+    final centerY = size.height / 2;
+    final progress = animation?.value;
+    for (var i = 0; i < 3; i++) {
+      final dx = radius + i * (radius * 2 + gap);
+      double alpha;
+      double dy = centerY;
+      if (progress == null) {
+        alpha = staticAlphas[i];
+      } else {
+        final phase = ((progress - i * 0.18) % 1.0 + 1.0) % 1.0;
+        final wave = 0.5 - 0.5 * math.cos(phase * 2 * math.pi);
+        alpha = 0.35 + 0.65 * wave;
+        dy = centerY - 1.5 * wave;
+      }
+      canvas.drawCircle(Offset(dx, dy), radius, Paint()..color = color.withValues(alpha: alpha));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _WarmTypingDotsPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.animation != animation;
 }

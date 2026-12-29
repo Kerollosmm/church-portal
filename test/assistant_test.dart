@@ -1051,6 +1051,7 @@ void main() {
       expect(find.text('Welcome to our parish desk!'), findsOneWidget);
       expect(find.text('When is mass?'), findsOneWidget);
       await tester.enterText(find.byKey(const Key('askInput')), 'Tell me a joke');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       expect(find.text('Only church questions, please.'), findsOneWidget);
@@ -1066,6 +1067,7 @@ void main() {
       // sections and the assistant said there was no mass schedule.
       final model = await pump(tester, reply: 'At 7 AM.');
       await tester.enterText(find.byKey(const Key('askInput')), 'مواعيد القداسات إيه؟');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       final s = seed();
@@ -1106,6 +1108,7 @@ void main() {
         (tester) async {
       final model = await pump(tester, reply: 'Yes.', repo: _CustomRepo.new);
       await tester.enterText(find.byKey(const Key('askInput')), 'How can I donate?');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       final instr = model.calls.single.instruction;
@@ -1121,6 +1124,7 @@ void main() {
       expect(model.warmUps, 1);
       model.failNext = 1;
       await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       expect(find.text('At 7 AM.'), findsOneWidget);
@@ -1133,6 +1137,7 @@ void main() {
       final model = await pump(tester,
           reply: '**مواعيد القداس:**\n* الجمعة: **07:00 ص**\n* [غير آمن](javascript:alert(1))');
       await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       final shown = tester
@@ -1150,6 +1155,7 @@ void main() {
       final usage = MemoryUsageStore();
       final model = await pump(tester, settings: AssistantSettings.fromMap({'perDay': 1}), reply: 'At 7 AM.', usage: usage);
       await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       expect(find.text('At 7 AM.'), findsOneWidget);
@@ -1174,6 +1180,7 @@ void main() {
         (tester) async {
       await pump(tester, reply: sourceSearchToken);
       await tester.enterText(find.byKey(const Key('askInput')), 'Who was Saint Moses the Black?');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       expect(find.textContaining(AssistantSettings.defaultFaithReplyEn), findsOneWidget);
@@ -1217,6 +1224,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byKey(const Key('askInput')), 'Who was Saint Moses the Black?');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       // Emit live assistant settings while _awaitContent() is waiting.
@@ -1323,6 +1331,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byKey(const Key('askInput')), 'Where are meetings and contact?');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
 
@@ -1417,6 +1426,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
@@ -1526,6 +1536,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
+      await tester.pump();
       // Rapid double-tap on Send before seasonsProvider emits.
       await tester.tap(find.byTooltip('Send'));
       await tester.pump();
@@ -1603,11 +1614,13 @@ void main() {
 
       // Consume the 1/min slot while daily quota remains > 0 so composer stays enabled.
       await tester.enterText(find.byKey(const Key('askInput')), 'First question');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       expect(model.calls, hasLength(1));
 
       await tester.enterText(find.byKey(const Key('askInput')), 'My unsent question');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
 
@@ -1650,12 +1663,14 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
+        await tester.pump();
         await tester.tap(find.byTooltip(sendTooltip));
         await tester.pump();
 
         final statusBubble = find.byKey(const Key('askStatusBubble'));
         expect(statusBubble, findsOneWidget);
-        expect(find.descendant(of: statusBubble, matching: find.byType(CircularProgressIndicator)), findsOneWidget);
+        expect(find.descendant(of: statusBubble, matching: find.byType(CircularProgressIndicator)), findsNothing);
+        expect(find.descendant(of: statusBubble, matching: find.byKey(const Key('askTypingDots'))), findsOneWidget);
         expect(find.descendant(of: statusBubble, matching: find.text(expectedLabel)), findsOneWidget);
         final sem = tester.widget<Semantics>(
           find.ancestor(of: statusBubble, matching: find.byType(Semantics)).first,
@@ -1687,6 +1702,7 @@ void main() {
       model.failNext = 2;
       model.nextError = Exception('400 INVALID_ARGUMENT');
       await tester.enterText(find.byKey(const Key('askInput')), 'First try');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       expect(find.text('2 of 2 questions left today · Resets at Cairo midnight'), findsOneWidget);
@@ -1694,12 +1710,14 @@ void main() {
       // Successful answer decrements quota from 2 to 1.
       model.failNext = 0;
       await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       expect(find.text('1 of 2 questions left today · Resets at Cairo midnight'), findsOneWidget);
 
       // Second successful answer reaches 0 and displays reset caption.
       await tester.enterText(find.byKey(const Key('askInput')), 'And vespers?');
+      await tester.pump();
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
       expect(find.text('Daily limit reached (2) · Resets at Cairo midnight'), findsOneWidget);
@@ -1811,7 +1829,7 @@ void main() {
       expect(errState.hasError, isTrue);
       expect(errState.hasValue, isFalse);
       expect(errState, isA<AsyncError<ChurchSettings>>());
-      expect(find.byType(ErrorState), findsOneWidget);
+      expect(find.byType(PosterStateCard), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('AssistantLoaded'), findsNothing);
       expect(find.text('Retry'), findsOneWidget);
@@ -1820,7 +1838,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.settingsCalls, greaterThanOrEqualTo(2));
-      expect(find.byType(ErrorState), findsNothing);
+      expect(find.byType(PosterStateCard), findsNothing);
       expect(find.text('AssistantLoaded'), findsOneWidget);
     });
 
@@ -1896,11 +1914,8 @@ void main() {
 
         expect(find.byType(CustomizablePageHeader), findsOneWidget, reason: label);
         expect(find.text('Ask the church'), findsOneWidget, reason: label);
-        expect(
-          find.byType(label == 'page' ? PosterStateCard : CircularProgressIndicator),
-          findsOneWidget,
-          reason: label,
-        );
+        expect(find.byType(PosterStateCard), findsOneWidget, reason: label);
+        expect(find.byType(CircularProgressIndicator), findsNothing, reason: label);
       }
     });
   });
@@ -2127,7 +2142,13 @@ Future<void> _testPr4ActiveAsk(WidgetTester tester) async {
   await tester.pumpAndSettle();
   final box = tester.widget<ConstrainedBox>(find.byKey(const Key('askChatContent')));
   expect((spy.seasonsCalls, box.constraints.maxWidth), (0, 928));
-  expect(find.text(formatWesternBidi('0/500')), findsOneWidget);
+  expect(find.byKey(const Key('askCharCounter')), findsNothing);
+  await tester.enterText(find.byKey(const Key('askInput')), 'أ' * 400);
+  await tester.pump();
+  expect(find.text(formatWesternBidi('400/500')), findsOneWidget);
+  await tester.enterText(find.byKey(const Key('askInput')), '');
+  await tester.pump();
+  expect(find.byKey(const Key('askCharCounter')), findsNothing);
   expect(find.byType(ActionChip), findsWidgets);
   expect(
     find.byKey(const Key('askDisclaimerCaption')),
@@ -2139,6 +2160,7 @@ Future<void> _testPr4ActiveAsk(WidgetTester tester) async {
   );
 
   await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+  await tester.pump();
   await tester.tap(find.byKey(const Key('askSendButton')));
   await tester.pump();
   expect(find.text('جارٍ تجهيز الإجابة'), findsOneWidget);
@@ -2221,6 +2243,7 @@ Future<void> _testComposerDisclaimerCaption(WidgetTester tester) async {
       // Send a question (which also exhausts perDay: 1 quota) and verify the disclaimer
       // remains visible in both active conversation and quota-exhausted states.
       await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
@@ -2295,6 +2318,7 @@ Future<void> _testReplyCopyAndWhatsAppShare(WidgetTester tester) async {
     expect(spy.seasonsCalls, 0);
     // Submit an answer first and test 1-tap Copy & WhatsApp Share directly while in view.
     await tester.enterText(find.byKey(const Key('askInput')), 'متى قداس الجمعة؟');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('askSendButton')));
     await tester.pumpAndSettle();
 
@@ -2322,11 +2346,13 @@ Future<void> _testReplyCopyAndWhatsAppShare(WidgetTester tester) async {
     // Submit refused and sourceSearch outcomes and verify all three reply bubbles render >=48x48 WCAG AA buttons.
     model.reply = outOfScopeToken;
     await tester.enterText(find.byKey(const Key('askInput')), 'احكي لي نكتة');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('askSendButton')));
     await tester.pumpAndSettle();
 
     model.reply = sourceSearchToken;
     await tester.enterText(find.byKey(const Key('askInput')), 'ما هو صوم يونان؟');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('askSendButton')));
     await tester.pumpAndSettle();
 
@@ -2367,6 +2393,7 @@ Future<void> _testReplyCopyFallbackAndRetrying(WidgetTester tester) async {
     spy: _SpySeasonsRepo(base),
   );
   await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+  await tester.pump();
   await tester.tap(find.byKey(const Key('askSendButton')));
   await tester.pump();
   // While busy/thinking, no Copy/WhatsApp Share buttons appear.
