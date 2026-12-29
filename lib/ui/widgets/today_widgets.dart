@@ -22,7 +22,7 @@ import '../../domain/today.dart';
 import '../../state/providers.dart';
 import 'a11y.dart' show isMotionPausedFor, motionToggleLabel, toggleUserMotionPaused, userMotionPaused;
 import 'cards.dart'
-    show CalendarExportData, CompactShareButton, EventCardLongPress, actionSemanticLabel, calendarEndsAt, calendarLocation, liturgyCalendarData, safeIcsFilename, shareCardText, showEventCardMenu, watchCustomLinkSlugs;
+    show CalendarExportData, CompactShareButton, EventCardLongPress, WhatsAppShareAction, actionSemanticLabel, calendarEndsAt, calendarLocation, liturgyCalendarData, safeIcsFilename, shareCardText, showEventCardMenu, watchCustomLinkSlugs;
 import 'common.dart';
 import 'golden.dart' show heroAmbientLoopAllowed;
 import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
@@ -446,16 +446,19 @@ class TopEventCard extends ConsumerWidget {
         ) ??
         '';
     final internal = link.isNotEmpty && isInternalAppLink(link);
-    void shareTopEvent() {
+    final topSharePath = e.service != null
+        ? (e.service!.liturgy.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule?season=0')
+        : (ev != null && link.isNotEmpty && internal ? link : (ev == null && readingsEnabled ? '/readings/$readingsIso' : '/'));
+    String topEventShareText() {
       String rng(String s, String end) => context.isAr ? formatRangeArabic(s, end) : formatRangeLatin(s, end);
       final svc = e.service;
-      final text = svc != null
+      return svc != null
           ? formatScheduleShareText(
               title: title,
               day: weekdayLabel(context, svc.start.weekday),
               time: rng(svc.liturgy.start, svc.liturgy.end),
               location: servicePlace(context, features.programOptions, svc.liturgy),
-              path: svc.liturgy.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule?season=0',
+              path: topSharePath,
               highlightId: svc.liturgy.id,
               english: !context.isAr,
             )
@@ -467,11 +470,11 @@ class TopEventCard extends ConsumerWidget {
               ),
               time: ev != null ? rng(ev.start, ev.end) : '',
               location: calendarLocation(context, contactSettings),
-              path: ev != null && link.isNotEmpty && internal ? link : (ev == null && readingsEnabled ? '/readings/$readingsIso' : '/'),
+              path: topSharePath,
               english: !context.isAr,
             );
-      shareCardText(context, title: title, text: text);
     }
+    void shareTopEvent() => shareCardText(context, title: title, text: topEventShareText());
 
     Widget actionWrap(List<Widget> actions, {double spacing = 8}) => Padding(
           padding: const EdgeInsets.only(top: 8),
@@ -486,7 +489,15 @@ class TopEventCard extends ConsumerWidget {
             Text(title, key: const Key('topEventTitle'), style: displayStyle(context, size: 22, color: primary, height: 1.4)),
           ]),
         ),
-        CompactShareButton(key: const Key('topEventShareButton'), title: title, onTap: shareTopEvent),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          WhatsAppShareAction.icon(
+            key: const Key('topEventWhatsappShare'),
+            title: title,
+            path: topSharePath,
+            textBuilder: topEventShareText,
+          ),
+          CompactShareButton(key: const Key('topEventShareButton'), title: title, onTap: shareTopEvent),
+        ]),
       ]),
     ];
     CalendarExportData? calendarData;

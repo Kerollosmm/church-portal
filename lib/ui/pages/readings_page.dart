@@ -25,7 +25,7 @@ import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../../state/readings_providers.dart';
-import '../widgets/cards.dart' show EdgeAccent, whatsappGreen;
+import '../widgets/cards.dart' show CompactShareButton, EdgeAccent, WhatsAppShareAction, whatsappGreen;
 import '../widgets/common.dart' show BootSafeSpinner, EmptyState, SkeletonList, localProseDigits;
 import '../widgets/deferred_action.dart' show DeferredActionHandle, DeferredActionSpinner, runDeferredAction;
 import 'readings_date_picker.dart' deferred as date_picker;
@@ -2036,6 +2036,11 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                   ? 'readingPassage_${sectionKey}_$readingIndex'
                   : 'readingPassage_${sectionKey}_${sectionOrdinal}_$readingIndex',
             ),
+            whatsappKey: ValueKey(
+              sectionOrdinal == 0
+                  ? 'readingPassageWhatsapp_${sectionKey}_$readingIndex'
+                  : 'readingPassageWhatsapp_${sectionKey}_${sectionOrdinal}_$readingIndex',
+            ),
           ),
         _AttributionItem() => Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
@@ -2054,6 +2059,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     OccasionColors pal,
     bool isAr, {
     required Key cardKey,
+    required Key whatsappKey,
   }) {
     final refStr = item.reference(isAr);
     final refIsRtl = item.isReferenceRtl(isAr);
@@ -2061,15 +2067,33 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final formattedRef = refStr.isNotEmpty ? formatBidiScriptureRef(localizedRef, isRtl: refIsRtl) : '';
     final title = item.title(isAr);
     final menuTitle = formattedRef.isNotEmpty ? '$title — $formattedRef' : title;
+    final passagePath = '/readings/$_currentIso?tab=katameros';
     final copyPayload = formatPassageShareText(
       title: title,
       ref: refStr,
       intro: item.intro(isAr),
       text: item.text(isAr),
       conclusion: item.conclusion(isAr),
-      path: '/readings/$_currentIso?tab=katameros',
+      path: passagePath,
       english: !isAr,
     );
+    String passageWhatsappText() => formatPassageWhatsappText(
+          title: title,
+          ref: refStr,
+          intro: item.intro(isAr),
+          text: item.text(isAr),
+          conclusion: item.conclusion(isAr),
+          path: passagePath,
+          english: !isAr,
+        );
+    void sharePassageWhatsapp() => openUrl(
+          whatsappShareUri(
+            title: menuTitle,
+            path: passagePath,
+            text: passageWhatsappText(),
+            english: !isAr,
+          ).toString(),
+        );
     return ReadingPassageCard(
       key: cardKey,
       item: item,
@@ -2079,15 +2103,24 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       spacing: ref.read(readingSpacingProvider),
       actionsHint: context.tr('readingsPassageActionsHint'),
       onTapSurface: _restoreControlsOnTap,
+      trailingAction: WhatsAppShareAction.icon(
+        key: whatsappKey,
+        title: menuTitle,
+        path: passagePath,
+        textBuilder: passageWhatsappText,
+        english: !isAr,
+      ),
       onOpenMenu: () => showReadingPassageMenu(
         context,
         pal: pal,
         labels: (
           title: menuTitle,
+          whatsapp: context.tr('shareWhatsapp'),
           share: context.tr('readingsShare'),
           copy: context.tr('copy'),
         ),
         actions: (
+          onWhatsapp: sharePassageWhatsapp,
           onShare: () => shareOrCopy(
             context,
             title: menuTitle,
@@ -2229,6 +2262,33 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                               color: pal.goldText,
                               height: 1.45,
                             ),
+                          ),
+                          const SizedBox(height: 18),
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              WhatsAppShareAction(
+                                key: const Key('verseWhatsappShare'),
+                                title: context.tr('readingsVerseOfDay'),
+                                path: '/readings/$_currentIso?tab=verse',
+                                english: !isAr,
+                                textBuilder: () => formatVerseShareText(
+                                  verse: disp.text,
+                                  ref: disp.ref,
+                                  path: '/readings/$_currentIso?tab=verse',
+                                  english: !isAr,
+                                ),
+                              ),
+                              CompactShareButton(
+                                key: const Key('verseCardShareButton'),
+                                title: context.tr('readingsVerseOfDay'),
+                                color: pal.primary,
+                                onTap: () => _shareReading(verse),
+                              ),
+                            ],
                           ),
                         ],
                       ),

@@ -1506,29 +1506,43 @@ class HeroVerse extends ConsumerWidget {
               }(),
             ],
             const SizedBox(height: 4),
-            Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
-              if (readingsEnabled)
-                Flexible(
-                  child: TextButton.icon(
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (readingsEnabled)
+                  TextButton.icon(
                     key: const Key('heroVerseReadingsLink'),
                     onPressed: () => context.go(readingsPath),
                     style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: context.pal.primary),
                     icon: const Icon(Icons.menu_book_rounded, size: 16),
                     label: Text(context.tr('readReadings'), maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
-                ),
-              const SizedBox(width: 8),
-              CompactShareButton(
-                key: const Key('heroVerseShareButton'),
-                title: context.tr('dailyVerse'),
-                color: context.pal.primary,
-                onTap: () => shareCardText(
-                  context,
+                WhatsAppShareAction.icon(
+                  key: const Key('heroVerseWhatsappShare'),
                   title: context.tr('dailyVerse'),
-                  text: formatVerseShareText(verse: shown.text, ref: reference, path: readingsEnabled ? readingsPath : '/', english: !context.isAr),
+                  path: readingsEnabled ? readingsPath : '/',
+                  textBuilder: () => formatVerseShareText(
+                    verse: shown.text,
+                    ref: reference,
+                    path: readingsEnabled ? readingsPath : '/',
+                    english: !context.isAr,
+                  ),
                 ),
-              ),
-            ]),
+                CompactShareButton(
+                  key: const Key('heroVerseShareButton'),
+                  title: context.tr('dailyVerse'),
+                  color: context.pal.primary,
+                  onTap: () => shareCardText(
+                    context,
+                    title: context.tr('dailyVerse'),
+                    text: formatVerseShareText(verse: shown.text, ref: reference, path: readingsEnabled ? readingsPath : '/', english: !context.isAr),
+                  ),
+                ),
+              ],
+            ),
           ]),
         ),
       ),

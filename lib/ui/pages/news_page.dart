@@ -12,6 +12,7 @@ import '../../domain/bidi.dart';
 import '../../domain/custom_content.dart' show isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart';
 import '../../domain/models.dart';
+import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
@@ -313,6 +314,14 @@ class _NewsCard extends StatelessWidget {
     final (badgeText, badgeColor, badgeTone) = _statusBadge(context);
     final isPast = status == NewsItemStatus.past;
     final link = resolvedLink;
+    final rawBody = context.pick(alert.bodyAr, alert.bodyEn);
+    final sharePath = link != null && isInternalAppLink(link) ? link : '/news';
+    String newsShareText() => formatNewsShareText(
+          title: title,
+          body: rawBody,
+          path: sharePath,
+          english: !context.isAr,
+        );
 
     return PosterSurfaceCard(
       key: Key('newsCard-${alert.id}'),
@@ -353,15 +362,34 @@ class _NewsCard extends StatelessWidget {
                   const SizedBox(height: 6),
                   Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: isPast ? pal.ink : pal.alert)),
                   if (body.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(body, style: TextStyle(height: 1.5, color: pal.ink))),
-                  if (link != null)
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: TextButton(
-                        style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.dark && !isPast ? pal.alert : null),
-                        onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
-                        child: Semantics(label: actionSemanticLabel(context.tr('learnMore'), title), child: ExcludeSemantics(child: Text(context.tr('learnMore')))),
-                      ),
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (link != null)
+                          TextButton(
+                            style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.dark && !isPast ? pal.alert : null),
+                            onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
+                            child: Semantics(label: actionSemanticLabel(context.tr('learnMore'), title), child: ExcludeSemantics(child: Text(context.tr('learnMore')))),
+                          ),
+                        WhatsAppShareAction.icon(
+                          key: ValueKey('newsWhatsappShare-${alert.id}'),
+                          title: title,
+                          path: sharePath,
+                          textBuilder: newsShareText,
+                        ),
+                        CompactShareButton(
+                          key: ValueKey('newsShare-${alert.id}'),
+                          title: title,
+                          onTap: () => shareCardText(context, title: title, text: newsShareText()),
+                        ),
+                      ],
                     ),
+                  ),
                 ]),
               ),
             ]),

@@ -324,7 +324,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('scheduleWhatsappShare')), findsNothing);
+      expect(find.byKey(const Key('scheduleWhatsappShare')), findsOneWidget);
       final btn = find.byKey(const Key('nextMassWhatsappShare'));
       expect(btn, findsOneWidget);
       await tester.ensureVisible(btn);
@@ -464,7 +464,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('verseWhatsappShare')), findsNothing);
+      expect(find.byKey(const Key('verseWhatsappShare')), findsOneWidget);
       await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
       await tester.pumpAndSettle();
       final verseBtn = find.byKey(const Key('readingsWhatsappShare'));
