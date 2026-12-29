@@ -700,6 +700,90 @@ void _registerFailureRenderingTests() {
       expect(launched, contains('tel:+2035368888'));
     });
 
+    testWidgets('uses no-contact copy across all 6 failure kinds when /contact is disabled and updates on toggle',
+        (tester) async {
+      final noContactAll = FeatureSettings.fromMap({
+        'sections': {'contactInfo': false, 'socials': false, 'contactForm': false},
+      });
+      final errs = <Object>[
+        Exception('Gemini Developer API is overloaded'),
+        TimeoutException('45 s'),
+        Exception('[app-check/throttled] AppCheck: Requests throttled due to previous 403 error.'),
+        StateError('ASSISTANT_WORKER_URL is not set'),
+        Exception('unexpected boom'),
+      ];
+      for (final (locale, tooltip, online) in const [('ar', 'إرسال', false), ('en', 'Send', false)]) {
+        await _pumpAssistantPage(
+          tester,
+          _StubModel(),
+          options: _PageOptions(online: online, locale: locale, features: noContactAll, withWhatsApp: true),
+        );
+        await _submitQuestion(tester, 'When is mass?', tooltip: tooltip);
+        expect(find.textContaining('تواصل'), findsNothing, reason: 'offline $locale');
+        expect(find.textContaining('contact'), findsNothing, reason: 'offline $locale');
+      }
+      for (final (locale, tooltip) in const [('ar', 'إرسال'), ('en', 'Send')]) {
+        for (final err in errs) {
+          await _pumpAssistantPage(
+            tester,
+            _StubModel(error: err),
+            options: _PageOptions(locale: locale, features: noContactAll, withWhatsApp: true),
+          );
+          await _submitQuestion(tester, 'When is mass?', tooltip: tooltip);
+          expect(find.byKey(const Key('askFailureContactChip')), findsNothing, reason: '$err $locale');
+          expect(find.byKey(const Key('askFailureCallButton')), findsNothing, reason: '$err $locale');
+          expect(find.byKey(const Key('askFailureWhatsAppButton')), findsNothing, reason: '$err $locale');
+          expect(find.textContaining('صفحة التواصل'), findsNothing, reason: '$err $locale');
+          expect(find.textContaining('التواصل معنا'), findsNothing, reason: '$err $locale');
+          expect(find.textContaining('contact page'), findsNothing, reason: '$err $locale');
+          expect(find.textContaining('contact us'), findsNothing, reason: '$err $locale');
+        }
+      }
+
+      // Live toggle from contact-enabled to contact-disabled updates an already-shown failure bubble.
+      final featuresCtrl = StreamController<FeatureSettings>.broadcast();
+      addTearDown(featuresCtrl.close);
+      final seed = _loadSeed();
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(_EnabledChurchRepo(seed)),
+          featuresStreamProvider.overrideWithStream((_) => featuresCtrl.stream),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          connectivityProvider.overrideWithValue(const AsyncData(true)),
+          assistantModelProvider.overrideWithValue(_StubModel(error: StateError('ASSISTANT_WORKER_URL is not set'))),
+          assistantUsageStoreProvider.overrideWith((_) async => MemoryUsageStore()),
+        ],
+      );
+      addTearDown(container.dispose);
+      final router = GoRouter(
+        initialLocation: '/ask',
+        routes: [GoRoute(path: '/ask', builder: (_, _) => const Scaffold(body: AssistantPage()))],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            routerConfig: router,
+          ),
+        ),
+      );
+      featuresCtrl.add(FeatureSettings.defaults);
+      await tester.pumpAndSettle();
+
+      await _submitQuestion(tester, 'When is mass?', tooltip: 'Send');
+      expect(find.textContaining('via the contact page'), findsOneWidget);
+
+      featuresCtrl.add(noContactAll);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('via the contact page'), findsNothing);
+      expect(find.textContaining('The assistant is not configured in this build.'), findsOneWidget);
+    });
+
     test('bounded overload fallback verifies requested model sequence, routes unavailable->default 503 to fallback, and skips Worker quota/billing codes', () async {
       final both = _ModelFallbackStub({
         'gemini-3.1-flash-lite': Exception('503 Gemini Developer API is overloaded'),

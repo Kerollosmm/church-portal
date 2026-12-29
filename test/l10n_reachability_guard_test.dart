@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:church_portal/core/l10n.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
+import 'package:church_portal/ui/pages/assistant_page.dart';
 import 'package:church_portal/ui/pages/contact_form_fields.dart';
 import 'package:church_portal/ui/pages/contact_info_column.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
@@ -62,12 +63,23 @@ class _L10nGuardWorkspace {
     required this.libFiles,
   });
 
+  static Set<String> parseMainTableKeys(String l10nSource) {
+    final match = _mainTableRe.firstMatch(l10nSource);
+    if (match == null) {
+      throw StateError('Failed to parse _strings map in lib/core/l10n.dart');
+    }
+    final keys = _tableKeyRe.allMatches(match.group(1)!).map((m) => m.group(1)!).toSet();
+    if (keys.isEmpty) {
+      throw StateError('Parsed empty _strings map in lib/core/l10n.dart');
+    }
+    return keys;
+  }
+
   factory _L10nGuardWorkspace.load() {
     final l10nSource = File('lib/core/l10n.dart').readAsStringSync();
-    final match = _mainTableRe.firstMatch(l10nSource);
-    final body = match?.group(1) ?? '';
-    final mainTableKeys = _tableKeyRe.allMatches(body).map((m) => m.group(1)!).toSet();
-    final l10nAfterMap = l10nSource.substring(l10nSource.indexOf('\n};') + 3);
+    final mainTableKeys = parseMainTableKeys(l10nSource);
+    final match = _mainTableRe.firstMatch(l10nSource)!;
+    final l10nAfterMap = l10nSource.substring(match.end);
     final files = Directory('lib')
         .listSync(recursive: true)
         .whereType<File>()
@@ -219,7 +231,19 @@ void main() {
         await verifyTableResolved(tester, donationsPageStrings, locale);
         await verifyTableResolved(tester, notificationsPageStrings, locale);
         await verifyTableResolved(tester, adminStrings, locale);
+        await verifyTableResolved(tester, assistantPageStrings, locale);
       });
     }
+
+    test('parseMainTableKeys fails fast if _mainTableRe stops matching (#25)', () {
+      expect(
+        () => _L10nGuardWorkspace.parseMainTableKeys('const someOtherMap = {};'),
+        throwsStateError,
+      );
+      expect(
+        () => _L10nGuardWorkspace.parseMainTableKeys('const Map<String, List<String>> _strings = {\n};'),
+        throwsStateError,
+      );
+    });
   });
 }

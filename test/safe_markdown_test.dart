@@ -391,9 +391,27 @@ void main() {
       final plainUnderscoreLinks = parseSimpleMarkdown(plainUnderscore).single.spans.where((s) => s.link != null).toList();
       expect(plainUnderscoreLinks.map((s) => s.link).toList(), [underscoreUrl, '${underscoreUrl}_']);
 
-      // Identifier prefix before underscore is not treated as a bare URL
-      final prefixed = formatAssistantReply('foo_https://example.org/bar', arabic: false);
-      expect(parseSimpleMarkdown(prefixed).single.spans.where((s) => s.link != null), isEmpty);
+      // Identifier prefix before underscores (including 3+ underscores) is not treated as a bare URL,
+      // while standalone Markdown emphasis URLs still link cleanly.
+      for (final unlinked in const [
+        'foo_https://example.org/bar',
+        'foo__https://example.org/bar',
+        'foo___https://example.org/bar',
+        'foo123____https://example.org/bar',
+      ]) {
+        final prefixed = formatAssistantReply(unlinked, arabic: false);
+        expect(parseSimpleMarkdown(prefixed).single.spans.where((s) => s.link != null), isEmpty, reason: unlinked);
+      }
+
+      for (final linked in const [
+        '__https://example.org/bold__',
+        '(__https://example.org/paren__)',
+        '_https://example.org/italic_',
+      ]) {
+        final formattedEmphasis = formatAssistantReply(linked, arabic: false);
+        final links = parseSimpleMarkdown(formattedEmphasis).single.spans.where((s) => s.link != null).toList();
+        expect(links, hasLength(1), reason: linked);
+      }
 
       // Unwrapped URLs preserve valid RFC 3986 trailing asterisks; only matching Markdown markers are stripped
       const wildcardUrl = 'https://example.org/search?q=church*';
@@ -731,6 +749,21 @@ void main() {
       expect(
         formatAssistantPlainText('[/mass-schedule](/mass-schedule)'),
         '\u2066$kCanonicalOrigin/mass-schedule\u2069',
+      );
+    });
+
+    test('strips tracking parameters from internal routes while preserving route query parameters (#24)', () {
+      expect(
+        formatAssistantPlainText('[الجدول](/mass-schedule?utm_source=x&utm_medium=social&fbclid=123&gclid=456&mc_cid=7&mc_eid=8&igshid=9&si=abc)'),
+        'الجدول: \u2066$kCanonicalOrigin/mass-schedule\u2069',
+      );
+      expect(
+        formatAssistantPlainText('[القراءات](/readings/2026-12-26?tab=katameros&utm_campaign=lent&fbclid=1)'),
+        'القراءات: \u2066$kCanonicalOrigin/readings/2026-12-26?tab=katameros\u2069',
+      );
+      expect(
+        formatAssistantPlainText('[تواصل](/contact?category=c2&subtype=condolence&utm_term=foo&_ga=1)'),
+        'تواصل: \u2066$kCanonicalOrigin/contact?category=c2&subtype=condolence\u2069',
       );
     });
 

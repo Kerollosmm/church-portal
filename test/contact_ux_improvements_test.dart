@@ -247,6 +247,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('contactValidationSummary')), findsNothing);
       expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c1'))).selected, isTrue);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('category-c2')));
+      await tester.tap(find.byKey(const ValueKey('category-c2')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c2'))).selected, isTrue);
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('subtype-condolence'))).selected, isFalse);
     });
 
     testWidgets('wedding lockout hides weddings during fasts while condolence (عزاء) remains selectable',
@@ -622,6 +628,168 @@ void main() {
       expect(find.byKey(const Key('contactConfirmationReceipt')), findsNothing);
       expect(container.read(contactQueueProvider).phase, ContactQueuePhase.idle);
       expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c2'))).selected, isTrue);
+    });
+
+    testWidgets('dismisses stale receipt when visitor edits text fields, booking date/time, or consent without errors',
+        (tester) async {
+      final seed = _loadSeed();
+      Future<void> pumpAndSubmit(WidgetTester t) async {
+        resetContactRateLimiterForTest();
+        final repo = _TestContactRepo(seed);
+        t.view.physicalSize = const Size(420, 2400);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.reset);
+        await t.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              repositoryProvider.overrideWithValue(repo),
+              nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 1, 12 * 60).toUtc())),
+            ],
+            child: const MaterialApp(
+              locale: Locale('ar'),
+              supportedLocales: [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              home: Scaffold(body: ContactPage()),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await t.enterText(find.byKey(const Key('contactNameField')), 'مينا عادل');
+        await t.enterText(find.byKey(const Key('contactPhoneField')), '01012345678');
+        await t.enterText(find.byKey(const Key('contactMessageField')), 'رسالة أولى');
+        await t.tap(find.byType(CheckboxListTile));
+        await t.pump();
+        await t.tap(find.byKey(const Key('contactSendButton')));
+        await t.pumpAndSettle();
+        expect(find.byKey(const Key('contactConfirmationReceipt')), findsOneWidget);
+      }
+
+      for (final (label, key) in const [
+        ('name', Key('contactNameField')),
+        ('phone', Key('contactPhoneField')),
+        ('email', Key('contactEmailField')),
+        ('message', Key('contactMessageField')),
+      ]) {
+        await pumpAndSubmit(tester);
+        await tester.enterText(find.byKey(key), 'تعديل جديد');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('contactConfirmationReceipt')), findsNothing, reason: 'edit $label');
+      }
+
+      await pumpAndSubmit(tester);
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsNothing, reason: 'toggle consent');
+
+      // Condolence deceased name + booking date & time pickers also dismiss the stale receipt
+      // (when a booking category is the active/default visible slot after _clearFormFields).
+      final bookingOnlySettings = ContactSettings([
+        ContactSettings.defaults.categories.firstWhere((c) => c.slot == 'c2'),
+      ]);
+      Future<void> pumpCondolenceAndSubmit(WidgetTester t) async {
+        resetContactRateLimiterForTest();
+        final repo = _TestContactRepo(seed);
+        t.view.physicalSize = const Size(420, 2400);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.reset);
+        await t.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              repositoryProvider.overrideWithValue(repo),
+              contactSettingsProvider.overrideWith((_) => Stream.value(bookingOnlySettings)),
+              nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 4, 8, 12 * 60).toUtc())),
+            ],
+            child: const MaterialApp(
+              locale: Locale('en'),
+              supportedLocales: [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              home: Scaffold(body: ContactPage(initialCategory: 'c2', initialSubtype: 'condolence')),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await t.enterText(find.byKey(const Key('contactNameField')), 'Mina');
+        await t.enterText(find.byKey(const Key('contactPhoneField')), '01012345678');
+        await t.enterText(find.byKey(const Key('contactMessageField')), 'Prayer request');
+        await t.enterText(find.byKey(const Key('deceasedName')), 'Nabil');
+        await t.tap(find.byKey(const Key('preferredDate')));
+        await t.pumpAndSettle();
+        await t.tap(find.text('OK'));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('preferredTime')));
+        await t.pumpAndSettle();
+        await t.tap(find.text('OK'));
+        await t.pumpAndSettle();
+        await t.tap(find.byType(CheckboxListTile));
+        await t.pump();
+        await t.tap(find.byKey(const Key('contactSendButton')));
+        await t.pumpAndSettle();
+        expect(find.byKey(const Key('contactConfirmationReceipt')), findsOneWidget);
+      }
+
+      await pumpCondolenceAndSubmit(tester);
+      await tester.ensureVisible(find.byKey(const Key('deceasedName')));
+      await tester.enterText(find.byKey(const Key('deceasedName')), 'Edited');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsNothing, reason: 'edit deceasedName');
+
+      await pumpCondolenceAndSubmit(tester);
+      await tester.tap(find.byKey(const Key('preferredDate')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('15'));
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsNothing, reason: 'pick date');
+
+      await pumpCondolenceAndSubmit(tester);
+      await tester.tap(find.byKey(const Key('preferredTime')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsNothing, reason: 'pick time');
+    });
+
+    testWidgets('omits contactJumpSocial on mobile when socials section is enabled without social URLs (#48)',
+        (tester) async {
+      final seed = _loadSeed();
+      final emptySocialSettings = ChurchSettings(
+        nameAr: seed.settings.nameAr,
+        nameEn: seed.settings.nameEn,
+        addressAr: seed.settings.addressAr,
+        addressEn: seed.settings.addressEn,
+        phones: seed.settings.phones,
+      );
+      const socialsOnlyFeatures = FeatureSettings(sections: {
+        Sections.contactInfo: false,
+        Sections.socials: true,
+        Sections.contactForm: true,
+      });
+      await _pumpContactPage(
+        tester,
+        size: const Size(390, 2000),
+        settings: emptySocialSettings,
+        features: socialsOnlyFeatures,
+      );
+      expect(find.byKey(const Key('contactJumpSocial')), findsNothing);
+      expect(find.byKey(const Key('contactMobileJumpStrip')), findsNothing);
+
+      final withFacebookSettings = ChurchSettings(
+        nameAr: seed.settings.nameAr,
+        nameEn: seed.settings.nameEn,
+        addressAr: seed.settings.addressAr,
+        addressEn: seed.settings.addressEn,
+        phones: seed.settings.phones,
+        facebook: 'https://facebook.com/church',
+      );
+      await _pumpContactPage(
+        tester,
+        size: const Size(390, 2000),
+        settings: withFacebookSettings,
+        features: socialsOnlyFeatures,
+      );
+      expect(find.byKey(const Key('contactJumpSocial')), findsOneWidget);
     });
   });
 }

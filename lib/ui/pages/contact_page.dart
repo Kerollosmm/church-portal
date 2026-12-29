@@ -137,13 +137,14 @@ class _ContactPageState extends ConsumerState<ContactPage> {
             retry: settingsProvider,
             loading: const PosterStateCard.loading(lineCount: 4, skeletonHeight: 160),
             builder: (context, s) {
-              final hasInfo = showInfo || showSocial;
+              final hasSocial = showSocial && hasConfiguredSocials(s);
+              final hasInfo = showInfo || hasSocial;
               final info = HighlightTarget(
                 highlighted: widget.highlightId == 'contact',
                 child: ContactInfoColumn(
                   s: s,
                   showInfo: showInfo,
-                  showSocial: showSocial,
+                  showSocial: hasSocial,
                   phonesKey: wide ? null : _phonesKey,
                   addressKey: wide ? null : _addressKey,
                   mapSection: (wide && showInfo) ? ChurchMap(settings: s, height: 250) : null,
@@ -184,7 +185,7 @@ class _ContactPageState extends ConsumerState<ContactPage> {
                     onJumpPhones: showInfo && s.phones.isNotEmpty ? () => _scrollTo(_phonesKey) : null,
                     onJumpAddress: showInfo ? () => _scrollTo(_addressKey) : null,
                     onJumpMap: showInfo ? () => _scrollTo(_mapKey) : null,
-                    onJumpSocial: !showInfo && showSocial ? () => _scrollTo(_infoKey) : null,
+                    onJumpSocial: !showInfo && hasSocial ? () => _scrollTo(_infoKey) : null,
                   ),
                   const SizedBox(height: 12),
                   form,
@@ -340,6 +341,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     _emailFocus.addListener(_onEmailFocusChange);
     _messageFocus.addListener(_onMessageFocusChange);
     final queue = ref.read(contactQueueProvider);
+    var clearingSentOnDeepLink = false;
     if (queue.draft != null) {
       _runWithoutRevisionBump(() => _restoreDraft(queue.draft!));
       _queuedDraftBaseline = queue.draft;
@@ -347,9 +349,17 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     } else {
       final hasExplicitSelection = _applyInitialSelection();
       if (hasExplicitSelection && queue.phase == ContactQueuePhase.sent) {
+        clearingSentOnDeepLink = true;
         _dismissedQueueReceipt = true;
         _scheduleClearCompletedQueueNotice();
       }
+    }
+    if ((queue.phase == ContactQueuePhase.sent || queue.phase == ContactQueuePhase.failed) &&
+        !queue.presentedOnContactPage &&
+        !clearingSentOnDeepLink) {
+      Future.microtask(() {
+        if (mounted) ref.read(contactQueueProvider.notifier).markOutcomePresentedOnContactPage();
+      });
     }
     if (queue.phase == ContactQueuePhase.failed) {
       unawaited(ref.read(contactQueueProvider.notifier).acknowledgeFailedNotice());
@@ -500,13 +510,18 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   }
 
   void _clearFieldErrors(List<ContactField> fields) {
-    if (!fields.any(_errors.containsKey)) return;
-    setState(() {
-      final next = Map.of(_errors);
-      for (final f in fields) {
-        next.remove(f);
+    final hasMatchingError = fields.any(_errors.containsKey);
+    final queueSent = ref.read(contactQueueProvider).phase == ContactQueuePhase.sent;
+    final hasReceipt = _receiptActive || _statusTone == _ContactStatusTone.success || queueSent;
+    if (!hasMatchingError && !hasReceipt) return;
+    _setStateWithReceiptDismissed(() {
+      if (hasMatchingError) {
+        final next = Map.of(_errors);
+        for (final f in fields) {
+          next.remove(f);
+        }
+        _errors = next;
       }
-      _errors = next;
     });
   }
 
@@ -970,7 +985,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
           : null,
     );
     if (picked == null || !mounted) return;
-    setState(() {
+    _setStateWithReceiptDismissed(() {
       _date.text = '${picked.year}-${_two(picked.month)}-${_two(picked.day)}';
       final next = Map.of(_errors)..remove(ContactField.date);
       if (next[ContactField.time] == ContactError.timeInPast) next.remove(ContactField.time);
@@ -993,7 +1008,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       ),
     );
     if (picked == null || !mounted) return;
-    setState(() {
+    _setStateWithReceiptDismissed(() {
       _time.text = '${_two(picked.hour)}:${_two(picked.minute)}';
       _errors = Map.of(_errors)..remove(ContactField.time);
     });
@@ -1029,6 +1044,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         _dismissedQueueReceipt = false;
       }
       if (prev?.phase == ContactQueuePhase.pending && next.phase == ContactQueuePhase.sent) {
+        ref.read(contactQueueProvider.notifier).markOutcomePresentedOnContactPage();
         setState(() {
           _sending = false;
           _status = const LocalizedMessage('sent');
@@ -1044,6 +1060,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         });
         _scrollToStatusBanner();
       } else if (prev?.phase != ContactQueuePhase.failed && next.phase == ContactQueuePhase.failed) {
+        ref.read(contactQueueProvider.notifier).markOutcomePresentedOnContactPage();
         unawaited(ref.read(contactQueueProvider.notifier).acknowledgeFailedNotice());
         setState(() {
           _sending = false;
@@ -1491,7 +1508,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 dense: true,
                 minTileHeight: 48,
                 value: _consented,
-                onChanged: (v) => setState(() {
+                onChanged: (v) => _setStateWithReceiptDismissed(() {
                   _formRevision++;
                   _consented = v ?? false;
                   if (_consented && _errors.containsKey(ContactField.consent)) {

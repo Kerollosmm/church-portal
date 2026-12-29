@@ -377,6 +377,10 @@ class FeatureSettings {
   /// Active reminder sources: 'lit', 'mtg', 'day' (ADR-059). Never written by [toMap].
   final String reminderSources;
 
+  /// Runtime overlay flag: true when [effectiveAt] disabled `Sections.meetings`
+  /// specifically due to a staged `hideMeetings` preset (not a manual toggle).
+  final bool meetingsHiddenByPreset;
+
   const FeatureSettings({
     this.sections = const {},
     this.homeOrder = HomeBlocks.defaultOrder,
@@ -411,6 +415,7 @@ class FeatureSettings {
     this.pushSettings = PushSettings.defaults,
     this.notifyTypes = const [],
     this.reminderSources = 'lit,mtg,day',
+    this.meetingsHiddenByPreset = false,
   });
 
   /// Everything on: used before the doc loads and when it does not exist.
@@ -505,6 +510,7 @@ class FeatureSettings {
     String? reminderSources,
     TodaySettings? today,
     bool? weddingBookingOff,
+    bool? meetingsHiddenByPreset,
   }) =>
       FeatureSettings(
         sections: sections ?? this.sections,
@@ -540,6 +546,7 @@ class FeatureSettings {
         pushSettings: pushSettings ?? this.pushSettings,
         notifyTypes: notifyTypes ?? this.notifyTypes,
         reminderSources: reminderSources ?? this.reminderSources,
+        meetingsHiddenByPreset: meetingsHiddenByPreset ?? this.meetingsHiddenByPreset,
       );
 
   /// Returns a copy with [preset] replacing [seasonPreset], preserving all
@@ -578,6 +585,7 @@ class FeatureSettings {
         pushSettings: pushSettings,
         notifyTypes: notifyTypes,
         reminderSources: reminderSources,
+        meetingsHiddenByPreset: preset == null ? false : meetingsHiddenByPreset,
       );
 
   /// What visitors see at [instant] (ADR-042 / ADR-133).
@@ -602,12 +610,15 @@ class FeatureSettings {
   FeatureSettings _stagedAt(SeasonPreset p, DateTime instant) {
     if (!p.seasonRunningAt(instant)) return this;
     final stagedLive = p.has(PresetOption.live) && p.stagedLiveUrl.isNotEmpty;
+    final hideMeetings = p.has(PresetOption.hideMeetings);
+    final pausedByPreset = hideMeetings && enabled(Sections.meetings);
     return copyWith(
-      sections: p.has(PresetOption.hideMeetings) ? {...sections, Sections.meetings: false} : sections,
+      sections: hideMeetings ? {...sections, Sections.meetings: false} : sections,
       theme: _stagedTheme(p),
       heroMotion: p.has(PresetOption.heroMotionOff) ? false : heroMotion,
       weddingBookingOff: p.has(PresetOption.weddingOff) ? true : weddingBookingOff,
       today: stagedLive ? _todayWithLive(today, p.stagedLiveUrl, p.stagedLiveEndsAt ?? today.liveEndsAt) : today,
+      meetingsHiddenByPreset: pausedByPreset,
     );
   }
 
@@ -628,6 +639,7 @@ class FeatureSettings {
       weddingBookingOff:
           p.has(PresetOption.weddingOff) ? (p.prevBool(PresetPrev.weddingBookingOff) ?? false) : weddingBookingOff,
       today: _restoredToday(p, today),
+      meetingsHiddenByPreset: false,
     );
   }
 
@@ -637,6 +649,17 @@ class FeatureSettings {
   }
 
   bool enabled(String section) => sections[section] ?? true;
+
+  /// Whether `Sections.meetings` is currently hidden strictly by an active
+  /// `hideMeetings` [SeasonPreset] rather than a manual section toggle.
+  bool isMeetingsPausedByPresetAt(DateTime instant) {
+    if (enabled(Sections.meetings)) return false;
+    if (meetingsHiddenByPreset) return true;
+    final p = seasonPreset;
+    if (p == null || p.isStaged || !p.has(PresetOption.hideMeetings)) return false;
+    if (!p.seasonRunningAt(instant)) return false;
+    return p.prevBool(PresetPrev.meetings) ?? true;
+  }
 
   /// Admin overrides for [pageKey] (one of [CustomizablePages.all]).
   PageCustom pageHeader(String pageKey) => pageHeaders[pageKey] ?? PageCustom.empty;

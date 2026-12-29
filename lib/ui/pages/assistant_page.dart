@@ -36,7 +36,7 @@ export 'assistant_session.dart'
 
 const double _askMaxContentWidth = 928;
 
-const Map<String, List<String>> _assistantStrings = {
+const Map<String, List<String>> assistantPageStrings = {
   'askInputLabel': ['سؤالك', 'Your question'],
   'askHint': ['اكتب سؤالك… مثل: متى قداس الجمعة؟', 'Type your question… e.g. When is the Friday liturgy?'],
   'askDisclaimer': ['إجابات آلية قد تحتوي أخطاء — تأكد بالاتصال بالكنيسة.', 'Automated answers may contain mistakes — confirm by calling the church.'],
@@ -104,11 +104,17 @@ const Map<String, List<String>> _assistantStrings = {
   'askCopyReplySemantics': ['نسخ الإجابة', 'Copy reply'],
   'askShareWhatsappSemantics': ['مشاركة الإجابة على واتساب', 'Share reply on WhatsApp'],
   'askErrorOffline': ['لا يوجد اتصال بالإنترنت حاليًا. يُرجى التحقق من الاتصال والمحاولة مرة أخرى، أو التواصل معنا.', 'You appear to be offline right now. Check your connection and try again, or contact us.'],
+  'askErrorOfflineNoContact': ['لا يوجد اتصال بالإنترنت حاليًا. يُرجى التحقق من الاتصال والمحاولة مرة أخرى.', 'You appear to be offline right now. Check your connection and try again.'],
   'askErrorOverloaded': ['المساعد مشغول حاليًا بسبب كثرة الطلبات. يُرجى الانتظار قليلًا والمحاولة مرة أخرى، أو التواصل معنا.', 'The assistant is busy right now due to high demand. Please wait a moment and try again, or contact us.'],
+  'askErrorOverloadedNoContact': ['المساعد مشغول حاليًا بسبب كثرة الطلبات. يُرجى الانتظار قليلًا والمحاولة مرة أخرى.', 'The assistant is busy right now due to high demand. Please wait a moment and try again.'],
   'askErrorTimeout': ['استغرق الرد وقتًا أطول من المعتاد بسبب بطء الاتصال. يُرجى المحاولة مرة أخرى، أو التواصل معنا مباشرة.', 'The reply took too long on a slow connection. Please try again, or contact us directly.'],
+  'askErrorTimeoutNoContact': ['استغرق الرد وقتًا أطول من المعتاد بسبب بطء الاتصال. يُرجى المحاولة مرة أخرى.', 'The reply took too long on a slow connection. Please try again.'],
   'askErrorThrottled': ['الخدمة غير متاحة مؤقتًا على هذا الجهاز. يمكنك التواصل مع الكنيسة مباشرة عبر صفحة التواصل.', 'The assistant is temporarily unavailable on this device. You can reach the church directly via the contact page.'],
+  'askErrorThrottledNoContact': ['الخدمة غير متاحة مؤقتًا على هذا الجهاز. يُرجى المحاولة مرة أخرى لاحقًا.', 'The assistant is temporarily unavailable on this device. Please try again later.'],
   'askErrorUnconfigured': ['المساعد غير مُفعَّل في هذا الإصدار من التطبيق. يمكنك التواصل مع الكنيسة مباشرة عبر صفحة التواصل.', 'The assistant is not configured in this build. You can reach the church directly via the contact page.'],
+  'askErrorUnconfiguredNoContact': ['المساعد غير مُفعَّل في هذا الإصدار من التطبيق.', 'The assistant is not configured in this build.'],
   'askErrorGeneric': ['حدث خطأ وتعذّر الرد حاليًا. يُرجى المحاولة مرة أخرى، أو التواصل معنا.', 'Something went wrong and we could not answer right now. Please try again, or contact us.'],
+  'askErrorGenericNoContact': ['حدث خطأ وتعذّر الرد حاليًا. يُرجى المحاولة مرة أخرى.', 'Something went wrong and we could not answer right now. Please try again.'],
 };
 
 /// "Ask the church" assistant — Gemini via Firebase AI Logic (ADR-014,
@@ -226,7 +232,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
 
   @override
   Widget build(BuildContext context) {
-    registerStrings(_assistantStrings);
+    registerStrings(assistantPageStrings);
     final visible = ref.watch(assistantVisibleProvider);
     final settings = ref.watch(settingsProvider);
     if (settings.hasError && !settings.hasValue) {
@@ -752,6 +758,26 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     );
   }
 
+  static const _noContactMessageKeys = <String, String>{
+    'askDayLimit': 'askDayLimitNoContact',
+    'askErrorOffline': 'askErrorOfflineNoContact',
+    'askErrorOverloaded': 'askErrorOverloadedNoContact',
+    'askErrorTimeout': 'askErrorTimeoutNoContact',
+    'askErrorThrottled': 'askErrorThrottledNoContact',
+    'askErrorUnconfigured': 'askErrorUnconfiguredNoContact',
+    'askErrorGeneric': 'askErrorGenericNoContact',
+  };
+
+  static const _withContactMessageKeys = <String, String>{
+    'askDayLimitNoContact': 'askDayLimit',
+    'askErrorOfflineNoContact': 'askErrorOffline',
+    'askErrorOverloadedNoContact': 'askErrorOverloaded',
+    'askErrorTimeoutNoContact': 'askErrorTimeout',
+    'askErrorThrottledNoContact': 'askErrorThrottled',
+    'askErrorUnconfiguredNoContact': 'askErrorUnconfigured',
+    'askErrorGenericNoContact': 'askErrorGeneric',
+  };
+
   Widget _bubble(
     AssistantMessage m, {
     required int index,
@@ -763,8 +789,15 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   }) {
     final pal = context.pal;
     final poster = pal.poster;
-    final displayText = m.localizedText?.key == 'askDayLimit' && !features.routeEnabled('/contact')
-        ? LocalizedMessage('askDayLimitNoContact', numericArgs: m.localizedText!.numericArgs).resolve(context)
+    final localized = m.localizedText;
+    final contactEnabled = features.routeEnabled('/contact');
+    final mappedKey = localized == null
+        ? null
+        : (contactEnabled
+            ? (_withContactMessageKeys[localized.key] ?? localized.key)
+            : (_noContactMessageKeys[localized.key] ?? localized.key));
+    final displayText = (localized != null && mappedKey != null && mappedKey != localized.key)
+        ? LocalizedMessage(mappedKey, numericArgs: localized.numericArgs).resolve(context)
         : m.resolveText(context);
     final Widget content;
     if (m.user) {

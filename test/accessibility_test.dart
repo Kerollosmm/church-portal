@@ -3035,7 +3035,7 @@ void _registerReadingsA11yTests() {
           (tester) => _verifyReadingsViewportAt200(tester, viewport));
     }
 
-    testWidgets('ReadingsToolbar borders are opaque pal.controlBorder (>=3:1) and disabled controls pass >=4.5:1 across all 9 palettes',
+    testWidgets('ReadingsToolbar borders are opaque pal.controlBorder (>=3:1) and disabled controls pass >=4.5:1 across all palettes',
         (tester) async {
       await _seedJan7Readings();
       final palettes = _allReadingsPalettes();

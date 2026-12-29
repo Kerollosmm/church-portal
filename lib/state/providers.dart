@@ -1232,6 +1232,7 @@ class ContactQueueState {
   final ContactSubmissionSummary? summary;
   final bool hasPendingWrites;
   final bool hasUnverifiedPrevious;
+  final bool presentedOnContactPage;
   final Object? error;
 
   const ContactQueueState({
@@ -1240,12 +1241,15 @@ class ContactQueueState {
     this.summary,
     this.hasPendingWrites = false,
     this.hasUnverifiedPrevious = false,
+    this.presentedOnContactPage = false,
     this.error,
   });
 
-  ContactQueueState asSent([ContactSubmissionSummary? summary]) => ContactQueueState(
+  ContactQueueState asSent([ContactSubmissionSummary? summary, bool presentedOnContactPage = false]) =>
+      ContactQueueState(
         phase: ContactQueuePhase.sent,
         summary: summary,
+        presentedOnContactPage: presentedOnContactPage,
       );
 
   ContactQueueState asPending(ContactDraft draft, [ContactSubmissionSummary? summary]) => ContactQueueState(
@@ -1267,6 +1271,17 @@ class ContactQueueState {
         summary: summary,
         hasPendingWrites: hasPendingWrites,
         hasUnverifiedPrevious: status == UnverifiedNoticeStatus.shown,
+        presentedOnContactPage: presentedOnContactPage,
+        error: error,
+      );
+
+  ContactQueueState markOutcomePresentedOnContactPage() => ContactQueueState(
+        phase: phase,
+        draft: draft,
+        summary: summary,
+        hasPendingWrites: hasPendingWrites,
+        hasUnverifiedPrevious: hasUnverifiedPrevious,
+        presentedOnContactPage: true,
         error: error,
       );
 }
@@ -1483,6 +1498,12 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     await _markerStore.clear();
   }
 
+  void markOutcomePresentedOnContactPage() {
+    if (state.phase != ContactQueuePhase.sent && state.phase != ContactQueuePhase.failed) return;
+    if (state.presentedOnContactPage) return;
+    state = state.markOutcomePresentedOnContactPage();
+  }
+
   void clearNotice() {
     if (state.phase == ContactQueuePhase.pending) return;
     if (state.phase == ContactQueuePhase.failed) {
@@ -1520,7 +1541,7 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     }
     request.onSynced?.call();
     if (_isStale(token)) return;
-    state = state.asSent(request.resolvedSummary);
+    state = state.asSent(request.resolvedSummary, true);
   }
 
   Future<void> _queueOfflineSubmission(

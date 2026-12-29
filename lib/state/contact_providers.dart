@@ -21,10 +21,12 @@ ProviderSubscription<Object?> listenContactQueue(
     ref.listenManual<ContactQueueState>(
       contactQueueProvider,
       (prev, next) {
-        if (prev?.phase != ContactQueuePhase.pending) return;
         final isSent = next.phase == ContactQueuePhase.sent;
         final isFailed = next.phase == ContactQueuePhase.failed;
         if (!isSent && !isFailed) return;
+        final transitionedFromPending = prev?.phase == ContactQueuePhase.pending;
+        final initialUnseenOutcome = prev == null && !next.presentedOnContactPage;
+        if (!transitionedFromPending && !initialUnseenOutcome) return;
         onTransition(
           isSent: isSent,
           isFailed: isFailed,

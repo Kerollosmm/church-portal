@@ -44,6 +44,7 @@ final _allChunkKeys = <String>{
   ...donationsPageStrings.keys,
   ...notificationsPageStrings.keys,
   ...adminStrings.keys,
+  ...assistantPageStrings.keys,
 };
 
 SeedData _loadSeedData() {
@@ -51,12 +52,17 @@ SeedData _loadSeedData() {
   return SeedData(jsonDecode(raw) as Map<String, dynamic>);
 }
 
-List<String> _findRawKeyLeaks(WidgetTester tester) => tester
-    .widgetList<Text>(find.byType(Text))
-    .map((w) => w.data?.trim())
-    .whereType<String>()
-    .where(_allChunkKeys.contains)
-    .toList();
+List<String> _findRawKeyLeaks(WidgetTester tester) => {
+      ...tester
+          .widgetList<Text>(find.byType(Text))
+          .map((w) => w.data?.trim())
+          .whereType<String>()
+          .where(_allChunkKeys.contains),
+      for (final tf in tester.widgetList<TextField>(find.byType(TextField))) ...[
+        if (tf.decoration?.labelText case final label? when _allChunkKeys.contains(label.trim())) label.trim(),
+        if (tf.decoration?.hintText case final hint? when _allChunkKeys.contains(hint.trim())) hint.trim(),
+      ],
+    }.toList();
 
 Future<void> _pumpAndVerifyNoRawKeys(
   WidgetTester tester,
@@ -116,5 +122,21 @@ void main() {
     }
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+
+  testWidgets('_findRawKeyLeaks detects raw translation keys on TextField labels and hints (#18)', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: TextField(
+            decoration: InputDecoration(
+              labelText: 'askInputLabel',
+              hintText: 'askHint',
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(_findRawKeyLeaks(tester), ['askInputLabel', 'askHint']);
   });
 }

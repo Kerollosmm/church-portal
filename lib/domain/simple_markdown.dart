@@ -251,7 +251,7 @@ bool startsRtl(String s) {
 final arabicScriptRe = RegExp(r'[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]');
 final _mdLinkRe = RegExp(r'\[([^\[\]]+)\]\(([^()\r\n]+)\)');
 final _bareUrlRe = RegExp(
-  r'(?<![A-Za-z0-9_+.-]:)(?<![A-Za-z0-9])(?<![A-Za-z0-9]__?)(https?://[^\s<>`]+)',
+  r'(?<![A-Za-z0-9_+.-]:)(?<![A-Za-z0-9]_*)(https?://[^\s<>`]+)',
   caseSensitive: false,
 );
 final _bareRouteRe = RegExp(
@@ -879,6 +879,52 @@ String _formatPlainTextTokens(String text) {
   );
 }
 
+const _trackingQueryKeys = <String>{
+  'fbclid',
+  'gclid',
+  'gbraid',
+  'wbraid',
+  'dclid',
+  'msclkid',
+  'yclid',
+  'mc_cid',
+  'mc_eid',
+  'igshid',
+  'si',
+  '_ga',
+  '_gl',
+  'ref_src',
+};
+
+bool _isTrackingParam(String key) {
+  final lower = key.toLowerCase();
+  return lower.startsWith('utm_') || _trackingQueryKeys.contains(lower);
+}
+
+String _stripInternalTrackingParams(String target) {
+  if (!target.contains('?')) return target;
+  final uri = Uri.tryParse(target);
+  if (uri == null) return target;
+  if (uri.queryParametersAll.isEmpty) {
+    return target.endsWith('?') ? target.substring(0, target.length - 1) : target;
+  }
+  final kept = <String, List<String>>{};
+  var removed = false;
+  for (final entry in uri.queryParametersAll.entries) {
+    if (_isTrackingParam(entry.key)) {
+      removed = true;
+    } else {
+      kept[entry.key] = entry.value;
+    }
+  }
+  if (!removed) return target;
+  return Uri(
+    path: uri.path,
+    queryParameters: kept.isEmpty ? null : kept,
+    fragment: uri.hasFragment && uri.fragment.isNotEmpty ? uri.fragment : null,
+  ).toString();
+}
+
 String _formatPlainLink(String rawLabel, String target, {required String origin}) {
   final cleanLabel = stripBidiMarks(rawLabel).trim();
   final lower = target.toLowerCase();
@@ -892,7 +938,8 @@ String _formatPlainLink(String rawLabel, String target, {required String origin}
     if (cleanLabel.isEmpty) return phoneToken;
     return _joinLabelAndTarget(_formatPlainTextTokens(cleanLabel), phoneToken);
   }
-  final resolvedUrl = target.startsWith('/') ? canonicalShareUrl(path: target, origin: origin) : target;
+  final cleanTarget = target.startsWith('/') ? _stripInternalTrackingParams(target) : target;
+  final resolvedUrl = cleanTarget.startsWith('/') ? canonicalShareUrl(path: cleanTarget, origin: origin) : cleanTarget;
   final urlToken = ltrIsolate(resolvedUrl);
   if (cleanLabel.isEmpty || _urlsEquivalent(cleanLabel, resolvedUrl) || cleanLabel == target) {
     return urlToken;

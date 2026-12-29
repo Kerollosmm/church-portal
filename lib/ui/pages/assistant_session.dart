@@ -319,8 +319,11 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   void resetConversation() {
     if (state.busy) return;
     conversation.clearHistory();
+    final contactEnabled = ref.read(featuresProvider).routeEnabled('/contact');
     state = state.copyWith(
-      messages: state.authUnconfigured ? [_failureMsg(AssistantFailureKind.unconfigured, '')] : const [],
+      messages: state.authUnconfigured
+          ? [_failureMsg(AssistantFailureKind.unconfigured, '', contactEnabled: contactEnabled)]
+          : const [],
     );
   }
 
@@ -485,19 +488,24 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     }
   }
 
-  static String _failureKey(AssistantFailureKind kind) => switch (kind) {
-        AssistantFailureKind.offline => 'askErrorOffline',
-        AssistantFailureKind.overloaded => 'askErrorOverloaded',
-        AssistantFailureKind.timeout => 'askErrorTimeout',
-        AssistantFailureKind.throttled => 'askErrorThrottled',
-        AssistantFailureKind.unconfigured => 'askErrorUnconfigured',
-        AssistantFailureKind.generic => 'askErrorGeneric',
+  static String _failureKey(AssistantFailureKind kind, {bool contactEnabled = true}) => switch (kind) {
+        AssistantFailureKind.offline => contactEnabled ? 'askErrorOffline' : 'askErrorOfflineNoContact',
+        AssistantFailureKind.overloaded => contactEnabled ? 'askErrorOverloaded' : 'askErrorOverloadedNoContact',
+        AssistantFailureKind.timeout => contactEnabled ? 'askErrorTimeout' : 'askErrorTimeoutNoContact',
+        AssistantFailureKind.throttled => contactEnabled ? 'askErrorThrottled' : 'askErrorThrottledNoContact',
+        AssistantFailureKind.unconfigured => contactEnabled ? 'askErrorUnconfigured' : 'askErrorUnconfiguredNoContact',
+        AssistantFailureKind.generic => contactEnabled ? 'askErrorGeneric' : 'askErrorGenericNoContact',
       };
 
-  static AssistantMessage _failureMsg(AssistantFailureKind kind, String question) => AssistantMessage(
+  static AssistantMessage _failureMsg(
+    AssistantFailureKind kind,
+    String question, {
+    bool contactEnabled = true,
+  }) =>
+      AssistantMessage(
         false,
         '',
-        localizedText: LocalizedMessage(_failureKey(kind)),
+        localizedText: LocalizedMessage(_failureKey(kind, contactEnabled: contactEnabled)),
         error: true,
         retryQuestion: kind.retryable ? question : null,
         failureKind: kind,
@@ -552,7 +560,11 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
             _sourceSearchText(q, s, contactEnabled: contactEnabled),
             outcome: r.outcome,
           ),
-        AssistantOutcome.error => _failureMsg(r.failureKind ?? AssistantFailureKind.generic, q),
+        AssistantOutcome.error => _failureMsg(
+            r.failureKind ?? AssistantFailureKind.generic,
+            q,
+            contactEnabled: contactEnabled,
+          ),
         AssistantOutcome.serverRateLimitedMinute => AssistantMessage(
             false,
             '',
@@ -619,14 +631,15 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     VoidCallback? onAccepted,
   }) {
     final isRetry = replaceIndex != null && replaceIndex >= 0 && replaceIndex < state.messages.length;
+    final contactEnabled = ref.read(featuresProvider).routeEnabled('/contact');
     final next = List<AssistantMessage>.of(state.messages);
     if (isRetry) {
-      next[replaceIndex] = _failureMsg(kind, q);
+      next[replaceIndex] = _failureMsg(kind, q, contactEnabled: contactEnabled);
     } else {
       onAccepted?.call();
       next
         ..add(AssistantMessage(true, q))
-        ..add(_failureMsg(kind, q));
+        ..add(_failureMsg(kind, q, contactEnabled: contactEnabled));
     }
     state = state.copyWith(
       messages: next,
@@ -737,6 +750,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         }
       }
       final typed = classifyServerOutcome(e);
+      final contactEnabled = ref.read(featuresProvider).routeEnabled('/contact');
       final msg = typed != null
           ? AssistantMessage(
               false,
@@ -744,13 +758,13 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
               localizedText: _blockedMessage(
                 typed,
                 _settings,
-                contactEnabled: ref.read(featuresProvider).routeEnabled('/contact'),
+                contactEnabled: contactEnabled,
               ),
               error: true,
               retryQuestion: typed == AssistantOutcome.serverRateLimitedMinute ? q : null,
               outcome: typed,
             )
-          : _failureMsg(classifyAssistantFailure(e), q);
+          : _failureMsg(classifyAssistantFailure(e), q, contactEnabled: contactEnabled);
       _applyOutcomeMessage(
         msg,
         cairoDay: cairoDayKey(activeNow),

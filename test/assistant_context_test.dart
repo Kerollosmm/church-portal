@@ -1044,5 +1044,100 @@ void _registerMeetingsPauseTests() {
       expect(prompt, isNot(contains('## Sunday school & meetings')));
       expect(prompt, isNot(contains('paused during Holy Week')));
     });
+
+    test('preserves pause guidance after effectiveAt(now) for active hideMeetings presets unless manually disabled',
+        () {
+      final runningNow = CairoTime.at(2026, 11, 2, 600);
+      final stagedEffective = FeatureSettings.fromMap({
+        'sections': {'meetings': true},
+        'seasonPreset': {
+          'seasonId': 's-revival',
+          'seasonKey': 'revival',
+          'options': ['hideMeetings'],
+          'startsAt': '2026-11-01T00:00:00Z',
+          'endsAt': '2026-11-10T00:00:00Z',
+          'staged': {},
+        },
+      }).effectiveAt(runningNow);
+      expect(stagedEffective.enabled(Sections.meetings), isFalse);
+      final stagedPrompt = _pauseMeetingsPrompt(now: runningNow, f: stagedEffective);
+      expect(
+        stagedPrompt,
+        allOf(
+          contains('## Sunday school & meetings'),
+          contains('paused for the active church season (Cairo time)'),
+          contains('/church-education'),
+        ),
+      );
+      expect(stagedPrompt, isNot(anyOf(contains('Youth Meeting'), contains('Open Meeting'))));
+
+      // Overlap with Holy Week preserves both reasons when effectiveAt() disabled meetings for a staged preset.
+      final holyWeekNow = CairoTime.at(2026, 4, 8, 600);
+      final stagedHolyWeek = FeatureSettings.fromMap({
+        'sections': {'meetings': true},
+        'seasonPreset': {
+          'seasonId': 's-hw',
+          'seasonKey': 'holy_week',
+          'options': ['hideMeetings'],
+          'startsAt': '2026-04-05T00:00:00Z',
+          'endsAt': '2026-04-12T00:00:00Z',
+          'staged': {},
+        },
+      }).effectiveAt(holyWeekNow);
+      expect(
+        _pauseMeetingsPrompt(now: holyWeekNow, f: stagedHolyWeek),
+        allOf(
+          contains('## Sunday school & meetings'),
+          contains('paused during Holy Week and the active church season (Cairo time)'),
+        ),
+      );
+
+      // Staged preset must still respect manually disabled Sections.meetings = false.
+      final stagedManualOff = FeatureSettings.fromMap({
+        'sections': {'meetings': false},
+        'seasonPreset': {
+          'seasonId': 's-revival',
+          'seasonKey': 'revival',
+          'options': ['hideMeetings'],
+          'startsAt': '2026-11-01T00:00:00Z',
+          'endsAt': '2026-11-10T00:00:00Z',
+          'staged': {},
+        },
+      }).effectiveAt(runningNow);
+      expect(_pauseMeetingsPrompt(now: runningNow, f: stagedManualOff), isNot(contains('## Sunday school & meetings')));
+
+      // Legacy applied preset sets sections.meetings=false and saves previous.meetings=true/false.
+      final legacyPresetOn = FeatureSettings.fromMap({
+        'sections': {'meetings': false},
+        'seasonPreset': {
+          'seasonId': 's-legacy',
+          'seasonKey': 'revival',
+          'options': ['hideMeetings'],
+          'previous': {'meetings': true},
+          'startsAt': '2026-11-01T00:00:00Z',
+          'endsAt': '2026-11-10T00:00:00Z',
+        },
+      }).effectiveAt(runningNow);
+      expect(
+        _pauseMeetingsPrompt(now: runningNow, f: legacyPresetOn),
+        allOf(
+          contains('## Sunday school & meetings'),
+          contains('paused for the active church season (Cairo time)'),
+        ),
+      );
+
+      final legacyManualOff = FeatureSettings.fromMap({
+        'sections': {'meetings': false},
+        'seasonPreset': {
+          'seasonId': 's-legacy-manual-off',
+          'seasonKey': 'revival',
+          'options': ['hideMeetings'],
+          'previous': {'meetings': false},
+          'startsAt': '2026-11-01T00:00:00Z',
+          'endsAt': '2026-11-10T00:00:00Z',
+        },
+      }).effectiveAt(runningNow);
+      expect(_pauseMeetingsPrompt(now: runningNow, f: legacyManualOff), isNot(contains('## Sunday school & meetings')));
+    });
   });
 }

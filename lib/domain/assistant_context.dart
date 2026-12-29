@@ -592,7 +592,8 @@ String _meetingsPausedDirective(AssistantPromptData d) {
 
 void _appendMeetings(StringBuffer b, AssistantPromptData d, tz.TZDateTime cairoNow) {
   final f = d.features;
-  if (!f.enabled(Sections.meetings)) return;
+  final pausedByPreset = f.isMeetingsPausedByPresetAt(d.now);
+  if (!f.enabled(Sections.meetings) && !pausedByPreset) return;
   b
     ..writeln()
     ..writeln('## Sunday school & meetings');

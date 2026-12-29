@@ -7,6 +7,7 @@ import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/custom_content.dart';
+import 'package:church_portal/state/contact_providers.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,11 +28,13 @@ class _OnlineEnv extends ConnectivityEnv {
 
 class _DeferredQueueRepo extends SeedRepository with ContactSubmitService {
   Completer<void>? pendingCommit;
+  bool sendImmediately = false;
 
   _DeferredQueueRepo() : super(SeedData(const {}));
 
   @override
   Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async {
+    if (sendImmediately) return ContactSubmitResult.sent;
     final c = pendingCommit ?? Completer<void>();
     pendingCommit = c;
     return ContactSubmitResult.queuedOffline(msgId: 'msg-in-session-1', pendingCommit: c.future);
@@ -167,6 +170,100 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byKey(const Key('contactSentSnackBar')), findsOneWidget);
+    });
+
+    testWidgets('listenContactQueue emits callback when queued commit finished before bridge attached', (tester) async {
+      for (final shouldFail in const [false, true]) {
+        final repo = _DeferredQueueRepo();
+        final container = ProviderContainer(
+          overrides: [
+            repositoryProvider.overrideWithValue(repo),
+            connectivityEnvProvider.overrideWithValue(_OnlineEnv()),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await container.read(contactQueueProvider.notifier).submit(
+              const ContactSubmissionRequest(
+                payload: {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Hello'},
+                lang: 'ar',
+                draft: ContactDraft(name: 'Mina', phone: '01012345678', message: 'Hello'),
+              ),
+            );
+        if (shouldFail) {
+          repo.pendingCommit!.completeError(StateError('rejected'));
+        } else {
+          repo.pendingCommit!.complete();
+        }
+        await tester.pump();
+        await tester.pump();
+
+        var sentCalls = 0;
+        var failedCalls = 0;
+        ProviderSubscription<Object?>? sub;
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: Consumer(
+              builder: (context, ref, _) {
+                sub ??= listenContactQueue(ref, ({required isSent, required isFailed, required anonymous}) {
+                  if (isSent) sentCalls++;
+                  if (isFailed) failedCalls++;
+                });
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+        addTearDown(() => sub?.close());
+        await tester.pump();
+
+        expect(sentCalls, shouldFail ? 0 : 1, reason: 'shouldFail=$shouldFail');
+        expect(failedCalls, shouldFail ? 1 : 0, reason: 'shouldFail=$shouldFail');
+      }
+    });
+
+    testWidgets('skips duplicate SnackBar when leaving /contact after an immediate online send', (tester) async {
+      debugReadWebContactMarkerRaw = (_) => null;
+      final repo = _DeferredQueueRepo()..sendImmediately = true;
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityEnvProvider.overrideWithValue(_OnlineEnv()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      Widget buildShell(String loc) => UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildTheme(const Locale('ar')),
+              home: AppShell(
+                location: loc,
+                isWeb: true,
+                child: const SizedBox(key: Key('shellBody')),
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(buildShell('/contact'));
+      ContentReady.signal();
+      await tester.pump();
+      await tester.pump();
+
+      await container.read(contactQueueProvider.notifier).submit(
+            const ContactSubmissionRequest(
+              payload: {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Online'},
+              lang: 'ar',
+              draft: ContactDraft(name: 'Mina', phone: '01012345678', message: 'Online'),
+            ),
+          );
+      expect(container.read(contactQueueProvider).phase, ContactQueuePhase.sent);
+
+      await tester.pumpWidget(buildShell('/'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('contactSentSnackBar')), findsNothing);
     });
   });
 
