@@ -79,7 +79,6 @@ class HomePage extends ConsumerWidget {
           ((b == HomeBlocks.nextMass && next == HomeBlocks.quickContacts) ||
               (b == HomeBlocks.quickContacts && next == HomeBlocks.nextMass))) {
         final first = b == HomeBlocks.nextMass;
-        final pairedMassWide = MediaQuery.sizeOf(context).width >= 1100;
         children.add(Padding(
           key: const ValueKey('home-nextMass+quickContacts'),
           padding: const EdgeInsets.only(bottom: 12),
@@ -87,12 +86,12 @@ class HomePage extends ConsumerWidget {
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Expanded(
                 flex: first ? 3 : 2,
-                child: first ? _DeferredNextMassCard(wideLayout: pairedMassWide) : const _QuickContacts(),
+                child: first ? const _DeferredNextMassCard(wideLayout: false) : const _QuickContacts(),
               ),
               const SizedBox(width: 16),
               Expanded(
                 flex: first ? 2 : 3,
-                child: first ? const _QuickContacts() : _DeferredNextMassCard(wideLayout: pairedMassWide),
+                child: first ? const _QuickContacts() : const _DeferredNextMassCard(wideLayout: false),
               ),
             ]),
           ),
@@ -413,7 +412,7 @@ class _MilestonesBlock extends StatelessWidget {
               loading: const PosterStateCard.loading(lineCount: 3, skeletonHeight: 120),
               builder: (context, items) => buildDeferredMilestoneGrid(
                 items: items,
-                gridBuilder: (children) => ResponsiveGrid(children: children),
+                gridBuilder: (children) => ResponsiveGrid(equalRowHeights: true, children: children),
                 loadingPlaceholder: const PosterStateCard.loading(lineCount: 3, skeletonHeight: 120),
               ),
             ),
@@ -448,7 +447,7 @@ class _HomeServiceTile extends StatelessWidget {
         padding: const EdgeInsets.all(Space.posterCard),
         onTap: onTap,
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             ExcludeSemantics(
               child: Container(
@@ -466,6 +465,7 @@ class _HomeServiceTile extends StatelessWidget {
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(title, style: displayStyle(context, size: 21, color: pal.primary, height: 1.35)),
                   if (subtitle.isNotEmpty) ...[
@@ -477,21 +477,12 @@ class _HomeServiceTile extends StatelessWidget {
                       style: TextStyle(color: poster.parchmentMuted, fontSize: 13.5, height: 1.55),
                     ),
                   ],
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          context.tr('learnMore'),
-                          style: TextStyle(color: pal.primary, fontWeight: FontWeight.w700, fontSize: 13),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 16, color: pal.primary)),
-                    ],
-                  ),
                 ],
               ),
+            ),
+            const SizedBox(width: 8),
+            ExcludeSemantics(
+              child: Icon(Icons.chevron_right_rounded, size: 22, color: pal.primary.withValues(alpha: 0.72)),
             ),
           ],
         ),
@@ -516,6 +507,7 @@ class _DirectoryBlock extends ConsumerWidget {
             icon: d.icon,
             title: context.tr(d.title),
             subtitle: context.tr(d.subtitle),
+            subtitleMaxLines: 2,
             onTap: () => context.go(d.path),
           ),
     ];
@@ -524,6 +516,7 @@ class _DirectoryBlock extends ConsumerWidget {
             icon: Icons.auto_awesome_rounded,
             title: context.tr('ask'),
             subtitle: context.tr('dir_ask'),
+            subtitleMaxLines: 2,
             onTap: () => context.go('/ask'),
           )
         : null;
@@ -544,7 +537,7 @@ class _DirectoryBlock extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _HomeSectionHeader(title: context.tr('directory'), accent: context.tr('accentServices')),
-        ResponsiveGrid(alignment: WrapAlignment.center, children: cards),
+        ResponsiveGrid(alignment: WrapAlignment.center, equalRowHeights: true, children: cards),
       ],
     );
   }
@@ -567,7 +560,7 @@ class _DirectoryWithCustom extends ConsumerWidget {
           icon: categoryIcon(c.icon),
           title: context.pick(c.nameAr, c.nameEn),
           subtitle: context.pick(c.introAr.trim(), c.introEn.trim()),
-          subtitleMaxLines: 3,
+          subtitleMaxLines: 2,
           onTap: () => context.go(c.path),
         ),
       ?askCard,
@@ -1130,10 +1123,9 @@ class _PatronsTeaserContent extends ConsumerWidget {
                 ),
               ),
             Padding(
-              // Top room so the title glow fades out before the band's edge.
               padding: EdgeInsetsDirectional.fromSTEB(
                 wide && showPaintedMoses ? 190 : (narrow ? 12 : 24),
-                36,
+                0,
                 wide && showPaintedMaximus ? 190 : (narrow ? 12 : 24),
                 28,
               ),
@@ -1144,23 +1136,20 @@ class _PatronsTeaserContent extends ConsumerWidget {
                   child: _HomeSectionHeader(
                     title: context.tr('patronsOfOurChurch'),
                     accent: context.tr('accentPatrons'),
-                    trailing: Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: OutlinedButton.icon(
-                        onPressed: () => context.go('/about'),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(48, 48),
-                          backgroundColor: pal.poster.parchmentSurface,
-                          foregroundColor: pal.primary,
-                          side: BorderSide(color: pal.poster.goldBorder, width: 1.3),
-                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                          shape: const StadiumBorder(),
-                          textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14),
-                        ),
-                        iconAlignment: IconAlignment.end,
-                        icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
-                        label: Text(context.tr('aboutChurchCta')),
+                    trailing: OutlinedButton.icon(
+                      onPressed: () => context.go('/about'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        backgroundColor: pal.poster.parchmentSurface,
+                        foregroundColor: pal.primary,
+                        side: BorderSide(color: pal.poster.goldBorder, width: 1.3),
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                        shape: const StadiumBorder(),
+                        textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14),
                       ),
+                      iconAlignment: IconAlignment.end,
+                      icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
+                      label: Text(context.tr('aboutChurchCta')),
                     ),
                   ),
                 ),
@@ -1229,10 +1218,11 @@ class _QuickContacts extends ConsumerWidget {
       builder: (context, s) {
         final pal = context.pal;
         final poster = pal.poster;
+        final narrow = MediaQuery.sizeOf(context).width < 600;
         return PosterSurfaceCard(
           key: const Key('homeQuickContactsCard'),
           variant: PosterSurfaceVariant.parchment,
-          padding: const EdgeInsets.all(Space.m),
+          padding: EdgeInsets.all(narrow ? Space.m : Space.l),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1242,14 +1232,39 @@ class _QuickContacts extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Row(children: [
-                    ExcludeSemantics(child: Icon(Icons.call_rounded, color: pal.primary)),
+                    ExcludeSemantics(child: Icon(Icons.call_rounded, color: pal.primary, size: 22)),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(context.tr('phones'),
-                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: pal.primary)),
+                      child: Text(
+                        context.tr('phones'),
+                        style: displayStyle(context, size: 22, color: pal.primary, height: 1.3),
+                      ),
                     ),
                   ]),
-                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8, bottom: 14),
+                    child: ExcludeSemantics(
+                      child: SizedBox(
+                        key: const Key('quickContactsGoldDivider'),
+                        height: 1,
+                        width: double.infinity,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: AlignmentDirectional.centerStart,
+                              end: AlignmentDirectional.centerEnd,
+                              colors: [
+                                poster.gold.withValues(alpha: 0.0),
+                                poster.gold.withValues(alpha: 0.62),
+                                poster.gold.withValues(alpha: 0.0),
+                              ],
+                              stops: const [0.0, 0.5, 1.0],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   for (final p in s.phones.take(3)) PhoneRow(phone: p),
                 ],
               ),

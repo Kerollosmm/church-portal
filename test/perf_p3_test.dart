@@ -53,7 +53,7 @@ EdgeInsets _patronsBandPadding(WidgetTester tester) {
   final paddings = tester.widgetList<Padding>(find.descendant(of: band, matching: find.byType(Padding)));
   for (final p in paddings) {
     final resolved = p.padding.resolve(Directionality.of(tester.element(band)));
-    if (resolved.top == 36 && resolved.bottom == 28) return resolved;
+    if (resolved.top == 0 && resolved.bottom == 28) return resolved;
   }
   fail('Could not find patronsBand content padding');
 }
