@@ -1,11 +1,19 @@
 import 'dart:convert';
 
 import '../../domain/custom_content.dart' show PageBlock;
+import '../../domain/revisions.dart'
+    show appearanceFeatureRevisionKeys, bannerFeatureRevisionKeys, sectionsAndHomeRevisionKeys;
 import 'admin_draft_codec.dart';
 import 'admin_draft_store_stub.dart' if (dart.library.js_interop) 'admin_draft_store_web.dart' as impl;
 
 /// Prefix shared by every scoped admin draft key in `sessionStorage`.
 const String kDraftPrefix = 'admin_draft_v1:';
+
+/// Collection namespace for standalone (non-DocEditor) admin form drafts.
+///
+/// Keys follow `admin_draft_v1:<uid>:form:<formId>` under [kDraftPrefix],
+/// ensuring all 7 `clearAllDrafts()` wipe paths purge them synchronously.
+const String kDraftFormCollection = 'form';
 
 /// Maximum draft lifetime before automatic purge on read.
 const Duration kDraftTtl = Duration(minutes: 45);
@@ -33,6 +41,41 @@ const Set<String> kDraftAllowedCollections = {
   'pages',
 };
 
+/// Strict Gate 3 allow-list of standalone (non-DocEditor) admin form IDs mapped
+/// to their explicitly allowed serializable field keys.
+///
+/// Strictly excludes `pushVapidKey`, `donations`, `admins`, `contact_messages`,
+/// `settings/church` (including `heroImageUrl`), and any credential/PII fields.
+const Map<String, Set<String>> kDraftAllowedFormFields = {
+  'notifications_composer': {
+    'id',
+    'editingExisting',
+    'soon',
+    'day',
+    'minutes',
+    'targets',
+    'link',
+    'linkLabelAr',
+    'linkLabelEn',
+    'eventKey',
+    'titleAr',
+    'titleEn',
+    'bodyAr',
+    'bodyEn',
+  },
+  'banner_editor': bannerFeatureRevisionKeys,
+  'features_editor': sectionsAndHomeRevisionKeys,
+  'appearance_editor': appearanceFeatureRevisionKeys,
+  'contact_admin': {
+    'categories',
+    'retiredSubtypes',
+    'retiredSlots',
+  },
+};
+
+/// Allowed standalone form IDs (keys of [kDraftAllowedFormFields]).
+final Set<String> kDraftAllowedForms = Set.unmodifiable(kDraftAllowedFormFields.keys);
+
 /// Minimal key/value storage contract backed by `window.sessionStorage` on web.
 abstract interface class DraftKeyValueStorage {
   String? getItem(String key);
@@ -45,6 +88,28 @@ abstract interface class DraftKeyValueStorage {
 String draftStorageKey(String uid, String collection, String? docId) {
   final id = (docId == null || docId.trim().isEmpty) ? 'new' : docId.trim();
   return '$kDraftPrefix$uid:$collection:$id';
+}
+
+/// Builds the scoped storage key `admin_draft_v1:<uid>:form:<formId>`.
+String formDraftStorageKey(String uid, String formId) =>
+    draftStorageKey(uid, kDraftFormCollection, formId);
+
+/// Returns `true` only when [formId] is in the strict Gate 3 form allow-list.
+bool isFormDraftAllowed(String formId) => kDraftAllowedFormFields.containsKey(formId);
+
+/// Filters [values] to only the explicitly allow-listed keys for [formId].
+///
+/// Returns `null` when [formId] is not allow-listed.
+Map<String, dynamic>? filterAllowedFormValues(String formId, Map<String, dynamic> values) {
+  final allowedKeys = kDraftAllowedFormFields[formId];
+  if (allowedKeys == null) return null;
+  final out = <String, dynamic>{};
+  for (final entry in values.entries) {
+    if (allowedKeys.contains(entry.key)) {
+      out[entry.key] = entry.value;
+    }
+  }
+  return out;
 }
 
 bool _containsDonationBlock(Object? blocks) =>
@@ -195,6 +260,101 @@ class AdminDraftStore {
   /// Removes a single document draft.
   void clearDraft(String uid, String collection, String? docId) {
     _safeRemove(draftStorageKey(uid, collection, docId));
+  }
+
+  /// Persists allow-listed [values] for a standalone (non-DocEditor) admin form
+  /// under `admin_draft_v1:<uid>:form:<formId>`.
+  ///
+  /// Strictly rejects non-allow-listed forms and strips any non-allow-listed
+  /// field keys (such as `pushVapidKey` or `heroImageUrl`). Purges any existing
+  /// entry when the form is disallowed, no allow-listed fields remain, or the
+  /// serialized payload exceeds [kDraftMaxBytes].
+  bool saveFormDraft({
+    required String uid,
+    required String formId,
+    required Map<String, dynamic> values,
+  }) {
+    final key = formDraftStorageKey(uid, formId);
+    final filtered = filterAllowedFormValues(formId, values);
+    if (filtered == null || filtered.isEmpty) {
+      _safeRemove(key);
+      return false;
+    }
+    try {
+      final sanitized = encodeDraftValue(filtered);
+      if (sanitized is! Map<String, dynamic> || sanitized.isEmpty) {
+        _safeRemove(key);
+        return false;
+      }
+      final payload = jsonEncode({
+        'uid': uid,
+        'collection': kDraftFormCollection,
+        'docId': formId,
+        'savedAtMs': _now().toUtc().millisecondsSinceEpoch,
+        'values': sanitized,
+      });
+      if (utf8.encode(payload).length > kDraftMaxBytes) {
+        _safeRemove(key);
+        return false;
+      }
+      storage.setItem(key, payload);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  AdminDraftRecord? _buildFormDraftRecord(
+    Map<Object?, Object?> decoded, {
+    required String uid,
+    required String formId,
+  }) {
+    final savedAtMs = decoded['savedAtMs'];
+    final rawValues = decoded['values'];
+    if (savedAtMs is! int || rawValues is! Map) return null;
+    if (!_isDraftFresh(savedAtMs)) return null;
+    final decodedValues = decodeDraftValue(rawValues);
+    if (decodedValues is! Map<String, dynamic>) return null;
+    final filtered = filterAllowedFormValues(formId, decodedValues);
+    if (filtered == null || filtered.isEmpty) return null;
+    return AdminDraftRecord(
+      uid: uid,
+      collection: kDraftFormCollection,
+      docId: formId,
+      savedAtMs: savedAtMs,
+      values: filtered,
+    );
+  }
+
+  /// Loads a valid non-expired standalone form draft, re-enforcing the per-form
+  /// allow-list and deleting corrupt, expired, or disallowed entries.
+  AdminDraftRecord? loadFormDraft({
+    required String uid,
+    required String formId,
+  }) {
+    final key = formDraftStorageKey(uid, formId);
+    if (!isFormDraftAllowed(formId)) {
+      _safeRemove(key);
+      return null;
+    }
+    try {
+      final raw = storage.getItem(key);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      final record = decoded is Map
+          ? _buildFormDraftRecord(decoded, uid: uid, formId: formId)
+          : null;
+      if (record == null) _safeRemove(key);
+      return record;
+    } catch (_) {
+      _safeRemove(key);
+      return null;
+    }
+  }
+
+  /// Removes a single standalone form draft.
+  void clearFormDraft(String uid, String formId) {
+    _safeRemove(formDraftStorageKey(uid, formId));
   }
 
   /// Removes every `admin_draft_v1:*` entry synchronously.

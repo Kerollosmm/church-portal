@@ -12,6 +12,8 @@ import '../../domain/features.dart';
 import '../../domain/media.dart' show isRelativeMediaPath;
 import '../../domain/revisions.dart';
 import 'admin_action_guard.dart';
+import 'admin_draft_store.dart';
+import 'admin_form_draft.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
@@ -304,6 +306,8 @@ class FeaturesEditor extends StatefulWidget {
   final VoidCallback? onRevert;
   final void Function(String sectionId)? onOpen;
   final AdminActionGuard? actionGuard;
+  final AdminDraftStore? draftStore;
+  final String? draftUid;
 
   const FeaturesEditor({
     super.key,
@@ -322,6 +326,8 @@ class FeaturesEditor extends StatefulWidget {
     this.onRevert,
     this.onOpen,
     this.actionGuard,
+    this.draftStore,
+    this.draftUid,
   });
 
   /// Kept for backward compatibility; themes now live in `AppearanceScreen`.
@@ -331,7 +337,8 @@ class FeaturesEditor extends StatefulWidget {
   State<FeaturesEditor> createState() => FeaturesEditorState();
 }
 
-class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomainEditorState {
+class FeaturesEditorState extends State<FeaturesEditor>
+    implements FeaturesDomainEditorState, AdminFormDraftClearable {
   late FeatureSettings f = widget.initial;
   late String _savedHeroImageUrl = widget.initialHeroImageUrl.trim();
   late final Map<String, TextEditingController> _t = {
@@ -376,6 +383,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
   bool _pendingReset = false;
   AdminActionGuard? _ownedGuard;
   AdminActionGuard? _listenedGuard;
+  late final AdminFormDraftHelper _draftHelper;
 
   AdminActionGuard get _guard => widget.actionGuard ?? (_ownedGuard ??= AdminActionGuard());
 
@@ -391,10 +399,54 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
     next.addListener(_onGuardChanged);
   }
 
+  Map<String, dynamic> _collectDraftValues() {
+    final m = collect().toMap();
+    return <String, dynamic>{
+      for (final k in sectionsAndHomeRevisionKeys)
+        if (m.containsKey(k)) k: m[k],
+    };
+  }
+
+  void _applyRestoredDraft(Map<String, dynamic> values) {
+    final merged = <String, dynamic>{..._savedBaseline.toMap(), ...values};
+    final restored = FeatureSettings.fromMap(merged);
+    f = restored;
+    _t['heroTitleAr']!.text = restored.heroTitleAr;
+    _t['heroTitleEn']!.text = restored.heroTitleEn;
+    _t['heroSubtitleAr']!.text = restored.heroSubtitleAr;
+    _t['heroSubtitleEn']!.text = restored.heroSubtitleEn;
+    _t['footerNoteAr']!.text = restored.footer.noteAr;
+    _t['footerNoteEn']!.text = restored.footer.noteEn;
+    _t['verseTextAr']!.text = restored.dailyVerse.textAr;
+    _t['verseRefAr']!.text = restored.dailyVerse.refAr;
+    _t['verseTextEn']!.text = restored.dailyVerse.textEn;
+    _t['verseRefEn']!.text = restored.dailyVerse.refEn;
+    for (final p in CustomizablePages.all) {
+      final header = restored.pageHeader(p).toMap();
+      for (final e in _pages[p]!.entries) {
+        e.value.text = (header[e.key] as String?) ?? '';
+      }
+    }
+    _dirty = _computeDirty(f);
+  }
+
   @override
   void initState() {
     super.initState();
     _bindGuard();
+    _draftHelper = AdminFormDraftHelper(
+      formId: 'features_editor',
+      store: widget.draftStore,
+      draftUid: widget.draftUid,
+      isMounted: () => mounted,
+      isDirty: () => _dirty,
+      isSaving: () => _saving,
+      collect: _collectDraftValues,
+      onRestore: _applyRestoredDraft,
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    )..init();
   }
 
   /// Unsaved local edits.
@@ -403,6 +455,9 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
 
   @override
   bool get saving => _saving;
+
+  @override
+  void clearDraft() => _draftHelper.clear();
 
   String get _currentHeroImageUrl => normalizeMediaUrlForStorage(_t['heroImageUrl']!.text);
 
@@ -439,6 +494,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
 
   @override
   void dispose() {
+    _draftHelper.dispose();
     _listenedGuard?.removeListener(_onGuardChanged);
     _ownedGuard?.dispose();
     for (final c in [..._t.values, for (final m in _pages.values) ...m.values, ..._pageCtl.values]) {
@@ -460,6 +516,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
       _dirty = _computeDirty(next);
       if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
     });
+    _draftHelper.scheduleSave();
     if (wasDirty && !_dirty && !_saving) {
       widget.onClean?.call();
     }
@@ -477,6 +534,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
         widget.onClean?.call();
       }
     }
+    _draftHelper.scheduleSave();
   }
 
   FeatureSettings _collectFrom(FeatureSettings base) {
@@ -585,6 +643,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
             _savedHeroImageUrl = nextHeroImageUrl;
             _pendingHeroImageUrl = null;
           }
+          if (mounted) _draftHelper.clear();
           messenger.showSnackBar(SnackBar(content: Text(ok)));
           if (mounted) {
             setState(() {
@@ -620,6 +679,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
       _pendingReset = true;
       return;
     }
+    _draftHelper.clear();
     setState(() {
       f = _savedBaseline;
       _reconcilePendingHeroImageUrl();
@@ -845,6 +905,12 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
                         ),
                       ],
                     ),
+                  ),
+                if (_draftHelper.hasPendingDraft)
+                  AdminDraftRestoreBanner(
+                    enabled: !_saving,
+                    onRestore: _draftHelper.restorePending,
+                    onDiscard: _draftHelper.discardPending,
                   ),
                 _card(context.tr('sectionsTitle'), Icons.toggle_on_outlined, [
                   Wrap(spacing: 8, children: [

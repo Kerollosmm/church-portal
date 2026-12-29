@@ -455,11 +455,190 @@ void _testFromDraftMapHandlesInvalidAndMissingNumericFields() {
   expect(missingNumeric.weekday, isNull);
 }
 
+void _testStandaloneFormAllowListAndFieldFiltering() {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage, now: () => DateTime.utc(2026, 12, 25, 10, 0));
+
+  expect(
+    kDraftAllowedForms,
+    unorderedEquals(const {
+      'notifications_composer',
+      'banner_editor',
+      'features_editor',
+      'appearance_editor',
+      'contact_admin',
+    }),
+  );
+
+  // Disallowed forms are rejected and never written.
+  for (final badForm in const [
+    'donations',
+    'admins',
+    'contact_messages',
+    'settings/church',
+    'notifications_settings',
+    'unknown_form',
+  ]) {
+    expect(isFormDraftAllowed(badForm), isFalse, reason: 'Expected $badForm to be rejected');
+    expect(
+      store.saveFormDraft(uid: 'u1', formId: badForm, values: const {'titleAr': 'secret'}),
+      isFalse,
+    );
+    expect(storage.data.containsKey(formDraftStorageKey('u1', badForm)), isFalse);
+  }
+
+  // pushVapidKey-only payload is rejected and writes nothing.
+  expect(
+    store.saveFormDraft(
+      uid: 'u1',
+      formId: 'notifications_composer',
+      values: const {'pushVapidKey': 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFg'},
+    ),
+    isFalse,
+  );
+  expect(storage.data, isEmpty);
+
+  // Mixed payload strips pushVapidKey and non-allow-listed keys before writing.
+  final day = DateTime.utc(2026, 12, 30);
+  expect(
+    store.saveFormDraft(
+      uid: 'u1',
+      formId: 'notifications_composer',
+      values: {
+        'id': 'n1',
+        'titleAr': 'إعلان قداس',
+        'bodyAr': 'الساعة 8 صباحًا',
+        'day': day,
+        'minutes': 480,
+        'targets': 'all',
+        'pushVapidKey': 'SECRET_VAPID_KEY',
+        'donations': 'SECRET_IBAN',
+        'admins': ['owner@church.org'],
+      },
+    ),
+    isTrue,
+  );
+
+  final key = formDraftStorageKey('u1', 'notifications_composer');
+  expect(key, 'admin_draft_v1:u1:form:notifications_composer');
+  expect(key.startsWith(kDraftPrefix), isTrue);
+  final rawStored = storage.data[key]!;
+  expect(rawStored, isNot(contains('pushVapidKey')));
+  expect(rawStored, isNot(contains('SECRET_VAPID_KEY')));
+  expect(rawStored, isNot(contains('donations')));
+  expect(rawStored, isNot(contains('admins')));
+
+  final loaded = store.loadFormDraft(uid: 'u1', formId: 'notifications_composer');
+  expect(loaded, isNotNull);
+  expect(loaded!.values['titleAr'], 'إعلان قداس');
+  expect(loaded.values['day'], day);
+  expect(loaded.values['minutes'], 480);
+  expect(loaded.values.containsKey('pushVapidKey'), isFalse);
+
+  // features_editor strictly excludes heroImageUrl (settings/church) and secrets.
+  expect(
+    store.saveFormDraft(
+      uid: 'u1',
+      formId: 'features_editor',
+      values: const {
+        'heroTitleAr': 'عنوان الكنيسة',
+        'heroImageUrl': '/media/church-hero.webp',
+        'pushVapidKey': 'NOPE',
+        'errorReporting': false,
+      },
+    ),
+    isTrue,
+  );
+  final featRaw = storage.data[formDraftStorageKey('u1', 'features_editor')]!;
+  expect(featRaw, contains('heroTitleAr'));
+  expect(featRaw, isNot(contains('heroImageUrl')));
+  expect(featRaw, isNot(contains('pushVapidKey')));
+  expect(featRaw, isNot(contains('errorReporting')));
+
+  // Tampered sessionStorage payload with injected pushVapidKey is filtered on load.
+  storage.data[key] = jsonEncode({
+    'uid': 'u1',
+    'collection': kDraftFormCollection,
+    'docId': 'notifications_composer',
+    'savedAtMs': DateTime.utc(2026, 12, 25, 10, 0).millisecondsSinceEpoch,
+    'values': {
+      'titleAr': 'آمن',
+      'pushVapidKey': 'TAMPERED_SECRET',
+    },
+  });
+  final reLoaded = store.loadFormDraft(uid: 'u1', formId: 'notifications_composer');
+  expect(reLoaded, isNotNull);
+  expect(reLoaded!.values, {'titleAr': 'آمن'});
+}
+
+void _testStandaloneFormsClearAllAndBounds() {
+  final storage = _MemoryDraftStorage();
+  var now = DateTime.utc(2026, 12, 25, 10, 0);
+  final store = AdminDraftStore(storage: storage, now: () => now);
+
+  storage.data['unrelated_app_key'] = 'keep';
+  expect(
+    store.saveDraft(uid: 'u1', collection: 'alerts', docId: 'a1', values: const {'titleAr': 'تنبيه'}),
+    isTrue,
+  );
+  expect(
+    store.saveFormDraft(uid: 'u1', formId: 'notifications_composer', values: const {'titleAr': 'إعلان'}),
+    isTrue,
+  );
+  expect(
+    store.saveFormDraft(uid: 'u1', formId: 'banner_editor', values: const {'bannerAr': 'شريط'}),
+    isTrue,
+  );
+  expect(
+    store.saveFormDraft(uid: 'u1', formId: 'features_editor', values: const {'heroTitleAr': 'رئيسية'}),
+    isTrue,
+  );
+  expect(
+    store.saveFormDraft(uid: 'u1', formId: 'appearance_editor', values: const {'heroSeasonTint': false}),
+    isTrue,
+  );
+  expect(
+    store.saveFormDraft(
+      uid: 'u1',
+      formId: 'contact_admin',
+      values: const {'categories': {'c1': 'general\u001f1\u001f0\u001f10\u001fعام\u001fGeneral\u001f'}},
+    ),
+    isTrue,
+  );
+  expect(storage.data.length, 7);
+
+  // clearAllDrafts wipes every DocEditor and standalone form draft synchronously.
+  store.clearAllDrafts();
+  expect(storage.data.keys.toList(), ['unrelated_app_key']);
+
+  // 128 KB UTF-8 cap enforced on standalone form drafts.
+  final huge = 'أ' * (kDraftMaxBytes ~/ 2 + 1000);
+  expect(
+    store.saveFormDraft(uid: 'u1', formId: 'banner_editor', values: {'bannerAr': huge}),
+    isFalse,
+  );
+  expect(storage.data.containsKey(formDraftStorageKey('u1', 'banner_editor')), isFalse);
+
+  // 45-minute TTL enforced on standalone form drafts.
+  expect(
+    store.saveFormDraft(uid: 'u1', formId: 'banner_editor', values: const {'bannerAr': 'مؤقت'}),
+    isTrue,
+  );
+  now = now.add(const Duration(minutes: 46));
+  expect(store.loadFormDraft(uid: 'u1', formId: 'banner_editor'), isNull);
+  expect(storage.data.containsKey(formDraftStorageKey('u1', 'banner_editor')), isFalse);
+}
+
 void main() {
   group('AdminDraftStore allow-list & dynamic purge', () {
     test('strictly allows 11 content collections + pages and excludes sensitive/settings', _testAllowListEligibility);
     test('excludes donation pages by id, slug, or donation block', _testDonationPagesExcluded);
     test('purges existing page draft when transitioned to donation page', _testDynamicDonationPurge);
+  });
+
+  group('AdminDraftStore standalone form drafts (Gate 3 allow-list)', () {
+    test('allows the 5 standalone forms, rejects disallowed forms, and strips pushVapidKey/heroImageUrl', _testStandaloneFormAllowListAndFieldFiltering);
+    test('clearAllDrafts purges all standalone form drafts synchronously and enforces 128 KB cap + 45m TTL', _testStandaloneFormsClearAllAndBounds);
   });
 
   group('AdminDraftStore encoding, TTL, cap & resilience', () {
