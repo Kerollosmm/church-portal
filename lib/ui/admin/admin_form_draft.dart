@@ -64,6 +64,13 @@ class AdminFormDraftHelper {
     return AdminDraftStore.activeUid == _boundUid ? _boundUid : null;
   }
 
+  String? get _activeDraftUid {
+    if (!isFormDraftAllowed(formId)) return null;
+    final uid = _effectiveUid;
+    if (uid == null || uid.isEmpty) return null;
+    return uid;
+  }
+
   /// Pending unsaved draft recovered from `sessionStorage`, if any.
   AdminDraftRecord? get pendingDraft => _pendingDraft;
 
@@ -81,8 +88,8 @@ class AdminFormDraftHelper {
 
   /// Loads any non-expired draft for `(uid, formId)` from [AdminDraftStore].
   void loadPending() {
-    final uid = _effectiveUid;
-    if (uid == null || uid.isEmpty || !isFormDraftAllowed(formId)) {
+    final uid = _activeDraftUid;
+    if (uid == null) {
       _pendingDraft = null;
       return;
     }
@@ -98,8 +105,8 @@ class AdminFormDraftHelper {
   /// Synchronously flushes the current form values to `sessionStorage` when dirty.
   void flushNow() {
     if (!isMounted() || isSaving()) return;
-    final uid = _effectiveUid;
-    if (uid == null || uid.isEmpty || !isFormDraftAllowed(formId)) return;
+    final uid = _activeDraftUid;
+    if (uid == null) return;
     if (!isDirty()) {
       if (_pendingDraft == null) {
         _store.clearFormDraft(uid, formId);
