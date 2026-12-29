@@ -275,7 +275,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    expect(find.text('لتفعيل الإشعارات على iPhone'), findsOneWidget);
+    expect(find.text('لتفعيل الإشعارات على \u2066iPhone\u2069'), findsOneWidget);
   });
 
   testWidgets('a permission denial rebuilds into the blocked how-to (pushPermissionProvider re-read)', (tester) async {
@@ -403,9 +403,9 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    expect(find.text('لتفعيل الإشعارات على iPhone'), findsOneWidget);
-    expect(find.text('اضغط زر المشاركة (Share) في أسفل شاشة Safari'), findsOneWidget);
-    expect(find.text('اختر «إضافة إلى الشاشة الرئيسية» (Add to Home Screen)'), findsOneWidget);
+    expect(find.text('لتفعيل الإشعارات على \u2066iPhone\u2069'), findsOneWidget);
+    expect(find.text('اضغط زر المشاركة (\u2066Share\u2069) في أسفل شاشة \u2066Safari\u2069'), findsOneWidget);
+    expect(find.text('اختر «إضافة إلى الشاشة الرئيسية» (\u2066Add to Home Screen\u2069)'), findsOneWidget);
     expect(find.text('افتح التطبيق من الشاشة الرئيسية لتفعيل التنبيهات'), findsOneWidget);
     expect(find.byIcon(Icons.ios_share), findsOneWidget);
     expect(find.byIcon(Icons.add_box_outlined), findsOneWidget);
@@ -1219,7 +1219,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    expect(find.text('يتطلب تلقي الإشعارات على iPhone تحديث نظام iOS إلى الإصدار 16.4 أو أحدث.'), findsOneWidget);
+    expect(find.text('يتطلب تلقي الإشعارات على \u2066iPhone\u2069 تحديث نظام \u2066iOS\u2069 إلى الإصدار \u206616.4\u2069 أو أحدث.'), findsOneWidget);
     expect(find.text('نسخ الرابط للمتصفح'), findsNothing);
   });
 
@@ -1732,7 +1732,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.textContaining('iPhone أو iPad'), findsOneWidget);
+    expect(find.textContaining('\u2066iPhone\u2069 أو \u2066iPad\u2069'), findsOneWidget);
     expect(find.textContaining('شريط العنوان'), findsNothing);
     expect(find.textContaining('التطبيقات'), findsNothing);
 
