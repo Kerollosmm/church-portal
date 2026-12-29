@@ -297,6 +297,22 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
   _LeadAvailability _availabilityAt(int mask, int index) =>
       _LeadAvailability.values[(mask >> (index * 2)) & 0x3];
 
+  bool _maskContains(int mask, int count, _LeadAvailability target) {
+    for (var i = 0; i < count; i++) {
+      if (_availabilityAt(mask, i) == target) return true;
+    }
+    return false;
+  }
+
+  String? _sheetErrorKey({
+    required bool hasAvailableLead,
+    required bool hasWebTooSoonLead,
+  }) {
+    if (_storageError) return 'remindStorageError';
+    if (hasAvailableLead) return null;
+    return hasWebTooSoonLead ? 'remindNoLeadWebWindow' : 'remindNoLeadLeft';
+  }
+
   void _setEvery(bool value) {
     final pushSettings = ref.read(pushSettingsProvider);
     final now = ref.read(nowProvider).value ?? DateTime.now();
@@ -331,13 +347,12 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     final lead = _selectedLead;
     final selectedIdx = lead == null ? -1 : leads.indexOf(lead);
     final canSave = selectedIdx >= 0 && _availabilityAt(availMask, selectedIdx) == _LeadAvailability.available;
-    var hasAvailableLead = false;
-    var hasWebTooSoonLead = false;
-    for (var i = 0; i < leads.length; i++) {
-      final state = _availabilityAt(availMask, i);
-      if (state == _LeadAvailability.available) hasAvailableLead = true;
-      if (state == _LeadAvailability.webTooSoon) hasWebTooSoonLead = true;
-    }
+    final hasAvailableLead = _maskContains(availMask, leads.length, _LeadAvailability.available);
+    final hasWebTooSoonLead = _maskContains(availMask, leads.length, _LeadAvailability.webTooSoon);
+    final errorKey = _sheetErrorKey(
+      hasAvailableLead: hasAvailableLead,
+      hasWebTooSoonLead: hasWebTooSoonLead,
+    );
 
     final titleText = context.pick(widget.title['ar'] ?? '', widget.title['en'] ?? '');
     final cairoStartsAt = CairoTime.fromInstant(widget.startsAt);
@@ -410,52 +425,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                   // Recurring choice
                   if (widget.recurring) ...[
                     const SizedBox(height: 10),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
-                        final isNarrow = constraints.maxWidth < 280 || textScale >= 1.4;
-                        if (isNarrow) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              ChoiceChip(
-                                label: Center(child: Text(context.tr('remindOccurrenceSingle'))),
-                                selected: !_every,
-                                onSelected: _enabling
-                                    ? null
-                                    : (sel) {
-                                        if (sel) _setEvery(false);
-                                      },
-                              ),
-                              const SizedBox(height: 6),
-                              ChoiceChip(
-                                label: Center(child: Text(context.tr('remindOccurrenceEvery'))),
-                                selected: _every,
-                                onSelected: _enabling
-                                    ? null
-                                    : (sel) {
-                                        if (sel) _setEvery(true);
-                                      },
-                              ),
-                            ],
-                          );
-                        }
-                        return SegmentedButton<bool>(
-                          segments: [
-                            ButtonSegment(
-                              value: false,
-                              label: Text(context.tr('remindOccurrenceSingle')),
-                            ),
-                            ButtonSegment(
-                              value: true,
-                              label: Text(context.tr('remindOccurrenceEvery')),
-                            ),
-                          ],
-                          selected: {_every},
-                          onSelectionChanged: _enabling ? null : (val) => _setEvery(val.first),
-                        );
-                      },
-                    ),
+                    _buildRecurringChoice(context),
                   ],
 
                   const SizedBox(height: 14),
@@ -464,14 +434,10 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                   // shows delay notice and .ics download).
                   _buildCalendarExportSection(context, pal, web: web, titleText: titleText),
 
-                  if (_storageError || !hasAvailableLead) ...[
+                  if (errorKey != null) ...[
                     const SizedBox(height: 10),
                     Text(
-                      context.tr(
-                        _storageError
-                            ? 'remindStorageError'
-                            : (hasWebTooSoonLead ? 'remindNoLeadWebWindow' : 'remindNoLeadLeft'),
-                      ),
+                      context.tr(errorKey),
                       key: const Key('remindSheetError'),
                       style: TextStyle(fontSize: 13, color: pal.alert, height: 1.5),
                     ),
@@ -504,6 +470,48 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildRecurringChoice(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        if (constraints.maxWidth < 280 || textScale >= 1.4) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildOccurrenceChip(context, every: false, labelKey: 'remindOccurrenceSingle'),
+              const SizedBox(height: 6),
+              _buildOccurrenceChip(context, every: true, labelKey: 'remindOccurrenceEvery'),
+            ],
+          );
+        }
+        return SegmentedButton<bool>(
+          segments: [
+            ButtonSegment(value: false, label: Text(context.tr('remindOccurrenceSingle'))),
+            ButtonSegment(value: true, label: Text(context.tr('remindOccurrenceEvery'))),
+          ],
+          selected: {_every},
+          onSelectionChanged: _enabling ? null : (val) => _setEvery(val.first),
+        );
+      },
+    );
+  }
+
+  void _onOccurrenceSelected(bool selected, bool every) {
+    if (selected) _setEvery(every);
+  }
+
+  Widget _buildOccurrenceChip(
+    BuildContext context, {
+    required bool every,
+    required String labelKey,
+  }) {
+    return ChoiceChip(
+      label: Center(child: Text(context.tr(labelKey))),
+      selected: _every == every,
+      onSelected: _enabling ? null : (sel) => _onOccurrenceSelected(sel, every),
     );
   }
 
