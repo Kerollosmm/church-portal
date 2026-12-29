@@ -343,7 +343,9 @@ class _MeetingCard extends ConsumerWidget {
       context, title: name,
       text: formatScheduleShareText(
         title: name, day: weekdayLabel(context, m.weekday), time: context.isAr ? formatRangeArabic(m.start, m.end) : formatRangeLatin(m.start, m.end),
-        location: context.pick(m.hallAr, m.hallEn), path: detail ?? '/church-education', highlightId: detail == null ? m.id : null, english: !context.isAr,
+        location: context.pick(m.hallAr, m.hallEn),
+        parishName: shareParishName(context, ref.read(settingsProvider).value),
+        path: detail ?? '/church-education', highlightId: detail == null ? m.id : null, english: !context.isAr,
       ),
     );
     return PosterSurfaceCard(

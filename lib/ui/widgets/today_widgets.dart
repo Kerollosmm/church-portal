@@ -22,7 +22,7 @@ import '../../domain/today.dart';
 import '../../state/providers.dart';
 import 'a11y.dart' show isMotionPausedFor, motionToggleLabel, toggleUserMotionPaused, userMotionPaused;
 import 'cards.dart'
-    show CalendarExportData, CompactShareButton, EventCardLongPress, actionSemanticLabel, calendarEndsAt, calendarLocation, liturgyCalendarData, safeIcsFilename, shareCardText, showEventCardMenu, watchCustomLinkSlugs;
+    show CalendarExportData, CompactShareButton, EventCardLongPress, actionSemanticLabel, calendarEndsAt, calendarLocation, liturgyCalendarData, safeIcsFilename, shareCardText, shareParishName, showEventCardMenu, watchCustomLinkSlugs;
 import 'common.dart';
 import 'golden.dart' show heroAmbientLoopAllowed;
 import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
@@ -448,6 +448,7 @@ class TopEventCard extends ConsumerWidget {
     final internal = link.isNotEmpty && isInternalAppLink(link);
     void shareTopEvent() {
       String rng(String s, String end) => context.isAr ? formatRangeArabic(s, end) : formatRangeLatin(s, end);
+      final parishName = shareParishName(context, ref.read(settingsProvider).value);
       final svc = e.service;
       final text = svc != null
           ? formatScheduleShareText(
@@ -455,6 +456,7 @@ class TopEventCard extends ConsumerWidget {
               day: weekdayLabel(context, svc.start.weekday),
               time: rng(svc.liturgy.start, svc.liturgy.end),
               location: servicePlace(context, features.programOptions, svc.liturgy),
+              parishName: parishName,
               path: svc.liturgy.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule?season=0',
               highlightId: svc.liturgy.id,
               english: !context.isAr,
@@ -467,6 +469,7 @@ class TopEventCard extends ConsumerWidget {
               ),
               time: ev != null ? rng(ev.start, ev.end) : '',
               location: calendarLocation(context, contactSettings),
+              parishName: parishName,
               path: ev != null && link.isNotEmpty && internal ? link : (ev == null && readingsEnabled ? '/readings/$readingsIso' : '/'),
               english: !context.isAr,
             );
