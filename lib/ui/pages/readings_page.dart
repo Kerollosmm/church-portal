@@ -1005,6 +1005,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final isOffline = ref.watch(connectivityProvider.select((c) => c.value == false));
     final darkReadingMode = ref.watch(readingDarkModeProvider);
     ref.watch(readingSpacingProvider);
+    ref.watch(settingsProvider);
     final pal = _effectivePalette(context, darkReadingMode);
     final isLocalDark = darkReadingMode && !context.pal.dark;
     final isAr = context.isAr;

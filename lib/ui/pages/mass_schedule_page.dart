@@ -354,6 +354,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final linked = linkedBuiltInState(ref, BuiltInSections.schedule);
     final waitingForPages = primaryEmpty && linked.waiting;
     final suppressEmpty = primaryEmpty && linked.hasPages;
+    final parishSettings = ref.watch(settingsProvider.select((s) => s.value));
 
     final showScheduleHeaderShare = !waitingSeasons && !suppressEmpty && !waitingForPages && lits.hasValue;
     final activeSharePath = _seasons
@@ -398,7 +399,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                         key: const Key('scheduleWhatsappShare'),
                         title: activeShareTitle,
                         path: activeSharePath,
-                        parishName: shareParishName(context, ref.read(settingsProvider).value),
+                        parishName: shareParishName(context, parishSettings),
                       ),
                     ),
                   ],

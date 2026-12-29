@@ -208,6 +208,20 @@ void main() {
       expect(result, hasLength(3));
       expect(result.first, 'قراءات القطمارس اليوم إيه؟');
     });
+
+    test('avoids ASCII substring false positives on unrelated English words (shall vs hall, silent vs lent)', () {
+      final result = rankAssistantFollowUps(
+        candidates: const [
+          'What is Friday liturgy?',
+          'How can I book a church hall?',
+          'Where are youth meetings held?',
+        ],
+        askedQuestions: const [],
+        lastQuestion: 'What shall I bring with me? It was silent and excellent!',
+        lastReply: 'Thank you for asking.',
+      );
+      expect(result.first, 'What is Friday liturgy?');
+    });
   });
 
   group('AssistantGate & AssistantUnavailablePage emblem, loading skeleton, and route shortcuts', () {
@@ -265,6 +279,33 @@ void main() {
 
       final card = tester.widget<PosterStateCard>(find.byType(PosterStateCard));
       expect(card.semanticLabel, 'Loading page…');
+    });
+
+    testWidgets('AssistantPage loading state localizes PosterStateCard semanticLabel and shows CopticCross emblem',
+        (tester) async {
+      final ctrl = StreamController<ChurchSettings>();
+      addTearDown(ctrl.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(_PendingSettingsRepo(_loadSeed(), ctrl.stream)),
+            assistantVisibleProvider.overrideWithValue(true),
+          ],
+          child: MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('en')),
+            home: const Scaffold(body: AssistantPage()),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final card = tester.widget<PosterStateCard>(find.byType(PosterStateCard));
+      expect(card.semanticLabel, 'Loading page…');
+      expect(find.byType(CopticCross), findsOneWidget);
     });
 
     testWidgets('unavailable page uses CopticCross and adds enabled /mass-schedule and /readings stadium shortcuts',

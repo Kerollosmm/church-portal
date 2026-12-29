@@ -372,6 +372,37 @@ void _registerSuggestionsAndClampingTests() {
       expect(titleText.overflow, TextOverflow.ellipsis);
     }
   });
+
+  testWidgets('English /search loading state announces "Searching…" without leaking hardcoded Arabic', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final container = ProviderContainer(overrides: [
+      repositoryProvider.overrideWithValue(_FixtureSearchRepo(SeedData(_loadSeedRaw()))),
+      localeProvider.overrideWith(() => _FixedLocale(const Locale('en'))),
+      liturgiesProvider.overrideWith((ref) => const Stream.empty()),
+    ]);
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: buildTheme(const Locale('en')),
+        home: const Scaffold(body: SearchPage(initialQuery: 'mass')),
+      ),
+    ));
+    await tester.pump();
+
+    final loadingFinder = find.byKey(const Key('site-search-loading'));
+    expect(loadingFinder, findsOneWidget);
+    final label = tester.getSemantics(loadingFinder).label;
+    expect(label, contains('Searching…'));
+    expect(label, isNot(contains('جارٍ التحميل')));
+  });
 }
 
 class _FixedLocale extends LocaleNotifier {

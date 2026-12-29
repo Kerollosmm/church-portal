@@ -21,6 +21,7 @@ import '../../state/assistant_providers.dart';
 import '../../state/providers.dart';
 import '../widgets/assistant_gate.dart';
 import '../widgets/common.dart';
+import '../widgets/coptic_cross.dart' show CopticCross;
 import '../widgets/poster_system.dart';
 import '../widgets/safe_markdown.dart';
 import 'assistant_session.dart';
@@ -242,7 +243,12 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       final features = ref.watch(featuresProvider);
       return PageBody(
         maxContentWidth: _askMaxContentWidth,
-        header: CustomizablePageHeader(pageKey: CustomizablePages.ask, title: context.tr('askTitle'), compact: true),
+        header: CustomizablePageHeader(
+          pageKey: CustomizablePages.ask,
+          title: context.tr('askTitle'),
+          emblem: const CopticCross(size: 28),
+          compact: true,
+        ),
         children: [
           PosterStateCard.error(
             message: context.tr('loadError'),
@@ -256,8 +262,19 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     if (!settings.hasValue && settings.isLoading) {
       return PageBody(
         maxContentWidth: _askMaxContentWidth,
-        header: CustomizablePageHeader(pageKey: CustomizablePages.ask, title: context.tr('askTitle'), compact: true),
-        children: const [PosterStateCard.loading(lineCount: 3, skeletonHeight: 96)],
+        header: CustomizablePageHeader(
+          pageKey: CustomizablePages.ask,
+          title: context.tr('askTitle'),
+          emblem: const CopticCross(size: 28),
+          compact: true,
+        ),
+        children: [
+          PosterStateCard.loading(
+            lineCount: 3,
+            skeletonHeight: 96,
+            semanticLabel: context.tr('loadingPage'),
+          ),
+        ],
       );
     }
     if (!visible) return const AssistantUnavailablePage();

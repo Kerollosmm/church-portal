@@ -203,7 +203,7 @@ class _NewsPageState extends ConsumerState<NewsPage> {
     );
   }
 
-  List<Widget> _buildBody(BuildContext context, FeatureSettings features, DateTime now) {
+  List<Widget> _buildBody(BuildContext context, FeatureSettings features, DateTime now, String parishName) {
     if (_loading) {
       return const [
         PosterStateCard.loading(lineCount: 4, skeletonHeight: 132),
@@ -257,6 +257,7 @@ class _NewsPageState extends ConsumerState<NewsPage> {
           _NewsCard(
             alert: alert,
             status: classifyAlertStatus(alert, now),
+            parishName: parishName,
             resolvedLink: resolvePublicLink(
               alert.link ?? '',
               features: features,
@@ -273,6 +274,7 @@ class _NewsPageState extends ConsumerState<NewsPage> {
     registerStrings(newsPageStrings);
     final features = ref.watch(featuresProvider);
     final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final parishName = shareParishName(context, ref.watch(settingsProvider.select((s) => s.value)));
     return PageBody(
       header: PageHeader(
         title: context.tr('news'),
@@ -280,7 +282,7 @@ class _NewsPageState extends ConsumerState<NewsPage> {
         icon: Icons.campaign_rounded,
         lastUpdated: latestUpdatedAt([for (final a in _items) a.updatedAt ?? a.startsAt]),
       ),
-      children: _buildBody(context, features, now),
+      children: _buildBody(context, features, now, parishName),
     );
   }
 }
@@ -288,8 +290,14 @@ class _NewsPageState extends ConsumerState<NewsPage> {
 class _NewsCard extends StatelessWidget {
   final Alert alert;
   final NewsItemStatus status;
+  final String parishName;
   final String? resolvedLink;
-  const _NewsCard({required this.alert, required this.status, required this.resolvedLink});
+  const _NewsCard({
+    required this.alert,
+    required this.status,
+    required this.parishName,
+    required this.resolvedLink,
+  });
 
   (String, Color, PosterBadgeTone) _statusBadge(BuildContext context) => switch (status) {
         NewsItemStatus.active => (context.tr('newsStatusActive'), context.pal.alert, PosterBadgeTone.alert),
@@ -311,6 +319,7 @@ class _NewsCard extends StatelessWidget {
     String newsShareText() => formatNewsShareText(
           title: title,
           body: rawBody,
+          parishName: parishName,
           path: sharePath,
           english: !context.isAr,
         );
@@ -360,6 +369,7 @@ class _NewsCard extends StatelessWidget {
                         key: ValueKey('newsWhatsappShare-${alert.id}'),
                         title: title,
                         path: sharePath,
+                        parishName: parishName,
                         textBuilder: newsShareText,
                       ),
                       CompactShareButton(
