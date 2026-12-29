@@ -1518,13 +1518,13 @@ class HeroVerse extends ConsumerWidget {
     final reference = shown.ref;
     final readingsEnabled = features.routeEnabled('/readings');
     final readingsPath = '/readings/${isoDate(liturgicalDate)}?tab=verse';
-    final shareText = formatVerseShareText(
-      verse: shown.text,
-      ref: reference,
-      parishName: shareParishName(context, ref.read(settingsProvider).value),
-      path: readingsEnabled ? readingsPath : '/',
-      english: !context.isAr,
-    );
+    String buildShareText() => formatVerseShareText(
+          verse: shown.text,
+          ref: reference,
+          parishName: shareParishName(context, ref.read(settingsProvider).value),
+          path: readingsEnabled ? readingsPath : '/',
+          english: !context.isAr,
+        );
 
     final verseContent = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
@@ -1590,7 +1590,7 @@ class HeroVerse extends ConsumerWidget {
                   key: const Key('heroVerseWhatsappShare'),
                   title: context.tr('dailyVerse'),
                   path: readingsEnabled ? readingsPath : '/',
-                  textBuilder: () => shareText,
+                  textBuilder: buildShareText,
                 ),
                 CompactShareButton(
                   key: const Key('heroVerseShareButton'),
@@ -1599,7 +1599,7 @@ class HeroVerse extends ConsumerWidget {
                   onTap: () => shareCardText(
                     context,
                     title: context.tr('dailyVerse'),
-                    text: shareText,
+                    text: buildShareText(),
                   ),
                 ),
               ],
