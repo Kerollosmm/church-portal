@@ -25,7 +25,7 @@ import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../../state/readings_providers.dart';
-import '../widgets/cards.dart' show EdgeAccent, whatsappGreen;
+import '../widgets/cards.dart' show EdgeAccent, shareParishName, whatsappGreen;
 import '../widgets/common.dart' show BootSafeSpinner, EmptyState, SkeletonList, localProseDigits;
 import '../widgets/deferred_action.dart' show DeferredActionHandle, DeferredActionSpinner, runDeferredAction;
 import 'readings_date_picker.dart' deferred as date_picker;
@@ -682,6 +682,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     return formatVerseShareText(
       verse: disp.text,
       ref: disp.ref,
+      parishName: shareParishName(context, ref.read(settingsProvider).value),
       path: '/readings/$_currentIso?tab=verse',
       english: english,
     );
@@ -701,11 +702,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   void _shareVerseWhatsapp(Verse verse) {
     final english = !context.isAr;
+    final parishName = shareParishName(context, ref.read(settingsProvider).value);
     final text = _formatVersePayload(verse, english: english);
     openUrl(
       whatsappShareUri(
         title: '',
         text: text,
+        parishName: parishName,
         path: '/readings/$_currentIso?tab=verse',
         english: english,
       ).toString(),
@@ -730,6 +733,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       return;
     }
 
+    final parishName = shareParishName(context, ref.read(settingsProvider).value);
     final tab = _selectedTab == 1 ? 'verse' : 'katameros';
     final url = canonicalShareUrl(path: '/readings/$_currentIso?tab=$tab', english: english);
     final loadedForCurrent = !_isLoading && _readings != null && _readings!.date == _currentIso;
@@ -741,7 +745,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     shareOrCopy(
       context,
       title: title,
-      shareText: '$title\n$url',
+      shareText: '$title\n$parishName\n$url',
       shareUrl: url,
       copyText: url,
       copiedMessage: context.tr('linkCopied'),
@@ -757,6 +761,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       return;
     }
 
+    final parishName = shareParishName(context, ref.read(settingsProvider).value);
     final tab = _selectedTab == 1 ? 'verse' : 'katameros';
     final loadedForCurrent = !_isLoading && _readings != null && _readings!.date == _currentIso;
     final feast = loadedForCurrent ? _readings!.title(isAr).trim() : '';
@@ -767,6 +772,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     openUrl(
       whatsappShareUri(
         title: title,
+        parishName: parishName,
         path: '/readings/$_currentIso?tab=$tab',
         english: english,
       ).toString(),
@@ -2093,6 +2099,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       intro: item.intro(isAr),
       text: item.text(isAr),
       conclusion: item.conclusion(isAr),
+      parishName: shareParishName(context, ref.read(settingsProvider).value),
       path: '/readings/$_currentIso?tab=katameros',
       english: !isAr,
     );

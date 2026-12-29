@@ -399,6 +399,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                         onTap: () => openUrl(
                           whatsappShareUri(
                             title: context.tr('massSchedule'),
+                            parishName: shareParishName(context, ref.read(settingsProvider).value),
                             path: '/mass-schedule',
                             english: !context.isAr,
                           ).toString(),

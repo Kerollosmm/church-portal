@@ -223,6 +223,7 @@ void _registerOfflineFallbackTests() {
     final expected = formatVerseShareText(
       verse: _sampleVerse.textAr,
       ref: _sampleVerse.refAr,
+      parishName: 'كنيسة مكسيموس ودوماديوس',
       path: '/readings/2026-12-23?tab=verse',
       english: false,
     );
@@ -299,6 +300,7 @@ void _registerDirectVerseShareTests() {
     final expected = formatVerseShareText(
       verse: _sampleVerse.textAr,
       ref: _sampleVerse.refAr,
+      parishName: 'كنيسة مكسيموس ودوماديوس',
       path: '/readings/2026-12-23?tab=verse',
       english: false,
     );
