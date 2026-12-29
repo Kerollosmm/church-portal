@@ -71,6 +71,8 @@ class SeasonBehaviorPanel extends StatelessWidget {
     final ownPreset = preset != null && config.seasonId != null && preset.seasonId == config.seasonId ? preset : null;
     final otherActive = preset != null && preset.seasonId != config.seasonId && !preset.expiredAt(config.now);
 
+    final siteWideEnabled = !config.busy && config.active;
+
     return Card(
       key: const Key('season-behavior-panel'),
       margin: const EdgeInsets.only(bottom: 12),
@@ -85,11 +87,11 @@ class SeasonBehaviorPanel extends StatelessWidget {
             if (!config.active) _draftOnlyNotice(context),
             if (config.active && otherActive) _otherPresetWarning(context),
             const SizedBox(height: 8),
-            _toggle(context, const ValueKey('field-replacesRegular'), PresetOption.replaceRegular, 'wsToggleReplace', 'presetHint_replaceRegular'),
-            _toggle(context, const ValueKey('ws-opt-hideMeetings'), PresetOption.hideMeetings, 'wsToggleHideMeetings', 'presetHint_hideMeetings'),
-            _toggle(context, const ValueKey('ws-opt-weddingOff'), PresetOption.weddingOff, 'wsToggleHideWedding', 'presetHint_weddingOff'),
-            _toggle(context, const ValueKey('ws-opt-heroMotionOff'), PresetOption.heroMotionOff, 'wsToggleCalmHero', 'presetHint_heroMotionOff'),
-            _themeSection(context, themeKey, occ),
+            _toggle(context, const ValueKey('field-replacesRegular'), PresetOption.replaceRegular, 'wsToggleReplace', 'presetHint_replaceRegular', enabled: !config.busy),
+            _toggle(context, const ValueKey('ws-opt-hideMeetings'), PresetOption.hideMeetings, 'wsToggleHideMeetings', 'presetHint_hideMeetings', enabled: siteWideEnabled),
+            _toggle(context, const ValueKey('ws-opt-weddingOff'), PresetOption.weddingOff, 'wsToggleHideWedding', 'presetHint_weddingOff', enabled: siteWideEnabled),
+            _toggle(context, const ValueKey('ws-opt-heroMotionOff'), PresetOption.heroMotionOff, 'wsToggleCalmHero', 'presetHint_heroMotionOff', enabled: siteWideEnabled),
+            _themeSection(context, themeKey, occ, enabled: siteWideEnabled),
             const SizedBox(height: 10),
             TextField(
               key: const ValueKey('ws-pdf-url'),
@@ -103,7 +105,7 @@ class SeasonBehaviorPanel extends StatelessWidget {
             TextField(
               key: const ValueKey('ws-live-url'),
               controller: config.liveUrlController,
-              enabled: !config.busy,
+              enabled: siteWideEnabled,
               keyboardType: TextInputType.url,
               textDirection: TextDirection.ltr,
               decoration: InputDecoration(labelText: context.tr('wsLiveUrlLabel'), prefixIcon: const Icon(Icons.live_tv_rounded), errorText: config.liveUrlError),
@@ -179,7 +181,7 @@ class SeasonBehaviorPanel extends StatelessWidget {
     );
   }
 
-  Widget _toggle(BuildContext context, Key key, String option, String titleKey, String hintKey) => AdminStateSwitch(
+  Widget _toggle(BuildContext context, Key key, String option, String titleKey, String hintKey, {required bool enabled}) => AdminStateSwitch(
         key: key,
         contentPadding: EdgeInsets.zero,
         value: config.options.contains(option),
@@ -187,10 +189,10 @@ class SeasonBehaviorPanel extends StatelessWidget {
         offLabel: context.tr('switch_disabled'),
         title: Text(context.tr(titleKey), style: const TextStyle(fontWeight: FontWeight.w600)),
         subtitle: Text(context.tr(hintKey), style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
-        onChanged: config.busy ? null : (v) => onToggle(option, v),
+        onChanged: enabled ? (v) => onToggle(option, v) : null,
       );
 
-  Widget _themeSection(BuildContext context, String? themeKey, OccasionConfig occ) {
+  Widget _themeSection(BuildContext context, String? themeKey, OccasionConfig occ, {required bool enabled}) {
     if (themeKey == null) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -210,7 +212,7 @@ class SeasonBehaviorPanel extends StatelessWidget {
           offLabel: context.tr('switch_disabled'),
           title: Text('${context.tr('wsToggleTheme')} — $themeName', style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: Text(context.tr(occ.followSeason ? 'presetHint_themeFollowing' : 'presetHint_theme'), style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
-          onChanged: config.busy ? null : (v) => onToggle(PresetOption.theme, v),
+          onChanged: enabled ? (v) => onToggle(PresetOption.theme, v) : null,
         ),
         SeasonThemeSwatchPreview(themeKey: themeKey, occasions: occ),
       ],
@@ -551,14 +553,24 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   );
 }
 
-/// Restores an applied preset for [seasonId] atomically.
-Future<void> restoreSeasonWorkspacePreset(AdminBackend repo, String seasonId) =>
-    repo.saveDocsFresh(['settings/features', 'seasons/$seasonId'], (cur) {
-      final f = FeatureSettings.fromMap(cur['settings/features']);
-      final p = f.seasonPreset;
-      if (p == null || p.seasonId != seasonId) return const {};
-      return planRestore(p, sections: {for (final k in Sections.all) k: f.enabled(k)}, sectionKeys: Sections.all).docs;
-    });
+/// Restores an applied preset for [seasonId] atomically and returns the
+/// restored season-document fields written to `seasons/$seasonId` (empty when
+/// no matching preset existed).
+Future<Map<String, dynamic>> restoreSeasonWorkspacePreset(AdminBackend repo, String seasonId) async {
+  var restoredSeason = const <String, dynamic>{};
+  await repo.saveDocsFresh(['settings/features', 'seasons/$seasonId'], (cur) {
+    final f = FeatureSettings.fromMap(cur['settings/features']);
+    final p = f.seasonPreset;
+    if (p == null || p.seasonId != seasonId) {
+      restoredSeason = const {};
+      return const {};
+    }
+    final plan = planRestore(p, sections: {for (final k in Sections.all) k: f.enabled(k)}, sectionKeys: Sections.all);
+    restoredSeason = Map<String, dynamic>.of(plan.season);
+    return plan.docs;
+  });
+  return restoredSeason;
+}
 
 /// Opens the inline seasonal prayers & sermons schedule right from the workspace.
 Future<void> openSeasonWorkspaceSchedule(BuildContext context, AdminBackend repo) => pushAdminRoute<void>(
