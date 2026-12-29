@@ -1,5 +1,6 @@
 // Verse of the day: bundled public-domain list, Cairo-day rotation, admin
 // options (settings/features.dailyVerse), the home card and its contrast.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:church_portal/core/theme.dart';
@@ -9,12 +10,15 @@ import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
-import 'package:church_portal/ui/pages/home_page.dart' show HaloText;
+import 'package:church_portal/ui/pages/home_page.dart' show HaloText, HeroVerse;
 import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
+import 'package:church_portal/ui/widgets/whatsapp_share_action.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -234,12 +238,15 @@ void main() {
       expect(tester.widget(verse), isA<PosterSurfaceCard>());
       expect(find.ancestor(of: verse, matching: find.byType(WarmPanel)), findsNothing);
       expect(find.descendant(of: verse, matching: find.byType(WarmPanel)), findsNothing);
-      final text = tester.widget<HaloText>(find.byKey(const Key('dailyVerseText')));
+      final text = tester.widget<Text>(find.byKey(const Key('dailyVerseText')));
       expect(text.textAlign, TextAlign.center);
-      expect(text.style.fontSize, 24); // Ruqaa 24 / 20 on phones, height 1.8 (pre-PR #17)
-      expect(text.style.height, 1.8);
-      final ref = tester.widget<HaloText>(find.byKey(const Key('dailyVerseRef')));
-      expect([ref.style.fontSize, ref.style.fontWeight], [13, FontWeight.w700]);
+      expect(text.style?.fontSize, 24);
+      expect(text.style?.height, 1.8);
+      final ref = tester.widget<Text>(find.byKey(const Key('dailyVerseRef')));
+      expect([ref.style?.fontSize, ref.style?.fontWeight], [13, FontWeight.w700]);
+      expect(find.descendant(of: verse, matching: find.byType(HaloText)), findsNothing);
+      expect(find.byKey(const Key('heroVerseDivider')), findsOneWidget);
+      expect(find.byKey(const Key('heroVerseReadingsLink')), findsNothing);
     });
 
     testWidgets('no address ribbon in the hero by default; the admin switch brings it back', (tester) async {
@@ -271,6 +278,65 @@ void main() {
       await _pumpHome(tester, now: DateTime.utc(2026, 5, 5, 9), sections: {'dailyVerse': false});
       expect(find.byKey(const Key('heroVerse')), findsNothing);
       expect(find.byKey(const Key('dailyVerseText')), findsNothing);
+    });
+
+    testWidgets('share actions read updated parish name from settingsProvider on tap', (tester) async {
+      final settingsCtrl = StreamController<ChurchSettings>.broadcast();
+      addTearDown(settingsCtrl.close);
+      final container = ProviderContainer(overrides: [
+        settingsProvider.overrideWithStream((_) => settingsCtrl.stream),
+        featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings.defaults)),
+        nowProvider.overrideWithValue(AsyncData(DateTime.utc(2026, 1, 1, 23, 30))),
+        dailyVersesProvider.overrideWith((ref) async => _verses),
+      ]);
+      final sub = container.listen(settingsProvider, (_, _) {});
+      addTearDown(() {
+        sub.close();
+        container.dispose();
+      });
+      settingsCtrl.add(const ChurchSettings(
+        nameAr: 'كنيسة قديمة',
+        nameEn: 'Old Parish',
+        addressAr: 'العنوان',
+        addressEn: 'Address',
+      ));
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(const Locale('ar')),
+          home: const Scaffold(body: HeroVerse()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      settingsCtrl.add(const ChurchSettings(
+        nameAr: 'كنيسة محدثة',
+        nameEn: 'Updated Parish',
+        addressAr: 'العنوان',
+        addressEn: 'Address',
+      ));
+      await tester.pump();
+
+      final whatsappText = tester.widget<WhatsAppShareAction>(find.byKey(const Key('heroVerseWhatsappShare'))).textBuilder!();
+      var copied = '';
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = ((call.arguments as Map)['text'] as String?) ?? '';
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await tester.tap(find.byKey(const Key('heroVerseShareButton')));
+      await tester.pumpAndSettle();
+
+      expect(
+        {
+          'waUpdated': whatsappText.contains('كنيسة محدثة') && !whatsappText.contains('كنيسة قديمة'),
+          'copyUpdated': copied.contains('كنيسة محدثة') && !copied.contains('كنيسة قديمة'),
+        },
+        {'waUpdated': true, 'copyUpdated': true},
+      );
     });
 
     test('text colours (incl. every theme preset title) keep >= 4.5:1 on the panel, even over the gold backdrop', () {
