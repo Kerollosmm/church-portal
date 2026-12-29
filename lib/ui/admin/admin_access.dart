@@ -173,17 +173,11 @@ Future<Persistence> setSafeAuthPersistence(
 }
 
 extension AdminRepositoryAccessExt on AdminRepository {
-  Future<void> signInWithPersistence(
-    String email,
-    String password, {
-    bool rememberMe = false,
-    Duration persistenceTimeout = defaultAuthPersistenceTimeout,
-  }) async {
+  Future<void> signInWithPersistence(String email, String password, {bool rememberMe = false}) async {
     if (kIsWeb) {
       await setSafeAuthPersistence(
         auth.setPersistence,
         rememberMe: rememberMe,
-        timeout: persistenceTimeout,
         onError: (e, st, source) => ErrorReporting.capture(e, st, section: 'admin_auth', source: source),
       );
     }
