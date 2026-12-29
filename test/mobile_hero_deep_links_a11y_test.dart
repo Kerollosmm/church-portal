@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show Completer, unawaited;
 import 'dart:convert' show jsonEncode, utf8;
 
 import 'package:church_portal/core/install_env.dart';
@@ -14,6 +14,7 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/readings.dart';
 import 'package:church_portal/domain/today.dart';
 import 'package:church_portal/router.dart';
+import 'package:church_portal/state/contact_providers.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
@@ -56,81 +57,81 @@ ReadingsStore _readingsStoreFor(DayReadings readings) => ReadingsStore(
       client: MockClient((_) async => http.Response.bytes(utf8.encode(jsonEncode(readings.toJson())), 200)),
     );
 
-DayReadings _sampleReadings(List<ReadingItem> synaxariumItems) {
-  final longBody = List.generate(18, (i) => 'الآية رقم ${i + 1} من القراءة الليتورجية اليومية.').join('\n');
-  final liturgyReadings = <ReadingItem>[
-    ReadingItem(
-      kind: 'pauline',
-      titleAr: 'البولس',
-      titleEn: 'Pauline',
-      refAr: 'رومية 1: 1-17',
-      refEn: 'Romans 1:1-17',
-      introAr: '',
-      introEn: '',
-      textAr: longBody,
-      textEn: 'Pauline reading text.',
-      conclusionAr: '',
-      conclusionEn: '',
-    ),
-    ReadingItem(
-      kind: 'catholic',
-      titleAr: 'الكاثوليكون',
-      titleEn: 'Catholic',
-      refAr: 'يعقوب 1: 1-12',
-      refEn: 'James 1:1-12',
-      introAr: '',
-      introEn: '',
-      textAr: longBody,
-      textEn: 'Catholic reading text.',
-      conclusionAr: '',
-      conclusionEn: '',
-    ),
-    ReadingItem(
-      kind: 'acts',
-      titleAr: 'الإبركسيس',
-      titleEn: 'Acts',
-      refAr: 'أعمال 2: 1-13',
-      refEn: 'Acts 2:1-13',
-      introAr: '',
-      introEn: '',
-      textAr: longBody,
-      textEn: 'Acts reading text.',
-      conclusionAr: '',
-      conclusionEn: '',
-    ),
-    ...synaxariumItems,
-    ReadingItem(
-      kind: 'gospel',
-      titleAr: 'الإنجيل',
-      titleEn: 'Gospel',
-      refAr: 'يوحنا 3: 16-21',
-      refEn: 'John 3:16-21',
-      introAr: '',
-      introEn: '',
-      textAr: longBody,
-      textEn: 'Gospel reading text.',
-      conclusionAr: '',
-      conclusionEn: '',
-    ),
-  ];
-  return DayReadings(
-    date: '2026-04-06',
-    coptic: '28 برمهات 1742',
-    titleAr: 'تذكار القديسين',
-    titleEn: 'Commemoration of the Saints',
-    sections: [
-      ReadingsSection(
-        key: 'liturgy',
-        titleAr: 'القداس الإلهي',
-        titleEn: 'Divine Liturgy',
-        readings: liturgyReadings,
-      ),
-    ],
-    source: 'katameros',
-    bibleAr: 'فاندايك',
-    bibleEn: 'NKJV',
-  );
-}
+final _longReadingBody = List.generate(18, (i) => 'الآية رقم ${i + 1} من القراءة الليتورجية اليومية.').join('\n');
+
+final _preSynaxariumReadings = <ReadingItem>[
+  ReadingItem(
+    kind: 'pauline',
+    titleAr: 'البولس',
+    titleEn: 'Pauline',
+    refAr: 'رومية 1: 1-17',
+    refEn: 'Romans 1:1-17',
+    introAr: '',
+    introEn: '',
+    textAr: _longReadingBody,
+    textEn: 'Pauline reading text.',
+    conclusionAr: '',
+    conclusionEn: '',
+  ),
+  ReadingItem(
+    kind: 'catholic',
+    titleAr: 'الكاثوليكون',
+    titleEn: 'Catholic',
+    refAr: 'يعقوب 1: 1-12',
+    refEn: 'James 1:1-12',
+    introAr: '',
+    introEn: '',
+    textAr: _longReadingBody,
+    textEn: 'Catholic reading text.',
+    conclusionAr: '',
+    conclusionEn: '',
+  ),
+  ReadingItem(
+    kind: 'acts',
+    titleAr: 'الإبركسيس',
+    titleEn: 'Acts',
+    refAr: 'أعمال 2: 1-13',
+    refEn: 'Acts 2:1-13',
+    introAr: '',
+    introEn: '',
+    textAr: _longReadingBody,
+    textEn: 'Acts reading text.',
+    conclusionAr: '',
+    conclusionEn: '',
+  ),
+];
+
+final _gospelReading = ReadingItem(
+  kind: 'gospel',
+  titleAr: 'الإنجيل',
+  titleEn: 'Gospel',
+  refAr: 'يوحنا 3: 16-21',
+  refEn: 'John 3:16-21',
+  introAr: '',
+  introEn: '',
+  textAr: _longReadingBody,
+  textEn: 'Gospel reading text.',
+  conclusionAr: '',
+  conclusionEn: '',
+);
+
+DayReadings _sampleReadings(List<ReadingItem> synaxariumItems) => DayReadings(
+      date: '2026-04-06',
+      coptic: '28 برمهات 1742',
+      titleAr: 'تذكار القديسين',
+      titleEn: 'Commemoration of the Saints',
+      sections: [
+        ReadingsSection(
+          key: 'liturgy',
+          titleAr: 'القداس الإلهي',
+          titleEn: 'Divine Liturgy',
+          readings: [..._preSynaxariumReadings, ...synaxariumItems, _gospelReading],
+        ),
+      ],
+      source: 'katameros',
+      bibleAr: 'فاندايك',
+      bibleEn: 'NKJV',
+    );
 
 SeedData _baseSeed({Map<String, dynamic> features = const {}}) => SeedData({
       'settings': {
@@ -404,6 +405,119 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('ReadingsPage preserves pending Synaxarium jump across date switch while loading and retryable failures',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      SharedPreferences.setMockInitialValues({});
+      const synaxA = ReadingItem(
+        kind: 'synaxarium',
+        titleAr: 'السنكسار',
+        titleEn: 'Synaxarium',
+        refAr: '28 برمهات',
+        refEn: '28 Baramhat',
+        introAr: '',
+        introEn: '',
+        textAr: 'سنكسار اليوم الأول الفريد.',
+        textEn: 'First day Synaxarium.',
+        conclusionAr: '',
+        conclusionEn: '',
+      );
+      const synaxB = ReadingItem(
+        kind: 'synaxarium',
+        titleAr: 'السنكسار',
+        titleEn: 'Synaxarium',
+        refAr: '29 برمهات',
+        refEn: '29 Baramhat',
+        introAr: '',
+        introEn: '',
+        textAr: 'سنكسار اليوم الثاني الفريد.',
+        textEn: 'Second day Synaxarium.',
+        conclusionAr: '',
+        conclusionEn: '',
+      );
+      final dayA = _sampleReadings(const [synaxA]);
+      final dayBBase = _sampleReadings(const [synaxB]);
+      final dayB = DayReadings(
+        date: '2026-04-07',
+        coptic: '29 برمهات 1742',
+        titleAr: dayBBase.titleAr,
+        titleEn: dayBBase.titleEn,
+        sections: dayBBase.sections,
+        source: dayBBase.source,
+        bibleAr: dayBBase.bibleAr,
+        bibleEn: dayBBase.bibleEn,
+      );
+
+      final completerB = Completer<http.Response>();
+      var failOnce = true;
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        isOffline: () => false,
+        client: MockClient((req) async {
+          if (req.url.path.contains('2026-04-06')) {
+            if (failOnce) {
+              failOnce = false;
+              return http.Response('error', 500);
+            }
+            return http.Response.bytes(utf8.encode(jsonEncode(dayA.toJson())), 200);
+          }
+          if (req.url.path.contains('2026-04-07')) {
+            return completerB.future;
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      final dateNotifier = ValueNotifier<String>('2026-04-06');
+      addTearDown(dateNotifier.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(_baseSeed())),
+            featuresProvider.overrideWithValue(FeatureSettings.defaults),
+            featuresReadyProvider.overrideWithValue(true),
+            nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 4, 6, 10 * 60))),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(
+              body: ValueListenableBuilder<String>(
+                valueListenable: dateNotifier,
+                builder: (_, iso, _) => ReadingsPage(
+                  dateIso: iso,
+                  initialTab: 'synaxarium',
+                  store: store,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Initial load failed (500): Retry button appears and preserves pending Synaxarium jump.
+      final retryBtn = find.byKey(const Key('readingsRetryButton'));
+      expect(retryBtn, findsOneWidget);
+      await tester.tap(retryBtn);
+      await tester.pump();
+      // Immediately switch to Date B before Date A's post-frame Synaxarium jump runs.
+      dateNotifier.value = '2026-04-07';
+      await tester.pump();
+      // Resolve Date B and verify it jumps to Date B's Synaxarium.
+      completerB.complete(http.Response.bytes(utf8.encode(jsonEncode(dayB.toJson())), 200));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('سنكسار اليوم الثاني الفريد'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('TopEventCard surfaces 1-tap Synaxarium button for commemorations and navigates to ?tab=synaxarium',
         (tester) async {
       String? navigatedTo;
@@ -537,6 +651,54 @@ void main() {
       expect(find.byKey(const ValueKey('subtype-wedding')), findsOneWidget);
       expect(find.byKey(const ValueKey('subtype-condolence')), findsOneWidget);
     });
+
+    testWidgets('_QuickContacts hides Hall Booking shortcut when stored contact settings have no visible booking category',
+        (tester) async {
+      tester.view.physicalSize = const Size(420, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      const noBookingSettings = ContactSettings([
+        ContactCategory(slot: 'c1', labelAr: 'استفسار عام', labelEn: 'General inquiry', order: 10),
+        ContactCategory(
+          slot: 'c2',
+          labelAr: 'حجز قاعة',
+          labelEn: 'Hall booking',
+          kind: ContactKinds.booking,
+          on: false,
+          order: 20,
+          subtypes: [ContactSubtype('wedding', 'فرح', 'Wedding')],
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(_baseSeed())),
+            featuresProvider.overrideWithValue(FeatureSettings.defaults),
+            featuresReadyProvider.overrideWithValue(true),
+            contactSettingsProvider.overrideWith((_) => Stream.value(noBookingSettings)),
+            nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 5, 4, 10 * 60))),
+            installSettingsProvider.overrideWithValue(const InstallSettings(enabled: false)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const AppShell(location: '/', child: HomePage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final quickCard = find.byKey(const Key('homeQuickContactsCard'));
+      await tester.scrollUntilVisible(quickCard, 300, scrollable: find.byType(Scrollable).first);
+      await tester.pumpAndSettle();
+
+      expect(quickCard, findsOneWidget);
+      expect(find.byKey(const Key('quickBookHallButton')), findsNothing);
+    });
   });
 
   group('Requirement 4 — Live release manifest APK resolution', () {
@@ -622,6 +784,12 @@ void main() {
       await tester.pumpAndSettle();
 
       // arm32-only manifest via async loadReleaseManifest with empty settings.androidUrl
+      final launchCalls = <Map<Object?, Object?>>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments;
+        if (args is Map) launchCalls.add(Map<Object?, Object?>.from(args));
+        return true;
+      });
       launched.clear();
       unawaited(launchInstallEntry(
         ctx,
@@ -630,7 +798,9 @@ void main() {
         loadReleaseManifest: () async => arm32OnlyManifest,
       ));
       await tester.pumpAndSettle();
-      expect(launched, ['https://github.com/Kerollosmm/church-portal/releases/download/v2.5.0/app-arm32.apk']);
+      expect(launchCalls.map((c) => c['url']).toList(), [
+        'https://github.com/Kerollosmm/church-portal/releases/download/v2.5.0/app-arm32.apk',
+      ]);
       expect(find.text('دليل تثبيت تطبيق الكنيسة (APK)'), findsOneWidget);
     });
 

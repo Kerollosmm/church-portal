@@ -82,7 +82,9 @@ Future<void> launchInstallEntry(
           : settings.androidUrl32;
       final mainSizeMb = mainAsset != null ? releaseApkSizeMb(mainAsset.size) : settings.apkSizeMb;
       final olderSizeMb = olderAsset != null ? releaseApkSizeMb(olderAsset.size) : settings.apkSize32Mb;
-      openUrl(resolveInstallUrl(resolvedAndroidUrl, Uri.base));
+      // Use same-tab navigation (`_self`) so an async manifest lookup never
+      // loses browser user activation and triggers a popup blocker on web.
+      openUrl(resolveInstallUrl(resolvedAndroidUrl, Uri.base), sameTab: true);
       final hasOlder = olderUrl.trim().isNotEmpty;
       await _loadInstallGuide(
         context,
@@ -90,7 +92,7 @@ Future<void> launchInstallEntry(
           c,
           apkSizeMb: mainSizeMb > 0 ? mainSizeMb : null,
           olderApkSizeMb: hasOlder && olderSizeMb > 0 ? olderSizeMb : null,
-          onDownloadOlder: hasOlder ? () => openUrl(resolveInstallUrl(olderUrl, Uri.base)) : null,
+          onDownloadOlder: hasOlder ? () => openUrl(resolveInstallUrl(olderUrl, Uri.base), sameTab: true) : null,
         ),
         onLoadingChanged: onLoadingChanged,
         handle: handle,

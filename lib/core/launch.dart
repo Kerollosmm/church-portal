@@ -146,7 +146,7 @@ bool _isHttpUri(Uri? uri) =>
     (uri.scheme == 'http' || uri.scheme == 'https') &&
     uri.host.isNotEmpty;
 
-Future<void> openUrl(String url) async {
+Future<void> openUrl(String url, {bool sameTab = false}) async {
   final t = url.trim();
   if (t.isEmpty) return;
   var uri = Uri.tryParse(t);
@@ -163,7 +163,7 @@ Future<void> openUrl(String url) async {
   await launchUrl(
     uri,
     mode: external ? LaunchMode.externalApplication : LaunchMode.platformDefault,
-    webOnlyWindowName: external ? '_blank' : '_self',
+    webOnlyWindowName: (external && !sameTab) ? '_blank' : '_self',
   );
 }
 

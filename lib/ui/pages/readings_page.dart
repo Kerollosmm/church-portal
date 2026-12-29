@@ -216,11 +216,18 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   static bool _isSynaxariumTab(String? tab) => tab?.trim().toLowerCase() == 'synaxarium';
 
-  void _schedulePendingSynaxariumJump() {
+  void _schedulePendingSynaxariumJump({int? generation}) {
+    final targetGeneration = generation ?? _loadGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_pendingSynaxariumJump || _selectedTab != 0) return;
+      if (!mounted ||
+          !_pendingSynaxariumJump ||
+          _selectedTab != 0 ||
+          _isLoading ||
+          targetGeneration != _loadGeneration) {
+        return;
+      }
       final readings = _readings;
-      if (readings == null) return;
+      if (readings == null || readings.date != _currentIso) return;
       _pendingSynaxariumJump = false;
       final outline = _memoizedOutline(readings).$1;
       ReadingsOutlineEntry? synaxEntry;
@@ -271,8 +278,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       }
       if (_isSynaxariumTab(widget.initialTab)) {
         _pendingSynaxariumJump = true;
-        if (!dateOrStoreChanged && !_isLoading && _readings != null) {
-          _schedulePendingSynaxariumJump();
+        if (!dateOrStoreChanged && !_isLoading && _readings != null && _readings!.date == _currentIso) {
+          _schedulePendingSynaxariumJump(generation: _loadGeneration);
         }
       } else {
         _pendingSynaxariumJump = false;
@@ -585,10 +592,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             _isLoading = false;
           });
           if (_pendingSynaxariumJump) {
-            _schedulePendingSynaxariumJump();
+            _schedulePendingSynaxariumJump(generation: generation);
           }
         case ReadingsNotAvailable():
-          _pendingSynaxariumJump = false;
           setState(() {
             _readings = null;
             _fromCache = false;
@@ -596,7 +602,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             _isLoading = false;
           });
         case ReadingsNetworkError():
-          _pendingSynaxariumJump = false;
           setState(() {
             _readings = null;
             _fromCache = false;
@@ -626,6 +631,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     if (router != null) {
       _syncRoute(iso: targetIso);
     } else {
+      _pendingSynaxariumJump = false;
       setState(() {
         _currentDate = target;
         _dateValid = true;
@@ -692,6 +698,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   void _selectTab(int tab) {
     if (_selectedTab == tab) return;
+    _pendingSynaxariumJump = false;
     if (tab == 1) {
       ref.read(readerFocusModeProvider.notifier).setFocus(false);
     }

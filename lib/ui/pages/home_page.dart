@@ -9,6 +9,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/bidi.dart';
+import '../../domain/booking_policy.dart';
 import '../../domain/custom_content.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
@@ -17,6 +18,7 @@ import '../../domain/models.dart';
 import '../../domain/reminders.dart' show isoDate;
 import '../../domain/season_verses.dart';
 import '../../domain/share.dart';
+import '../../state/contact_providers.dart' show contactSettingsProvider;
 import '../../state/providers.dart';
 import '../widgets/a11y.dart';
 import '../widgets/cards.dart';
@@ -1271,7 +1273,17 @@ class _QuickContacts extends ConsumerWidget {
         final narrow = MediaQuery.sizeOf(context).width < 600;
         final features = ref.watch(featuresProvider);
         final contactEnabled = features.routeEnabled('/contact');
-        final hallBookingEnabled = contactEnabled && features.enabled(Sections.contactForm);
+        final contactFormEnabled = contactEnabled && features.enabled(Sections.contactForm);
+        final effectiveContact = contactFormEnabled
+            ? effectiveContactSettings(
+                stored: ref.watch(contactSettingsProvider).value,
+                weddingBookingOff: features.weddingBookingOff,
+                seasons: ref.watch(seasonsProvider).value ?? const <Season>[],
+                now: ref.watch(seasonsScheduleNowProvider),
+              )
+            : null;
+        final hallBookingEnabled =
+            effectiveContact != null && effectiveContact.visible.any((c) => c.isBooking);
         final actionStyle = OutlinedButton.styleFrom(
           foregroundColor: pal.primary,
           backgroundColor: pal.dark ? pal.primary.withValues(alpha: 0.14) : poster.parchmentSurface,
