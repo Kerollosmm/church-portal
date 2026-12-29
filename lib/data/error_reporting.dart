@@ -139,6 +139,7 @@ class ErrorReporting {
     debugWrapPreInitTransport = null;
     debugInitFuture = null;
     debugLastFlushFuture = null;
+    debugWaitBeforeInit = null;
     debugWebHost = null;
     _pendingCaptures.clear();
   }

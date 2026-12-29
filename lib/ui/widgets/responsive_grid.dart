@@ -58,22 +58,38 @@ Widget _buildEqualHeightRow(
   );
 }
 
+MainAxisAlignment _mainAxisAlignment(WrapAlignment alignment) => switch (alignment) {
+      WrapAlignment.start => MainAxisAlignment.start,
+      WrapAlignment.end => MainAxisAlignment.end,
+      WrapAlignment.center => MainAxisAlignment.center,
+      WrapAlignment.spaceBetween => MainAxisAlignment.spaceBetween,
+      WrapAlignment.spaceAround => MainAxisAlignment.spaceAround,
+      WrapAlignment.spaceEvenly => MainAxisAlignment.spaceEvenly,
+    };
+
+bool _isSpreadAlignment(WrapAlignment alignment) =>
+    alignment == WrapAlignment.spaceBetween ||
+    alignment == WrapAlignment.spaceAround ||
+    alignment == WrapAlignment.spaceEvenly;
+
 Widget _buildNaturalRow(
   List<Widget> slice,
   double itemWidth, {
   required double spacing,
   required WrapAlignment alignment,
-}) =>
-    Row(
-      mainAxisAlignment: alignment == WrapAlignment.center ? MainAxisAlignment.center : MainAxisAlignment.start,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var j = 0; j < slice.length; j++) ...[
-          if (j > 0) SizedBox(width: spacing),
-          SizedBox(width: itemWidth, child: slice[j]),
-        ],
+}) {
+  final spread = _isSpreadAlignment(alignment);
+  return Row(
+    mainAxisAlignment: _mainAxisAlignment(alignment),
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      for (var j = 0; j < slice.length; j++) ...[
+        if (j > 0 && !spread) SizedBox(width: spacing),
+        SizedBox(width: itemWidth, child: slice[j]),
       ],
-    );
+    ],
+  );
+}
 
 /// Responsive grid of cards: 1 column on phones, 2 on tablets, 3 on desktop
 /// (see [gridColumns]). Cards keep their own height by default (they size to

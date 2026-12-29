@@ -178,6 +178,33 @@ class _EducationPageState extends ConsumerState<EducationPage> {
     );
   }
 
+  List<Meeting>? _lastMeetings;
+  DateTime? _lastCairoDate;
+  String? _lastFilterKey;
+  bool _lastHasCurrentMeetings = false;
+  EducationFilterResult? _lastFilterResult;
+
+  ({bool hasCurrent, EducationFilterResult result}) _memoizedEducation(
+    List<Meeting> list,
+    DateTime cairoDate,
+    DateTime cairoNow,
+    int todayWeekday,
+  ) {
+    if (!identical(list, _lastMeetings) || _lastCairoDate != cairoDate || _lastFilterKey != _filter) {
+      final current = list.where((m) => isMeetingCurrent(m, cairoNow)).toList();
+      _lastMeetings = list;
+      _lastCairoDate = cairoDate;
+      _lastFilterKey = _filter;
+      _lastHasCurrentMeetings = current.isNotEmpty;
+      _lastFilterResult = filterEducationMeetings(
+        current,
+        todayWeekday: todayWeekday,
+        selectedFilter: _filter,
+      );
+    }
+    return (hasCurrent: _lastHasCurrentMeetings, result: _lastFilterResult!);
+  }
+
   @override
   Widget build(BuildContext context) {
     final cairoDate = ref.watch(cairoDateProvider);
@@ -187,10 +214,11 @@ class _EducationPageState extends ConsumerState<EducationPage> {
     // FR-E-03: meetings held today (Cairo calendar) get a "Today" badge.
     final todayWeekday = cairoNow.weekday;
     final eager = (widget.highlightId ?? '').isNotEmpty;
-    bool isCurrent(Meeting m) => isMeetingCurrent(m, cairoNow);
-    final linked = meetings != null && !meetings.any(isCurrent)
+    final computed = meetings != null ? _memoizedEducation(meetings, cairoDate, cairoNow, todayWeekday) : null;
+    final linked = computed != null && !computed.hasCurrent
         ? linkedBuiltInState(ref, BuiltInSections.meetings)
         : (waiting: false, hasPages: false);
+    final holyWeek = isHolyWeekDate(cairoNow);
     return PageBody(
       eager: eager,
       header: CustomizablePageHeader(
@@ -202,19 +230,15 @@ class _EducationPageState extends ConsumerState<EducationPage> {
       ),
       sliverBuilder: (context, maxWidth) => [
         sliverBox(const PageIntro(pageKey: CustomizablePages.education), revealKey: 'education-intro'),
-        if (isHolyWeekDate(cairoNow)) SliverToBoxAdapter(child: _buildPausedNotice(context)),
+        if (holyWeek) SliverToBoxAdapter(child: _buildPausedNotice(context)),
         ...asyncSlivers<List<Meeting>>(
           value: meetingsAsync,
           linked: linked,
           onRetry: () => ref.invalidate(meetingsProvider),
-          isEmpty: (d) => !d.any(isCurrent),
+          isEmpty: (_) => !(computed?.hasCurrent ?? false),
           loading: const SkeletonList(count: 6),
-          data: (list) {
-            final result = filterEducationMeetings(
-              list.where(isCurrent),
-              todayWeekday: todayWeekday,
-              selectedFilter: _filter,
-            );
+          data: (_) {
+            final result = computed!.result;
             return [
               if (result.showFilterBar) SliverToBoxAdapter(child: _buildFilterBar(context, result)),
               for (final section in result.sections)

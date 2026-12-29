@@ -462,6 +462,54 @@ void _registerRaceTests() {
         db.dispose();
       });
     });
+
+    test('cache-only snapshot arriving first does not abort REST race for church or features', () {
+      fakeAsync((async) {
+        final db = _FakeFirestore();
+        final store = _FakeBootstrapStore();
+        final cache = WebBootstrapCache(store: store, now: () => DateTime.utc(2026, 12, 20, 8, 0));
+        final churchRest = Completer<Map<String, dynamic>?>();
+        final featuresRest = Completer<Map<String, dynamic>?>();
+        var abortedChurch = false;
+        var abortedFeatures = false;
+
+        final repo = FirestoreRepository(
+          db,
+          _testSeed(),
+          bootstrapCache: cache,
+          bootstrapRestFetch: (doc, {abort}) {
+            if (doc == BootstrapDoc.church) {
+              abort?.attach(() => abortedChurch = true);
+              return churchRest.future;
+            }
+            abort?.attach(() => abortedFeatures = true);
+            return featuresRest.future;
+          },
+        );
+
+        final sGot = <ChurchSettings>[];
+        final fGot = <FeatureSettings>[];
+        final sSub = repo.settings().listen(sGot.add);
+        final fSub = repo.features().listen(fGot.add);
+        async.flushMicrotasks();
+
+        // Provisional cache-only snapshots (e.g. cold IndexedDB miss) must not abort REST.
+        db.emitDoc(BootstrapDoc.church, _FakeDocSnap(exists: false, isFromCache: true));
+        db.emitDoc(BootstrapDoc.features, _FakeDocSnap(exists: false, isFromCache: true));
+        async.flushMicrotasks();
+
+        expect((abortedChurch, abortedFeatures), (false, false));
+
+        churchRest.complete(const {'nameAr': 'مجمع REST', 'nameEn': 'REST After Cache Miss'});
+        featuresRest.complete(const {'bannerEnabled': true, 'bannerEn': 'REST Banner'});
+        async.flushMicrotasks();
+
+        expect((sGot.single.nameEn, fGot.single.bannerEn), ('REST After Cache Miss', 'REST Banner'));
+        sSub.cancel();
+        fSub.cancel();
+        db.dispose();
+      });
+    });
   });
 }
 

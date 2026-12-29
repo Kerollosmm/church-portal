@@ -3301,6 +3301,78 @@ void main() {
       expect(store.calls, hasLength(1));
       expect(find.text(readingsPageStrings['readingsNotAvailable']![0]), findsOneWidget);
     });
+
+    testWidgets('#31 readingsOfflineStatusBadge sets excludeSemantics so label replaces visible child text',
+        (tester) async {
+      final sem = tester.ensureSemantics();
+      try {
+        final fixedNow = CairoTime.at(2026, 11, 8, 10 * 60).toUtc();
+        final readings = DayReadings.fromJson(sampleFixture);
+        SharedPreferences.setMockInitialValues({
+          '${ReadingsStore.prefix}2026-11-08': jsonEncode(sampleFixture),
+        });
+        final store = _ScriptedReadingsStore([ReadingsLoaded(readings, fromCache: true)]);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              installEnvProvider.overrideWithValue(FakeInstallEnv()),
+              nowProvider.overrideWith((_) => Stream.value(fixedNow)),
+              readingsStoreProvider.overrideWithValue(store),
+            ],
+            child: MaterialApp(
+              locale: const Locale('ar'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: buildTheme(const Locale('ar')),
+              home: const Scaffold(body: ReadingsPage(dateIso: '2026-11-08')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final badgeFinder = find.byKey(const Key('readingsOfflineStatusBadge'));
+        expect(badgeFinder, findsOneWidget);
+        final badgeSemantics = tester.widget<Semantics>(
+          find.ancestor(of: badgeFinder, matching: find.byType(Semantics)).first,
+        );
+        expect(badgeSemantics.excludeSemantics, isTrue);
+        final semData = tester.getSemantics(badgeFinder).getSemanticsData();
+        expect('محفوظ بدون إنترنت'.allMatches(semData.label).length, 1);
+      } finally {
+        sem.dispose();
+      }
+    });
+
+    testWidgets('#30 jump bar extent clamps text scaling at 2.0x when OS scale is 5.0x', (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(400, 800);
+
+      Future<double> measureJumpBarHeight(double textScale) async {
+        tester.platformDispatcher.textScaleFactorTestValue = textScale;
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey('jump-bar-scale-$textScale'),
+            overrides: [installEnvProvider.overrideWithValue(FakeInstallEnv())],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: appLocalizationsDelegates,
+              theme: buildTheme(const Locale('en')),
+              home: const Scaffold(body: ReadingsPage(dateIso: '2026-11-08')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        return tester.getSize(find.byKey(const Key('readingsJumpBar'))).height;
+      }
+
+      final heightAt2x = await measureJumpBarHeight(2.0);
+      final heightAt5x = await measureJumpBarHeight(5.0);
+      expect(heightAt5x, closeTo(heightAt2x, 0.01));
+    });
   });
 }
 

@@ -375,28 +375,36 @@ void _registerFeatureGateFrame1Tests() {
 
 void _registerDirectSignalTests() {
   group('signalContentPainted direct post-rasterization signaling', () {
-    test('fires ContentReady.signal directly on waitUntilFirstFrameRasterized without post-frame callback', () async {
+    test('queues addPostFrameCallback and requests visual update after waitUntilFirstFrameRasterized resolves',
+        () async {
       ContentReady.resetForTest();
       addTearDown(ContentReady.resetForTest);
 
       final rasterized = Completer<void>();
-      var postFrameCalls = 0;
+      final postFrameCallbacks = <void Function(Duration)>[];
+      var visualUpdateRequests = 0;
 
       signalContentPainted(
         isWeb: true,
         firstFrameRasterized: false,
         waitUntilFirstFrameRasterized: rasterized.future,
-        addPostFrameCallback: (_) => postFrameCalls++,
+        addPostFrameCallback: postFrameCallbacks.add,
+        requestVisualUpdate: () => visualUpdateRequests++,
       );
 
       expect(ContentReady.signalled, isFalse);
-      expect(postFrameCalls, 0);
+      expect(postFrameCallbacks, isEmpty);
+      expect(visualUpdateRequests, 0);
 
       rasterized.complete();
       await Future<void>.delayed(Duration.zero);
 
+      expect(ContentReady.signalled, isFalse);
+      expect(postFrameCallbacks, hasLength(1));
+      expect(visualUpdateRequests, 1);
+
+      postFrameCallbacks.single(Duration.zero);
       expect(ContentReady.signalled, isTrue);
-      expect(postFrameCalls, 0);
     });
 
     test('retains addPostFrameCallback when firstFrameRasterized is already true', () {
@@ -422,21 +430,43 @@ void _registerDirectSignalTests() {
       expect(ContentReady.signalled, isTrue);
     });
 
-    test('ignores stale generation after resetForTest', () async {
+    test('ignores stale generation after resetForTest before rasterization or queued frame', () async {
       ContentReady.resetForTest();
       addTearDown(ContentReady.resetForTest);
 
       final rasterized = Completer<void>();
+      var postFrameCalls = 0;
       signalContentPainted(
         isWeb: true,
         firstFrameRasterized: false,
         waitUntilFirstFrameRasterized: rasterized.future,
+        addPostFrameCallback: (_) => postFrameCalls++,
+        requestVisualUpdate: () {},
       );
 
       ContentReady.resetForTest();
       rasterized.complete();
       await Future<void>.delayed(Duration.zero);
 
+      expect(ContentReady.signalled, isFalse);
+      expect(postFrameCalls, 0);
+
+      // Also guard a post-rasterization reset before the queued post-frame callback runs.
+      final rasterized2 = Completer<void>();
+      final queued = <void Function(Duration)>[];
+      signalContentPainted(
+        isWeb: true,
+        firstFrameRasterized: false,
+        waitUntilFirstFrameRasterized: rasterized2.future,
+        addPostFrameCallback: queued.add,
+        requestVisualUpdate: () {},
+      );
+      rasterized2.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(queued, hasLength(1));
+
+      ContentReady.resetForTest();
+      queued.single(Duration.zero);
       expect(ContentReady.signalled, isFalse);
     });
   });

@@ -13,6 +13,7 @@ import 'package:church_portal/ui/pages/about_page.dart';
 import 'package:church_portal/ui/pages/activities_page.dart';
 import 'package:church_portal/ui/pages/category_page.dart';
 import 'package:church_portal/ui/pages/education_page.dart';
+import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/pages/public_services_page.dart';
 import 'package:church_portal/ui/widgets/highlight_target.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -350,6 +351,132 @@ void _registerListingVirtualizationTests() {
         head: find.byKey(const Key('entry-e-0')),
         tail: find.byKey(const Key('entry-e-35')),
       );
+    });
+
+    testWidgets('#20 PageBody does not re-invoke sliverBuilder on scroll when width is unchanged', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(900, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      var sliverBuilds = 0;
+      await tester.pumpWidget(
+        _app(
+          PageBody(
+            sliverBuilder: (context, maxWidth) {
+              sliverBuilds++;
+              return [
+                SliverList.builder(
+                  itemCount: 40,
+                  itemBuilder: (_, i) => SizedBox(height: 60, child: Text('Row $i')),
+                ),
+              ];
+            },
+          ),
+          const [],
+          const Size(900, 600),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final buildsBeforeScroll = sliverBuilds;
+
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await tester.pumpAndSettle();
+
+      expect(sliverBuilds, buildsBeforeScroll);
+    });
+
+    testWidgets('#22 SliverResponsiveGrid honors WrapAlignment.end and spaceBetween on natural rows', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      Future<List<Rect>> pumpGrid(WrapAlignment alignment) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(const Locale('en')),
+            home: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Scaffold(
+                body: CustomScrollView(
+                  slivers: [
+                    SliverResponsiveGrid(
+                      itemCount: 2,
+                      maxWidth: 1000,
+                      minItemWidth: 280,
+                      maxColumns: 3,
+                      spacing: 16,
+                      equalRowHeights: false,
+                      alignment: alignment,
+                      itemBuilder: (_, i) => SizedBox(key: ValueKey('grid-item-$alignment-$i'), height: 80),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        return [
+          tester.getRect(find.byKey(ValueKey('grid-item-$alignment-0'))),
+          tester.getRect(find.byKey(ValueKey('grid-item-$alignment-1'))),
+        ];
+      }
+
+      final endRects = await pumpGrid(WrapAlignment.end);
+      expect(endRects[1].right, closeTo(1000.0, 0.5));
+      expect(endRects[0].left, greaterThan(100.0));
+
+      final betweenRects = await pumpGrid(WrapAlignment.spaceBetween);
+      expect(betweenRects[0].left, closeTo(0.0, 0.5));
+      expect(betweenRects[1].right, closeTo(1000.0, 0.5));
+      expect(betweenRects[1].left - betweenRects[0].right, greaterThan(200.0));
+
+      final aroundRects = await pumpGrid(WrapAlignment.spaceAround);
+      expect(aroundRects[0].left, greaterThan(50.0));
+      expect(aroundRects[1].left - aroundRects[0].right, closeTo(aroundRects[0].left * 2, 1.0));
+
+      final evenlyRects = await pumpGrid(WrapAlignment.spaceEvenly);
+      expect(evenlyRects[0].left, closeTo(evenlyRects[1].left - evenlyRects[0].right, 1.0));
+    });
+
+    testWidgets('#42 CategoryPage wraps entry and subpage cards in keyed Reveal widgets', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 700));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        _app(
+          const CategoryPage(slug: 'virt-cat'),
+          [
+            rawCategoriesProvider.overrideWith((_) => Stream.value(const [_testCat])),
+            entriesProvider.overrideWith((_) => Stream.value(_manyEntries().take(2).toList())),
+            customPagesProvider.overrideWithValue(
+              AsyncData([
+                CustomPage(
+                  id: 'cp-1',
+                  slug: 'sub-page',
+                  titleAr: 'صفحة فرعية',
+                  titleEn: 'Sub Page',
+                  placement: PagePlacements.section,
+                  categoryId: _testCat.id,
+                  order: 1,
+                  blocks: const [PageBlock(type: 'text', textEn: 'Sub page body')],
+                ),
+              ]),
+            ),
+          ],
+          const Size(1200, 700),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final entryReveal = find.ancestor(
+        of: find.byKey(const Key('entry-e-0')),
+        matching: find.byWidgetPredicate((w) => w.runtimeType.toString() == 'Reveal' && w.key != null),
+      );
+      expect(entryReveal, findsOneWidget);
+
+      final pageReveal = find.ancestor(
+        of: find.text('Sub Page'),
+        matching: find.byWidgetPredicate((w) => w.runtimeType.toString() == 'Reveal' && w.key != null),
+      );
+      expect(pageReveal, findsOneWidget);
     });
   });
 }

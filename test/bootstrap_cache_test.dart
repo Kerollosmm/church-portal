@@ -367,6 +367,111 @@ void _registerBootstrapHydrationTests() {
         db.dispose();
       });
     });
+
+    test('preserves 1-7d bootstrap cache on lie-fi online boot and serves it when revalidation fails', () {
+      fakeAsync((async) {
+        final db = _FakeBootstrapFirestore(stallServerGets: true);
+        final store = _FakeBootstrapStore();
+        var clock = DateTime.utc(2026, 12, 20, 8, 0);
+        final cache = WebBootstrapCache(store: store, now: () => clock);
+        cache.write(BootstrapDoc.church, const {'nameAr': 'مخبأ قديم', 'nameEn': '3-Day Cached Church'});
+        cache.write(BootstrapDoc.features, const {'bannerEnabled': true, 'bannerEn': '3-Day Cached Banner'});
+        clock = clock.add(const Duration(days: 3));
+
+        final churchRest = Completer<Map<String, dynamic>?>();
+        final featuresRest = Completer<Map<String, dynamic>?>();
+        final repo = FirestoreRepository(
+          db,
+          _testSeed(),
+          isOffline: () => false,
+          bootstrapCache: cache,
+          bootstrapRestFetch: (doc, {abort}) => doc == BootstrapDoc.church ? churchRest.future : featuresRest.future,
+        );
+
+        final settingsGot = <ChurchSettings>[];
+        final featureGot = <FeatureSettings>[];
+        final errors = <Object>[];
+        final sSub = repo.settings().listen(settingsGot.add, onError: errors.add);
+        final fSub = repo.features().listen(featureGot.add, onError: errors.add);
+        async.flushMicrotasks();
+
+        // Entry > 24h must remain in storage during revalidation instead of being deleted on read.
+        expect((store.hasDoc(BootstrapDoc.church), store.hasDoc(BootstrapDoc.features)), (true, true));
+        expect((settingsGot.isEmpty, featureGot.isEmpty), (true, true));
+
+        // Simulate lie-fi: REST fails and Firestore never responds before watchdog timeout.
+        churchRest.completeError(StateError('lie-fi rest failed'));
+        featuresRest.complete(null);
+        async.flushMicrotasks();
+
+        expect((store.hasDoc(BootstrapDoc.church), store.hasDoc(BootstrapDoc.features)), (true, true));
+
+        async.elapse(FirestoreRepository.streamWatchdogTimeout);
+
+        expect(errors, isEmpty);
+        expect(settingsGot.last.nameEn, '3-Day Cached Church');
+        expect(featureGot.last.bannerEn, '3-Day Cached Banner');
+        expect(repo.servingSeed.value, isFalse);
+
+        // Live server reconciliation later succeeds and refreshes savedAt.
+        clock = clock.add(const Duration(minutes: 5));
+        db.emitDoc(BootstrapDoc.church, _FakeDocSnap(exists: true, rawData: const {'nameEn': 'Live Reconciled'}));
+        async.flushMicrotasks();
+        expect(settingsGot.last.nameEn, 'Live Reconciled');
+        expect(cache.read(BootstrapDoc.church)?['nameEn'], 'Live Reconciled');
+
+        sSub.cancel();
+        fSub.cancel();
+        db.dispose();
+      });
+
+      // Also verify direct Firestore stream error after REST failure serves preserved 1-7d cache.
+      fakeAsync((async) {
+        final db = _FakeBootstrapFirestore(stallServerGets: true);
+        final store = _FakeBootstrapStore();
+        var clock = DateTime.utc(2026, 12, 20, 8, 0);
+        final cache = WebBootstrapCache(store: store, now: () => clock);
+        cache.write(BootstrapDoc.church, const {'nameEn': 'Stale OnError Church'});
+        cache.write(BootstrapDoc.features, const {'bannerEn': 'Stale OnError Banner'});
+        clock = clock.add(const Duration(days: 2));
+
+        final churchRest = Completer<Map<String, dynamic>?>();
+        final featuresRest = Completer<Map<String, dynamic>?>();
+        final repo = FirestoreRepository(
+          db,
+          _testSeed(),
+          isOffline: () => false,
+          bootstrapCache: cache,
+          bootstrapRestFetch: (doc, {abort}) => doc == BootstrapDoc.church ? churchRest.future : featuresRest.future,
+        );
+
+        final settingsGot = <ChurchSettings>[];
+        final featureGot = <FeatureSettings>[];
+        final errors = <Object>[];
+        final sSub = repo.settings().listen(settingsGot.add, onError: errors.add);
+        final fSub = repo.features().listen(featureGot.add, onError: errors.add);
+        async.flushMicrotasks();
+
+        // Firestore errors first while REST is pending -> holds until REST settles, then serves stale cache.
+        db.emitError(BootstrapDoc.church, StateError('network unreachable'));
+        db.emitError(BootstrapDoc.features, StateError('network unreachable'));
+        async.flushMicrotasks();
+        expect((errors.isEmpty, settingsGot.isEmpty, featureGot.isEmpty), (true, true, true));
+
+        churchRest.complete(null);
+        featuresRest.completeError(StateError('rest timeout'));
+        async.flushMicrotasks();
+
+        expect(errors, isEmpty);
+        expect(settingsGot.single.nameEn, 'Stale OnError Church');
+        expect(featureGot.single.bannerEn, 'Stale OnError Banner');
+        expect((store.hasDoc(BootstrapDoc.church), store.hasDoc(BootstrapDoc.features)), (true, true));
+
+        sSub.cancel();
+        fSub.cancel();
+        db.dispose();
+      });
+    });
   });
 }
 
@@ -615,6 +720,7 @@ class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
       return _FakeDocSnap(exists: false, isFromCache: true);
     }
     db._serverGets[path] = (db._serverGets[path] ?? 0) + 1;
+    if (db.stallServerGets) return Completer<DocumentSnapshot<Map<String, dynamic>>>().future;
     return _FakeDocSnap(exists: false);
   }
 
@@ -623,14 +729,18 @@ class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
 }
 
 class _FakeBootstrapFirestore implements FirebaseFirestore {
+  final bool stallServerGets;
   final Map<String, StreamController<DocumentSnapshot<Map<String, dynamic>>>> _docStreams = {};
   final Map<String, int> _cacheGets = {};
   final Map<String, int> _serverGets = {};
+
+  _FakeBootstrapFirestore({this.stallServerGets = false});
 
   int cacheGets(BootstrapDoc doc) => _cacheGets[_firestorePath(doc)] ?? 0;
   int serverGets(BootstrapDoc doc) => _serverGets[_firestorePath(doc)] ?? 0;
 
   void emitDoc(BootstrapDoc doc, _FakeDocSnap snap) => _streamForPath(_firestorePath(doc)).add(snap);
+  void emitError(BootstrapDoc doc, Object error) => _streamForPath(_firestorePath(doc)).addError(error);
 
   StreamController<DocumentSnapshot<Map<String, dynamic>>> _streamForPath(String path) =>
       _docStreams.putIfAbsent(path, () => StreamController<DocumentSnapshot<Map<String, dynamic>>>.broadcast());

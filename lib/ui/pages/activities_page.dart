@@ -95,6 +95,17 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
     return grouped;
   }
 
+  List<Activity>? _lastActivities;
+  Map<String, List<Activity>> _lastGrouped = const {};
+
+  Map<String, List<Activity>> _memoizedGroupActivities(List<Activity> items) {
+    if (!identical(items, _lastActivities)) {
+      _lastActivities = items;
+      _lastGrouped = _groupActivities(items);
+    }
+    return _lastGrouped;
+  }
+
   Widget _buildCategoryChips(BuildContext context, List<String> categories, String selected) => Padding(
         padding: const EdgeInsets.only(top: Space.s),
         child: Wrap(spacing: 8, runSpacing: 8, children: [
@@ -122,8 +133,12 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
         ]),
       );
 
-  List<Widget> _buildActivitySlivers(BuildContext context, List<Activity> items, double maxWidth, bool eager) {
-    final grouped = _groupActivities(items);
+  List<Widget> _buildActivitySlivers(
+    BuildContext context,
+    Map<String, List<Activity>> grouped,
+    double maxWidth,
+    bool eager,
+  ) {
     final categories = grouped.keys.toList();
     final selected = categories.length >= 2 && categories.contains(_category) ? _category : '';
     final visibleCategories = selected.isEmpty ? categories : [selected];
@@ -165,6 +180,7 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
         ? linkedBuiltInState(ref, BuiltInSections.activities)
         : (waiting: false, hasPages: false);
     final eager = (widget.highlightId ?? '').isNotEmpty;
+    final grouped = activities != null ? _memoizedGroupActivities(activities) : const <String, List<Activity>>{};
     return PageBody(
       eager: eager,
       header: CustomizablePageHeader(
@@ -181,7 +197,7 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
           linked: linked,
           onRetry: () => ref.invalidate(activitiesProvider),
           isEmpty: (d) => d.isEmpty,
-          data: (items) => _buildActivitySlivers(context, items, maxWidth, eager),
+          data: (_) => _buildActivitySlivers(context, grouped, maxWidth, eager),
         ),
       ],
     );
