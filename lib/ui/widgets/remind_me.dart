@@ -26,6 +26,7 @@ Future<void> exportCalendarEventDeferred({
   required String title,
   required DateTime startsAt,
   DateTime? endsAt,
+  int leadMinutes = 15,
   bool recurringWeekly = false,
   DateTime? recurUntil,
   String description = '',
@@ -46,6 +47,7 @@ Future<void> exportCalendarEventDeferred({
         title: title,
         startsAt: startsAt,
         endsAt: endsAt,
+        leadMinutes: leadMinutes,
         recurringWeekly: recurringWeekly,
         recurUntil: recurUntil,
         description: description,
@@ -75,6 +77,12 @@ class RemindMeButton extends ConsumerStatefulWidget {
   /// Inclusive Cairo-day upper bound for weekly recurring calendar exports.
   final DateTime? recurUntil;
 
+  /// Optional chapel/church location threaded into calendar exports inside the sheet.
+  final String location;
+
+  /// Optional event link/description threaded into calendar exports inside the sheet.
+  final String description;
+
   /// When true, renders cream & antique-gold button styling for dark espresso
   /// poster cards.
   final bool onEspresso;
@@ -88,6 +96,8 @@ class RemindMeButton extends ConsumerStatefulWidget {
     this.endsAt,
     this.recurring = false,
     this.recurUntil,
+    this.location = '',
+    this.description = '',
     this.onEspresso = false,
   });
 
@@ -262,6 +272,8 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
           endsAt: endsAt,
           recurring: recurring,
           recurUntil: widget.recurUntil,
+          location: widget.location,
+          description: widget.description,
           existing: existing,
         ),
       );

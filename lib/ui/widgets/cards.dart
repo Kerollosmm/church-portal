@@ -414,16 +414,23 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       spacing: 2,
       runSpacing: 4,
       children: [
-        if (next != null && !nextState.past)
-          RemindMeButton(
-            eventKey: EventKey.liturgy(l.id),
-            occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
-            title: {'ar': l.nameAr, 'en': l.nameEn},
-            startsAt: next,
-            endsAt: l.startMinutes == null ? null : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
-            recurring: isWeekly,
-            recurUntil: effectiveRecurUntil,
-          ),
+        if (next != null && !nextState.past) ...[
+          Builder(builder: (context) {
+            final f = ref.read(featuresProvider);
+            final settings = f.enabled(Sections.contactInfo) ? ref.read(settingsProvider).value : null;
+            return RemindMeButton(
+              eventKey: EventKey.liturgy(l.id),
+              occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
+              title: {'ar': l.nameAr, 'en': l.nameEn},
+              startsAt: next,
+              endsAt: l.startMinutes == null ? null : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
+              recurring: isWeekly,
+              recurUntil: effectiveRecurUntil,
+              location: calendarLocation(context, settings, place: servicePlace(context, f.programOptions, l)),
+              description: shareableUrlForPath(_liturgyTargetPath(l), english: !context.isAr),
+            );
+          }),
+        ],
         WhatsAppShareAction.icon(
           key: ValueKey('liturgyWhatsappShare-${l.id}'),
           title: title,
@@ -864,6 +871,8 @@ class NextMassCard extends ConsumerWidget {
           endsAt: n.end,
           recurring: isWeekly,
           recurUntil: recurUntil,
+          location: calendarData.location,
+          description: calendarData.description,
           onEspresso: true,
         ),
         WhatsAppShareAction(

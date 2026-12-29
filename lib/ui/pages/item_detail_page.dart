@@ -789,6 +789,8 @@ class _DetailView extends ConsumerWidget {
           endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(e.end)),
           recurring: true,
           recurUntil: e.validUntil,
+          location: calendarLocation(context, settings),
+          description: url,
         ),
       if (e.onSite && settings != null && _hasDestination(settings))
         ActionChipButton(

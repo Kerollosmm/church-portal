@@ -565,6 +565,8 @@ class TopEventCard extends ConsumerWidget {
             startsAt: startsAt,
             endsAt: parseHm(ev.end) == null ? null : endsAt,
             recurring: false,
+            location: calendarData.location,
+            description: calendarData.description,
           ),
         ]));
       }
@@ -594,6 +596,8 @@ class TopEventCard extends ConsumerWidget {
           endsAt: o.end,
           recurring: isWeekly,
           recurUntil: recurUntil,
+          location: calendarData.location,
+          description: calendarData.description,
         ),
       ]));
     } else {

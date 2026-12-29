@@ -30,6 +30,10 @@ const Map<String, List<String>> reminderSheetStrings = {
   'remindSheetTitle': ['تذكير بموعد', 'Event reminder'],
   'remindLeadPrompt': ['متى تحب أن نذكّرك؟', 'When would you like to be reminded?'],
   'remindLeadPast': ['(فات موعد التنبيه)', '(Reminder time has passed)'],
+  'remindLeadWebTooSoon': [
+    '(يحتاج \u206640\u2069 دقيقة على الأقل — استخدم التقويم بالأسفل)',
+    '(Needs at least 40 min — use calendar below)',
+  ],
   'remindOccurrenceSingle': ['هذه المرة فقط', 'This time only'],
   'remindOccurrenceEvery': ['كل مرة (تكرار)', 'Every time (recurring)'],
   'remindWebDelayNotice': [
@@ -58,6 +62,10 @@ const Map<String, List<String>> reminderSheetStrings = {
     'Reminder saved on this device, but browser notifications could not be enabled right now; try again from Notification settings.',
   ],
   'remindNoLeadLeft': ['فاتت كل مواعيد التنبيه لهذه المرة.', 'All reminder times for this occurrence have passed.'],
+  'remindNoLeadWebWindow': [
+    'تحتاج إشعارات المتصفح إلى \u206640\u2069 دقيقة على الأقل قبل موعد التنبيه — استخدم أزرار التقويم أعلاه للتنبيه في الموعد بالضبط.',
+    'Browser notifications need at least 40 minutes of advance notice — use the calendar buttons above for an exact-time alert.',
+  ],
   'remindPausedNoticeDefault': [
     'الإشعارات غير مفعّلة على هذا الجهاز — لن يصلك التنبيه حتى تسمح بها.',
     'Notifications are off on this device — alerts will not fire until enabled.',
@@ -95,6 +103,8 @@ Future<void> showReminderSheet(
   DateTime? endsAt,
   bool recurring = false,
   DateTime? recurUntil,
+  String location = '',
+  String description = '',
   Reminder? existing,
   bool? isWeb,
 }) {
@@ -110,6 +120,8 @@ Future<void> showReminderSheet(
       endsAt: endsAt,
       recurring: recurring,
       recurUntil: recurUntil,
+      location: location,
+      description: description,
       existing: existing,
       isWeb: isWeb,
     ),
@@ -124,6 +136,7 @@ Future<void> exportCalendarEvent({
   required String title,
   required DateTime startsAt,
   DateTime? endsAt,
+  int leadMinutes = 15,
   bool recurringWeekly = false,
   DateTime? recurUntil,
   String description = '',
@@ -137,7 +150,7 @@ Future<void> exportCalendarEvent({
       title: title,
       startsAt: startsAt,
       endsAt: endsAt,
-      leadMinutes: 15,
+      leadMinutes: leadMinutes,
       recurringWeekly: recurringWeekly,
       recurUntil: recurUntil,
       description: description,
@@ -169,6 +182,8 @@ class _ReminderConfigSheet extends ConsumerStatefulWidget {
   final DateTime? endsAt;
   final bool recurring;
   final DateTime? recurUntil;
+  final String location;
+  final String description;
   final Reminder? existing;
   final bool? isWeb;
 
@@ -180,6 +195,8 @@ class _ReminderConfigSheet extends ConsumerStatefulWidget {
     this.endsAt,
     this.recurring = false,
     this.recurUntil,
+    this.location = '',
+    this.description = '',
     this.existing,
     this.isWeb,
   });
@@ -257,25 +274,28 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     );
   }
 
-  bool _leadPast(int lead, DateTime now) {
-    if (_every) return false;
+  _LeadAvailability _leadAvailability(int lead, DateTime now) {
+    if (_every) return _LeadAvailability.available;
     if (widget.startsAt.subtract(Duration(minutes: lead)).isBefore(now)) {
-      return true;
+      return _LeadAvailability.past;
     }
     final web = widget.isWeb ?? kIsWeb;
-    if (web) {
-      return isWebLeadTooSoon(startsAt: widget.startsAt, lead: lead, now: now);
+    if (web && isWebLeadTooSoon(startsAt: widget.startsAt, lead: lead, now: now)) {
+      return _LeadAvailability.webTooSoon;
     }
-    return false;
+    return _LeadAvailability.available;
   }
 
-  int _pastLeadsMask(List<int> leads, DateTime now) {
+  int _leadAvailabilityMask(List<int> leads, DateTime now) {
     var mask = 0;
     for (var i = 0; i < leads.length; i++) {
-      mask |= _leadPast(leads[i], now) ? (1 << i) : 0;
+      mask |= _leadAvailability(leads[i], now).index << (i * 2);
     }
     return mask;
   }
+
+  _LeadAvailability _availabilityAt(int mask, int index) =>
+      _LeadAvailability.values[(mask >> (index * 2)) & 0x3];
 
   void _setEvery(bool value) {
     final pushSettings = ref.read(pushSettingsProvider);
@@ -306,11 +326,18 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     final canWebEnable = !web || pushSettings.canRequestPermission || perm == 'granted';
     final canRequestOrEnable = !isBlocked && !deliveryActive && canWebEnable;
     final leads = pushSettings.reminderLeads;
-    final pastMask = ref.watch(nowProvider.select((n) => _pastLeadsMask(leads, n.value ?? DateTime.now())));
+    final availMask = ref.watch(nowProvider.select((n) => _leadAvailabilityMask(leads, n.value ?? DateTime.now())));
     // Saveable only with an offered lead whose fire time is still ahead.
     final lead = _selectedLead;
     final selectedIdx = lead == null ? -1 : leads.indexOf(lead);
-    final canSave = selectedIdx >= 0 && (pastMask & (1 << selectedIdx)) == 0;
+    final canSave = selectedIdx >= 0 && _availabilityAt(availMask, selectedIdx) == _LeadAvailability.available;
+    var hasAvailableLead = false;
+    var hasWebTooSoonLead = false;
+    for (var i = 0; i < leads.length; i++) {
+      final state = _availabilityAt(availMask, i);
+      if (state == _LeadAvailability.available) hasAvailableLead = true;
+      if (state == _LeadAvailability.webTooSoon) hasWebTooSoonLead = true;
+    }
 
     final titleText = context.pick(widget.title['ar'] ?? '', widget.title['en'] ?? '');
     final cairoStartsAt = CairoTime.fromInstant(widget.startsAt);
@@ -378,37 +405,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                   const SizedBox(height: 8),
 
                   // Leads list
-                  Column(
-                    children: [
-                      for (final (i, lead) in leads.indexed)
-                        // ignore: deprecated_member_use
-                        RadioListTile<int>(
-                          value: lead,
-                          // ignore: deprecated_member_use
-                          groupValue: _selectedLead,
-                          title: Row(
-                            children: [
-                              Flexible(
-                                child: Text(leadLabel(lead, context.isAr ? 'ar' : 'en'),
-                                    style: TextStyle(color: (pastMask & (1 << i)) != 0 ? pal.muted : pal.ink)),
-                              ),
-                              if ((pastMask & (1 << i)) != 0) ...[
-                                const SizedBox(width: 8),
-                                Flexible(
-                                  child: Text(
-                                    context.tr('remindLeadPast'),
-                                    style: TextStyle(fontSize: 12, color: pal.muted),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                          activeColor: pal.primary,
-                          // ignore: deprecated_member_use
-                          onChanged: (_enabling || (pastMask & (1 << i)) != 0) ? null : (v) => setState(() => _selectedLead = v),
-                        ),
-                    ],
-                  ),
+                  _buildLeadsList(context, pal, leads: leads, availMask: availMask),
 
                   // Recurring choice
                   if (widget.recurring) ...[
@@ -463,78 +460,18 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
 
                   const SizedBox(height: 14),
 
-                  // Platform delivery line (web: may arrive ~30 min late) —
-                  // shown once a delivery path exists (PR B / PR D).
-                  if (web && kPushDeliveryShipped)
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: pal.surfaceAlt,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: pal.hairline),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            context.tr('remindWebDelayNotice'),
-                            style: TextStyle(fontSize: 12, color: pal.muted, height: 1.5),
-                          ),
-                          if (_selectedLead == 0) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              context.tr('remindLeadZeroNotice'),
-                              style: TextStyle(fontSize: 12, color: pal.alert, height: 1.5),
-                            ),
-                          ],
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              OutlinedButton.icon(
-                                icon: const Icon(Icons.event, size: 16),
-                                label: Text(context.tr('remindGoogleCalendar'), style: const TextStyle(fontSize: 12)),
-                                onPressed: () {
-                                  final gUrl = singleCalendarUrl(
-                                    startsAt: widget.startsAt,
-                                    endsAt: widget.endsAt,
-                                    title: titleText,
-                                    recurringWeekly: _every,
-                                    recurUntil: widget.recurUntil,
-                                  );
-                                  openUrl(gUrl);
-                                },
-                              ),
-                              OutlinedButton.icon(
-                                icon: const Icon(Icons.file_download_outlined, size: 16),
-                                label: Text(context.tr('remindDownloadIcs'), style: const TextStyle(fontSize: 12)),
-                                onPressed: () {
-                                  final ics = buildReminderIcs(
-                                    title: titleText,
-                                    startsAt: widget.startsAt,
-                                    endsAt: widget.endsAt,
-                                    leadMinutes: _selectedLead ?? 15,
-                                    recurringWeekly: _every,
-                                    recurUntil: widget.recurUntil,
-                                  );
-                                  final safeKey = widget.eventKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-                                  downloadIcsFile(
-                                    ics,
-                                    filename: '${safeKey.isEmpty ? 'reminder' : safeKey}.ics',
-                                  );
-                                },
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+                  // Calendar export (cross-platform Google Calendar; Web also
+                  // shows delay notice and .ics download).
+                  _buildCalendarExportSection(context, pal, web: web, titleText: titleText),
 
-                  if (_storageError || pastMask == (1 << leads.length) - 1) ...[
+                  if (_storageError || !hasAvailableLead) ...[
                     const SizedBox(height: 10),
                     Text(
-                      context.tr(_storageError ? 'remindStorageError' : 'remindNoLeadLeft'),
+                      context.tr(
+                        _storageError
+                            ? 'remindStorageError'
+                            : (hasWebTooSoonLead ? 'remindNoLeadWebWindow' : 'remindNoLeadLeft'),
+                      ),
                       key: const Key('remindSheetError'),
                       style: TextStyle(fontSize: 13, color: pal.alert, height: 1.5),
                     ),
@@ -556,6 +493,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                     pal,
                     canSave: canSave,
                     canRequestOrEnable: canRequestOrEnable,
+                    deliveryActive: deliveryActive,
                     web: web,
                     pushEnv: pushEnv,
                     pushSettings: pushSettings,
@@ -565,6 +503,139 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildLeadsList(
+    BuildContext context,
+    OccasionColors pal, {
+    required List<int> leads,
+    required int availMask,
+  }) {
+    return Column(
+      children: [
+        for (final (i, lead) in leads.indexed)
+          Builder(builder: (context) {
+            final availability = _availabilityAt(availMask, i);
+            final unavailable = availability != _LeadAvailability.available;
+            // ignore: deprecated_member_use
+            return RadioListTile<int>(
+              value: lead,
+              // ignore: deprecated_member_use
+              groupValue: _selectedLead,
+              title: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      leadLabel(lead, context.isAr ? 'ar' : 'en'),
+                      style: TextStyle(color: unavailable ? pal.muted : pal.ink),
+                    ),
+                  ),
+                  if (availability == _LeadAvailability.past) ...[
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        context.tr('remindLeadPast'),
+                        style: TextStyle(fontSize: 12, color: pal.muted),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              subtitle: availability == _LeadAvailability.webTooSoon
+                  ? Text(
+                      context.tr('remindLeadWebTooSoon'),
+                      style: TextStyle(fontSize: 12, color: pal.muted, height: 1.4),
+                    )
+                  : null,
+              activeColor: pal.primary,
+              // ignore: deprecated_member_use
+              onChanged: (_enabling || unavailable) ? null : (v) => setState(() => _selectedLead = v),
+            );
+          }),
+      ],
+    );
+  }
+
+  Widget _buildCalendarExportSection(
+    BuildContext context,
+    OccasionColors pal, {
+    required bool web,
+    required String titleText,
+  }) {
+    final buttonStyle = OutlinedButton.styleFrom(minimumSize: const Size(48, 48));
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: pal.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (web && kPushDeliveryShipped) ...[
+            Text(
+              context.tr('remindWebDelayNotice'),
+              style: TextStyle(fontSize: 12, color: pal.muted, height: 1.5),
+            ),
+            if (_selectedLead == 0) ...[
+              const SizedBox(height: 4),
+              Text(
+                context.tr('remindLeadZeroNotice'),
+                style: TextStyle(fontSize: 12, color: pal.alert, height: 1.5),
+              ),
+            ],
+            const SizedBox(height: 8),
+          ],
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                style: buttonStyle,
+                icon: const Icon(Icons.event, size: 16),
+                label: Text(context.tr('remindGoogleCalendar'), style: const TextStyle(fontSize: 12)),
+                onPressed: () {
+                  final gUrl = singleCalendarUrl(
+                    startsAt: widget.startsAt,
+                    endsAt: widget.endsAt,
+                    title: titleText,
+                    details: widget.description,
+                    location: widget.location,
+                    recurringWeekly: _every,
+                    recurUntil: widget.recurUntil,
+                  );
+                  openUrl(gUrl);
+                },
+              ),
+              if (web)
+                OutlinedButton.icon(
+                  style: buttonStyle,
+                  icon: const Icon(Icons.file_download_outlined, size: 16),
+                  label: Text(context.tr('remindDownloadIcs'), style: const TextStyle(fontSize: 12)),
+                  onPressed: () {
+                    final ics = buildReminderIcs(
+                      title: titleText,
+                      startsAt: widget.startsAt,
+                      endsAt: widget.endsAt,
+                      leadMinutes: _selectedLead ?? 15,
+                      recurringWeekly: _every,
+                      recurUntil: widget.recurUntil,
+                      description: widget.description,
+                      location: widget.location,
+                    );
+                    final safeKey = widget.eventKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+                    downloadIcsFile(
+                      ics,
+                      filename: '${safeKey.isEmpty ? 'reminder' : safeKey}.ics',
+                    );
+                  },
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -639,19 +710,66 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     return ref.read(userRemindersProvider.notifier).put(reminder, replacing: widget.existing);
   }
 
-  void _saveReminder(BuildContext context) {
+  Future<void> _saveReminder(
+    BuildContext context, {
+    required bool syncWebPush,
+    required PushEnv pushEnv,
+    required PushSettings pushSettings,
+  }) async {
     if (!_isLeadValid(ref.read(pushSettingsProvider))) return;
-    final result = _putReminder();
-    switch (result) {
-      case ReminderPutResult.ok:
+    if (!syncWebPush) {
+      final result = _putReminder();
+      switch (result) {
+        case ReminderPutResult.ok:
+          Navigator.of(context).pop();
+        case ReminderPutResult.storageError:
+          setState(() => _storageError = true);
+        case ReminderPutResult.full:
+          final messenger = ScaffoldMessenger.of(context);
+          final msg = context.tr('myRemindersMaxReached');
+          Navigator.of(context).pop();
+          messenger.showSnackBar(SnackBar(content: Text(msg)));
+      }
+      return;
+    }
+
+    final lang = context.isAr ? 'ar' : 'en';
+    _container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final syncFailedMsg = context.tr('remindSyncFailed');
+    final maxReachedMsg = context.tr('myRemindersMaxReached');
+    setState(() => _enabling = true);
+
+    try {
+      final saved = _saveLocallyBeforeSync(
+        context,
+        messenger: messenger,
+        maxReachedMsg: maxReachedMsg,
+      );
+      if (!saved) return;
+
+      final outcome = await _syncWebPush(
+        pushEnv,
+        ref.read(webPushBridgeProvider),
+        pushSettings,
+        lang: lang,
+        source: 'reminder_sheet_save',
+        missingTokenOutcome: _ReminderWebSyncOutcome.syncPendingRetry,
+      );
+      if (mounted && context.mounted) {
+        setState(() => _enabling = false);
         Navigator.of(context).pop();
-      case ReminderPutResult.storageError:
-        setState(() => _storageError = true);
-      case ReminderPutResult.full:
-        final messenger = ScaffoldMessenger.of(context);
-        final msg = context.tr('myRemindersMaxReached');
+      }
+      if (outcome == _ReminderWebSyncOutcome.syncPendingRetry) {
+        messenger?.showSnackBar(SnackBar(content: Text(syncFailedMsg)));
+      }
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'notifications', source: 'reminder_sheet_save');
+      if (mounted && context.mounted) {
+        setState(() => _enabling = false);
         Navigator.of(context).pop();
-        messenger.showSnackBar(SnackBar(content: Text(msg)));
+      }
+      messenger?.showSnackBar(SnackBar(content: Text(syncFailedMsg)));
     }
   }
 
@@ -660,6 +778,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     OccasionColors pal, {
     required bool canSave,
     required bool canRequestOrEnable,
+    required bool deliveryActive,
     required bool web,
     required PushEnv pushEnv,
     required PushSettings pushSettings,
@@ -685,8 +804,21 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
 
         final saveBtn = FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-          onPressed: !canSave || _enabling ? null : () => _saveReminder(context),
-          child: Text(context.tr('remindSaveButton')),
+          onPressed: !canSave || _enabling
+              ? null
+              : () => _saveReminder(
+                    context,
+                    syncWebPush: web && deliveryActive,
+                    pushEnv: pushEnv,
+                    pushSettings: pushSettings,
+                  ),
+          child: _enabling
+              ? SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: pal.disabledSpinnerFor()),
+                )
+              : Text(context.tr('remindSaveButton')),
         );
         if (isNarrow && cancelBtn != null) {
           return Column(
@@ -751,7 +883,14 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     final quietBtn = TextButton(
       key: const Key('remindSaveWithoutAlertsBtn'),
       style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-      onPressed: !canSave || _enabling ? null : () => _saveReminder(context),
+      onPressed: !canSave || _enabling
+          ? null
+          : () => _saveReminder(
+                context,
+                syncWebPush: false,
+                pushEnv: pushEnv,
+                pushSettings: pushSettings,
+              ),
       child: Text(context.tr('remindSaveWithoutAlertsBtn'), style: TextStyle(color: pal.muted)),
     );
     return Column(
@@ -772,7 +911,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
   bool _isLeadValid(PushSettings pushSettings) {
     final lead = _selectedLead;
     if (lead == null || !pushSettings.reminderLeads.contains(lead)) return false;
-    return !_leadPast(lead, _readLiveNow());
+    return _leadAvailability(lead, _readLiveNow()) == _LeadAvailability.available;
   }
 
   bool _saveLocallyBeforeSync(
@@ -902,11 +1041,13 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
       return _ReminderWebSyncOutcome.ok;
     }
     try {
-      return await _syncWebPushOnEnable(
+      return await _syncWebPush(
         pushEnv,
         bridge,
         pushSettings,
         lang: lang,
+        source: 'reminder_sheet_enable',
+        missingTokenOutcome: _ReminderWebSyncOutcome.enableFailed,
       );
     } catch (e, st) {
       ErrorReporting.capture(e, st, section: 'notifications', source: 'reminder_sheet_enable');
@@ -936,24 +1077,26 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     } catch (_) {}
   }
 
-  Future<_ReminderWebSyncOutcome> _syncWebPushOnEnable(
+  Future<_ReminderWebSyncOutcome> _syncWebPush(
     PushEnv pushEnv,
     WebPushBridge bridge,
     PushSettings pushSettings, {
     required String lang,
+    required String source,
+    required _ReminderWebSyncOutcome missingTokenOutcome,
   }) async {
     final initialPrefs = ref.read(pushPrefsProvider);
     final initialReminders = ref.read(userRemindersProvider);
     final loaded = await loadDeferredLibraryWithStaleReload(
       loadLibrary: web_push.loadLibrary,
       section: 'notifications',
-      source: 'reminder_sheet_enable',
+      source: source,
       handle: _deferredHandle,
     );
     if (!loaded) {
       return _deferredHandle.isDisposed
           ? _ReminderWebSyncOutcome.dismissed
-          : _ReminderWebSyncOutcome.enableFailed;
+          : missingTokenOutcome;
     }
     final repo = web_push.WebPushRepository.sharedFor(pushEnv, bridge: bridge, now: _readLiveNow);
     if (!repo.canWriteInEnvironment) return _ReminderWebSyncOutcome.ok;
@@ -967,7 +1110,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     }
 
     if (!await _ensureWebToken(pushEnv, bridge, pushSettings)) {
-      return _ReminderWebSyncOutcome.enableFailed;
+      return missingTokenOutcome;
     }
 
     final livePrefs = _readLivePrefs(fallback: prefs);
@@ -984,6 +1127,8 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     return synced ? _ReminderWebSyncOutcome.ok : _ReminderWebSyncOutcome.syncPendingRetry;
   }
 }
+
+enum _LeadAvailability { available, past, webTooSoon }
 
 enum _ReminderWebSyncOutcome { ok, syncPendingRetry, enableFailed, dismissed }
 
