@@ -289,8 +289,16 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   int _deletedLimit = _deletedPageSize;
   ListFilter _filter = ListFilter.all;
   PriestStatusFilter _priestFilter = PriestStatusFilter.all;
+  Stream<List<AdminDoc>> _watchCollectionStream(String name, int limit) =>
+      // Legacy `donations` documents may omit `deletedAt` (outside the
+      // content-collection backfill); `watchBounded` returns them and local
+      // `_isVisibleDoc` filters soft-deleted docs out of the active view.
+      name == 'donations'
+          ? widget.repo.watchBounded(name, limit: limit)
+          : widget.repo.watchActive(name, limit: limit);
+
   late Stream<({int seq, List<AdminDoc> docs})> _stream =
-      _trackStream(widget.def.name, widget.repo.watchActive(widget.def.name, limit: _activeLimit));
+      _trackStream(widget.def.name, _watchCollectionStream(widget.def.name, _activeLimit));
   late Stream<({int seq, List<AdminDoc> docs})>? _entriesStream = widget.def.name == 'categories'
       ? _trackStream('entries', widget.repo.watchActive('entries', limit: _activeLimit))
       : null;
@@ -392,7 +400,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _settledAtStreamSeq.clear();
       _streamSeqByCollection.clear();
       _activeLimit = _activePageSize;
-      _stream = _trackStream(widget.def.name, widget.repo.watchActive(widget.def.name, limit: _activeLimit));
+      _stream = _trackStream(widget.def.name, _watchCollectionStream(widget.def.name, _activeLimit));
       _entriesStream = widget.def.name == 'categories'
           ? _trackStream('entries', widget.repo.watchActive('entries', limit: _activeLimit))
           : null;
@@ -425,7 +433,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   void _loadMoreActive() {
     setState(() {
       _activeLimit += _activePageSize;
-      _stream = _trackStream(widget.def.name, widget.repo.watchActive(widget.def.name, limit: _activeLimit));
+      _stream = _trackStream(widget.def.name, _watchCollectionStream(widget.def.name, _activeLimit));
       if (widget.def.name == 'categories') {
         _entriesStream = _trackStream('entries', widget.repo.watchActive('entries', limit: _activeLimit));
         _pagesStream = _trackStream('pages', widget.repo.watchActive('pages', limit: _activeLimit));
@@ -494,7 +502,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _latestStreamVisible.clear();
       _settledAtStreamSeq.clear();
       _streamSeqByCollection.clear();
-      _stream = _trackStream(widget.def.name, widget.repo.watchActive(widget.def.name, limit: _activeLimit));
+      _stream = _trackStream(widget.def.name, _watchCollectionStream(widget.def.name, _activeLimit));
       _entriesStream = widget.def.name == 'categories'
           ? _trackStream('entries', widget.repo.watchActive('entries', limit: _activeLimit))
           : null;

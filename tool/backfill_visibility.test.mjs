@@ -5,13 +5,11 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { COLLECTIONS, VISIBLE_COLLECTIONS, missingPatch, planBackfill, chunk } = require('./backfill_visibility.js');
 
-test('covers the 10 visible collections, seasons, pages and donations', () => {
+test('covers the 10 visible collections, seasons and pages', () => {
   assert.equal(VISIBLE_COLLECTIONS.length, 10);
-  assert.equal(COLLECTIONS.length, 13);
+  assert.equal(COLLECTIONS.length, 12);
   assert.ok(COLLECTIONS.includes('seasons'));
   assert.ok(COLLECTIONS.includes('pages'));
-  assert.ok(COLLECTIONS.includes('donations'));
-  assert.ok(!VISIBLE_COLLECTIONS.includes('donations'));
   assert.ok(!COLLECTIONS.includes('clinics'));
 });
 
@@ -43,22 +41,6 @@ test('contact_messages backfill adds only deletedAt: null when absent', () => {
     ['contact_messages'],
   );
   assert.deepEqual(planned.counts.contact_messages, { total: 2, missing: 1 });
-  assert.equal(planned.writes.length, 1);
-  assert.deepEqual(planned.writes[0].patch, { deletedAt: null });
-});
-
-test('donations backfill adds only deletedAt: null and never visible: true', () => {
-  const ts = { seconds: 1 };
-  assert.deepEqual(missingPatch('donations', { bankName: 'NBE' }), { deletedAt: null });
-  assert.equal('visible' in missingPatch('donations', { bankName: 'NBE' }), false);
-  assert.equal(missingPatch('donations', { bankName: 'NBE', deletedAt: null }), null);
-  assert.equal(missingPatch('donations', { visible: false, deletedAt: null }), null);
-  assert.equal(missingPatch('donations', { deletedAt: ts }), null);
-  const planned = planBackfill(
-    { donations: [{ id: 'd1', data: { bankName: 'NBE' } }, { id: 'd2', data: { deletedAt: null } }] },
-    ['donations'],
-  );
-  assert.deepEqual(planned.counts.donations, { total: 2, missing: 1 });
   assert.equal(planned.writes.length, 1);
   assert.deepEqual(planned.writes[0].patch, { deletedAt: null });
 });

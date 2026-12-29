@@ -908,5 +908,35 @@ void main() {
         isTrue,
       );
     });
+
+    testWidgets('CollectionListScreen uses watchBounded for donations so legacy docs without deletedAt appear',
+        (tester) async {
+      final repo = _SpyAdminBackend(initialCollections: {
+        'donations': [
+          // Legacy donation doc omitting the `deletedAt` key entirely.
+          AdminDoc('d-legacy', {
+            'titleAr': 'تبرعات الكنيسة',
+            'visible': true,
+          }),
+          // Soft-deleted donation doc must remain hidden from the active list.
+          AdminDoc('d-deleted', {
+            'titleAr': 'تبرع محذوف',
+            'visible': true,
+            'deletedAt': DateTime.utc(2026, 5, 1),
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: collectionById('donations')!, repo: repo, isOwner: true),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(repo.watchBoundedCalls, [('donations', 200)]);
+      expect(repo.watchActiveCalls, isNot(contains('donations')));
+      expect(find.text('تبرعات الكنيسة'), findsOneWidget);
+      expect(find.text('تبرع محذوف'), findsNothing);
+    });
   });
 }

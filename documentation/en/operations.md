@@ -139,7 +139,7 @@ The seed content in `assets/seed/seed.json` is generated deterministically by `t
 | **`--force`** | **Overwrites all documents** and removes retired IDs. | **CRITICAL RISK** | **FORBIDDEN ON PRODUCTION.** Completely wipes non-developer admin edits. |
 
 ### Visibility backfill (`tool/backfill_visibility.js`, #143 / ADR-094)
-Public reads are moving to filtered queries (`visible == true && deletedAt == null`; `active` on `seasons`). Firestore equality filters never match a document that lacks the field, so legacy documents need the keys added once. The script writes **only absent keys** (`deletedAt: null`, `visible: true`, `active: true` on seasons; `deletedAt: null` only on `donations` and `--contact-messages`, never adding `visible: true`) and never changes an existing value, `updatedAt`, or `updatedBy`. It is idempotent.
+Public reads are moving to filtered queries (`visible == true && deletedAt == null`; `active` on `seasons`). Firestore equality filters never match a document that lacks the field, so legacy documents need the keys added once. The script writes **only absent keys** (`deletedAt: null`, `visible: true`, `active: true` on seasons) and never changes an existing value, `updatedAt`, or `updatedBy`. It is idempotent.
 
 Run it on production **only with the owner's explicit OK**, in this order:
 ```bash
