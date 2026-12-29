@@ -8,6 +8,8 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/pages/search_page.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +22,8 @@ void main() {
   _registerLiturgyDeepLinkTests();
   _registerBackToSearchTests();
   _registerChurchInfoAndLayoutTests();
+  _registerEditorialShellTests();
+  _registerSuggestionsAndClampingTests();
 }
 
 Map<String, dynamic> _loadSeedRaw() =>
@@ -245,6 +249,131 @@ void _registerChurchInfoAndLayoutTests() {
   });
 }
 
+void _registerEditorialShellTests() {
+  testWidgets('site-search-field uses InputBorder.none, balanced padding, and outer focus highlight', (tester) async {
+    await _pumpApp(tester, locale: const Locale('ar'), initialRoute: '/search', size: const Size(390, 844));
+
+    final field = tester.widget<TextField>(find.byKey(const Key('site-search-field')));
+    final deco = field.decoration!;
+    expect(deco.filled, isFalse);
+    expect(deco.border, InputBorder.none);
+    expect(deco.enabledBorder, InputBorder.none);
+    expect(deco.focusedBorder, InputBorder.none);
+    expect(deco.contentPadding, const EdgeInsetsDirectional.symmetric(horizontal: 12, vertical: 14));
+    expect(field.autofocus, isFalse);
+
+    final unfocusedRing =
+        tester.widget<DecoratedBox>(find.byKey(const Key('site-search-bar-focus-ring'))).decoration as BoxDecoration;
+    expect(unfocusedRing.border, isNull);
+
+    await tester.tap(find.byKey(const Key('site-search-field')));
+    await tester.pump();
+    final focusedRing =
+        tester.widget<DecoratedBox>(find.byKey(const Key('site-search-bar-focus-ring'))).decoration as BoxDecoration;
+    expect(focusedRing.border, isNotNull);
+  });
+
+  testWidgets('1366px desktop autofocuses empty search and aligns bar and idle/empty cards to 760px', (tester) async {
+    await _pumpApp(tester, locale: const Locale('ar'), initialRoute: '/search', size: const Size(1366, 800));
+
+    final field = tester.widget<TextField>(find.byKey(const Key('site-search-field')));
+    expect(field.autofocus, isTrue);
+
+    final barRect = tester.getRect(find.byKey(const Key('site-search-bar-container')));
+    final idleRect = tester.getRect(find.byKey(const Key('site-search-idle')));
+    expect(barRect.width, closeTo(760, 0.5));
+    expect(idleRect.width, closeTo(760, 0.5));
+    expect(barRect.left, closeTo(idleRect.left, 0.5));
+    expect(barRect.right, closeTo(idleRect.right, 0.5));
+
+    await tester.enterText(find.byKey(const Key('site-search-field')), 'كلمةغيرموجودة999');
+    await tester.pump(const Duration(milliseconds: 300));
+    await _pumpFrames(tester, count: 6);
+
+    final emptyRect = tester.getRect(find.byKey(const Key('site-search-empty')));
+    expect(emptyRect.width, closeTo(760, 0.5));
+    expect(emptyRect.left, closeTo(barRect.left, 0.5));
+  });
+
+  testWidgets('idle /search does not subscribe to seasonsProvider', (tester) async {
+    var seasonsReads = 0;
+    tester.view.physicalSize = const Size(1366, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final effectiveRepo = _FixtureSearchRepo(SeedData(_loadSeedRaw()));
+    final container = ProviderContainer(overrides: [
+      repositoryProvider.overrideWithValue(effectiveRepo),
+      localeProvider.overrideWith(() => _FixedLocale(const Locale('ar'))),
+      seasonsProvider.overrideWith((ref) {
+        seasonsReads++;
+        return Stream.value(const <Season>[]);
+      }),
+    ]);
+    addTearDown(container.dispose);
+    final router = GoRouter(
+      initialLocation: '/search',
+      routes: [
+        GoRoute(
+          path: '/search',
+          builder: (_, _) => const Scaffold(body: SearchPage()),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: buildTheme(const Locale('ar')),
+        routerConfig: router,
+      ),
+    ));
+    await _pumpFrames(tester, count: 16);
+
+    expect(find.byKey(const Key('site-search-idle')), findsOneWidget);
+    expect(seasonsReads, 0);
+  });
+}
+
+void _registerSuggestionsAndClampingTests() {
+  testWidgets('quick suggestions render as PosterDateTab >= 48x48dp and trigger search on tap', (tester) async {
+    await _pumpApp(tester, locale: const Locale('ar'), initialRoute: '/search', size: const Size(390, 844));
+
+    expect(find.byType(ActionChip), findsNothing);
+    for (final id in const ['mass', 'meeting', 'choir', 'nursery', 'priest', 'address']) {
+      final finder = find.byKey(ValueKey('search-suggestion-$id'));
+      expect(finder, findsOneWidget);
+      expect(tester.widget(finder), isA<PosterDateTab>());
+      final size = tester.getSize(finder);
+      expect(size.width, greaterThanOrEqualTo(48));
+      expect(size.height, greaterThanOrEqualTo(48));
+    }
+
+    await tester.tap(find.byKey(const ValueKey('search-suggestion-mass')));
+    await _pumpFrames(tester, count: 10);
+    expect(find.byKey(const Key('site-search-total-count')), findsOneWidget);
+  });
+
+  testWidgets('long search result titles clamp to 2 lines with ellipsis without overflow at 390x844 and 1366x800',
+      (tester) async {
+    for (final size in const [Size(390, 844), Size(1366, 800)]) {
+      await _pumpApp(tester, locale: const Locale('ar'), initialRoute: '/search?q=ZZLongTitleToken', size: size);
+      expect(tester.takeException(), isNull);
+
+      final hitFinder = find.byKey(const ValueKey('search-hit-meeting-search-long-title'));
+      expect(hitFinder, findsOneWidget);
+      final tile = tester.widget<ListTile>(hitFinder);
+      final titleText = tile.title! as Text;
+      expect(titleText.maxLines, 2);
+      expect(titleText.overflow, TextOverflow.ellipsis);
+    }
+  });
+}
+
 class _FixedLocale extends LocaleNotifier {
   final Locale locale;
   _FixedLocale(this.locale);
@@ -310,6 +439,16 @@ class _FixtureSearchRepo extends SeedRepository {
                 stage: 'youth',
                 nameAr: 'اجتماع الشباب',
                 nameEn: 'ZZYouthUnique meeting',
+                hallAr: 'قاعة مكسيموس',
+                hallEn: 'Maximus Hall',
+              ),
+              Meeting(
+                id: 'search-long-title',
+                stage: 'youth',
+                nameAr:
+                    'ZZLongTitleToken اجتماع الشباب الجامعي الأسبوعي لدراسة الكتاب المقدس والترانيم والخدمة الكنسية المستمرة طوال العام في القاعة الكبرى بالكنيسة',
+                nameEn:
+                    'ZZLongTitleToken Weekly University Youth Bible Study Hymns and Parish Service Gathering in the Main Church Hall',
                 hallAr: 'قاعة مكسيموس',
                 hallEn: 'Maximus Hall',
               ),

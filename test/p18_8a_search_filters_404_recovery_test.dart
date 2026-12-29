@@ -259,7 +259,7 @@ void _registerSearchSuggestionAndDeepLinkTests() {
         'massSuggestion': find.byKey(const ValueKey('search-suggestion-mass')).evaluate().length,
         'choirDisabled': find.byKey(const ValueKey('search-suggestion-choir')).evaluate().length,
       }, {
-        'autofocusWhenIdle': true,
+        'autofocusWhenIdle': false,
         'massSuggestion': 1,
         'choirDisabled': 0,
       });
