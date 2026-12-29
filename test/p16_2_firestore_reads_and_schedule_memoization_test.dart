@@ -217,6 +217,7 @@ void _registerAndroidAskTests() {
       expect(mountGrounding, isEmpty);
 
       await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
@@ -279,6 +280,7 @@ void _registerAndroidAskTests() {
       expect(repo.count('liturgies'), 0);
 
       await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
