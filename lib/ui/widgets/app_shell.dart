@@ -1771,25 +1771,26 @@ class _AppDrawer extends ConsumerWidget {
 }
 
 /// Mounts [LiveStreamBanner] inside [AppShell], suppressing its icon-only
-/// motion toggle on Home (`'/'`) whenever [HeroStage] already renders the
-/// labeled [HeroMotionToggle]. Checks `location == '/'` and `liveActive`
-/// before reading [effectiveHeroMotionProvider] so non-Home routes (such as
-/// `/search` and `/ask`) and inactive states never subscribe to
+/// motion toggle on Home (`'/'`) only while [HeroStage]'s labeled
+/// [HeroMotionToggle] is actually visible inside the viewport. As soon as the
+/// visitor scrolls below the hero (or when no animated hero toggle is rendered),
+/// the banner toggle is restored so WCAG 2.2 SC 2.2.2 pause control stays
+/// reachable without scrolling back up. Non-Home routes return
+/// [LiveStreamBanner] directly without listening to hero visibility or
 /// `seasonsProvider`.
-class _ShellLiveStreamBanner extends ConsumerWidget {
+class _ShellLiveStreamBanner extends StatelessWidget {
   final String location;
   const _ShellLiveStreamBanner({required this.location});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     if (location != '/') return LiveStreamBanner(location: location);
-    final t = ref.watch(todaySettingsProvider);
-    final liveActive = ref.watch(nowProvider.select((n) => t.liveBannerOn(n.value ?? DateTime.now(), location)));
-    if (!liveActive) return const SizedBox.shrink();
-    final heroToggleVisible = ref.watch(effectiveHeroMotionProvider) && !reducedMotionOf(context);
-    return LiveStreamBanner(
-      location: location,
-      showMotionToggle: !heroToggleVisible,
+    return ValueListenableBuilder<bool>(
+      valueListenable: heroMotionToggleVisible,
+      builder: (context, heroToggleVisible, _) => LiveStreamBanner(
+        location: location,
+        showMotionToggle: !heroToggleVisible,
+      ),
     );
   }
 }

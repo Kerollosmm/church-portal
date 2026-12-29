@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/semantics.dart' show AttributedString, LocaleStringAttribute;
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +12,33 @@ final ValueNotifier<bool> userMotionPaused = ValueNotifier<bool>(false);
 
 /// Toggles [userMotionPaused] between paused and playing.
 void toggleUserMotionPaused() => userMotionPaused.value = !userMotionPaused.value;
+
+final Set<Object> _visibleHeroMotionToggles = <Object>{};
+
+/// Whether any mounted [HeroStage] currently has its labeled [HeroMotionToggle]
+/// visible inside the viewport. Used by [AppShell] to suppress the duplicate
+/// live-banner pause icon while the hero toggle is on screen and restore it as
+/// soon as the hero scrolls out of view.
+final ValueNotifier<bool> heroMotionToggleVisible = ValueNotifier<bool>(false);
+
+void _syncHeroMotionToggleNotifier() {
+  final next = _visibleHeroMotionToggles.isNotEmpty;
+  if (heroMotionToggleVisible.value != next) heroMotionToggleVisible.value = next;
+}
+
+/// Records whether [owner]'s [HeroMotionToggle] is currently visible inside the
+/// viewport. Safe to call during `dispose()` or layout-time scroll updates.
+void setHeroMotionToggleVisible(Object owner, {required bool visible}) {
+  final changed = visible ? _visibleHeroMotionToggles.add(owner) : _visibleHeroMotionToggles.remove(owner);
+  if (!changed) return;
+  final next = _visibleHeroMotionToggles.isNotEmpty;
+  if (heroMotionToggleVisible.value == next) return;
+  if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncHeroMotionToggleNotifier());
+  } else {
+    heroMotionToggleVisible.value = next;
+  }
+}
 
 /// Effective pause state for user-togglable animations (`_PulseDot` and its
 /// banner toggle): auto-pauses when OS reduced-motion

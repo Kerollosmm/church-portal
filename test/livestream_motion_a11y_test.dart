@@ -346,6 +346,71 @@ void main() {
       expect(_dotOpacity(tester, banner), 1.0);
     });
 
+    testWidgets('1366px desktop Home restores liveStreamMotionToggle when HeroMotionToggle scrolls out of view and re-hides when scrolled back',
+        (tester) async {
+      MotionEnv.debugIsTestOverride = false;
+      tester.view.physicalSize = const Size(1366, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final scrollController = ScrollController();
+      addTearDown(scrollController.dispose);
+
+      await tester.pumpWidget(_wrap(
+        AppShell(
+          location: '/',
+          child: SingleChildScrollView(
+            controller: scrollController,
+            child: const Column(
+              children: [
+                SizedBox(
+                  width: 1366,
+                  height: 420,
+                  child: HeroStage(image: ArtAssets.heroWide, motion: true),
+                ),
+                SizedBox(height: 1600),
+              ],
+            ),
+          ),
+        ),
+        opts: const _WrapOpts(
+          locale: Locale('ar'),
+          media: MediaQueryData(size: Size(1366, 900)),
+          heroMotion: true,
+        ),
+      ));
+      await tester.pump();
+
+      final banner = find.byKey(const Key('liveStreamBanner'));
+      final bannerToggle = find.byKey(const Key('liveStreamMotionToggle'));
+      final heroToggle = find.byKey(const Key('heroMotionToggle'));
+
+      // At scroll offset 0, HeroMotionToggle is visible -> banner toggle is suppressed.
+      expect(heroToggle, findsOneWidget);
+      expect(bannerToggle, findsNothing);
+
+      // Scroll below the hero so HeroMotionToggle leaves the viewport -> banner toggle restores.
+      scrollController.jumpTo(520);
+      await tester.pump();
+      expect(bannerToggle, findsOneWidget);
+      expect(tester.getSize(bannerToggle).width, greaterThanOrEqualTo(48));
+      expect(tester.getSize(bannerToggle).height, greaterThanOrEqualTo(48));
+
+      // Visitor can pause _PulseDot directly from the persistent live banner while scrolled down.
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(_dotOpacity(tester, banner), lessThan(1.0));
+      await tester.tap(bannerToggle);
+      await tester.pump();
+      expect(userMotionPaused.value, isTrue);
+      expect(_dotOpacity(tester, banner), 1.0);
+
+      // Scrolling back to the hero re-hides the banner toggle and keeps HeroMotionToggle in sync.
+      scrollController.jumpTo(0);
+      await tester.pump();
+      expect(bannerToggle, findsNothing);
+      expect(find.descendant(of: heroToggle, matching: find.byIcon(Icons.play_arrow_rounded)), findsOneWidget);
+    });
+
     testWidgets('1366px desktop Home retains liveStreamMotionToggle when HeroMotionToggle is absent (heroMotion: false, Holy Week, or disableAnimations)',
         (tester) async {
       MotionEnv.debugIsTestOverride = false;
