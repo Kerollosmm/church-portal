@@ -11,10 +11,10 @@ import '../../../domain/rules.dart' show normalizeDigits;
 import '../admin_schema.dart';
 import 'admin_input_parsers.dart';
 
-/// Error key for l10n (`required`, `invalid`, `invalidUrl`, `invalidPhone`,
-/// `invalidTime`, `invalidDate`, `invalidSlug`, `outOfRange`, `tooLong`,
-/// `tooManyLines`, `retiredAssistantModel`, `invalidSourceDomains`) or
-/// null when valid.
+/// Error key for l10n (`required`, `invalid`, `invalidUrl`, `invalidPublicUrl`,
+/// `invalidPhone`, `invalidTime`, `invalidDate`, `invalidSlug`, `outOfRange`,
+/// `tooLong`, `tooManyLines`, `retiredAssistantModel`, `invalidSourceDomains`)
+/// or null when valid.
 String _storedFieldValue(FieldDef f, String v) {
   if (f.type == FieldType.phone) return normalizePhoneInput(v);
   if (f.type == FieldType.url && f.allowMediaPath) return normalizeMediaUrlForStorage(v);
@@ -53,7 +53,8 @@ String? _validateTypedField(FieldDef f, String v) => switch (f.type) {
 
 String? _validateUrlField(FieldDef f, String v) {
   if (f.allowMediaPath && isRelativeMediaPath(v)) return null;
-  return isValidUrl(v, allowPath: f.allowPath) ? null : 'invalidUrl';
+  if (isValidUrl(v, allowPath: f.allowPath, publicRouteOnly: f.publicRouteOnly)) return null;
+  return f.publicRouteOnly ? 'invalidPublicUrl' : 'invalidUrl';
 }
 
 String? _validateNumericField(FieldDef f, String v) {

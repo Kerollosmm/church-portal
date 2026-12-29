@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/ui/admin/admin_draft_store.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
@@ -30,6 +31,14 @@ void main() {
     testWidgets(
       'draft restore preserves cover image on pending upload, clears on null delete, keeps raw time, and wires auto-slug',
       _testDraftRestoreCoverTimeAndAutoSlug,
+    );
+    testWidgets(
+      'alerts.link blocks saving non-public relative paths and saves once fixed',
+      _testAlertLinkRejectsUnknownRoute,
+    );
+    testWidgets(
+      'pages.blocks button/link url shows inline error for non-public relative paths before save',
+      _testPageBlockUrlInlineRejectsUnknownRoute,
     );
   });
 
@@ -484,4 +493,76 @@ Future<void> _verifyDraftRawTimeAndAutoSlug(WidgetTester tester, AdminDraftStore
   await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
   expect(savedPage?['slug'], 'church-events');
+}
+
+Future<void> _testAlertLinkRejectsUnknownRoute(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 3000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  Map<String, dynamic>? saved;
+  final def = collectionById('alerts')!;
+  await tester.pumpWidget(adminTestApp(DocEditor(
+    title: 'Add alert',
+    fields: def.fields,
+    def: def,
+    popOnSave: false,
+    onSave: (d) async => saved = d,
+  )));
+
+  await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'تنويه مهم');
+  await tester.enterText(find.byKey(const ValueKey('field-bodyAr')), 'نص التنويه');
+  await tester.tap(find.byKey(const ValueKey('group-advanced')));
+  await tester.pumpAndSettle();
+
+  await tester.enterText(find.byKey(const ValueKey('field-link')), '/unknown-route');
+  await tester.pumpAndSettle();
+  expect(find.text('Invalid link — choose a valid site page or enter an https:// URL'), findsOneWidget);
+
+  await triggerDocEditorSave(tester);
+  await tester.pumpAndSettle();
+  expect(saved, isNull);
+
+  await tester.enterText(find.byKey(const ValueKey('field-link')), '/news');
+  await tester.pumpAndSettle();
+  await triggerDocEditorSave(tester);
+  await tester.pumpAndSettle();
+  expect(saved?['link'], '/news');
+}
+
+Future<void> _testPageBlockUrlInlineRejectsUnknownRoute(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 3000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  Map<String, dynamic>? saved;
+  final def = collectionById('pages')!;
+  await tester.pumpWidget(adminTestApp(DocEditor(
+    title: 'Edit page',
+    fields: def.fields,
+    def: def,
+    data: {
+      'titleAr': 'صفحة اختبار',
+      'slug': 'test-page',
+      'blocks': [
+        const PageBlock(
+          type: BlockTypes.button,
+          textAr: 'اضغط هنا',
+          url: '/news',
+        ).encode(),
+      ],
+    },
+    popOnSave: false,
+    onSave: (d) async => saved = d,
+  )));
+  await tester.pumpAndSettle();
+
+  await tester.enterText(find.byKey(const ValueKey('field-url')), '/unknown-route');
+  await tester.pumpAndSettle();
+  expect(find.text('Invalid link — choose a valid site page or enter an https:// URL'), findsOneWidget);
+  expect(saved, isNull);
+
+  await tester.enterText(find.byKey(const ValueKey('field-url')), '/mass-schedule');
+  await tester.pumpAndSettle();
+  expect(find.text('Invalid link — choose a valid site page or enter an https:// URL'), findsNothing);
 }

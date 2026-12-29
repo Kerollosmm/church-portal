@@ -676,6 +676,10 @@ const Map<String, List<String>> adminStrings = {
   'openOnSite': ['عرض بالموقع', 'Open on site'],
   'tooLong': ['النص أطول من المسموح', 'Too long'],
   'invalidUrl': ['رابط غير صحيح (يبدأ بـ https://)', 'Invalid link (must start with https://)'],
+  'invalidPublicUrl': [
+    'رابط غير صحيح — اختر صفحة متاحة في الموقع أو اكتب رابطًا يبدأ بـ \u2066https://\u2069',
+    'Invalid link — choose a valid site page or enter an https:// URL',
+  ],
   'invalidPhone': ['رقم غير صحيح (5–15 رقمًا)', 'Invalid number (5–15 digits)'],
   'invalidTime': ['الوقت غير صحيح، مثال 06:30', 'Invalid time, e.g. 06:30'],
   'invalidDate': ['تاريخ غير صحيح', 'Invalid date'],
