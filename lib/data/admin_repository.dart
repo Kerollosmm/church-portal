@@ -156,6 +156,12 @@ abstract class AdminBackend {
 
   Stream<List<AdminDoc>> watch(String collection);
 
+  /// Watches up to [limit] documents of [collection] without a `deletedAt`
+  /// filter (for collections like `admins` whose documents omit `deletedAt`).
+  /// Defaults to slicing [watch] so test fakes only need to implement [watch].
+  Stream<List<AdminDoc>> watchBounded(String collection, {int limit = 200}) =>
+      watch(collection).map((docs) => docs.length <= limit ? docs : docs.sublist(0, limit));
+
   /// Watches up to [limit] non-deleted (`deletedAt == null`) documents of
   /// [collection] using a single-field equality filter (no composite index).
   /// Defaults to filtering [watch] so test fakes only need to implement [watch].
@@ -167,6 +173,19 @@ abstract class AdminBackend {
         ];
         return active.length <= limit ? active : active.sublist(0, limit);
       });
+
+  /// Watches all non-deleted (`deletedAt == null`) documents of [collection]
+  /// without a limit cap. Defaults to filtering [watch] so test fakes only
+  /// need to implement [watch].
+  Stream<List<AdminDoc>> watchActiveAll(String collection) => watch(collection).map((docs) => [
+        for (final d in docs)
+          if (d.data['deletedAt'] == null) d,
+      ]);
+
+  /// One-shot read of all non-deleted (`deletedAt == null`) documents in
+  /// [collection] without a limit cap. Defaults to `watchActiveAll(collection).first`
+  /// so test fakes work without overriding it.
+  Future<List<AdminDoc>> getActiveOnce(String collection) => watchActiveAll(collection).first;
 
   /// One-shot read of all documents in [collection] (including soft-deleted
   /// trash docs). Defaults to `watch(collection).first` so test fakes work
@@ -636,12 +655,35 @@ class AdminRepository implements AdminBackend {
       );
 
   @override
+  Stream<List<AdminDoc>> watchBounded(String collection, {int limit = 200}) => db
+      .collection(collection)
+      .limit(limit)
+      .snapshots()
+      .map((s) => s.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList());
+
+  @override
   Stream<List<AdminDoc>> watchActive(String collection, {int limit = 200}) => db
       .collection(collection)
       .where('deletedAt', isNull: true)
       .limit(limit)
       .snapshots()
       .map((s) => s.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList());
+
+  @override
+  Stream<List<AdminDoc>> watchActiveAll(String collection) => db
+      .collection(collection)
+      .where('deletedAt', isNull: true)
+      .snapshots()
+      .map((s) => s.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList());
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) async {
+    final snap = await withFirestoreReadTimeout(
+      db.collection(collection).where('deletedAt', isNull: true).get(),
+      timeout: readTimeout,
+    );
+    return snap.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList();
+  }
 
   @override
   Future<List<AdminDoc>> getCollectionOnce(String collection) async {

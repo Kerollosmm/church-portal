@@ -283,15 +283,33 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   final Map<String, int> _settledAtStreamSeq = {};
   final Map<String, int> _streamSeqByCollection = {};
   int _screenEpoch = 0;
+  static const _activePageSize = 200;
+  static const _deletedPageSize = 50;
+  int _activeLimit = _activePageSize;
+  int _deletedLimit = _deletedPageSize;
   ListFilter _filter = ListFilter.all;
   PriestStatusFilter _priestFilter = PriestStatusFilter.all;
+  Stream<List<AdminDoc>> _watchCollectionStream(String name, int limit) =>
+      // Legacy `donations` documents may omit `deletedAt` (outside the
+      // content-collection backfill); `watchBounded` returns them and local
+      // `_isVisibleDoc` filters soft-deleted docs out of the active view.
+      name == 'donations'
+          ? widget.repo.watchBounded(name, limit: limit)
+          : widget.repo.watchActive(name, limit: limit);
+
   late Stream<({int seq, List<AdminDoc> docs})> _stream =
-      _trackStream(widget.def.name, widget.repo.watch(widget.def.name));
-  late Stream<({int seq, List<AdminDoc> docs})>? _entriesStream =
-      widget.def.name == 'categories' ? _trackStream('entries', widget.repo.watch('entries')) : null;
-  late Stream<({int seq, List<AdminDoc> docs})>? _pagesStream =
-      widget.def.name == 'categories' ? _trackStream('pages', widget.repo.watch('pages')) : null;
+      _trackStream(widget.def.name, _watchCollectionStream(widget.def.name, _activeLimit));
+  late Stream<({int seq, List<AdminDoc> docs})>? _entriesStream = widget.def.name == 'categories'
+      ? _trackStream('entries', widget.repo.watchActive('entries', limit: _activeLimit))
+      : null;
+  late Stream<({int seq, List<AdminDoc> docs})>? _pagesStream = widget.def.name == 'categories'
+      ? _trackStream('pages', widget.repo.watchActive('pages', limit: _activeLimit))
+      : null;
+  Stream<List<AdminDoc>>? _deletedStream;
+  Stream<List<AdminDoc>>? _deletedEntriesStream;
+  Stream<List<AdminDoc>>? _deletedPagesStream;
   StreamSubscription<AdminDoc?>? _featuresSub;
+  Completer<void> _featuresReady = Completer<void>();
   bool _englishEnabled = true;
   FeatureSettings _features = const FeatureSettings();
   bool _openingEditor = false;
@@ -307,6 +325,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   /// The list as last shown (slug uniqueness checks in the editor).
   List<AdminDoc> _lastDocs = const [];
+  final Map<String, AdminDoc> _undoDocsById = {};
   bool _donationsLoaded = false;
   List<AdminDoc> _lastDonationDocs = const [];
   final ValueNotifier<bool> _hasDonationDoc = ValueNotifier<bool>(true);
@@ -329,20 +348,29 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     _featuresSub?.cancel();
     _englishEnabled = true;
     _features = const FeatureSettings();
+    final ready = Completer<void>();
+    _featuresReady = ready;
     _featuresSub = widget.repo.watchDoc('settings/features').listen(
       (d) {
-        if (!mounted) return;
+        if (!mounted) {
+          if (!ready.isCompleted) ready.complete();
+          return;
+        }
         final next = FeatureSettings.fromMap(d?.data);
-        if (next.englishEnabled != _englishEnabled ||
+        final uiChanged = next.englishEnabled != _englishEnabled ||
             !sameValue(_features.toMap(), next.toMap()) ||
-            !sameValue(_features.seasonPreset?.toMap(), next.seasonPreset?.toMap())) {
+            !sameValue(_features.seasonPreset?.toMap(), next.seasonPreset?.toMap());
+        _features = next;
+        if (!ready.isCompleted) ready.complete();
+        if (uiChanged) {
           setState(() {
-            _features = next;
             _englishEnabled = next.englishEnabled;
           });
         }
       },
-      onError: (_) {},
+      onError: (_) {
+        if (!ready.isCompleted) ready.complete();
+      },
     );
   }
 
@@ -355,6 +383,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     if (old.def.name != widget.def.name || old.repo != widget.repo) {
       _screenEpoch++;
       _lastDocs = const [];
+      _undoDocsById.clear();
       _lastPages = null;
       _donationsLoaded = false;
       _lastDonationDocs = const [];
@@ -370,11 +399,15 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _latestStreamVisible.clear();
       _settledAtStreamSeq.clear();
       _streamSeqByCollection.clear();
-      _stream = _trackStream(widget.def.name, widget.repo.watch(widget.def.name));
-      _entriesStream =
-          widget.def.name == 'categories' ? _trackStream('entries', widget.repo.watch('entries')) : null;
-      _pagesStream =
-          widget.def.name == 'categories' ? _trackStream('pages', widget.repo.watch('pages')) : null;
+      _activeLimit = _activePageSize;
+      _stream = _trackStream(widget.def.name, _watchCollectionStream(widget.def.name, _activeLimit));
+      _entriesStream = widget.def.name == 'categories'
+          ? _trackStream('entries', widget.repo.watchActive('entries', limit: _activeLimit))
+          : null;
+      _pagesStream = widget.def.name == 'categories'
+          ? _trackStream('pages', widget.repo.watchActive('pages', limit: _activeLimit))
+          : null;
+      _clearDeletedStreams();
     }
     if (old.repo != widget.repo) {
       _hiddenEntriesByCategory.clear();
@@ -382,6 +415,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
     if (old.def.id != widget.def.id || old.def.name != widget.def.name) {
       _filter = ListFilter.all;
+      _clearDeletedStreams();
       _priestFilter = PriestStatusFilter.all;
       _selectionMode = false;
       _selectedIds.clear();
@@ -389,11 +423,70 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
   }
 
+  void _clearDeletedStreams() {
+    _deletedLimit = _deletedPageSize;
+    _deletedStream = null;
+    _deletedEntriesStream = null;
+    _deletedPagesStream = null;
+  }
+
+  void _loadMoreActive() {
+    setState(() {
+      _activeLimit += _activePageSize;
+      _stream = _trackStream(widget.def.name, _watchCollectionStream(widget.def.name, _activeLimit));
+      if (widget.def.name == 'categories') {
+        _entriesStream = _trackStream('entries', widget.repo.watchActive('entries', limit: _activeLimit));
+        _pagesStream = _trackStream('pages', widget.repo.watchActive('pages', limit: _activeLimit));
+      }
+    });
+  }
+
+  void _loadMoreDeleted() {
+    setState(() {
+      _deletedLimit += _deletedPageSize;
+      _deletedStream = widget.repo.watchDeleted(widget.def.name, limit: _deletedLimit);
+      if (widget.def.name == 'categories') {
+        _deletedEntriesStream = widget.repo.watchDeleted('entries', limit: _deletedLimit);
+        _deletedPagesStream = widget.repo.watchDeleted('pages', limit: _deletedLimit);
+      }
+    });
+  }
+
+  void _setFilter(ListFilter f) {
+    setState(() {
+      _filter = f;
+      if (f == ListFilter.deleted) {
+        _deletedStream ??= widget.repo.watchDeleted(widget.def.name, limit: _deletedLimit);
+        if (widget.def.name == 'categories') {
+          _deletedEntriesStream ??= widget.repo.watchDeleted('entries', limit: _deletedLimit);
+          _deletedPagesStream ??= widget.repo.watchDeleted('pages', limit: _deletedLimit);
+        }
+        if (_selectionMode) {
+          _selectionMode = false;
+          _selectedIds.clear();
+        }
+      } else {
+        _clearDeletedStreams();
+      }
+    });
+  }
+
+  void _retryDeleted() {
+    setState(() {
+      _deletedStream = widget.repo.watchDeleted(widget.def.name, limit: _deletedLimit);
+      if (widget.def.name == 'categories') {
+        _deletedEntriesStream = widget.repo.watchDeleted('entries', limit: _deletedLimit);
+        _deletedPagesStream = widget.repo.watchDeleted('pages', limit: _deletedLimit);
+      }
+    });
+  }
+
   void _retry() {
     _cancelScheduleTimer();
     setState(() {
       _screenEpoch++;
       _lastDocs = const [];
+      _undoDocsById.clear();
       _lastPages = null;
       _donationsLoaded = false;
       _lastDonationDocs = const [];
@@ -409,11 +502,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _latestStreamVisible.clear();
       _settledAtStreamSeq.clear();
       _streamSeqByCollection.clear();
-      _stream = _trackStream(widget.def.name, widget.repo.watch(widget.def.name));
-      _entriesStream =
-          widget.def.name == 'categories' ? _trackStream('entries', widget.repo.watch('entries')) : null;
-      _pagesStream =
-          widget.def.name == 'categories' ? _trackStream('pages', widget.repo.watch('pages')) : null;
+      _stream = _trackStream(widget.def.name, _watchCollectionStream(widget.def.name, _activeLimit));
+      _entriesStream = widget.def.name == 'categories'
+          ? _trackStream('entries', widget.repo.watchActive('entries', limit: _activeLimit))
+          : null;
+      _pagesStream = widget.def.name == 'categories'
+          ? _trackStream('pages', widget.repo.watchActive('pages', limit: _activeLimit))
+          : null;
+      _clearDeletedStreams();
     });
   }
 
@@ -632,26 +728,28 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           }
           final rawSnapshot = snap.data!;
           _syncStreamVisibility(def.name, rawSnapshot);
+          final liveIds = {for (final d in rawSnapshot.docs) d.id};
+          for (final d in rawSnapshot.docs) {
+            _undoDocsById[d.id] = d;
+          }
+          _undoDocsById.removeWhere((id, _) => !liveIds.contains(id) && !_undo.isPending(id) && !_undo.isRestoring(id));
+          final mergedDocs = [
+            ...rawSnapshot.docs,
+            for (final d in _undoDocsById.values)
+              if (!liveIds.contains(d.id) && (_undo.isPending(d.id) || _undo.isRestoring(d.id))) d,
+          ];
           final all = sortAdminDocs(
               def,
-              rawSnapshot.docs
+              mergedDocs
                   .where((d) => def.matches(d.data))
                   .toList());
           _lastDocs = all
               .where((d) => !isSoftDeleted(d.data) || _undo.isPending(d.id) || _undo.isRestoring(d.id))
               .toList();
           final visible = all.where(_isVisibleDoc).toList();
-          final trashed = _sortTrashedDocs(all.where(_undo.isTrashed));
           final inTrash = _filter == ListFilter.deleted;
           final docs = inTrash
-              ? filterAdminDocs(
-                  def,
-                  trashed,
-                  query: _search.text,
-                  filter: ListFilter.deleted,
-                  statusFilter: def.name == 'priests' ? _priestFilter : PriestStatusFilter.all,
-                  filterSoftDeleted: false,
-                )
+              ? const <AdminDoc>[]
               : filterAdminDocs(
                   def,
                   visible,
@@ -710,80 +808,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     _lastPages = rawPages;
                     _syncStreamVisibility(pagesDef.name, pagesSnapshot);
                     _undo.checkLazyPurge(widget.repo, pagesDef, rawPages);
-                    final trashedEntries = _sortTrashedDocs(rawEntries.where(_undo.isTrashed));
-                    final trashedPages = _sortTrashedDocs(rawPages.where(_undo.isTrashed));
-                    final catTrashedCount = trashed.length + trashedEntries.length + trashedPages.length;
                     if (inTrash) {
                       _cancelScheduleTimer();
-                      final filteredTrashedCats = filterAdminDocs(
-                        def,
-                        trashed,
-                        query: _search.text,
-                        filter: ListFilter.deleted,
-                        filterSoftDeleted: false,
-                      );
-                      final filteredTrashedEntries = filterAdminDocs(
-                        entriesDef,
-                        trashedEntries,
-                        query: _search.text,
-                        filter: ListFilter.deleted,
-                        filterSoftDeleted: false,
-                      );
-                      final filteredTrashedPages = filterAdminDocs(
-                        pagesDef,
-                        trashedPages,
-                        query: _search.text,
-                        filter: ListFilter.deleted,
-                        filterSoftDeleted: false,
-                      );
-                      final trashedPairs = <({CollectionDef targetDef, AdminDoc doc})>[
-                        for (final c in filteredTrashedCats) (targetDef: def, doc: c),
-                        for (final e in filteredTrashedEntries) (targetDef: entriesDef, doc: e),
-                        for (final p in filteredTrashedPages) (targetDef: pagesDef, doc: p),
-                      ]..sort((a, b) => _compareTrashedDocs(a.doc, b.doc));
-                      final bottomPad = _listBottomPadding(context);
-                      return AdminCenteredScrollView(
-                        maxWidth: _pageMaxWidth,
-                        slivers: [
-                          _headerSliver(context),
-                        SliverToBoxAdapter(
-                          child: _toolbar(
-                            context,
-                            catTrashedCount,
-                            trashedPairs.length,
-                            false,
-                            showUnconfirmed: entriesDef.hasSample,
-                            hasItems: false,
-                            trashedCount: catTrashedCount,
-                          ),
-                        ),
-                        if (trashedPairs.isNotEmpty)
-                          SliverToBoxAdapter(child: _trashHintBanner(context)),
-                        if (trashedPairs.isEmpty)
-                          SliverFillRemaining(
-                            hasScrollBody: false,
-                            child: Center(
-                              child: Padding(
-                                padding: EdgeInsets.fromLTRB(12, 24, 12, bottomPad),
-                                child: Text(context.tr(catTrashedCount == 0 ? 'noTrashedItems' : 'noMatches')),
-                              ),
-                            ),
-                          )
-                        else
-                          SliverPadding(
-                            padding: EdgeInsets.fromLTRB(12, 4, 12, bottomPad),
-                            sliver: SliverList.builder(
-                              itemCount: trashedPairs.length,
-                              itemBuilder: (context, i) => _trashedTile(
-                                context,
-                                trashedPairs[i].doc,
-                                targetDef: trashedPairs[i].targetDef,
-                                showTypeTag: true,
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
+                      return _buildCategoriesTrash(context, entriesDef, pagesDef);
                     }
                     final unsoftEntries = rawEntries.where(_isVisibleDoc).toList();
                     final unsoftPages = rawPages.where(_isVisibleDoc).toList();
@@ -908,6 +935,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     final hasAnyBuiltInPages = builtInWithPages > 0;
                     final canReorder =
                         !_selectionMode && def.orderable && !hasFilter && shownCats.length > 1;
+                    final canLoadMoreCategories = rawSnapshot.docs.length >= _activeLimit ||
+                        rawEntries.length >= _activeLimit ||
+                        rawPages.length >= _activeLimit;
                     return CallbackShortcuts(
                       bindings: {
                         if (_selectionMode)
@@ -930,7 +960,6 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                                     canReorder,
                                     showUnconfirmed: entriesDef.hasSample,
                                     hasItems: shownCats.isNotEmpty,
-                                    trashedCount: catTrashedCount,
                                   ),
                                 ),
                                 SliverToBoxAdapter(
@@ -953,6 +982,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                                     emptyCatIds: emptyCatIds,
                                   ),
                                 ),
+                                if (canLoadMoreCategories)
+                                  SliverToBoxAdapter(
+                                    child: _loadMoreFooter(
+                                      context,
+                                      buttonKey: const Key('collection-load-more'),
+                                      onPressed: _loadMoreActive,
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -968,17 +1005,58 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
           if (inTrash) {
             _cancelScheduleTimer();
-          } else {
-            final nowUtc = _now().toUtc();
-            _syncScheduleTimer(nearestAdminScheduleBoundaryUtc(def.name, visible, nowUtc), nowUtc);
+            final deletedStream = _deletedStream ??=
+                widget.repo.watchDeleted(widget.def.name, limit: _deletedLimit);
+            return StreamBuilder<List<AdminDoc>>(
+              key: ObjectKey(deletedStream),
+              stream: deletedStream,
+              builder: (context, delSnap) {
+                if (!delSnap.hasData && delSnap.hasError) {
+                  return AdminStreamErrorView(
+                    error: delSnap.error!,
+                    stackTrace: delSnap.stackTrace,
+                    section: 'admin_${def.name}',
+                    source: 'deleted_collection_stream',
+                    onRetry: _retryDeleted,
+                  );
+                }
+                if (delSnap.hasData) {
+                  _undo.checkLazyPurge(widget.repo, def, delSnap.data!);
+                }
+                final trashed = _sortTrashedDocs(
+                  (delSnap.data ?? const <AdminDoc>[])
+                      .where((d) => def.matches(d.data) && _undo.isTrashed(d)),
+                );
+                final trashedDocs = filterAdminDocs(
+                  def,
+                  trashed,
+                  query: _search.text,
+                  filter: ListFilter.deleted,
+                  statusFilter: def.name == 'priests' ? _priestFilter : PriestStatusFilter.all,
+                  filterSoftDeleted: false,
+                );
+                return _buildTrashView(
+                  context,
+                  totalCount: trashed.length,
+                  shownCount: trashedDocs.length,
+                  loading: !delSnap.hasData,
+                  canLoadMore: (delSnap.data?.length ?? 0) >= _deletedLimit,
+                  onLoadMore: _loadMoreDeleted,
+                  itemBuilder: (ctx, i) => _trashedTile(ctx, trashedDocs[i]),
+                );
+              },
+            );
           }
 
+          final nowUtc = _now().toUtc();
+          _syncScheduleTimer(nearestAdminScheduleBoundaryUtc(def.name, visible, nowUtc), nowUtc);
+
           final canReorder = !_selectionMode &&
-              !inTrash &&
               def.orderable &&
               _search.text.trim().isEmpty &&
               _filter == ListFilter.all &&
               docs.length > 1;
+          final canLoadMore = rawSnapshot.docs.length >= _activeLimit;
           final bottomPad = _listBottomPadding(context);
           return CallbackShortcuts(
             bindings: {
@@ -997,33 +1075,31 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                       SliverToBoxAdapter(
                         child: _toolbar(
                           context,
-                          inTrash ? trashed.length : visible.length,
+                          visible.length,
                           docs.length,
                           canReorder,
-                          hasItems: !inTrash && docs.isNotEmpty,
-                          trashedCount: trashed.length,
+                          hasItems: docs.isNotEmpty,
                         ),
                       ),
-                      if (inTrash && docs.isNotEmpty)
-                        SliverToBoxAdapter(child: _trashHintBanner(context)),
                       if (docs.isEmpty)
                         SliverFillRemaining(
                           hasScrollBody: false,
                           child: Center(
                             child: Padding(
                               padding: EdgeInsets.fromLTRB(12, 24, 12, bottomPad),
-                              child: Text(context.tr(inTrash
-                                  ? (trashed.isEmpty ? 'noTrashedItems' : 'noMatches')
-                                  : (visible.isEmpty ? 'noItems' : 'noMatches'))),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(context.tr(visible.isEmpty ? 'noItems' : 'noMatches')),
+                                  if (canLoadMore)
+                                    _loadMoreFooter(
+                                      context,
+                                      buttonKey: const Key('collection-load-more'),
+                                      onPressed: _loadMoreActive,
+                                    ),
+                                ],
+                              ),
                             ),
-                          ),
-                        )
-                      else if (inTrash)
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(12, 4, 12, bottomPad),
-                          sliver: SliverList.builder(
-                            itemCount: docs.length,
-                            itemBuilder: (context, i) => _trashedTile(context, docs[i]),
                           ),
                         )
                       else if (canReorder)
@@ -1032,14 +1108,23 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
                             buildDefaultDragHandles: false,
-                            padding: EdgeInsets.fromLTRB(12, 4, 12, bottomPad),
+                            padding: EdgeInsets.fromLTRB(12, 4, 12, canLoadMore ? 8 : bottomPad),
                             itemCount: docs.length,
                             onReorderItem: (from, to) => _reorder(context, docs, from, to),
                             itemBuilder: (context, i) => _tile(context, docs[i], dragIndex: i, docs: docs),
                           ),
                         )
                       else
-                        _buildResponsiveDocsSliver(docs, bottomPad),
+                        _buildResponsiveDocsSliver(docs, canLoadMore ? 8 : bottomPad),
+                      if (docs.isNotEmpty && canLoadMore)
+                        SliverToBoxAdapter(
+                          child: _loadMoreFooter(
+                            context,
+                            buttonKey: const Key('collection-load-more'),
+                            onPressed: _loadMoreActive,
+                            bottomPadding: bottomPad,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -1065,6 +1150,150 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           ],
         ),
     ),
+    );
+  }
+
+  Widget _buildCategoriesTrash(BuildContext context, CollectionDef entriesDef, CollectionDef pagesDef) {
+    final catsS = _deletedStream ??= widget.repo.watchDeleted(widget.def.name, limit: _deletedLimit);
+    final entriesS = _deletedEntriesStream ??= widget.repo.watchDeleted('entries', limit: _deletedLimit);
+    final pagesS = _deletedPagesStream ??= widget.repo.watchDeleted('pages', limit: _deletedLimit);
+    Widget err(AsyncSnapshot<List<AdminDoc>> s, String src) => AdminStreamErrorView(
+        error: s.error!, stackTrace: s.stackTrace, section: 'admin_categories', source: src, onRetry: _retryDeleted);
+    List<AdminDoc> filt(CollectionDef d, List<AdminDoc> list) =>
+        filterAdminDocs(d, list, query: _search.text, filter: ListFilter.deleted, filterSoftDeleted: false);
+    return StreamBuilder<List<AdminDoc>>(
+      key: ObjectKey(catsS),
+      stream: catsS,
+      builder: (context, cSnap) {
+        if (!cSnap.hasData && cSnap.hasError) return err(cSnap, 'deleted_categories_stream');
+        return StreamBuilder<List<AdminDoc>>(
+          key: ObjectKey(entriesS),
+          stream: entriesS,
+          builder: (context, eSnap) {
+            if (!eSnap.hasData && eSnap.hasError) return err(eSnap, 'deleted_entries_stream');
+            return StreamBuilder<List<AdminDoc>>(
+              key: ObjectKey(pagesS),
+              stream: pagesS,
+              builder: (context, pSnap) {
+                if (!pSnap.hasData && pSnap.hasError) return err(pSnap, 'deleted_pages_stream');
+                if (cSnap.hasData) _undo.checkLazyPurge(widget.repo, def, cSnap.data!);
+                if (eSnap.hasData) _undo.checkLazyPurge(widget.repo, entriesDef, eSnap.data!);
+                if (pSnap.hasData) _undo.checkLazyPurge(widget.repo, pagesDef, pSnap.data!);
+                final tCats = _sortTrashedDocs((cSnap.data ?? const []).where((d) => def.matches(d.data) && _undo.isTrashed(d)));
+                final tEntries = _sortTrashedDocs((eSnap.data ?? const []).where(_undo.isTrashed));
+                final tPages = _sortTrashedDocs((pSnap.data ?? const []).where(_undo.isTrashed));
+                final pairs = <({CollectionDef targetDef, AdminDoc doc})>[
+                  for (final c in filt(def, tCats)) (targetDef: def, doc: c),
+                  for (final e in filt(entriesDef, tEntries)) (targetDef: entriesDef, doc: e),
+                  for (final p in filt(pagesDef, tPages)) (targetDef: pagesDef, doc: p),
+                ]..sort((a, b) => _compareTrashedDocs(a.doc, b.doc));
+                return _buildTrashView(
+                  context,
+                  totalCount: tCats.length + tEntries.length + tPages.length,
+                  shownCount: pairs.length,
+                  loading: !cSnap.hasData || !eSnap.hasData || !pSnap.hasData,
+                  showUnconfirmed: entriesDef.hasSample,
+                  canLoadMore: (cSnap.data?.length ?? 0) >= _deletedLimit ||
+                      (eSnap.data?.length ?? 0) >= _deletedLimit ||
+                      (pSnap.data?.length ?? 0) >= _deletedLimit,
+                  onLoadMore: _loadMoreDeleted,
+                  itemBuilder: (ctx, i) => _trashedTile(ctx, pairs[i].doc, targetDef: pairs[i].targetDef, showTypeTag: true),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _loadMoreFooter(
+    BuildContext context, {
+    required Key buttonKey,
+    required VoidCallback onPressed,
+    double bottomPadding = 24,
+  }) =>
+      Padding(
+        padding: EdgeInsets.fromLTRB(12, 12, 12, bottomPadding),
+        child: Center(
+          child: OutlinedButton.icon(
+            key: buttonKey,
+            onPressed: onPressed,
+            icon: const Icon(Icons.expand_more),
+            label: Text(context.tr('loadMore')),
+          ),
+        ),
+      );
+
+  Widget _buildTrashView(
+    BuildContext context, {
+    required int totalCount,
+    required int shownCount,
+    required bool loading,
+    bool showUnconfirmed = false,
+    bool canLoadMore = false,
+    VoidCallback? onLoadMore,
+    required IndexedWidgetBuilder itemBuilder,
+  }) {
+    final bottomPad = _listBottomPadding(context);
+    return AdminCenteredScrollView(
+      maxWidth: _pageMaxWidth,
+      slivers: [
+        _headerSliver(context),
+        SliverToBoxAdapter(
+          child: _toolbar(
+            context,
+            totalCount,
+            shownCount,
+            false,
+            showUnconfirmed: showUnconfirmed,
+            hasItems: false,
+            trashedCount: totalCount,
+          ),
+        ),
+        if (shownCount > 0) SliverToBoxAdapter(child: _trashHintBanner(context)),
+        if (loading && shownCount == 0)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (shownCount == 0)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(12, 24, 12, bottomPad),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(context.tr(totalCount == 0 ? 'noTrashedItems' : 'noMatches')),
+                    if (canLoadMore && onLoadMore != null)
+                      _loadMoreFooter(
+                        context,
+                        buttonKey: const Key('trash-load-more'),
+                        onPressed: onLoadMore,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        else ...[
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(12, 4, 12, canLoadMore ? 8 : bottomPad),
+            sliver: SliverList.builder(itemCount: shownCount, itemBuilder: itemBuilder),
+          ),
+          if (canLoadMore && onLoadMore != null)
+            SliverToBoxAdapter(
+              child: _loadMoreFooter(
+                context,
+                buttonKey: const Key('trash-load-more'),
+                onPressed: onLoadMore,
+                bottomPadding: bottomPad,
+              ),
+            ),
+        ],
+      ],
     );
   }
 
@@ -1151,8 +1380,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
           for (final f in ListFilter.values)
             if ((f != ListFilter.unconfirmed || def.hasSample || showUnconfirmed) &&
-                ((f != ListFilter.visible && f != ListFilter.hidden) || def.hasVisible) &&
-                (f != ListFilter.deleted || trashedCount > 0 || _filter == ListFilter.deleted))
+                ((f != ListFilter.visible && f != ListFilter.hidden) || def.hasVisible))
               ChoiceChip(
                 key: ValueKey('filter-${f.name}'),
                 label: Text(
@@ -1163,13 +1391,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 selected: _filter == f,
                 showCheckmark: false,
                 labelStyle: TextStyle(color: _filter == f ? context.pal.onBar : context.pal.primary),
-                onSelected: (_) => setState(() {
-                  _filter = f;
-                  if (f == ListFilter.deleted && _selectionMode) {
-                    _selectionMode = false;
-                    _selectedIds.clear();
-                  }
-                }),
+                onSelected: (_) => _setFilter(f),
               ),
           Text('  ${context.tr('showingCount', {'n': '$shown', 't': '$total'})}',
               style: TextStyle(color: context.pal.muted, fontSize: 12)),
@@ -2465,8 +2687,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     late final List<AdminDoc> pages;
     try {
       final results = await Future.wait([
-        repo.watch('entries').first.timeout(const Duration(seconds: 15)),
-        repo.watch('pages').first.timeout(const Duration(seconds: 15)),
+        repo.getActiveOnce('entries').timeout(const Duration(seconds: 15)),
+        repo.getActiveOnce('pages').timeout(const Duration(seconds: 15)),
       ]);
       entries = results[0];
       pages = results[1];
@@ -2664,8 +2886,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     late final List<AdminDoc> pages;
     try {
       final results = await Future.wait([
-        widget.repo.watch('entries').first.timeout(const Duration(seconds: 15)),
-        widget.repo.watch('pages').first.timeout(const Duration(seconds: 15)),
+        widget.repo.getActiveOnce('entries').timeout(const Duration(seconds: 15)),
+        widget.repo.getActiveOnce('pages').timeout(const Duration(seconds: 15)),
       ]);
       entries = results[0];
       pages = results[1];
@@ -2726,7 +2948,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   /// picker (best effort: an unreadable list just offers fewer choices).
   Future<List<AdminDoc>> _read(String collection) async {
     try {
-      return await widget.repo.watch(collection).first.timeout(const Duration(seconds: 10));
+      return await widget.repo.getActiveOnce(collection).timeout(const Duration(seconds: 10));
     } catch (_) {
       return const [];
     }
@@ -2894,24 +3116,41 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         : const <AdminDoc>[];
     final seasonDocs = editDef.name == 'liturgies' ? await _read('seasons') : const <AdminDoc>[];
     final liturgyDocs = editDef.name == 'seasons' ? await _read('liturgies') : const <AdminDoc>[];
-    // Venues / audiences (ADR-041): the admin lists in settings/features
-    // (defaults when none), read once when the editor opens.
-    final settings = needsProgram ? await _read('settings') : const <AdminDoc>[];
-    final features = settings.where((x) => x.id == 'features').firstOrNull;
-    final programOpts = ProgramOptions.fromMap(features?.data ?? const {});
+    // Venues / audiences (ADR-041): wait for the initial settings/features
+    // snapshot if it hasn't arrived yet so custom options aren't replaced by defaults.
+    if (needsProgram && !_featuresReady.isCompleted) {
+      try {
+        await _featuresReady.future.timeout(const Duration(seconds: 5));
+      } catch (_) {}
+      if (!mounted) return;
+    }
+    final programOpts = needsProgram ? _features.programOptions : ProgramOptions.defaults;
+    final currentCatId = '${d?.data['categoryId'] ?? ''}';
+    var catDocs = cats;
+    if (needsCats &&
+        currentCatId.isNotEmpty &&
+        !BuiltInSections.isBuiltIn(currentCatId) &&
+        !catDocs.any((c) => c.id == currentCatId)) {
+      try {
+        final missingCat = await widget.repo
+            .watchDoc('categories/$currentCatId')
+            .first
+            .timeout(const Duration(seconds: 10));
+        if (missingCat != null) catDocs = [...catDocs, missingCat];
+      } catch (_) {}
+    }
     if (!mounted) return;
     String name(AdminDoc x, String ar, String en) {
       final v = context.pick('${x.data[ar] ?? ''}', '${x.data[en] ?? ''}');
       return x.data['visible'] == false ? '$v ${context.tr('hiddenTag')}' : v;
     }
 
-    final currentCatId = '${d?.data['categoryId'] ?? ''}';
     final catDef = collectionById('categories') ?? editDef;
     final catChoices = [
       if (editDef.name == 'pages')
         for (final b in BuiltInSections.all)
           (b.id, context.pick(b.nameAr, b.nameEn)),
-      for (final c in sortAdminDocs(catDef, cats))
+      for (final c in sortAdminDocs(catDef, catDocs))
         if (!isSoftDeleted(c.data) || c.id == currentCatId)
           (c.id, name(c, 'nameAr', 'nameEn')),
     ];
@@ -3364,7 +3603,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
       List<String> toShow = const [];
       if (activeDef.name == 'categories') {
-        final entries = await repo.watch('entries').first.timeout(const Duration(seconds: 15));
+        final entries = await repo.getActiveOnce('entries').timeout(const Duration(seconds: 15));
         final recorded = _hiddenEntriesByCategory[d.id];
         toShow = [
           for (final e in entries)
