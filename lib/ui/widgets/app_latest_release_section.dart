@@ -62,12 +62,18 @@ class AppLatestReleaseSection extends ConsumerWidget {
     String resolvedUrl,
   ) {
     final sizeMb = _matchedApkSizeMb(manifest, resolvedUrl);
-    openUrl(resolvedUrl);
+    var launched = false;
     return runDeferredAction(
       context: context,
       loadLibrary: guide.loadLibrary,
       source: 'apk_install_guide',
-      guardKey: 'apk_install_guide',
+      guardKey: context,
+      onLoadingChanged: (loading) {
+        if (loading && !launched) {
+          launched = true;
+          openUrl(resolvedUrl);
+        }
+      },
       onLoaded: () => guide.showApkInstallGuide(
         context,
         apkSizeMb: sizeMb > 0 ? sizeMb : null,

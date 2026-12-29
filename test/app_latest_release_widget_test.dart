@@ -264,8 +264,12 @@ void _registerSectionTests() {
       _testSectionDownloadOpensInstallGuide,
     );
     testWidgets(
-      'deduplicates rapid double-taps on download button while deferred install guide loads',
+      'guards download and install guide as one operation across rapid or cross-ABI taps while loading',
       _testSectionDownloadDeduplicatesDoubleTap,
+    );
+    testWidgets(
+      'scopes deferred action guard to mounted section context so replacement instance is not suppressed',
+      _testSectionGuardScopedToMountedContext,
     );
     testWidgets(
       'preserves explicit onDownload override without opening default install guide',
@@ -545,7 +549,8 @@ Future<void> _testSectionDownloadDeduplicatesDoubleTap(WidgetTester tester) asyn
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
-  _mockUrlLauncher(tester);
+  final launched = _mockUrlLauncher(tester);
+  final manifest = _testManifest();
   final loadCompleter = Completer<void>();
   var loadCalls = 0;
   debugDeferredActionLoader = (source, load) {
@@ -560,21 +565,94 @@ Future<void> _testSectionDownloadDeduplicatesDoubleTap(WidgetTester tester) asyn
   await tester.pumpWidget(ProviderScope(
     overrides: [
       installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
-      appReleaseLoaderProvider.overrideWithValue(() async => _testManifest()),
+      appReleaseLoaderProvider.overrideWithValue(() async => manifest),
     ],
     child: _app(const AppLatestReleaseSection(isWebOverride: true)),
   ));
   await tester.pumpAndSettle();
 
   final arm64Btn = find.byKey(const ValueKey('app-release-download-arm64'));
+  final arm32Btn = find.byKey(const ValueKey('app-release-download-arm32'));
   await tester.tap(arm64Btn);
   await tester.tap(arm64Btn);
+  await tester.tap(arm32Btn);
   await tester.pump();
   expect(loadCalls, 1);
+  expect(launched, [manifest.apks['arm64-v8a']!.url]);
 
   loadCompleter.complete();
   await tester.pumpAndSettle();
   expect(find.text('دليل تثبيت تطبيق الكنيسة (APK)'), findsOneWidget);
+
+  final nextBtn = find.text('التالي');
+  await tester.ensureVisible(nextBtn);
+  await tester.pumpAndSettle();
+  await tester.tap(nextBtn);
+  await tester.pumpAndSettle();
+  expect(find.textContaining('حجم الملف تقريبًا 15.0 م.ب'), findsOneWidget);
+}
+
+Future<void> _testSectionGuardScopedToMountedContext(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final launched = _mockUrlLauncher(tester);
+  final manifest = _testManifest();
+  final completers = <Completer<void>>[];
+  debugDeferredActionLoader = (source, load) {
+    if (source == 'apk_install_guide') {
+      final completer = Completer<void>();
+      completers.add(completer);
+      return completer.future.then((_) => load());
+    }
+    return load();
+  };
+  addTearDown(() => debugDeferredActionLoader = null);
+
+  Widget buildSection(Key key) => ProviderScope(
+        key: key,
+        overrides: [
+          installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+          appReleaseLoaderProvider.overrideWithValue(() async => manifest),
+        ],
+        child: _app(const AppLatestReleaseSection(isWebOverride: true)),
+      );
+
+  await tester.pumpWidget(buildSection(const ValueKey('section-1')));
+  await tester.pumpAndSettle();
+
+  // Start loading the guide on the first section instance.
+  await tester.tap(find.byKey(const ValueKey('app-release-download-arm64')));
+  await tester.pump();
+  expect(completers.length, 1);
+  expect(launched, [manifest.apks['arm64-v8a']!.url]);
+
+  // Unmount the first instance and mount a replacement before the first load completes.
+  await tester.pumpWidget(buildSection(const ValueKey('section-2')));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const ValueKey('app-release-download-arm32')));
+  await tester.pump();
+  expect(completers.length, 2);
+  expect(launched, [manifest.apks['arm64-v8a']!.url, manifest.apks['armeabi-v7a']!.url]);
+
+  // Completing the obsolete load does not open a guide.
+  completers[0].complete();
+  await tester.pumpAndSettle();
+  expect(find.text('دليل تثبيت تطبيق الكنيسة (APK)'), findsNothing);
+
+  // Completing the replacement instance's load opens its matching guide (14.6 MB).
+  completers[1].complete();
+  await tester.pumpAndSettle();
+  expect(find.text('دليل تثبيت تطبيق الكنيسة (APK)'), findsOneWidget);
+
+  final nextBtn = find.text('التالي');
+  await tester.ensureVisible(nextBtn);
+  await tester.pumpAndSettle();
+  await tester.tap(nextBtn);
+  await tester.pumpAndSettle();
+  expect(find.textContaining('حجم الملف تقريبًا 14.6 م.ب'), findsOneWidget);
 }
 
 Future<void> _testSectionExplicitOnDownloadOverride(WidgetTester tester) async {
