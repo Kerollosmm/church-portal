@@ -543,10 +543,65 @@ class AdminRepository implements AdminBackend {
     writeTimeout: writeTimeout,
   );
 
+  Future<void>? _pendingSignIn;
+
   Stream<User?> authChanges() => auth.authStateChanges();
 
-  Future<void> signIn(String email, String password) =>
-      auth.signInWithEmailAndPassword(email: email.trim(), password: password).timeout(authTimeout);
+  /// Signs in with email/password bounded by [authTimeout].
+  ///
+  /// Serializes sign-in attempts so an earlier timed-out Firebase request
+  /// cannot complete later and overwrite a newer account's session. If a
+  /// timed-out request eventually succeeds, it is signed out before any queued
+  /// attempt proceeds.
+  Future<void> signIn(String email, String password) {
+    var cancelled = false;
+    return _signInSerialized(
+      email.trim(),
+      password,
+      isCancelled: () => cancelled,
+    ).timeout(
+      authTimeout,
+      onTimeout: () {
+        cancelled = true;
+        throw TimeoutException('Sign-in timed out', authTimeout);
+      },
+    );
+  }
+
+  Future<void> _signInSerialized(
+    String email,
+    String password, {
+    required bool Function() isCancelled,
+  }) async {
+    while (_pendingSignIn != null) {
+      await _pendingSignIn;
+      if (isCancelled()) return;
+    }
+    final done = Completer<void>();
+    _pendingSignIn = done.future;
+    try {
+      await auth.signInWithEmailAndPassword(email: email, password: password);
+      if (isCancelled()) {
+        await _cleanupStaleSignIn();
+      }
+    } catch (_) {
+      if (!isCancelled()) rethrow;
+    } finally {
+      if (identical(_pendingSignIn, done.future)) {
+        _pendingSignIn = null;
+      }
+      done.complete();
+    }
+  }
+
+  Future<void> _cleanupStaleSignIn() async {
+    try {
+      await auth.signOut().timeout(authTimeout);
+    } catch (_) {
+      // Best-effort cleanup so a timed-out attempt cannot leave a stale
+      // session or block a subsequent sign-in.
+    }
+  }
 
   Future<void> signOut() => auth.signOut().timeout(authTimeout);
 

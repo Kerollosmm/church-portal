@@ -20,6 +20,7 @@ class _FakeAuth implements FirebaseAuth {
   bool hangSignIn = false;
   bool hangReset = false;
   int signInCalls = 0;
+  Completer<UserCredential>? pendingSignIn;
 
   @override
   User? get currentUser => null;
@@ -30,9 +31,15 @@ class _FakeAuth implements FirebaseAuth {
   @override
   Future<UserCredential> signInWithEmailAndPassword({required String email, required String password}) {
     signInCalls++;
-    if (hangSignIn) return Completer<UserCredential>().future;
+    if (hangSignIn) {
+      pendingSignIn = Completer<UserCredential>();
+      return pendingSignIn!.future;
+    }
     return Future.value(_FakeUserCredential());
   }
+
+  @override
+  Future<void> signOut() => Future.value();
 
   @override
   Future<void> sendPasswordResetEmail({required String email, ActionCodeSettings? actionCodeSettings}) {
@@ -216,9 +223,11 @@ Future<void> _testSignInTimeoutRecovery(WidgetTester tester) async {
     _expectControlsEnabled(tester, enabled: true);
     expect(find.text(expectedErr), findsOneWidget);
 
-    // Retry immediately after timeout succeeds once network recovers.
+    // Retry after timeout waits for the stale attempt to settle, then succeeds.
     auth.hangSignIn = false;
     await tester.tap(find.byKey(const ValueKey('login-submit')));
+    await tester.pump();
+    auth.pendingSignIn!.completeError(FirebaseAuthException(code: 'network-request-failed'));
     await tester.pumpAndSettle();
     expect(auth.signInCalls, 2);
     expect(find.text(expectedErr), findsNothing);

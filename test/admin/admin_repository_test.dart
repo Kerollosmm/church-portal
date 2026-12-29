@@ -28,6 +28,9 @@ class _FakeAuth extends Fake implements FirebaseAuth {
   bool hangSignIn = false;
   bool hangSignOut = false;
   bool hangReset = false;
+  final List<String> signInCalls = [];
+  int signOutCalls = 0;
+  Future<UserCredential> Function(String email, String password)? onSignIn;
 
   @override
   User? get currentUser => user;
@@ -39,13 +42,18 @@ class _FakeAuth extends Fake implements FirebaseAuth {
   Future<UserCredential> signInWithEmailAndPassword({required String email, required String password}) {
     lastSignInEmail = email;
     lastSignInPassword = password;
+    signInCalls.add(email);
+    final custom = onSignIn;
+    if (custom != null) return custom(email, password);
     if (hangSignIn) return Completer<UserCredential>().future;
     return Future.value(_FakeUserCredential());
   }
 
   @override
   Future<void> signOut() {
+    signOutCalls++;
     if (hangSignOut) return Completer<void>().future;
+    user = null;
     return Future.value();
   }
 
@@ -469,8 +477,135 @@ void _testAdminGuards() {
   });
 }
 
+void _testTimedOutSignInCannotReplaceLaterSession() {
+  test('timed-out sign-in cannot replace a subsequent account session', () {
+    fakeAsync((async) {
+      final auth = _FakeAuth();
+      final completers = <String, Completer<UserCredential>>{};
+      auth.onSignIn = (email, _) {
+        final c = Completer<UserCredential>();
+        completers[email] = c;
+        return c.future.then((cred) {
+          auth.user = _FakeUser(uid: email, email: email);
+          return cred;
+        });
+      };
+      final repo = AdminRepository(_FakeFirestore(), auth);
+
+      Object? errA;
+      repo.signIn('a@church.org', 'pwA').then((_) {}, onError: (Object e) {
+        errA = e;
+      });
+      async.elapse(const Duration(seconds: 15));
+      expect(errA, isA<TimeoutException>());
+      expect(auth.signInCalls, ['a@church.org']);
+
+      var doneB = false;
+      repo.signIn('b@church.org', 'pwB').then((_) => doneB = true);
+      async.flushMicrotasks();
+      // Account B waits until Account A settles rather than racing with it.
+      expect(auth.signInCalls, ['a@church.org']);
+      expect(doneB, isFalse);
+
+      // Account A's late response arrives: stale session is signed out, then B runs.
+      completers['a@church.org']!.complete(_FakeUserCredential());
+      async.flushMicrotasks();
+      expect(auth.signOutCalls, 1);
+      expect(auth.signInCalls, ['a@church.org', 'b@church.org']);
+
+      completers['b@church.org']!.complete(_FakeUserCredential());
+      async.flushMicrotasks();
+      expect(doneB, isTrue);
+      expect(auth.currentUser?.email, 'b@church.org');
+      auth.authController.close();
+    });
+  });
+}
+
+void _testTimedOutSignInCleansUpWithoutRetry() {
+  test('timed-out sign-in cleans up stale session even without a retry', () {
+    fakeAsync((async) {
+      final auth = _FakeAuth();
+      final pendingA = Completer<UserCredential>();
+      auth.onSignIn = (email, _) => pendingA.future.then((cred) {
+            auth.user = _FakeUser(uid: email, email: email);
+            return cred;
+          });
+      final repo = AdminRepository(_FakeFirestore(), auth);
+
+      Object? errA;
+      repo.signIn('a@church.org', 'pwA').then((_) {}, onError: (Object e) {
+        errA = e;
+      });
+      async.elapse(const Duration(seconds: 15));
+      expect(errA, isA<TimeoutException>());
+
+      pendingA.complete(_FakeUserCredential());
+      async.flushMicrotasks();
+      expect(auth.signOutCalls, 1);
+      expect(auth.currentUser, isNull);
+      auth.authController.close();
+    });
+  });
+}
+
+void _testQueuedTimedOutSignInDoesNotStartLater() {
+  test('queued sign-in that times out waiting does not start a ghost attempt later', () {
+    fakeAsync((async) {
+      final auth = _FakeAuth();
+      final pendingA = Completer<UserCredential>();
+      auth.onSignIn = (email, _) {
+        if (email == 'a@church.org') {
+          return pendingA.future.then((cred) {
+            auth.user = _FakeUser(uid: email, email: email);
+            return cred;
+          });
+        }
+        auth.user = _FakeUser(uid: email, email: email);
+        return Future.value(_FakeUserCredential());
+      };
+      final repo = AdminRepository(_FakeFirestore(), auth);
+
+      Object? errA;
+      Object? errB;
+      repo.signIn('a@church.org', 'pwA').then((_) {}, onError: (Object e) {
+        errA = e;
+      });
+      async.elapse(const Duration(seconds: 15));
+      expect(errA, isA<TimeoutException>());
+
+      repo.signIn('b@church.org', 'pwB').then((_) {}, onError: (Object e) {
+        errB = e;
+      });
+      async.elapse(const Duration(seconds: 15));
+      expect(errB, isA<TimeoutException>());
+
+      // A eventually fails late: B was already timed out and must not start.
+      pendingA.completeError(FirebaseAuthException(code: 'network-request-failed'));
+      async.flushMicrotasks();
+      expect(auth.signInCalls, ['a@church.org']);
+      expect(auth.signOutCalls, 0);
+
+      // A fresh sign-in C after A settled succeeds normally.
+      var doneC = false;
+      repo.signIn('c@church.org', 'pwC').then((_) => doneC = true);
+      async.flushMicrotasks();
+      expect(doneC, isTrue);
+      expect(auth.currentUser?.email, 'c@church.org');
+      auth.authController.close();
+    });
+  });
+}
+
+void _testSignInSerialization() {
+  _testTimedOutSignInCannotReplaceLaterSession();
+  _testTimedOutSignInCleansUpWithoutRetry();
+  _testQueuedTimedOutSignInDoesNotStartLater();
+}
+
 void main() {
   group('AdminRepository auth & actor', _testAuthActorAndReset);
+  group('AdminRepository signIn serialization', _testSignInSerialization);
   group('AdminRepository watchDoc', _testWatchDoc);
   group('batchWrite / batchWriteChunked flush', _testBatchFlush);
   group('AdminRepository owner guards', _testAdminGuards);
