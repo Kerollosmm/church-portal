@@ -5,6 +5,7 @@ import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/domain/season_schedule_templates.dart';
+import 'package:church_portal/ui/admin/admin_draft_store.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/season_program_panel.dart';
@@ -29,6 +30,18 @@ class _FailingRestoreBackend extends TestAdminBackend {
     if (failSaveDocs) throw StateError('network offline');
     await super.saveDocs(writes);
   }
+}
+
+class _MemDraftStorage implements DraftKeyValueStorage {
+  final Map<String, String> data = {};
+  @override
+  String? getItem(String key) => data[key];
+  @override
+  void setItem(String key, String value) => data[key] = value;
+  @override
+  void removeItem(String key) => data.remove(key);
+  @override
+  List<String> keys() => data.keys.toList();
 }
 
 Future<void> _tapKey(WidgetTester tester, Key key) async {
@@ -591,6 +604,193 @@ void main() {
       expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
       await _tapKey(tester, const Key('seasonZeroPrayersApplyTemplate'));
       expect(find.text('لا توجد عطلات سبت/أحد داخل فترة الموسم المحددة.'), findsOneWidget);
+    });
+  });
+
+  group('Review follow-ups: draft restore, remote reload, and program panel reset', () {
+    testWidgets('restoring a new Holy Week draft preserves replacesRegular: false', (tester) async {
+      final storage = _MemDraftStorage();
+      final store = AdminDraftStore(storage: storage);
+      store.saveDraft(
+        uid: 'u1',
+        collection: 'seasons',
+        docId: null,
+        values: {
+          'key': 'holy_week',
+          'nameAr': 'أسبوع الآلام مسودة',
+          'startsAt': _start,
+          'endsAt': _end,
+          'active': false,
+          'replacesRegular': false,
+        },
+      );
+
+      final repo = TestAdminBackend(initialCollections: const {'seasons': []});
+      tester.view.physicalSize = const Size(1200, 2600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final key = GlobalKey<DocEditorState>();
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          key: key,
+          title: _seasonsDef().labelAr,
+          fields: _seasonsDef().fields,
+          def: _seasonsDef(),
+          repo: repo,
+          docId: null,
+          data: null,
+          newDefaults: const {'key': 'holy_week'},
+          draftUid: 'u1',
+          draftStore: store,
+          now: () => _now,
+          popOnSave: false,
+          onSave: (m) => repo.update('seasons', 'new_hw', m),
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Initially, new Holy Week defaults replacesRegular to true.
+      expect(tester.widget<AdminStateSwitch>(find.byKey(const ValueKey('field-replacesRegular'))).value, isTrue);
+      expect(find.byKey(const ValueKey('draft-restore-btn')), findsOneWidget);
+
+      // Restoring the draft preserves replacesRegular: false and marks editor dirty.
+      await _tapKey(tester, const ValueKey('draft-restore-btn'));
+      expect(tester.widget<AdminStateSwitch>(find.byKey(const ValueKey('field-replacesRegular'))).value, isFalse);
+      expect(key.currentState!.collect()['replacesRegular'], isFalse);
+      expect(key.currentState!.dirty, isTrue);
+
+      // Saving persists replacesRegular: false.
+      await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+      final seasonSave = repo.docSaves.lastWhere((e) => e.$1.startsWith('seasons/'));
+      expect(seasonSave.$2['replacesRegular'], isFalse);
+    });
+
+    testWidgets('remote season update keeps saved prayer program instead of reverting to open-time linkedServices', (tester) async {
+      final p1 = AdminDoc('p1', {
+        'type': 'prayer',
+        'nameAr': 'بصخة مسائية',
+        'seasonKey': 'holy_week',
+        'date': _start,
+        'start': '18:00',
+        'placeAr': 'الكنيسة',
+        'order': 10,
+        'visible': true,
+      });
+      final t1 = DateTime.utc(2027, 4, 20, 10, 0);
+      final t2 = DateTime.utc(2027, 4, 20, 10, 5);
+      final seasonData = <String, dynamic>{
+        'key': 'holy_week',
+        'nameAr': 'أسبوع الآلام',
+        'nameEn': 'Holy Week',
+        'startsAt': _start,
+        'endsAt': _end,
+        'active': true,
+        'replacesRegular': true,
+        'updatedAt': t1,
+      };
+      final repo = TestAdminBackend(
+        initialCollections: {
+          'seasons': [AdminDoc('hw27', Map<String, dynamic>.from(seasonData))],
+          'liturgies': [p1],
+        },
+        initialDocs: {
+          'seasons/hw27': Map<String, dynamic>.from(seasonData),
+        },
+      );
+      final remoteCtrl = StreamController<AdminDoc?>.broadcast();
+      addTearDown(remoteCtrl.close);
+
+      final key = await _pumpSeasonEditor(
+        tester,
+        repo: repo,
+        linkedServices: [p1],
+        watchDoc: () => remoteCtrl.stream,
+        data: Map<String, dynamic>.from(seasonData),
+      );
+
+      // Edit prayer start time from 18:00 -> 19:00 and save.
+      await tester.enterText(find.byKey(const ValueKey('sp-start-doc_p1')), '19:00');
+      await tester.pumpAndSettle();
+      await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+      expect(key.currentState!.dirty, isFalse);
+      expect(repo.docSaves.lastWhere((e) => e.$1 == 'liturgies/p1').$2['start'], '19:00');
+
+      // Another writer updates the season document remotely while editor is clean.
+      final remoteSeason = <String, dynamic>{
+        ...seasonData,
+        'nameEn': 'Holy Week Updated',
+        'updatedAt': t2,
+      };
+      repo.docs['seasons/hw27'] = Map<String, dynamic>.from(remoteSeason);
+      remoteCtrl.add(AdminDoc('hw27', remoteSeason));
+      await tester.pumpAndSettle();
+
+      // Editor reloads the remote season field, stays clean, and keeps 19:00 (not stale 18:00).
+      expect(key.currentState!.dirty, isFalse);
+      expect(key.currentState!.collect()['nameEn'], 'Holy Week Updated');
+      final startEditable = tester.widget<EditableText>(
+        find.descendant(of: find.byKey(const ValueKey('sp-start-doc_p1')), matching: find.byType(EditableText)),
+      );
+      expect(startEditable.controller.text, '19:00');
+
+      // Editing another prayer field and saving writes 19:00 (never stale 18:00).
+      await tester.enterText(find.byKey(const ValueKey('sp-place-doc_p1')), 'القاعة');
+      await tester.pumpAndSettle();
+      await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+      final latestLiturgySave = repo.docSaves.lastWhere((e) => e.$1 == 'liturgies/p1').$2;
+      expect(latestLiturgySave['start'], '19:00');
+      expect(latestLiturgySave['placeAr'], 'القاعة');
+    });
+
+    testWidgets('discarding program edits resets visible TextFormField text back to initial value', (tester) async {
+      final p1 = AdminDoc('p1', {
+        'type': 'prayer',
+        'nameAr': 'بصخة مسائية',
+        'seasonKey': 'holy_week',
+        'date': _start,
+        'start': '18:00',
+        'order': 10,
+        'visible': true,
+      });
+      final repo = TestAdminBackend(initialCollections: {
+        'seasons': [
+          AdminDoc('hw27', {
+            'key': 'holy_week',
+            'nameAr': 'أسبوع الآلام',
+            'startsAt': _start,
+            'endsAt': _end,
+            'active': true,
+            'replacesRegular': true,
+          }),
+        ],
+        'liturgies': [p1],
+      });
+
+      final key = await _pumpSeasonEditor(
+        tester,
+        repo: repo,
+        linkedServices: [p1],
+        data: Map<String, dynamic>.from(repo.collections['seasons']!.single.data),
+      );
+
+      // Edit start time from 18:00 -> 19:00.
+      await tester.enterText(find.byKey(const ValueKey('sp-start-doc_p1')), '19:00');
+      await tester.pumpAndSettle();
+      expect(key.currentState!.dirty, isTrue);
+
+      EditableText readStartField() => tester.widget<EditableText>(
+            find.descendant(of: find.byKey(const ValueKey('sp-start-doc_p1')), matching: find.byType(EditableText)),
+          );
+      expect(readStartField().controller.text, '19:00');
+
+      // Discard changes and verify the visible TextFormField resets to 18:00.
+      await _tapKey(tester, const ValueKey('unsaved-bar-cancel'));
+      await _tapKey(tester, const ValueKey('discard-confirm'));
+
+      expect(key.currentState!.dirty, isFalse);
+      expect(readStartField().controller.text, '18:00');
     });
   });
 }
