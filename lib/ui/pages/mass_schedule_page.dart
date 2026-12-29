@@ -398,6 +398,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                         key: const Key('scheduleWhatsappShare'),
                         title: activeShareTitle,
                         path: activeSharePath,
+                        parishName: shareParishName(context, ref.read(settingsProvider).value),
                       ),
                     ),
                   ],

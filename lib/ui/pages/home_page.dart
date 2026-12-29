@@ -1532,6 +1532,7 @@ class HeroVerse extends ConsumerWidget {
                   textBuilder: () => formatVerseShareText(
                     verse: shown.text,
                     ref: reference,
+                    parishName: shareParishName(context, ref.read(settingsProvider).value),
                     path: readingsEnabled ? readingsPath : '/',
                     english: !context.isAr,
                   ),
@@ -1543,7 +1544,13 @@ class HeroVerse extends ConsumerWidget {
                   onTap: () => shareCardText(
                     context,
                     title: context.tr('dailyVerse'),
-                    text: formatVerseShareText(verse: shown.text, ref: reference, path: readingsEnabled ? readingsPath : '/', english: !context.isAr),
+                    text: formatVerseShareText(
+                      verse: shown.text,
+                      ref: reference,
+                      parishName: shareParishName(context, ref.read(settingsProvider).value),
+                      path: readingsEnabled ? readingsPath : '/',
+                      english: !context.isAr,
+                    ),
                   ),
                 ),
               ],

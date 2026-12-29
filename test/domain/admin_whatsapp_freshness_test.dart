@@ -1,5 +1,6 @@
 import 'package:church_portal/domain/admin_freshness.dart';
 import 'package:church_portal/domain/admin_whatsapp.dart';
+import 'package:church_portal/domain/share.dart' as share;
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/season_schedule_templates.dart';
@@ -535,6 +536,11 @@ void main() {
       final longCheck = checkWhatsAppShareUri(longMsg);
       expect(longCheck.exceedsLimit, isTrue);
       expect(longCheck.encodedLength, greaterThan(kWhatsAppSafeUriLength));
+      expect(kWhatsAppSafeUriLength, share.kWhatsAppSafeUriLength);
+      expect(
+        share.checkWhatsAppShareUri(longMsg).encodedLength,
+        longCheck.encodedLength,
+      );
     });
   });
 

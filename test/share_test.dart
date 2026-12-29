@@ -105,10 +105,79 @@ void main() {
       );
       expect(uri.queryParameters['text'], 'https://maximos-domadios-church.web.app/readings/2026-11-08?tab=katameros');
     });
+
+    test('includes optional parishName when provided', () {
+      final uri = whatsappShareUri(
+        title: 'مواعيد القداسات',
+        parishName: 'كنيسة مكسيموس ودوماديوس',
+        path: '/mass-schedule',
+      );
+      expect(
+        uri.queryParameters['text'],
+        'مواعيد القداسات\nكنيسة مكسيموس ودوماديوس\n$kCanonicalOrigin/mass-schedule',
+      );
+    });
+
+    test('enforces kWhatsAppSafeUriLength (1800) on long Katameros passages while preserving header, parishName, and canonical URL', () {
+      const parish = 'كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود';
+      final longPassage = formatPassageShareText(
+        title: 'فصل من بشارة معلمنا يوحنا',
+        ref: 'يو ١٥ : ١ - ٢٧',
+        intro: 'مقدمة القراءة اليومية من القطمارس القبطي.',
+        text: List.filled(
+          45,
+          'أنا الكرمة الحقيقية وأبي الكرام كل غصن فيّ لا يأتي بثمر ينزعه وكل ما يأتي بثمر ينقيه ليأتي بثمر أكثر.',
+        ).join(' '),
+        conclusion: 'والمجد لله دائمًا أبديًا آمين.',
+        parishName: parish,
+        path: '/readings/2026-11-08?tab=katameros',
+      );
+      final rawCheck = checkWhatsAppShareUri(longPassage);
+      expect(rawCheck.exceedsLimit, isTrue);
+      expect(rawCheck.encodedLength, greaterThan(kWhatsAppSafeUriLength));
+
+      final uri = whatsappShareUri(
+        title: 'الإنجيل',
+        text: longPassage,
+        parishName: parish,
+        path: '/readings/2026-11-08?tab=katameros',
+      );
+      expect(uri.toString().length, lessThanOrEqualTo(kWhatsAppSafeUriLength));
+      final payload = uri.queryParameters['text']!;
+      expect(payload, startsWith('فصل من بشارة معلمنا يوحنا — يو \u206615 : 1 - 27\u2069\n\n'));
+      expect(payload, contains('…'));
+      expect(payload, contains(parish));
+      expect(payload, endsWith('$kCanonicalOrigin/readings/2026-11-08?tab=katameros'));
+      expect(payload, isNot(contains('utm_')));
+      expect(payload, isNot(contains('src=')));
+    });
+
+    test('truncates over-budget verse cleanly with closing guillemet while preserving ref, parishName, and URL', () {
+      const parish = 'كنيسة مكسيموس ودوماديوس';
+      final longVerse = formatVerseShareText(
+        verse: List.filled(40, 'الرب نوري وخلاصي ممن أخاف الرب حصن حياتي ممن أرتعب').join(' '),
+        ref: 'مز ٢٧: ١',
+        parishName: parish,
+        path: '/readings/2026-11-08?tab=verse',
+      );
+      final uri = whatsappShareUri(
+        title: '',
+        text: longVerse,
+        parishName: parish,
+        path: '/readings/2026-11-08?tab=verse',
+      );
+      expect(uri.toString().length, lessThanOrEqualTo(kWhatsAppSafeUriLength));
+      final payload = uri.queryParameters['text']!;
+      expect(payload, startsWith('«'));
+      expect(payload, contains('…»'));
+      expect(payload, contains('مز \u206627: 1\u2069'));
+      expect(payload, contains(parish));
+      expect(payload, endsWith('$kCanonicalOrigin/readings/2026-11-08?tab=verse'));
+    });
   });
 
   group('formatVerseShareText & formatPassageShareText (#110, #121)', () {
-    test('formatVerseShareText wraps verse in guillemets with ref and canonical URL', () {
+    test('formatVerseShareText wraps verse in guillemets with BiDi-isolated Western ref, optional parishName, and canonical URL', () {
       final text = formatVerseShareText(
         verse: 'كُنْ أَمِينًا إِلَى الْمَوْتِ',
         ref: 'رؤ ٢: ١٠',
@@ -116,10 +185,21 @@ void main() {
       );
       expect(
         text,
-        '«كُنْ أَمِينًا إِلَى الْمَوْتِ»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings/2026-11-08?tab=verse',
+        '«كُنْ أَمِينًا إِلَى الْمَوْتِ»\nرؤ \u20662: 10\u2069\n$kCanonicalOrigin/readings/2026-11-08?tab=verse',
       );
       expect(text, isNot(contains('utm_')));
       expect(text, isNot(contains('src=')));
+
+      final branded = formatVerseShareText(
+        verse: 'كُنْ أَمِينًا إِلَى الْمَوْتِ',
+        ref: 'رؤ ٢: ١٠',
+        parishName: 'كنيسة مكسيموس ودوماديوس',
+        path: '/readings/2026-11-08?tab=verse',
+      );
+      expect(
+        branded,
+        '«كُنْ أَمِينًا إِلَى الْمَوْتِ»\nرؤ \u20662: 10\u2069\nكنيسة مكسيموس ودوماديوس\n$kCanonicalOrigin/readings/2026-11-08?tab=verse',
+      );
     });
 
     test('formatVerseShareText omits empty ref and strips redundant guillemets', () {
@@ -132,21 +212,23 @@ void main() {
       expect(text, '«أنا هو نور العالم»\n$kCanonicalOrigin/readings/2026-11-08?tab=verse');
     });
 
-    test('formatPassageShareText builds clean passage copy with optional parts and URL', () {
+    test('formatPassageShareText builds clean passage copy with BiDi-isolated Western ref, optional parts, parishName, and URL', () {
       final full = formatPassageShareText(
         title: 'الإنجيل',
         ref: 'يو ١٥ : ١ - ٥',
         intro: 'مقدمة',
         text: 'أنا الكرمة الحقيقية وأبي الكرام.',
         conclusion: 'والمجد لله دائماً',
+        parishName: 'كنيسة مكسيموس ودوماديوس',
         path: '/readings/2026-11-08?tab=katameros',
       );
       expect(
         full,
-        'الإنجيل — يو ١٥ : ١ - ٥\n\n'
+        'الإنجيل — يو \u206615 : 1 - 5\u2069\n\n'
         'مقدمة\n\n'
         'أنا الكرمة الحقيقية وأبي الكرام.\n\n'
         'والمجد لله دائماً\n\n'
+        'كنيسة مكسيموس ودوماديوس\n\n'
         '$kCanonicalOrigin/readings/2026-11-08?tab=katameros',
       );
     });
@@ -216,6 +298,8 @@ void main() {
       expect(launched, hasLength(1));
       final launchedUri = Uri.parse(launched.single);
       expect(launchedUri.host, 'wa.me');
+      expect(launchedUri.queryParameters['text'], contains('كنيسة'));
+      expect(launchedUri.queryParameters['text'], contains('\u2066'));
       expect(launchedUri.queryParameters['text'], contains('https://maximos-domadios-church.web.app/mass-schedule'));
       expect(launchedUri.queryParameters['text'], isNot(contains('src=')));
       expect(tester.takeException(), isNull);
@@ -541,10 +625,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(nativeCalls, hasLength(1));
-      expect(
-        nativeCalls.single.text,
-        '«كُنْ أَمِينًا إِلَى الْمَوْتِ»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings/2026-11-08?tab=verse',
-      );
+      const expectedVerseShare =
+          '«كُنْ أَمِينًا إِلَى الْمَوْتِ»\nرؤ \u20662: 10\u2069\nكنيسة مكسيموس ودوماديوس\n$kCanonicalOrigin/readings/2026-11-08?tab=verse';
+      expect(nativeCalls.single.text, expectedVerseShare);
       // Native share succeeded: clipboard stays untouched.
       expect(copied, isEmpty);
 
@@ -559,10 +642,7 @@ void main() {
       expect(find.text('لم تكتمل المشاركة'), findsOneWidget);
       await tester.tap(find.text('نسخ'));
       await tester.pumpAndSettle();
-      expect(
-        copied.single,
-        '«كُنْ أَمِينًا إِلَى الْمَوْتِ»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings/2026-11-08?tab=verse',
-      );
+      expect(copied.single, expectedVerseShare);
       copied.clear();
 
       // Native share unavailable -> falls back cleanly to clipboard copy.
@@ -571,10 +651,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shareReadingButton')));
       await tester.pumpAndSettle();
-      expect(
-        copied.single,
-        '«كُنْ أَمِينًا إِلَى الْمَوْتِ»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings/2026-11-08?tab=verse',
-      );
+      expect(copied.single, expectedVerseShare);
       expect(tester.takeException(), isNull);
     });
 

@@ -149,7 +149,7 @@ void main() {
       expect(uri.host, 'wa.me');
       expect(uri.toString().length, lessThanOrEqualTo(kMaxWhatsappUriLength));
       final decoded = uri.queryParameters['text']!;
-      expect(decoded, contains('إنجيل القداس — يو 1: 1-14'));
+      expect(decoded, contains('إنجيل القداس — يو \u20661: 1-14\u2069'));
       expect(decoded, contains('…'));
       expect(decoded, endsWith('$kCanonicalOrigin$canonicalPath'));
       expect(decoded, isNot(contains('utm_')));

@@ -52,6 +52,44 @@ void main() {
         english: false,
       );
       expect(ar.split('\n').first, '«كن أمينًا إلى الموت»');
+      expect(ar, contains('رؤيا \u20662: 10\u2069'));
+    });
+
+    test('uses Arabic guillemets and BiDi ref isolation even when english is true if displayed text is Arabic fallback', () {
+      final fallbackAr = formatVerseShareText(
+        verse: 'كن أمينًا إلى الموت',
+        ref: 'رؤيا ٢: ١٠',
+        parishName: 'كنيسة مكسيموس ودوماديوس',
+        path: '/readings/2026-11-08?tab=verse',
+        english: true,
+      );
+      expect(fallbackAr.split('\n').first, '«كن أمينًا إلى الموت»');
+      expect(fallbackAr, isNot(contains('"')));
+      expect(fallbackAr, contains('رؤيا \u20662: 10\u2069'));
+      expect(fallbackAr, contains('كنيسة مكسيموس ودوماديوس'));
+      expect(fallbackAr, endsWith('$kCanonicalOrigin/readings/2026-11-08?tab=verse&lang=en'));
+    });
+
+    test('formatScheduleShareText and formatEventShareText isolate Arabic RTL dates and time ranges with Western digits', () {
+      final sched = formatScheduleShareText(
+        title: 'القداس الأول',
+        day: 'الأحد',
+        time: '٧:٠٠ – ٩:٠٠ ص',
+        location: 'الكنيسة الكبرى',
+        parishName: 'كنيسة مكسيموس ودوماديوس',
+      );
+      expect(sched, contains('الأحد • \u20667:00 – 9:00 ص\u2069'));
+      expect(sched, contains('كنيسة مكسيموس ودوماديوس'));
+      expect(sched, isNot(contains('٧')));
+
+      final evt = formatEventShareText(
+        title: 'عيد الرسل',
+        date: '١٢ يوليو ٢٠٢٦',
+        time: '٦:٣٠ – ٨:٣٠ م',
+        parishName: 'كنيسة مكسيموس ودوماديوس',
+      );
+      expect(evt, contains('\u206612 يوليو 2026\u2069 • \u20666:30 – 8:30 م\u2069'));
+      expect(evt, contains('كنيسة مكسيموس ودوماديوس'));
     });
   });
 

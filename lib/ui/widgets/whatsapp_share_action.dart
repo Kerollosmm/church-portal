@@ -22,6 +22,7 @@ class WhatsAppShareAction extends StatelessWidget {
   final String path;
   final String? text;
   final String Function()? textBuilder;
+  final String? parishName;
   final bool? english;
   final bool onEspresso;
   final WhatsAppShareVariant variant;
@@ -33,6 +34,7 @@ class WhatsAppShareAction extends StatelessWidget {
     required this.path,
     this.text,
     this.textBuilder,
+    this.parishName,
     this.english,
     this.onEspresso = false,
     this.variant = WhatsAppShareVariant.labeled,
@@ -45,6 +47,7 @@ class WhatsAppShareAction extends StatelessWidget {
     required this.path,
     this.text,
     this.textBuilder,
+    this.parishName,
     this.english,
     this.onEspresso = false,
     this.onPressed,
@@ -68,6 +71,7 @@ class WhatsAppShareAction extends StatelessWidget {
         title: title,
         path: path,
         text: payload,
+        parishName: parishName,
         english: isEnglish,
       ).toString(),
     );

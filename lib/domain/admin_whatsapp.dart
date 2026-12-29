@@ -6,9 +6,7 @@ import 'season_schedule_templates.dart';
 import 'share.dart';
 import 'time_format.dart';
 
-/// Conservative cross-platform URL length limit for `https://wa.me/?text=...`
-/// links before mobile browsers / WhatsApp clients risk truncating the message.
-const int kWhatsAppSafeUriLength = 1800;
+export 'share.dart' show WhatsAppLaunchCheck, checkWhatsAppShareUri, kWhatsAppSafeUriLength;
 
 const Map<String, String> _collectionPublicPaths = {
   'alerts': '/',
@@ -394,36 +392,6 @@ String formatSeasonProgramWhatsAppMessage({
     AdminShareItem(collection: 'seasons', arabic: arabic, origin: origin),
   );
   return _joinLines([title, range, summary, headerProgram, entries, url]);
-}
-
-/// Result of checking a WhatsApp message against `wa.me` encoded URI length limits.
-class WhatsAppLaunchCheck {
-  final Uri uri;
-  final int encodedLength;
-  final int maxLength;
-
-  const WhatsAppLaunchCheck({
-    required this.uri,
-    required this.encodedLength,
-    required this.maxLength,
-  });
-
-  bool get exceedsLimit => encodedLength > maxLength;
-}
-
-/// Builds the `https://wa.me/?text=...` URI for [text] via [whatsappShareUri]
-/// and checks whether its encoded length exceeds [maxLength].
-WhatsAppLaunchCheck checkWhatsAppShareUri(
-  String text, {
-  int maxLength = kWhatsAppSafeUriLength,
-}) {
-  final uri = whatsappShareUri(title: '', path: '/', text: text, maxUriLength: null);
-  final encoded = uri.toString();
-  return WhatsAppLaunchCheck(
-    uri: uri,
-    encodedLength: encoded.length,
-    maxLength: maxLength,
-  );
 }
 
 /// Formats a [ScheduledNotification] announcement for WhatsApp sharing with
