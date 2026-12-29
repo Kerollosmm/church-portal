@@ -2931,8 +2931,8 @@ void main() {
     });
   });
 
-  group('Offline 7-day readiness status badge', () {
-    testWidgets('shows Arabic badge with Western numerals + BiDi isolation and updates reactively after prefetch',
+  group('Offline 7-day readiness status indicator removed', () {
+    testWidgets('keeps 7-day offline caching working without showing the offline-saved indicator chip',
         (tester) async {
       final fixedNow = CairoTime.at(2026, 11, 8, 10 * 60).toUtc();
       SharedPreferences.setMockInitialValues({
@@ -2973,35 +2973,29 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('readingsOfflineStatusBadge')), findsOneWidget);
-      final initialText = tester.widget<Text>(find.byKey(const Key('readingsOfflineStatusText')));
-      expect(initialText.data, 'محفوظ بدون إنترنت \u20661/7\u2069');
-      expect(initialText.style?.fontSize, greaterThanOrEqualTo(12.0));
+      expect(await store.countCachedWindowDays(todayCairo: fixedNow), 1);
+      expect(find.byKey(const Key('readingsOfflineStatusBadge')), findsNothing);
+      expect(find.byKey(const Key('readingsOfflineStatusText')), findsNothing);
+      expect(find.textContaining('محفوظ بدون إنترنت'), findsNothing);
 
-      // Trigger 7-day foreground prefetch -> badge updates reactively to 7/7.
+      // Trigger 7-day foreground prefetch -> offline caching still succeeds without showing the indicator chip.
       expect(await store.prefetchForegroundWindow(todayCairo: fixedNow), isTrue);
+      expect(await store.countCachedWindowDays(todayCairo: fixedNow), 7);
       await tester.pumpAndSettle();
 
-      final updatedText = tester.widget<Text>(find.byKey(const Key('readingsOfflineStatusText')));
-      expect(updatedText.data, 'محفوظ بدون إنترنت \u20667/7\u2069');
+      expect(find.byKey(const Key('readingsOfflineStatusBadge')), findsNothing);
+      expect(find.byKey(const Key('readingsOfflineStatusText')), findsNothing);
+      expect(find.textContaining('محفوظ بدون إنترنت'), findsNothing);
 
-      // Check WCAG AA contrast in light mode and local dark reading mode.
-      final lightBadge = tester.widget<Container>(find.byKey(const Key('readingsOfflineStatusBadge')));
-      final lightBg = (lightBadge.decoration as BoxDecoration).color!.toARGB32();
-      final lightFg = updatedText.style!.color!.toARGB32();
-      expect(contrastRatio(lightFg, lightBg), greaterThanOrEqualTo(4.5));
-
+      // Also verify dark reading mode keeps the indicator hidden.
       container.read(readingDarkModeProvider.notifier).setDark(true);
       await tester.pumpAndSettle();
 
-      final darkBadge = tester.widget<Container>(find.byKey(const Key('readingsOfflineStatusBadge')));
-      final darkText = tester.widget<Text>(find.byKey(const Key('readingsOfflineStatusText')));
-      final darkBg = (darkBadge.decoration as BoxDecoration).color!.toARGB32();
-      final darkFg = darkText.style!.color!.toARGB32();
-      expect(contrastRatio(darkFg, darkBg), greaterThanOrEqualTo(4.5));
+      expect(find.byKey(const Key('readingsOfflineStatusBadge')), findsNothing);
+      expect(find.textContaining('محفوظ بدون إنترنت'), findsNothing);
     });
 
-    testWidgets('offline status badge renders without overflow at 320/400/1400 px in Arabic RTL at 2.0x text scale',
+    testWidgets('header renders without overflow or offline-saved chip at 320/400/1400 px in Arabic RTL at 2.0x text scale',
         (tester) async {
       addTearDown(tester.view.reset);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -3035,9 +3029,8 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull, reason: 'width=$width');
-        expect(find.byKey(const Key('readingsOfflineStatusBadge')), findsOneWidget, reason: 'width=$width');
-        final badgeText = tester.widget<Text>(find.byKey(const Key('readingsOfflineStatusText')));
-        expect(badgeText.data, contains('\u20667/7\u2069'), reason: 'width=$width');
+        expect(find.byKey(const Key('readingsOfflineStatusBadge')), findsNothing, reason: 'width=$width');
+        expect(find.textContaining('محفوظ بدون إنترنت'), findsNothing, reason: 'width=$width');
       }
     });
   });
@@ -3300,48 +3293,6 @@ void main() {
 
       expect(store.calls, hasLength(1));
       expect(find.text(readingsPageStrings['readingsNotAvailable']![0]), findsOneWidget);
-    });
-
-    testWidgets('#31 readingsOfflineStatusBadge sets excludeSemantics so label replaces visible child text',
-        (tester) async {
-      final sem = tester.ensureSemantics();
-      try {
-        final fixedNow = CairoTime.at(2026, 11, 8, 10 * 60).toUtc();
-        final readings = DayReadings.fromJson(sampleFixture);
-        SharedPreferences.setMockInitialValues({
-          '${ReadingsStore.prefix}2026-11-08': jsonEncode(sampleFixture),
-        });
-        final store = _ScriptedReadingsStore([ReadingsLoaded(readings, fromCache: true)]);
-
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              installEnvProvider.overrideWithValue(FakeInstallEnv()),
-              nowProvider.overrideWith((_) => Stream.value(fixedNow)),
-              readingsStoreProvider.overrideWithValue(store),
-            ],
-            child: MaterialApp(
-              locale: const Locale('ar'),
-              supportedLocales: const [Locale('ar'), Locale('en')],
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              theme: buildTheme(const Locale('ar')),
-              home: const Scaffold(body: ReadingsPage(dateIso: '2026-11-08')),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        final badgeFinder = find.byKey(const Key('readingsOfflineStatusBadge'));
-        expect(badgeFinder, findsOneWidget);
-        final badgeSemantics = tester.widget<Semantics>(
-          find.ancestor(of: badgeFinder, matching: find.byType(Semantics)).first,
-        );
-        expect(badgeSemantics.excludeSemantics, isTrue);
-        final semData = tester.getSemantics(badgeFinder).getSemanticsData();
-        expect('محفوظ بدون إنترنت'.allMatches(semData.label).length, 1);
-      } finally {
-        sem.dispose();
-      }
     });
 
     testWidgets('#30 jump bar extent clamps text scaling at 2.0x when OS scale is 5.0x', (tester) async {

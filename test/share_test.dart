@@ -640,7 +640,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(copied, isEmpty);
       expect(find.text('لم تكتمل المشاركة'), findsOneWidget);
-      await tester.tap(find.text('نسخ'));
+      await tester.tap(find.descendant(of: find.byType(SnackBar), matching: find.text('نسخ')));
       await tester.pumpAndSettle();
       expect(copied.single, expectedVerseShare);
       copied.clear();
