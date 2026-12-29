@@ -119,7 +119,26 @@ class WebBootstrapCache {
   /// [bootstrapCacheSchemaVersion], within [ttl] (or [offlineTtl] when
   /// [allowStale] is `true`), and within [maxBytes].
   /// Returns `null` on miss, corruption, expiry, or storage error.
+  /// Decodes the cached map for [doc] without deleting 24h-to-7d entries so
+  /// lie-fi revalidation can preserve stale data until network recovery or
+  /// failure fallback. Evicts corrupt, malformed, oversized, and >[offlineTtl]
+  /// entries.
+  ({Map<String, dynamic> data, bool isFresh})? readPreservingStale(BootstrapDoc doc) {
+    final envelope = _readValidatedEnvelope(doc, allowStale: true);
+    if (envelope == null) return null;
+    final data = Map<String, dynamic>.from(envelope['data'] as Map);
+    final savedAtMs = envelope['savedAt'] as int;
+    final ageMs = _currentUtc().millisecondsSinceEpoch - savedAtMs;
+    return (data: data, isFresh: ageMs <= ttl.inMilliseconds);
+  }
+
   Map<String, dynamic>? read(BootstrapDoc doc, {bool allowStale = false}) {
+    final envelope = _readValidatedEnvelope(doc, allowStale: allowStale);
+    if (envelope == null) return null;
+    return Map<String, dynamic>.from(envelope['data'] as Map);
+  }
+
+  Map<String, dynamic>? _readValidatedEnvelope(BootstrapDoc doc, {required bool allowStale}) {
     final raw = _safeRead(doc.storageKey);
     if (raw == null || raw.isEmpty) return null;
     if (utf8.encode(raw).length > maxBytes) {
@@ -131,12 +150,11 @@ class WebBootstrapCache {
       remove(doc);
       return null;
     }
-    final data = envelope['data'];
-    if (data is! Map) {
+    if (envelope['data'] is! Map) {
       remove(doc);
       return null;
     }
-    return Map<String, dynamic>.from(data);
+    return envelope;
   }
 
   /// Serializes [jsonSafeData] into a versioned envelope and stores it when

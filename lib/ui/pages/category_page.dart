@@ -14,6 +14,7 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/custom_section_widgets.dart';
+import '../widgets/golden.dart' show Reveal;
 import '../widgets/highlight_target.dart';
 import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 
@@ -86,6 +87,11 @@ class CategoryPage extends ConsumerWidget {
         final customPagesOn = entriesAsync.hasValue && ref.watch(sectionEnabled(Sections.customPages));
         final pagesAsync = customPagesOn ? ref.watch(customPagesProvider) : null;
         final eager = (highlightId ?? '').isNotEmpty;
+        final items = entriesAsync.hasValue && entriesAsync.value != null
+            ? entriesOf(c.id, entriesAsync.value!, now: now!)
+            : null;
+        final pagesList = pagesAsync?.value;
+        final sPages = pagesList != null ? sectionPages(c.id, pagesList, now: now!) : const <CustomPage>[];
         return PageBody(
           key: Key('category-${c.slug}'),
           eager: eager,
@@ -115,11 +121,12 @@ class CategoryPage extends ConsumerWidget {
             ...asyncSlivers<List<CategoryEntry>>(
               value: entriesAsync,
               onRetry: () => ref.invalidate(entriesProvider),
-              data: (all) => _buildCategorySlivers(
+              data: (_) => _buildCategorySlivers(
                 context,
                 c,
-                all,
-                now: now!,
+                items ?? const <CategoryEntry>[],
+                sPages: sPages,
+                pagesList: pagesList,
                 pagesAsync: pagesAsync,
                 onRetryPages: () => ref.invalidate(rawPagesProvider),
                 maxWidth: maxWidth,
@@ -135,16 +142,14 @@ class CategoryPage extends ConsumerWidget {
   List<Widget> _buildCategorySlivers(
     BuildContext context,
     CustomCategory c,
-    List<CategoryEntry> all, {
-    required DateTime now,
+    List<CategoryEntry> items, {
+    required List<CustomPage> sPages,
+    required List<CustomPage>? pagesList,
     required AsyncValue<List<CustomPage>>? pagesAsync,
     required VoidCallback onRetryPages,
     required double maxWidth,
     required bool eager,
   }) {
-    final items = entriesOf(c.id, all, now: now);
-    final pagesList = pagesAsync?.value;
-    final sPages = pagesList != null ? sectionPages(c.id, pagesList, now: now) : const <CustomPage>[];
     if (items.isEmpty && sPages.isEmpty) {
       if (pagesAsync != null && pagesList == null) {
         if (pagesAsync.hasError) return [SliverToBoxAdapter(child: ErrorState(onRetry: onRetryPages))];
@@ -158,9 +163,13 @@ class CategoryPage extends ConsumerWidget {
           maxWidth: maxWidth,
           eager: eager,
           itemCount: items.length,
-          itemBuilder: (context, i) => HighlightTarget(
-            highlighted: highlightId != null && highlightId == items[i].id,
-            child: EntryCard(entry: items[i], category: c),
+          itemBuilder: (context, i) => Reveal(
+            key: ValueKey('category-entry-reveal-${items[i].id}'),
+            storageKey: 'category-entry-${items[i].id}',
+            child: HighlightTarget(
+              highlighted: highlightId != null && highlightId == items[i].id,
+              child: EntryCard(entry: items[i], category: c),
+            ),
           ),
         ),
       if (sPages.isNotEmpty) ...[
@@ -169,7 +178,11 @@ class CategoryPage extends ConsumerWidget {
           maxWidth: maxWidth,
           eager: eager,
           itemCount: sPages.length,
-          itemBuilder: (context, i) => CustomPageCard(key: Key('sectionPage-${sPages[i].slug}'), page: sPages[i]),
+          itemBuilder: (context, i) => Reveal(
+            key: ValueKey('category-page-reveal-${sPages[i].id}'),
+            storageKey: 'category-page-${sPages[i].id}',
+            child: CustomPageCard(key: Key('sectionPage-${sPages[i].slug}'), page: sPages[i]),
+          ),
         ),
       ],
       if (pagesAsync != null && pagesList == null && pagesAsync.hasError) ...[

@@ -146,7 +146,15 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
     final timeout = widget.loadTimeout ?? (widget.image.isRemote && kIsWeb ? _defaultRemoteTimeout : null);
     if (timeout == null) return;
     _loadTimer = Timer(timeout, () {
+      _loadTimer = null;
       if (!mounted || _timedOut) return;
+      if (_isUsingDownscaledUrl) {
+        setState(() {
+          _fallbackToOriginalUrl = true;
+          _resolve(preserveFallback: true);
+        });
+        return;
+      }
       _notifyError(true);
       setState(() => _timedOut = true);
     });

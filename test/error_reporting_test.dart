@@ -1297,6 +1297,12 @@ void _registerWebIdleSentryTests() {
   testWidgets('non-web boot keeps post-frame deferral without waiting for ContentReady.signal', _testNonWebDeferral);
   test('web backend disables WebSdkIntegration and uses NoOpTransport while non-web keeps native defaults',
       _testWebHttpTransportOptions);
+  test('resetForTesting clears debugWaitBeforeInit hook so later tests do not inherit override', () {
+    ErrorReporting.debugWaitBeforeInit = () async {};
+    expect(ErrorReporting.debugWaitBeforeInit, isNotNull);
+    ErrorReporting.resetForTesting();
+    expect(ErrorReporting.debugWaitBeforeInit, isNull);
+  });
 }
 
 typedef _WebIdleHarness = ({

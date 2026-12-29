@@ -94,6 +94,7 @@ void signalContentPainted({
   bool? firstFrameRasterized,
   Future<void>? waitUntilFirstFrameRasterized,
   void Function(void Function(Duration))? addPostFrameCallback,
+  void Function()? requestVisualUpdate,
 }) {
   if (ContentReady.signalled) return;
   final gen = ContentReady.generation;
@@ -104,6 +105,8 @@ void signalContentPainted({
   final binding = WidgetsBinding.instance;
   final web = isWeb ?? kIsWeb;
   final rasterized = firstFrameRasterized ?? binding.firstFrameRasterized;
+  final postFrame = addPostFrameCallback ?? binding.addPostFrameCallback;
+  final triggerUpdate = requestVisualUpdate ?? binding.ensureVisualUpdate;
 
   void finish() {
     if (gen != ContentReady.generation) return;
@@ -112,8 +115,16 @@ void signalContentPainted({
   }
 
   if (!web || rasterized) {
-    (addPostFrameCallback ?? binding.addPostFrameCallback)((_) => finish());
+    postFrame((_) => finish());
   } else {
-    (waitUntilFirstFrameRasterized ?? binding.waitUntilFirstFrameRasterized).then((_) => finish());
+    (waitUntilFirstFrameRasterized ?? binding.waitUntilFirstFrameRasterized).whenComplete(() {
+      if (gen != ContentReady.generation) return;
+      if (ContentReady.signalled) {
+        _contentSignalPending = false;
+        return;
+      }
+      postFrame((_) => finish());
+      triggerUpdate();
+    });
   }
 }

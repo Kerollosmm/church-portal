@@ -96,32 +96,24 @@ class _PageBodyState extends State<PageBody> {
 
   static Object _revealStorageKey(Widget child, int index) => child.key ?? ValueKey<int>(index);
 
-  Widget _buildCustomSlivers(String? sid, double maxInnerWidth) {
+  Widget _buildCustomSlivers(BuildContext context, String? sid, double extra, double contentWidth) {
     final builder = widget.sliverBuilder!;
-    return SliverLayoutBuilder(
-      builder: (context, constraints) {
-        final avail = constraints.crossAxisExtent;
-        final extra = avail > maxInnerWidth ? (avail - maxInnerWidth) / 2 : 0.0;
-        final contentWidth = avail - extra * 2;
-        return SliverPadding(
-          padding: EdgeInsets.symmetric(horizontal: extra),
-          sliver: SliverMainAxisGroup(
-            slivers: [
-              ...builder(context, contentWidth),
-              if (sid != null)
-                if (widget.eager)
-                  SliverToBoxAdapter(child: BuiltInSectionPages(sectionId: sid))
-                else
-                  SliverList.builder(itemCount: 1, itemBuilder: (_, _) => BuiltInSectionPages(sectionId: sid)),
-            ],
-          ),
-        );
-      },
+    return SliverPadding(
+      padding: EdgeInsets.symmetric(horizontal: extra),
+      sliver: SliverMainAxisGroup(
+        slivers: [
+          ...builder(context, contentWidth),
+          if (sid != null)
+            if (widget.eager)
+              SliverToBoxAdapter(child: BuiltInSectionPages(sectionId: sid))
+            else
+              SliverList.builder(itemCount: 1, itemBuilder: (_, _) => BuiltInSectionPages(sectionId: sid)),
+        ],
+      ),
     );
   }
 
   Widget _buildBodySliver(String? sid, double maxInnerWidth) {
-    if (widget.sliverBuilder != null) return _buildCustomSlivers(sid, maxInnerWidth);
     final children = widget.children;
     if (widget.eager) {
       return SliverToBoxAdapter(
@@ -157,12 +149,7 @@ class _PageBodyState extends State<PageBody> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final pad = MediaQuery.sizeOf(context).width < 600 ? 16.0 : 24.0;
-    final h = widget.header;
-    final sid = h is CustomizablePageHeader ? BuiltInSections.idForPageKey(h.pageKey) : null;
-    final maxInnerWidth = widget.maxContentWidth - pad * 2;
+  Widget _wrapScrollView(String? sid, Widget? header, double pad, Widget bodySliver) {
     final scrollView = CustomScrollView(
       keyboardDismissBehavior: widget.keyboardDismissBehavior,
       scrollCacheExtent: widget.cacheExtent != null ? ScrollCacheExtent.pixels(widget.cacheExtent!) : null,
@@ -170,10 +157,10 @@ class _PageBodyState extends State<PageBody> {
         SliverMainLandmark(
           sliver: SliverMainAxisGroup(
             slivers: [
-              if (h != null) SliverToBoxAdapter(child: h),
+              if (header != null) SliverToBoxAdapter(child: header),
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(pad, 20, pad, 32),
-                sliver: _buildBodySliver(sid, maxInnerWidth),
+                sliver: bodySliver,
               ),
             ],
           ),
@@ -190,7 +177,28 @@ class _PageBodyState extends State<PageBody> {
           ),
       ],
     );
-    final scoped = sid != null ? _PageSectionScope(sectionId: sid, child: scrollView) : scrollView;
+    return sid != null ? _PageSectionScope(sectionId: sid, child: scrollView) : scrollView;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pad = MediaQuery.sizeOf(context).width < 600 ? 16.0 : 24.0;
+    final h = widget.header;
+    final sid = h is CustomizablePageHeader ? BuiltInSections.idForPageKey(h.pageKey) : null;
+    final maxInnerWidth = widget.maxContentWidth - pad * 2;
+    final Widget scoped;
+    if (widget.sliverBuilder != null) {
+      scoped = LayoutBuilder(
+        builder: (layoutContext, constraints) {
+          final avail = constraints.maxWidth > pad * 2 ? constraints.maxWidth - pad * 2 : 0.0;
+          final extra = avail > maxInnerWidth ? (avail - maxInnerWidth) / 2 : 0.0;
+          final contentWidth = avail - extra * 2;
+          return _wrapScrollView(sid, h, pad, _buildCustomSlivers(layoutContext, sid, extra, contentWidth));
+        },
+      );
+    } else {
+      scoped = _wrapScrollView(sid, h, pad, _buildBodySliver(sid, maxInnerWidth));
+    }
     if (PageStorage.maybeOf(context) != null) return scoped;
     return PageStorage(bucket: _fallbackBucket, child: scoped);
   }

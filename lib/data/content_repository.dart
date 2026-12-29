@@ -1180,16 +1180,16 @@ class FirestoreRepository implements ContentRepository {
     );
   }
 
-  ({T value, Map<String, dynamic> raw})? _readBootstrapDoc<T>(
+  ({T value, Map<String, dynamic> raw, bool isFresh})? _peekBootstrapDoc<T>(
     BootstrapDoc doc,
     T Function(Map<String, dynamic> data) parse,
   ) {
     final cache = _bootstrapCache;
     if (cache == null) return null;
-    final raw = cache.read(doc, allowStale: isOffline?.call() ?? false);
-    if (raw == null) return null;
+    final entry = cache.readPreservingStale(doc);
+    if (entry == null) return null;
     try {
-      return (value: parse(raw), raw: raw);
+      return (value: parse(entry.data), raw: entry.data, isFresh: entry.isFresh);
     } catch (_) {
       cache.remove(doc);
       return null;
@@ -1213,15 +1213,21 @@ class FirestoreRepository implements ContentRepository {
     required T Function(Map<String, dynamic> data) parse,
     required bool Function() canEmit,
     required void Function(T value, Map<String, dynamic> raw) onWin,
+    void Function()? onNoWin,
   }) {
     unawaited(() async {
+      var won = false;
       try {
         final raw = await _restFetch(doc, abort: abort);
         if (raw == null || abort.isAborted || !canEmit()) return;
         final value = parse(raw);
         if (abort.isAborted || !canEmit()) return;
+        won = true;
         onWin(value, raw);
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        if (!won) onNoWin?.call();
+      }
     }());
   }
 
@@ -1229,8 +1235,11 @@ class FirestoreRepository implements ContentRepository {
     late final StreamController<ChurchSettings> controller;
     StreamSubscription<ChurchSettings>? sub;
     Map<String, dynamic>? lastJson;
-    var liveArrived = false;
+    var serverConfirmed = false;
+    var emittedDoc = false;
     var cancelled = false;
+    var restPending = false;
+    ({Object error, StackTrace stackTrace})? pendingError;
     BootstrapRestAbort? restAbort;
     void cancelRest() {
       restAbort?.abort();
@@ -1240,30 +1249,61 @@ class FirestoreRepository implements ContentRepository {
     controller = StreamController<ChurchSettings>(
       onListen: () {
         _onSettingsListener(1);
-        final cached = _readBootstrapDoc(BootstrapDoc.church, ChurchSettings.fromMap);
-        if (cached != null) {
-          _initialSettings = cached.value;
-          lastJson = cached.raw;
-          controller.add(cached.value);
-        } else if (_bootstrapCache != null && isOffline?.call() != true) {
+        final offline = isOffline?.call() ?? false;
+        final entry = _peekBootstrapDoc(BootstrapDoc.church, ChurchSettings.fromMap);
+        final immediate = entry != null && (entry.isFresh || offline) ? entry : null;
+        final staleFallback = entry != null && !entry.isFresh ? entry : null;
+
+        bool serveStaleFallback() {
+          if (staleFallback == null || emittedDoc || cancelled || controller.isClosed) return false;
+          emittedDoc = true;
+          _gate.markSeeded();
+          lastJson = staleFallback.raw;
+          controller.add(staleFallback.value);
+          return true;
+        }
+
+        if (immediate != null) {
+          emittedDoc = true;
+          _initialSettings = immediate.value;
+          lastJson = immediate.raw;
+          controller.add(immediate.value);
+        } else if (_bootstrapCache != null && !offline) {
           restAbort = BootstrapRestAbort();
+          restPending = true;
           _raceBootstrapRest<ChurchSettings>(
             doc: BootstrapDoc.church,
             abort: restAbort!,
             parse: ChurchSettings.fromMap,
-            canEmit: () => !liveArrived && !cancelled && !controller.isClosed,
+            canEmit: () => !serverConfirmed && !cancelled && !controller.isClosed,
             onWin: (value, raw) {
+              restPending = false;
+              pendingError = null;
+              emittedDoc = true;
               _gate.markSeeded();
               final rec = _cacheLiveBootstrapDoc(BootstrapDoc.church, raw, lastJson);
               lastJson = rec.json;
-              controller.add(value);
+              if (!rec.unchanged) controller.add(value);
+            },
+            onNoWin: () {
+              restPending = false;
+              final err = pendingError;
+              pendingError = null;
+              if (err != null && !serveStaleFallback()) {
+                _gate.markLiveListenerError(err.error, err.stackTrace);
+                controller.addError(err.error, err.stackTrace);
+              }
             },
           );
         }
         sub = db.doc('settings/church').snapshots().asyncExpand<ChurchSettings>((d) async* {
-          liveArrived = true;
-          cancelRest();
+          if (!d.metadata.isFromCache) {
+            serverConfirmed = true;
+            cancelRest();
+            pendingError = null;
+          }
           if (d.exists) {
+            emittedDoc = true;
             _gate.markSeeded();
             final normalized = normalizeDoc(d.data());
             final rec = _cacheLiveBootstrapDoc(BootstrapDoc.church, normalized, lastJson);
@@ -1271,15 +1311,22 @@ class FirestoreRepository implements ContentRepository {
             if (!rec.unchanged) yield ChurchSettings.fromMap(normalized);
             return;
           }
-          if (!d.metadata.isFromCache) {
-            _gate.markMarkerAbsent();
-            _bootstrapCache?.remove(BootstrapDoc.church);
-          }
+          if (d.metadata.isFromCache) return;
+          emittedDoc = true;
+          _gate.markMarkerAbsent();
+          _bootstrapCache?.remove(BootstrapDoc.church);
           lastJson = null;
           yield _seed?.settings ?? await _seedSettings();
         }).listen(
           controller.add,
           onError: (Object e, StackTrace st) {
+            if (!emittedDoc && staleFallback != null) {
+              if (restPending) {
+                pendingError = (error: e, stackTrace: st);
+                return;
+              }
+              if (serveStaleFallback()) return;
+            }
             _gate.markLiveListenerError(e, st);
             controller.addError(e, st);
           },
@@ -1313,8 +1360,11 @@ class FirestoreRepository implements ContentRepository {
     late final StreamController<FeatureSettings> controller;
     StreamSubscription<FeatureSettings>? sub;
     Map<String, dynamic>? lastJson;
-    var liveArrived = false;
+    var serverConfirmed = false;
+    var emittedDoc = false;
     var cancelled = false;
+    var restPending = false;
+    ({Object error, StackTrace stackTrace})? pendingError;
     BootstrapRestAbort? restAbort;
     void cancelRest() {
       restAbort?.abort();
@@ -1323,41 +1373,81 @@ class FirestoreRepository implements ContentRepository {
 
     controller = StreamController<FeatureSettings>(
       onListen: () {
-        final cached = _readBootstrapDoc(BootstrapDoc.features, FeatureSettings.fromMap);
-        if (cached != null) {
-          _initialFeatures = cached.value;
-          lastJson = cached.raw;
-          controller.add(cached.value);
-        } else if (_bootstrapCache != null && isOffline?.call() != true) {
+        final offline = isOffline?.call() ?? false;
+        final entry = _peekBootstrapDoc(BootstrapDoc.features, FeatureSettings.fromMap);
+        final immediate = entry != null && (entry.isFresh || offline) ? entry : null;
+        final staleFallback = entry != null && !entry.isFresh ? entry : null;
+
+        bool serveStaleFallback() {
+          if (staleFallback == null || emittedDoc || cancelled || controller.isClosed) return false;
+          emittedDoc = true;
+          lastJson = staleFallback.raw;
+          controller.add(staleFallback.value);
+          return true;
+        }
+
+        if (immediate != null) {
+          emittedDoc = true;
+          _initialFeatures = immediate.value;
+          lastJson = immediate.raw;
+          controller.add(immediate.value);
+        } else if (_bootstrapCache != null && !offline) {
           restAbort = BootstrapRestAbort();
+          restPending = true;
           _raceBootstrapRest<FeatureSettings>(
             doc: BootstrapDoc.features,
             abort: restAbort!,
             parse: FeatureSettings.fromMap,
-            canEmit: () => !liveArrived && !cancelled && !controller.isClosed,
+            canEmit: () => !serverConfirmed && !cancelled && !controller.isClosed,
             onWin: (value, raw) {
+              restPending = false;
+              pendingError = null;
+              emittedDoc = true;
               final rec = _cacheLiveBootstrapDoc(BootstrapDoc.features, raw, lastJson);
               lastJson = rec.json;
-              controller.add(value);
+              if (!rec.unchanged) controller.add(value);
+            },
+            onNoWin: () {
+              restPending = false;
+              final err = pendingError;
+              pendingError = null;
+              if (err != null && !serveStaleFallback()) {
+                controller.addError(err.error, err.stackTrace);
+              }
             },
           );
         }
         sub = db.doc('settings/features').snapshots().asyncExpand<FeatureSettings>((d) async* {
-          liveArrived = true;
-          cancelRest();
+          if (!d.metadata.isFromCache) {
+            serverConfirmed = true;
+            cancelRest();
+            pendingError = null;
+          }
           if (d.exists) {
+            emittedDoc = true;
             final normalized = normalizeDoc(d.data());
             final rec = _cacheLiveBootstrapDoc(BootstrapDoc.features, normalized, lastJson);
             lastJson = rec.json;
             if (!rec.unchanged) yield FeatureSettings.fromMap(normalized);
             return;
           }
-          if (!d.metadata.isFromCache) _bootstrapCache?.remove(BootstrapDoc.features);
+          if (d.metadata.isFromCache) return;
+          emittedDoc = true;
+          _bootstrapCache?.remove(BootstrapDoc.features);
           lastJson = null;
           yield _seed?.features ?? await _seedFeatures();
         }).listen(
           controller.add,
-          onError: controller.addError,
+          onError: (Object e, StackTrace st) {
+            if (!emittedDoc && staleFallback != null) {
+              if (restPending) {
+                pendingError = (error: e, stackTrace: st);
+                return;
+              }
+              if (serveStaleFallback()) return;
+            }
+            controller.addError(e, st);
+          },
           onDone: () {
             cancelled = true;
             cancelRest();
@@ -1397,18 +1487,25 @@ class FirestoreRepository implements ContentRepository {
   }
 
   Future<ChurchSettings?> _readSettingsCache() async {
-    if (!_hasLocalPersistence) return null;
-    final d = await db.doc('settings/church').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
-    if (!d.exists) return null;
+    if (_hasLocalPersistence) {
+      final d = await db.doc('settings/church').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
+      if (d.exists) {
+        _gate.markSeeded();
+        return ChurchSettings.fromMap(normalizeDoc(d.data()));
+      }
+    }
+    final stale = _peekBootstrapDoc(BootstrapDoc.church, ChurchSettings.fromMap);
+    if (stale == null) return null;
     _gate.markSeeded();
-    return ChurchSettings.fromMap(normalizeDoc(d.data()));
+    return stale.value;
   }
 
   Future<FeatureSettings?> _readFeaturesCache() async {
-    if (!_hasLocalPersistence) return null;
-    final d = await db.doc('settings/features').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
-    if (!d.exists) return null;
-    return FeatureSettings.fromMap(normalizeDoc(d.data()));
+    if (_hasLocalPersistence) {
+      final d = await db.doc('settings/features').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
+      if (d.exists) return FeatureSettings.fromMap(normalizeDoc(d.data()));
+    }
+    return _peekBootstrapDoc(BootstrapDoc.features, FeatureSettings.fromMap)?.value;
   }
 
   Future<ChurchSettings> _seedSettings() => _ensureSeed().then((s) => s.settings);

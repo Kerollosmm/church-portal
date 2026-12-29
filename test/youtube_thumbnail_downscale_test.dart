@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -69,6 +70,10 @@ void _registerMediaImageViewTests() {
   testWidgets(
     'falls back once via errorBuilder when mqdefault.jpg returns corrupt image bytes',
     _testCorruptBytesFallback,
+  );
+  testWidgets(
+    'stalled downscaled YouTube thumbnail falls back to original URL on loadTimeout',
+    _testTimeoutFallsBackToOriginalUrl,
   );
   testWidgets(
     'does not enter infinite retry loop when both mqdefault and original fail; retry resets fallback',
@@ -245,6 +250,40 @@ Future<void> _testCorruptBytesFallback(WidgetTester tester) async {
   expect(requested, [_ytMq, _ytMaxres]);
   expect(evicted, [_ytMq]);
   expect(find.byKey(const Key('itemImage')), findsOneWidget);
+}
+
+Future<void> _testTimeoutFallsBackToOriginalUrl(WidgetTester tester) async {
+  final requested = <String>[];
+  final errorEvents = <bool>[];
+  final mqStall = Completer<Uint8List?>();
+  await tester.pumpWidget(
+    _wrap(
+      MediaImageView(
+        image: const MediaImage.url(_ytMaxres),
+        cacheWidth: 220,
+        loadTimeout: const Duration(milliseconds: 500),
+        showRetryOnError: true,
+        onErrorChanged: errorEvents.add,
+        urlLoader: (url) {
+          requested.add(url);
+          if (url == _ytMq) return mqStall.future;
+          return Future<Uint8List?>.value(_tinyPng);
+        },
+        placeholder: const SizedBox(key: Key('ph')),
+      ),
+    ),
+  );
+  await tester.pump();
+  expect(requested, [_ytMq]);
+
+  // Timeout fires on stalled downscaled URL -> should fall back to original URL instead of showing retry error.
+  await tester.pump(const Duration(milliseconds: 500));
+  await tester.pumpAndSettle();
+
+  expect(requested, [_ytMq, _ytMaxres]);
+  expect(find.byKey(const Key('itemImage')), findsOneWidget);
+  expect(find.byKey(const Key('imageRetryButton')), findsNothing);
+  expect(errorEvents, isNot(contains(true)));
 }
 
 Future<void> _testRetryResetsFallbackWithoutLoop(WidgetTester tester) async {

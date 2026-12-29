@@ -1097,6 +1097,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         ? count
         : (compact ? '${context.tr('readingsOfflineSavedShort')} $count' : fullLabel);
     return Semantics(
+      excludeSemantics: true,
       label: fullLabel,
       child: Container(
         key: const Key('readingsOfflineStatusBadge'),
@@ -1837,7 +1838,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     final items = _memoizedKatamerosItems(_readings!, isAr);
     final (outline, outlineIds) = _memoizedOutline(_readings!);
-    final scaledChipText = MediaQuery.textScalerOf(context).scale(14.0);
+    final scaledChipText = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.0).scale(14.0);
     final jumpBarExtent = math.max(54.0, (scaledChipText * 1.45 + 24.0).ceilToDouble());
     _currentOutline = outline;
     _currentJumpBarExtent = jumpBarExtent;

@@ -182,6 +182,6 @@ void main() {
     testWidgets('HomeBlocks.map renders Key(homeMapError) when settingsProvider errors', _expectMapErrorCard);
     testWidgets('scrolling to _MilestonesBlock loads MilestoneCard with homeMilestone keys', _expectMilestonesLoadOnScroll);
     testWidgets('DeferredLoader preserves custom loadingPlaceholder height and keeps retry', _expectCustomLoadingPlaceholderAndRetry);
-    testWidgets('navigating to an unknown route renders NotFoundPage via deferred router page', _expectNotFoundRoute);
+    testWidgets('navigating to an unknown route renders NotFoundPage via appRouter', _expectNotFoundRoute);
   });
 }

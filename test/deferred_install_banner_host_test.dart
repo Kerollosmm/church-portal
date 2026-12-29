@@ -107,7 +107,10 @@ void _registerSuppressionTests() {
   testWidgets('does not load install_banner chunk on desktop web', (tester) async {
     _setViewport(tester, const Size(1366, 800));
     final loadedSources = <String>[];
-    debugDeferredActionLoader = (source, load) async => loadedSources.add(source);
+    debugDeferredActionLoader = (source, load) async {
+      loadedSources.add(source);
+      await load();
+    };
 
     final env = _TestInstallEnv(
       userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36',
@@ -124,7 +127,10 @@ void _registerSuppressionTests() {
   testWidgets('does not load install_banner chunk on suppressed routes', (tester) async {
     _setViewport(tester, const Size(390, 844));
     final loadedSources = <String>[];
-    debugDeferredActionLoader = (source, load) async => loadedSources.add(source);
+    debugDeferredActionLoader = (source, load) async {
+      loadedSources.add(source);
+      await load();
+    };
 
     for (final path in const ['/admin', '/ask', '/contact', '/notifications', '/search']) {
       await tester.pumpWidget(
@@ -144,7 +150,10 @@ void _registerLifecycleTests() {
   testWidgets('loads chunk behind 4s delay and mounts InstallBanner on eligible mobile web', (tester) async {
     _setViewport(tester, const Size(390, 844));
     final loadedSources = <String>[];
-    debugDeferredActionLoader = (source, load) async => loadedSources.add(source);
+    debugDeferredActionLoader = (source, load) async {
+      loadedSources.add(source);
+      await load();
+    };
 
     await tester.pumpWidget(_buildShellApp(router: _makeRouter('/'), env: _TestInstallEnv()));
     await tester.pump();

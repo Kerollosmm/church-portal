@@ -67,22 +67,13 @@ class PublicServicesPage extends ConsumerWidget {
   const PublicServicesPage({super.key, this.highlightId});
 
   List<Widget> _buildFacilitySlivers(
-    BuildContext context,
-    List<Facility> items, {
+    BuildContext context, {
+    required List<Facility> fullCards,
+    required List<Facility> compactItems,
     required String? hallRoute,
     required double maxWidth,
     required bool eager,
   }) {
-    final fullCards = <Facility>[];
-    final compactItems = <Facility>[];
-    for (final f in items) {
-      final route = f.type == 'halls' ? hallRoute : null;
-      if (_isCompactFacility(context, f, hasHallRoute: route != null)) {
-        compactItems.add(f);
-      } else {
-        fullCards.add(f);
-      }
-    }
     return [
       if (fullCards.isNotEmpty)
         SliverResponsiveGrid(
@@ -137,6 +128,18 @@ class PublicServicesPage extends ConsumerWidget {
     final hasHalls = contactFormOn && (items?.any((f) => f.type == 'halls') ?? false);
     final hallRoute = hasHalls ? _resolveHallsRoute(ref, weddingBookingOff) : null;
     final eager = (highlightId ?? '').isNotEmpty;
+    final fullCards = <Facility>[];
+    final compactItems = <Facility>[];
+    if (items != null) {
+      for (final f in items) {
+        final route = f.type == 'halls' ? hallRoute : null;
+        if (_isCompactFacility(context, f, hasHallRoute: route != null)) {
+          compactItems.add(f);
+        } else {
+          fullCards.add(f);
+        }
+      }
+    }
     return PageBody(
       eager: eager,
       header: CustomizablePageHeader(
@@ -152,9 +155,10 @@ class PublicServicesPage extends ConsumerWidget {
           onRetry: () => ref.invalidate(facilitiesProvider),
           header: SectionTitle(context.tr('facilities'), icon: Icons.domain_rounded),
           isEmpty: (d) => d.isEmpty,
-          data: (list) => _buildFacilitySlivers(
+          data: (_) => _buildFacilitySlivers(
             context,
-            list,
+            fullCards: fullCards,
+            compactItems: compactItems,
             hallRoute: hallRoute,
             maxWidth: maxWidth,
             eager: eager,

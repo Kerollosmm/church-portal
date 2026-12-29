@@ -298,11 +298,20 @@ class _WarmAlertsRepo extends SeedRepository implements NewsArchiveService {
   Stream<FeatureSettings> features() => Stream.value(FeatureSettings.defaults);
   @override
   Stream<List<Alert>> alerts() => Stream.value(liveAlerts);
+  final List<Object?> archiveCursors = [];
   @override
   Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter}) async {
     archiveCalls++;
+    archiveCursors.add(startAfter);
     final sorted = liveAlerts.where((a) => a.visible).toList()..sort(compareNewsAlerts);
-    return NewsArchivePage(items: sorted.take(limit).toList(), hasMore: sorted.length > limit);
+    final offset = startAfter is int ? startAfter : 0;
+    final slice = sorted.skip(offset).take(limit).toList();
+    final nextOffset = offset + slice.length;
+    return NewsArchivePage(
+      items: slice,
+      hasMore: nextOffset < sorted.length,
+      lastDoc: slice.isEmpty ? null : nextOffset,
+    );
   }
 }
 
@@ -547,7 +556,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.archiveCalls, 1);
+      expect(repo.archiveCursors, [null]);
       expect(find.byKey(const Key('newsCard-a0')), findsOneWidget);
+      expect(find.byKey(const Key('newsCard-a20')), findsNothing);
+
+      await tester.scrollUntilVisible(find.byKey(const Key('newsLoadMoreButton')), 250);
+      await tester.tap(find.byKey(const Key('newsLoadMoreButton')));
+      await tester.pumpAndSettle();
+
+      expect(repo.archiveCalls, 2);
+      expect(repo.archiveCursors, [null, newsArchivePageSize]);
+      expect(find.byKey(const Key('newsCard-a20')), findsOneWidget);
     });
   });
 }
