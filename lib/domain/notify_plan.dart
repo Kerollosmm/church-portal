@@ -651,68 +651,28 @@ List<PlannedNotification> planNotifications({
           candidateStartsAt = CairoTime.at(cCand.year, cCand.month, cCand.day + 7, baseMinutes);
         }
       } else {
-        // One-off reminder
-        var startsAt = CairoTime.fromInstant(reminder.startsAt);
-        final remDateIso = reminder.occurrence ?? isoDate(startsAt);
-        bool replaced = false;
-        var placeAr = '';
-        var placeEn = '';
-
-        if (reminder.eventKey.startsWith('lit-') && covered(remDateIso)) {
-          final matching = liturgies.where((o) =>
-              isoDate(o.start) == remDateIso &&
-              (o.liturgy.id == reminder.eventKey || 'lit-${o.liturgy.id}' == reminder.eventKey)).toList();
-          if (matching.isEmpty) {
-            replaced = true;
-          } else {
-            startsAt = matching.first.start;
-            placeAr = matching.first.liturgy.placeAr;
-            placeEn = matching.first.liturgy.placeEn;
-          }
-        } else if (reminder.eventKey.startsWith('meeting-')) {
-          final sameDayMeetings = meetings.where((m) => isoDate(m.start) == remDateIso).toList();
-          if (sameDayMeetings.isNotEmpty) {
-            final matching = sameDayMeetings.where((m) =>
-                m.meeting.id == reminder.eventKey ||
-                'meeting-${m.meeting.id}' == reminder.eventKey).toList();
-            if (matching.isNotEmpty) {
-              startsAt = CairoTime.fromInstant(matching.first.start);
-              placeAr = matching.first.meeting.hallAr;
-              placeEn = matching.first.meeting.hallEn;
-            }
-          }
-          if (!features.effectiveAt(startsAt).enabled(Sections.meetings) ||
-              isMeetingsPausedAt(startsAt, preset: features.seasonPreset)) {
-            replaced = true;
-          }
-        } else if (reminder.eventKey.startsWith('day-')) {
-          final matching = dayEvents.where((e) =>
-              e.id == reminder.eventKey ||
-              'day-${e.id}' == reminder.eventKey).toList();
-          if (matching.isNotEmpty) {
-            final e = matching.first;
-            final sMinutes = parseHm(e.start);
-            if (sMinutes != null) {
-              final d = DateTime.tryParse(remDateIso) ?? (e.firstDay ?? startsAt);
-              startsAt = CairoTime.at(d.year, d.month, d.day, sMinutes);
-            }
-          }
-        }
-
-        if (!replaced) {
-          final planned = _buildReminderNotification(
+        final planned = _resolveOneOffReminder(
+          reminder: reminder,
+          liturgies: liturgies,
+          meetings: meetings,
+          dayEvents: dayEvents,
+          features: features,
+          covered: covered,
+        );
+        if (!planned.suppressed) {
+          final built = _buildReminderNotification(
             reminder: reminder,
-            effectiveStart: startsAt,
-            dateIso: remDateIso,
+            effectiveStart: planned.effectiveStart,
+            dateIso: planned.dateIso,
             now: now,
             prefs: prefs,
             exactAlarmsAllowed: exactAlarmsAllowed,
             spec: reminderSpec,
-            placeAr: placeAr,
-            placeEn: placeEn,
+            placeAr: planned.placeAr,
+            placeEn: planned.placeEn,
           );
-          if (planned != null) {
-            reminderNotifications.add(planned);
+          if (built != null) {
+            reminderNotifications.add(built);
           }
         }
       }
@@ -765,13 +725,90 @@ bool _isDailyLocalType(NotifyType type) =>
     type == NotifyType.katameros_daily ||
     type == NotifyType.feasts;
 
+({
+  bool suppressed,
+  tz.TZDateTime effectiveStart,
+  String dateIso,
+  String placeAr,
+  String placeEn,
+}) _resolveOneOffReminder({
+  required Reminder reminder,
+  required List<LiturgyOccurrence> liturgies,
+  required List<MeetingOccurrence> meetings,
+  required List<DayEvent> dayEvents,
+  required FeatureSettings features,
+  required bool Function(String dateIso) covered,
+}) {
+  var startsAt = CairoTime.fromInstant(reminder.startsAt);
+  final remDateIso = reminder.occurrence ?? isoDate(startsAt);
+  var replaced = false;
+  var placeAr = '';
+  var placeEn = '';
+
+  if (reminder.eventKey.startsWith('lit-') && covered(remDateIso)) {
+    final matching = liturgies.where((o) =>
+        isoDate(o.start) == remDateIso &&
+        (o.liturgy.id == reminder.eventKey || 'lit-${o.liturgy.id}' == reminder.eventKey)).toList();
+    if (matching.isEmpty) {
+      replaced = true;
+    } else {
+      startsAt = matching.first.start;
+      placeAr = matching.first.liturgy.placeAr;
+      placeEn = matching.first.liturgy.placeEn;
+    }
+  } else if (reminder.eventKey.startsWith('meeting-')) {
+    final sameDayMeetings = meetings.where((m) => isoDate(m.start) == remDateIso).toList();
+    if (sameDayMeetings.isNotEmpty) {
+      final matching = sameDayMeetings.where((m) =>
+          m.meeting.id == reminder.eventKey ||
+          'meeting-${m.meeting.id}' == reminder.eventKey).toList();
+      if (matching.isNotEmpty) {
+        startsAt = CairoTime.fromInstant(matching.first.start);
+        placeAr = matching.first.meeting.hallAr;
+        placeEn = matching.first.meeting.hallEn;
+      }
+    }
+    if (!features.effectiveAt(startsAt).enabled(Sections.meetings) ||
+        isMeetingsPausedAt(startsAt, preset: features.seasonPreset)) {
+      replaced = true;
+    }
+  } else if (reminder.eventKey.startsWith('day-')) {
+    final matching = dayEvents.where((e) =>
+        e.id == reminder.eventKey ||
+        'day-${e.id}' == reminder.eventKey).toList();
+    if (matching.isNotEmpty) {
+      final e = matching.first;
+      final sMinutes = parseHm(e.start);
+      if (sMinutes != null) {
+        final d = DateTime.tryParse(remDateIso) ?? (e.firstDay ?? startsAt);
+        startsAt = CairoTime.at(d.year, d.month, d.day, sMinutes);
+      }
+    }
+  }
+
+  return (
+    suppressed: replaced,
+    effectiveStart: startsAt,
+    dateIso: remDateIso,
+    placeAr: placeAr,
+    placeEn: placeEn,
+  );
+}
+
 bool _matchesReminderNotificationKey(String notifKey, Reminder reminder) {
   const prefix = 'local:reminders:';
   if (!notifKey.startsWith(prefix)) return false;
   final rest = notifKey.substring(prefix.length);
   final sep = rest.indexOf(':');
   if (sep < 0) return false;
-  return rest.substring(sep + 1) == '${reminder.eventKey}:${reminder.lead}';
+  if (rest.substring(sep + 1) != '${reminder.eventKey}:${reminder.lead}') {
+    return false;
+  }
+  if (!reminder.every) {
+    final expectedDate = reminder.occurrence ?? isoDate(CairoTime.fromInstant(reminder.startsAt));
+    if (rest.substring(0, sep) != expectedDate) return false;
+  }
+  return true;
 }
 
 bool _hasCrossedActiveSeasonBoundary(
@@ -808,6 +845,12 @@ bool needsReplenishment(
   Set<String>? reminderSources,
   List<Season> seasons = const [],
   DateTime? lastPlannedAt,
+  FeatureSettings? features,
+  List<LiturgyOccurrence>? liturgies,
+  Set<String>? plannedLiturgyDays,
+  List<MeetingOccurrence>? meetings,
+  List<DayEvent>? dayEvents,
+  bool exactAlarmsAllowed = true,
 }) {
   final crossedSeasonBoundary = lastPlannedAt != null &&
       _hasCrossedActiveSeasonBoundary(seasons, lastPlannedAt, now);
@@ -875,6 +918,18 @@ bool needsReplenishment(
       return false;
     }
 
+    final hasPlannerContext = features != null ||
+        liturgies != null ||
+        plannedLiturgyDays != null ||
+        meetings != null ||
+        dayEvents != null ||
+        !exactAlarmsAllowed;
+    final liturgyDays = liturgies == null
+        ? const <String>{}
+        : {for (final o in liturgies) isoDate(o.start)};
+    bool covered(String dayIso) =>
+        (plannedLiturgyDays?.contains(dayIso) ?? false) || liturgyDays.contains(dayIso);
+
     // planNotifications schedules up to 4 upcoming occurrences per recurring reminder.
     final recurringTarget = minRemainingDays < 4 ? minRemainingDays : 4;
     for (final r in eligible) {
@@ -891,8 +946,29 @@ bool needsReplenishment(
           return true;
         }
       } else {
-        final nominalFire = r.startsAt.subtract(Duration(minutes: r.lead));
-        if (!nominalFire.isAfter(now)) continue;
+        var effectiveStart = CairoTime.fromInstant(r.startsAt);
+        if (hasPlannerContext) {
+          final resolved = _resolveOneOffReminder(
+            reminder: r,
+            liturgies: liturgies ?? const [],
+            meetings: meetings ?? const [],
+            dayEvents: dayEvents ?? features?.dayEvents ?? const [],
+            features: features ?? const FeatureSettings(),
+            covered: covered,
+          );
+          if (resolved.suppressed) continue;
+          effectiveStart = resolved.effectiveStart;
+        }
+        final nominalFire = effectiveStart.subtract(Duration(minutes: r.lead));
+        final fire = hasPlannerContext
+            ? reminderFireTime(
+                nominalFire: nominalFire,
+                now: now,
+                createdAt: r.createdAt,
+                exactAllowed: exactAlarmsAllowed,
+              )
+            : (nominalFire.isAfter(now) ? nominalFire : null);
+        if (fire == null) continue;
         final isScheduled = currentPlan.any(
           (notif) =>
               notif.type == NotifyType.reminders &&

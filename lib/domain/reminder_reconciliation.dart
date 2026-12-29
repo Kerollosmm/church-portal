@@ -91,7 +91,7 @@ bool _dayEventMatchesKey(DayEvent event, String eventKey) =>
 
 bool _seasonReplacesDay(List<Season> seasons, tz.TZDateTime day) {
   final dayStart = CairoTime.at(day.year, day.month, day.day);
-  return activeSeasonsAt(seasons, dayStart).any((s) => s.replacesOn(dayStart));
+  return activeSeasonsAt(seasons, day).any((s) => s.replacesOn(dayStart));
 }
 
 /// Constructs the live `currentOccurrences` map from live [liturgies],
@@ -241,7 +241,13 @@ LiveReminderReconciliation reconcileLiveReminders({
         final e = matching.first;
         final sMinutes = parseHm(e.start);
         if (sMinutes != null) {
-          final parsedOcc = r.occurrence != null ? DateTime.tryParse(r.occurrence!) : null;
+          final parsedRaw = r.occurrence != null ? DateTime.tryParse(r.occurrence!) : null;
+          final parsedOcc = parsedRaw == null
+              ? null
+              : (() {
+                  final cal = parsedRaw.isUtc ? CairoTime.calendarDate(parsedRaw) : parsedRaw;
+                  return DateTime.utc(cal.year, cal.month, cal.day);
+                })();
           final baseDay = (parsedOcc != null &&
                   e.firstDay != null &&
                   e.lastDay != null &&

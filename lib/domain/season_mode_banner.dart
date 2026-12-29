@@ -37,19 +37,39 @@ String _additiveBannerText(List<Season> seasons, {required bool arabic}) {
 String _weekdayShiftBannerText(List<Season> seasons, {required bool arabic}) {
   final header = _bannerHeader(seasons, arabic: arabic);
   final shifted = combinedReplaceWeekdays(seasons);
+  final hasDates = seasons.any((s) => !s.replacesRegular && s.replaceDates.isNotEmpty);
   if (shifted.isEmpty) {
     return arabic
         ? '$header: تتغير مواعيد القداسات في أيام محددة، وتستمر القداسات المعتادة في باقي الأيام.'
         : '$header: Mass times shift on selected feast dates, while regular masses continue on other days.';
   }
   final shiftedText = formatWeekdayList(shifted, arabic: arabic);
-  final remaining = List.generate(7, (i) => i + 1).where((w) => !shifted.contains(w));
-  final remainingText = formatWeekdayList(remaining, arabic: arabic);
+  final remaining = [
+    for (var w = 1; w <= 7; w++)
+      if (!shifted.contains(w)) w,
+  ];
+  final remainingText = remaining.isEmpty ? '' : formatWeekdayList(remaining, arabic: arabic);
   if (arabic) {
-    final prep = isContiguousWeekdays(shifted) ? 'من' : 'في أيام';
-    return '$header: تتغير مواعيد القداسات $prep $shiftedText، وتستمر قداسات $remainingText المعتادة.';
+    final prep = shifted.length == 1
+        ? 'يوم'
+        : shifted.length == 2
+            ? 'في يومي'
+            : isContiguousWeekdays(shifted)
+                ? 'من'
+                : 'في أيام';
+    final datesNote = hasDates ? ' وفي أيام محددة' : '';
+    if (remaining.isEmpty) {
+      return '$header: تتغير مواعيد القداسات $prep $shiftedText$datesNote ولا تُقام قداسات معتادة.';
+    }
+    final restSuffix = hasDates ? ' في باقي الأيام' : '';
+    return '$header: تتغير مواعيد القداسات $prep $shiftedText$datesNote، وتستمر قداسات $remainingText المعتادة$restSuffix.';
   }
-  return '$header: Mass times shift on $shiftedText, while regular $remainingText masses continue.';
+  final datesNoteEn = hasDates ? ' and selected feast dates' : '';
+  if (remaining.isEmpty) {
+    return '$header: Mass times shift on $shiftedText$datesNoteEn, with no regular masses continuing.';
+  }
+  final restSuffixEn = hasDates ? ' on other days' : '';
+  return '$header: Mass times shift on $shiftedText$datesNoteEn, while regular $remainingText masses continue$restSuffixEn.';
 }
 
 /// Formats a season's inclusive date window in Arabic or English, omitting the

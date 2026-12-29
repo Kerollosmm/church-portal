@@ -109,18 +109,23 @@ Future<void> _start() async {
     await initNativeNotificationsPreRender();
   }
 
-  runApp(ProviderScope(
+  final container = ProviderContainer(
     overrides: [
       firebaseStatusProvider.overrideWithValue(status),
       repositoryProvider.overrideWithValue(repo),
       mediaRepositoryProvider.overrideWithValue(media),
     ],
+  );
+  runApp(UncontrolledProviderScope(
+    container: container,
     child: const ChurchPortalApp(),
   ));
 
   if (!kIsWeb) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(runPostFrameNativeNotifications());
+      unawaited(runPostFrameNativeNotifications(
+        onPermissionRefreshed: () => container.invalidate(pushPermissionProvider),
+      ));
     });
   }
 }
@@ -184,6 +189,7 @@ Future<void> _runPreRenderLocalSetup(
 Future<void> runPostFrameNativeNotifications({
   TargetPlatform? platform,
   Future<Object?> Function()? refreshPermission,
+  void Function()? onPermissionRefreshed,
   Future<void> Function(void Function(String route) onSelectRoute)? initMessaging,
   Future<void> Function()? registerBackgroundWork,
 }) async {
@@ -192,8 +198,12 @@ Future<void> runPostFrameNativeNotifications({
   if (_supportsLocalNotifications(target)) {
     await _runGuardedBootstrapStep(
       'post_frame_permission_refresh',
-      () => (refreshPermission ?? const PlatformPushEnv().refreshPermission)()
-          .timeout(_nativePreRenderTimeout),
+      () async {
+        await (refreshPermission ?? const PlatformPushEnv().refreshPermission)()
+            .timeout(_nativePreRenderTimeout);
+        onPermissionRefreshed?.call();
+        return null;
+      },
     );
   }
   if (target == TargetPlatform.android || target == TargetPlatform.iOS) {

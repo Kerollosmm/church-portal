@@ -601,6 +601,32 @@ void _registerMainBootstrapTests() {
       expect(captured, hasLength(1));
       expect(captured.single.tags['source'], 'post_frame_permission_refresh');
     });
+
+    test('initPushStore still refreshes OS permission when SharedPreferences times out (#27)', () async {
+      final captured = _installCaptureSink();
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      push_env_io.debugPushPermissionTimeout = const Duration(milliseconds: 25);
+      push_env_io.debugSharedPreferencesLoader = () => Completer<SharedPreferences>().future;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_deviceChannel, (_) async => {'notificationsAllowed': true});
+
+      await push_env_io.initPushStore();
+
+      expect(push_env_io.getPermission(), 'granted');
+      expect(captured.any((c) => c.tags['source'] == 'push_store_prefs'), isTrue);
+    });
+
+    test('post-frame notifies onPermissionRefreshed when permission refresh succeeds (#27)', () async {
+      var invalidated = 0;
+      await runPostFrameNativeNotifications(
+        platform: TargetPlatform.android,
+        refreshPermission: () async => 'granted',
+        onPermissionRefreshed: () => invalidated++,
+        initMessaging: (_) async {},
+        registerBackgroundWork: () async {},
+      );
+      expect(invalidated, 1);
+    });
   });
 }
 

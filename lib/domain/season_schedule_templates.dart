@@ -311,14 +311,18 @@ final List<(int, String, String, String, String)> _holyWeekSundayStartSpec = Lis
 
 bool _isSundayStart(DateTime? startsAt) => startsAt != null && CairoTime.calendarDate(startsAt).weekday == DateTime.sunday;
 
-List<SeasonPrayerDraft> buildHolyWeekTemplate([SeasonTemplateConfig cfg = const HolyWeekConfig()]) =>
-    _buildOffsetTemplate(
-      _isSundayStart(cfg.startsAt) ? _holyWeekSundayStartSpec : _holyWeekSpec,
-      cfg,
-      uidPrefix: 'hw',
-      defaultSpanDays: 7,
-      defaultFallback: _upcomingMovableSeasonStart(cfg.fallbackAnchor, startOffset: -8, spanDays: 7),
-    );
+List<SeasonPrayerDraft> buildHolyWeekTemplate([SeasonTemplateConfig cfg = const HolyWeekConfig()]) {
+  final fallback = _upcomingMovableSeasonStart(cfg.fallbackAnchor, startOffset: -8, spanDays: 7);
+  final endDay = cfg.endsAt == null ? null : _cairoInclusiveEndDay(cfg.endsAt!);
+  final anchorStart = _anchoredStart(cfg, endDay, 7, fallback);
+  return _buildOffsetTemplate(
+    _isSundayStart(anchorStart) ? _holyWeekSundayStartSpec : _holyWeekSpec,
+    cfg,
+    uidPrefix: 'hw',
+    defaultSpanDays: 7,
+    defaultFallback: fallback,
+  );
+}
 
 List<SeasonPrayerDraft> buildJonahFastTemplate([SeasonTemplateConfig cfg = const SeasonTemplateConfig()]) =>
     _buildOffsetTemplate(

@@ -49,7 +49,8 @@ void resetPushEnvForTest() {
 Future<void> initPushStore() async {
   final timeout = debugPushPermissionTimeout;
   try {
-    await _initPushStoreInternal(timeout).timeout(timeout);
+    await _initPushStoreInternal(timeout)
+        .timeout(timeout * 2 + const Duration(milliseconds: 50));
   } catch (e, st) {
     ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_store_init');
   }
@@ -107,7 +108,6 @@ Future<void> _initPushStoreInternal(Duration timeout) async {
     await handled.timeout(timeout);
   } catch (e, st) {
     ErrorReporting.capture(e, st, section: 'startup_notifications', source: 'push_store_prefs');
-    if (e is TimeoutException) return;
   }
   await refreshPermission(timeout: timeout);
 }
