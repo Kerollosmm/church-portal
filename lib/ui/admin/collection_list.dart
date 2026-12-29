@@ -728,7 +728,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           final mergedDocs = [
             ...rawSnapshot.docs,
             for (final d in _undoDocsById.values)
-              if (!liveIds.contains(d.id) && _undo.isRestoring(d.id)) d,
+              if (!liveIds.contains(d.id) && (_undo.isPending(d.id) || _undo.isRestoring(d.id))) d,
           ];
           final all = sortAdminDocs(
               def,

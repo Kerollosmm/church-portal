@@ -309,6 +309,12 @@ class _CountingAdminBackend extends TestAdminBackend {
     onceCounts[collection] = (onceCounts[collection] ?? 0) + 1;
     return super.getCollectionOnce(collection);
   }
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) {
+    onceCounts[collection] = (onceCounts[collection] ?? 0) + 1;
+    return super.getActiveOnce(collection);
+  }
 }
 
 class _RealHttpOverrides extends HttpOverrides {}
