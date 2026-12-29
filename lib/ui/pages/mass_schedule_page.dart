@@ -3,7 +3,6 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
-import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/bidi.dart' show formatWesternBidi;
 import '../../domain/custom_content.dart' show BuiltInSections;
@@ -13,7 +12,6 @@ import '../../domain/cairo_time.dart';
 import '../../domain/models.dart';
 import '../../domain/schedule.dart';
 import '../../domain/season_mode_banner.dart';
-import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
@@ -357,12 +355,17 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final waitingForPages = primaryEmpty && linked.waiting;
     final suppressEmpty = primaryEmpty && linked.hasPages;
 
-    final noNextMass = ref.watch(nextMassProvider.select((r) => r.next == null));
-    final showScheduleShareFallback = !waitingSeasons &&
-        !suppressEmpty &&
-        !waitingForPages &&
-        lits.hasValue &&
-        ((!seasons.hasValue && seasons.hasError) || noNextMass);
+    final showScheduleHeaderShare = !waitingSeasons && !suppressEmpty && !waitingForPages && lits.hasValue;
+    final activeSharePath = _seasons
+        ? '/mass-schedule?season=1'
+        : (_tab == ScheduleTab.all
+            ? (_hasActiveReplacingSeason(allSeasons, now) ? '/mass-schedule?season=0' : '/mass-schedule')
+            : '/mass-schedule?day=${scheduleTabQuerySlug(_tab)}');
+    final activeShareTitle = _seasons
+        ? '${context.tr('massSchedule')} — ${context.tr('churchSeasons')}'
+        : (_tab == ScheduleTab.all
+            ? context.tr('massSchedule')
+            : '${context.tr('massSchedule')} — ${_tabLabel(_tab)}');
 
     return PageBody(
       eager: [widget.highlightId, widget.initialDay, widget.initialSeason].any((s) => (s ?? '').isNotEmpty),
@@ -387,23 +390,15 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const NextMassCard(showFullScheduleLink: false),
-                  if (showScheduleShareFallback) ...[
+                  if (showScheduleHeaderShare) ...[
                     const SizedBox(height: 10),
                     Align(
                       alignment: AlignmentDirectional.centerEnd,
-                      child: ActionChipButton(
+                      child: WhatsAppShareAction(
                         key: const Key('scheduleWhatsappShare'),
-                        icon: Icons.chat_rounded,
-                        label: context.tr('shareWhatsapp'),
-                        color: whatsappGreen,
-                        onTap: () => openUrl(
-                          whatsappShareUri(
-                            title: context.tr('massSchedule'),
-                            parishName: shareParishName(context, ref.read(settingsProvider).value),
-                            path: '/mass-schedule',
-                            english: !context.isAr,
-                          ).toString(),
-                        ),
+                        title: activeShareTitle,
+                        path: activeSharePath,
+                        parishName: shareParishName(context, ref.read(settingsProvider).value),
                       ),
                     ),
                   ],

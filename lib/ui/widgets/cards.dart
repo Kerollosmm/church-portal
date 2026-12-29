@@ -31,10 +31,12 @@ import 'program_details.dart';
 import 'remind_me.dart';
 import 'share_helpers.dart';
 import 'styled_image.dart';
+import 'whatsapp_share_action.dart';
 
 export 'program_details.dart' show ProgramDetails, parallelSummary, parallelThenLine;
 export 'share_helpers.dart' show shareCardText, shareParishName;
 export 'styled_image.dart';
+export 'whatsapp_share_action.dart' show WhatsAppShareAction, WhatsAppShareVariant, whatsappGreen;
 
 bool _sameCairoDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
 
@@ -354,15 +356,17 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
         (l.seasonKey != null && isWeekly && next != null
             ? liturgyRecurUntil(l, season: effectiveSeason, seasons: ref.watch(seasonsProvider).value ?? const [], now: next)
             : l.calendarRecurUntil);
-    void shareLiturgy() => shareCardText(
-          context, title: title,
-          text: formatScheduleShareText(
-            title: title, day: l.date != null ? formatDate(CairoTime.calendarDate(l.date!), arabic: context.isAr) : weekdayLabel(context, l.weekday),
-            time: _liturgyTimeText(context, l.start, l.end), location: servicePlace(context, ref.read(featuresProvider).programOptions, l),
-            parishName: shareParishName(context, ref.read(settingsProvider).value),
-            path: _liturgySharePath(l), highlightId: l.id, english: !context.isAr,
-          ),
+    String liturgyShareText() => formatScheduleShareText(
+          title: title,
+          day: l.date != null ? formatDate(CairoTime.calendarDate(l.date!), arabic: context.isAr) : weekdayLabel(context, l.weekday),
+          time: _liturgyTimeText(context, l.start, l.end),
+          location: servicePlace(context, ref.read(featuresProvider).programOptions, l),
+          parishName: shareParishName(context, ref.read(settingsProvider).value),
+          path: _liturgySharePath(l),
+          highlightId: l.id,
+          english: !context.isAr,
         );
+    void shareLiturgy() => shareCardText(context, title: title, text: liturgyShareText());
     void openCardMenu() {
       final f = ref.read(featuresProvider);
       final settings = f.enabled(Sections.contactInfo) ? ref.read(settingsProvider).value : null;
@@ -404,19 +408,31 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       if (metaChips.isNotEmpty) Wrap(spacing: 10, runSpacing: 4, children: metaChips),
       ProgramDetails(l.program, parallelText: widget.parallelText),
     ]);
-    final actions = Row(mainAxisSize: MainAxisSize.min, children: [
-      if (next != null && !nextState.past)
-        RemindMeButton(
-          eventKey: EventKey.liturgy(l.id),
-          occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
-          title: {'ar': l.nameAr, 'en': l.nameEn},
-          startsAt: next,
-          endsAt: l.startMinutes == null ? null : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
-          recurring: isWeekly,
-          recurUntil: effectiveRecurUntil,
+    final actions = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 2,
+      runSpacing: 4,
+      children: [
+        if (next != null && !nextState.past)
+          RemindMeButton(
+            eventKey: EventKey.liturgy(l.id),
+            occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
+            title: {'ar': l.nameAr, 'en': l.nameEn},
+            startsAt: next,
+            endsAt: l.startMinutes == null ? null : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
+            recurring: isWeekly,
+            recurUntil: effectiveRecurUntil,
+          ),
+        WhatsAppShareAction.icon(
+          key: ValueKey('liturgyWhatsappShare-${l.id}'),
+          title: title,
+          path: _liturgySharePath(l),
+          textBuilder: liturgyShareText,
         ),
-      CompactShareButton(key: ValueKey('liturgyShare-${l.id}'), title: title, onTap: shareLiturgy),
-    ]);
+        CompactShareButton(key: ValueKey('liturgyShare-${l.id}'), title: title, onTap: shareLiturgy),
+      ],
+    );
     final timeBadge = timeText.isEmpty ? null : _timeBadge(context, timeText);
     final isDesktop = MediaQuery.sizeOf(context).width >= 720;
     final card = PosterSurfaceCard(
@@ -850,34 +866,13 @@ class NextMassCard extends ConsumerWidget {
           recurUntil: recurUntil,
           onEspresso: true,
         ),
-        OutlinedButton.icon(
+        WhatsAppShareAction(
           key: const Key('nextMassWhatsappShare'),
-          onPressed: () => openUrl(
-            whatsappShareUri(title: shareTitle, text: shareText, parishName: parishName, path: sharePath, english: !context.isAr).toString(),
-          ),
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            backgroundColor: espressoTintSurface(pal, 0.16),
-            foregroundColor: poster.espressoInk,
-            side: BorderSide(color: goldInk.withValues(alpha: 0.65), width: 1.2),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            shape: const StadiumBorder(),
-            textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
-          ),
-          icon: ExcludeSemantics(
-            child: Container(
-              width: 24,
-              height: 24,
-              decoration: const BoxDecoration(color: whatsappGreen, shape: BoxShape.circle),
-              alignment: Alignment.center,
-              child: const Icon(
-                Icons.chat_rounded,
-                size: 14,
-                color: Colors.white, // palette-exempt: white icon on darkened WhatsApp brand badge
-              ),
-            ),
-          ),
-          label: Text(context.tr('shareWhatsapp')),
+          title: shareTitle,
+          path: sharePath,
+          text: shareText,
+          parishName: parishName,
+          onEspresso: true,
         ),
       ];
       // Avoid LayoutBuilder here so NextMassCard works inside HomePage's
@@ -1550,7 +1545,6 @@ class _AddToCalendarButtonState extends State<AddToCalendarButton> {
 
 // Darkened brand fills so white button text meets WCAG AA (>= 4.5:1).
 // Third-party brand colours, not theme colours (palette-exempt).
-const whatsappGreen = Color(0xFF1F7A4C); // palette-exempt: WhatsApp brand (harmonized)
 const facebookBlue = Color(0xFF145DBF); // palette-exempt: Facebook brand
 const youtubeRed = Color(0xFFD32F2F); // palette-exempt: YouTube brand
 const instagramPink = Color(0xFFC13584); // palette-exempt: Instagram brand

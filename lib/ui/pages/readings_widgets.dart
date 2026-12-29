@@ -6,7 +6,7 @@ import '../../core/theme.dart';
 import '../../domain/coptic_feasts.dart' show copticFastOn;
 import '../../domain/occasion_theme.dart' show ThemePalette;
 import '../../domain/readings.dart';
-import '../widgets/cards.dart' show whatsappGreen;
+import '../widgets/whatsapp_share_action.dart' show whatsappGreen;
 
 /// Concise fasting status for the slim `/readings` top status line (ADR-226).
 ({String label, bool isFasting}) formatReadingsFastStatus(
@@ -576,12 +576,12 @@ class _ReadingsActionSheet extends StatelessWidget {
   }
 }
 
-/// Opens a themed compact bottom sheet with Share and Copy actions for a reading passage (ADR-226).
+/// Opens a themed compact bottom sheet with WhatsApp, Share, and Copy actions for a reading passage (ADR-226).
 void showReadingPassageMenu(
   BuildContext context, {
   required OccasionColors pal,
-  required ({String title, String share, String copy}) labels,
-  required ({VoidCallback onShare, VoidCallback onCopy}) actions,
+  required ({String title, String whatsapp, String share, String copy}) labels,
+  required ({VoidCallback onWhatsapp, VoidCallback onShare, VoidCallback onCopy}) actions,
 }) =>
     showReadingsActionSheet(
       context,
@@ -589,6 +589,13 @@ void showReadingPassageMenu(
       sheetKey: const Key('readingPassageMenu'),
       title: labels.title,
       actions: [
+        ReadingsMenuAction(
+          key: const Key('passageMenuWhatsappShare'),
+          icon: Icons.chat_rounded,
+          iconColor: whatsappGreen,
+          label: labels.whatsapp,
+          onTap: actions.onWhatsapp,
+        ),
         ReadingsMenuAction(
           key: const Key('passageMenuShare'),
           icon: Icons.share_rounded,
@@ -614,6 +621,7 @@ class ReadingPassageCard extends StatelessWidget {
   final String actionsHint;
   final VoidCallback? onOpenMenu;
   final VoidCallback? onTapSurface;
+  final Widget? trailingAction;
 
   const ReadingPassageCard({
     super.key,
@@ -625,10 +633,11 @@ class ReadingPassageCard extends StatelessWidget {
     this.actionsHint = '',
     this.onOpenMenu,
     this.onTapSurface,
+    this.trailingAction,
   });
 
   Widget _buildHeader() {
-    return Wrap(
+    final headerWrap = Wrap(
       spacing: 10,
       runSpacing: 4,
       alignment: WrapAlignment.spaceBetween,
@@ -656,6 +665,14 @@ class ReadingPassageCard extends StatelessWidget {
               height: 1.45,
             ),
           ),
+      ],
+    );
+    if (trailingAction == null) return headerWrap;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: headerWrap),
+        trailingAction!,
       ],
     );
   }
@@ -716,7 +733,7 @@ class ReadingPassageCard extends StatelessWidget {
             border: Border(bottom: BorderSide(color: pal.hairline.withValues(alpha: 0.6))),
           );
     return Container(
-      padding: EdgeInsets.fromLTRB(focused ? 8 : 0, 12, focused ? 8 : 0, 16),
+      padding: EdgeInsets.fromLTRB(focused ? 8 : 0, trailingAction != null ? 2 : 12, focused ? 8 : 0, 16),
       decoration: decoration,
       child: content,
     );
@@ -738,7 +755,7 @@ class ReadingPassageCard extends StatelessWidget {
         if (intro.isNotEmpty) _buildItalicNote(intro, isRtl: item.isIntroRtl(isAr)),
         if (text.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.only(top: 10),
+            padding: EdgeInsets.only(top: trailingAction != null ? 2 : 10),
             child: _buildPassageBody(text),
           ),
         if (conclusion.isNotEmpty) _buildItalicNote(conclusion, isRtl: item.isConclusionRtl(isAr)),

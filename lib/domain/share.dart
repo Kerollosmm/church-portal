@@ -1,6 +1,7 @@
 // Pure helpers for plain-link and scripture sharing with zero tracking parameters.
 
 import 'bidi.dart' show formatBidiScriptureRef, formatWesternBidi, stripBidiMarks;
+import 'rules.dart' show normalizeDigits;
 
 /// Canonical production origin for all public URLs and shares (ADR-019).
 const String kCanonicalOrigin = 'https://maximos-domadios-church.web.app';
@@ -8,6 +9,9 @@ const String kCanonicalOrigin = 'https://maximos-domadios-church.web.app';
 /// Conservative cross-platform URL length limit for `https://wa.me/?text=...`
 /// links before mobile browsers / WhatsApp clients risk truncating the message.
 const int kWhatsAppSafeUriLength = 1800;
+
+/// Alias for [kWhatsAppSafeUriLength].
+const int kMaxWhatsappUriLength = kWhatsAppSafeUriLength;
 
 final RegExp _arabicScriptRe = RegExp(r'[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]');
 final RegExp _anyDigitRe = RegExp(r'[0-9٠-٩۰-۹]');
@@ -419,6 +423,75 @@ String formatPassageShareText({
     if (cleanParish.isNotEmpty) cleanParish,
     if (targetUrl.isNotEmpty) targetUrl,
   ].join('\n\n');
+}
+
+/// Formats a Katameros or Synaxarium reading passage for 1-tap WhatsApp
+/// sharing, cleanly truncating long passage bodies with an ellipsis so the
+/// resulting `https://wa.me/?text=...` URI stays within [maxUriLength]
+/// (default [kWhatsAppSafeUriLength]) while preserving the title, scripture
+/// reference, optional [parishName], and canonical `/readings/<iso>` URL.
+String formatPassageWhatsappText({
+  String title = '',
+  String ref = '',
+  String intro = '',
+  required String text,
+  String conclusion = '',
+  String? parishName,
+  String? url,
+  String path = '/readings',
+  String origin = kCanonicalOrigin,
+  bool english = false,
+  int maxUriLength = kWhatsAppSafeUriLength,
+}) =>
+    truncateWhatsAppShareText(
+      formatPassageShareText(
+        title: title,
+        ref: ref,
+        intro: intro,
+        text: text,
+        conclusion: conclusion,
+        parishName: parishName,
+        url: url,
+        path: path,
+        origin: origin,
+        english: english,
+      ),
+      maxUriLength: maxUriLength,
+      parishName: parishName,
+    );
+
+String _truncateNewsBody(String body, int maxChars) {
+  if (body.length <= maxChars) return body;
+  if (maxChars <= 1) return '…';
+  final clean = _trimAtCleanBoundary(body, maxChars - 1);
+  return clean.isEmpty ? '…' : '$clean…';
+}
+
+/// Formats a parish announcement share payload with title, bounded body
+/// snippet, optional [parishName], and canonical portal URL (`/news` or
+/// resolved internal link) using Western numerals (0-9) and zero tracking
+/// parameters.
+String formatNewsShareText({
+  required String title,
+  String body = '',
+  String? parishName,
+  String? url,
+  String path = '/news',
+  String origin = kCanonicalOrigin,
+  bool english = false,
+  int maxBodyChars = 220,
+}) {
+  final cleanTitle = normalizeDigits(title.trim());
+  final normalizedBody = normalizeDigits(body.trim().replaceAll(RegExp(r'\s+'), ' '));
+  final snippet = normalizedBody.isEmpty ? '' : _truncateNewsBody(normalizedBody, maxBodyChars);
+  final cleanParish = parishName?.trim() ?? '';
+  final targetUrl = _resolveShareUrl(url: url, path: path, origin: origin, english: english);
+  return [
+    if (cleanTitle.isNotEmpty) cleanTitle,
+    if (snippet.isNotEmpty) snippet,
+    if (cleanParish.isNotEmpty) cleanParish,
+    if (targetUrl.isNotEmpty) targetUrl,
+  ].join('\n');
 }
 
 String _pathWithHighlight(String path, String? highlightId) {
