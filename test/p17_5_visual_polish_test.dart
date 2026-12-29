@@ -17,6 +17,7 @@ import 'package:church_portal/ui/pages/search_page.dart';
 import 'package:church_portal/ui/widgets/accessible_nav.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:church_portal/ui/widgets/item_image.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -265,7 +266,7 @@ void main() {
       expect(mediaView.alignment, kPortraitAlignment);
     });
 
-    testWidgets('PriestCard departed placeholder uses pal.surface for contrast', (tester) async {
+    testWidgets('PriestCard departed placeholder uses warm HaloPortrait and HaloCrossFill', (tester) async {
       await tester.pumpWidget(_wrapApp(
         const PriestCard(
           Priest(
@@ -278,8 +279,11 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      final avatar = tester.widget<CircleAvatar>(find.byType(CircleAvatar));
-      expect(avatar.backgroundColor, OccasionColors.golden.surface);
+      final halo = tester.widget<HaloPortrait>(find.byType(HaloPortrait));
+      expect(halo.size, 64);
+      expect(find.byType(HaloCrossFill), findsOneWidget);
+      expect(find.byIcon(Icons.person), findsNothing);
+      expect(find.byType(CircleAvatar), findsNothing);
     });
   });
 

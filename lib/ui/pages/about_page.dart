@@ -13,6 +13,7 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/coptic_cross.dart';
+import '../widgets/golden.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/milestone_card.dart';
 import '../widgets/poster_system.dart';
@@ -177,7 +178,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                 if (s.altars.isNotEmpty)
                   HighlightTarget(
                     highlighted: highlightId == 'altars',
-                    child: ResponsiveGrid(minItemWidth: 260, children: [
+                    child: ResponsiveGrid(minItemWidth: 260, equalRowHeights: true, children: [
                       for (final a in s.altars)
                         PosterSurfaceCard(
                           variant: PosterSurfaceVariant.parchment,
@@ -220,7 +221,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
             builder: (context, items) => ResponsiveGrid(
               maxColumns: 2,
               minItemWidth: 340,
-              equalRowHeights: false,
+              equalRowHeights: true,
               children: [
                 for (final m in items)
                   HighlightTarget(
@@ -237,7 +238,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
             retry: saintsProvider,
             header: SectionTitle(context.tr('patronSaints'), icon: Icons.auto_awesome_rounded),
             isEmpty: (d) => d.isEmpty,
-            builder: (context, saints) => ResponsiveGrid(maxColumns: 2, minItemWidth: 340, children: [
+            builder: (context, saints) => ResponsiveGrid(maxColumns: 2, minItemWidth: 340, equalRowHeights: true, children: [
               for (final s in saints)
                 HighlightTarget(
                   highlighted: highlightId != null && highlightId == s.id,
@@ -368,19 +369,7 @@ class PriestCard extends StatelessWidget {
                               size: 64,
                               label: name,
                               enlargeOnTap: detail == null,
-                              placeholder: Container(
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: poster.goldBorder, width: 1.5),
-                                ),
-                                child: CircleAvatar(
-                                  radius: 30,
-                                  backgroundColor: p.departed
-                                      ? pal.surface
-                                      : pal.ornament.withValues(alpha: pal.dark ? 0.22 : 0.16),
-                                  child: Icon(Icons.person, size: 30, color: pal.primary),
-                                ),
-                              ),
+                              placeholder: const HaloPortrait(size: 64, child: HaloCrossFill()),
                             ),
                             Expanded(
                               child: Column(
@@ -499,75 +488,92 @@ class SaintCard extends ConsumerWidget {
       padding: EdgeInsets.zero,
       child: DetailTapArea(
         path: detail,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          CardCover(collection: 'saints', itemStyle: s.imageStyle, image: s.image, label: name, enlargeOnTap: detail == null),
-          Padding(
-            padding: const EdgeInsets.all(Space.card),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                // No image: nothing here, the card keeps its text-only look.
-                CardLead(
-                  collection: 'saints',
-                  itemStyle: s.imageStyle,
-                  image: s.image,
-                  size: 68,
-                  label: name,
-                  enlargeOnTap: detail == null,
-                ),
-                Expanded(
-                  child: Text(
-                    name,
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17.5, color: pal.primary, height: 1.35),
-                  ),
-                ),
-              ]),
-              if (combinedFeast.isNotEmpty) ...[
-                const SizedBox(height: Space.s),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: pal.ornament.withValues(alpha: pal.dark ? 0.22 : 0.16),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: poster.goldBorder),
-                  ),
-                  child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CardCover(collection: 'saints', itemStyle: s.imageStyle, image: s.image, label: name, enlargeOnTap: detail == null),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Space.card, Space.card, Space.card, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      ExcludeSemantics(child: Icon(Icons.event_rounded, size: 16, color: pal.goldText)),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          combinedFeast,
-                          style: TextStyle(
-                            color: poster.parchmentInk,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13.5,
-                            height: 1.4,
+                      Row(children: [
+                        CardLead(
+                          collection: 'saints',
+                          itemStyle: s.imageStyle,
+                          image: s.image,
+                          size: 68,
+                          label: name,
+                          enlargeOnTap: detail == null,
+                          placeholder: const HaloPortrait(size: 68, child: HaloCrossFill()),
+                        ),
+                        Expanded(
+                          child: Text(
+                            name,
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17.5, color: pal.primary, height: 1.35),
                           ),
                         ),
-                      ),
+                      ]),
+                      if (combinedFeast.isNotEmpty) ...[
+                        const SizedBox(height: Space.s),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: pal.ornament.withValues(alpha: pal.dark ? 0.22 : 0.16),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: poster.goldBorder),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ExcludeSemantics(child: Icon(Icons.event_rounded, size: 16, color: pal.goldText)),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  combinedFeast,
+                                  style: TextStyle(
+                                    color: poster.parchmentInk,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (bio.isNotEmpty) ...[
+                        const SizedBox(height: Space.m),
+                        Text(
+                          bio,
+                          style: TextStyle(
+                            height: 1.75,
+                            fontSize: 15,
+                            color: poster.parchmentInk,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
               ],
-              if (bio.isNotEmpty) ...[
-                const SizedBox(height: Space.m),
-                Text(
-                  bio,
-                  style: TextStyle(
-                    height: 1.75,
-                    fontSize: 15,
-                    color: poster.parchmentInk,
-                  ),
-                ),
-              ],
-              if (detail != null) ...[
-                const SizedBox(height: Space.s),
-                DetailsLink(path: detail, title: name, id: s.id),
-              ],
-            ]),
-          ),
-        ]),
+            ),
+            if (detail != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Space.card, Space.s, Space.card, Space.card),
+                child: DetailsLink(path: detail, title: name, id: s.id),
+              )
+            else
+              const SizedBox(height: Space.card),
+          ],
+        ),
       ),
     );
   }
