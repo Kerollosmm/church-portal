@@ -482,7 +482,7 @@ class _HomeServiceTile extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             ExcludeSemantics(
-              child: Icon(Icons.chevron_right_rounded, size: 22, color: pal.primary.withValues(alpha: 0.72)),
+              child: Icon(Icons.chevron_right_rounded, size: 22, color: pal.primary),
             ),
           ],
         ),
