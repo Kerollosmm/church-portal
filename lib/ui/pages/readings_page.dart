@@ -25,7 +25,7 @@ import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../../state/readings_providers.dart';
-import '../widgets/cards.dart' show EdgeAccent, whatsappGreen;
+import '../widgets/cards.dart' show EdgeAccent, shareParishName, whatsappGreen;
 import '../widgets/common.dart' show BootSafeSpinner, EmptyState, SkeletonList, localProseDigits;
 import '../widgets/deferred_action.dart' show DeferredActionHandle, DeferredActionSpinner, runDeferredAction;
 import 'readings_date_picker.dart' deferred as date_picker;
@@ -671,11 +671,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   void _shareReading(Verse? verse) {
     final isAr = context.isAr;
     final english = !isAr;
+    final parishName = shareParishName(context, ref.read(settingsProvider).value);
     if (_selectedTab == 1 && verse != null) {
       final disp = verse.display(english: english);
       final text = formatVerseShareText(
         verse: disp.text,
         ref: disp.ref,
+        parishName: parishName,
         path: '/readings/$_currentIso?tab=verse',
         english: english,
       );
@@ -701,7 +703,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     shareOrCopy(
       context,
       title: title,
-      shareText: '$title\n$url',
+      shareText: '$title\n$parishName\n$url',
       shareUrl: url,
       copyText: url,
       copiedMessage: context.tr('linkCopied'),
@@ -712,11 +714,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   void _shareReadingWhatsapp(Verse? verse) {
     final isAr = context.isAr;
     final english = !isAr;
+    final parishName = shareParishName(context, ref.read(settingsProvider).value);
     if (_selectedTab == 1 && verse != null) {
       final disp = verse.display(english: english);
       final text = formatVerseShareText(
         verse: disp.text,
         ref: disp.ref,
+        parishName: parishName,
         path: '/readings/$_currentIso?tab=verse',
         english: english,
       );
@@ -724,6 +728,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         whatsappShareUri(
           title: '',
           text: text,
+          parishName: parishName,
           path: '/readings/$_currentIso?tab=verse',
           english: english,
         ).toString(),
@@ -741,6 +746,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     openUrl(
       whatsappShareUri(
         title: title,
+        parishName: parishName,
         path: '/readings/$_currentIso?tab=$tab',
         english: english,
       ).toString(),
@@ -2067,6 +2073,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       intro: item.intro(isAr),
       text: item.text(isAr),
       conclusion: item.conclusion(isAr),
+      parishName: shareParishName(context, ref.read(settingsProvider).value),
       path: '/readings/$_currentIso?tab=katameros',
       english: !isAr,
     );

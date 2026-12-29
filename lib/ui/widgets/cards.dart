@@ -29,9 +29,11 @@ import 'item_image.dart';
 import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 import 'program_details.dart';
 import 'remind_me.dart';
+import 'share_helpers.dart';
 import 'styled_image.dart';
 
 export 'program_details.dart' show ProgramDetails, parallelSummary, parallelThenLine;
+export 'share_helpers.dart' show shareCardText, shareParishName;
 export 'styled_image.dart';
 
 bool _sameCairoDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
@@ -136,11 +138,6 @@ class CompactShareButton extends StatelessWidget {
         icon: Icon(Icons.share_rounded, size: 20, color: color ?? context.pal.muted),
       );
 }
-
-void shareCardText(BuildContext context, {required String title, required String text}) => shareOrCopy(
-      context, title: title, shareText: text, copyText: text,
-      copiedMessage: context.tr('copied'), copyFailedMessage: context.tr('linkCopyFailed', {'u': text}),
-    );
 
 class CalendarExportData {
   final String uid, title, description, location, filename;
@@ -362,6 +359,7 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
           text: formatScheduleShareText(
             title: title, day: l.date != null ? formatDate(CairoTime.calendarDate(l.date!), arabic: context.isAr) : weekdayLabel(context, l.weekday),
             time: _liturgyTimeText(context, l.start, l.end), location: servicePlace(context, ref.read(featuresProvider).programOptions, l),
+            parishName: shareParishName(context, ref.read(settingsProvider).value),
             path: _liturgySharePath(l), highlightId: l.id, english: !context.isAr,
           ),
         );
@@ -511,7 +509,7 @@ class NextMassCard extends ConsumerWidget {
       final nowParallelText = toWesternDigits(parallelSummary(context, opts, presentation.nowParallel));
       final contactSettings = ref.watch(featuresProvider.select((f) => f.enabled(Sections.contactInfo))) ? s : null;
       body = _content(context, r, ref.watch(todaySettingsProvider), s?.lat, s?.lng, parallelText, opts,
-          nowParallelText, parallelThen, loadedSeasons, contactSettings);
+          nowParallelText, parallelThen, loadedSeasons, contactSettings, s);
     }
 
     final pal = context.pal;
@@ -671,7 +669,7 @@ class NextMassCard extends ConsumerWidget {
       String nowParallelText = '',
       List<String> parallelThen = const [],
       List<Season> allSeasons = const [],
-      ChurchSettings? contactSettings]) {
+      ChurchSettings? contactSettings, ChurchSettings? parishSettings]) {
     if (r.isEmpty) return EmptyState(message: context.tr('noUpcoming'), icon: Icons.event_busy, onEspresso: true);
     final pal = context.pal;
     final poster = pal.poster;
@@ -829,9 +827,11 @@ class NextMassCard extends ConsumerWidget {
       final placeText = servicePlace(context, opts, n.liturgy);
       final shareTitle = '${context.tr(n.liturgy.type == 'mass' ? 'nextMass' : 'nextPrayer')} — $liturgyTitle';
       final sharePath = _liturgySharePath(n.liturgy);
+      final parishName = shareParishName(context, parishSettings ?? contactSettings);
       final shareText = formatScheduleShareText(
         title: shareTitle, day: '$dayLabel • ${weekdayLabel(context, n.start.weekday)}',
         time: _liturgyTimeText(context, n.liturgy.start, n.liturgy.end), location: placeText,
+        parishName: parishName,
         path: sharePath, highlightId: n.liturgy.id, english: !context.isAr,
       );
       final calendarData = liturgyCalendarData(
@@ -853,7 +853,7 @@ class NextMassCard extends ConsumerWidget {
         OutlinedButton.icon(
           key: const Key('nextMassWhatsappShare'),
           onPressed: () => openUrl(
-            whatsappShareUri(title: shareTitle, text: shareText, path: sharePath, english: !context.isAr).toString(),
+            whatsappShareUri(title: shareTitle, text: shareText, parishName: parishName, path: sharePath, english: !context.isAr).toString(),
           ),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(48, 48),

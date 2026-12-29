@@ -424,10 +424,33 @@ void main() {
         title: 'Feast Day',
         date: '3 June 2026',
         location: 'Main Church',
+        parishName: 'St. Maximus & Domadius Church',
         path: '/readings/2026-06-03',
         english: true,
       );
+      expect(evt, contains('St. Maximus & Domadius Church'));
       expect(evt, contains('https://maximos-domadios-church.web.app/readings/2026-06-03?lang=en'));
+
+      final arSched = formatScheduleShareText(
+        title: 'قداس الأربعاء',
+        day: 'الأربعاء',
+        time: '٠٧:٠٠ – ٠٩:٠٠ ص',
+        location: 'الكنيسة الكبرى',
+        parishName: 'كنيسة مكسيموس ودوماديوس',
+        path: '/mass-schedule?season=1',
+        highlightId: 'ap-wed',
+      );
+      expect(arSched, contains('الأربعاء • \u206607:00 – 09:00 ص\u2069'));
+      expect(arSched, contains('كنيسة مكسيموس ودوماديوس'));
+      expect(arSched, contains('https://maximos-domadios-church.web.app/mass-schedule?season=1&highlight=ap-wed'));
+
+      final dedupEvt = formatEventShareText(
+        title: 'عيد الرسل',
+        date: '12 يوليو 2026',
+        location: 'كنيسة مكسيموس ودوماديوس، شارع 45',
+        parishName: 'كنيسة مكسيموس ودوماديوس',
+      );
+      expect('كنيسة مكسيموس ودوماديوس'.allMatches(dedupEvt).length, 1);
     });
 
     testWidgets('LiturgyCard, TopEventCard, and HeroVerse render >=48dp share buttons that copy rich text', (tester) async {
@@ -460,6 +483,8 @@ void main() {
       final copied = await _captureClipboardCopy(tester, find.byKey(const ValueKey('liturgyShare-wed-mass')));
       expect(copied, contains('highlight=wed-mass'));
       expect(copied, contains(_wedMass.nameAr));
+      expect(copied, contains('\u2066'));
+      expect(copied, contains('كنيسة'));
     });
   });
 
