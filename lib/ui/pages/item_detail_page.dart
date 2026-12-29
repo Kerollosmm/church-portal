@@ -330,8 +330,12 @@ class _Entry {
           cover: a.image,
           imageStyle: styleFor('activities', a.imageStyle),
           facts: [
-            _Fact(Icons.schedule_rounded, context.tr('schedule'), context.pick(a.scheduleAr, a.scheduleEn)),
-            _Fact(Icons.cake_outlined, context.tr('ages'), a.ageRange.isEmpty ? '' : localDigits(context, a.ageRange)),
+            _Fact(
+              Icons.schedule_rounded,
+              context.tr('schedule'),
+              isolatePhoneNumbersInText(context.pick(a.scheduleAr, a.scheduleEn), isRtl: context.isAr),
+            ),
+            _Fact(Icons.cake_outlined, context.tr('ages'), a.ageRange.isEmpty ? '' : formatWesternBidi(a.ageRange)),
           ],
           summary: context.pick(a.descAr, a.descEn),
           onSite: true,
@@ -344,7 +348,13 @@ class _Entry {
           details: f.details,
           cover: f.image,
           imageStyle: styleFor('facilities', f.imageStyle),
-          facts: [_Fact(Icons.schedule_rounded, context.tr('factHours'), context.pick(f.hoursAr, f.hoursEn))],
+          facts: [
+            _Fact(
+              Icons.schedule_rounded,
+              context.tr('factHours'),
+              isolatePhoneNumbersInText(context.pick(f.hoursAr, f.hoursEn), isRtl: context.isAr),
+            ),
+          ],
           summary: context.pick(f.descAr, f.descEn),
           onSite: true,
           whatsappFromPhone: true,
@@ -789,6 +799,8 @@ class _DetailView extends ConsumerWidget {
           endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(e.end)),
           recurring: true,
           recurUntil: e.validUntil,
+          location: calendarLocation(context, settings),
+          description: url,
         ),
       if (e.onSite && settings != null && _hasDestination(settings))
         ActionChipButton(

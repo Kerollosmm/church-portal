@@ -419,7 +419,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           key: ValueKey('search-hit-${r.kind.name}-${r.id}'),
           minTileHeight: 48,
           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-          title: Text(context.pick(r.titleAr, r.titleEn), style: const TextStyle(fontWeight: FontWeight.w700)),
+          title: Text(
+            context.pick(r.titleAr, r.titleEn),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
           subtitle: subtitle,
           trailing: Icon(Icons.chevron_right_rounded, color: context.pal.muted),
           onTap: () => context.go(r.route),
@@ -477,22 +482,20 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             textAlign: TextAlign.center,
             style: TextStyle(color: context.pal.muted, fontSize: 13, fontWeight: FontWeight.w600),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: Space.m),
         ],
         Wrap(
-          spacing: 8,
-          runSpacing: 8,
+          spacing: Space.s,
+          runSpacing: Space.s,
           alignment: WrapAlignment.center,
           children: [
             for (final (id, key) in items)
-              ActionChip(
+              PosterDateTab(
                 key: ValueKey('search-suggestion-$id'),
-                materialTapTargetSize: MaterialTapTargetSize.padded,
-                label: Text(
-                  context.tr(key),
-                  style: TextStyle(color: context.pal.primary, fontWeight: FontWeight.w600),
-                ),
-                onPressed: () => _applySuggestion(context.tr(key)),
+                label: context.tr(key),
+                selected: false,
+                isolateBidi: false,
+                onTap: () => _applySuggestion(context.tr(key)),
               ),
           ],
         ),
@@ -545,6 +548,125 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
+  Widget _buildSearchBar(BuildContext context) {
+    final autofocusSearch = widget.initialQuery.trim().isEmpty && MediaQuery.sizeOf(context).width >= 600;
+    return Semantics(
+      label: context.tr('search'),
+      child: ListenableBuilder(
+        listenable: _focus,
+        builder: (context, child) {
+          final focused = _focus.hasFocus;
+          final focusColor = context.pal.dark ? context.pal.primary : context.pal.poster.activeTabBorder;
+          return DecoratedBox(
+            key: const Key('site-search-bar-focus-ring'),
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(kPosterRadius),
+              border: focused ? Border.all(color: focusColor, width: 2) : null,
+            ),
+            child: child,
+          );
+        },
+        child: PosterSurfaceCard(
+          key: const Key('site-search-bar-container'),
+          variant: PosterSurfaceVariant.parchment,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: TextField(
+            key: const Key('site-search-field'),
+            controller: _controller,
+            focusNode: _focus,
+            autofocus: autofocusSearch,
+            textAlignVertical: TextAlignVertical.center,
+            textInputAction: TextInputAction.search,
+            autocorrect: false,
+            decoration: InputDecoration(
+              labelText: context.tr('search'),
+              floatingLabelBehavior: FloatingLabelBehavior.never,
+              hintText: context.tr('searchHint'),
+              filled: false,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
+              errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none,
+              contentPadding: const EdgeInsetsDirectional.symmetric(horizontal: 12, vertical: 14),
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: _controller.text.isNotEmpty
+                  ? IconButton(
+                      key: const Key('site-search-clear'),
+                      tooltip: context.tr('searchClear'),
+                      style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                      onPressed: _clear,
+                      icon: const Icon(Icons.close_rounded),
+                    )
+                  : null,
+            ),
+            onChanged: _onChanged,
+            onSubmitted: (v) {
+              _debounce?.cancel();
+              _commit(v, updateRoute: true);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStateBody(
+    BuildContext context,
+    SearchViewState viewState,
+    List<SearchResultGroup> visibleGroups,
+    ({FeatureSettings features, SearchSourceStates? sources}) state,
+  ) =>
+      switch (viewState.kind) {
+        SearchViewKind.idle => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PosterStateCard.empty(
+                key: const Key('site-search-idle'),
+                icon: Icons.search_rounded,
+                message: context.tr('searchEmptyHint'),
+              ),
+              const SizedBox(height: Space.m),
+              _buildQuickSuggestions(context, state.features, promptKey: 'searchSuggestionsTitle'),
+            ],
+          ),
+        SearchViewKind.loading => Semantics(
+            liveRegion: true,
+            label: context.tr('searchSearching'),
+            child: const PosterStateCard.loading(
+              key: Key('site-search-loading'),
+              lineCount: 4,
+            ),
+          ),
+        SearchViewKind.error => Semantics(
+            liveRegion: true,
+            child: PosterStateCard.error(
+              key: const Key('site-search-error'),
+              message: context.tr('loadError'),
+              retryLabel: context.tr('retry'),
+              onRetry: () => _retryFailedSources(state.features, state.sources!),
+            ),
+          ),
+        SearchViewKind.empty => Semantics(
+            liveRegion: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PosterStateCard.empty(
+                  key: const Key('site-search-empty'),
+                  icon: Icons.search_off_rounded,
+                  message: context.tr('searchNoResults'),
+                ),
+                const SizedBox(height: Space.m),
+                _buildQuickSuggestions(context, state.features, promptKey: 'searchEmptyAction'),
+              ],
+            ),
+          ),
+        SearchViewKind.results => _buildResults(context, visibleGroups, viewState, state.features, state.sources!),
+      };
+
   @override
   Widget build(BuildContext context) {
     registerStrings(searchPageStrings);
@@ -586,106 +708,31 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       children: [
         Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: Semantics(
-              label: context.tr('search'),
-              child: PosterSurfaceCard(
-                key: const Key('site-search-bar-container'),
-                variant: PosterSurfaceVariant.parchment,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                child: TextField(
-                  key: const Key('site-search-field'),
-                  controller: _controller,
-                  focusNode: _focus,
-                  autofocus: widget.initialQuery.trim().isEmpty,
-                  textInputAction: TextInputAction.search,
-                  autocorrect: false,
-                  decoration: InputDecoration(
-                    labelText: context.tr('search'),
-                    floatingLabelBehavior: FloatingLabelBehavior.never,
-                    hintText: context.tr('searchHint'),
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: _controller.text.isNotEmpty
-                        ? IconButton(
-                            key: const Key('site-search-clear'),
-                            tooltip: context.tr('searchClear'),
-                            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-                            onPressed: _clear,
-                            icon: const Icon(Icons.close_rounded),
-                          )
-                        : null,
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildSearchBar(context),
+                if (viewState.kind == SearchViewKind.results) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _totalCountLabel(context, visibleHits),
+                        key: const Key('site-search-total-count'),
+                        style: TextStyle(color: context.pal.muted, fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   ),
-                  onChanged: _onChanged,
-                  onSubmitted: (v) {
-                    _debounce?.cancel();
-                    _commit(v, updateRoute: true);
-                  },
-                ),
-              ),
+                  _buildGroupFilterBar(context, groups, totalHits, effectiveKind),
+                ],
+                const SizedBox(height: 16),
+                _buildStateBody(context, viewState, visibleGroups, (features: features, sources: sources)),
+              ],
             ),
           ),
         ),
-        if (viewState.kind == SearchViewKind.results) ...[
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Semantics(
-              liveRegion: true,
-              child: Text(
-                _totalCountLabel(context, visibleHits),
-                key: const Key('site-search-total-count'),
-                style: TextStyle(color: context.pal.muted, fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ),
-          _buildGroupFilterBar(context, groups, totalHits, effectiveKind),
-        ],
-        const SizedBox(height: 16),
-        switch (viewState.kind) {
-          SearchViewKind.idle => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                PosterStateCard.empty(
-                  icon: Icons.search_rounded,
-                  message: context.tr('searchEmptyHint'),
-                ),
-                const SizedBox(height: Space.m),
-                _buildQuickSuggestions(context, features, promptKey: 'searchSuggestionsTitle'),
-              ],
-            ),
-          SearchViewKind.loading => Semantics(
-              liveRegion: true,
-              label: context.tr('searchSearching'),
-              child: const PosterStateCard.loading(
-                key: Key('site-search-loading'),
-                lineCount: 4,
-              ),
-            ),
-          SearchViewKind.error => Semantics(
-              liveRegion: true,
-              child: PosterStateCard.error(
-                key: const Key('site-search-error'),
-                message: context.tr('loadError'),
-                retryLabel: context.tr('retry'),
-                onRetry: () => _retryFailedSources(features, sources!),
-              ),
-            ),
-          SearchViewKind.empty => Semantics(
-              liveRegion: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  PosterStateCard.empty(
-                    key: const Key('site-search-empty'),
-                    icon: Icons.search_off_rounded,
-                    message: context.tr('searchNoResults'),
-                  ),
-                  const SizedBox(height: Space.m),
-                  _buildQuickSuggestions(context, features, promptKey: 'searchEmptyAction'),
-                ],
-              ),
-            ),
-          SearchViewKind.results => _buildResults(context, visibleGroups, viewState, features, sources!),
-        },
       ],
     );
   }

@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/document_lang.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
@@ -26,7 +25,7 @@ import 'common.dart';
 import 'deferred_action.dart';
 import 'event_card_menu.dart' deferred as card_menu;
 import 'item_image.dart';
-import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
+import 'poster_system.dart' show FocusRingInkWell, PosterSurfaceCard, PosterSurfaceVariant;
 import 'program_details.dart';
 import 'remind_me.dart';
 import 'share_helpers.dart';
@@ -158,7 +157,7 @@ CalendarExportData liturgyCalendarData(BuildContext context, Liturgy l,
     CalendarExportData(
       uid: l.date == null ? 'liturgy-${l.id}@maximos-domadios' : 'liturgy-${l.id}-${isoDate(CairoTime.calendarDate(l.date!))}@maximos-domadios',
       title: context.pick(l.nameAr, l.nameEn), startsAt: schedule.startsAt, endsAt: schedule.endsAt, recurringWeekly: l.date == null,
-      recurUntil: schedule.recurUntil, description: shareableUrlForPath(target.path ?? '/mass-schedule', english: !context.isAr),
+      recurUntil: schedule.recurUntil, description: canonicalShareUrl(path: target.path ?? '/mass-schedule', english: !context.isAr),
       location: target.location, filename: safeIcsFilename('liturgy_${l.id}', fallback: 'liturgy'),
     );
 
@@ -414,16 +413,23 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       spacing: 2,
       runSpacing: 4,
       children: [
-        if (next != null && !nextState.past)
-          RemindMeButton(
-            eventKey: EventKey.liturgy(l.id),
-            occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
-            title: {'ar': l.nameAr, 'en': l.nameEn},
-            startsAt: next,
-            endsAt: l.startMinutes == null ? null : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
-            recurring: isWeekly,
-            recurUntil: effectiveRecurUntil,
-          ),
+        if (next != null && !nextState.past) ...[
+          Consumer(builder: (context, ref, _) {
+            final f = ref.watch(featuresProvider.select((f) => (contact: f.enabled(Sections.contactInfo), opts: f.programOptions)));
+            final settings = f.contact ? ref.watch(settingsProvider.select((s) => s.value)) : null;
+            return RemindMeButton(
+              eventKey: EventKey.liturgy(l.id),
+              occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
+              title: {'ar': l.nameAr, 'en': l.nameEn},
+              startsAt: next,
+              endsAt: l.startMinutes == null ? null : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
+              recurring: isWeekly,
+              recurUntil: effectiveRecurUntil,
+              location: calendarLocation(context, settings, place: servicePlace(context, f.opts, l)),
+              description: canonicalShareUrl(path: _liturgyTargetPath(l), english: !context.isAr),
+            );
+          }),
+        ],
         WhatsAppShareAction.icon(
           key: ValueKey('liturgyWhatsappShare-${l.id}'),
           title: title,
@@ -864,6 +870,8 @@ class NextMassCard extends ConsumerWidget {
           endsAt: n.end,
           recurring: isWeekly,
           recurUntil: recurUntil,
+          location: calendarData.location,
+          description: calendarData.description,
           onEspresso: true,
         ),
         WhatsAppShareAction(
@@ -1624,10 +1632,11 @@ class DetailsLink extends StatelessWidget {
           color: pal.dark ? primary.withValues(alpha: 0.16) : poster.parchmentSurface,
           shape: StadiumBorder(side: BorderSide(color: poster.goldBorder, width: 1.2)),
           clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            key: ValueKey('detailsLink-$id'),
+          child: FocusRingInkWell(
+            inkWellKey: ValueKey('detailsLink-$id'),
             onTap: open,
             borderRadius: BorderRadius.circular(999),
+            focusBorderColor: primary,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               child: Padding(

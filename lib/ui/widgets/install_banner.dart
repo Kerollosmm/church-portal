@@ -10,6 +10,7 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/app_install.dart';
 import '../../domain/app_update.dart';
+import '../../domain/bidi.dart' show formatWesternBidi;
 import '../../domain/features.dart' show Sections;
 import '../../state/providers.dart';
 import 'coptic_cross.dart';
@@ -338,8 +339,8 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
     final olderSizeMb = olderAsset != null ? releaseApkSizeMb(olderAsset.size) : 0.0;
     final liveVersion = releaseManifest?.version.trim() ?? '';
     final detailsCaption = [
-      if (liveVersion.isNotEmpty) context.tr('versionLabel', {'v': liveVersion}),
-      if (mainSizeMb > 0) context.tr('sizeMb', {'mb': mainSizeMb.toStringAsFixed(1)}),
+      if (liveVersion.isNotEmpty) context.tr('versionLabel', {'v': formatWesternBidi(liveVersion)}),
+      if (mainSizeMb > 0) context.tr('sizeMb', {'mb': formatWesternBidi(mainSizeMb.toStringAsFixed(1))}),
     ].join(' • ');
     final loadingPrimary = _loadingTarget == 'primary';
     final loadingOlder = _loadingTarget == 'older';

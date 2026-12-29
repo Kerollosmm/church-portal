@@ -12,12 +12,15 @@ import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/news_archive_service.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/image_style.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/news_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/feature_gate.dart';
+import 'package:church_portal/ui/widgets/poster_system.dart';
 
 // ---- Fake Firestore for cursor pagination unit tests ----
 
@@ -173,7 +176,17 @@ class _PagedNewsRepo extends SeedRepository implements NewsArchiveService {
       onFetch(limit, startAfter);
 }
 
-Alert _makeAlert(String id, {bool active = true, DateTime? updatedAt, DateTime? startsAt, DateTime? endsAt}) => Alert(
+Alert _makeAlert(
+  String id, {
+  bool active = true,
+  DateTime? updatedAt,
+  DateTime? startsAt,
+  DateTime? endsAt,
+  MediaImage? image,
+  String imageStyle = '',
+  String? link = '/mass-schedule',
+}) =>
+    Alert(
       id: id,
       titleAr: 'إعلان $id',
       titleEn: 'Notice $id',
@@ -183,7 +196,9 @@ Alert _makeAlert(String id, {bool active = true, DateTime? updatedAt, DateTime? 
       updatedAt: updatedAt,
       startsAt: startsAt,
       endsAt: endsAt,
-      link: '/mass-schedule',
+      image: image,
+      imageStyle: imageStyle,
+      link: link,
     );
 
 Widget _wrapPage({
@@ -552,5 +567,156 @@ void main() {
         });
       }
     }
+  });
+
+  _registerPosterCardAndBidiTests(now);
+}
+
+void _registerPosterCardAndBidiTests(DateTime now) {
+  group('NewsPage RTL dates, placeholder preservation, poster CTA, and pagination error', () {
+    for (final locale in const [Locale('ar'), Locale('en')]) {
+      final isAr = locale.languageCode == 'ar';
+      testWidgets('renders dates without LRI/PDI markers and preserves campaign-icon placeholder (${locale.languageCode})',
+          (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final dec24 = DateTime.utc(2026, 12, 24, 10);
+        final repo = _PagedNewsRepo(
+          onFetch: (_, _) async => NewsArchivePage(
+            items: [
+              _makeAlert('no-img', updatedAt: dec24),
+              _makeAlert(
+                'with-avatar',
+                updatedAt: dec24,
+                image: const MediaImage.inline('avatar-1'),
+                imageStyle: ImageStyles.avatar,
+              ),
+              _makeAlert('no-date', link: null),
+            ],
+          ),
+        );
+
+        await tester.pumpWidget(_wrapPage(repo: repo, now: now, locale: locale, child: const NewsPage()));
+        await tester.pumpAndSettle();
+
+        final expectedDate = formatDate(dec24, arabic: isAr);
+        final noImgCard = find.byKey(const Key('newsCard-no-img'));
+        final avatarCard = find.byKey(const Key('newsCard-with-avatar'));
+        final noDateCard = find.byKey(const Key('newsCard-no-date'));
+
+        final dateTexts = tester
+            .widgetList<Text>(find.descendant(of: noImgCard, matching: find.byType(Text)))
+            .map((t) => t.data ?? '')
+            .where((s) => s.contains('2026'))
+            .toList();
+        final noImgLeadIcon = find.descendant(of: noImgCard, matching: find.byIcon(Icons.campaign_rounded));
+        final noImgLead = tester.widget<CardLead>(find.descendant(of: noImgCard, matching: find.byType(CardLead)));
+        final avatarSize = tester.getSize(find.descendant(of: avatarCard, matching: find.byKey(const Key('cardAvatar'))));
+        final ctaSize = tester.getSize(find.byKey(const Key('newsLearnMore-no-img')));
+        final noDateHasYear = tester
+            .widgetList<Text>(find.descendant(of: noDateCard, matching: find.byType(Text)))
+            .any((t) => (t.data ?? '').contains('2026'));
+
+        expect({
+          'dateTexts': dateTexts,
+          'hasLriOrPdi': dateTexts.any((s) => s.contains('\u2066') || s.contains('\u2069')),
+          'noDateHasYear': noDateHasYear,
+          'hasCampaignIcon': noImgLeadIcon.evaluate().length == 1,
+          'placeholderIsBareIcon': noImgLead.placeholder is Icon,
+          'avatarSize': avatarSize,
+          'ctaMinTarget': ctaSize.width >= 48 && ctaSize.height >= 48,
+        }, {
+          'dateTexts': [expectedDate],
+          'hasLriOrPdi': false,
+          'noDateHasYear': false,
+          'hasCampaignIcon': true,
+          'placeholderIsBareIcon': true,
+          'avatarSize': const Size(48, 48),
+          'ctaMinTarget': true,
+        });
+      });
+    }
+
+    testWidgets('card/banner imageStyle hides CardLead placeholder and keeps CardCover', (tester) async {
+      final repo = _PagedNewsRepo(
+        onFetch: (_, _) async => NewsArchivePage(
+          items: [
+            _makeAlert(
+              'cover-card',
+              updatedAt: now,
+              image: const MediaImage.inline('cover-1'),
+              imageStyle: ImageStyles.card,
+            ),
+          ],
+        ),
+      );
+      await tester.pumpWidget(_wrapPage(repo: repo, now: now, child: const NewsPage()));
+      await tester.pumpAndSettle();
+
+      final coverCard = find.byKey(const Key('newsCard-cover-card'));
+      expect({
+        'hasCover': find.byKey(const Key('cardCover')).evaluate().length == 1,
+        'placeholderHidden': find.descendant(of: coverCard, matching: find.byIcon(Icons.campaign_rounded)).evaluate().isEmpty,
+      }, {
+        'hasCover': true,
+        'placeholderHidden': true,
+      });
+    });
+
+    testWidgets('pagination failure renders PosterStateCard.error and recovers on retry tap', (tester) async {
+      var failPage2 = true;
+      final repo = _PagedNewsRepo(
+        onFetch: (limit, startAfter) async {
+          if (startAfter == null) {
+            return NewsArchivePage(
+              items: [_makeAlert('p1', updatedAt: now)],
+              lastDoc: 'cursor-1',
+              hasMore: true,
+            );
+          }
+          if (failPage2) throw StateError('page2 failed');
+          return NewsArchivePage(
+            items: [_makeAlert('p2', updatedAt: now.subtract(const Duration(days: 5)))],
+            hasMore: false,
+          );
+        },
+      );
+
+      await tester.pumpWidget(_wrapPage(repo: repo, now: now, child: const NewsPage()));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(find.byKey(const Key('newsLoadMoreButton')), 200);
+      await tester.ensureVisible(find.byKey(const Key('newsLoadMoreButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('newsLoadMoreButton')));
+      await tester.pumpAndSettle();
+
+      final errorCardFinder = find.byKey(const Key('newsLoadMoreErrorState'));
+      await tester.scrollUntilVisible(errorCardFinder, 200);
+      await tester.pumpAndSettle();
+      final isPosterStateCard = tester.widget(errorCardFinder) is PosterStateCard;
+      final retryButton = find.descendant(of: errorCardFinder, matching: find.byType(FilledButton));
+      await tester.ensureVisible(retryButton);
+      await tester.pumpAndSettle();
+      final retrySize = tester.getSize(retryButton);
+
+      failPage2 = false;
+      await tester.tap(retryButton);
+      await tester.pumpAndSettle();
+
+      expect({
+        'isPosterStateCard': isPosterStateCard,
+        'retryMinTarget': retrySize.width >= 48 && retrySize.height >= 48,
+        'errorCleared': errorCardFinder.evaluate().isEmpty,
+        'p2Loaded': find.byKey(const Key('newsCard-p2')).evaluate().length == 1,
+      }, {
+        'isPosterStateCard': true,
+        'retryMinTarget': true,
+        'errorCleared': true,
+        'p2Loaded': true,
+      });
+    });
   });
 }

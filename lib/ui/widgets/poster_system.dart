@@ -39,6 +39,71 @@ int posterSealCacheWidth(
 /// Surface tone for poster cards and state boxes.
 enum PosterSurfaceVariant { parchment, espresso }
 
+/// Zero-bloat interactive focus ring wrapper (WCAG 2.4.7 / 2.4.13) modeled on
+/// `SealTabHomeLink`. Paints a high-contrast foreground [DecoratedBox] border
+/// only while keyboard-focused, with zero `BackdropFilter`, `ShaderMask`,
+/// `saveLayer`, or extra shadows.
+class FocusRingInkWell extends StatefulWidget {
+  final Key? inkWellKey;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final BorderRadius? borderRadius;
+  final ShapeBorder? customBorder;
+  final Color? focusBorderColor;
+  final double focusBorderWidth;
+  final FocusNode? focusNode;
+  final bool autofocus;
+  final Widget child;
+
+  const FocusRingInkWell({
+    super.key,
+    this.inkWellKey,
+    this.onTap,
+    this.onLongPress,
+    this.borderRadius,
+    this.customBorder,
+    this.focusBorderColor,
+    this.focusBorderWidth = 2.5,
+    this.focusNode,
+    this.autofocus = false,
+    required this.child,
+  });
+
+  @override
+  State<FocusRingInkWell> createState() => _FocusRingInkWellState();
+}
+
+class _FocusRingInkWellState extends State<FocusRingInkWell> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = widget.focusBorderColor ?? context.pal.primary;
+    final isCircle = widget.customBorder is CircleBorder;
+    return InkWell(
+      key: widget.inkWellKey,
+      focusNode: widget.focusNode,
+      autofocus: widget.autofocus,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      borderRadius: widget.customBorder == null ? widget.borderRadius : null,
+      customBorder: widget.customBorder,
+      onFocusChange: (focused) {
+        if (mounted && _focused != focused) setState(() => _focused = focused);
+      },
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
+          borderRadius: isCircle ? null : widget.borderRadius,
+          border: _focused ? Border.all(color: color, width: widget.focusBorderWidth) : null,
+        ),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 /// 1. Unified poster surface card: warm parchment or translucent deep-brown
 /// espresso (~92% alpha) with cream ink, 18px radius, and 1px antique-gold
 /// hairline border. Never uses BackdropFilter, ShaderMask, or Opacity layers.
@@ -236,9 +301,10 @@ class _PosterSurfaceCardState extends State<PosterSurfaceCard> {
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
         child: Material(
           type: MaterialType.transparency,
-          child: InkWell(
+          child: FocusRingInkWell(
             onTap: widget.onTap,
             borderRadius: borderRadius,
+            focusBorderColor: isEspresso ? poster.espressoInk : pal.primary,
             child: content,
           ),
         ),
@@ -451,9 +517,10 @@ class PosterDateTab extends StatelessWidget {
           ),
           child: Material(
             type: MaterialType.transparency,
-            child: InkWell(
+            child: FocusRingInkWell(
               onTap: onTap,
               borderRadius: borderRadius,
+              focusBorderColor: selected ? poster.espressoInk : context.pal.primary,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: Space.s),
                 child: Column(

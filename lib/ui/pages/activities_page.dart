@@ -211,7 +211,7 @@ class _ActivityCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final schedule = context.pick(a.scheduleAr, a.scheduleEn);
+    final schedule = isolatePhoneNumbersInText(context.pick(a.scheduleAr, a.scheduleEn), isRtl: context.isAr);
     final title = context.pick(a.titleAr, a.titleEn);
     final detail = cardDetailPath(DetailKind.activity, a.id, a.details, hasContent: itemHasDetailOnlyContent(a));
     final showLink = a.link.isNotEmpty && ref.watch(featuresProvider.select((f) => itemSocialsShown(a.details, f)));
@@ -303,7 +303,7 @@ class _ActivityCard extends ConsumerWidget {
                       if (schedule.isNotEmpty)
                         IconLine(Icons.schedule_rounded, '${context.tr('schedule')}: $schedule'),
                       if (a.ageRange.isNotEmpty)
-                        IconLine(Icons.cake_outlined, '${context.tr('ages')}: ${localDigits(context, a.ageRange)}'),
+                        IconLine(Icons.cake_outlined, '${context.tr('ages')}: ${formatWesternBidi(a.ageRange)}'),
                     ]),
                   ],
                   if (showLink || showPhone) ...[
@@ -350,7 +350,7 @@ class _ActivityCard extends ConsumerWidget {
           ],
           if (schedule.isNotEmpty || a.ageRange.isNotEmpty) const SizedBox(height: Space.s),
           IconLine(Icons.schedule_rounded, schedule.isEmpty ? '' : '${context.tr('schedule')}: $schedule'),
-          IconLine(Icons.cake_outlined, a.ageRange.isEmpty ? '' : '${context.tr('ages')}: ${localDigits(context, a.ageRange)}'),
+          IconLine(Icons.cake_outlined, a.ageRange.isEmpty ? '' : '${context.tr('ages')}: ${formatWesternBidi(a.ageRange)}'),
           if (showLink || showPhone) ...[
             const SizedBox(height: 8),
             actions,

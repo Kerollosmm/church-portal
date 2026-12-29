@@ -440,7 +440,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('على iPhone، يُرجى استخدام نمط التركيز (Focus Mode) في إعدادات الهاتف لتحديد ساعات الهدوء.'),
+        find.text('على \u2066iPhone\u2069، يُرجى استخدام نمط التركيز (\u2066Focus Mode\u2069) في إعدادات الهاتف لتحديد ساعات الهدوء.'),
         findsOneWidget,
       );
       expect(find.byKey(const Key('quietHoursIosNativeNote')), findsNothing);
@@ -476,12 +476,12 @@ void main() {
       expect(find.byKey(const Key('quietHoursIosNativeNote')), findsOneWidget);
       expect(
         find.text(
-          'على iPhone، قد تصل إشعارات الكنيسة بصوت عندما يكون التطبيق مغلقًا. لكتم الصوت تمامًا خلال ساعات الهدوء استخدم نمط التركيز (Focus) في إعدادات الهاتف.',
+          'على \u2066iPhone\u2069، قد تصل إشعارات الكنيسة بصوت عندما يكون التطبيق مغلقًا. لكتم الصوت تمامًا خلال ساعات الهدوء استخدم نمط التركيز (\u2066Focus\u2069) في إعدادات الهاتف.',
         ),
         findsOneWidget,
       );
       expect(
-        find.text('على iPhone، يُرجى استخدام نمط التركيز (Focus Mode) في إعدادات الهاتف لتحديد ساعات الهدوء.'),
+        find.text('على \u2066iPhone\u2069، يُرجى استخدام نمط التركيز (\u2066Focus Mode\u2069) في إعدادات الهاتف لتحديد ساعات الهدوء.'),
         findsNothing,
       );
       expect(tester.takeException(), isNull);

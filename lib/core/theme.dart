@@ -535,6 +535,8 @@ ThemeData buildTheme(Locale locale,
     useMaterial3: true,
     fontFamily: AppFonts.body,
     scaffoldBackgroundColor: oc.background,
+    materialTapTargetSize: MaterialTapTargetSize.padded,
+    visualDensity: VisualDensity.standard,
     extensions: [oc],
   );
   TextStyle? head(TextStyle? s) => s?.merge(AppFonts.heading(color: oc.ink));
@@ -653,10 +655,19 @@ ThemeData buildTheme(Locale locale,
       checkmarkColor: oc.onBar,
       secondaryLabelStyle: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, color: oc.onBar),
       // Selected chips get a high-contrast edge (≥ 3:1); unselected chips use
-      // controlBorder (≥ 3:1) rather than decorative hairline (ADR-205).
-      side: WidgetStateBorderSide.resolveWith((states) => states.contains(WidgetState.selected)
-          ? BorderSide(color: oc.selectedChipBorder, width: 1.6)
-          : BorderSide(color: oc.controlBorder)),
+      // controlBorder (≥ 3:1) rather than decorative hairline (ADR-205);
+      // focused chips get a crisp high-contrast keyboard focus ring (WCAG 2.4.7).
+      side: WidgetStateBorderSide.resolveWith((states) {
+        if (states.contains(WidgetState.focused)) {
+          return BorderSide(
+            color: states.contains(WidgetState.selected) ? oc.onBarAccent : oc.primary,
+            width: 2.2,
+          );
+        }
+        return states.contains(WidgetState.selected)
+            ? BorderSide(color: oc.selectedChipBorder, width: 1.6)
+            : BorderSide(color: oc.controlBorder);
+      }),
       shape: stadium,
     ),
     inputDecorationTheme: _buildInputTheme(oc, primaryColor),

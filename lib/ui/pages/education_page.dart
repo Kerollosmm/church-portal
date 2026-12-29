@@ -412,6 +412,8 @@ class _MeetingCard extends ConsumerWidget {
                     endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(m.end)),
                     recurring: true,
                     recurUntil: m.validUntil,
+                    location: calendarData?.location ?? '',
+                    description: calendarData?.description ?? '',
                   ),
                 ),
               if (detail != null) DetailsLink(path: detail, title: name, id: m.id),
