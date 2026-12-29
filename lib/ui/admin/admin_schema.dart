@@ -96,6 +96,11 @@ class FieldDef {
   /// URL fields: also accept in-app paths such as /mass-schedule.
   final bool allowPath;
 
+  /// URL fields: when [allowPath] is true, restrict in-app paths to public
+  /// routes matched by `canonicalRoute` (matching `optPublicUrlOrPath` in
+  /// `firestore.rules`).
+  final bool publicRouteOnly;
+
   /// URL fields: also accept safe site-relative `/media/...` paths (and
   /// normalize first-party `/media/...` URLs and `media/...` paths on save)
   /// without opening arbitrary in-app routes like `/about`.
@@ -214,6 +219,7 @@ class FieldDef {
       this.min,
       this.max,
       this.allowPath = false,
+      this.publicRouteOnly = false,
       this.allowMediaPath = false,
       this.subFields = const [],
       this.rowRequireAnyOf = const [],
@@ -562,6 +568,7 @@ const adminCollections = <CollectionDef>[
     FieldDef('link', 'رابط «اعرف المزيد» (صفحة، قسم أو رابط خارجي)', '"Learn more" link (a page, a section or an external URL)',
         FieldType.url,
         allowPath: true,
+        publicRouteOnly: true,
         linkPicker: true,
         advanced: true,
         hintAr: 'اختر صفحة مخصصة (مثل صفحة التبرعات) أو قسمًا من «اختيار صفحة…»، أو اكتب رابطًا خارجيًا يبدأ بـ https://',
@@ -971,6 +978,7 @@ const adminCollections = <CollectionDef>[
           FieldDef('url', 'الرابط', 'Link', FieldType.url,
               required: true,
               allowPath: true,
+              publicRouteOnly: true,
               linkPicker: true,
               showWhen: MapEntry('type', [BlockTypes.button, BlockTypes.link]),
               hintAr: 'صفحة داخلية في الموقع أو رابط خارجي.',

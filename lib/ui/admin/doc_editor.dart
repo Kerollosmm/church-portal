@@ -1684,6 +1684,9 @@ class DocEditorState extends State<DocEditor> {
     };
     if (sf.key == 'textAr' && type == BlockTypes.heading) return validateHeadingBlock(rowMap, type);
     if (sf.key == 'textAr' && type == BlockTypes.paragraph) return validateParagraphBlock(rowMap, type);
+    if (sf.key == 'url' && (type == BlockTypes.button || type == BlockTypes.link)) {
+      return validateLinkBlockUrl(row.text['url']?.text);
+    }
     if (sf.key == 'imageUrl' && type == BlockTypes.image) return validateImageBlockUrl(row.text['imageUrl']?.text);
     if (sf.key == 'account' && type == BlockTypes.donation) return validateDonationBlock(rowMap, type);
     return null;
