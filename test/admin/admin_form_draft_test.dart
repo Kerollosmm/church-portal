@@ -92,9 +92,13 @@ void _registerRestoreBannerTests() {
 
       expect(tester.takeException(), isNull);
       expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
-      expect(find.text('وجدنا مسودة غير محفوظة من جلستك الأخيرة. هل تريد استرجاعها؟'), findsOneWidget);
-      expect(find.text('استرجاع المسودة'), findsOneWidget);
-      expect(find.text('تجاهل المسودة'), findsOneWidget);
+      for (final label in const [
+        'وجدنا مسودة غير محفوظة من جلستك الأخيرة. هل تريد استرجاعها؟',
+        'استرجاع المسودة',
+        'تجاهل المسودة',
+      ]) {
+        expect(find.text(label), findsOneWidget);
+      }
 
       await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
       await tester.pump();
@@ -230,11 +234,15 @@ Future<void> _testFeaturesEditorDraftRecovery(WidgetTester tester) async {
   await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
 
   final key = formDraftStorageKey('u-features', 'features_editor');
-  expect(storage.data.containsKey(key), isTrue);
-  expect(storage.data[key], contains('عنوان جديد للكنيسة'));
   // Gate 3: settings/church.heroImageUrl must NEVER be persisted.
-  expect(storage.data[key], isNot(contains('heroImageUrl')));
-  expect(storage.data[key], isNot(contains('secret-church.webp')));
+  expect(
+    storage.data[key],
+    allOf(
+      contains('عنوان جديد للكنيسة'),
+      isNot(contains('heroImageUrl')),
+      isNot(contains('secret-church.webp')),
+    ),
+  );
 
   // Simulate reload.
   await _pumpArabic(
@@ -331,12 +339,15 @@ Future<void> _testNotificationsComposerDraftRecovery(WidgetTester tester) async 
   await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
 
   final key = formDraftStorageKey('u-notif', 'notifications_composer');
-  expect(storage.data.containsKey(key), isTrue);
-  final raw = storage.data[key]!;
-  expect(raw, contains('قداس عيد الميلاد'));
-  expect(raw, contains('القداس الساعة 7 مساءً'));
-  expect(raw, isNot(contains('pushVapidKey')));
-  expect(raw, isNot(contains('EXISTING_VAPID_SECRET')));
+  expect(
+    storage.data[key],
+    allOf(
+      contains('قداس عيد الميلاد'),
+      contains('القداس الساعة 7 مساءً'),
+      isNot(contains('pushVapidKey')),
+      isNot(contains('EXISTING_VAPID_SECRET')),
+    ),
+  );
 
   // Simulate reload: remount section and verify restore banner appears in scheduled section.
   await _pumpArabic(
@@ -358,7 +369,8 @@ Future<void> _testNotificationsComposerDraftRecovery(WidgetTester tester) async 
   await tester.pumpAndSettle();
 
   expect(find.byKey(const ValueKey('draft-restore-banner')), findsNothing);
-  expect(find.text('قداس عيد الميلاد'), findsWidgets);
-  expect(find.text('القداس الساعة 7 مساءً'), findsWidgets);
   expect(tester.widget<UnsavedGuard>(find.byType(UnsavedGuard)).dirty, isTrue);
+  for (final text in const ['قداس عيد الميلاد', 'القداس الساعة 7 مساءً']) {
+    expect(find.text(text), findsWidgets);
+  }
 }
