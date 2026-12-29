@@ -1020,7 +1020,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const OfflineBanner(),
-                        LiveStreamBanner(location: location),
+                        _ShellLiveStreamBanner(location: location),
                       ],
                     ),
             ),
@@ -1766,6 +1766,30 @@ class _AppDrawer extends ConsumerWidget {
         ),
       ]),
       ),
+    );
+  }
+}
+
+/// Mounts [LiveStreamBanner] inside [AppShell], suppressing its icon-only
+/// motion toggle on Home (`'/'`) whenever [HeroStage] already renders the
+/// labeled [HeroMotionToggle]. Checks `location == '/'` and `liveActive`
+/// before reading [effectiveHeroMotionProvider] so non-Home routes (such as
+/// `/search` and `/ask`) and inactive states never subscribe to
+/// `seasonsProvider`.
+class _ShellLiveStreamBanner extends ConsumerWidget {
+  final String location;
+  const _ShellLiveStreamBanner({required this.location});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (location != '/') return LiveStreamBanner(location: location);
+    final t = ref.watch(todaySettingsProvider);
+    final liveActive = ref.watch(nowProvider.select((n) => t.liveBannerOn(n.value ?? DateTime.now(), location)));
+    if (!liveActive) return const SizedBox.shrink();
+    final heroToggleVisible = ref.watch(effectiveHeroMotionProvider) && !reducedMotionOf(context);
+    return LiveStreamBanner(
+      location: location,
+      showMotionToggle: !heroToggleVisible,
     );
   }
 }

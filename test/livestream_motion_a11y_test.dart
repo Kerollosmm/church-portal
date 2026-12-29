@@ -31,38 +31,61 @@ const _liveSettings = TodaySettings(
   liveLabelEn: 'Sunday Liturgy Live',
 );
 
+class _WrapOpts {
+  final Locale locale;
+  final MediaQueryData media;
+  final bool heroMotion;
+  final TargetPlatform platform;
+  final String? themeKey;
+  const _WrapOpts({
+    this.locale = const Locale('en'),
+    this.media = const MediaQueryData(size: Size(1280, 800)),
+    this.heroMotion = false,
+    this.platform = TargetPlatform.linux,
+    this.themeKey,
+  });
+}
+
 Widget _wrap(
   Widget child, {
   Locale locale = const Locale('en'),
   MediaQueryData media = const MediaQueryData(size: Size(1280, 800)),
+  _WrapOpts? opts,
 }) {
+  final o = opts ?? _WrapOpts(locale: locale, media: media);
+  final themeKey = o.themeKey ?? ThemePresets.goldenHour;
+  final palette = ThemePresets.palettes[themeKey] ?? ThemePresets.goldenHourPalette;
   final effectiveFeatures = FeatureSettings.fromMap({
     'liveEnabled': true,
     'liveUrl': _liveSettings.liveUrl,
     'liveLabelAr': _liveSettings.liveLabelAr,
     'liveLabelEn': _liveSettings.liveLabelEn,
-    'heroMotion': false,
+    'heroMotion': o.heroMotion,
+    if (o.themeKey != null) 'occasions': {'theme': o.themeKey, 'followSeason': false},
   });
   return ProviderScope(
+    key: UniqueKey(),
     overrides: [
       repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
       featuresProvider.overrideWithValue(effectiveFeatures),
       featuresReadyProvider.overrideWithValue(true),
       todaySettingsProvider.overrideWithValue(effectiveFeatures.today),
       nowProvider.overrideWith((_) => Stream.value(_now)),
+      if (o.themeKey != null)
+        activeThemeProvider.overrideWithValue(ActiveTheme(themeKey, ThemeSource.manual, palette)),
     ],
     child: MediaQuery(
-      data: media,
+      data: o.media,
       child: MaterialApp(
-        locale: locale,
+        locale: o.locale,
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: appLocalizationsDelegates,
         theme: buildTheme(
-          locale,
-          palette: ThemePresets.goldenHourPalette,
-          key: ThemePresets.goldenHour,
+          o.locale,
+          palette: palette,
+          key: themeKey,
         ).copyWith(
-          platform: TargetPlatform.linux,
+          platform: o.platform,
         ),
         home: Scaffold(body: child),
       ),
@@ -108,6 +131,7 @@ void main() {
   tearDown(() {
     userMotionPaused.value = false;
     MotionEnv.debugIsTestOverride = null;
+    MotionEnv.debugSaveDataOverride = null;
     ContentReady.resetForTest();
   });
 
@@ -246,6 +270,137 @@ void main() {
       expect(userMotionPaused.value, isFalse);
       expect(find.descendant(of: bannerToggle, matching: find.byIcon(Icons.pause_rounded)), findsOneWidget);
     });
+
+    testWidgets('omits dead toggle on Android/iOS, Save-Data, and <600px viewports; updates live across 600px resize',
+        (tester) async {
+      MotionEnv.debugIsTestOverride = false;
+
+      // Native Android and iOS suppress pulsing -> toggle must stay hidden even with showMotionToggle: true.
+      for (final platform in const [TargetPlatform.android, TargetPlatform.iOS]) {
+        await tester.pumpWidget(_wrap(
+          const LiveStreamBanner(showMotionToggle: true),
+          opts: _WrapOpts(platform: platform),
+        ));
+        await tester.pump();
+        expect(find.byKey(const Key('liveStreamBanner')), findsOneWidget, reason: platform.name);
+        expect(find.byKey(const Key('liveStreamMotionToggle')), findsNothing, reason: platform.name);
+      }
+
+      // Save-Data suppresses pulsing -> toggle must stay hidden even on 1280px desktop.
+      MotionEnv.debugSaveDataOverride = true;
+      await tester.pumpWidget(_wrap(const LiveStreamBanner(showMotionToggle: true)));
+      await tester.pump();
+      expect(find.byKey(const Key('liveStreamBanner')), findsOneWidget);
+      expect(find.byKey(const Key('liveStreamMotionToggle')), findsNothing);
+      MotionEnv.debugSaveDataOverride = null;
+
+      // Resizing across the 600px breakpoint immediately toggles visibility without stale state.
+      for (final (width, expected) in [(599.0, findsNothing), (600.0, findsOneWidget), (599.0, findsNothing)]) {
+        await tester.pumpWidget(_wrap(
+          const LiveStreamBanner(),
+          media: MediaQueryData(size: Size(width, 844)),
+        ));
+        await tester.pump();
+        expect(find.byKey(const Key('liveStreamMotionToggle')), expected, reason: 'width=$width');
+      }
+    });
+
+    testWidgets('1366px desktop Home deduplicates toggle when HeroMotionToggle renders and pauses _PulseDot via heroMotionToggle',
+        (tester) async {
+      MotionEnv.debugIsTestOverride = false;
+      tester.view.physicalSize = const Size(1366, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(_wrap(
+        const AppShell(
+          location: '/',
+          child: SizedBox(
+            width: 1366,
+            height: 420,
+            child: HeroStage(image: ArtAssets.heroWide, motion: true),
+          ),
+        ),
+        opts: const _WrapOpts(
+          locale: Locale('ar'),
+          media: MediaQueryData(size: Size(1366, 900)),
+          heroMotion: true,
+        ),
+      ));
+      await tester.pump();
+
+      final banner = find.byKey(const Key('liveStreamBanner'));
+      final heroToggle = find.byKey(const Key('heroMotionToggle'));
+      expect(banner, findsOneWidget);
+      expect(heroToggle, findsOneWidget);
+      expect(find.byKey(const Key('liveStreamMotionToggle')), findsNothing);
+
+      // Dot pulses initially on desktop Home.
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(_dotOpacity(tester, banner), lessThan(1.0));
+
+      // Tapping HeroMotionToggle stops _PulseDot at steady opacity 1.0 (WCAG 2.2 SC 2.2.2).
+      await tester.tap(heroToggle);
+      await tester.pump();
+      expect(userMotionPaused.value, isTrue);
+      expect(_dotOpacity(tester, banner), 1.0);
+    });
+
+    testWidgets('1366px desktop Home retains liveStreamMotionToggle when HeroMotionToggle is absent (heroMotion: false, Holy Week, or disableAnimations)',
+        (tester) async {
+      MotionEnv.debugIsTestOverride = false;
+      tester.view.physicalSize = const Size(1366, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final cases = <(String, _WrapOpts, bool)>[
+        (
+          'admin heroMotion: false',
+          const _WrapOpts(media: MediaQueryData(size: Size(1366, 900)), heroMotion: false),
+          false,
+        ),
+        (
+          'Holy Week static hero',
+          const _WrapOpts(
+            media: MediaQueryData(size: Size(1366, 900)),
+            heroMotion: true,
+            themeKey: ThemePresets.holyWeek,
+          ),
+          false,
+        ),
+        (
+          'OS disableAnimations',
+          const _WrapOpts(
+            media: MediaQueryData(size: Size(1366, 900), disableAnimations: true),
+            heroMotion: true,
+          ),
+          true,
+        ),
+      ];
+
+      for (final (label, opts, heroStageMotion) in cases) {
+        userMotionPaused.value = false;
+        await tester.pumpWidget(_wrap(
+          AppShell(
+            location: '/',
+            child: SizedBox(
+              width: 1366,
+              height: 420,
+              child: HeroStage(image: ArtAssets.heroWide, motion: heroStageMotion),
+            ),
+          ),
+          opts: opts,
+        ));
+        await tester.pump();
+
+        expect(find.byKey(const Key('heroMotionToggle')), findsNothing, reason: label);
+        final toggle = find.byKey(const Key('liveStreamMotionToggle'));
+        expect(toggle, findsOneWidget, reason: label);
+        final size = tester.getSize(toggle);
+        expect(size.width, greaterThanOrEqualTo(48), reason: label);
+        expect(size.height, greaterThanOrEqualTo(48), reason: label);
+      }
+    });
   });
 
   group('TopUtilityBar _LiveBadge bounded pulse (WCAG 2.2 SC 2.2.2)', () {
@@ -293,40 +448,29 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull, reason: 'width=$width');
 
-          // Duplicate live CTA fix intact: banner on '/', badge hidden on '/'.
+          // Duplicate live CTA fix intact: banner on '/', badge hidden on '/', dead toggle omitted < 600px.
           final banner = find.byKey(const Key('liveStreamBanner'));
           final toggle = find.byKey(const Key('liveStreamMotionToggle'));
           expect(banner, findsOneWidget, reason: 'width=$width');
-          expect(toggle, findsOneWidget, reason: 'width=$width');
+          expect(toggle, findsNothing, reason: 'width=$width');
           expect(find.byKey(const Key('topBarLiveBadge')), findsNothing, reason: 'width=$width');
 
-          // Sibling interactive semantics — no nested buttons.
+          // Interactive banner semantics without nested buttons.
           final bannerNode = tester.getSemantics(banner);
-          final toggleNode = tester.getSemantics(toggle);
           expect(bannerNode.flagsCollection.isButton, isTrue);
-          expect(toggleNode.flagsCollection.isButton, isTrue);
           expect(_hasNestedButtonSemantics(bannerNode), isFalse);
-          expect(bannerNode.id, isNot(toggleNode.id));
-
-          // Touch target >= 48x48dp and fully inside viewport.
-          final toggleRect = tester.getRect(toggle);
-          expect(toggleRect.width, greaterThanOrEqualTo(48));
-          expect(toggleRect.height, greaterThanOrEqualTo(48));
-          expect(toggleRect.right, lessThanOrEqualTo(width + 0.5));
-          expect(toggleRect.left, greaterThanOrEqualTo(-0.5));
 
           // No church seal overlap.
           final sealRect = tester.getRect(find.byKey(const Key('sealTabHome')));
           final bannerRect = tester.getRect(banner);
           expect(sealRect.bottom, lessThanOrEqualTo(bannerRect.top + 0.5), reason: 'width=$width');
-          expect(sealRect.overlaps(toggleRect), isFalse, reason: 'width=$width');
         }
       } finally {
         handle.dispose();
       }
     });
 
-    testWidgets('320px at 200% text scale (ar & en): no overflow and 48x48 pause target preserved', (tester) async {
+    testWidgets('320px at 200% text scale (ar & en): no overflow and dead pause toggle omitted', (tester) async {
       tester.view.physicalSize = const Size(320, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -343,11 +487,8 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull, reason: locale.languageCode);
-        final toggle = find.byKey(const Key('liveStreamMotionToggle'));
-        expect(toggle, findsOneWidget);
-        final size = tester.getSize(toggle);
-        expect(size.width, greaterThanOrEqualTo(48));
-        expect(size.height, greaterThanOrEqualTo(48));
+        expect(find.byKey(const Key('liveStreamBanner')), findsOneWidget, reason: locale.languageCode);
+        expect(find.byKey(const Key('liveStreamMotionToggle')), findsNothing, reason: locale.languageCode);
       }
     });
 
