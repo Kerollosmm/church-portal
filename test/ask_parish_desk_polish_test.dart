@@ -73,80 +73,100 @@ class _PendingSettingsRepo extends SeedRepository {
 SeedData _loadSeed() =>
     SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
 
+const _defaultAskSettings = AssistantSettings(
+  showSuggestions: true,
+  suggestionsAr: 'متى قداس الجمعة؟\nما قراءات اليوم؟\nمواعيد قداسات الصوم؟\nكيف أتواصل مع الكنيسة؟\nمواعيد اجتماعات الشباب؟',
+  suggestionsEn:
+      'When is Friday liturgy?\nWhat are today readings?\nLiturgy times during fasting?\nHow to contact the church?\nYouth meeting times?',
+);
+
+class _AskViewport {
+  const _AskViewport({
+    this.locale = const Locale('ar'),
+    this.size = const Size(390, 844),
+    this.textScale = 1.0,
+    this.disableAnimations = false,
+  });
+
+  final Locale locale;
+  final Size size;
+  final double textScale;
+  final bool disableAnimations;
+}
+
+class _AskStubs {
+  const _AskStubs({
+    this.model,
+    this.settings = _defaultAskSettings,
+    this.themeKey = ThemePresets.goldenHour,
+  });
+
+  final AssistantModel? model;
+  final AssistantSettings settings;
+  final String themeKey;
+}
+
+GoRouter _buildAskRouter() => GoRouter(
+  initialLocation: '/ask',
+  routes: [
+    GoRoute(path: '/ask', builder: (_, _) => const Scaffold(body: AssistantPage())),
+    GoRoute(path: '/mass-schedule', builder: (_, _) => const Scaffold(body: Text('MASS_DEST'))),
+    GoRoute(path: '/readings', builder: (_, _) => const Scaffold(body: Text('READINGS_DEST'))),
+    GoRoute(path: '/contact', builder: (_, _) => const Scaffold(body: Text('CONTACT_DEST'))),
+  ],
+);
+
+Widget _buildAskScope(GoRouter router, _AskViewport viewport, _AskStubs stubs) {
+  final now = CairoTime.at(2026, 12, 23, 12 * 60).toUtc();
+  return ProviderScope(
+    key: UniqueKey(),
+    overrides: [
+      repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
+      settingsProvider.overrideWithValue(const AsyncData(_church)),
+      assistantSettingsProvider.overrideWithValue(AsyncData(stubs.settings)),
+      featuresProvider.overrideWithValue(FeatureSettings.defaults),
+      featuresReadyProvider.overrideWithValue(true),
+      featuresLiveProvider.overrideWithValue(true),
+      assistantVisibleProvider.overrideWithValue(true),
+      firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+      connectivityProvider.overrideWithValue(const AsyncData(true)),
+      assistantModelProvider.overrideWithValue(stubs.model ?? _StubModel()),
+      assistantUsageStoreProvider.overrideWith(
+        (_) async => MemoryUsageStore(usage: DailyUsage(cairoDayKey(now), 0)),
+      ),
+      nowProvider.overrideWithValue(AsyncData(now)),
+    ],
+    child: MaterialApp.router(
+      locale: viewport.locale,
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: buildTheme(viewport.locale, palette: ThemePresets.palettes[stubs.themeKey]!, key: stubs.themeKey),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(viewport.textScale),
+          disableAnimations: viewport.disableAnimations,
+        ),
+        child: child!,
+      ),
+      routerConfig: router,
+    ),
+  );
+}
+
 Future<GoRouter> _pumpAsk(
   WidgetTester tester, {
-  Locale locale = const Locale('ar'),
-  Size size = const Size(390, 844),
-  double textScale = 1.0,
-  bool disableAnimations = false,
-  String themeKey = ThemePresets.goldenHour,
-  AssistantModel? model,
-  AssistantSettings settings = const AssistantSettings(
-    showSuggestions: true,
-    suggestionsAr: 'متى قداس الجمعة؟\nما قراءات اليوم؟\nمواعيد قداسات الصوم؟\nكيف أتواصل مع الكنيسة؟\nمواعيد اجتماعات الشباب؟',
-    suggestionsEn:
-        'When is Friday liturgy?\nWhat are today readings?\nLiturgy times during fasting?\nHow to contact the church?\nYouth meeting times?',
-  ),
-  int usedToday = 0,
-  FeatureSettings features = FeatureSettings.defaults,
-  bool settle = true,
+  _AskViewport viewport = const _AskViewport(),
+  _AskStubs stubs = const _AskStubs(),
 }) async {
-  tester.view.physicalSize = size;
+  tester.view.physicalSize = viewport.size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
-  final now = CairoTime.at(2026, 12, 23, 12 * 60).toUtc();
-  final router = GoRouter(
-    initialLocation: '/ask',
-    routes: [
-      GoRoute(path: '/ask', builder: (_, _) => const Scaffold(body: AssistantPage())),
-      GoRoute(path: '/mass-schedule', builder: (_, _) => const Scaffold(body: Text('MASS_DEST'))),
-      GoRoute(path: '/readings', builder: (_, _) => const Scaffold(body: Text('READINGS_DEST'))),
-      GoRoute(path: '/contact', builder: (_, _) => const Scaffold(body: Text('CONTACT_DEST'))),
-    ],
-  );
+  final router = _buildAskRouter();
   addTearDown(router.dispose);
 
-  await tester.pumpWidget(
-    ProviderScope(
-      key: UniqueKey(),
-      overrides: [
-        repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
-        settingsProvider.overrideWithValue(const AsyncData(_church)),
-        assistantSettingsProvider.overrideWithValue(AsyncData(settings)),
-        featuresProvider.overrideWithValue(features),
-        featuresReadyProvider.overrideWithValue(true),
-        featuresLiveProvider.overrideWithValue(true),
-        assistantVisibleProvider.overrideWithValue(true),
-        firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
-        connectivityProvider.overrideWithValue(const AsyncData(true)),
-        assistantModelProvider.overrideWithValue(model ?? _StubModel()),
-        assistantUsageStoreProvider.overrideWith(
-          (_) async => MemoryUsageStore(usage: DailyUsage(cairoDayKey(now), usedToday)),
-        ),
-        nowProvider.overrideWithValue(AsyncData(now)),
-      ],
-      child: MaterialApp.router(
-        locale: locale,
-        supportedLocales: const [Locale('ar'), Locale('en')],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        theme: buildTheme(locale, palette: ThemePresets.palettes[themeKey]!, key: themeKey),
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            textScaler: TextScaler.linear(textScale),
-            disableAnimations: disableAnimations,
-          ),
-          child: child!,
-        ),
-        routerConfig: router,
-      ),
-    ),
-  );
-  if (settle) {
-    await tester.pumpAndSettle();
-  } else {
-    await tester.pump();
-  }
+  await tester.pumpWidget(_buildAskScope(router, viewport, stubs));
+  await tester.pumpAndSettle();
   return router;
 }
 
@@ -322,8 +342,8 @@ void main() {
       final pending = Completer<String?>();
       await _pumpAsk(
         tester,
-        disableAnimations: true,
-        model: _StubModel(pending: pending),
+        viewport: const _AskViewport(disableAnimations: true),
+        stubs: _AskStubs(model: _StubModel(pending: pending)),
       );
 
       await tester.enterText(find.byKey(const Key('askInput')), 'متى قداس الجمعة؟');
@@ -351,8 +371,7 @@ void main() {
       final model = _StubModel(reply: 'سهرات كيهك والقداسات مستمرة يوميًا الساعة 7:00 صباحًا.');
       await _pumpAsk(
         tester,
-        model: model,
-        settings: const AssistantSettings(showSuggestions: true),
+        stubs: _AskStubs(model: model, settings: const AssistantSettings(showSuggestions: true)),
       );
 
       expect(find.byKey(const Key('askFollowUpStrip')), findsNothing);
@@ -394,7 +413,7 @@ void main() {
     });
 
     testWidgets('hides follow-up strip on error replies and when quota is exhausted', (tester) async {
-      await _pumpAsk(tester, model: _StubModel(fail: true));
+      await _pumpAsk(tester, stubs: _AskStubs(model: _StubModel(fail: true)));
       await tester.enterText(find.byKey(const Key('askInput')), 'متى قداس الجمعة؟');
       await tester.pump();
       await tester.tap(find.byKey(const Key('askSendButton')));
@@ -403,12 +422,13 @@ void main() {
 
       await _pumpAsk(
         tester,
-        settings: AssistantSettings.fromMap({
-          'perDay': 1,
-          'showSuggestions': true,
-          'suggestionsAr': 'متى قداس الجمعة؟\nما قراءات اليوم؟',
-        }),
-        usedToday: 0,
+        stubs: _AskStubs(
+          settings: AssistantSettings.fromMap({
+            'perDay': 1,
+            'showSuggestions': true,
+            'suggestionsAr': 'متى قداس الجمعة؟\nما قراءات اليوم؟',
+          }),
+        ),
       );
       await tester.enterText(find.byKey(const Key('askInput')), 'متى قداس الجمعة؟');
       await tester.pump();
@@ -423,7 +443,9 @@ void main() {
         (tester) async {
       await _pumpAsk(
         tester,
-        settings: AssistantSettings.fromMap({'maxChars': 100, 'showSuggestions': false}),
+        stubs: _AskStubs(
+          settings: AssistantSettings.fromMap({'maxChars': 100, 'showSuggestions': false}),
+        ),
       );
 
       IconButton sendBtn() => tester.widget<IconButton>(find.byKey(const Key('askSendButton')));
@@ -460,7 +482,7 @@ void main() {
         (Locale('en'), Size(390, 844), 2.0),
       ];
       for (final (locale, size, scale) in cases) {
-        await _pumpAsk(tester, locale: locale, size: size, textScale: scale);
+        await _pumpAsk(tester, viewport: _AskViewport(locale: locale, size: size, textScale: scale));
         await tester.enterText(
           find.byKey(const Key('askInput')),
           locale.languageCode == 'ar' ? 'متى قداس الجمعة؟' : 'When is Friday liturgy?',
@@ -475,7 +497,7 @@ void main() {
 
     testWidgets('maintains >= 4.5:1 contrast across all 5 seasonal themes including holyWeek', (tester) async {
       for (final themeKey in ThemePresets.palettes.keys) {
-        await _pumpAsk(tester, themeKey: themeKey);
+        await _pumpAsk(tester, stubs: _AskStubs(themeKey: themeKey));
         await tester.enterText(find.byKey(const Key('askInput')), 'متى قداس الجمعة؟');
         await tester.pump();
         await tester.tap(find.byKey(const Key('askSendButton')));
