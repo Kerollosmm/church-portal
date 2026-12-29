@@ -1020,7 +1020,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const OfflineBanner(),
-                        LiveStreamBanner(location: location),
+                        _ShellLiveStreamBanner(location: location),
                       ],
                     ),
             ),
@@ -1769,6 +1769,31 @@ class _AppDrawer extends ConsumerWidget {
         ),
         ),
       ]),
+      ),
+    );
+  }
+}
+
+/// Mounts [LiveStreamBanner] inside [AppShell], suppressing its icon-only
+/// motion toggle on Home (`'/'`) only while [HeroStage]'s labeled
+/// [HeroMotionToggle] is actually visible inside the viewport. As soon as the
+/// visitor scrolls below the hero (or when no animated hero toggle is rendered),
+/// the banner toggle is restored so WCAG 2.2 SC 2.2.2 pause control stays
+/// reachable without scrolling back up. Non-Home routes return
+/// [LiveStreamBanner] directly without listening to hero visibility or
+/// `seasonsProvider`.
+class _ShellLiveStreamBanner extends StatelessWidget {
+  final String location;
+  const _ShellLiveStreamBanner({required this.location});
+
+  @override
+  Widget build(BuildContext context) {
+    if (location != '/') return LiveStreamBanner(location: location);
+    return ValueListenableBuilder<bool>(
+      valueListenable: heroMotionToggleVisible,
+      builder: (context, heroToggleVisible, _) => LiveStreamBanner(
+        location: location,
+        showMotionToggle: !heroToggleVisible,
       ),
     );
   }

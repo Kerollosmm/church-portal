@@ -798,71 +798,7 @@ class _Hero extends ConsumerWidget {
         ],
       ],
       SizedBox(height: narrow ? 14 : 20),
-      () {
-        final pal = context.pal;
-        final poster = pal.poster;
-        final hasNavbar = Scaffold.maybeOf(context)?.hasAppBar ?? false;
-        final secondaryStyle = OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          backgroundColor: poster.parchmentSurface.withValues(alpha: pal.dark ? 0.92 : 0.94),
-          foregroundColor: poster.parchmentInk,
-          side: BorderSide(color: poster.goldBorder, width: 1.3),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          shape: const StadiumBorder(),
-          textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14.5),
-        );
-        return Wrap(
-          key: const Key('heroCtaCluster'),
-          alignment: WrapAlignment.center,
-          spacing: 12,
-          runSpacing: 10,
-          children: [
-            if (f.routeEnabled('/mass-schedule'))
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                  shape: const StadiumBorder(),
-                ),
-                onPressed: () => context.go('/mass-schedule'),
-                icon: const Icon(Icons.access_time_filled_rounded, size: 20),
-                label: Text(hasNavbar
-                    ? context.pick('جدول الصلوات اليوم', "Today's prayer schedule")
-                    : context.tr('massSchedule')),
-              ),
-            if (f.routeEnabled('/readings'))
-              OutlinedButton.icon(
-                key: const Key('heroReadingsButton'),
-                style: secondaryStyle,
-                onPressed: () => context.go('/readings/$readingsIso'),
-                icon: Icon(Icons.menu_book_rounded, size: 20, color: pal.primary),
-                label: Text(context.tr('readings')),
-              ),
-            if (f.routeEnabled('/donations'))
-              OutlinedButton.icon(
-                key: const Key('heroDonationsButton'),
-                style: secondaryStyle,
-                onPressed: () => context.go('/donations'),
-                icon: Icon(Icons.card_giftcard_rounded, size: 20, color: pal.primary),
-                label: Text(context.tr('donations')),
-              ),
-            if (f.routeEnabled('/about'))
-              OutlinedButton.icon(
-                style: secondaryStyle,
-                onPressed: () => context.go('/about'),
-                icon: Icon(Icons.church_outlined, size: 20, color: pal.primary),
-                label: Text(context.tr('aboutChurchCta')),
-              )
-            else if (f.routeEnabled('/contact'))
-              OutlinedButton.icon(
-                style: secondaryStyle,
-                onPressed: () => context.go('/contact'),
-                icon: Icon(Icons.call_rounded, size: 20, color: pal.primary),
-                label: Text(context.tr('contact')),
-              ),
-          ],
-        );
-      }(),
+      _buildHeroCtaCluster(context, f: f, readingsIso: readingsIso),
       if (s != null) ...[
         SizedBox(height: narrow ? 14 : 18),
         // Verse of the day (settings/features.dailyVerse, ADR-024 / ADR-172):
@@ -917,6 +853,118 @@ class _Hero extends ConsumerWidget {
         ),
       ]),
     );
+  }
+
+  Widget _buildHeroCtaCluster(
+    BuildContext context, {
+    required FeatureSettings f,
+    required String readingsIso,
+  }) {
+    final primaryButtons = _buildPrimaryHeroCtas(context, f: f, readingsIso: readingsIso);
+    final secondaryLinks = _buildSecondaryHeroLinks(context, f: f);
+    return Column(
+      key: const Key('heroCtaCluster'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        if (primaryButtons.isNotEmpty)
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 12,
+            runSpacing: 10,
+            children: primaryButtons,
+          ),
+        if (primaryButtons.isNotEmpty && secondaryLinks.isNotEmpty) const SizedBox(height: 6),
+        if (secondaryLinks.isNotEmpty)
+          TextScrim(
+            opacity: 0.78,
+            bleed: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 16,
+              runSpacing: 4,
+              children: secondaryLinks,
+            ),
+          ),
+      ],
+    );
+  }
+
+  List<Widget> _buildPrimaryHeroCtas(
+    BuildContext context, {
+    required FeatureSettings f,
+    required String readingsIso,
+  }) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    final hasNavbar = Scaffold.maybeOf(context)?.hasAppBar ?? false;
+    final readingsStyle = OutlinedButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      backgroundColor: poster.parchmentSurface.withValues(alpha: pal.dark ? 0.92 : 0.94),
+      foregroundColor: poster.parchmentInk,
+      side: BorderSide(color: poster.goldBorder, width: 1.3),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      shape: const StadiumBorder(),
+      textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14.5),
+    );
+    return <Widget>[
+      if (f.routeEnabled('/mass-schedule'))
+        FilledButton.icon(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            shape: const StadiumBorder(),
+          ),
+          onPressed: () => context.go('/mass-schedule'),
+          icon: const Icon(Icons.access_time_filled_rounded, size: 20),
+          label: Text(hasNavbar
+              ? context.pick('جدول الصلوات اليوم', "Today's prayer schedule")
+              : context.tr('massSchedule')),
+        ),
+      if (f.routeEnabled('/readings'))
+        OutlinedButton.icon(
+          key: const Key('heroReadingsButton'),
+          style: readingsStyle,
+          onPressed: () => context.go('/readings/$readingsIso'),
+          icon: Icon(Icons.menu_book_rounded, size: 20, color: pal.primary),
+          label: Text(context.tr('readings')),
+        ),
+    ];
+  }
+
+  List<Widget> _buildSecondaryHeroLinks(BuildContext context, {required FeatureSettings f}) {
+    final pal = context.pal;
+    final quietLinkStyle = TextButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      foregroundColor: pal.primary,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      shape: const StadiumBorder(),
+      textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 14),
+    );
+    return <Widget>[
+      if (f.routeEnabled('/donations'))
+        TextButton.icon(
+          key: const Key('heroDonationsButton'),
+          style: quietLinkStyle,
+          onPressed: () => context.go('/donations'),
+          icon: Icon(Icons.card_giftcard_rounded, size: 18, color: pal.primary),
+          label: Text(context.tr('donations')),
+        ),
+      if (f.routeEnabled('/about'))
+        TextButton.icon(
+          style: quietLinkStyle,
+          onPressed: () => context.go('/about'),
+          icon: Icon(Icons.church_outlined, size: 18, color: pal.primary),
+          label: Text(context.tr('aboutChurchCta')),
+        )
+      else if (f.routeEnabled('/contact'))
+        TextButton.icon(
+          style: quietLinkStyle,
+          onPressed: () => context.go('/contact'),
+          icon: Icon(Icons.call_rounded, size: 18, color: pal.primary),
+          label: Text(context.tr('contact')),
+        ),
+    ];
   }
 }
 
@@ -1501,9 +1549,15 @@ class HeroVerse extends ConsumerWidget {
     // the Arabic text with its Arabic reference (never mixed).
     final shown = verse.display(english: !context.isAr);
     final reference = shown.ref;
-    final ground = context.pal.poster.parchmentSurface;
     final readingsEnabled = features.routeEnabled('/readings');
     final readingsPath = '/readings/${isoDate(liturgicalDate)}?tab=verse';
+    String buildShareText() => formatVerseShareText(
+          verse: shown.text,
+          ref: reference,
+          parishName: shareParishName(context, ref.read(settingsProvider).value),
+          path: readingsEnabled ? readingsPath : '/',
+          english: !context.isAr,
+        );
 
     final verseContent = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
@@ -1511,7 +1565,7 @@ class HeroVerse extends ConsumerWidget {
         key: const Key('heroVerse'),
         variant: PosterSurfaceVariant.parchment,
         radius: 24,
-        padding: EdgeInsets.symmetric(horizontal: narrow ? 14 : 28, vertical: narrow ? 12 : 16),
+        padding: EdgeInsets.symmetric(horizontal: narrow ? 14 : 28, vertical: narrow ? 14 : 18),
         child: Semantics(
           container: true,
           label: context.tr('dailyVerse'),
@@ -1520,10 +1574,8 @@ class HeroVerse extends ConsumerWidget {
               attributedLabel: !context.isAr && shown.rtl
                   ? localizedAttributedString('«${shown.text}»', locale: const Locale('ar'))
                   : null,
-              child: HaloText(shown.rtl ? '«${shown.text}»' : '“${shown.text}”',
+              child: Text(shown.rtl ? '«${shown.text}»' : '“${shown.text}”',
                   key: const Key('dailyVerseText'),
-                  ground: ground,
-                  outline: 1.0,
                   textAlign: TextAlign.center,
                   textDirection: shown.rtl ? TextDirection.rtl : TextDirection.ltr,
                   style: TextStyle(
@@ -1533,57 +1585,45 @@ class HeroVerse extends ConsumerWidget {
                       color: context.pal.poster.parchmentInk,
                       height: shown.rtl ? 1.8 : 1.5)),
             ),
-            if (reference.isNotEmpty) ...[
-              () {
-                final refRtl = shown.rtl || reference != verse.refEn.trim();
-                final displayRef = formatBidiScriptureRef(
-                  refRtl ? localProseDigits(context, reference) : reference,
-                  isRtl: refRtl,
-                );
-                return Semantics(
-                  attributedLabel: !context.isAr && refRtl
-                      ? localizedAttributedString(reference, locale: const Locale('ar'))
-                      : null,
-                  child: HaloText(displayRef,
-                      key: const Key('dailyVerseRef'),
-                      ground: ground,
-                      outline: 0.5,
-                      textDirection: refRtl ? TextDirection.rtl : TextDirection.ltr,
-                      style: TextStyle(color: context.pal.goldText, fontSize: 13, fontWeight: FontWeight.w700)),
-                );
-              }(),
-            ],
-            const SizedBox(height: 4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
+            ExcludeSemantics(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: SizedBox(
+                  key: const Key('heroVerseDivider'),
+                  width: 48,
+                  height: 1,
+                  child: ColoredBox(color: context.pal.poster.goldBorder),
+                ),
+              ),
+            ),
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
               children: [
-                if (readingsEnabled)
-                  Flexible(
-                    child: TextButton.icon(
-                      key: const Key('heroVerseReadingsLink'),
-                      onPressed: () => context.go(readingsPath),
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(48, 48),
-                        padding: EdgeInsets.symmetric(horizontal: narrow ? 8 : 12),
-                        foregroundColor: context.pal.primary,
-                      ),
-                      icon: const Icon(Icons.menu_book_rounded, size: 16),
-                      label: Text(context.tr('readReadings'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ),
-                  ),
-                const SizedBox(width: 4),
+                if (reference.isNotEmpty)
+                  () {
+                    final refRtl = shown.rtl || reference != verse.refEn.trim();
+                    final displayRef = formatBidiScriptureRef(
+                      refRtl ? localProseDigits(context, reference) : reference,
+                      isRtl: refRtl,
+                    );
+                    return Semantics(
+                      attributedLabel: !context.isAr && refRtl
+                          ? localizedAttributedString(reference, locale: const Locale('ar'))
+                          : null,
+                      child: Text(displayRef,
+                          key: const Key('dailyVerseRef'),
+                          textDirection: refRtl ? TextDirection.rtl : TextDirection.ltr,
+                          style: TextStyle(color: context.pal.goldText, fontSize: 13, fontWeight: FontWeight.w700)),
+                    );
+                  }(),
                 WhatsAppShareAction.icon(
                   key: const Key('heroVerseWhatsappShare'),
                   title: context.tr('dailyVerse'),
                   path: readingsEnabled ? readingsPath : '/',
-                  textBuilder: () => formatVerseShareText(
-                    verse: shown.text,
-                    ref: reference,
-                    parishName: shareParishName(context, ref.read(settingsProvider).value),
-                    path: readingsEnabled ? readingsPath : '/',
-                    english: !context.isAr,
-                  ),
+                  textBuilder: buildShareText,
                 ),
                 CompactShareButton(
                   key: const Key('heroVerseShareButton'),
@@ -1592,13 +1632,7 @@ class HeroVerse extends ConsumerWidget {
                   onTap: () => shareCardText(
                     context,
                     title: context.tr('dailyVerse'),
-                    text: formatVerseShareText(
-                      verse: shown.text,
-                      ref: reference,
-                      parishName: shareParishName(context, ref.read(settingsProvider).value),
-                      path: readingsEnabled ? readingsPath : '/',
-                      english: !context.isAr,
-                    ),
+                    text: buildShareText(),
                   ),
                 ),
               ],

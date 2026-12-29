@@ -510,12 +510,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('copticDateLink')), findsOneWidget);
-      expect(find.byKey(const Key('heroVerseReadingsLink')), findsOneWidget);
+      expect(find.byKey(const Key('heroVerseReadingsLink')), findsNothing);
       expect(find.byKey(const Key('readKatamerosButton')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('heroVerseReadingsLink')));
+      await tester.tap(find.byKey(const Key('readKatamerosButton')));
       await tester.pumpAndSettle();
-      expect(find.text('READINGS:2026-06-03:verse'), findsOneWidget);
+      expect(find.text('READINGS:2026-06-03:'), findsOneWidget);
 
       final routerDisabled = _simpleRouter('/', {
         '/': (_) => ListView(children: [

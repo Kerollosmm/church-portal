@@ -216,13 +216,27 @@ class _LiveBadge extends StatelessWidget {
   }
 }
 
+/// Whether [_PulseDot] is environmentally eligible to animate (desktop/tablet
+/// width >= 600 px, non-mobile OS, and not under Save-Data).
+bool _pulseDotAllowed(BuildContext context) =>
+    !MotionEnv.saveData &&
+    heroAmbientLoopAllowed(
+      platform: Theme.of(context).platform,
+      width: MediaQuery.sizeOf(context).width,
+    );
+
 /// «بث مباشر الآن من الكنيسة» (ADR-040): shown at the top of Home (`'/'`)
 /// while the admin's live switch is on (and before its optional switch-off
 /// time); one tap opens the stream. Non-Home routes show only the compact
 /// [TopUtilityBar] live badge.
 class LiveStreamBanner extends ConsumerWidget {
   final String location;
-  const LiveStreamBanner({super.key, this.location = '/'});
+  final bool? showMotionToggle;
+  const LiveStreamBanner({
+    super.key,
+    this.location = '/',
+    this.showMotionToggle,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -233,65 +247,88 @@ class LiveStreamBanner extends ConsumerWidget {
     final label = custom.isEmpty ? context.tr('liveNow') : custom;
     // The theme's live colours (red; deep crimson on Holy Week — ADR-043).
     final red = context.pal.live, onRed = context.pal.onLive;
-    void open() => openUrl(t.liveUrl);
+    final showToggle = _pulseDotAllowed(context) && (showMotionToggle ?? true);
     return Material(
       color: red,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
-            child: Semantics(
-              container: true,
-              button: true,
-              label: '$label — ${context.tr('watchLive')}',
-              child: FocusRingInkWell(
-                inkWellKey: const Key('liveStreamBanner'),
-                onTap: open,
-                focusBorderColor: onRed,
-                child: ExcludeSemantics(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 4, 8),
-                      child: Center(
-                        child: Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 10,
-                          runSpacing: 6,
-                          children: [
-                            Row(mainAxisSize: MainAxisSize.min, children: [
-                              const _PulseDot(),
-                              const SizedBox(width: 10),
-                              Flexible(
-                                child: Text(label,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: onRed, fontWeight: FontWeight.w800, fontSize: 14.5)),
-                              ),
-                            ]),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(color: onRed, borderRadius: BorderRadius.circular(999)),
-                              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                Icon(Icons.play_arrow_rounded, size: 18, color: red),
-                                Flexible(
-                                  child: Text(context.tr('watchLive'),
-                                      style: TextStyle(color: red, fontWeight: FontWeight.w800, fontSize: 13)),
-                                ),
-                              ]),
-                            ),
-                          ],
-                        ),
+            child: _LiveBannerLink(
+              label: label,
+              url: t.liveUrl,
+              hasTrailingToggle: showToggle,
+            ),
+          ),
+          if (showToggle) _LiveStreamMotionToggle(foreground: onRed),
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveBannerLink extends StatelessWidget {
+  final String label;
+  final String url;
+  final bool hasTrailingToggle;
+  const _LiveBannerLink({
+    required this.label,
+    required this.url,
+    required this.hasTrailingToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final red = context.pal.live, onRed = context.pal.onLive;
+    return Semantics(
+      container: true,
+      button: true,
+      label: '$label — ${context.tr('watchLive')}',
+      child: FocusRingInkWell(
+        inkWellKey: const Key('liveStreamBanner'),
+        onTap: () => openUrl(url),
+        focusBorderColor: onRed,
+        child: ExcludeSemantics(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: hasTrailingToggle
+                  ? const EdgeInsetsDirectional.fromSTEB(12, 8, 4, 8)
+                  : const EdgeInsetsDirectional.symmetric(horizontal: 12, vertical: 8),
+              child: Center(
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 10,
+                  runSpacing: 6,
+                  children: [
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      const _PulseDot(),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(label,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: onRed, fontWeight: FontWeight.w800, fontSize: 14.5)),
                       ),
+                    ]),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(color: onRed, borderRadius: BorderRadius.circular(999)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.play_arrow_rounded, size: 18, color: red),
+                        Flexible(
+                          child: Text(context.tr('watchLive'),
+                              style: TextStyle(color: red, fontWeight: FontWeight.w800, fontSize: 13)),
+                        ),
+                      ]),
                     ),
-                  ),
+                  ],
                 ),
               ),
             ),
           ),
-          _LiveStreamMotionToggle(foreground: onRed),
-        ],
+        ),
       ),
     );
   }
@@ -358,12 +395,7 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
 
   void _sync() {
     if (!mounted) return;
-    final envBlocked = MotionEnv.isTest ||
-        MotionEnv.saveData ||
-        !heroAmbientLoopAllowed(
-          platform: Theme.of(context).platform,
-          width: MediaQuery.sizeOf(context).width,
-        );
+    final envBlocked = MotionEnv.isTest || !_pulseDotAllowed(context);
     final paused = isMotionPausedFor(context, userMotionPaused.value);
     final suppressed = envBlocked || paused || _boundCompleted;
     final waitForIdle = ContentReady.isWeb && !ContentReady.idle;
@@ -632,27 +664,23 @@ class TopEventCard extends ConsumerWidget {
         ));
       }
       if (readingsEnabled) {
-        final poster = context.pal.poster;
-        final readingBtnStyle = OutlinedButton.styleFrom(
+        final readingBtnStyle = TextButton.styleFrom(
           minimumSize: const Size(48, 48),
           tapTargetSize: MaterialTapTargetSize.padded,
           foregroundColor: primary,
-          backgroundColor: context.pal.dark ? context.pal.surface : poster.parchmentSurface,
-          side: BorderSide(color: poster.goldBorder, width: 1.2),
-          shape: const StadiumBorder(),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
         );
         children.add(actionWrap([
           if (e.kind == TopEventKind.commemoration)
-            OutlinedButton.icon(
+            TextButton.icon(
               key: const Key('readSynaxariumButton'),
               onPressed: () => context.go('/readings/$readingsIso?tab=synaxarium'),
               style: readingBtnStyle,
               icon: const Icon(Icons.auto_stories_rounded, size: 16),
               label: Text(context.tr('readSynaxarium')),
             ),
-          OutlinedButton.icon(
+          TextButton.icon(
             key: const Key('readKatamerosButton'),
             onPressed: () => context.go('/readings/$readingsIso'),
             style: readingBtnStyle,

@@ -1,4 +1,5 @@
 import 'dart:async' show unawaited;
+import 'dart:convert' show jsonEncode, utf8;
 
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/theme.dart';
@@ -26,9 +27,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-class _FakeInstallEnv implements InstallEnv {
+class _FakeInstallEnv extends PlatformInstallEnv {
   @override
   String userAgent = 'Mozilla/5.0 (Linux; Android 14) Chrome/120.0.0.0 Mobile Safari/537.36';
   @override
@@ -44,107 +48,69 @@ class _FakeInstallEnv implements InstallEnv {
 
   @override
   int get maxTouchPoints => 5;
-
-  @override
-  void clearInstalledSessionFlag() {}
-
-  @override
-  Future<bool> promptInstall() async => false;
-
-  @override
-  Map<String, dynamic>? readJson(String key) => null;
-
-  @override
-  void writeJson(String key, Map<String, dynamic> data) {}
-
-  @override
-  void remove(String key) {}
-
-  @override
-  void Function() listenInstallChanges(void Function() onChange) => () {};
 }
 
-class _FakeReadingsStore extends ReadingsStore {
-  final Map<String, ReadingsFetchResult> results;
-  _FakeReadingsStore(this.results);
-
-  @override
-  Future<ReadingsFetchResult> fetchReadings(String dateIso, {bool forceFetch = false}) async {
-    return results[dateIso] ?? const ReadingsNotAvailable();
-  }
-}
-
-ReadingItem _item({
-  required String kind,
-  required String titleAr,
-  required String titleEn,
-  required String refAr,
-  required String refEn,
-  required String textAr,
-  required String textEn,
-}) =>
-    ReadingItem(
-      kind: kind,
-      titleAr: titleAr,
-      titleEn: titleEn,
-      refAr: refAr,
-      refEn: refEn,
-      introAr: '',
-      introEn: '',
-      textAr: textAr,
-      textEn: textEn,
-      conclusionAr: '',
-      conclusionEn: '',
+ReadingsStore _readingsStoreFor(DayReadings readings) => ReadingsStore(
+      baseUrl: 'https://hosting.example',
+      isOffline: () => false,
+      client: MockClient((_) async => http.Response.bytes(utf8.encode(jsonEncode(readings.toJson())), 200)),
     );
 
-DayReadings _sampleReadingsWithSynaxarium({bool includeSynaxarium = true}) {
+DayReadings _sampleReadings(List<ReadingItem> synaxariumItems) {
   final longBody = List.generate(18, (i) => 'الآية رقم ${i + 1} من القراءة الليتورجية اليومية.').join('\n');
   final liturgyReadings = <ReadingItem>[
-    _item(
+    ReadingItem(
       kind: 'pauline',
       titleAr: 'البولس',
       titleEn: 'Pauline',
       refAr: 'رومية 1: 1-17',
       refEn: 'Romans 1:1-17',
+      introAr: '',
+      introEn: '',
       textAr: longBody,
       textEn: 'Pauline reading text.',
+      conclusionAr: '',
+      conclusionEn: '',
     ),
-    _item(
+    ReadingItem(
       kind: 'catholic',
       titleAr: 'الكاثوليكون',
       titleEn: 'Catholic',
       refAr: 'يعقوب 1: 1-12',
       refEn: 'James 1:1-12',
+      introAr: '',
+      introEn: '',
       textAr: longBody,
       textEn: 'Catholic reading text.',
+      conclusionAr: '',
+      conclusionEn: '',
     ),
-    _item(
+    ReadingItem(
       kind: 'acts',
       titleAr: 'الإبركسيس',
       titleEn: 'Acts',
       refAr: 'أعمال 2: 1-13',
       refEn: 'Acts 2:1-13',
+      introAr: '',
+      introEn: '',
       textAr: longBody,
       textEn: 'Acts reading text.',
+      conclusionAr: '',
+      conclusionEn: '',
     ),
-    if (includeSynaxarium)
-      _item(
-        kind: 'synaxarium',
-        titleAr: 'السنكسار',
-        titleEn: 'Synaxarium',
-        refAr: '28 برمهات',
-        refEn: '28 Baramhat',
-        textAr: 'تذكار استشهاد القديس العظيم مارجرجس.',
-        textEn: 'Commemoration of St. George.',
-      ),
-    _item(
+    ...synaxariumItems,
+    ReadingItem(
       kind: 'gospel',
       titleAr: 'الإنجيل',
       titleEn: 'Gospel',
       refAr: 'يوحنا 3: 16-21',
       refEn: 'John 3:16-21',
+      introAr: '',
+      introEn: '',
       textAr: longBody,
       textEn: 'Gospel reading text.',
+      conclusionAr: '',
+      conclusionEn: '',
     ),
   ];
   return DayReadings(
@@ -361,9 +327,21 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
-      final withSynax = _FakeReadingsStore({
-        '2026-04-06': ReadingsLoaded(_sampleReadingsWithSynaxarium(includeSynaxarium: true), fromCache: true),
-      });
+      SharedPreferences.setMockInitialValues({});
+      const synaxariumItem = ReadingItem(
+        kind: 'synaxarium',
+        titleAr: 'السنكسار',
+        titleEn: 'Synaxarium',
+        refAr: '28 برمهات',
+        refEn: '28 Baramhat',
+        introAr: '',
+        introEn: '',
+        textAr: 'تذكار استشهاد القديس العظيم مارجرجس.',
+        textEn: 'Commemoration of St. George.',
+        conclusionAr: '',
+        conclusionEn: '',
+      );
+      final withSynax = _readingsStoreFor(_sampleReadings(const [synaxariumItem]));
 
       await tester.pumpWidget(
         ProviderScope(
@@ -395,9 +373,8 @@ void main() {
       expect(tester.takeException(), isNull);
 
       // Graceful degradation when Synaxarium is absent.
-      final withoutSynax = _FakeReadingsStore({
-        '2026-04-06': ReadingsLoaded(_sampleReadingsWithSynaxarium(includeSynaxarium: false), fromCache: true),
-      });
+      SharedPreferences.setMockInitialValues({});
+      final withoutSynax = _readingsStoreFor(_sampleReadings(const []));
       await tester.pumpWidget(
         ProviderScope(
           key: UniqueKey(),
