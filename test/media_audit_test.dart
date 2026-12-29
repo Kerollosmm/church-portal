@@ -1,3 +1,4 @@
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/domain/media_audit.dart';
 import 'package:flutter_test/flutter_test.dart';

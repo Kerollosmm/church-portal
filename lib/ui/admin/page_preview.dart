@@ -101,7 +101,7 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
     final nowUtc = (widget.now?.call() ?? CairoTime.now()).toUtc();
     final isExpired = p.endsAt != null && !nowUtc.isBefore(p.endsAt!.toUtc());
     final isScheduled = !isExpired && p.startsAt != null && nowUtc.isBefore(p.startsAt!.toUtc());
-    final nonEmptyBlocks = [for (final b in p.blocks) if (!b.isEmpty) b];
+    final nonEmptyBlocks = [for (final b in parseCustomPageBlocks(p)) if (!b.isEmpty) b];
     final visibleBlocks = [
       for (final b in nonEmptyBlocks)
         if (isPageBlockVisible(

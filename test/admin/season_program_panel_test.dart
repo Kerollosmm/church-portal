@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'admin_test_helpers.dart';
 
-final _start = DateTime.utc(2027, 4, 25, 4);
+final _start = DateTime.utc(2027, 4, 24, 4);
 final _end = DateTime.utc(2027, 5, 1, 22);
 final _revStart = DateTime.utc(2027, 6, 1, 16);
 final _revEnd = DateTime.utc(2027, 6, 10, 19);
@@ -79,14 +79,16 @@ Future<void> _testHolyWeekFlow(WidgetTester tester) async {
   expect(find.byKey(const Key('sp-zero-guardrail')), findsNothing);
   expect(
     [
+      find.text('سبت لعازر').evaluate().length,
       find.text('أحد الشعانين').evaluate().length,
       find.text('الجناز العام').evaluate().length,
       find.text('صلاة اللقان — خميس العهد').evaluate().length,
       find.text('الجمعة العظيمة').evaluate().length,
       find.text('سبت النور — أبو غلمسيس').evaluate().length,
+      find.text('قداس سبت النور').evaluate().length,
       find.text('قداس عيد القيامة').evaluate().length,
     ],
-    [1, 1, 1, 1, 1, 1],
+    [1, 1, 1, 1, 1, 1, 1, 1],
   );
 
   await _tapKey(tester, const Key('sp-holy-week-btn'));
@@ -122,7 +124,7 @@ Future<void> _testHolyWeekFlow(WidgetTester tester) async {
     {
       'old1HasVisible': false,
       'old1SoftDeleted': true,
-      'updateCount': 14,
+      'updateCount': 16,
       'createdSeasonKey': 'holy_week',
       'createdOrder': 10,
     },
@@ -157,6 +159,7 @@ Future<void> _testKiahkFlow(WidgetTester tester) async {
   await _tapKey(tester, const Key('sp-more-templates-btn'));
   expect(find.byKey(const Key('sp-tpl-menu-holy_week')), findsOneWidget);
   expect(find.byKey(const Key('sp-tpl-menu-jonah_fast')), findsOneWidget);
+  expect(find.byKey(const Key('sp-tpl-menu-marian')), findsOneWidget);
 }
 
 Future<void> _testJonahFastFlow(WidgetTester tester) async {
@@ -180,6 +183,54 @@ Future<void> _testJonahFastFlow(WidgetTester tester) async {
   await _tapKey(tester, const Key('sp-jonah-fast-btn'));
   expect(find.textContaining('قداسات متأخرة'), findsNWidgets(3));
   expect(find.text('قداس فصح يونان — الخميس'), findsOneWidget);
+}
+
+Future<void> _testMarianFlow(WidgetTester tester) async {
+  final repo = TestAdminBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('marian27', {
+          'key': 'marian',
+          'nameAr': 'صوم السيدة العذراء 2027',
+          'startsAt': DateTime.utc(2027, 8, 7, 4),
+          'endsAt': DateTime.utc(2027, 8, 22, 20),
+          'active': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('m_old', {
+          'type': 'vespers',
+          'nameAr': 'عشية تمهيدية',
+          'date': DateTime.utc(2027, 8, 7),
+          'start': '18:30',
+          'seasonKey': 'marian',
+          'order': 10,
+          'visible': true,
+        }),
+      ],
+    },
+  );
+
+  await _openExistingSeason(tester, repo, seasonTitle: 'صوم السيدة العذراء 2027');
+  expect(find.byKey(const Key('sp-marian-btn')), findsOneWidget);
+
+  // Deleting the only prayer makes the form dirty with zero prayers and triggers recovery dialog on Save.
+  await _tapKey(tester, const Key('sp-del-0'));
+  expect(find.byKey(const Key('sp-zero-guardrail')), findsOneWidget);
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+  expect(find.byKey(const Key('seasonZeroPrayersApplyTemplate')), findsOneWidget);
+
+  await _tapKey(tester, const Key('seasonZeroPrayersApplyTemplate'));
+  expect(find.byKey(const Key('sp-zero-guardrail')), findsNothing);
+  expect(
+    [
+      find.text('نهضة صوم السيدة العذراء — اليوم 1').evaluate().length,
+      find.text('نهضة صوم السيدة العذراء — اليوم 15').evaluate().length,
+      find.text('قداس عيد صعود جسد السيدة العذراء').evaluate().length,
+    ],
+    [1, 1, 1],
+  );
 }
 
 Future<void> _testRevivalFlow(WidgetTester tester) async {
@@ -260,6 +311,7 @@ void main() {
     testWidgets('1-Click Holy Week generator, append-vs-replace guard, inline CRUD/reorder, preview, and batched save', _testHolyWeekFlow);
     testWidgets('1-Click Kiahk Vigils generator creates Saturday-night and Sunday dawn pairs with secondary menu', _testKiahkFlow);
     testWidgets('1-Click Jonah\'s Fast generator creates Mon-Wed afternoon liturgies and Thu Passover', _testJonahFastFlow);
+    testWidgets('1-Click St. Mary\'s Revival toolbar button and zero-prayer recovery dialog generate 16 rows', _testMarianFlow);
     testWidgets('Bulk Revival generator creates 10 daily rows with inline speaker & topic fields', _testRevivalFlow);
     for (final width in [320.0, 390.0, 1366.0]) {
       testWidgets('Arabic RTL layout renders populated schedule cleanly at ${width.toInt()}px with zero overflow', (t) => _testRtlLayout(t, width));

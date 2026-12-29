@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../domain/admin_serialization.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/custom_content.dart';
 import '../../domain/features.dart';

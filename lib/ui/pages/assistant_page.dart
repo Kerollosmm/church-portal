@@ -1,5 +1,4 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,9 +13,9 @@ import '../../domain/features.dart';
 import '../../domain/liturgical_guidance.dart';
 import '../../domain/models.dart' show ChurchSettings;
 import '../../domain/reminders.dart' show isoDate;
-import '../../domain/simple_markdown.dart' show arabicScriptRe, formatAssistantReply;
+import '../../domain/simple_markdown.dart'
+    show arabicScriptRe, boundWhatsAppShareText, formatAssistantPlainText, formatAssistantReply;
 import '../../state/assistant_providers.dart';
-import '../../state/contact_providers.dart';
 import '../../state/providers.dart';
 import '../widgets/assistant_gate.dart';
 import '../widgets/common.dart';
@@ -37,7 +36,7 @@ export 'assistant_session.dart'
 
 const double _askMaxContentWidth = 928;
 
-const Map<String, List<String>> _assistantStrings = {
+const Map<String, List<String>> assistantPageStrings = {
   'askInputLabel': ['سؤالك', 'Your question'],
   'askHint': ['اكتب سؤالك… مثل: متى قداس الجمعة؟', 'Type your question… e.g. When is the Friday liturgy?'],
   'askDisclaimer': ['إجابات آلية قد تحتوي أخطاء — تأكد بالاتصال بالكنيسة.', 'Automated answers may contain mistakes — confirm by calling the church.'],
@@ -49,6 +48,10 @@ const Map<String, List<String>> _assistantStrings = {
   'askDayLimit': [
     'وصلت إلى حد الأسئلة اليومي ({n}) على هذا الجهاز. يتجدد بعد منتصف الليل. وللاستفسار يسعدنا تواصلك عبر [صفحة تواصل معنا](/contact).',
     "You've reached today's limit of {n} questions on this device. It resets at midnight. Meanwhile, we're happy to help via the [contact page](/contact).",
+  ],
+  'askDayLimitNoContact': [
+    'وصلت إلى حد الأسئلة اليومي ({n}) على هذا الجهاز. يتجدد بعد منتصف الليل.',
+    "You've reached today's limit of {n} questions on this device. It resets at midnight.",
   ],
   'askServerMinuteLimit': [
     'أُرسلت أسئلة كثيرة من هذه الشبكة خلال دقيقة. انتظر دقيقة ثم حاول مرة أخرى.',
@@ -94,6 +97,24 @@ const Map<String, List<String>> _assistantStrings = {
   'askNewConversation': ['محادثة جديدة', 'New conversation'],
   'askSuggestedQuestions': ['أسئلة مقترحة', 'Suggested questions'],
   'askCallChurch': ['اتصال', 'Call'],
+  'askCopyFailed': [
+    'تعذّر النسخ تلقائيًا. يمكنك تحديد النص ونسخه يدويًا.',
+    'Could not copy automatically. You can select and copy the text manually.',
+  ],
+  'askCopyReplySemantics': ['نسخ الإجابة', 'Copy reply'],
+  'askShareWhatsappSemantics': ['مشاركة الإجابة على واتساب', 'Share reply on WhatsApp'],
+  'askErrorOffline': ['لا يوجد اتصال بالإنترنت حاليًا. يُرجى التحقق من الاتصال والمحاولة مرة أخرى، أو التواصل معنا.', 'You appear to be offline right now. Check your connection and try again, or contact us.'],
+  'askErrorOfflineNoContact': ['لا يوجد اتصال بالإنترنت حاليًا. يُرجى التحقق من الاتصال والمحاولة مرة أخرى.', 'You appear to be offline right now. Check your connection and try again.'],
+  'askErrorOverloaded': ['المساعد مشغول حاليًا بسبب كثرة الطلبات. يُرجى الانتظار قليلًا والمحاولة مرة أخرى، أو التواصل معنا.', 'The assistant is busy right now due to high demand. Please wait a moment and try again, or contact us.'],
+  'askErrorOverloadedNoContact': ['المساعد مشغول حاليًا بسبب كثرة الطلبات. يُرجى الانتظار قليلًا والمحاولة مرة أخرى.', 'The assistant is busy right now due to high demand. Please wait a moment and try again.'],
+  'askErrorTimeout': ['استغرق الرد وقتًا أطول من المعتاد بسبب بطء الاتصال. يُرجى المحاولة مرة أخرى، أو التواصل معنا مباشرة.', 'The reply took too long on a slow connection. Please try again, or contact us directly.'],
+  'askErrorTimeoutNoContact': ['استغرق الرد وقتًا أطول من المعتاد بسبب بطء الاتصال. يُرجى المحاولة مرة أخرى.', 'The reply took too long on a slow connection. Please try again.'],
+  'askErrorThrottled': ['الخدمة غير متاحة مؤقتًا على هذا الجهاز. يمكنك التواصل مع الكنيسة مباشرة عبر صفحة التواصل.', 'The assistant is temporarily unavailable on this device. You can reach the church directly via the contact page.'],
+  'askErrorThrottledNoContact': ['الخدمة غير متاحة مؤقتًا على هذا الجهاز. يُرجى المحاولة مرة أخرى لاحقًا.', 'The assistant is temporarily unavailable on this device. Please try again later.'],
+  'askErrorUnconfigured': ['المساعد غير مُفعَّل في هذا الإصدار من التطبيق. يمكنك التواصل مع الكنيسة مباشرة عبر صفحة التواصل.', 'The assistant is not configured in this build. You can reach the church directly via the contact page.'],
+  'askErrorUnconfiguredNoContact': ['المساعد غير مُفعَّل في هذا الإصدار من التطبيق.', 'The assistant is not configured in this build.'],
+  'askErrorGeneric': ['حدث خطأ وتعذّر الرد حاليًا. يُرجى المحاولة مرة أخرى، أو التواصل معنا.', 'Something went wrong and we could not answer right now. Please try again, or contact us.'],
+  'askErrorGenericNoContact': ['حدث خطأ وتعذّر الرد حاليًا. يُرجى المحاولة مرة أخرى.', 'Something went wrong and we could not answer right now. Please try again.'],
 };
 
 /// "Ask the church" assistant — Gemini via Firebase AI Logic (ADR-014,
@@ -136,39 +157,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         _scrollDown(jump: true);
       }
     }
-  }
-
-  /// Keeps every enabled provider the client-built instruction reads subscribed
-  /// while the page is open (Riverpod 3 pauses unlistened streams). Skipped on
-  /// server-grounded backends such as Android's Cloudflare Worker (ADR-202).
-  void _watchGrounding() {
-    final f = ref.watch(featuresProvider);
-    ref
-      ..watch(connectivityProvider)
-      ..watch(featuresStreamProvider);
-    _watchEnabledGroundingStreams(f);
-  }
-
-  void _watchIf(bool enabled, ProviderListenable<Object?> provider) {
-    if (enabled) ref.watch(provider);
-  }
-
-  void _watchEnabledGroundingStreams(FeatureSettings f) {
-    final priestsOn = f.enabled(Sections.priests) || f.enabled(Sections.departedPriests);
-    final customSectionsOn = f.enabled(Sections.customSections);
-    _watchIf(f.enabled(Sections.schedule), liturgiesProvider);
-    _watchIf(f.enabled(Sections.meetings), meetingsProvider);
-    _watchIf(f.enabled(Sections.activities), activitiesProvider);
-    _watchIf(f.enabled(Sections.services), facilitiesProvider);
-    _watchIf(f.enabled(Sections.alerts), alertsProvider);
-    _watchIf(priestsOn, priestsProvider);
-    _watchIf(f.enabled(Sections.saints), saintsProvider);
-    _watchIf(f.today.commemoration, synaxariumProvider);
-    _watchIf(f.enabled(Sections.milestones), milestonesProvider);
-    _watchIf(f.enabled(Sections.contactForm), contactSettingsProvider);
-    _watchIf(customSectionsOn, categoriesProvider);
-    _watchIf(customSectionsOn, entriesProvider);
-    _watchIf(f.enabled(Sections.customPages), customPagesProvider);
   }
 
   List<String> _watchActiveSeasonKeys(FeatureSettings features) {
@@ -244,11 +232,9 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
 
   @override
   Widget build(BuildContext context) {
-    registerStrings(_assistantStrings);
+    registerStrings(assistantPageStrings);
     final visible = ref.watch(assistantVisibleProvider);
-    final clientGrounding = ref.watch(assistantClientGroundingProvider);
     final settings = ref.watch(settingsProvider);
-    if (visible && clientGrounding && ref.watch(featuresReadyProvider)) _watchGrounding();
     if (settings.hasError && !settings.hasValue) {
       final features = ref.watch(featuresProvider);
       return PageBody(
@@ -297,14 +283,16 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     );
     final quotaExhausted = effectiveRemaining != null && effectiveRemaining <= 0;
     final configuredSuggestions = cfg.visibleSuggestions(context.isAr, features.enabled);
-    final suggestions = configuredSuggestions.isNotEmpty
-        ? configuredSuggestions
-        : defaultAssistantSuggestions(
-            arabic: context.isAr,
-            enabled: features.enabled,
-            activeSeasonKeys: activeSeasonKeys,
-            liturgicalDate: liturgicalDate,
-          );
+    final suggestions = !cfg.showSuggestions
+        ? const <String>[]
+        : configuredSuggestions.isNotEmpty
+            ? configuredSuggestions
+            : defaultAssistantSuggestions(
+                arabic: context.isAr,
+                enabled: features.enabled,
+                activeSeasonKeys: activeSeasonKeys,
+                liturgicalDate: liturgicalDate,
+              );
     final welcome = cfg.welcome(context.isAr);
 
     final hasUserQuestion = session.messages.any((m) => m.user);
@@ -535,7 +523,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: _askMaxContentWidth),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(wide ? 24 : 16, wide ? 12 : 8, wide ? 24 : 16, wide ? 14 : 10),
+              padding: EdgeInsets.fromLTRB(wide ? 24 : 16, wide ? 12 : 8, wide ? 24 : 16, wide ? 12 : 8),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -627,6 +615,20 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                 icon: const Icon(Icons.send_rounded),
               ),
             ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              context.tr('askDisclaimer'),
+              key: const Key('askDisclaimerCaption'),
+              softWrap: true,
+              textAlign: TextAlign.start,
+              style: TextStyle(
+                color: poster.parchmentMuted,
+                fontSize: 12,
+                height: 1.35,
+              ),
+            ),
           ),
                 ],
               ),
@@ -756,6 +758,26 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     );
   }
 
+  static const _noContactMessageKeys = <String, String>{
+    'askDayLimit': 'askDayLimitNoContact',
+    'askErrorOffline': 'askErrorOfflineNoContact',
+    'askErrorOverloaded': 'askErrorOverloadedNoContact',
+    'askErrorTimeout': 'askErrorTimeoutNoContact',
+    'askErrorThrottled': 'askErrorThrottledNoContact',
+    'askErrorUnconfigured': 'askErrorUnconfiguredNoContact',
+    'askErrorGeneric': 'askErrorGenericNoContact',
+  };
+
+  static const _withContactMessageKeys = <String, String>{
+    'askDayLimitNoContact': 'askDayLimit',
+    'askErrorOfflineNoContact': 'askErrorOffline',
+    'askErrorOverloadedNoContact': 'askErrorOverloaded',
+    'askErrorTimeoutNoContact': 'askErrorTimeout',
+    'askErrorThrottledNoContact': 'askErrorThrottled',
+    'askErrorUnconfiguredNoContact': 'askErrorUnconfigured',
+    'askErrorGenericNoContact': 'askErrorGeneric',
+  };
+
   Widget _bubble(
     AssistantMessage m, {
     required int index,
@@ -767,10 +789,16 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   }) {
     final pal = context.pal;
     final poster = pal.poster;
-    final displayText = m.resolveText(context);
-    final actions = m.user
-        ? const <Widget>[]
-        : _failureActions(m, index: index, session: session, church: church, features: features);
+    final localized = m.localizedText;
+    final contactEnabled = features.routeEnabled('/contact');
+    final mappedKey = localized == null
+        ? null
+        : (contactEnabled
+            ? (_withContactMessageKeys[localized.key] ?? localized.key)
+            : (_noContactMessageKeys[localized.key] ?? localized.key));
+    final displayText = (localized != null && mappedKey != null && mappedKey != localized.key)
+        ? LocalizedMessage(mappedKey, numericArgs: localized.numericArgs).resolve(context)
+        : m.resolveText(context);
     final Widget content;
     if (m.user) {
       content = ConstrainedBox(
@@ -798,6 +826,18 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         ),
       );
     } else {
+      final formatted = formatAssistantReply(
+        displayText,
+        arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error),
+        routeEnabled: features.routeEnabled,
+        todayReadingsIso: todayReadingsIso,
+      );
+      final failureActions = _failureActions(m, index: index, session: session, church: church, features: features);
+      final canShareReply =
+          !m.error && !m.showContactActions && !m.retrying && m.retryQuestion == null && index >= 0 && displayText.trim().isNotEmpty;
+      final actions = failureActions.isNotEmpty
+          ? failureActions
+          : (canShareReply ? _replyActions(context, index: index, formattedReply: formatted) : const <Widget>[]);
       final accent = m.error ? pal.alert : (pal.dark ? pal.controlBorder : poster.gold);
       content = ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680),
@@ -814,12 +854,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
             mainAxisSize: MainAxisSize.min,
             children: [
               SafeMarkdown(
-                formatAssistantReply(
-                  displayText,
-                  arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error),
-                  routeEnabled: features.routeEnabled,
-                  todayReadingsIso: todayReadingsIso,
-                ),
+                formatted,
                 westernBidi: true,
                 style: TextStyle(color: m.error ? pal.alert : poster.parchmentInk, fontSize: wide ? 16 : 15, height: 1.7),
               ),
@@ -839,6 +874,37 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     );
   }
 
+  List<Widget> _replyActions(BuildContext context, {required int index, required String formattedReply}) {
+    final plainText = formatAssistantPlainText(formattedReply);
+    if (plainText.isEmpty) return const [];
+    final style = _outlinedActionStyle(context, weight: FontWeight.w500, hPad: 12);
+    return [
+      Semantics(
+        label: context.tr('askCopyReplySemantics'),
+        child: _actionBtn(
+          Key('askCopyButton_$index'),
+          style,
+          (Icons.copy_rounded, context.tr('copy')),
+          () => copyTextWithFeedback(
+            context,
+            text: plainText,
+            copiedMessage: context.tr('copied'),
+            copyFailedMessage: context.tr('askCopyFailed'),
+          ),
+        ),
+      ),
+      Semantics(
+        label: context.tr('askShareWhatsappSemantics'),
+        child: _actionBtn(
+          Key('askWhatsAppShareButton_$index'),
+          style,
+          (Icons.chat_rounded, context.tr('shareWhatsapp')),
+          () => openWhatsApp('', text: boundWhatsAppShareText(plainText)),
+        ),
+      ),
+    ];
+  }
+
   List<Widget> _failureActions(
     AssistantMessage m, {
     required int index,
@@ -849,8 +915,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     if (!m.showContactActions && m.retryQuestion == null) return const [];
     final pal = context.pal;
     final quietStyle = _outlinedActionStyle(context, weight: FontWeight.w500, hPad: 12);
-    final phone = church != null && church.phones.isNotEmpty ? church.phones.first.number.trim() : '';
-    final whatsapp = church?.whatsapp.trim() ?? '';
+    final phone = features.enabled(Sections.contactInfo) && church != null
+        ? church.phones.map((p) => p.number.trim()).firstWhere((n) => n.isNotEmpty, orElse: () => '')
+        : '';
+    final whatsapp = features.enabled(Sections.socials) && church != null ? church.whatsapp.trim() : '';
 
     return [
       if (m.retryQuestion != null)

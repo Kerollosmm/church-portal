@@ -3,8 +3,8 @@
 // down, admin switched it off). Pure Dart.
 //
 // Only well-established feasts are listed: the fixed ones by their Coptic
-// date (the Nativity on 7 January, as the Coptic Church keeps it in
-// 1900–2099) and the movable ones from the Coptic Easter computus already
+// date (the Nativity on 29 Kiahk, plus 28 Kiahk in years after a Coptic leap
+// year) and the movable ones from the Coptic Easter computus already
 // used by the Holy Week theme (orthodoxEaster in occasion_theme.dart).
 // Dates were checked against api.katameros.app (docs/CONTENT_SOURCES.md).
 
@@ -116,10 +116,20 @@ int _paramounDays(int feastWeekday) => switch (feastWeekday) {
       _ => 1,
     };
 
-bool _isNativityParamoun(DateTime d) {
-  if (d.month != 1 || d.day < 4 || d.day > 6) return false;
-  final startDay = 7 - _paramounDays(DateTime.utc(d.year, 1, 7).weekday);
-  return d.day >= startDay;
+/// First Kiahk day of Nativity: 28 Kiahk after a Coptic leap year (when 6 days
+/// of Nasie shift 28 Kiahk to 7 January and 29 Kiahk to 8 January), else 29 Kiahk.
+int _nativityStartKiahkDay(int copticYear) => CopticDate.isLeapYear(copticYear - 1) ? 28 : 29;
+
+/// Nativity falls on 29 Kiahk, and also on 28 Kiahk in years following a Coptic
+/// leap year (keeping the feast on 7–8 January in 1900–2099).
+bool _isNativity(CopticDate c) => c.month == 4 && (c.day == 29 || c.day == _nativityStartKiahkDay(c.year));
+
+bool _isNativityParamoun(CopticDate c) {
+  if (c.month != 4) return false;
+  final feastDay = _nativityStartKiahkDay(c.year);
+  if (c.day >= feastDay || c.day < feastDay - 3) return false;
+  final startDay = feastDay - _paramounDays(CopticDate(c.year, 4, feastDay).toGregorian().weekday);
+  return c.day >= startDay;
 }
 
 bool _isEpiphanyParamoun(CopticDate c) {
@@ -140,8 +150,8 @@ List<CopticFeast> _computeCopticFeasts(DateTime d) {
   final out = <CopticFeast>[];
   final movable = _movable[easterOffset];
   if (movable != null) out.add(movable);
-  if (d.month == 1 && d.day == 7) out.add(_nativity);
-  if (_isNativityParamoun(d)) out.add(_nativityParamounFeast);
+  if (_isNativity(c)) out.add(_nativity);
+  if (_isNativityParamoun(c)) out.add(_nativityParamounFeast);
   if (_isEpiphanyParamoun(c)) out.add(_epiphanyParamounFeast);
   final fixed = (c.month == 7 && c.day == 29 && suppressAnnunciation) ? null : _fixed[(c.month, c.day)];
   if (fixed != null) out.add(fixed);
@@ -166,12 +176,12 @@ List<CopticFeast> copticFeastsOn(DateTime date) {
 bool _isApostlesFast(int easterOffset, CopticDate c) =>
     easterOffset >= 50 && (c.month == 9 || c.month == 10 || (c.month == 11 && c.day <= 4));
 
-bool _isNativityFast(DateTime d, CopticDate c) =>
-    (c.month == 3 && c.day >= 16) || (c.month == 4 && (d.month == 12 || (d.month == 1 && d.day <= 6)));
+bool _isNativityFast(CopticDate c) =>
+    (c.month == 3 && c.day >= 16) || (c.month == 4 && c.day < _nativityStartKiahkDay(c.year));
 
-bool _isWeeklyFastExcluded(DateTime d, CopticDate c, int easterOffset) =>
+bool _isWeeklyFastExcluded(CopticDate c, int easterOffset) =>
     (easterOffset >= 0 && easterOffset <= 49) ||
-    (d.month == 1 && d.day == 7) ||
+    _isNativity(c) ||
     (c.month == 5 && c.day == 11);
 
 /// Ongoing Coptic Orthodox fast active on the Gregorian calendar date [date]
@@ -183,18 +193,26 @@ CopticFast? copticFastOn(DateTime date) {
   if (easterOffset >= -55 && easterOffset <= -1) return _greatLentFast;
   if (easterOffset >= -69 && easterOffset <= -67) return _jonahFast;
   if (_isApostlesFast(easterOffset, c)) return _apostlesFast;
-  if (_isNativityParamoun(d)) return _nativityParamounFast;
-  if (_isNativityFast(d, c)) return _nativityFast;
+  if (_isNativityParamoun(c)) return _nativityParamounFast;
+  if (_isNativityFast(c)) return _nativityFast;
   if (_isEpiphanyParamoun(c)) return _epiphanyParamounFast;
   if (c.month == 12 && c.day >= 1 && c.day <= 15) return _virginMaryFast;
   final isWedOrFri = d.weekday == DateTime.wednesday || d.weekday == DateTime.friday;
-  if (isWedOrFri && !_isWeeklyFastExcluded(d, c, easterOffset)) return _weeklyFast;
+  if (isWedOrFri && !_isWeeklyFastExcluded(c, easterOffset)) return _weeklyFast;
   return null;
 }
 
-bool _isBeforeNativity(DateTime d) => d.month == 12 || (d.month == 1 && d.day <= 6);
+bool _isPreKiahkNativityFast(CopticDate c) => c.month == 3 && c.day >= 16;
 
-bool _isKiahkSeason(DateTime d, CopticDate c) => c.month == 4 && _isBeforeNativity(d);
+bool _isKiahkSeason(CopticDate c) => c.month == 4 && c.day < _nativityStartKiahkDay(c.year);
+
+bool _isNativitySeason(CopticDate c) =>
+    (c.month == 4 && c.day >= _nativityStartKiahkDay(c.year)) || (c.month == 5 && c.day == 1);
+
+bool _isEpiphanySeason(CopticDate c) =>
+    _isEpiphanyParamoun(c) || (c.month == 5 && c.day >= 10 && c.day <= 12);
+
+bool _isNayrouzSeason(CopticDate c) => c.month == 1 && c.day >= 1 && c.day <= 17;
 
 bool _isVirginMarySeason(CopticDate c) => c.month == 12 && c.day <= 16;
 
@@ -203,18 +221,25 @@ bool _isVirginMarySeason(CopticDate c) => c.month == 12 && c.day <= 16;
 /// computus without Firestore or network access.
 ///
 /// Returns one of [SeasonKeys.holyWeek], [SeasonKeys.greatLent],
-/// [SeasonKeys.pascha], [SeasonKeys.apostles], [SeasonKeys.marian], or
-/// [SeasonKeys.kiahk], or `null` during Ordinary Time.
+/// [SeasonKeys.jonahFast], [SeasonKeys.pascha], [SeasonKeys.apostles],
+/// [SeasonKeys.marian], [SeasonKeys.nayrouz], [SeasonKeys.fast],
+/// [SeasonKeys.kiahk], [SeasonKeys.nativity], or [SeasonKeys.epiphany], or
+/// `null` during Ordinary Time.
 String? localLiturgicalSeasonKey(DateTime date) {
   final d = DateTime.utc(date.year, date.month, date.day);
   final c = CopticDate.fromGregorian(d);
   final easterOffset = d.difference(orthodoxEaster(d.year)).inDays;
   if (easterOffset >= -8 && easterOffset <= -1) return SeasonKeys.holyWeek;
   if (easterOffset >= -55 && easterOffset <= -9) return SeasonKeys.greatLent;
+  if (easterOffset >= -69 && easterOffset <= -66) return SeasonKeys.jonahFast;
   if (easterOffset >= 0 && easterOffset <= 49) return SeasonKeys.pascha;
   if (_isApostlesFast(easterOffset, c)) return SeasonKeys.apostles;
   if (_isVirginMarySeason(c)) return SeasonKeys.marian;
-  if (_isKiahkSeason(d, c)) return SeasonKeys.kiahk;
+  if (_isNayrouzSeason(c)) return SeasonKeys.nayrouz;
+  if (_isPreKiahkNativityFast(c)) return SeasonKeys.fast;
+  if (_isKiahkSeason(c)) return SeasonKeys.kiahk;
+  if (_isNativitySeason(c)) return SeasonKeys.nativity;
+  if (_isEpiphanySeason(c)) return SeasonKeys.epiphany;
   return null;
 }
 

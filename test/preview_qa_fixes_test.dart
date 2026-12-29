@@ -5,17 +5,17 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:church_portal/core/launch.dart';
 import 'package:church_portal/core/push_env.dart';
+import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/data/local_notifications.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
-import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/notify_plan.dart';
-import 'package:church_portal/domain/push.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/notify_providers.dart';
 import 'package:church_portal/state/providers.dart';
@@ -75,7 +75,7 @@ SeedData _loadSeed({Map<String, dynamic> featuresOverride = const {}}) {
   return SeedData(raw);
 }
 
-class _TestContactRepository extends SeedRepository {
+class _TestContactRepository extends SeedRepository with ContactSubmitService {
   bool shouldSucceed = true;
   bool shouldTimeout = false;
   Map<String, dynamic>? lastPayload;
@@ -91,7 +91,7 @@ class _TestContactRepository extends SeedRepository {
   }
 }
 
-class _FakePushEnv extends PushEnv {
+class _FakePushEnv extends PushEnv implements WebPushBridge {
   @override
   bool get isSupported => true;
   @override
@@ -99,27 +99,24 @@ class _FakePushEnv extends PushEnv {
   @override
   Future<String> requestPermission() async => 'granted';
   @override
-  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async => true;
+  Future<bool> showLocalNotification(WebPushNotificationPayload payload) async => true;
   @override
-  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'test_token';
+  Future<String?> enableAndGetToken(WebPushTokenRequest request) async => 'test_token';
   @override
-  Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'test_token';
+  Future<String?> getWebToken(WebPushTokenRequest request) async => 'test_token';
   @override
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
   @override
-  Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
+  Future<bool> showSwTestNotification([
+    WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
+  ]) async =>
+      true;
   @override
   Future<List<WebInboxItem>> readInbox() async => const [];
   @override
   Future<bool> clearInbox() async => true;
   @override
-  Future<bool> syncQuietHours({
-    required bool enabled,
-    required String start,
-    required String end,
-    bool remindersRespectQuietHours = false,
-  }) async =>
-      true;
+  Future<bool> syncQuietHours(PushPrefs prefs) async => true;
   @override
   Stream<String> get deepLinks => const Stream.empty();
   @override
@@ -661,18 +658,15 @@ void main() {
       router.go('/contact');
       await tester.pumpAndSettle();
 
-      // Check category dropdown is present
-      final catDropdown = find.byKey(const Key('contactCategory'));
-      expect(catDropdown, findsOneWidget);
+      // Check category 1-tap chip group is present
+      expect(find.byKey(const Key('contactCategory')), findsOneWidget);
 
-      // Select non-default category 'شكوى' (c3)
-      await tester.tap(catDropdown);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('شكوى').last);
+      // Select non-default category 'شكوى' (c3) with 1 tap
+      await tester.tap(find.byKey(const ValueKey('category-c3')));
       await tester.pumpAndSettle();
 
-      // Verify category was selected
-      expect(find.descendant(of: find.byKey(const Key('contactCategory')), matching: find.text('شكوى')), findsOneWidget);
+      // Verify category chip was selected
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c3'))).selected, isTrue);
 
       // Fill form fields
       final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
@@ -703,10 +697,21 @@ void main() {
       expect(find.text('mina@example.com'), findsNothing);
       expect(find.text('رسالة استفسار بخصوص الخدمات الكنسية'), findsNothing);
 
-      // Verify category dropdown reset back to default category (first slot 'c1', 'استفسار عام')
-      expect(find.descendant(of: find.byKey(const Key('contactCategory')), matching: find.text('استفسار عام')), findsOneWidget);
-      final refreshedState = tester.state<FormFieldState<String>>(find.byKey(const Key('contactCategory')));
-      expect(refreshedState.value, 'c1');
+      // Verify confirmation receipt is shown, then tap "Send another message"
+      // and verify the reopened form has empty fields, unchecked consent, and
+      // category reset back to default (first slot 'c1', 'استفسار عام').
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('contactSendAnotherButton')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsNothing);
+      final reopenedFields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
+      expect(reopenedFields, findsNWidgets(4));
+      for (var i = 0; i < 4; i++) {
+        expect(tester.widget<TextField>(reopenedFields.at(i)).controller?.text, isEmpty);
+      }
+      expect(tester.widget<CheckboxListTile>(consent).value, isFalse);
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c1'))).selected, isTrue);
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c3'))).selected, isFalse);
     });
 
     testWidgets('Contact form preserves entered fields and category when submission fails', (tester) async {
@@ -724,15 +729,12 @@ void main() {
       router.go('/contact');
       await tester.pumpAndSettle();
 
-      // Select category 'شكوى' (c3)
-      final catDropdown = find.byKey(const Key('contactCategory'));
-      await tester.tap(catDropdown);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('شكوى').last);
+      // Select category 'شكوى' (c3) with 1 tap
+      await tester.tap(find.byKey(const ValueKey('category-c3')));
       await tester.pumpAndSettle();
 
       // Verify category was selected
-      expect(find.descendant(of: find.byKey(const Key('contactCategory')), matching: find.text('شكوى')), findsOneWidget);
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c3'))).selected, isTrue);
 
       // Fill form fields
       final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
@@ -762,9 +764,7 @@ void main() {
       expect(find.text('طلب مساعدة اجتماعية للأسرة'), findsOneWidget);
 
       // Verify category is still the selected category ('c3', 'شكوى')
-      expect(find.descendant(of: find.byKey(const Key('contactCategory')), matching: find.text('شكوى')), findsOneWidget);
-      final preservedState = tester.state<FormFieldState<String>>(find.byKey(const Key('contactCategory')));
-      expect(preservedState.value, 'c3');
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('category-c3'))).selected, isTrue);
     });
   });
 
@@ -812,7 +812,13 @@ void main() {
         await tester.ensureVisible(dirBtn);
         await tester.pumpAndSettle();
 
-        expect(tester.getTopLeft(dirBtn).dy, lessThan(tester.getTopLeft(find.byType(ContactForm)).dy));
+        // Mobile (<900px) surfaces the compact jump strip and ContactForm above ContactInfoColumn.
+        expect(find.byKey(const Key('contactMobileJumpStrip')), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.byKey(const Key('contactMobileJumpStrip'))).dy,
+          lessThan(tester.getTopLeft(find.byType(ContactForm)).dy),
+        );
+        expect(tester.getTopLeft(find.byType(ContactForm)).dy, lessThan(tester.getTopLeft(dirBtn).dy));
         expect(find.descendant(of: dirBtn, matching: find.text(lang == 'ar' ? 'الاتجاهات (GPS)' : 'Directions (GPS)')),
             findsOneWidget);
         expect(
@@ -859,7 +865,7 @@ void main() {
 
       expect(find.text('أرقام التليفون'), findsNothing);
       expect(find.text('تابعنا'), findsNothing);
-      expect(find.text('العنوان'), findsOneWidget);
+      expect(find.text('العنوان'), findsAtLeastNWidgets(1));
       expect(find.byKey(const Key('addressDirectionsBtn')), findsOneWidget);
     });
   });

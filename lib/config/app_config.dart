@@ -89,13 +89,19 @@ class AppConfig {
   /// Sentry error tracking (ADR-034). `--dart-define=SENTRY_DSN=…` overrides
   /// the DSN (an empty value switches reporting off); without it release
   /// builds use [sentryDefaultDsn] and debug / profile builds report nothing.
-  /// A DSN is public by design (it only lets clients send events).
+  /// Loopback web hosts (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`,
+  /// `0.0.0.0`) are always suppressed at runtime. A DSN is public by design
+  /// (it only lets clients send events).
   static const String sentryDefaultDsn =
       'https://36d587001696d31ad588ebd080dec610@o4512369647812608.ingest.de.sentry.io/4512369961205840';
   static const bool hasSentryDsnDefine = bool.hasEnvironment('SENTRY_DSN');
   static const String sentryDsnDefine = String.fromEnvironment('SENTRY_DSN');
   static String? get sentryDsn => resolveSentryDsn(
-      hasDefine: hasSentryDsnDefine, define: sentryDsnDefine, release: kReleaseMode, fallback: sentryDefaultDsn);
+      hasDefine: hasSentryDsnDefine,
+      define: sentryDsnDefine,
+      release: kReleaseMode,
+      fallback: sentryDefaultDsn,
+      webHost: kIsWeb ? Uri.base.host : null);
 
   /// `production` (main deploy), `preview` (PR previews), `debug` locally.
   static const String sentryEnvironmentDefine = String.fromEnvironment('SENTRY_ENVIRONMENT');

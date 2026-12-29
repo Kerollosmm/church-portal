@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/readings_store.dart';
+import 'package:church_portal/data/synaxarium_source.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/readings.dart';
 import 'package:church_portal/state/notify_providers.dart';
 import 'package:church_portal/state/readings_providers.dart';
 import 'package:fake_async/fake_async.dart';
@@ -60,6 +63,50 @@ class _SpyReadingsStore extends ReadingsStore {
     closeCalls++;
     super.close();
   }
+}
+
+class _BlockingPruneReadingsStore extends ReadingsStore {
+  final Completer<void> pruneStarted = Completer<void>();
+  final Completer<void> pruneGate = Completer<void>();
+  int pruneCalls = 0;
+
+  _BlockingPruneReadingsStore({super.baseUrl, super.client, super.cacheWriter});
+
+  @override
+  Future<int> pruneOldReadings(String yesterdayIso) async {
+    pruneCalls++;
+    if (!pruneStarted.isCompleted) pruneStarted.complete();
+    await pruneGate.future;
+    return super.pruneOldReadings(yesterdayIso);
+  }
+}
+
+/// Simulates legacy `SharedPreferences.setString`, which caches the value in
+/// memory before the platform write returns `false` without throwing.
+class _FailingSetStringPrefs implements SharedPreferences {
+  final SharedPreferences _inner;
+  bool Function(String key) shouldFailKey;
+
+  _FailingSetStringPrefs(this._inner, {required this.shouldFailKey});
+
+  @override
+  Future<bool> setString(String key, String value) async {
+    await _inner.setString(key, value);
+    return !shouldFailKey(key);
+  }
+
+  @override
+  Object? get(String key) => _inner.get(key);
+  @override
+  String? getString(String key) => _inner.getString(key);
+  @override
+  Set<String> getKeys() => _inner.getKeys();
+  @override
+  bool containsKey(String key) => _inner.containsKey(key);
+  @override
+  Future<bool> remove(String key) => _inner.remove(key);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -369,10 +416,12 @@ void main() {
       expect(loaded.fromCache, isFalse);
       expect(loaded.readings.titleAr, 'تذكار من القطمارس');
 
-      // Memory cache also retains the fresh entry instead of reverting to stale disk cache.
+      // Memory cache also retains the fresh entry instead of reverting to stale disk cache,
+      // and preserves persisted: false until a subsequent write succeeds.
       final memRes = await store.fetchReadings('2026-12-01');
       expect(memRes, isA<ReadingsLoaded>());
       expect((memRes as ReadingsLoaded).readings.titleAr, 'تذكار من القطمارس');
+      expect(memRes.persisted, isFalse);
     });
 
     test('Hosting 404/410 falls back to Firestore readings/<date> before Katameros and caches in SharedPreferences',
@@ -641,6 +690,49 @@ void main() {
       expect(externalClient.closeCalls, 0);
     });
 
+    test('executeReadingsPrefetchTask warms SynaxariumSource for Cairo today without Firestore fallback', () async {
+      final trackingClient = _TrackingClient((req) async {
+        if (req.url.path.endsWith('/today.json')) {
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'days': {
+                '2026-07-16': {
+                  'ar': ['تذكار 16 يوليو'],
+                  'en': ['July 16 commemoration'],
+                },
+              },
+            })),
+            200,
+          );
+        }
+        return http.Response.bytes(utf8.encode(jsonEncode(hostingJson)), 200);
+      });
+
+      // 2026-07-15 21:15Z == 2026-07-16 00:15 EEST (Cairo rollover).
+      final result = await http.runWithClient(
+        () => executeReadingsPrefetchTask(now: DateTime.utc(2026, 7, 15, 21, 15)),
+        () => trackingClient,
+      );
+
+      expect(result, isTrue);
+      expect(trackingClient.closeCalls, 1);
+      final prefs = await SharedPreferences.getInstance();
+      final cached = SynaxariumSource.parse(prefs.getString(SynaxariumSource.storeKey) ?? '');
+      expect(cached.dayOf(DateTime(2026, 7, 16))?.ar, ['تذكار 16 يوليو']);
+    });
+
+    test('executeReadingsPrefetchTask isolates Synaxarium failures and still closes owned ReadingsStore', () async {
+      late _SpyReadingsStore createdStore;
+      final result = await executeReadingsPrefetchTask(
+        now: DateTime.utc(2026, 7, 15, 10, 0),
+        storeFactory: () => createdStore = _SpyReadingsStore(),
+        synaxariumSourceFactory: () => throw StateError('simulated synaxarium failure'),
+      );
+
+      expect(result, isTrue);
+      expect(createdStore.closeCalls, 1);
+    });
+
     test('disposing ProviderContainer invokes ReadingsStore.close() via readingsStoreProvider ref.onDispose', () {
       final trackingClient = _TrackingClient((_) async => http.Response('unused', 200));
 
@@ -688,6 +780,456 @@ void main() {
         'yield-2',
         'fetch-2026-07-17',
       ]);
+    });
+
+    test('prefetchForegroundWindow prunes expired entries before persisting new days and retries after write failure',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        '${ReadingsStore.prefix}2026-07-12': jsonEncode({...hostingJson, 'date': '2026-07-12'}),
+        '${ReadingsStore.prefix}2026-07-14': jsonEncode({...hostingJson, 'date': '2026-07-14'}),
+        '${ReadingsStore.prefix}2026-07-15': jsonEncode({...hostingJson, 'date': '2026-07-15'}),
+      });
+      var failDay17 = true;
+      var prunedBeforeFirstWrite = false;
+      var checkedFirstWrite = false;
+      final fetched = <String>[];
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        cacheWriter: (prefs, key, value) async {
+          if (!checkedFirstWrite) {
+            checkedFirstWrite = true;
+            prunedBeforeFirstWrite = !prefs.containsKey('${ReadingsStore.prefix}2026-07-12');
+          }
+          if (failDay17 && key == '${ReadingsStore.prefix}2026-07-17') {
+            throw Exception('quota exceeded');
+          }
+          await prefs.setString(key, value);
+        },
+        client: MockClient((req) async {
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          fetched.add(iso);
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({...hostingJson, 'date': iso})),
+            200,
+          );
+        }),
+      );
+
+      final today = DateTime.utc(2026, 7, 15, 10, 0);
+      // Run 1: day 17 fails to persist -> returns false, leaves throttle unstamped, keeps day 17 in memory.
+      final firstRun = await store.prefetchForegroundWindow(todayCairo: today);
+      expect(firstRun, isFalse);
+      expect(prunedBeforeFirstWrite, isTrue);
+      expect(fetched, isNot(contains('2026-07-15'))); // already persisted -> skipped
+      expect(fetched, hasLength(6));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
+      expect(await store.countCachedWindowDays(todayCairo: today), 6);
+
+      // Interactive fetch still returns the in-memory DayReadings for day 17.
+      final memRes = await store.fetchReadings('2026-07-17');
+      expect(memRes, isA<ReadingsLoaded>());
+
+      // Run 2: storage pressure clears -> retries day 17, persists all 7 days, stamps throttle key.
+      failDay17 = false;
+      final secondRun = await store.prefetchForegroundWindow(todayCairo: today);
+      expect(secondRun, isTrue);
+      expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), '2026-07-15');
+      expect(await store.countCachedWindowDays(todayCairo: today), 7);
+      expect(await store.listCachedDates(), [
+        '2026-07-14',
+        '2026-07-15',
+        '2026-07-16',
+        '2026-07-17',
+        '2026-07-18',
+        '2026-07-19',
+        '2026-07-20',
+        '2026-07-21',
+      ]);
+    });
+
+    test('countCachedWindowDays counts persisted 7-day Cairo window without JSON decoding and cacheRevision ticks',
+        () async {
+      var decodeCalls = 0;
+      SharedPreferences.setMockInitialValues({
+        '${ReadingsStore.prefix}2026-07-14': jsonEncode({...hostingJson, 'date': '2026-07-14'}), // yesterday (excluded)
+        '${ReadingsStore.prefix}2026-07-15': jsonEncode({...hostingJson, 'date': '2026-07-15'}),
+        '${ReadingsStore.prefix}2026-07-16': '', // blank (excluded)
+        '${ReadingsStore.prefix}2026-07-18': jsonEncode({...hostingJson, 'date': '2026-07-18'}),
+      });
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        onCacheDecode: (_) => decodeCalls++,
+        client: MockClient((req) async {
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(utf8.encode(jsonEncode({...hostingJson, 'date': iso})), 200);
+        }),
+      );
+      var revisions = 0;
+      store.cacheRevision.addListener(() => revisions++);
+
+      final today = DateTime.utc(2026, 7, 15, 10, 0);
+      expect(await store.countCachedWindowDays(todayCairo: today), 2);
+      expect(decodeCalls, 0);
+
+      await store.fetchReadings('2026-07-17');
+      expect(revisions, greaterThan(0));
+      expect(await store.countCachedWindowDays(todayCairo: today), 3);
+    });
+
+    test('concurrent prefetch workers await shared pruneOldReadings Future before persisting', () async {
+      SharedPreferences.setMockInitialValues({
+        '${ReadingsStore.prefix}2026-07-12': jsonEncode({...hostingJson, 'date': '2026-07-12'}),
+      });
+      var writes = 0;
+      var writesWhilePruning = 0;
+      late _BlockingPruneReadingsStore store;
+      store = _BlockingPruneReadingsStore(
+        baseUrl: 'https://hosting.example',
+        cacheWriter: (prefs, key, value) async {
+          writes++;
+          if (!store.pruneGate.isCompleted) writesWhilePruning++;
+          await prefs.setString(key, value);
+        },
+        client: MockClient((req) async {
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(utf8.encode(jsonEncode({...hostingJson, 'date': iso})), 200);
+        }),
+      );
+
+      final today = DateTime.utc(2026, 7, 15, 10, 0);
+      final run = store.prefetchForegroundWindow(todayCairo: today, days: 4);
+      await store.pruneStarted.future;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(store.pruneCalls, 1);
+      expect(writes, 0);
+
+      store.pruneGate.complete();
+      expect(await run, isTrue);
+      expect(store.pruneCalls, 1);
+      expect(writesWhilePruning, 0);
+      expect(writes, 4);
+    });
+
+    test('setString returning false without throwing keeps day unpersisted until retry succeeds', () async {
+      final innerPrefs = await SharedPreferences.getInstance();
+      var failDay17 = true;
+      final fakePrefs = _FailingSetStringPrefs(
+        innerPrefs,
+        shouldFailKey: (k) => failDay17 && k == '${ReadingsStore.prefix}2026-07-17',
+      );
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        prefsProvider: () async => fakePrefs,
+        client: MockClient((req) async {
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(utf8.encode(jsonEncode({...hostingJson, 'date': iso})), 200);
+        }),
+      );
+
+      final today = DateTime.utc(2026, 7, 15, 10, 0);
+      expect(await store.prefetchForegroundWindow(todayCairo: today), isFalse);
+      // Even though legacy SharedPreferences cached the failed key in memory, it must not count as persisted.
+      expect(fakePrefs.get('${ReadingsStore.prefix}2026-07-17'), isNotNull);
+      expect(fakePrefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
+      expect(await store.countCachedWindowDays(todayCairo: today), 6);
+      expect(await store.listCachedDates(), isNot(contains('2026-07-17')));
+      expect((await store.fetchReadings('2026-07-17') as ReadingsLoaded).persisted, isFalse);
+
+      // Still failing -> retry keeps throttle unstamped.
+      expect(await store.prefetchForegroundWindow(todayCairo: today), isFalse);
+      expect(fakePrefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
+
+      // Succeeds -> counts 7/7, flips memory-hit persisted to true, stamps throttle.
+      failDay17 = false;
+      expect(await store.prefetchForegroundWindow(todayCairo: today), isTrue);
+      expect(fakePrefs.getString(ReadingsStore.lastForegroundPrefetchKey), '2026-07-15');
+      expect(await store.countCachedWindowDays(todayCairo: today), 7);
+      expect((await store.fetchReadings('2026-07-17') as ReadingsLoaded).persisted, isTrue);
+    });
+
+    test('saveToCache returns false and skips cacheRevision when setString returns false', () async {
+      final innerPrefs = await SharedPreferences.getInstance();
+      var shouldFail = true;
+      final fakePrefs = _FailingSetStringPrefs(innerPrefs, shouldFailKey: (_) => shouldFail);
+      final store = ReadingsStore(prefsProvider: () async => fakePrefs);
+      var revisions = 0;
+      store.cacheRevision.addListener(() => revisions++);
+
+      final today = DateTime.utc(2026, 7, 15, 10, 0);
+      final day = DayReadings.fromJson({...hostingJson, 'date': '2026-07-15'});
+
+      expect(await store.saveToCache(day), isFalse);
+      expect(revisions, 0);
+      expect(await store.countCachedWindowDays(todayCairo: today), 0);
+      expect((await store.fetchReadings('2026-07-15') as ReadingsLoaded).persisted, isFalse);
+
+      shouldFail = false;
+      expect(await store.saveToCache(day), isTrue);
+      expect(revisions, 1);
+      expect(await store.countCachedWindowDays(todayCairo: today), 1);
+      expect((await store.fetchReadings('2026-07-15') as ReadingsLoaded).persisted, isTrue);
+    });
+  });
+
+  group('ReadingsStore observability and remaining-budget hardening', () {
+    tearDown(() => ErrorReporting.debugSink = null);
+
+    test('reports Hosting 5xx, non-map 200 JSON, and malformed JSON with PII-free tags', () async {
+      final events = <({Object error, Map<String, String> tags})>[];
+      ErrorReporting.debugSink = (e, _, tags) => events.add((error: e, tags: Map<String, String>.from(tags)));
+
+      final store500 = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (_) async => null,
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('err', 503);
+          return http.Response.bytes(utf8.encode(jsonEncode(katamerosRaw)), 200);
+        }),
+      );
+      expect(await store500.fetchReadings('2026-12-10'), isA<ReadingsLoaded>());
+      expect(events, hasLength(1));
+      expect(events.single.tags, {'section': 'content:readings', 'source': 'hosting'});
+      expect(events.single.error.toString(), contains('503'));
+      expect(events.single.error.toString(), isNot(contains('2026-12-10')));
+
+      events.clear();
+      final storeNonMap = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        client: MockClient((_) async => http.Response('[]', 200)),
+      );
+      expect(await storeNonMap.fetchReadings('2026-12-11'), isA<ReadingsNetworkError>());
+      expect(events, hasLength(1));
+      expect(events.single.tags, {'section': 'content:readings', 'source': 'hosting'});
+
+      events.clear();
+      final storeBadJson = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        client: MockClient((_) async => http.Response('<html><a href="/login?client=secret">offline</a></html>', 200)),
+      );
+      expect(await storeBadJson.fetchReadings('2026-12-12'), isA<ReadingsNetworkError>());
+      expect(events, hasLength(1));
+      expect(events.single.tags, {'section': 'content:readings', 'source': 'hosting'});
+      expect(events.single.error, isA<FormatException>());
+      expect((events.single.error as FormatException).source, isNull);
+      expect(events.single.error.toString(), isNot(contains('/login?client=secret')));
+      expect(events.single.error.toString(), isNot(contains('offline')));
+    });
+
+    test('isConnectivityError excludes FormatException even when source text contains connectivity markers', () {
+      expect(
+        ReadingsStore.isConnectivityError(
+          const FormatException('Unexpected character', '<html>Service offline / unavailable</html>', 0),
+        ),
+        isFalse,
+      );
+      expect(ReadingsStore.isConnectivityError(TimeoutException('timed out')), isTrue);
+      expect(ReadingsStore.isConnectivityError(http.ClientException('Failed to fetch')), isTrue);
+      expect(ReadingsStore.isConnectivityError(Exception('device offline')), isTrue);
+    });
+
+    test('reports Firestore non-connectivity and parse errors, and Katameros 5xx/non-map/parse errors', () async {
+      final events = <({Object error, Map<String, String> tags})>[];
+      ErrorReporting.debugSink = (e, _, tags) => events.add((error: e, tags: Map<String, String>.from(tags)));
+
+      final storeFsAndKat500 = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (_) async => throw StateError('permission-denied'),
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
+          return http.Response('Internal Error', 500);
+        }),
+      );
+      expect(await storeFsAndKat500.fetchReadings('2026-12-13'), isA<ReadingsNetworkError>());
+      expect(events.map((e) => e.tags).toList(), [
+        {'section': 'content:readings', 'source': 'firestore'},
+        {'section': 'content:readings', 'source': 'katameros'},
+      ]);
+
+      events.clear();
+      final storeFsParseAndKatNonMap = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (_) async => {'date': 123},
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
+          return http.Response('"not-a-map"', 200);
+        }),
+      );
+      expect(await storeFsParseAndKatNonMap.fetchReadings('2026-12-14'), isA<ReadingsNetworkError>());
+      expect(events.map((e) => e.tags).toList(), [
+        {'section': 'content:readings', 'source': 'firestore'},
+        {'section': 'content:readings', 'source': 'katameros'},
+      ]);
+
+      events.clear();
+      final storeKatBadJson = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (_) async => null,
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
+          return http.Response('<html><a href="/login?client=token123">offline</a></html>', 200);
+        }),
+      );
+      expect(await storeKatBadJson.fetchReadings('2026-12-15'), isA<ReadingsNetworkError>());
+      expect(events.map((e) => e.tags).toList(), [
+        {'section': 'content:readings', 'source': 'katameros'},
+      ]);
+      expect(events.single.error, isA<FormatException>());
+      expect((events.single.error as FormatException).source, isNull);
+      expect(events.single.error.toString(), isNot(contains('/login?client=token123')));
+      expect(events.single.error.toString(), isNot(contains('offline')));
+
+      events.clear();
+      final storeNetworkWrapperError = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        stopwatchFactory: () => throw StateError('unexpected clock error'),
+      );
+      expect(await storeNetworkWrapperError.fetchReadings('2026-12-22'), isA<ReadingsNetworkError>());
+      expect(events.map((e) => e.tags).toList(), [
+        {'section': 'content:readings', 'source': 'network'},
+      ]);
+    });
+
+    test('suppresses offline loads, connectivity errors, Hosting 404/410, and Katameros 400/404/410', () async {
+      final events = <Map<String, String>>[];
+      ErrorReporting.debugSink = (_, _, tags) => events.add(tags);
+
+      final offlineStore = ReadingsStore(
+        isOffline: () => true,
+        client: MockClient((_) async => http.Response('err', 500)),
+        firestoreReader: (_) async => throw StateError('should not run'),
+      );
+      expect(await offlineStore.fetchReadings('2026-12-16'), isA<ReadingsNetworkError>());
+
+      for (final hostingCode in [404, 410]) {
+        for (final katCode in [400, 404, 410]) {
+          final s = ReadingsStore(
+            baseUrl: 'https://hosting.example',
+            katamerosApiBase: 'https://katameros.example/readings/gregorian',
+            firestoreReader: (_) async => null,
+            client: MockClient((req) async {
+              if (req.url.host == 'hosting.example') return http.Response('gone', hostingCode);
+              return http.Response('missing', katCode);
+            }),
+          );
+          expect(await s.fetchReadings('2026-12-17'), isA<ReadingsNotAvailable>());
+        }
+      }
+
+      for (final err in <Object>[
+        TimeoutException('timed out'),
+        http.ClientException('Failed to fetch'),
+        Exception('SocketException: Failed host lookup'),
+        Exception('firestore unavailable'),
+        Exception('device offline'),
+      ]) {
+        final s = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          katamerosApiBase: 'https://katameros.example/readings/gregorian',
+          firestoreReader: (_) async => throw err,
+          client: MockClient((req) async {
+            if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
+            throw err;
+          }),
+        );
+        expect(await s.fetchReadings('2026-12-18'), isA<ReadingsNetworkError>());
+      }
+
+      expect(events, isEmpty);
+    });
+
+    test('passes only remaining timeout budget to Firestore and skips Firestore when deadline expired', () {
+      fakeAsync((async) {
+        final clock = async.getClock(DateTime.utc(2026, 12, 1));
+        final observedTimeouts = <Duration>[];
+        final store = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          katamerosApiBase: 'https://katameros.example/readings/gregorian',
+          stopwatchFactory: clock.stopwatch,
+          firestoreTimedReader: (dateIso, {Duration timeout = ReadingsStore.fetchTimeout}) async {
+            observedTimeouts.add(timeout);
+            return {...hostingJson, 'date': dateIso};
+          },
+          client: MockClient((req) async {
+            await Future<void>.delayed(const Duration(seconds: 5));
+            return http.Response('Not Found', 404);
+          }),
+        );
+
+        ReadingsFetchResult? result;
+        store.fetchReadings('2026-12-19').then((v) => result = v);
+        async.elapse(const Duration(seconds: 5, milliseconds: 50));
+
+        expect(result, isA<ReadingsLoaded>());
+        expect(observedTimeouts, [const Duration(seconds: 3)]);
+      });
+
+      fakeAsync((async) {
+        final clock = async.getClock(DateTime.utc(2026, 12, 1));
+        var fsCalls = 0;
+        var katCalls = 0;
+        final events = <Map<String, String>>[];
+        ErrorReporting.debugSink = (_, _, tags) => events.add(tags);
+
+        final store = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          katamerosApiBase: 'https://katameros.example/readings/gregorian',
+          stopwatchFactory: clock.stopwatch,
+          firestoreTimedReader: (_, {Duration timeout = ReadingsStore.fetchTimeout}) async {
+            fsCalls++;
+            return null;
+          },
+          client: MockClient((req) async {
+            if (req.url.host == 'hosting.example') {
+              await Future<void>.delayed(const Duration(seconds: 8));
+              return http.Response('Not Found', 404);
+            }
+            katCalls++;
+            return http.Response.bytes(utf8.encode(jsonEncode(katamerosRaw)), 200);
+          }),
+        );
+
+        ReadingsFetchResult? result;
+        store.fetchReadings('2026-12-20').then((v) => result = v);
+        async.elapse(const Duration(seconds: 9));
+
+        expect(result, isA<ReadingsNetworkError>());
+        expect(fsCalls, 0);
+        expect(katCalls, 0);
+        expect(events, isEmpty);
+      });
+
+      fakeAsync((async) {
+        final clock = async.getClock(DateTime.utc(2026, 12, 1));
+        final neverFs = Completer<Map<String, dynamic>?>();
+        var katCalls = 0;
+        final store = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          katamerosApiBase: 'https://katameros.example/readings/gregorian',
+          stopwatchFactory: clock.stopwatch,
+          firestoreReader: (_) => neverFs.future,
+          client: MockClient((req) async {
+            if (req.url.host == 'hosting.example') {
+              await Future<void>.delayed(const Duration(seconds: 5));
+              return http.Response('Not Found', 404);
+            }
+            katCalls++;
+            return http.Response('Not Found', 404);
+          }),
+        );
+
+        ReadingsFetchResult? result;
+        store.fetchReadings('2026-12-21').then((v) => result = v);
+        async.elapse(const Duration(seconds: 7, milliseconds: 900));
+        expect(result, isNull);
+        async.elapse(const Duration(milliseconds: 200));
+        expect(result, isA<ReadingsNetworkError>());
+        expect(katCalls, 0);
+      });
     });
   });
 }

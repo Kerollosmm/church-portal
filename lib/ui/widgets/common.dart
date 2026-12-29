@@ -70,6 +70,7 @@ class _PageSectionScope extends InheritedWidget {
 /// scroll unmounts via [PageStorage] (ADR-203).
 class PageBody extends StatefulWidget {
   final List<Widget> children;
+  final List<Widget> Function(BuildContext context, double maxInnerWidth)? sliverBuilder;
   final Widget? header;
   final double? cacheExtent;
   final bool eager;
@@ -77,7 +78,8 @@ class PageBody extends StatefulWidget {
   final ScrollViewKeyboardDismissBehavior keyboardDismissBehavior;
   const PageBody({
     super.key,
-    required this.children,
+    this.children = const [],
+    this.sliverBuilder,
     this.header,
     this.cacheExtent,
     this.eager = false,
@@ -93,6 +95,23 @@ class _PageBodyState extends State<PageBody> {
   final PageStorageBucket _fallbackBucket = PageStorageBucket();
 
   static Object _revealStorageKey(Widget child, int index) => child.key ?? ValueKey<int>(index);
+
+  Widget _buildCustomSlivers(BuildContext context, String? sid, double extra, double contentWidth) {
+    final builder = widget.sliverBuilder!;
+    return SliverPadding(
+      padding: EdgeInsets.symmetric(horizontal: extra),
+      sliver: SliverMainAxisGroup(
+        slivers: [
+          ...builder(context, contentWidth),
+          if (sid != null)
+            if (widget.eager)
+              SliverToBoxAdapter(child: BuiltInSectionPages(sectionId: sid))
+            else
+              SliverList.builder(itemCount: 1, itemBuilder: (_, _) => BuiltInSectionPages(sectionId: sid)),
+        ],
+      ),
+    );
+  }
 
   Widget _buildBodySliver(String? sid, double maxInnerWidth) {
     final children = widget.children;
@@ -130,12 +149,7 @@ class _PageBodyState extends State<PageBody> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final pad = MediaQuery.sizeOf(context).width < 600 ? 16.0 : 24.0;
-    final h = widget.header;
-    final sid = h is CustomizablePageHeader ? BuiltInSections.idForPageKey(h.pageKey) : null;
-    final maxInnerWidth = widget.maxContentWidth - pad * 2;
+  Widget _wrapScrollView(String? sid, Widget? header, double pad, Widget bodySliver) {
     final scrollView = CustomScrollView(
       keyboardDismissBehavior: widget.keyboardDismissBehavior,
       scrollCacheExtent: widget.cacheExtent != null ? ScrollCacheExtent.pixels(widget.cacheExtent!) : null,
@@ -143,10 +157,10 @@ class _PageBodyState extends State<PageBody> {
         SliverMainLandmark(
           sliver: SliverMainAxisGroup(
             slivers: [
-              if (h != null) SliverToBoxAdapter(child: h),
+              if (header != null) SliverToBoxAdapter(child: header),
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(pad, 20, pad, 32),
-                sliver: _buildBodySliver(sid, maxInnerWidth),
+                sliver: bodySliver,
               ),
             ],
           ),
@@ -163,7 +177,28 @@ class _PageBodyState extends State<PageBody> {
           ),
       ],
     );
-    final scoped = sid != null ? _PageSectionScope(sectionId: sid, child: scrollView) : scrollView;
+    return sid != null ? _PageSectionScope(sectionId: sid, child: scrollView) : scrollView;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pad = MediaQuery.sizeOf(context).width < 600 ? 16.0 : 24.0;
+    final h = widget.header;
+    final sid = h is CustomizablePageHeader ? BuiltInSections.idForPageKey(h.pageKey) : null;
+    final maxInnerWidth = widget.maxContentWidth - pad * 2;
+    final Widget scoped;
+    if (widget.sliverBuilder != null) {
+      scoped = LayoutBuilder(
+        builder: (layoutContext, constraints) {
+          final avail = constraints.maxWidth > pad * 2 ? constraints.maxWidth - pad * 2 : 0.0;
+          final extra = avail > maxInnerWidth ? (avail - maxInnerWidth) / 2 : 0.0;
+          final contentWidth = avail - extra * 2;
+          return _wrapScrollView(sid, h, pad, _buildCustomSlivers(layoutContext, sid, extra, contentWidth));
+        },
+      );
+    } else {
+      scoped = _wrapScrollView(sid, h, pad, _buildBodySliver(sid, maxInnerWidth));
+    }
     if (PageStorage.maybeOf(context) != null) return scoped;
     return PageStorage(bucket: _fallbackBucket, child: scoped);
   }
@@ -769,115 +804,6 @@ class ErrorState extends StatelessWidget {
   );
 }
 
-/// "Page not found" (404) with themed icon, explanation, search link, and
-/// feature-gated shortcuts to enabled sections.
-class NotFoundPage extends ConsumerWidget {
-  const NotFoundPage({super.key});
-
-  static const _shortcuts = <(String path, String labelKey, IconData icon)>[
-    ('/mass-schedule', 'massSchedule', Icons.access_time_filled_rounded),
-    ('/readings', 'readings', Icons.menu_book_rounded),
-    ('/church-education', 'education', Icons.school_rounded),
-    ('/contact', 'contact', Icons.call_rounded),
-  ];
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final features = ref.watch(featuresProvider);
-    final pal = context.pal;
-    final shortcuts = [for (final s in _shortcuts) if (features.routeEnabled(s.$1)) s];
-    return PageBody(children: [
-      const SizedBox(height: 24),
-      Center(
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            ExcludeSemantics(
-              child: Directionality(
-                textDirection: TextDirection.ltr,
-                child: Text(
-                  '404',
-                  key: const Key('notFoundWatermark'),
-                  style: displayStyle(
-                    context,
-                    size: 128,
-                    color: pal.primary.withValues(alpha: 0.08),
-                    height: 1.0,
-                  ).copyWith(fontWeight: FontWeight.w900),
-                ),
-              ),
-            ),
-            Icon(Icons.explore_off_rounded, size: 76, color: pal.primary),
-          ],
-        ),
-      ),
-      const SizedBox(height: 8),
-      Text(
-        context.tr('notFound'),
-        textAlign: TextAlign.center,
-        style: Theme.of(context).textTheme.titleLarge?.copyWith(color: pal.primary, fontWeight: FontWeight.w700),
-      ),
-      const SizedBox(height: 8),
-      Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Text(
-            context.tr('notFoundDesc'),
-            key: const Key('notFoundDesc'),
-            textAlign: TextAlign.center,
-            style: TextStyle(color: pal.muted, height: 1.5),
-          ),
-        ),
-      ),
-      const SizedBox(height: 20),
-      Wrap(
-        spacing: 12,
-        runSpacing: 12,
-        alignment: WrapAlignment.center,
-        children: [
-          FilledButton.icon(
-            key: const Key('notFoundHomeButton'),
-            style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-            onPressed: () => context.go('/'),
-            icon: const Icon(Icons.home_rounded),
-            label: Text(context.tr('backHome')),
-          ),
-          if (features.routeEnabled('/search'))
-            OutlinedButton.icon(
-              key: const Key('notFoundSearchButton'),
-              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-              onPressed: () => context.go('/search'),
-              icon: const Icon(Icons.search_rounded),
-              label: Text(context.tr('search')),
-            ),
-        ],
-      ),
-      if (shortcuts.isNotEmpty) ...[
-        const SizedBox(height: 20),
-        Wrap(
-          key: const Key('notFoundShortcuts'),
-          spacing: 8,
-          runSpacing: 8,
-          alignment: WrapAlignment.center,
-          children: [
-            for (final (path, labelKey, icon) in shortcuts)
-              OutlinedButton.icon(
-                key: ValueKey('notFoundShortcut-$labelKey'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  foregroundColor: pal.primary,
-                ),
-                icon: Icon(icon, size: 18),
-                label: Text(context.tr(labelKey)),
-                onPressed: () => context.go(path),
-              ),
-          ],
-        ),
-      ],
-    ]);
-  }
-}
-
 /// Loading / non-empty state of custom pages linked to built-in section [sid].
 ({bool waiting, bool hasPages}) linkedBuiltInState(WidgetRef ref, String? sid) {
   if (sid == null || !ref.watch(featuresProvider.select((f) => f.enabled(Sections.customPages)))) {
@@ -891,6 +817,50 @@ class NotFoundPage extends ConsumerWidget {
   final hasScheduled = pages.any((p) => p.startsAt != null || p.endsAt != null);
   final now = hasScheduled ? ref.watch(customPagesScheduleNowProvider) : null;
   return (waiting: false, hasPages: BuiltInSections.isNonEmpty(sid, pages, now: now));
+}
+
+/// Wraps a box widget as a sliver, optionally persisting its [Reveal] state.
+Widget sliverBox(Widget child, {Object? revealKey}) => SliverToBoxAdapter(
+      child: revealKey != null ? Reveal(storageKey: revealKey, child: child) : child,
+    );
+
+/// Maps an [AsyncValue] to loading / error / empty / data slivers with the
+/// same linked-page empty-state suppression as [AsyncSection].
+List<Widget> asyncSlivers<T>({
+  required AsyncValue<T> value,
+  required List<Widget> Function(T data) data,
+  VoidCallback? onRetry,
+  Widget? loading,
+  Widget? header,
+  bool Function(T data)? isEmpty,
+  String? emptyMessage,
+  ({bool waiting, bool hasPages}) linked = (waiting: false, hasPages: false),
+}) {
+  List<Widget> withHeader(Widget body) => [
+        if (header != null) SliverToBoxAdapter(child: header),
+        SliverToBoxAdapter(child: body),
+      ];
+  return value.when(
+    skipLoadingOnReload: true,
+    data: (d) {
+      if (isEmpty?.call(d) ?? false) {
+        if (linked.waiting) return [SliverToBoxAdapter(child: loading ?? const SkeletonList())];
+        if (linked.hasPages) return const [];
+        return withHeader(EmptyState(message: emptyMessage));
+      }
+      return [
+        if (header != null) SliverToBoxAdapter(child: header),
+        ...data(d),
+      ];
+    },
+    loading: () {
+      final skeleton = loading ?? const SkeletonList();
+      return header != null && !linked.waiting && !linked.hasPages
+          ? withHeader(skeleton)
+          : [SliverToBoxAdapter(child: skeleton)];
+    },
+    error: (_, _) => withHeader(ErrorState(onRetry: onRetry)),
+  );
 }
 
 /// Renders an AsyncValue with skeleton / error / empty states.

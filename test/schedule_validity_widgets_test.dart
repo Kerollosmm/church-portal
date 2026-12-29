@@ -96,7 +96,14 @@ class _PublicRepo extends SeedRepository {
   Stream<List<Season>> seasons() => Stream.value(const []);
 
   @override
-  Stream<List<Meeting>> meetings() => Stream.value(meetingsList);
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      collection == 'meetings'
+          ? Stream.value(meetingsList as List<T>)
+          : super.watchCollection(collection, fromMap, sort: sort);
 
   @override
   Stream<FeatureSettings> features() => Stream.value(const FeatureSettings(

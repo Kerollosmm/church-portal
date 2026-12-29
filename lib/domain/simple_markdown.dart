@@ -8,7 +8,9 @@
 //
 // Pure Dart (no Flutter) so it is unit-testable; `SafeMarkdown` renders it.
 
-import 'bidi.dart' show ltrIsolate;
+import 'bidi.dart' show formatWesternBidi, ltrIsolate, stripBidiMarks;
+import 'rules.dart' show normalizeDigits;
+import 'share.dart' show canonicalShareUrl, kCanonicalOrigin;
 
 enum MdBlockKind { paragraph, bullet, numbered, heading }
 
@@ -249,16 +251,22 @@ bool startsRtl(String s) {
 final arabicScriptRe = RegExp(r'[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]');
 final _mdLinkRe = RegExp(r'\[([^\[\]]+)\]\(([^()\r\n]+)\)');
 final _bareUrlRe = RegExp(
-  r'(?<![A-Za-z0-9_+.-]:)(?<![A-Za-z0-9_])(https?://[^\s<>]+)',
+  r'(?<![A-Za-z0-9_+.-]:)(?<![A-Za-z0-9]_*)(https?://[^\s<>`]+)',
   caseSensitive: false,
 );
 final _bareRouteRe = RegExp(
-  r'(?<![A-Za-z0-9_/.:(])(/(?:mass-schedule|readings?(?:/(?:\d{4}-\d{2}-\d{2}|[Tt][Oo][Dd][Aa][Yy]|[Yy]{4}-[Mm]{2}-[Dd]{2}))?|church-education|church-activities|public-services|about|contact|news|donations|notifications|search|(?:section|page)/[A-Za-z0-9_-]+))(?![A-Za-z0-9_/-])',
+  r'(?<![A-Za-z0-9_/.:])(/(?:mass-schedule|readings?(?:/(?:\d{4}-\d{2}-\d{2}|[Tt][Oo][Dd][Aa][Yy]|[Yy]{4}-[Mm]{2}-[Dd]{2}))?|church-education|church-activities|public-services|about|contact|news|donations|notifications|search|(?:section|page)/[A-Za-z0-9_-]+))(?![A-Za-z0-9_/-])',
 );
 final _readingsAliasRe = RegExp(r'^/readings?(?:/(\d{4}-\d{2}-\d{2}|today|yyyy-mm-dd))?/?$', caseSensitive: false);
 final _isoDateOnlyRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+const _hSpace = r' \t\u00A0\u2000-\u200A\u202F\u205F\u3000';
 final _barePhoneOrTelRe = RegExp(
-  r'(?<![A-Za-z0-9_/.:])(tel:\+?[0-9٠-٩](?:[ \-().]?[0-9٠-٩]){2,})|(?<![0-9٠-٩A-Za-z:/])(\+[0-9٠-٩]{1,3}(?:[\s\-().]?[0-9٠-٩]){6,13}|(?:01|٠١)[0125٠١٢٥](?:[\s\-]?[0-9٠-٩]){8}|(?:0|٠)[2-9٢-٩](?:[\s\-]?[0-9٠-٩]){7,8})(?![0-9٠-٩A-Za-z:/])',
+  '(?<![A-Za-z0-9_/.:])(tel:\\+?[0-9٠-٩](?:[$_hSpace\\-().]?[0-9٠-٩]){2,})|'
+  '(?<![0-9٠-٩A-Za-z:/])('
+  '\\+[0-9٠-٩]{1,3}(?:[$_hSpace\\-().]?[0-9٠-٩]){6,13}|'
+  '(?:01|٠١)[0125٠١٢٥](?:[$_hSpace\\-]?[0-9٠-٩]){8}|'
+  '(?:0|٠)[2-9٢-٩](?:[$_hSpace\\-]?[0-9٠-٩]){7,8}'
+  ')(?![0-9٠-٩A-Za-z:/])',
   caseSensitive: false,
 );
 final _amRe = RegExp(r'(\d{1,2}(?::\d{2})?)\s*AM\b', caseSensitive: false);
@@ -276,7 +284,7 @@ const _portalHosts = <String>{
   'asafra-church-portal.web.app',
 };
 
-const _trailingUrlPunct = '.,;:!?،؛؟»«”"“\'\\]}>…';
+const _trailingUrlPunct = '.,;:!?،؛؟»«”"“\'\\]}>…`';
 
 const _routeLabels = <String, (String, String)>{
   '/mass-schedule': ('جدول القداسات والمواسم', 'Mass schedule'),
@@ -317,17 +325,33 @@ String? _validIsoDate(String? raw) {
   return _isValidDayMonthYear(day, month, year) ? trimmed : null;
 }
 
+String _routeCheckPath(String rawPath) {
+  var p = rawPath;
+  final hashIdx = p.indexOf('#');
+  if (hashIdx >= 0) p = p.substring(0, hashIdx);
+  final qIdx = p.indexOf('?');
+  if (qIdx >= 0) p = p.substring(0, qIdx);
+  while (p.length > 1 && p.endsWith('/')) {
+    p = p.substring(0, p.length - 1);
+  }
+  return p;
+}
+
 String _normalizeInternalRoute(String rawPath, {String? todayReadingsIso}) {
   final qIdx = rawPath.indexOf('?');
-  final pathPart = qIdx < 0 ? rawPath : rawPath.substring(0, qIdx);
-  final queryPart = qIdx < 0 ? '' : rawPath.substring(qIdx);
+  final hIdx = rawPath.indexOf('#');
+  final splitIdx = (qIdx >= 0 && hIdx >= 0)
+      ? (qIdx < hIdx ? qIdx : hIdx)
+      : (qIdx >= 0 ? qIdx : hIdx);
+  final pathPart = splitIdx < 0 ? rawPath : rawPath.substring(0, splitIdx);
+  final suffixPart = splitIdx < 0 ? '' : rawPath.substring(splitIdx);
   final m = _readingsAliasRe.firstMatch(pathPart);
   if (m == null) return rawPath;
   final date = _validIsoDate(m.group(1));
   final base = date != null
       ? '/readings/$date'
       : (todayReadingsIso != null ? '/readings/$todayReadingsIso' : '/readings');
-  return '$base$queryPart';
+  return '$base$suffixPart';
 }
 
 String _normalizeHost(Uri uri) {
@@ -520,7 +544,7 @@ String _formatExternalOrRewrittenUrl(
     final label = (existingLabel != null && existingLabel.isNotEmpty && !_rawHttpUrlRe.hasMatch(existingLabel))
         ? existingLabel
         : _routeLabel(target, arabic: arabic);
-    if (routeEnabled != null && !routeEnabled(target)) return label;
+    if (routeEnabled != null && !routeEnabled(_routeCheckPath(target))) return label;
     if (preceding != null) _trimDuplicateLabelPrefix(preceding, label);
     return '[$label]($target)';
   }
@@ -531,7 +555,7 @@ String _formatExternalOrRewrittenUrl(
     final label = (existingLabel != null && existingLabel.isNotEmpty && !_rawHttpUrlRe.hasMatch(existingLabel))
         ? existingLabel
         : _routeLabel(target, arabic: arabic);
-    if (routeEnabled != null && !routeEnabled(target)) return label;
+    if (routeEnabled != null && !routeEnabled(_routeCheckPath(target))) return label;
     if (preceding != null) _trimDuplicateLabelPrefix(preceding, label);
     return '[$label]($target)';
   }
@@ -540,6 +564,100 @@ String _formatExternalOrRewrittenUrl(
       : friendlyUrlLabel(cleanUrl, arabic: arabic);
   if (preceding != null) _trimDuplicateLabelPrefix(preceding, label);
   return '[$label]($cleanUrl)';
+}
+
+int _countLeadingUnderscores(String s) {
+  var count = 0;
+  var i = s.length - 1;
+  while (i >= 0 && s[i] == '_') {
+    count++;
+    i--;
+  }
+  if (count == 0) return 0;
+  if (i >= 0 && _isWordChar(s[i])) return 0;
+  return count;
+}
+
+({bool bold, bool italic}) _openAsteriskMarkers(String preceding) {
+  final nl = preceding.lastIndexOf('\n');
+  var line = nl < 0 ? preceding : preceding.substring(nl + 1);
+  // Ignore a leading bullet list marker (`* item`).
+  line = line.replaceFirst(RegExp(r'^\s*\*\s+'), '');
+  var bold = false;
+  var italic = false;
+  var i = 0;
+  while (i < line.length) {
+    final c = line[i];
+    if (c == '\\' && i + 1 < line.length) {
+      i += 2;
+      continue;
+    }
+    if (c == '`') {
+      final end = line.indexOf('`', i + 1);
+      if (end > i) {
+        i = end + 1;
+        continue;
+      }
+    }
+    if (c == '[') {
+      final close = line.indexOf(']', i + 1);
+      if (close > i && close + 1 < line.length && line[close + 1] == '(') {
+        var end = -1, depth = 0;
+        for (var j = close + 2; j < line.length; j++) {
+          if (line[j] == '(') depth++;
+          if (line[j] == ')') {
+            if (depth == 0) {
+              end = j;
+              break;
+            }
+            depth--;
+          }
+        }
+        if (end > close) {
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+    if (c == '*') {
+      if (i + 1 < line.length && line[i + 1] == '*') {
+        bold = !bold;
+        i += 2;
+        continue;
+      }
+      if (italic) {
+        if (i > 0 && line[i - 1].trim().isNotEmpty) {
+          italic = false;
+        }
+      } else {
+        final nextIsNonSpace = i + 1 >= line.length || line[i + 1].trim().isNotEmpty;
+        if (nextIsNonSpace) {
+          italic = true;
+        }
+      }
+    }
+    i++;
+  }
+  return (bold: bold, italic: italic);
+}
+
+int _closingAsterisksToStrip(String preceding, String url) {
+  if (!url.endsWith('*')) return 0;
+  final open = _openAsteriskMarkers(preceding);
+  if (!open.bold && !open.italic) return 0;
+  var trailingStars = 0;
+  for (var i = url.length - 1; i >= 0 && url[i] == '*'; i--) {
+    trailingStars++;
+  }
+  var strip = 0;
+  if (open.bold && trailingStars >= 2) {
+    strip += 2;
+    trailingStars -= 2;
+  }
+  if (open.italic && trailingStars >= 1) {
+    strip += 1;
+  }
+  return strip;
 }
 
 String _expandBareUrls(
@@ -553,11 +671,44 @@ String _expandBareUrls(
   for (final m in _bareUrlRe.allMatches(chunk)) {
     out.write(chunk.substring(cursor, m.start));
     final raw = m.group(1)!;
-    final split = _splitTrailingUrlPunct(raw);
+    final preceding = out.toString();
+    var split = _splitTrailingUrlPunct(raw);
+    final closingAsterisks = _closingAsterisksToStrip(preceding, split.url);
+    if (closingAsterisks > 0) {
+      final trimmed = split.url.substring(0, split.url.length - closingAsterisks);
+      final resplit = _splitTrailingUrlPunct(trimmed);
+      split = (url: resplit.url, trailing: '${resplit.trailing}${'*' * closingAsterisks}${split.trailing}');
+    }
+    final leadingUnderscores = _countLeadingUnderscores(preceding);
+    if (leadingUnderscores > 0 && split.url.endsWith('_')) {
+      var stripped = 0;
+      var url = split.url;
+      while (stripped < leadingUnderscores && url.endsWith('_')) {
+        url = url.substring(0, url.length - 1);
+        stripped++;
+      }
+      final resplit = _splitTrailingUrlPunct(url);
+      split = (url: resplit.url, trailing: '${resplit.trailing}${'_' * stripped}${split.trailing}');
+    }
     final safe = safeLinkTarget(split.url);
+    var nextCursor = m.end;
     if (safe == null) {
       out.write(raw);
     } else {
+      // Unwrap enclosing backtick pair(s) so _inline parses the generated link
+      // instead of rendering it verbatim as a code span.
+      var prefix = out.toString();
+      var unwrapped = false;
+      while (prefix.endsWith('`') && nextCursor < chunk.length && chunk[nextCursor] == '`') {
+        prefix = prefix.substring(0, prefix.length - 1);
+        nextCursor++;
+        unwrapped = true;
+      }
+      if (unwrapped) {
+        out
+          ..clear()
+          ..write(prefix);
+      }
       out
         ..write(_formatExternalOrRewrittenUrl(
           safe,
@@ -568,7 +719,7 @@ String _expandBareUrls(
         ))
         ..write(split.trailing);
     }
-    cursor = m.end;
+    cursor = nextCursor;
   }
   out.write(chunk.substring(cursor));
   return out.toString();
@@ -627,7 +778,7 @@ String formatAssistantReply(
       }
       if (safe != null && safe.startsWith('/')) {
         final normalized = _normalizeInternalRoute(safe, todayReadingsIso: validToday);
-        if (normalized != safe && routeEnabled != null && !routeEnabled(normalized)) {
+        if (routeEnabled != null && !routeEnabled(_routeCheckPath(normalized))) {
           return rawLabel;
         }
         return '[$rawLabel]($normalized)';
@@ -649,7 +800,7 @@ String formatAssistantReply(
         onMatch: (m) => m[0]!,
         onNonMatch: (part) => part.replaceAllMapped(_bareRouteRe, (m) {
           final path = _normalizeInternalRoute(m[1]!, todayReadingsIso: validToday);
-          if (routeEnabled != null && !routeEnabled(path)) return path;
+          if (routeEnabled != null && !routeEnabled(_routeCheckPath(path))) return path;
           return '[${_routeLabel(path, arabic: arabic)}]($path)';
         }),
       );
@@ -657,4 +808,242 @@ String formatAssistantReply(
     },
   );
   return _expandBarePhones(withUrlsAndRoutes);
+}
+
+final _plainTextTokenRe = RegExp(
+  r'\u2066([^\u2069]*)\u2069|(https?://[^\s<>]+)|\+?[0-9٠-٩۰-۹]+(?:[:./\-–—][0-9٠-٩۰-۹]+|\s*[\-–—]\s*[0-9٠-٩۰-۹]+|[\s\-][0-9٠-٩۰-۹]+)*',
+  caseSensitive: false,
+);
+final _httpUrlTokenRe = RegExp(r'https?://[^\s<>]+', caseSensitive: false);
+final _nonDigitsRe = RegExp(r'[^0-9]+');
+final _trailingColonRe = RegExp(r'[:：]\s*$');
+final _excessBlankLinesRe = RegExp(r'\n{3,}');
+
+/// Maximum URL-encoded `text` query length passed to `https://wa.me/?text=...`
+/// so long replies never exceed browser or intent URL limits.
+const int kMaxWhatsAppEncodedTextLength = 4000;
+
+String _digitsOnly(String s) => normalizeDigits(s).replaceAll(_nonDigitsRe, '');
+
+bool _isHttpUrl(String raw) {
+  final safe = safeLinkTarget(raw);
+  return safe != null && _rawHttpUrlRe.hasMatch(safe.toLowerCase());
+}
+
+bool _urlsEquivalent(String a, String b) {
+  if (a == b) return true;
+  final ua = Uri.tryParse(a);
+  final ub = Uri.tryParse(b);
+  if (ua == null || ub == null) return false;
+  return ua.toString() == ub.toString();
+}
+
+bool _labelContainsExactUrl(String cleanLabel, String resolvedUrl) {
+  for (final m in _httpUrlTokenRe.allMatches(cleanLabel)) {
+    if (_urlsEquivalent(_splitTrailingUrlPunct(m.group(0)!).url, resolvedUrl)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool _labelHasSamePhone(String normalizedLabel, String targetDigits) {
+  if (targetDigits.isEmpty) return false;
+  if (_digitsOnly(normalizedLabel) == targetDigits) return true;
+  for (final m in _plainTextTokenRe.allMatches(normalizedLabel)) {
+    if (m.group(1) != null || m.group(2) != null) continue;
+    if (_digitsOnly(m.group(0)!) == targetDigits) return true;
+  }
+  return false;
+}
+
+String _formatPlainTextTokens(String text) {
+  if (text.isEmpty) return '';
+  return text.splitMapJoin(
+    _plainTextTokenRe,
+    onMatch: (m) {
+      final isolated = m.group(1);
+      if (isolated != null) {
+        return _isHttpUrl(isolated) ? ltrIsolate(isolated) : formatWesternBidi(isolated);
+      }
+      final url = m.group(2);
+      if (url != null) {
+        final split = _splitTrailingUrlPunct(url);
+        final safe = safeLinkTarget(split.url);
+        if (safe != null) return '${ltrIsolate(safe)}${split.trailing}';
+        return normalizeDigits(url);
+      }
+      return formatWesternBidi(m.group(0)!);
+    },
+    onNonMatch: normalizeDigits,
+  );
+}
+
+const _trackingQueryKeys = <String>{
+  'fbclid',
+  'gclid',
+  'gbraid',
+  'wbraid',
+  'dclid',
+  'msclkid',
+  'yclid',
+  'mc_cid',
+  'mc_eid',
+  'igshid',
+  'si',
+  '_ga',
+  '_gl',
+  'ref_src',
+};
+
+bool _isTrackingParam(String key) {
+  final lower = key.toLowerCase();
+  return lower.startsWith('utm_') || _trackingQueryKeys.contains(lower);
+}
+
+String _stripInternalTrackingParams(String target) {
+  if (!target.contains('?')) return target;
+  final uri = Uri.tryParse(target);
+  if (uri == null) return target;
+  if (uri.queryParametersAll.isEmpty) {
+    return target.endsWith('?') ? target.substring(0, target.length - 1) : target;
+  }
+  final kept = <String, List<String>>{};
+  var removed = false;
+  for (final entry in uri.queryParametersAll.entries) {
+    if (_isTrackingParam(entry.key)) {
+      removed = true;
+    } else {
+      kept[entry.key] = entry.value;
+    }
+  }
+  if (!removed) return target;
+  return Uri(
+    path: uri.path,
+    queryParameters: kept.isEmpty ? null : kept,
+    fragment: uri.hasFragment && uri.fragment.isNotEmpty ? uri.fragment : null,
+  ).toString();
+}
+
+String _formatPlainLink(String rawLabel, String target, {required String origin}) {
+  final cleanLabel = stripBidiMarks(rawLabel).trim();
+  final lower = target.toLowerCase();
+  if (lower.startsWith('tel:')) {
+    final number = normalizeDigits(target.substring(4).trim());
+    final normalizedLabel = normalizeDigits(cleanLabel);
+    if (_labelHasSamePhone(normalizedLabel, _digitsOnly(number))) {
+      return _formatPlainTextTokens(cleanLabel);
+    }
+    final phoneToken = formatWesternBidi(number);
+    if (cleanLabel.isEmpty) return phoneToken;
+    return _joinLabelAndTarget(_formatPlainTextTokens(cleanLabel), phoneToken);
+  }
+  final cleanTarget = target.startsWith('/') ? _stripInternalTrackingParams(target) : target;
+  final resolvedUrl = cleanTarget.startsWith('/') ? canonicalShareUrl(path: cleanTarget, origin: origin) : cleanTarget;
+  final urlToken = ltrIsolate(resolvedUrl);
+  if (cleanLabel.isEmpty || _urlsEquivalent(cleanLabel, resolvedUrl) || cleanLabel == target) {
+    return urlToken;
+  }
+  if (_labelContainsExactUrl(cleanLabel, resolvedUrl)) {
+    return _formatPlainTextTokens(cleanLabel);
+  }
+  return _joinLabelAndTarget(_formatPlainTextTokens(cleanLabel), urlToken);
+}
+
+String _joinLabelAndTarget(String label, String targetToken) {
+  if (_trailingColonRe.hasMatch(label)) return '$label $targetToken';
+  return '$label: $targetToken';
+}
+
+String _serializeBlockSpans(List<MdInline> spans, {required String origin}) {
+  final out = StringBuffer();
+  var i = 0;
+  while (i < spans.length) {
+    final rawLink = spans[i].link;
+    final safe = rawLink == null ? null : safeLinkTarget(rawLink);
+    if (safe == null) {
+      out.write(_formatPlainTextTokens(spans[i].text));
+      i++;
+      continue;
+    }
+    final labelBuf = StringBuffer(spans[i].text);
+    i++;
+    while (i < spans.length && spans[i].link != null && safeLinkTarget(spans[i].link!) == safe) {
+      labelBuf.write(spans[i].text);
+      i++;
+    }
+    out.write(_formatPlainLink(labelBuf.toString(), safe, origin: origin));
+  }
+  return out.toString().split('\n').map((l) => l.trimRight()).join('\n');
+}
+
+String _serializeBlock(MdBlock block, {required String origin}) {
+  final body = _serializeBlockSpans(block.spans, origin: origin).trim();
+  if (body.isEmpty) return '';
+  final pad = '  ' * block.indent;
+  return switch (block.kind) {
+    MdBlockKind.heading || MdBlockKind.paragraph => body,
+    MdBlockKind.bullet => '$pad• $body',
+    MdBlockKind.numbered => '$pad${normalizeDigits(block.marker)} $body',
+  };
+}
+
+bool _isListKind(MdBlockKind kind) => kind == MdBlockKind.bullet || kind == MdBlockKind.numbered;
+
+/// Serializes an assistant reply into clean plain text suitable for clipboard
+/// copy and WhatsApp sharing: strips raw Markdown syntax, preserves headings
+/// and bullet/numbered lists, expands internal portal routes to canonical
+/// absolute URLs without tracking parameters, enforces Western numerals (`0-9`),
+/// and wraps technical/numeric tokens in Unicode LTR isolates (`\u2066…\u2069`).
+String formatAssistantPlainText(String source, {String origin = kCanonicalOrigin}) {
+  if (source.trim().isEmpty) return '';
+  final blocks = parseSimpleMarkdown(source);
+  final out = StringBuffer();
+  MdBlockKind? prevKind;
+  for (final block in blocks) {
+    final rendered = _serializeBlock(block, origin: origin);
+    if (rendered.isEmpty) continue;
+    if (prevKind != null) {
+      final sep = _isListKind(prevKind) && _isListKind(block.kind) ? '\n' : '\n\n';
+      out.write(sep);
+    }
+    out.write(rendered);
+    prevKind = block.kind;
+  }
+  return out
+      .toString()
+      .replaceAll(_excessBlankLinesRe, '\n\n')
+      .split('\n')
+      .map((l) => l.trimRight())
+      .join('\n')
+      .trim();
+}
+
+/// Safely bounds [text] so `Uri.encodeComponent(result).length` stays within
+/// [maxEncodedLength] without splitting UTF-16 surrogate pairs or leaving an
+/// unclosed Unicode Left-to-Right Isolate (`\u2066`).
+String boundWhatsAppShareText(String text, {int maxEncodedLength = kMaxWhatsAppEncodedTextLength}) {
+  if (text.isEmpty || maxEncodedLength <= 0) return '';
+  if (Uri.encodeComponent(text).length <= maxEncodedLength) return text;
+  const ellipsis = '…';
+  final ellipsisLen = Uri.encodeComponent(ellipsis).length;
+  final pdiLen = Uri.encodeComponent('\u2069').length;
+  final buf = StringBuffer();
+  var encodedLen = 0;
+  var openIsolates = 0;
+  for (final rune in text.runes) {
+    final ch = String.fromCharCode(rune);
+    final chLen = Uri.encodeComponent(ch).length;
+    final nextOpen = rune == 0x2066
+        ? openIsolates + 1
+        : (rune == 0x2069 && openIsolates > 0 ? openIsolates - 1 : openIsolates);
+    final reserve = ellipsisLen + (nextOpen > 0 ? pdiLen * nextOpen : 0);
+    if (encodedLen + chLen + reserve > maxEncodedLength) break;
+    buf.write(ch);
+    encodedLen += chLen;
+    openIsolates = nextOpen;
+  }
+  var prefix = buf.toString().trimRight();
+  if (openIsolates > 0) prefix = '$prefix${'\u2069' * openIsolates}';
+  return prefix.isEmpty ? (ellipsisLen <= maxEncodedLength ? ellipsis : '') : '$prefix$ellipsis';
 }

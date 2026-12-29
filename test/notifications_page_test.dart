@@ -5,6 +5,7 @@ import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/seed_data.dart';
@@ -31,7 +32,7 @@ typedef _QuietSyncCall = ({
   bool remindersRespectQuietHours,
 });
 
-class _RecordingPushEnv implements PushEnv {
+class _RecordingPushEnv implements PushEnv, WebPushBridge {
   @override
   bool isSupported;
   @override
@@ -66,30 +67,26 @@ class _RecordingPushEnv implements PushEnv {
   @override
   Future<bool> openSystemSettings() async => true;
   @override
-  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async => true;
+  Future<bool> showLocalNotification(WebPushNotificationPayload payload) async => true;
   @override
-  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async =>
-      'test_token';
+  Future<String?> enableAndGetToken(WebPushTokenRequest request) async => 'test_token';
   @override
-  Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async =>
-      'test_token';
+  Future<String?> getWebToken(WebPushTokenRequest request) async => 'test_token';
   @override
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
   @override
-  Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
+  Future<bool> showSwTestNotification([
+    WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
+  ]) async =>
+      true;
 
   @override
-  Future<bool> syncQuietHours({
-    required bool enabled,
-    required String start,
-    required String end,
-    bool remindersRespectQuietHours = false,
-  }) async {
+  Future<bool> syncQuietHours(PushPrefs prefs) async {
     syncQuietCalls.add((
-      enabled: enabled,
-      start: start,
-      end: end,
-      remindersRespectQuietHours: remindersRespectQuietHours,
+      enabled: prefs.quietHoursEnabled,
+      start: prefs.quiet.from,
+      end: prefs.quiet.to,
+      remindersRespectQuietHours: prefs.remindersRespectQuietHours,
     ));
     return true;
   }
@@ -183,9 +180,10 @@ void main() {
       overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
         nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 6, 12 * 60).toUtc())),
-        featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+        featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
         pushSettingsProvider.overrideWithValue(pushSettings),
         pushEnvProvider.overrideWithValue(pushEnv),
+        webPushBridgeProvider.overrideWithValue(pushEnv),
         installEnvProvider.overrideWithValue(installEnv),
         connectivityProvider.overrideWith((ref) => Stream.value(true)),
         userRemindersProvider.overrideWith(_FakeRemindersNotifier.new),
@@ -680,9 +678,10 @@ void main() {
         overrides: [
           repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
           nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 6, 12 * 60).toUtc())),
-          featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+          featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
           pushSettingsProvider.overrideWithValue(pushSettings),
           pushEnvProvider.overrideWithValue(pushEnv),
+          webPushBridgeProvider.overrideWithValue(pushEnv),
           installEnvProvider.overrideWithValue(installEnv),
           connectivityProvider.overrideWith((ref) => Stream.value(true)),
           userRemindersProvider.overrideWith(_FakeRemindersNotifier.new),
@@ -962,13 +961,14 @@ void main() {
         overrides: [
           repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
           nowProvider.overrideWith((ref) => Stream.value(now)),
-          featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+          featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
           pushSettingsProvider.overrideWithValue(const PushSettings(
             enabled: true,
             offered: [NotifyType.announcements, NotifyType.seasons, NotifyType.reminders],
             reminderSources: {'lit', 'mtg'},
           )),
           pushEnvProvider.overrideWithValue(pushEnv),
+          webPushBridgeProvider.overrideWithValue(pushEnv),
           installEnvProvider.overrideWithValue(installEnv),
           connectivityProvider.overrideWith((ref) => Stream.value(true)),
           userRemindersProvider.overrideWith(_FakeRemindersNotifier.new),
@@ -1272,7 +1272,7 @@ void main() {
         ProviderScope(
           overrides: [
             repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
-            featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+            featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
           ],
           child: MaterialApp(
             locale: const Locale('ar'),
@@ -1302,7 +1302,7 @@ void main() {
         ProviderScope(
           overrides: [
             repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
-            featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+            featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
           ],
           child: MaterialApp(
             locale: const Locale('ar'),

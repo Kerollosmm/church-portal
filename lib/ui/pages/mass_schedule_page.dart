@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
@@ -11,6 +12,7 @@ import '../../domain/image_style.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/models.dart';
 import '../../domain/schedule.dart';
+import '../../domain/season_mode_banner.dart';
 import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
@@ -18,6 +20,27 @@ import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
+
+const Map<String, List<String>> massSchedulePageStrings = {
+  'allAudiences': ['كل الفئات', 'Everyone'],
+  'showAllAudiences': ['إظهار كل الفئات', 'Show all audiences'],
+  'noAudienceServices': ['لا توجد مواعيد مطابقة لهذه الفئة في هذا الموسم', 'No services match this audience in this season'],
+  'friday': ['الجمعة', 'Friday'],
+  'sunday': ['الأحد', 'Sunday'],
+  'wednesday': ['الأربعاء', 'Wednesday'],
+  'saturday': ['السبت', 'Saturday'],
+  'otherDays': ['باقي الأيام', 'Other days'],
+  'vespersPraise': ['صلوات العشية والتسبحة', 'Vespers & Midnight Praise'],
+  'churchSeasons': ['المواسم الكنسية', 'Liturgical seasons'],
+  'regularSchedule': ['الجدول الأسبوعي', 'Weekly schedule'],
+  'viewWeeklySchedule': ['عرض الجدول الأسبوعي', 'View weekly schedule'],
+  'activeNow': ['مُفعّل الآن', 'Active now'],
+  'noCurrentSeasons': ['لا توجد مواسم حالية', 'No current seasons'],
+  'nextSeasonLine': ['الموسم القادم: {name} — يبدأ {date}', 'Next season: {name} — starts {date}'],
+  'seasonPendingBody': ['لم تُضَف مواعيد هذا الموسم بعد؛ يُرجى المراجعة لاحقًا أو الاطلاع على الجدول الأسبوعي والمناسبات القادمة.', 'Services for this season have not been posted yet. Check back soon or view the weekly schedule and upcoming special services.'],
+  'seasonPendingFullPauseBody': ['تتوقف القداسات الأسبوعية المعتادة خلال هذا الموسم ولم تُنشر مواعيد صلواته بعد؛ يُرجى المراجعة لاحقًا أو التواصل مع الكنيسة.', 'Regular weekly masses are paused during this season and seasonal service times have not been posted yet. Check back soon or contact the church.'],
+  'specialServices': ['صلوات ومناسبات كنسية قادمة', 'Upcoming special liturgical services'],
+};
 
 final RegExp _scheduleNumericTokenRe = RegExp(r'[0-9٠-٩۰-۹]+(?:[:./\-][0-9٠-٩۰-۹]+)*');
 
@@ -161,6 +184,18 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   ScheduleIndex? _heldOnIndex;
   DateTime? _heldOnNow;
   final Map<String, bool Function(DateTime)> _heldOnCache = {};
+  final Map<String, bool Function(DateTime)> _seasonalHeldOnCache = {};
+  SeasonalSuppressionContext? _seasonalSuppression;
+
+  void _syncHeldOnCaches(ScheduleIndex? scheduleIndex, DateTime? now) {
+    if (!identical(_heldOnIndex, scheduleIndex) || _heldOnNow != now) {
+      _heldOnIndex = scheduleIndex;
+      _heldOnNow = now;
+      _heldOnCache.clear();
+      _seasonalHeldOnCache.clear();
+      _seasonalSuppression = null;
+    }
+  }
 
   bool Function(DateTime) _stableHeldOn(
     Liturgy l, {
@@ -169,11 +204,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     required DateTime now,
     required ScheduleIndex scheduleIndex,
   }) {
-    if (!identical(_heldOnIndex, scheduleIndex) || _heldOnNow != now) {
-      _heldOnIndex = scheduleIndex;
-      _heldOnNow = now;
-      _heldOnCache.clear();
-    }
+    _syncHeldOnCaches(scheduleIndex, now);
     return _heldOnCache.putIfAbsent(
       l.id,
       () => (day) => !regularSupersededOn(
@@ -184,6 +215,35 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
             index: scheduleIndex,
           ).any((x) => x.id == l.id),
     );
+  }
+
+  SeasonalSuppressionContext _suppressionContext(
+    List<Liturgy> all,
+    List<Season> seasons,
+    DateTime? now,
+    ScheduleIndex? scheduleIndex,
+  ) {
+    if (scheduleIndex == null) {
+      return SeasonalSuppressionContext(all: all, seasons: seasons, now: now);
+    }
+    _syncHeldOnCaches(scheduleIndex, now);
+    return _seasonalSuppression ??= SeasonalSuppressionContext(
+      all: all,
+      seasons: seasons,
+      now: now,
+      index: scheduleIndex,
+    );
+  }
+
+  bool Function(DateTime) _stableSeasonalHeldOn(
+    Liturgy l,
+    Season season,
+    SeasonalSuppressionContext suppression,
+    bool cacheable,
+  ) {
+    bool check(DateTime day) => seasonalServiceHeldOn(l, season, CairoTime.fromInstant(day), context: suppression);
+    if (!cacheable) return check;
+    return _seasonalHeldOnCache.putIfAbsent('${season.id}:${l.id}', () => check);
   }
 
   Widget _liturgyList(List<Widget> children) =>
@@ -276,6 +336,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(massSchedulePageStrings);
     // Open the seasonal view by default once seasons and clock resolve while a
     // season that REPLACES the regular schedule is in effect (ADR-172: reactive
     // listeners so state never mutates during build).
@@ -567,6 +628,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     }
 
     final out = <Widget>[];
+    final activeMode = classifyActiveSeasonsMode(activeNow);
     if (activeNow.isNotEmpty) {
       out.add(_seasonModeBanner(context, activeNow));
     }
@@ -575,7 +637,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         key: const Key('seasonPendingNotice'),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [for (final s in activeEmpty) _seasonPendingCard(context, s)],
+          children: [for (final s in activeEmpty) _seasonPendingCard(context, s, mode: activeMode!)],
         ),
       ));
     }
@@ -679,9 +741,35 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     );
   }
 
-  Widget _seasonPendingCard(BuildContext context, Season s) {
+  Widget? _pendingCardAction(BuildContext context, Season s, {required SeasonMode mode}) {
+    if (mode != SeasonMode.fullPause) {
+      return TextButton.icon(
+        key: ValueKey('seasonPendingWeeklyLink-${s.id}'),
+        onPressed: _switchToWeekly,
+        style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+        icon: const Icon(Icons.calendar_month_rounded, size: 18),
+        label: Text(context.tr('viewWeeklySchedule')),
+      );
+    }
+    final targetRoute = ref.watch(featuresProvider.select(
+      (f) => f.routeEnabled('/contact') ? '/contact' : (f.routeEnabled('/ask') ? '/ask' : null),
+    ));
+    if (targetRoute == null) return null;
+    final isContact = targetRoute == '/contact';
+    return TextButton.icon(
+      key: ValueKey('${isContact ? 'seasonPendingContactLink' : 'seasonPendingAskLink'}-${s.id}'),
+      onPressed: () => GoRouter.maybeOf(context)?.go(targetRoute),
+      style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+      icon: Icon(isContact ? Icons.contact_phone_rounded : Icons.forum_rounded, size: 18),
+      label: Text(context.tr(isContact ? 'contact' : 'ask')),
+    );
+  }
+
+  Widget _seasonPendingCard(BuildContext context, Season s, {required SeasonMode mode}) {
     final pal = context.pal;
     final range = _westernBidiScheduleText(formatSeasonDateRange(s, arabic: context.isAr));
+    final bodyKey = mode == SeasonMode.fullPause ? 'seasonPendingFullPauseBody' : 'seasonPendingBody';
+    final action = _pendingCardAction(context, s, mode: mode);
     return PosterSurfaceCard(
       key: ValueKey('seasonPendingNotice-${s.id}'),
       variant: PosterSurfaceVariant.parchment,
@@ -709,15 +797,11 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
               ProgramDetails(s.program),
             ],
             const SizedBox(height: 8),
-            Text(context.tr('seasonPendingBody'), style: TextStyle(color: pal.ink, height: 1.55)),
-            const SizedBox(height: 8),
-            TextButton.icon(
-              key: ValueKey('seasonPendingWeeklyLink-${s.id}'),
-              onPressed: _switchToWeekly,
-              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-              icon: const Icon(Icons.calendar_month_rounded, size: 18),
-              label: Text(context.tr('viewWeeklySchedule')),
-            ),
+            Text(context.tr(bodyKey), style: TextStyle(color: pal.ink, height: 1.55)),
+            if (action != null) ...[
+              const SizedBox(height: 8),
+              action,
+            ],
           ],
       ),
     );
@@ -843,6 +927,14 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         ),
       ];
     }
+    final suppression = season == null ? null : _suppressionContext(all, seasons, now, scheduleIndex);
+    final today = now == null ? null : CairoTime.startOfDay(CairoTime.fromInstant(now));
+    final seasonActiveToday = season != null && now != null && isSeasonActiveAt(season, now);
+    bool offToday(Liturgy l) =>
+        seasonActiveToday &&
+        l.date == null &&
+        l.weekday == today!.weekday &&
+        !seasonalServiceHeldOn(l, season, today, context: suppression!);
     return [
       _groupedLiturgies(context, now ?? DateTime.now(), [
         for (final l in shown)
@@ -852,6 +944,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
               liturgy: l,
               season: season,
               parallelText: parallelSummary(context, opts, parallel[l.id] ?? const []),
+              notHeldToday: offToday(l),
+              heldOn: season != null && l.date == null
+                  ? _stableSeasonalHeldOn(l, season, suppression!, scheduleIndex != null)
+                  : null,
               recurUntil: liturgyRecurUntil(l, season: season, seasons: seasons, now: now),
               notHeldOn: season == null
                   ? ''

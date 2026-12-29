@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -11,7 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-class _RecordingContactRepo extends SeedRepository {
+class _RecordingContactRepo extends SeedRepository with ContactSubmitService {
   final List<Map<String, dynamic>> submitted = [];
 
   _RecordingContactRepo(super.seed);
@@ -128,8 +129,9 @@ void main() {
       expect(repo.submitted, hasLength(1));
       expect(repo.submitted.single['message'], 'سؤال بخصوص مواعيد الخدمة');
 
-      final honeypotField = tester.widget<TextField>(find.byType(TextField, skipOffstage: false).at(4));
+      final honeypotField = tester.widget<TextField>(find.byKey(const Key('contactHoneypot'), skipOffstage: false));
       expect(honeypotField.controller?.text, isEmpty);
+      expect(find.byKey(const Key('contactConfirmationReceipt')), findsOneWidget);
     });
   });
 
@@ -138,9 +140,7 @@ void main() {
         (tester) async {
       await _pumpForm(tester, locale: const Locale('ar'));
 
-      await tester.tap(find.byKey(const Key('contactCategory')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('حجز قاعة').last);
+      await tester.tap(find.byKey(const ValueKey('category-c2')));
       await tester.pumpAndSettle();
 
       final dateFieldBefore = tester.widget<TextField>(find.byKey(const Key('preferredDate')));
@@ -161,9 +161,7 @@ void main() {
     testWidgets('keeps YYYY-MM-DD hint in English', (tester) async {
       await _pumpForm(tester, locale: const Locale('en'));
 
-      await tester.tap(find.byKey(const Key('contactCategory')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Hall booking').last);
+      await tester.tap(find.byKey(const ValueKey('category-c2')));
       await tester.pumpAndSettle();
 
       final dateField = tester.widget<TextField>(find.byKey(const Key('preferredDate')));

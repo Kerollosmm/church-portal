@@ -13,11 +13,51 @@ import 'router.dart';
 import 'state/notify_bootstrap.dart';
 import 'state/providers.dart';
 
-class ChurchPortalApp extends ConsumerWidget {
+/// Memoized root [ThemeData] keyed on locale and the active occasion's
+/// `(key, palette)` so unrelated app-shell rebuilds reuse the exact same
+/// instance without re-running [buildTheme].
+final appThemeDataProvider = Provider<ThemeData>((ref) {
+  final locale = ref.watch(localeProvider);
+  // The occasion theme in force (manual pick, schedule or Coptic Easter);
+  // `select` keeps the 30 s clock from rebuilding the theme for nothing.
+  final active = ref.watch(activeThemeProvider.select((t) => (t.key, t.palette)));
+  return buildTheme(locale, palette: active.$2, key: active.$1);
+});
+
+class ChurchPortalApp extends ConsumerStatefulWidget {
   const ChurchPortalApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ChurchPortalApp> createState() => _ChurchPortalAppState();
+}
+
+class _ChurchPortalAppState extends ConsumerState<ChurchPortalApp> {
+  @override
+  void initState() {
+    super.initState();
+    // Admin switch for error reports (settings/features.errorReporting, ADR-034).
+    // Listened imperatively (with fireImmediately) so boot transitions apply
+    // without rebuilding MaterialApp.router.
+    ref.listenManual<bool?>(
+      errorReportingSwitchProvider,
+      (_, reporting) {
+        if (reporting != null) ErrorReporting.gate.update(reporting);
+      },
+      fireImmediately: true,
+    );
+    // The HTML loading screen waits for the first real content (ADR-038):
+    // tell it once that content has been painted (on the first painted frame).
+    ref.listenManual<bool>(
+      contentReadyProvider,
+      (_, ready) {
+        if (ready) signalContentPainted();
+      },
+      fireImmediately: true,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     if (!kIsWeb && !MotionEnv.isTest) {
       watchNotifyPlanner(ref);
     }
@@ -26,19 +66,9 @@ class ChurchPortalApp extends ConsumerWidget {
     }
     final locale = ref.watch(localeProvider);
     final router = ref.watch(routerProvider);
-    // Admin switch for error reports (settings/features.errorReporting, ADR-034).
-    // update() is idempotent; the switch changes rarely, so rebuilding the
-    // app for it costs nothing in practice.
-    final reporting = ref.watch(errorReportingSwitchProvider);
-    if (reporting != null) ErrorReporting.gate.update(reporting);
-    // The occasion theme in force (manual pick, schedule or Coptic Easter);
-    // `select` keeps the 30 s clock from rebuilding the theme for nothing.
-    final active = ref.watch(activeThemeProvider.select((t) => (t.key, t.palette)));
+    final theme = ref.watch(appThemeDataProvider);
     setDocumentLanguage(locale.languageCode);
     WidgetsBinding.instance.addPostFrameCallback((_) => reapplyActiveDocumentHead());
-    // The HTML loading screen waits for the first real content (ADR-038):
-    // tell it once that content has been painted (on the first painted frame).
-    if (ref.watch(contentReadyProvider)) _signalContentPainted();
     return MaterialApp.router(
       onGenerateTitle: (context) {
         final path = router.routerDelegate.currentConfiguration.uri.path;
@@ -49,7 +79,7 @@ class ChurchPortalApp extends ConsumerWidget {
       locale: locale,
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: appLocalizationsDelegates,
-      theme: buildTheme(locale, palette: active.$2, key: active.$1),
+      theme: theme,
       routerConfig: router,
     );
   }
@@ -58,7 +88,14 @@ class ChurchPortalApp extends ConsumerWidget {
 bool _contentSignalPending = false;
 int _contentSignalGeneration = -1;
 
-void _signalContentPainted() {
+@visibleForTesting
+void signalContentPainted({
+  bool? isWeb,
+  bool? firstFrameRasterized,
+  Future<void>? waitUntilFirstFrameRasterized,
+  void Function(void Function(Duration))? addPostFrameCallback,
+  void Function()? requestVisualUpdate,
+}) {
   if (ContentReady.signalled) return;
   final gen = ContentReady.generation;
   if (_contentSignalPending && _contentSignalGeneration == gen) return;
@@ -66,26 +103,28 @@ void _signalContentPainted() {
   _contentSignalGeneration = gen;
 
   final binding = WidgetsBinding.instance;
-  void scheduleSignal() {
+  final web = isWeb ?? kIsWeb;
+  final rasterized = firstFrameRasterized ?? binding.firstFrameRasterized;
+  final postFrame = addPostFrameCallback ?? binding.addPostFrameCallback;
+  final triggerUpdate = requestVisualUpdate ?? binding.ensureVisualUpdate;
+
+  void finish() {
     if (gen != ContentReady.generation) return;
-    binding.addPostFrameCallback((_) {
-      if (gen != ContentReady.generation) return;
-      _contentSignalPending = false;
-      if (!ContentReady.signalled) ContentReady.signal();
-    });
+    _contentSignalPending = false;
+    if (!ContentReady.signalled) ContentReady.signal();
   }
 
-  if (!kIsWeb || binding.firstFrameRasterized) {
-    scheduleSignal();
+  if (!web || rasterized) {
+    postFrame((_) => finish());
   } else {
-    binding.waitUntilFirstFrameRasterized.then((_) {
+    (waitUntilFirstFrameRasterized ?? binding.waitUntilFirstFrameRasterized).whenComplete(() {
       if (gen != ContentReady.generation) return;
       if (ContentReady.signalled) {
         _contentSignalPending = false;
         return;
       }
-      scheduleSignal();
-      binding.ensureVisualUpdate();
+      postFrame((_) => finish());
+      triggerUpdate();
     });
   }
 }

@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:church_portal/data/image_processing.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/assistant_context.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -285,7 +286,10 @@ void main() {
 
     test('every seeded document has no image', () {
       final seed = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
-      expect([...seed.priests.map((p) => p.displayImage), ...seed.saints.map((s) => s.image)], everyElement(isNull));
+      expect(
+        [...seed.list('priests', Priest.fromMap).map((p) => p.displayImage), ...seed.saints.map((s) => s.image)],
+        everyElement(isNull),
+      );
     });
   });
 

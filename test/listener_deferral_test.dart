@@ -387,10 +387,94 @@ void _registerFeatureToggleTests() {
   });
 }
 
+const _builtInServicesOff = <String, dynamic>{
+  Sections.schedule: false,
+  Sections.meetings: false,
+  Sections.activities: false,
+  Sections.services: false,
+  Sections.customPages: false,
+  Sections.customSections: true,
+};
+
+void _registerEmptyServicesMenuTests() {
+  group('AppShell desktop _ServicesMenu empty-menu hiding', () {
+    for (final route in const ['/', '/section/missing']) {
+      testWidgets('hides servicesMenuButton on desktop $route when built-in routes are off and no nav custom categories exist',
+          (tester) async {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        final repo = _TrackingRepo(
+          _sampleSeed(sections: _builtInServicesOff),
+          customCategories: const [
+            CustomCategory(id: 'cat-hidden', slug: 'hidden', nameAr: 'مخفي', nameEn: 'Hidden', showInNav: false),
+            CustomCategory(id: 'cat-empty', slug: 'empty', nameAr: 'فارغ', nameEn: 'Empty', showInNav: true),
+          ],
+          customEntries: const [
+            CategoryEntry(id: 'ent-hidden', categoryId: 'cat-hidden', titleAr: 'عنصر', titleEn: 'Entry'),
+          ],
+        );
+
+        await tester.pumpWidget(_shellApp(location: route, repo: repo));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('servicesMenuButton')), findsNothing);
+      });
+    }
+
+    testWidgets('shows servicesMenuButton with custom category when built-in routes are off and navigates on tap',
+        (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final repo = _sampleTrackingRepo(sections: _builtInServicesOff);
+
+      await tester.pumpWidget(_shellApp(location: '/', repo: repo));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('servicesMenuButton')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('servicesMenuButton')));
+      await tester.pumpAndSettle();
+      expect(find.text('خدمة الشباب'), findsOneWidget);
+
+      await tester.tap(find.text('خدمة الشباب'));
+      await tester.pumpAndSettle();
+      expect(find.text('SectionStub:youth'), findsOneWidget);
+    });
+
+    testWidgets('on simulated web with built-in routes off, stays hidden without attaching custom listeners until idle resolves',
+        (tester) async {
+      ContentReady.debugIsWebOverride = true;
+      ContentReady.debugAfterIdleOverride = (cb) => cb();
+      addTearDown(ContentReady.resetForTest);
+
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final repo = _sampleTrackingRepo(sections: _builtInServicesOff);
+
+      await tester.pumpWidget(_shellApp(location: '/', repo: repo));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('servicesMenuButton')), findsNothing);
+      expect((repo.categoriesCalls, repo.entriesCalls), (0, 0));
+
+      ContentReady.signal();
+      await tester.pumpAndSettle();
+
+      expect(repo.categoriesCalls, greaterThan(0));
+      expect(repo.entriesCalls, greaterThan(0));
+      expect(find.byKey(const Key('servicesMenuButton')), findsOneWidget);
+    });
+  });
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(CairoTime.ensureInitialized);
   _registerAppShellTests();
+  _registerEmptyServicesMenuTests();
   _registerHomeDeferralTests();
   _registerFeatureToggleTests();
 }

@@ -5,6 +5,7 @@
 import 'dart:convert';
 
 import 'package:church_portal/data/synaxarium_source.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/coptic_calendar.dart';
 import 'package:church_portal/domain/coptic_feasts.dart';
@@ -38,6 +39,7 @@ void main() {
       '2027-09-11': CopticDate(1743, 13, 6), // leap year: 6th day of Nasie
       '2027-09-12': CopticDate(1744, 1, 1), // Nayrouz 1744 on 12 Sep
       '2028-01-07': CopticDate(1744, 4, 28), // Nativity = 28 Kiahk that year
+      '2028-01-08': CopticDate(1744, 4, 29), // Nativity = 29 Kiahk (post-leap)
       '2028-01-20': CopticDate(1744, 5, 11), // Theophany = 11 Touba
     };
     for (final e in known.entries) {
@@ -109,6 +111,27 @@ void main() {
       expect(t.isEveService(cairo(2026, 11, 4, 19)), isTrue);
       expect(t.isEveService(cairo(2026, 11, 4, 7)), isFalse);
     });
+
+    test('Lazarus Saturday, Easter Eve after 18:00 Cairo, and Easter Sunday labels', () {
+      // Coptic Easter 2027 = 2 May (24 Baramouda 1743); Lazarus Saturday = 24 April (16 Baramouda 1743).
+      final lazarusEve = liturgicalDayAt(cairo(2027, 4, 23, 18, 30));
+      expect(lazarusEve.label(arabic: true), 'ليلة سبت لعازر 16 برموده 1743 ش');
+      expect(lazarusEve.label(arabic: false), 'Eve of Lazarus Saturday 16 Baramouda 1743 AM');
+
+      final lazarusDay = liturgicalDayAt(cairo(2027, 4, 24, 10));
+      expect(lazarusDay.label(arabic: true), 'سبت لعازر 16 برموده 1743 ش');
+      expect(lazarusDay.label(arabic: false), 'Lazarus Saturday 16 Baramouda 1743 AM');
+
+      final easterEve = liturgicalDayAt(cairo(2027, 5, 1, 18, 30));
+      expect(easterEve.isEve, isTrue);
+      expect(easterEve.label(arabic: true), 'ليلة عيد القيامة المجيد 24 برموده 1743 ش');
+      expect(easterEve.label(arabic: false), 'Eve of Glorious Resurrection 24 Baramouda 1743 AM');
+
+      final easterDay = liturgicalDayAt(cairo(2027, 5, 2, 10));
+      expect(easterDay.isEve, isFalse);
+      expect(easterDay.label(arabic: true), 'عيد القيامة المجيد 24 برموده 1743 ش');
+      expect(easterDay.label(arabic: false), 'Glorious Resurrection 24 Baramouda 1743 AM');
+    });
   });
 
   group('sunset (NOAA)', () {
@@ -132,6 +155,8 @@ void main() {
       expect(first(d(2026, 9, 27)), contains('Cross'));
       expect(first(d(2027, 1, 7)), contains('Nativity'));
       expect(first(d(2028, 1, 7)), contains('Nativity'));
+      expect(first(d(2028, 1, 8)), contains('Nativity'));
+      expect(copticFeastsOn(d(2028, 1, 8)), hasLength(1));
       expect(first(d(2027, 1, 19)), contains('Theophany'));
       expect(first(d(2028, 1, 20)), contains('Theophany'));
       expect(first(d(2027, 4, 7)), contains('Annunciation'));
@@ -159,6 +184,7 @@ void main() {
       SharedPreferences.setMockInitialValues({SynaxariumSource.storeKey: file('2026-11-01')});
       var gets = 0;
       final src = SynaxariumSource(
+        now: () => DateTime.utc(2026, 11, 4),
         client: MockClient((r) async {
           gets++;
           return http.Response.bytes(utf8.encode(file('2026-11-04')), 200);
@@ -175,6 +201,7 @@ void main() {
       SharedPreferences.setMockInitialValues({SynaxariumSource.storeKey: file('2026-11-04')});
       var gets = 0;
       final src = SynaxariumSource(
+        now: () => DateTime.utc(2026, 11, 4),
         client: MockClient((r) async {
           gets++;
           return http.Response('{}', 200);
@@ -188,6 +215,7 @@ void main() {
     test('non-200: the stored copy is returned', () async {
       SharedPreferences.setMockInitialValues({SynaxariumSource.storeKey: file('2026-11-01')});
       final src = SynaxariumSource(
+        now: () => DateTime.utc(2026, 11, 4),
         client: MockClient((r) async => http.Response('down', 503)),
         prefs: SharedPreferences.getInstance,
       );
@@ -202,6 +230,7 @@ void main() {
       var httpGets = 0;
       var fsGets = 0;
       final src = SynaxariumSource(
+        now: () => DateTime.utc(2026, 11, 19),
         client: MockClient((r) async {
           httpGets++;
           return http.Response.bytes(utf8.encode(file('2026-11-18')), 200);

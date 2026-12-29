@@ -178,4 +178,69 @@ void main() {
       }
     });
   });
+
+  group('downscaleYoutubeThumbnailUrl', () {
+    test('rewrites maxresdefault, sddefault, and hqdefault to mqdefault when targetPhysicalPx <= 480', () {
+      for (final variant in ['maxresdefault.jpg', 'sddefault.jpg', 'hqdefault.jpg']) {
+        final input = 'https://i.ytimg.com/vi/dQw4w9WgXcQ/$variant';
+        for (final target in [1, 64, 128, 220, 440, 480]) {
+          expect(
+            downscaleYoutubeThumbnailUrl(input, targetPhysicalPx: target),
+            'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
+            reason: '$variant @ ${target}px',
+          );
+        }
+      }
+      expect(
+        resolveMediaUrl('https://i.ytimg.com/vi/abc_123-XYZ/maxresdefault.jpg', targetPhysicalPx: 64),
+        'https://i.ytimg.com/vi/abc_123-XYZ/mqdefault.jpg',
+      );
+      expect(
+        downscaleYoutubeThumbnailUrl('https://I.YTIMG.COM/vi/abc_123-XYZ/maxresdefault.jpg', targetPhysicalPx: 220),
+        'https://i.ytimg.com/vi/abc_123-XYZ/mqdefault.jpg',
+      );
+    });
+
+    test('preserves query parameters and fragments when rewriting', () {
+      expect(
+        downscaleYoutubeThumbnailUrl(
+          'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg?sqp=-oaymwEm&rs=AOn4CL#thumb',
+          targetPhysicalPx: 480,
+        ),
+        'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg?sqp=-oaymwEm&rs=AOn4CL#thumb',
+      );
+    });
+
+    test('leaves URL unchanged when targetPhysicalPx is null, non-positive, or > 480', () {
+      const input = 'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg';
+      for (final target in [null, 0, -1, 481, 640, 1280]) {
+        expect(
+          downscaleYoutubeThumbnailUrl(input, targetPhysicalPx: target),
+          input,
+          reason: 'target=$target',
+        );
+      }
+      expect(resolveMediaUrl(input), input);
+      expect(resolveMediaUrl(input, targetPhysicalPx: 481), input);
+    });
+
+    test('leaves non-YouTube URLs and unsupported i.ytimg.com paths/variants unchanged', () {
+      for (final url in [
+        'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
+        'https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg',
+        'https://i.ytimg.com/vi/dQw4w9WgXcQ/0.jpg',
+        'https://i.ytimg.com/vi_webp/dQw4w9WgXcQ/maxresdefault.webp',
+        'https://i.ytimg.com/an_webp/dQw4w9WgXcQ/maxresdefault.jpg',
+        'https://i.ytimg.com/vi/bad/path/maxresdefault.jpg',
+        'http://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg',
+        'https://i.ytimg.com:8443/vi/dQw4w9WgXcQ/maxresdefault.jpg',
+        'https://user@i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg',
+        'https://img.youtube.com/vi/dQw4w9WgXcQ/maxresdefault.jpg',
+        'https://st-takla.org/Gallery/Saint-Moses.jpg',
+        '/media/priests/abouna.webp',
+      ]) {
+        expect(downscaleYoutubeThumbnailUrl(url, targetPhysicalPx: 64), url, reason: url);
+      }
+    });
+  });
 }

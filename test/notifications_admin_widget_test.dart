@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/push.dart';
@@ -79,39 +80,55 @@ class _FakeAdminRepo extends AdminBackend {
   }
 }
 
-class _FakePushEnv extends PushEnv {
+class _FakePushEnv extends PushEnv implements WebPushBridge {
   int shown = 0;
+  int refreshCalls = 0;
+  final bool supported;
+  String currentPermission;
+  final String? nextPermission;
+  final bool showResult;
+
+  _FakePushEnv({
+    this.supported = true,
+    this.currentPermission = 'granted',
+    this.nextPermission,
+    this.showResult = true,
+  });
+
   @override
-  bool get isSupported => true;
+  bool get isSupported => supported;
   @override
-  String get permission => 'granted';
+  String get permission => currentPermission;
   @override
-  Future<String> requestPermission() async => 'granted';
-  @override
-  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async {
-    shown++;
-    return true;
+  Future<String> refreshPermission() async {
+    refreshCalls++;
+    if (nextPermission != null) currentPermission = nextPermission!;
+    return currentPermission;
   }
   @override
-  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'test_token';
+  Future<String> requestPermission() async => currentPermission;
   @override
-  Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'test_token';
+  Future<bool> showLocalNotification(WebPushNotificationPayload payload) async {
+    shown++;
+    return showResult;
+  }
+  @override
+  Future<String?> enableAndGetToken(WebPushTokenRequest request) async => 'test_token';
+  @override
+  Future<String?> getWebToken(WebPushTokenRequest request) async => 'test_token';
   @override
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
   @override
-  Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
+  Future<bool> showSwTestNotification([
+    WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
+  ]) async =>
+      true;
   @override
   Future<List<WebInboxItem>> readInbox() async => const [];
   @override
   Future<bool> clearInbox() async => true;
   @override
-  Future<bool> syncQuietHours({
-    required bool enabled,
-    required String start,
-    required String end,
-    bool remindersRespectQuietHours = false,
-  }) async =>
-      true;
+  Future<bool> syncQuietHours(PushPrefs prefs) async => true;
   @override
   Stream<String> get deepLinks => const Stream.empty();
   @override
@@ -190,7 +207,7 @@ void main() {
     repo.dispose();
   });
 
-  Future<void> pump(WidgetTester tester, {Size size = const Size(1000, 4000), String role = 'owner', PushEnv? env, double textScale = 1}) async {
+  Future<void> pump(WidgetTester tester, {Size size = const Size(1000, 4000), String role = 'owner', _FakePushEnv? env, double textScale = 1}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -198,7 +215,7 @@ void main() {
     await tester.pumpWidget(_app(
       env == null
           ? AppAndNotificationsScreen(repo: repo, role: role)
-          : NotificationsAdminSection(repo: repo, role: role, pushEnv: env),
+          : NotificationsAdminSection(repo: repo, role: role, pushEnv: env, webPushBridge: env),
       textScale: textScale,
     ));
     await tester.pumpAndSettle();
@@ -827,5 +844,32 @@ void main() {
     expect(repo.saves['settings/notifications'] ?? const [], isEmpty);
     expect((repo.docs['settings/notifications']!['sentLog'] as List), hasLength(2));
     expect(find.textContaining('عدّل مشرف آخر هذا العنصر'), findsOneWidget);
+  });
+
+  testWidgets('test on this device checks actual permission instead of claiming blocked when granted (#43)',
+      (tester) async {
+    final envGranted = _FakePushEnv(
+      supported: true,
+      currentPermission: 'granted',
+      showResult: false,
+    );
+    await pump(tester, env: envGranted);
+    await tapKey(tester, 'addScheduledPush');
+    await tapKey(tester, 'test-device');
+    expect(envGranted.refreshCalls, 1);
+    expect(find.text('هذا المتصفح لا يعرض إشعارات تجريبية.'), findsOneWidget);
+    expect(find.textContaining('الإشعارات مرفوضة'), findsNothing);
+
+    final envDenied = _FakePushEnv(
+      supported: true,
+      currentPermission: 'default',
+      nextPermission: 'denied',
+      showResult: false,
+    );
+    await pump(tester, env: envDenied);
+    await tapKey(tester, 'addScheduledPush');
+    await tapKey(tester, 'test-device');
+    expect(envDenied.refreshCalls, 1);
+    expect(find.textContaining('الإشعارات مرفوضة'), findsOneWidget);
   });
 }

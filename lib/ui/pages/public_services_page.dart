@@ -8,6 +8,7 @@ import '../../core/theme.dart';
 import '../../domain/bidi.dart';
 import '../../domain/booking_policy.dart';
 import '../../domain/contact_categories.dart';
+import '../../domain/custom_content.dart' show BuiltInSections;
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
@@ -65,74 +66,103 @@ class PublicServicesPage extends ConsumerWidget {
   final String? highlightId;
   const PublicServicesPage({super.key, this.highlightId});
 
+  List<Widget> _buildFacilitySlivers(
+    BuildContext context, {
+    required List<Facility> fullCards,
+    required List<Facility> compactItems,
+    required String? hallRoute,
+    required double maxWidth,
+    required bool eager,
+  }) {
+    return [
+      if (fullCards.isNotEmpty)
+        SliverResponsiveGrid(
+          maxWidth: maxWidth,
+          equalRowHeights: true,
+          eager: eager,
+          itemCount: fullCards.length,
+          itemBuilder: (context, i) {
+            final f = fullCards[i];
+            return HighlightTarget(
+              highlighted: highlightId != null && highlightId == f.id,
+              child: _FacilityCard(f, hallBookingRoute: f.type == 'halls' ? hallRoute : null),
+            );
+          },
+        ),
+      if (compactItems.isNotEmpty) ...[
+        if (fullCards.isNotEmpty) const SliverToBoxAdapter(child: SizedBox(height: Space.l)),
+        SliverToBoxAdapter(
+          child: SectionTitle(
+            context.tr('otherFacilities'),
+            key: const Key('otherFacilitiesHeading'),
+            icon: Icons.apps_rounded,
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: Wrap(
+            key: const Key('otherFacilitiesPills'),
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final f in compactItems)
+                HighlightTarget(
+                  highlighted: highlightId != null && highlightId == f.id,
+                  child: _CompactFacilityPill(f),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final contactFormOn = ref.watch(featuresProvider.select((f) => f.enabled(Sections.contactForm)));
     final weddingBookingOff = ref.watch(featuresProvider.select((f) => f.weddingBookingOff));
+    final facilitiesAsync = ref.watch(facilitiesProvider);
+    final items = facilitiesAsync.value;
+    final linked = (items == null ? !facilitiesAsync.hasError : items.isEmpty)
+        ? linkedBuiltInState(ref, BuiltInSections.services)
+        : (waiting: false, hasPages: false);
+    final hasHalls = contactFormOn && (items?.any((f) => f.type == 'halls') ?? false);
+    final hallRoute = hasHalls ? _resolveHallsRoute(ref, weddingBookingOff) : null;
+    final eager = (highlightId ?? '').isNotEmpty;
+    final fullCards = <Facility>[];
+    final compactItems = <Facility>[];
+    if (items != null) {
+      for (final f in items) {
+        final route = f.type == 'halls' ? hallRoute : null;
+        if (_isCompactFacility(context, f, hasHallRoute: route != null)) {
+          compactItems.add(f);
+        } else {
+          fullCards.add(f);
+        }
+      }
+    }
     return PageBody(
-      eager: (highlightId ?? '').isNotEmpty,
+      eager: eager,
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.services,
           title: context.tr('publicServices'),
           subtitle: context.tr('dir_services'),
           icon: Icons.volunteer_activism_rounded),
-      children: [
-        const PageIntro(pageKey: CustomizablePages.services),
-        AsyncSection<List<Facility>>(
-          provider: facilitiesProvider,
-          retry: facilitiesProvider,
+      sliverBuilder: (context, maxWidth) => [
+        sliverBox(const PageIntro(pageKey: CustomizablePages.services), revealKey: 'services-intro'),
+        ...asyncSlivers<List<Facility>>(
+          value: facilitiesAsync,
+          linked: linked,
+          onRetry: () => ref.invalidate(facilitiesProvider),
           header: SectionTitle(context.tr('facilities'), icon: Icons.domain_rounded),
           isEmpty: (d) => d.isEmpty,
-          builder: (context, items) {
-            final hasHalls = contactFormOn && items.any((f) => f.type == 'halls');
-            final hallRoute = hasHalls ? _resolveHallsRoute(ref, weddingBookingOff) : null;
-            final fullCards = <Facility>[];
-            final compactItems = <Facility>[];
-            for (final f in items) {
-              final route = f.type == 'halls' ? hallRoute : null;
-              if (_isCompactFacility(context, f, hasHallRoute: route != null)) {
-                compactItems.add(f);
-              } else {
-                fullCards.add(f);
-              }
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (fullCards.isNotEmpty)
-                  ResponsiveGrid(
-                    equalRowHeights: true,
-                    children: [
-                      for (final f in fullCards)
-                        HighlightTarget(
-                          highlighted: highlightId != null && highlightId == f.id,
-                          child: _FacilityCard(f, hallBookingRoute: f.type == 'halls' ? hallRoute : null),
-                        ),
-                    ],
-                  ),
-                if (compactItems.isNotEmpty) ...[
-                  if (fullCards.isNotEmpty) const SizedBox(height: Space.l),
-                  SectionTitle(
-                    context.tr('otherFacilities'),
-                    key: const Key('otherFacilitiesHeading'),
-                    icon: Icons.apps_rounded,
-                  ),
-                  Wrap(
-                    key: const Key('otherFacilitiesPills'),
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      for (final f in compactItems)
-                        HighlightTarget(
-                          highlighted: highlightId != null && highlightId == f.id,
-                          child: _CompactFacilityPill(f),
-                        ),
-                    ],
-                  ),
-                ],
-              ],
-            );
-          },
+          data: (_) => _buildFacilitySlivers(
+            context,
+            fullCards: fullCards,
+            compactItems: compactItems,
+            hallRoute: hallRoute,
+            maxWidth: maxWidth,
+            eager: eager,
+          ),
         ),
       ],
     );

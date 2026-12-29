@@ -451,6 +451,39 @@ bool _liturgyInSeasonIndexed(
   return _hasVisibleWeekdayInWindowIndexed(l, s, index, overlappingByKey, crossCheck);
 }
 
+/// Pre-indexed seasonal suppression context for checking whether undated
+/// seasonal services are held on a given Cairo day without re-scanning
+/// [seasons] or rebuilding [ScheduleIndex] on every step.
+class SeasonalSuppressionContext {
+  final ScheduleIndex index;
+  final Map<String, List<Season>> visibleSeasonsByKey;
+
+  SeasonalSuppressionContext({
+    required Iterable<Liturgy> all,
+    required Iterable<Season> seasons,
+    DateTime? now,
+    ScheduleIndex? index,
+  })  : index = index ?? ScheduleIndex(liturgies: all, seasons: seasons),
+        visibleSeasonsByKey = _groupActiveSeasonsByKey(visibleSeasonsFor(seasons, now: now));
+}
+
+/// Whether the undated seasonal service [l] of [s] is held on the Cairo day
+/// [dayStart], checking same-season dated overrides (ADR-043/045/050) and
+/// cross-season suppression (ADR-054) against seasons visible at `now`.
+bool seasonalServiceHeldOn(
+  Liturgy l,
+  Season s,
+  tz.TZDateTime dayStart, {
+  required SeasonalSuppressionContext context,
+}) {
+  if (l.seasonKey != s.key) return false;
+  if (l.date == null && l.weekday != null && !_isActiveOnWeekdayDay(l, s, dayStart)) return false;
+  if (l.startMinutes == null && !isSeasonActiveOnDay(s, dayStart)) return false;
+  if (undatedSuppressedOnIndexed(s, l, context.index, dayStart)) return false;
+  if (!l.sample) return true;
+  return _otherSeasonServiceHidingIndexed(l, s, context.index, context.visibleSeasonsByKey, dayStart) == null;
+}
+
 /// A day on which a listed undated sample is NOT held because a real
 /// service of another season ([by]) takes its time (ADR-054).
 class SeasonListException {

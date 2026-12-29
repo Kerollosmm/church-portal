@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../data/admin_repository.dart';
+import '../../domain/admin_serialization.dart';
 import '../../domain/features.dart';
 import '../../domain/revisions.dart';
 import 'admin_action_guard.dart';

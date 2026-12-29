@@ -15,18 +15,23 @@ import '../core/motion_env.dart';
 import '../data/local_notifications.dart';
 import '../data/push_messaging.dart';
 import '../data/readings_store.dart';
+import '../data/synaxarium_source.dart';
+import '../domain/admin_serialization.dart';
 import '../domain/cairo_time.dart';
 import '../domain/daily_verse.dart';
 import '../domain/features.dart';
 import '../domain/models.dart';
 import '../domain/notify_plan.dart';
 import '../domain/readings.dart';
+import '../domain/reminder_reconciliation.dart';
 import '../domain/reminders.dart';
-import '../domain/schedule.dart';
 import '../domain/season_preset.dart';
 import '../domain/season_verses.dart';
 import '../domain/today.dart';
 import 'providers.dart';
+
+export '../domain/reminder_reconciliation.dart'
+    show computeLiturgyOccurrences, computeMeetingOccurrences;
 
 /// SharedPreferences key for the local notification plan JSON list.
 const notifyPlanStorageKey = 'church_portal_notify_plan';
@@ -81,46 +86,12 @@ Future<List<PlannedNotification>> loadStoredPlan({SharedPreferences? prefs}) asy
   }
 }
 
-/// Computes liturgy occurrences for up to 60 days in Cairo time.
-List<LiturgyOccurrence> computeLiturgyOccurrences(
-  List<Liturgy> liturgies,
-  List<Season> seasons,
-  tz.TZDateTime cNow,
-) =>
-    occurrencesForDayRange(
-      liturgies: liturgies,
-      seasons: seasons,
-      startDay: cNow,
-      dayCount: 60,
-      startOffset: 0,
-      now: cNow,
-    );
-
-/// Computes meeting occurrences for up to 60 days in Cairo time.
-List<MeetingOccurrence> computeMeetingOccurrences(
-  List<Meeting> meetings,
-  tz.TZDateTime cNow,
-) {
-  final list = <MeetingOccurrence>[];
-  for (final m in meetings) {
-    if (m.weekday == null) continue;
-    for (var d = 0; d < 60; d++) {
-      final targetDay = CairoTime.at(cNow.year, cNow.month, cNow.day + d);
-      if (m.weekday == targetDay.weekday &&
-          isWithinValidityDates(m.validFrom, m.validUntil, targetDay)) {
-        final sMin = parseHm(m.start) ?? 0;
-        final eMin = parseHm(m.end) ?? (sMin + 60);
-        list.add(MeetingOccurrence(
-          m,
-          CairoTime.at(targetDay.year, targetDay.month, targetDay.day, sMin),
-          CairoTime.at(targetDay.year, targetDay.month, targetDay.day, eMin),
-          d,
-        ));
-      }
-    }
-  }
-  return list;
-}
+/// Returns the 60 Cairo ISO date strings (`YYYY-MM-DD`) swept by
+/// [computeLiturgyOccurrences]: `[cNow .. cNow + 59 days]`.
+Set<String> plannedLiturgyDaysWindow(tz.TZDateTime cNow, {int dayCount = 60}) => {
+      for (var d = 0; d < dayCount; d++)
+        isoDate(CairoTime.at(cNow.year, cNow.month, cNow.day + d)),
+    };
 
 /// Reads cached readings for the rolling 9-day window from storage.
 Map<String, DayReadings> loadCachedReadingsFromStorage(
@@ -150,6 +121,7 @@ class PlannerSnapshot {
   final DailyVerseConfig verseConfig;
   final List<Verse> verses;
   final List<Liturgy> liturgies;
+  final bool liturgiesLoaded;
   final List<Meeting> meetings;
   final List<Season> seasons;
 
@@ -161,6 +133,7 @@ class PlannerSnapshot {
     required this.verseConfig,
     required this.verses,
     required this.liturgies,
+    this.liturgiesLoaded = true,
     required this.meetings,
     required this.seasons,
   });
@@ -180,6 +153,7 @@ class PlannerSnapshot {
                 })
             .toList(),
         'liturgies': liturgies.map(_liturgyToMap).toList(),
+        'liturgiesLoaded': liturgiesLoaded,
         'meetings': meetings.map(_meetingToMap).toList(),
         'seasons': seasons.map(_seasonToMap).toList(),
       };
@@ -190,6 +164,14 @@ class PlannerSnapshot {
 
     final featuresJson = json['features'];
     final featuresMap = featuresJson is Map ? Map<String, dynamic>.from(featuresJson) : null;
+
+    final liturgies = (json['liturgies'] as List? ?? const [])
+        .whereType<Map>()
+        .map((m) => Liturgy.fromMap(m['id'] as String? ?? '', Map<String, dynamic>.from(m)))
+        .toList();
+    final liturgiesLoaded = json['liturgiesLoaded'] is bool
+        ? json['liturgiesLoaded'] as bool
+        : liturgies.isNotEmpty;
 
     return PlannerSnapshot(
       savedAt: DateTime.tryParse(json['savedAt'] as String? ?? '') ?? DateTime.now(),
@@ -209,10 +191,8 @@ class PlannerSnapshot {
                 textEn: m['textEn'] as String? ?? '',
               ))
           .toList(),
-      liturgies: (json['liturgies'] as List? ?? const [])
-          .whereType<Map>()
-          .map((m) => Liturgy.fromMap(m['id'] as String? ?? '', Map<String, dynamic>.from(m)))
-          .toList(),
+      liturgies: liturgies,
+      liturgiesLoaded: liturgiesLoaded,
       meetings: (json['meetings'] as List? ?? const [])
           .whereType<Map>()
           .map((m) => Meeting.fromMap(m['id'] as String? ?? '', Map<String, dynamic>.from(m)))
@@ -335,7 +315,7 @@ Map<String, dynamic> _seasonToMap(Season s) => {
     };
 
 /// Saves a snapshot of inputs into SharedPreferences.
-Future<void> savePlannerSnapshot({
+Future<bool> savePlannerSnapshot({
   required SharedPreferences prefs,
   required DateTime now,
   required PushPrefs pushPrefs,
@@ -344,9 +324,10 @@ Future<void> savePlannerSnapshot({
   required DailyVerseConfig verseConfig,
   required List<Verse> verses,
   required List<Liturgy> liturgies,
+  bool liturgiesLoaded = true,
   required List<Meeting> meetings,
   required List<Season> seasons,
-}) async {
+}) {
   final snapshot = PlannerSnapshot(
     savedAt: now,
     pushPrefs: pushPrefs,
@@ -355,10 +336,11 @@ Future<void> savePlannerSnapshot({
     verseConfig: verseConfig,
     verses: verses,
     liturgies: liturgies,
+    liturgiesLoaded: liturgiesLoaded,
     meetings: meetings,
     seasons: seasons,
   );
-  await prefs.setString(notifySnapshotStorageKey, jsonEncode(snapshot.toJson()));
+  return prefs.setString(notifySnapshotStorageKey, jsonEncode(snapshot.toJson()));
 }
 
 /// Loads the stored planner snapshot from SharedPreferences.
@@ -381,7 +363,11 @@ class NotifyPlanner {
   AppLifecycleListener? _lifecycleListener;
   List<PlannedNotification> _currentPlan = const [];
   String? _currentLang;
+  bool? _lastExactAlarmsAllowed;
+  bool? _lastNotificationsEnabled;
+  bool _checkingResumeCapabilities = false;
   bool _hasScheduledOnce = false;
+  bool _pendingPlanPersistence = false;
   bool _isPlanning = false;
   bool _needsAnotherReplan = false;
   bool _disposed = false;
@@ -398,13 +384,37 @@ class NotifyPlanner {
       try {
         _lifecycleListener = AppLifecycleListener(
           onResume: () {
-            if (!MotionEnv.isTest && defaultTargetPlatform == TargetPlatform.iOS) {
-              scheduleReplan(Duration.zero);
+            if (!MotionEnv.isTest) {
+              if (defaultTargetPlatform == TargetPlatform.iOS) {
+                scheduleReplan(Duration.zero);
+              } else if (defaultTargetPlatform == TargetPlatform.android) {
+                unawaited(_reconcileCapabilitiesOnResume());
+              }
             }
             unawaited(_retryPendingTopicSync());
           },
         );
       } catch (_) {}
+    }
+  }
+
+  Future<void> _reconcileCapabilitiesOnResume() async {
+    if (_disposed || _checkingResumeCapabilities) return;
+    _checkingResumeCapabilities = true;
+    try {
+      final notifier = ref.read(localNotifierProvider);
+      final exactAllowed = await notifier.canScheduleExactAlarms();
+      final notificationsEnabled = await notifier.areNotificationsEnabled();
+      if (_disposed) return;
+      if (!_hasScheduledOnce ||
+          _lastExactAlarmsAllowed != exactAllowed ||
+          _lastNotificationsEnabled != notificationsEnabled) {
+        scheduleReplan(Duration.zero);
+      }
+    } catch (_) {
+      // Ignore transient platform probe errors on resume.
+    } finally {
+      _checkingResumeCapabilities = false;
     }
   }
 
@@ -547,7 +557,10 @@ class NotifyPlanner {
         await sp.remove(notifyPlanStorageKey);
         _currentPlan = const [];
         _currentLang = null;
+        _lastExactAlarmsAllowed = null;
+        _lastNotificationsEnabled = null;
         _hasScheduledOnce = false;
+        _pendingPlanPersistence = false;
         return const [];
       }
 
@@ -561,15 +574,20 @@ class NotifyPlanner {
       final reminders = ref.read(userRemindersProvider);
       final verseConfig = ref.read(dailyVerseConfigProvider);
       final verses = ref.read(dailyVersesProvider).value ?? const [];
-      final liturgies = ref.read(liturgiesProvider).value ?? const [];
+      final liturgiesAsync = ref.read(liturgiesProvider);
+      final liturgies = liturgiesAsync.value ?? const [];
       final meetings = ref.read(meetingsProvider).value ?? const [];
       final seasons = ref.read(seasonsProvider).value ?? const [];
       final notifier = ref.read(localNotifierProvider);
 
       final exactAllowed = await notifier.canScheduleExactAlarms();
+      final notificationsEnabled = await notifier.areNotificationsEnabled();
 
       final liturgyOccurrences = computeLiturgyOccurrences(liturgies, seasons, cNow);
       final meetingOccurrences = computeMeetingOccurrences(meetings, cNow);
+      final plannedLiturgyDays = liturgiesAsync.hasValue
+          ? plannedLiturgyDaysWindow(cNow)
+          : null;
 
       final cachedReadings = loadCachedReadingsFromStorage(sp, cNow);
 
@@ -587,16 +605,18 @@ class NotifyPlanner {
         computedFeasts: const [],
         exactAlarmsAllowed: exactAllowed,
         seasons: seasons,
+        plannedLiturgyDays: plannedLiturgyDays,
       );
       final plan = (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS)
           ? capPlanForPlatform(rawPlan, now: effectiveNow, maxPending: iosPendingNotificationCap)
           : rawPlan;
 
+      final encodedPlanJson = jsonEncode(plan.map((n) => n.toJson()).toList());
+      var osUpdated = false;
       if (!_hasScheduledOnce) {
         await notifier.schedulePlan(plan, lang: pushPrefs.lang);
         _hasScheduledOnce = true;
-        final planJson = jsonEncode(plan.map((n) => n.toJson()).toList());
-        await sp.setString(notifyPlanStorageKey, planJson);
+        osUpdated = true;
       } else {
         final diff = diffNotificationPlans(
           _currentPlan,
@@ -606,26 +626,51 @@ class NotifyPlanner {
         );
         if (!diff.isEmpty) {
           await notifier.applyPlanDiff(diff, lang: pushPrefs.lang);
-          final planJson = jsonEncode(plan.map((n) => n.toJson()).toList());
-          await sp.setString(notifyPlanStorageKey, planJson);
+          osUpdated = true;
         }
       }
 
-      await savePlannerSnapshot(
-        prefs: sp,
-        now: effectiveNow,
-        pushPrefs: pushPrefs,
-        features: features,
-        reminders: reminders,
-        verseConfig: verseConfig,
-        verses: verses,
-        liturgies: liturgies,
-        meetings: meetings,
-        seasons: seasons,
-      );
+      final prevPlanRaw = sp.getString(notifyPlanStorageKey);
+      final initialSnapshotRaw = sp.getString(notifySnapshotStorageKey);
+      final mustPersistPlan = osUpdated || _pendingPlanPersistence || prevPlanRaw != encodedPlanJson;
+      Future<bool> writeSnapshot() => savePlannerSnapshot(
+            prefs: sp,
+            now: effectiveNow,
+            pushPrefs: pushPrefs,
+            features: features,
+            reminders: reminders,
+            verseConfig: verseConfig,
+            verses: verses,
+            liturgies: liturgies,
+            liturgiesLoaded: liturgiesAsync.hasValue,
+            meetings: meetings,
+            seasons: seasons,
+          );
+
+      if (mustPersistPlan) {
+        final persisted = await _persistPlanAndSnapshot(
+          prefs: sp,
+          planJson: encodedPlanJson,
+          previousPlanRaw: prevPlanRaw,
+          initialSnapshotRaw: initialSnapshotRaw,
+          saveSnapshot: writeSnapshot,
+        );
+        _pendingPlanPersistence = !persisted;
+      } else {
+        ++_notifyPersistSeq;
+        var snapshotSaved = false;
+        try {
+          snapshotSaved = await writeSnapshot();
+        } catch (_) {
+          snapshotSaved = false;
+        }
+        _pendingPlanPersistence = !snapshotSaved;
+      }
 
       _currentPlan = plan;
       _currentLang = pushPrefs.lang;
+      _lastExactAlarmsAllowed = exactAllowed;
+      _lastNotificationsEnabled = notificationsEnabled;
       return plan;
     } finally {
       _isPlanning = false;
@@ -656,11 +701,14 @@ void notificationReplenishCallbackDispatcher() {
 }
 
 /// Prefetches the 11-day Cairo window (yesterday through +9 days) of Katameros
-/// readings and prunes days older than yesterday in Africa/Cairo time.
+/// readings, warms today's Synaxarium cache over Hosting (without Firestore in
+/// the background isolate), and prunes days older than yesterday in Africa/Cairo time.
 Future<bool> executeReadingsPrefetchTask({
   DateTime? now,
   ReadingsStore? store,
   @visibleForTesting ReadingsStore Function()? storeFactory,
+  SynaxariumSource? synaxariumSource,
+  @visibleForTesting SynaxariumSource Function()? synaxariumSourceFactory,
 }) async {
   CairoTime.ensureInitialized();
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
@@ -670,12 +718,33 @@ Future<bool> executeReadingsPrefetchTask({
   final target = store ?? (storeFactory ?? ReadingsStore.new)();
   try {
     await target.prefetchUpcomingDays(todayCairo: now);
+    final todayCairo = CairoTime.fromInstant(now ?? DateTime.now());
+    try {
+      final synaxarium = synaxariumSource ??
+          (synaxariumSourceFactory != null
+              ? synaxariumSourceFactory()
+              : SynaxariumSource(
+                  client: ownsStore ? target.httpClient : null,
+                  allowFirestoreFallback: false,
+                  now: () => todayCairo,
+                ));
+      await synaxarium.load(todayCairo);
+    } catch (e) {
+      debugPrint('Background synaxarium prefetch failed: $e');
+    }
   } finally {
     if (ownsStore) {
       target.close();
     }
   }
   return true;
+}
+
+Future<bool> _isSnapshotUnchanged(SharedPreferences sp, String initialSnapshotRaw) async {
+  try {
+    await sp.reload();
+  } catch (_) {}
+  return sp.getString(notifySnapshotStorageKey) == initialSnapshotRaw;
 }
 
 /// Executes daily replenishment check and re-schedules local notifications if needed.
@@ -695,27 +764,72 @@ Future<bool> executeReplenishmentTask({
     return true;
   }
 
+  try {
+    await sp.reload();
+  } catch (_) {}
+
+  final previousPlanRaw = sp.getString(notifyPlanStorageKey);
   final currentPlan = await loadStoredPlan(prefs: sp);
-
-  // If we still have >= 4 future days scheduled, no replenishment is needed.
-  if (!needsReplenishment(currentPlan, effectiveNow, minRemainingDays: 4)) {
-    return true;
-  }
-
+  final initialSnapshotRaw = sp.getString(notifySnapshotStorageKey);
   final snapshot = await loadPlannerSnapshot(prefs: sp);
-  if (snapshot == null) {
+  if (snapshot == null || initialSnapshotRaw == null) {
     return true;
   }
+
+  final offered = snapshot.features.pushSettings.offered.toSet();
+  final enabledLocalTypes = snapshot.pushPrefs.types
+      .where((t) => isLocalOwned(t, 'app') && offered.contains(t))
+      .toSet();
 
   final cNow = CairoTime.fromInstant(effectiveNow);
   final liturgyOccurrences = computeLiturgyOccurrences(snapshot.liturgies, snapshot.seasons, cNow);
   final meetingOccurrences = computeMeetingOccurrences(snapshot.meetings, cNow);
-  final cachedReadings = loadCachedReadingsFromStorage(sp, cNow);
+  final plannedLiturgyDays = snapshot.liturgiesLoaded ? plannedLiturgyDaysWindow(cNow) : null;
 
-  // The worker runs in its own isolate: the plugin there has not been initialised yet.
+  // The worker runs in its own isolate: initialize lazily only if needed.
   final localNotifier = notifier ?? LocalNotifier();
-  if (notifier == null) await localNotifier.initialize();
-  final exactAllowed = await localNotifier.canScheduleExactAlarms();
+  var notifierInitialized = notifier != null;
+  bool? cachedExactAllowed;
+  Future<bool> getExactAllowed() async {
+    if (cachedExactAllowed != null) return cachedExactAllowed!;
+    if (!notifierInitialized) {
+      await localNotifier.initialize();
+      notifierInitialized = true;
+    }
+    return cachedExactAllowed = await localNotifier.canScheduleExactAlarms();
+  }
+
+  final hasTightOneOff = snapshot.reminders.any((r) {
+    if (r.every) return false;
+    final remFire = r.startsAt.subtract(Duration(minutes: r.lead));
+    final delta = remFire.difference(effectiveNow);
+    return delta > Duration.zero && delta < const Duration(minutes: 10);
+  });
+  final exactForCheck = hasTightOneOff ? await getExactAllowed() : true;
+
+  // If enabled daily types and reminders still satisfy the horizon and no
+  // active season boundary was crossed since the last plan, skip rescheduling.
+  if (!needsReplenishment(
+    currentPlan,
+    effectiveNow,
+    minRemainingDays: 4,
+    enabledTypes: enabledLocalTypes,
+    reminders: snapshot.reminders,
+    reminderSources: snapshot.features.pushSettings.reminderSources,
+    seasons: snapshot.seasons,
+    lastPlannedAt: snapshot.savedAt,
+    features: snapshot.features,
+    liturgies: liturgyOccurrences,
+    plannedLiturgyDays: plannedLiturgyDays,
+    meetings: meetingOccurrences,
+    dayEvents: snapshot.features.dayEvents,
+    exactAlarmsAllowed: exactForCheck,
+  )) {
+    return true;
+  }
+
+  final cachedReadings = loadCachedReadingsFromStorage(sp, cNow);
+  final exactAllowed = await getExactAllowed();
 
   final rawPlan = planNotifications(
     now: effectiveNow,
@@ -731,15 +845,90 @@ Future<bool> executeReplenishmentTask({
     computedFeasts: const [],
     exactAlarmsAllowed: exactAllowed,
     seasons: snapshot.seasons,
+    plannedLiturgyDays: plannedLiturgyDays,
   );
   final newPlan = (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS)
       ? capPlanForPlatform(rawPlan, now: effectiveNow, maxPending: iosPendingNotificationCap)
       : rawPlan;
 
+  // Abort if a foreground replan updated the snapshot while initializing/probing.
+  if (!await _isSnapshotUnchanged(sp, initialSnapshotRaw)) {
+    return true;
+  }
+
   await localNotifier.schedulePlan(newPlan, lang: snapshot.pushPrefs.lang);
 
-  final planJson = jsonEncode(newPlan.map((n) => n.toJson()).toList());
-  await sp.setString(notifyPlanStorageKey, planJson);
+  // Do not overwrite a newer snapshot or plan saved by a foreground replan while
+  // schedulePlan was in flight.
+  if (!await _isSnapshotUnchanged(sp, initialSnapshotRaw)) {
+    return true;
+  }
 
-  return true;
+  final planJson = jsonEncode(newPlan.map((n) => n.toJson()).toList());
+  return _persistPlanAndSnapshot(
+    prefs: sp,
+    planJson: planJson,
+    previousPlanRaw: previousPlanRaw,
+    initialSnapshotRaw: initialSnapshotRaw,
+    saveSnapshot: () => savePlannerSnapshot(
+      prefs: sp,
+      now: effectiveNow,
+      pushPrefs: snapshot.pushPrefs,
+      features: snapshot.features,
+      reminders: snapshot.reminders,
+      verseConfig: snapshot.verseConfig,
+      verses: snapshot.verses,
+      liturgies: snapshot.liturgies,
+      liturgiesLoaded: snapshot.liturgiesLoaded,
+      meetings: snapshot.meetings,
+      seasons: snapshot.seasons,
+    ),
+  );
+}
+
+int _notifyPersistSeq = 0;
+
+/// Atomically persists [planJson] followed by [saveSnapshot], rolling back
+/// [notifyPlanStorageKey] to [previousPlanRaw] on snapshot failure ONLY when no
+/// other commit modified storage or incremented [_notifyPersistSeq].
+Future<bool> _persistPlanAndSnapshot({
+  required SharedPreferences prefs,
+  required String planJson,
+  required String? previousPlanRaw,
+  required String? initialSnapshotRaw,
+  required Future<bool> Function() saveSnapshot,
+}) async {
+  final mySeq = ++_notifyPersistSeq;
+  var planSaved = false;
+  try {
+    planSaved = await prefs.setString(notifyPlanStorageKey, planJson);
+  } catch (_) {
+    planSaved = false;
+  }
+  if (!planSaved) return false;
+
+  var snapshotSaved = false;
+  try {
+    snapshotSaved = await saveSnapshot();
+  } catch (_) {
+    snapshotSaved = false;
+  }
+  if (snapshotSaved) return true;
+
+  try {
+    await prefs.reload();
+  } catch (_) {}
+  final ownedByThisCommit = _notifyPersistSeq == mySeq &&
+      prefs.getString(notifyPlanStorageKey) == planJson &&
+      prefs.getString(notifySnapshotStorageKey) == initialSnapshotRaw;
+  if (ownedByThisCommit) {
+    try {
+      if (previousPlanRaw == null) {
+        await prefs.remove(notifyPlanStorageKey);
+      } else {
+        await prefs.setString(notifyPlanStorageKey, previousPlanRaw);
+      }
+    } catch (_) {}
+  }
+  return false;
 }

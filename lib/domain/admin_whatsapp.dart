@@ -1,6 +1,7 @@
 import 'cairo_time.dart';
 import 'features.dart';
 import 'models.dart';
+import 'season_mode.dart' show inclusiveSeasonEndDate;
 import 'season_schedule_templates.dart';
 import 'share.dart';
 import 'time_format.dart';
@@ -176,7 +177,7 @@ String _speakerTopicFromMap(Map<String, dynamic> data, {required bool arabic}) =
 
 String _seasonDateRange(DateTime? startsAt, DateTime? endsAt, {required bool arabic}) {
   final sDay = startsAt == null ? null : CairoTime.calendarDate(startsAt);
-  final eDay = endsAt == null ? null : CairoTime.calendarDate(endsAt);
+  final eDay = endsAt == null ? null : inclusiveSeasonEndDate(endsAt);
   if (sDay == null && eDay == null) return '';
   if (sDay != null && eDay != null) {
     final sLabel = formatDate(sDay, arabic: arabic);

@@ -8,6 +8,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/pages/not_found_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -223,5 +224,43 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(router.routerDelegate.currentConfiguration.uri.path, '/notifications');
+  });
+
+  _registerEmptyServicesResponsiveTests();
+}
+
+void _registerEmptyServicesResponsiveTests() {
+  const servicesOff = <String, bool>{
+    Sections.schedule: false,
+    Sections.meetings: false,
+    Sections.activities: false,
+    Sections.services: false,
+    Sections.customPages: false,
+    Sections.customSections: true,
+    Sections.assistant: false,
+  };
+
+  testWidgets('RTL/LTR shell has zero overflow and hides empty Church services menu across 320/400/1400 viewports',
+      (tester) async {
+    final seed = _seedWith(servicesOff);
+    for (final locale in const [Locale('ar'), Locale('en')]) {
+      final isAr = locale.languageCode == 'ar';
+      for (final size in const [Size(320, 800), Size(400, 844), Size(1400, 900)]) {
+        await _pump(tester, seed, size: size, locale: locale);
+        expect(tester.takeException(), isNull, reason: '${locale.languageCode} $size');
+        expect(find.byKey(const Key('servicesMenuButton')), findsNothing, reason: '${locale.languageCode} $size');
+        if (size.width < 1000) {
+          await tester.tap(find.byTooltip(isAr ? 'القائمة' : 'Menu'));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: 'drawer ${locale.languageCode} $size');
+          final drawer = find.byType(Drawer);
+          expect(
+            find.descendant(of: drawer, matching: find.text(isAr ? 'خدمات الكنيسة' : 'Church services')),
+            findsNothing,
+            reason: 'drawer services group ${locale.languageCode} $size',
+          );
+        }
+      }
+    }
   });
 }

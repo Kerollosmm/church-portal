@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:church_portal/app.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
@@ -137,7 +138,7 @@ void _registerHeroPolicyAndVespersUnitTests() {
         nowProvider.overrideWithValue(AsyncData(DateTime.utc(2027, 4, 24, 16, 1))),
       ]);
       addTearDown(c.dispose);
-      await c.listen(featuresStreamProvider.future, (_, _) {}).read();
+      c.listen(featuresStreamProvider, (_, _) {});
       expect(c.read(featuresProvider).heroMotion, isTrue);
       expect(c.read(activeThemeProvider).key, ThemePresets.holyWeek);
       expect(c.read(activeThemeProvider).allowsHeroMotion, isFalse);
@@ -154,7 +155,7 @@ void _registerHeroPolicyAndVespersUnitTests() {
           nowProvider.overrideWithValue(AsyncData(utc)),
         ]);
         addTearDown(c.dispose);
-        await c.listen(featuresStreamProvider.future, (_, _) {}).read();
+        c.listen(featuresStreamProvider, (_, _) {});
         return c.read(activeThemeProvider).key;
       }
 

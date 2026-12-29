@@ -633,12 +633,18 @@ ThemeData buildTheme(Locale locale,
       ),
     ),
     switchTheme: SwitchThemeData(
-      thumbColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected) ? oc.switchOnThumb : oc.switchOffThumb),
-      trackColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected) ? oc.switchOnTrack : oc.switchOffTrack),
-      trackOutlineColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected) ? Colors.transparent : oc.switchOffThumb),
+      thumbColor: WidgetStateProperty.fromMap(<WidgetStatesConstraint, Color?>{
+        WidgetState.selected: oc.switchOnThumb,
+        WidgetState.any: oc.switchOffThumb,
+      }),
+      trackColor: WidgetStateProperty.fromMap(<WidgetStatesConstraint, Color?>{
+        WidgetState.selected: oc.switchOnTrack,
+        WidgetState.any: oc.switchOffTrack,
+      }),
+      trackOutlineColor: WidgetStateProperty.fromMap(<WidgetStatesConstraint, Color?>{
+        WidgetState.selected: Colors.transparent,
+        WidgetState.any: oc.switchOffThumb,
+      }),
     ),
     chipTheme: base.chipTheme.copyWith(
       selectedColor: oc.barEdge ?? oc.bar,

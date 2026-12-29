@@ -510,7 +510,9 @@ void _registerSingleDocDataReadTests() {
       db.docs['settings/church'] = _FakeDocRef('settings/church', getData: {'nameAr': 'كنيسة'});
       final repo = FirestoreRepository(db, SeedData(const {}));
       final received = <List<Priest>>[];
-      final sub = repo.priests().listen(received.add);
+      final sub = repo
+          .watchCollection('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order))
+          .listen(received.add);
 
       final doc1 = _CountingQueryDoc('p1', {
         'nameAr': 'أبونا',

@@ -11,6 +11,7 @@ import 'dart:ui' show Tristate;
 import 'package:church_portal/core/document_lang.dart' show kCanonicalOrigin;
 import 'package:church_portal/core/l10n.dart';
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
@@ -37,6 +38,7 @@ import 'package:church_portal/ui/pages/category_page.dart' show CustomPageCard;
 import 'package:church_portal/ui/pages/contact_page.dart' show resetContactRateLimiterForTest;
 import 'package:church_portal/ui/pages/custom_page.dart' show CustomPageView, PageBlockView;
 import 'package:church_portal/ui/widgets/cards.dart' show NextMassCard;
+import 'package:church_portal/ui/pages/not_found_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/feature_gate.dart';
 import 'package:church_portal/ui/widgets/golden.dart' show Reveal;
@@ -88,7 +90,7 @@ const _pages = [
 ];
 
 /// Seed data plus custom categories / pages; records contact submissions.
-class _Repo extends SeedRepository {
+class _Repo extends SeedRepository with ContactSubmitService {
   _Repo([Map<String, bool> sections = const {}]) : super(_seed(sections));
   final sent = <Map<String, dynamic>>[];
   @override
@@ -272,7 +274,9 @@ void main() {
           {'type': 'donation', 'wallet': '010'},
         ],
       });
-      expect(p.blocks.map((b) => b.type), ['paragraph', 'link', 'donation']);
+      expect(p.blocks, isEmpty, reason: 'CustomPage.fromMap defers block parsing out of eager bundle');
+      expect(p.rawBlocks, hasLength(5));
+      expect(parseCustomPageBlocks(p).map((b) => b.type), ['paragraph', 'link', 'donation']);
       expect(p.showInNav, isFalse, reason: 'pages are off the menu by default');
       expect(const PageBlock(type: BlockTypes.button, textEn: 'x').isEmpty, isTrue);
       expect(const PageBlock(type: BlockTypes.image, url: 'https://x.org/a.jpg').isEmpty, isFalse);
@@ -435,9 +439,10 @@ void main() {
           {'type': 'video', 'url': 'https://x.org'},
         ],
       });
-      expect(page.blocks.length, 1);
-      expect(page.blocks.first.type, BlockTypes.list);
-      expect(page.blocks.first.listItems, [(ar: 'تجربة عنصر', en: 'Item')]);
+      final parsedList = parseCustomPageBlocks(page);
+      expect(parsedList.length, 1);
+      expect(parsedList.first.type, BlockTypes.list);
+      expect(parsedList.first.listItems, [(ar: 'تجربة عنصر', en: 'Item')]);
     });
 
     test('list blocks: assistant grounding formats with "; " and omits raw \\u001e and empty lists', () {
@@ -572,8 +577,9 @@ void main() {
           {'type': 'callout', 'textAr': 'x'},
         ],
       });
-      expect(compatPage.blocks.length, 1);
-      expect(compatPage.blocks.first.type, BlockTypes.details);
+      final parsedDetails = parseCustomPageBlocks(compatPage);
+      expect(parsedDetails.length, 1);
+      expect(parsedDetails.first.type, BlockTypes.details);
     });
 
     test('details blocks: resolveDetails enforces block-level language selection (never mixed)', () {
@@ -893,6 +899,206 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Youth trips'), findsNothing);
       expect(find.text('Building donations'), findsNothing);
+    });
+
+    testWidgets('EntryCard gates internal links via resolvePublicLink, omits empty action row, and keeps external links',
+        (tester) async {
+      final expiredPage = CustomPage(
+        id: 'p-expired',
+        slug: 'expired-page',
+        titleAr: 'منتهية',
+        titleEn: 'Expired Page',
+        endsAt: CairoTime.at(2026, 10, 1).toUtc(),
+      );
+      final futurePage = CustomPage(
+        id: 'p-future',
+        slug: 'future-page',
+        titleAr: 'قادمة',
+        titleEn: 'Future Page',
+        startsAt: CairoTime.at(2026, 12, 1).toUtc(),
+      );
+      const testEntries = [
+        CategoryEntry(
+          id: 'e-valid-page',
+          categoryId: 'k1',
+          titleAr: 'صفحة متاحة',
+          titleEn: 'Valid page entry',
+          externalUrl: '/page/donate',
+          externalLabelEn: 'Live Page',
+          order: 1,
+        ),
+        CategoryEntry(
+          id: 'e-valid-section',
+          categoryId: 'k1',
+          titleAr: 'قسم متاح',
+          titleEn: 'Valid section entry',
+          externalUrl: '/section/youth-trips',
+          externalLabelEn: 'Live Section',
+          order: 2,
+        ),
+        CategoryEntry(
+          id: 'e-valid-alias',
+          categoryId: 'k1',
+          titleAr: 'رابط بديل',
+          titleEn: 'Valid alias entry',
+          externalUrl: '/priests',
+          externalLabelEn: 'Priests Alias',
+          order: 3,
+        ),
+        CategoryEntry(
+          id: 'e-external',
+          categoryId: 'k1',
+          titleAr: 'رابط خارجي',
+          titleEn: 'External entry',
+          externalUrl: 'https://example.org',
+          externalLabelEn: 'External Site',
+          order: 4,
+        ),
+        CategoryEntry(
+          id: 'e-dead-disabled',
+          categoryId: 'k1',
+          titleAr: 'نشاط معطل',
+          titleEn: 'Disabled route entry',
+          externalUrl: '/activities',
+          externalLabelEn: 'Disabled Activities',
+          order: 5,
+        ),
+        CategoryEntry(
+          id: 'e-dead-hidden-page',
+          categoryId: 'k1',
+          titleAr: 'صفحة مخفية',
+          titleEn: 'Hidden page entry',
+          externalUrl: '/page/draft',
+          externalLabelEn: 'Hidden Page',
+          order: 6,
+        ),
+        CategoryEntry(
+          id: 'e-dead-expired-page',
+          categoryId: 'k1',
+          titleAr: 'صفحة منتهية',
+          titleEn: 'Expired page entry',
+          externalUrl: '/page/expired-page',
+          externalLabelEn: 'Expired Page',
+          order: 7,
+        ),
+        CategoryEntry(
+          id: 'e-dead-future-page',
+          categoryId: 'k1',
+          titleAr: 'صفحة قادمة',
+          titleEn: 'Future page entry',
+          externalUrl: '/page/future-page',
+          externalLabelEn: 'Future Page',
+          order: 8,
+        ),
+        CategoryEntry(
+          id: 'e-dead-empty-cat',
+          categoryId: 'k1',
+          titleAr: 'قسم فارغ',
+          titleEn: 'Empty section entry',
+          externalUrl: '/section/library',
+          externalLabelEn: 'Empty Section',
+          order: 9,
+        ),
+        CategoryEntry(
+          id: 'e-dead-with-phone',
+          categoryId: 'k1',
+          titleAr: 'هاتف فقط',
+          titleEn: 'Dead link with phone',
+          contactPhone: '01012345678',
+          externalUrl: '/page/draft',
+          externalLabelEn: 'Dead With Phone',
+          order: 10,
+        ),
+      ];
+      final repo = _ControlledPagesRepoWithSections(
+        Stream.value([..._pages, expiredPage, futurePage]),
+        entries: testEntries,
+        sections: const {Sections.activities: false},
+      );
+      final (router, _) = await _pump(tester, '/section/youth-trips', size: const Size(800, 4000), repo: repo);
+
+      // Valid internal links render with arrow_forward_rounded.
+      for (final (id, label) in const [
+        ('e-valid-page', 'Live Page'),
+        ('e-valid-section', 'Live Section'),
+        ('e-valid-alias', 'Priests Alias'),
+      ]) {
+        final card = find.byKey(Key('entry-$id'));
+        expect(card, findsOneWidget);
+        expect(find.descendant(of: card, matching: find.text(label)), findsOneWidget);
+        expect(find.descendant(of: card, matching: find.byIcon(Icons.arrow_forward_rounded)), findsOneWidget);
+      }
+
+      // External link renders unaffected with open_in_new_rounded.
+      final extCard = find.byKey(const Key('entry-e-external'));
+      expect(find.descendant(of: extCard, matching: find.text('External Site')), findsOneWidget);
+      expect(find.descendant(of: extCard, matching: find.byIcon(Icons.open_in_new_rounded)), findsOneWidget);
+
+      // Dead internal links without phone hide the chip AND omit the action row (SizedBox + Wrap).
+      for (final (id, label) in const [
+        ('e-dead-disabled', 'Disabled Activities'),
+        ('e-dead-hidden-page', 'Hidden Page'),
+        ('e-dead-expired-page', 'Expired Page'),
+        ('e-dead-future-page', 'Future Page'),
+        ('e-dead-empty-cat', 'Empty Section'),
+      ]) {
+        final card = find.byKey(Key('entry-$id'));
+        expect(card, findsOneWidget);
+        expect(find.descendant(of: card, matching: find.text(label)), findsNothing);
+        expect(find.descendant(of: card, matching: find.byType(Wrap)), findsNothing,
+            reason: 'EntryCard $id should omit action-chip Wrap when no phone or valid link exists');
+      }
+
+      // Dead internal link with phone still shows Call + WhatsApp but hides the dead link chip.
+      final phoneCard = find.byKey(const Key('entry-e-dead-with-phone'));
+      expect(find.descendant(of: phoneCard, matching: find.byType(Wrap)), findsOneWidget);
+      expect(find.descendant(of: phoneCard, matching: find.byIcon(Icons.call)), findsOneWidget);
+      expect(find.descendant(of: phoneCard, matching: find.byIcon(Icons.chat_rounded)), findsOneWidget);
+      expect(find.descendant(of: phoneCard, matching: find.text('Dead With Phone')), findsNothing);
+
+      // Tapping a valid canonicalized alias link navigates to the canonical route.
+      await tester.ensureVisible(find.text('Priests Alias'));
+      await tester.tap(find.text('Priests Alias'));
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/about');
+    });
+
+    testWidgets('EntryCard hides /page/ links when customPages is disabled while keeping external URLs', (tester) async {
+      const testEntries = [
+        CategoryEntry(
+          id: 'e-page',
+          categoryId: 'k1',
+          titleAr: 'صفحة مخصصة',
+          titleEn: 'Custom page entry',
+          externalUrl: '/page/donate',
+          externalLabelEn: 'Donate Page',
+          order: 1,
+        ),
+        CategoryEntry(
+          id: 'e-ext',
+          categoryId: 'k1',
+          titleAr: 'خارجي',
+          titleEn: 'External entry',
+          externalUrl: 'https://example.org',
+          externalLabelEn: 'External Link',
+          order: 2,
+        ),
+      ];
+      final repo = _ControlledPagesRepoWithSections(
+        Stream.value(_pages),
+        entries: testEntries,
+        sections: const {Sections.customPages: false},
+      );
+      await _pump(tester, '/section/youth-trips', size: const Size(800, 2000), repo: repo);
+
+      final pageCard = find.byKey(const Key('entry-e-page'));
+      expect(pageCard, findsOneWidget);
+      expect(find.descendant(of: pageCard, matching: find.text('Donate Page')), findsNothing);
+      expect(find.descendant(of: pageCard, matching: find.byType(Wrap)), findsNothing);
+
+      final extCard = find.byKey(const Key('entry-e-ext'));
+      expect(find.descendant(of: extCard, matching: find.text('External Link')), findsOneWidget);
+      expect(find.descendant(of: extCard, matching: find.byIcon(Icons.open_in_new_rounded)), findsOneWidget);
     });
 
     testWidgets('contact form: choose a type; anonymous hides identity fields and says so', (tester) async {
@@ -6412,15 +6618,21 @@ class _BuiltInSectionRepo extends _Repo {
   Stream<List<CustomPage>> pages() =>
       pagesProviderOverride?.call() ?? pagesStream ?? Stream.value(pagesList);
   @override
-  Stream<List<Activity>> activities() => activitiesList == null ? super.activities() : Stream.value(activitiesList!);
-  @override
-  Stream<List<Facility>> facilities() => facilitiesList == null ? super.facilities() : Stream.value(facilitiesList!);
-  @override
   Stream<List<Milestone>> milestones() => milestonesList == null ? super.milestones() : Stream.value(milestonesList!);
   @override
   Stream<List<Saint>> saints() => saintsList == null ? super.saints() : Stream.value(saintsList!);
   @override
-  Stream<List<Priest>> priests() => priestsList == null ? super.priests() : Stream.value(priestsList!);
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      switch (collection) {
+        'activities' when activitiesList != null => Stream.value(activitiesList! as List<T>),
+        'facilities' when facilitiesList != null => Stream.value(facilitiesList! as List<T>),
+        'priests' when priestsList != null => Stream.value(priestsList! as List<T>),
+        _ => super.watchCollection(collection, fromMap, sort: sort),
+      };
   @override
   Stream<List<Liturgy>> liturgies() => liturgiesList == null ? super.liturgies() : Stream.value(liturgiesList!);
   @override

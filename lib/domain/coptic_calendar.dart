@@ -145,8 +145,10 @@ class LiturgicalDay {
   }
 }
 
-/// Holy Week day names by their offset from Coptic Easter Sunday (ADR-051).
+/// Holy Week and Resurrection day names by their offset from Coptic Easter
+/// Sunday (ADR-051): Lazarus Saturday (-8) through Glorious Resurrection (0).
 const _holyWeekNames = <int, (String, String)>{
+  -8: ('سبت لعازر', 'Lazarus Saturday'),
   -7: ('أحد الشعانين', 'Palm Sunday'),
   -6: ('اثنين البصخة', 'Holy Monday'),
   -5: ('ثلاثاء البصخة', 'Holy Tuesday'),
@@ -154,11 +156,12 @@ const _holyWeekNames = <int, (String, String)>{
   -3: ('خميس العهد', 'Covenant Thursday'),
   -2: ('الجمعة العظيمة', 'Good Friday'),
   -1: ('سبت النور', 'Joyous Saturday'),
+  0: ('عيد القيامة المجيد', 'Glorious Resurrection'),
 };
 
-/// The Holy Week name of the Gregorian date [date] (y/m/d; Palm Sunday to
-/// Joyous Saturday, from the app's Coptic Easter computus), or null on any
-/// other day (ADR-051, issue 13).
+/// The Holy Week or Resurrection name of the Gregorian date [date] (y/m/d;
+/// Lazarus Saturday through Glorious Resurrection, offsets -8..0 from the
+/// app's Coptic Easter computus), or null on any other day (ADR-051, issue 13).
 String? holyWeekDayName(DateTime date, {required bool arabic}) {
   final d = DateTime.utc(date.year, date.month, date.day);
   final n = _holyWeekNames[d.difference(orthodoxEaster(d.year)).inDays];

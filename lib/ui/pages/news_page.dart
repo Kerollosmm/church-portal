@@ -5,8 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
-import '../../data/content_repository.dart';
+import '../../data/content_repository.dart' show publicCollectionLimits;
 import '../../data/error_reporting.dart';
+import '../../data/news_archive_service.dart';
 import '../../domain/bidi.dart';
 import '../../domain/custom_content.dart' show isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart';
@@ -109,7 +110,7 @@ class _NewsPageState extends ConsumerState<NewsPage> {
     _localOffset = 0;
     if (reset) setState(() => _loading = !(_error = _loadMoreError = false));
     try {
-      final page = await ref.read(repositoryProvider).newsArchivePage(limit: newsArchivePageSize);
+      final page = await ref.read(newsArchiveServiceProvider).newsArchivePage(limit: newsArchivePageSize);
       if (!mounted) return;
       setState(() {
         _items
@@ -142,7 +143,7 @@ class _NewsPageState extends ConsumerState<NewsPage> {
       _loadMoreError = false;
     });
     try {
-      final page = await ref.read(repositoryProvider).newsArchivePage(limit: newsArchivePageSize, startAfter: _lastDoc);
+      final page = await ref.read(newsArchiveServiceProvider).newsArchivePage(limit: newsArchivePageSize, startAfter: _lastDoc);
       if (!mounted) return;
       final existing = {for (final a in _items) a.id};
       setState(() {

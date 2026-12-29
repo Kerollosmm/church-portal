@@ -17,16 +17,19 @@ import 'package:church_portal/core/date_localizations.dart';
 import 'package:church_portal/core/document_lang.dart';
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/coptic_calendar.dart';
 import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets, contrastRatio;
+import 'package:church_portal/domain/readings.dart';
 import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/state/readings_providers.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
+import 'package:church_portal/ui/widgets/deferred_action.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -958,6 +961,250 @@ void main() {
       expect(find.textContaining(formatDate(DateTime.utc(2026, 11, 8), arabic: true)), findsOneWidget);
       expect(find.text('قراءات اليوم 8'), findsOneWidget);
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
+    });
+
+    group('Deferred date picker loading, error, stale-chunk reload & disposal', () {
+      Object? capturedError;
+      Map<String, String>? capturedTags;
+
+      setUp(() {
+        SharedPreferences.setMockInitialValues({});
+        capturedError = null;
+        capturedTags = null;
+        ErrorReporting.debugSink = (error, stack, tags) {
+          capturedError = error;
+          capturedTags = tags;
+        };
+      });
+
+      tearDown(() {
+        ErrorReporting.debugSink = null;
+        debugDeferredActionLoader = null;
+        debugDeferredActionAttemptReload = null;
+        debugDeferredActionForceReload = null;
+        debugDeferredActionIsOnline = null;
+      });
+
+      ReadingsStore makeStore() => ReadingsStore(
+            baseUrl: 'https://hosting.example',
+            katamerosApiBase: 'https://katameros.example/readings/gregorian',
+            client: MockClient((req) async {
+              final iso = RegExp(r'\d{4}-\d{2}-\d{2}').firstMatch(req.url.path)?.group(0) ?? '2026-11-08';
+              return http.Response.bytes(
+                utf8.encode(jsonEncode(readingsFor(iso, 'قراءات $iso', 'Readings $iso'))),
+                200,
+              );
+            }),
+          );
+
+      for (final (locale, expectedErr, expectedRetry) in [
+        (const Locale('ar'), 'تعذّر تحميل المحتوى الآن', 'إعادة المحاولة'),
+        (const Locale('en'), 'Could not load data', 'Retry'),
+      ]) {
+        testWidgets(
+            'shows inline spinner, deduplicates concurrent taps, reports error, and retries on network failure (${locale.languageCode})',
+            (tester) async {
+          final fixedNow = CairoTime.at(2026, 11, 8, 12 * 60).toUtc();
+          final store = makeStore();
+          addTearDown(store.close);
+
+          var loadCalls = 0;
+          final firstCompleter = Completer<void>();
+          debugDeferredActionLoader = (source, load) {
+            expect(source, 'readings_date_picker');
+            loadCalls++;
+            if (loadCalls == 1) return firstCompleter.future;
+            return load();
+          };
+
+          await tester.pumpWidget(buildHarness(
+            store: store,
+            dateIso: '2026-11-08',
+            fixedNow: fixedNow,
+            locale: locale,
+          ));
+          await tester.pumpAndSettle();
+
+          final pickBtn = find.byKey(const Key('pickReadingsDateButton'));
+          final headerTap = find.byKey(const Key('readingsDateHeaderTap'));
+          expect(find.byType(DeferredActionSpinner), findsNothing);
+
+          // First tap starts deferred load and swaps calendar icon for inline spinner.
+          await tester.tap(pickBtn);
+          await tester.pump();
+          expect(loadCalls, 1);
+          expect(find.descendant(of: pickBtn, matching: find.byType(DeferredActionSpinner)), findsOneWidget);
+
+          // Rapid duplicate tap and cross-trigger tap while in flight are deduplicated.
+          await tester.tap(pickBtn);
+          await tester.tap(headerTap);
+          await tester.pump();
+          expect(loadCalls, 1);
+
+          // Transient failure clears spinner, reports to ErrorReporting, and shows localized Retry SnackBar.
+          firstCompleter.completeError(Exception('Failed to fetch date picker chunk'));
+          await tester.pumpAndSettle();
+
+          expect(find.byType(DeferredActionSpinner), findsNothing);
+          expect(capturedError, isA<Exception>());
+          expect(capturedTags?['section'], 'deferred_chunk');
+          expect(capturedTags?['source'], 'readings_date_picker');
+          expect(find.text(expectedErr), findsOneWidget);
+          expect(find.text(expectedRetry), findsOneWidget);
+
+          // Tapping Retry re-runs loadLibrary() and opens readingsDatePickerDialog.
+          await tester.tap(find.text(expectedRetry));
+          await tester.pumpAndSettle();
+          expect(loadCalls, 2);
+          expect(find.byKey(const Key('readingsDatePickerDialog')), findsOneWidget);
+        });
+      }
+
+      testWidgets('stale DeferredLoadException triggers auto-reload with 4s fallback and online Retry calls forceReload',
+          (tester) async {
+        final fixedNow = CairoTime.at(2026, 11, 8, 12 * 60).toUtc();
+        final store = makeStore();
+        addTearDown(store.close);
+
+        var autoReloadCalls = 0;
+        var forceReloadCalls = 0;
+        var loadCalls = 0;
+        const mismatch = 'Loading https://maximos-domadios-church.web.app/main.dart.js_12.part.js failed: '
+            'Success callback invoked but part main.dart.js_12.part.js not loaded.';
+        debugDeferredActionLoader = (source, load) {
+          expect(source, 'readings_date_picker');
+          loadCalls++;
+          return Future<void>.error(DeferredLoadException(mismatch));
+        };
+        debugDeferredActionAttemptReload = (err) {
+          autoReloadCalls++;
+          return true;
+        };
+        debugDeferredActionForceReload = () {
+          forceReloadCalls++;
+          return true;
+        };
+        debugDeferredActionIsOnline = () => true;
+
+        await tester.pumpWidget(buildHarness(
+          store: store,
+          dateIso: '2026-11-08',
+          fixedNow: fixedNow,
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('pickReadingsDateButton')));
+        await tester.pump();
+
+        // Auto-reload triggered; spinner stays visible during 4s fallback window.
+        expect(autoReloadCalls, 1);
+        expect(find.byType(DeferredActionSpinner), findsOneWidget);
+        expect(find.text('Could not load data'), findsNothing);
+
+        await tester.pump(const Duration(seconds: 3, milliseconds: 900));
+        expect(find.byType(DeferredActionSpinner), findsOneWidget);
+        expect(find.text('Could not load data'), findsNothing);
+
+        // Past 4s: falls back to retry SnackBar + ErrorReporting.
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+        expect(find.byType(DeferredActionSpinner), findsNothing);
+        expect(capturedError, isA<DeferredLoadException>());
+        expect(capturedTags?['section'], 'deferred_chunk');
+        expect(capturedTags?['source'], 'readings_date_picker');
+        expect(find.text('Could not load data'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+
+        // Online Retry invokes forceReload instead of calling loadLibrary() again.
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        expect(forceReloadCalls, 1);
+        expect(loadCalls, 1);
+        expect(find.byType(DeferredActionSpinner), findsOneWidget);
+
+        // Drain the 4s fallback timer cleanly so no timers remain pending.
+        await tester.pump(const Duration(seconds: 4, milliseconds: 100));
+        await tester.pumpAndSettle();
+        expect(find.byType(DeferredActionSpinner), findsNothing);
+      });
+
+      testWidgets('unmounting ReadingsPage during pending 4s reload fallback cancels timer cleanly', (tester) async {
+        final fixedNow = CairoTime.at(2026, 11, 8, 12 * 60).toUtc();
+        final store = makeStore();
+        addTearDown(store.close);
+
+        var autoReloadCalls = 0;
+        const mismatch = 'Loading https://maximos-domadios-church.web.app/main.dart.js_12.part.js failed: '
+            'Success callback invoked but part main.dart.js_12.part.js not loaded.';
+        debugDeferredActionLoader = (source, load) => Future<void>.error(DeferredLoadException(mismatch));
+        debugDeferredActionAttemptReload = (err) {
+          autoReloadCalls++;
+          return true;
+        };
+
+        await tester.pumpWidget(buildHarness(
+          store: store,
+          dateIso: '2026-11-08',
+          fixedNow: fixedNow,
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('pickReadingsDateButton')));
+        await tester.pump();
+        expect(autoReloadCalls, 1);
+        expect(find.byType(DeferredActionSpinner), findsOneWidget);
+
+        // Unmount ReadingsPage while the 4s fallback timer is still active.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 5));
+
+        expect(capturedError, isNull);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('retrying after date change uses updated currentDate rather than stale closure state',
+          (tester) async {
+        final fixedNow = CairoTime.at(2026, 11, 8, 12 * 60).toUtc();
+        final store = makeStore();
+        addTearDown(store.close);
+
+        var loadCalls = 0;
+        debugDeferredActionLoader = (source, load) {
+          loadCalls++;
+          if (loadCalls == 1) return Future<void>.error(Exception('Temporary offline error'));
+          return load();
+        };
+
+        await tester.pumpWidget(buildHarness(
+          store: store,
+          dateIso: '2026-11-08',
+          fixedNow: fixedNow,
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        // Fail first open on 2026-11-08 -> Retry SnackBar appears.
+        await tester.tap(find.byKey(const Key('pickReadingsDateButton')));
+        await tester.pumpAndSettle();
+        expect(find.text('Retry'), findsOneWidget);
+
+        // Navigate to 2026-11-09 before tapping Retry.
+        await tester.tap(find.byKey(const Key('nextDayButton')));
+        await tester.pumpAndSettle();
+        expect(find.text('Readings 2026-11-09'), findsOneWidget);
+
+        // Retry opens picker initialized to 2026-11-09; confirming without changing day stays on 2026-11-09.
+        await tester.tap(find.text('Retry'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('readingsDatePickerDialog')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('datePickerConfirmButton')));
+        await tester.pumpAndSettle();
+        expect(find.text('Readings 2026-11-09'), findsOneWidget);
+        expect(find.text('Readings 2026-11-08'), findsNothing);
+      });
     });
 
     testWidgets('Today button shows English label on off-today date (incl. Verse tab) and wraps without overflow at 320/400/1400 px x 2.0x scale',
@@ -2683,6 +2930,475 @@ void main() {
       expect(badgeEn.style?.fontWeight, FontWeight.w700);
     });
   });
+
+  group('Offline 7-day readiness status badge', () {
+    testWidgets('shows Arabic badge with Western numerals + BiDi isolation and updates reactively after prefetch',
+        (tester) async {
+      final fixedNow = CairoTime.at(2026, 11, 8, 10 * 60).toUtc();
+      SharedPreferences.setMockInitialValues({
+        '${ReadingsStore.prefix}2026-11-08': jsonEncode(sampleFixture),
+      });
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        client: MockClient((req) async {
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({...sampleFixture, 'date': iso})),
+            200,
+          );
+        }),
+      );
+      addTearDown(store.close);
+
+      final container = ProviderContainer(
+        overrides: [
+          installEnvProvider.overrideWithValue(FakeInstallEnv()),
+          nowProvider.overrideWith((_) => Stream.value(fixedNow)),
+          readingsStoreProvider.overrideWithValue(store),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const Scaffold(body: ReadingsPage(dateIso: '2026-11-08')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('readingsOfflineStatusBadge')), findsOneWidget);
+      final initialText = tester.widget<Text>(find.byKey(const Key('readingsOfflineStatusText')));
+      expect(initialText.data, 'محفوظ بدون إنترنت \u20661/7\u2069');
+      expect(initialText.style?.fontSize, greaterThanOrEqualTo(12.0));
+
+      // Trigger 7-day foreground prefetch -> badge updates reactively to 7/7.
+      expect(await store.prefetchForegroundWindow(todayCairo: fixedNow), isTrue);
+      await tester.pumpAndSettle();
+
+      final updatedText = tester.widget<Text>(find.byKey(const Key('readingsOfflineStatusText')));
+      expect(updatedText.data, 'محفوظ بدون إنترنت \u20667/7\u2069');
+
+      // Check WCAG AA contrast in light mode and local dark reading mode.
+      final lightBadge = tester.widget<Container>(find.byKey(const Key('readingsOfflineStatusBadge')));
+      final lightBg = (lightBadge.decoration as BoxDecoration).color!.toARGB32();
+      final lightFg = updatedText.style!.color!.toARGB32();
+      expect(contrastRatio(lightFg, lightBg), greaterThanOrEqualTo(4.5));
+
+      container.read(readingDarkModeProvider.notifier).setDark(true);
+      await tester.pumpAndSettle();
+
+      final darkBadge = tester.widget<Container>(find.byKey(const Key('readingsOfflineStatusBadge')));
+      final darkText = tester.widget<Text>(find.byKey(const Key('readingsOfflineStatusText')));
+      final darkBg = (darkBadge.decoration as BoxDecoration).color!.toARGB32();
+      final darkFg = darkText.style!.color!.toARGB32();
+      expect(contrastRatio(darkFg, darkBg), greaterThanOrEqualTo(4.5));
+    });
+
+    testWidgets('offline status badge renders without overflow at 320/400/1400 px in Arabic RTL at 2.0x text scale',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+
+      final fixedNow = CairoTime.at(2026, 11, 8, 10 * 60).toUtc();
+      SharedPreferences.setMockInitialValues({
+        for (var i = 0; i < 7; i++)
+          '${ReadingsStore.prefix}2026-11-${(8 + i).toString().padLeft(2, '0')}': jsonEncode(sampleFixture),
+      });
+
+      for (final width in [320.0, 400.0, 1400.0]) {
+        tester.view.physicalSize = Size(width, 800);
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              installEnvProvider.overrideWithValue(FakeInstallEnv()),
+              nowProvider.overrideWith((_) => Stream.value(fixedNow)),
+            ],
+            child: MaterialApp(
+              locale: const Locale('ar'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: buildTheme(const Locale('ar')),
+              home: const Scaffold(body: ReadingsPage(dateIso: '2026-11-08')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull, reason: 'width=$width');
+        expect(find.byKey(const Key('readingsOfflineStatusBadge')), findsOneWidget, reason: 'width=$width');
+        final badgeText = tester.widget<Text>(find.byKey(const Key('readingsOfflineStatusText')));
+        expect(badgeText.data, contains('\u20667/7\u2069'), reason: 'width=$width');
+      }
+    });
+  });
+
+  group('ReadingsPage._loadReadings error reporting hardening', () {
+    tearDown(() => ErrorReporting.debugSink = null);
+
+    testWidgets('reports unexpected non-connectivity exception with source page', (tester) async {
+      final events = <({Object error, Map<String, String> tags})>[];
+      ErrorReporting.debugSink = (e, _, tags) => events.add((error: e, tags: Map<String, String>.from(tags)));
+
+      final store = _ThrowingFetchReadingsStore(StateError('unexpected storage corruption'));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [installEnvProvider.overrideWithValue(FakeInstallEnv())],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', store: store)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(events, hasLength(1));
+      expect(events.single.tags, {'section': 'content:readings', 'source': 'page'});
+      expect(events.single.error, isA<StateError>());
+      expect(find.text(readingsPageStrings['readingsNetworkError']![0]), findsOneWidget);
+    });
+
+    testWidgets('suppresses connectivity exceptions and does not double-report ReadingsNetworkError', (tester) async {
+      final events = <Map<String, String>>[];
+      ErrorReporting.debugSink = (_, _, tags) => events.add(Map<String, String>.from(tags));
+
+      final connStore = _ThrowingFetchReadingsStore(TimeoutException('slow network'));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [installEnvProvider.overrideWithValue(FakeInstallEnv())],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', store: connStore)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(events, isEmpty);
+
+      SharedPreferences.setMockInitialValues({});
+      final hosting500Store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (_) async => null,
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('err', 500);
+          return http.Response('not found', 404);
+        }),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [installEnvProvider.overrideWithValue(FakeInstallEnv())],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-12-29', store: hosting500Store)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Hosting 500 was reported once by ReadingsStore; ReadingsPage must NOT add a 'page' report.
+      expect(events, [
+        {'section': 'content:readings', 'source': 'hosting'},
+      ]);
+    });
+  });
+
+  group('Offline cache chip and reconnect auto-retry', () {
+    testWidgets('shows readingsOfflineCacheChip only when offline and fromCache is true, with AA contrast and no overflow',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      final connectivity = StreamController<bool>.broadcast();
+      addTearDown(connectivity.close);
+
+      final readings = DayReadings.fromJson(sampleFixture);
+      final cachedStore = _ScriptedReadingsStore([ReadingsLoaded(readings, fromCache: true)]);
+
+      final container = ProviderContainer(
+        overrides: [
+          installEnvProvider.overrideWithValue(FakeInstallEnv()),
+          connectivityProvider.overrideWith((_) => connectivity.stream),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', store: cachedStore)),
+          ),
+        ),
+      );
+      connectivity.add(false);
+      await tester.pumpAndSettle();
+
+      // Offline + fromCache: true -> chip is shown with Arabic copy.
+      expect(find.byKey(const Key('readingsOfflineCacheChip')), findsOneWidget);
+      expect(find.text(readingsPageStrings['readingsOfflineCache']![0]), findsOneWidget);
+
+      // WCAG AA contrast in light and local dark reading modes.
+      final lightChip = tester.widget<Container>(find.byKey(const Key('readingsOfflineCacheChip')));
+      final lightText = tester.widget<Text>(
+        find.descendant(of: find.byKey(const Key('readingsOfflineCacheChip')), matching: find.byType(Text)),
+      );
+      expect(
+        contrastRatio(lightText.style!.color!.toARGB32(), (lightChip.decoration as BoxDecoration).color!.toARGB32()),
+        greaterThanOrEqualTo(4.5),
+      );
+
+      container.read(readingDarkModeProvider.notifier).setDark(true);
+      await tester.pumpAndSettle();
+      final darkChip = tester.widget<Container>(find.byKey(const Key('readingsOfflineCacheChip')));
+      final darkText = tester.widget<Text>(
+        find.descendant(of: find.byKey(const Key('readingsOfflineCacheChip')), matching: find.byType(Text)),
+      );
+      expect(
+        contrastRatio(darkText.style!.color!.toARGB32(), (darkChip.decoration as BoxDecoration).color!.toARGB32()),
+        greaterThanOrEqualTo(4.5),
+      );
+      container.read(readingDarkModeProvider.notifier).setDark(false);
+      await tester.pumpAndSettle();
+
+      // Responsive check at 320/400/1400 px with 2.0x text scale.
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      for (final width in [320.0, 400.0, 1400.0]) {
+        tester.view.physicalSize = Size(width, 800);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'width=$width');
+        expect(find.byKey(const Key('readingsOfflineCacheChip')), findsOneWidget, reason: 'width=$width');
+      }
+      tester.view.reset();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+
+      // Online + fromCache: true -> chip disappears.
+      connectivity.add(true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('readingsOfflineCacheChip')), findsNothing);
+
+      // Offline + fromCache: false -> chip remains hidden.
+      final liveStore = _ScriptedReadingsStore([ReadingsLoaded(readings, fromCache: false)]);
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            installEnvProvider.overrideWithValue(FakeInstallEnv()),
+            connectivityProvider.overrideWith((_) => Stream.value(false)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', store: liveStore)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('readingsOfflineCacheChip')), findsNothing);
+    });
+
+    testWidgets('auto-retries with forceFetch on offline-to-online transition from ReadingsNetworkError', (tester) async {
+      final connectivity = StreamController<bool>.broadcast();
+      addTearDown(connectivity.close);
+
+      final readings = DayReadings.fromJson(sampleFixture);
+      final store = _ScriptedReadingsStore([
+        const ReadingsNetworkError(),
+        ReadingsLoaded(readings, fromCache: false),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            installEnvProvider.overrideWithValue(FakeInstallEnv()),
+            connectivityProvider.overrideWith((_) => connectivity.stream),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', store: store)),
+          ),
+        ),
+      );
+      connectivity.add(false);
+      await tester.pumpAndSettle();
+
+      // Initially showing network error screen.
+      expect(find.text(readingsPageStrings['readingsNetworkError']![0]), findsOneWidget);
+      expect(store.calls, [(dateIso: '2026-11-08', forceFetch: false)]);
+
+      // Connectivity returns -> automatically retries with forceFetch: true and displays readings.
+      connectivity.add(true);
+      await tester.pumpAndSettle();
+
+      expect(store.calls, [
+        (dateIso: '2026-11-08', forceFetch: false),
+        (dateIso: '2026-11-08', forceFetch: true),
+      ]);
+      expect(find.text(readingsPageStrings['readingsNetworkError']![0]), findsNothing);
+      expect(find.byKey(const Key('readingsColumnCard')), findsOneWidget);
+      expect(find.byKey(const Key('readingsOfflineCacheChip')), findsNothing);
+    });
+
+    testWidgets('does not auto-retry on offline-to-online transition from ReadingsNotAvailable', (tester) async {
+      final connectivity = StreamController<bool>.broadcast();
+      addTearDown(connectivity.close);
+
+      final store = _ScriptedReadingsStore([const ReadingsNotAvailable()]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            installEnvProvider.overrideWithValue(FakeInstallEnv()),
+            connectivityProvider.overrideWith((_) => connectivity.stream),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', store: store)),
+          ),
+        ),
+      );
+      connectivity.add(false);
+      await tester.pumpAndSettle();
+
+      expect(find.text(readingsPageStrings['readingsNotAvailable']![0]), findsOneWidget);
+      expect(store.calls, hasLength(1));
+
+      // Connectivity returns -> must NOT retry ReadingsNotAvailable.
+      connectivity.add(true);
+      await tester.pumpAndSettle();
+
+      expect(store.calls, hasLength(1));
+      expect(find.text(readingsPageStrings['readingsNotAvailable']![0]), findsOneWidget);
+    });
+
+    testWidgets('#31 readingsOfflineStatusBadge sets excludeSemantics so label replaces visible child text',
+        (tester) async {
+      final sem = tester.ensureSemantics();
+      try {
+        final fixedNow = CairoTime.at(2026, 11, 8, 10 * 60).toUtc();
+        final readings = DayReadings.fromJson(sampleFixture);
+        SharedPreferences.setMockInitialValues({
+          '${ReadingsStore.prefix}2026-11-08': jsonEncode(sampleFixture),
+        });
+        final store = _ScriptedReadingsStore([ReadingsLoaded(readings, fromCache: true)]);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              installEnvProvider.overrideWithValue(FakeInstallEnv()),
+              nowProvider.overrideWith((_) => Stream.value(fixedNow)),
+              readingsStoreProvider.overrideWithValue(store),
+            ],
+            child: MaterialApp(
+              locale: const Locale('ar'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: buildTheme(const Locale('ar')),
+              home: const Scaffold(body: ReadingsPage(dateIso: '2026-11-08')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final badgeFinder = find.byKey(const Key('readingsOfflineStatusBadge'));
+        expect(badgeFinder, findsOneWidget);
+        final badgeSemantics = tester.widget<Semantics>(
+          find.ancestor(of: badgeFinder, matching: find.byType(Semantics)).first,
+        );
+        expect(badgeSemantics.excludeSemantics, isTrue);
+        final semData = tester.getSemantics(badgeFinder).getSemanticsData();
+        expect('محفوظ بدون إنترنت'.allMatches(semData.label).length, 1);
+      } finally {
+        sem.dispose();
+      }
+    });
+
+    testWidgets('#30 jump bar extent clamps text scaling at 2.0x when OS scale is 5.0x', (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(400, 800);
+
+      Future<double> measureJumpBarHeight(double textScale) async {
+        tester.platformDispatcher.textScaleFactorTestValue = textScale;
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey('jump-bar-scale-$textScale'),
+            overrides: [installEnvProvider.overrideWithValue(FakeInstallEnv())],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: appLocalizationsDelegates,
+              theme: buildTheme(const Locale('en')),
+              home: const Scaffold(body: ReadingsPage(dateIso: '2026-11-08')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        return tester.getSize(find.byKey(const Key('readingsJumpBar'))).height;
+      }
+
+      final heightAt2x = await measureJumpBarHeight(2.0);
+      final heightAt5x = await measureJumpBarHeight(5.0);
+      expect(heightAt5x, closeTo(heightAt2x, 0.01));
+    });
+  });
+}
+
+class _ScriptedReadingsStore extends ReadingsStore {
+  final List<ReadingsFetchResult> _results;
+  final List<({String dateIso, bool forceFetch})> calls = [];
+  int _index = 0;
+
+  _ScriptedReadingsStore(this._results);
+
+  @override
+  Future<ReadingsFetchResult> fetchReadings(String dateIso, {bool forceFetch = false}) async {
+    calls.add((dateIso: dateIso, forceFetch: forceFetch));
+    final idx = _index < _results.length ? _index++ : _results.length - 1;
+    return _results[idx];
+  }
+}
+
+class _ThrowingFetchReadingsStore extends ReadingsStore {
+  final Object _error;
+  _ThrowingFetchReadingsStore(this._error);
+
+  @override
+  Future<ReadingsFetchResult> fetchReadings(String dateIso, {bool forceFetch = false}) async {
+    throw _error;
+  }
 }
 
 List<({String uri, bool replace})> _recordReadingsNavUpdates() {

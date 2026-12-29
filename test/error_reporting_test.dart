@@ -9,6 +9,7 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/error_reporting_sentry.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/assistant_conversation.dart';
 import 'package:church_portal/domain/assistant_settings.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -103,6 +104,82 @@ void main() {
       expect(resolveSentryDsn(hasDefine: false, define: '', release: true, fallback: ''), isNull);
     });
 
+    test('isLoopbackWebHost detects local loopback hosts and ignores hosted origins', () {
+      for (final host in [
+        'localhost',
+        'LOCALHOST',
+        ' localhost ',
+        'localhost.',
+        'LOCALHOST.',
+        'sub.localhost',
+        'sub.localhost.',
+        '127.0.0.1',
+        '127.0.1.1',
+        '::1',
+        '[::1]',
+        '0.0.0.0',
+      ]) {
+        expect(isLoopbackWebHost(host), isTrue, reason: host);
+      }
+      for (final host in [
+        null,
+        '',
+        '   ',
+        '.',
+        '.localhost.',
+        'localhost..',
+        'maximos-domadios-church.web.app',
+        'maximos-domadios-church--pr-42.web.app',
+        'example.org',
+        '192.168.1.10',
+        'notlocalhost',
+        'localhost.example.org',
+        '127.0.0.1.nip.io',
+        '127.256.0.1',
+      ]) {
+        expect(isLoopbackWebHost(host), isFalse, reason: '$host');
+      }
+    });
+
+    test('resolveSentryDsn suppresses loopback web hosts even in release builds', () {
+      const fallback = 'https://k@o1.ingest.de.sentry.io/1';
+      const defined = 'https://x@o2.ingest.de.sentry.io/2';
+      for (final host in [
+        'localhost',
+        'localhost.',
+        'sub.localhost',
+        'sub.localhost.',
+        '127.0.0.1',
+        '127.0.1.1',
+        '::1',
+        '[::1]',
+        '0.0.0.0',
+      ]) {
+        expect(
+          resolveSentryDsn(hasDefine: false, define: '', release: true, fallback: fallback, webHost: host),
+          isNull,
+          reason: 'fallback on $host',
+        );
+        expect(
+          resolveSentryDsn(hasDefine: true, define: defined, release: true, fallback: fallback, webHost: host),
+          isNull,
+          reason: 'defined on $host',
+        );
+      }
+      for (final host in ['maximos-domadios-church.web.app', 'maximos-domadios-church--pr-42.web.app', null]) {
+        expect(
+          resolveSentryDsn(hasDefine: false, define: '', release: true, fallback: fallback, webHost: host),
+          fallback,
+          reason: 'fallback on $host',
+        );
+        expect(
+          resolveSentryDsn(hasDefine: true, define: defined, release: true, fallback: fallback, webHost: host),
+          defined,
+          reason: 'defined on $host',
+        );
+      }
+    });
+
     test('environment: define, else production (release) / debug', () {
       expect(resolveSentryEnvironment(define: 'preview', release: true), 'preview');
       expect(resolveSentryEnvironment(define: '', release: true), 'production');
@@ -128,6 +205,54 @@ void main() {
       // Never throws and never reaches Sentry.
       ErrorReporting.capture(StateError('x'), StackTrace.current, section: 'content:alerts');
       expect(await ErrorReporting.sendTestEvent(), isFalse);
+    });
+
+    test('loopback web host suppresses Sentry init and never loads deferred backend', () async {
+      addTearDown(ErrorReporting.resetForTesting);
+      var loadCalls = 0;
+      ErrorReporting.debugWaitBeforeInit = () async {};
+      ErrorReporting.debugLoadBackend = () async {
+        loadCalls++;
+        throw StateError('backend should not load on loopback');
+      };
+
+      var ranWithDebugHost = false;
+      ErrorReporting.debugWebHost = 'localhost';
+      await ErrorReporting.run(
+        () => ranWithDebugHost = true,
+        dsn: 'https://public@o1.ingest.de.sentry.io/1',
+      );
+      expect(ranWithDebugHost, isTrue);
+      expect(ErrorReporting.active, isFalse);
+      expect(ErrorReporting.debugInitFuture, isNull);
+      expect(loadCalls, 0);
+
+      var ranWithTrailingDotHost = false;
+      ErrorReporting.debugWebHost = 'localhost.';
+      await ErrorReporting.run(
+        () => ranWithTrailingDotHost = true,
+        dsn: 'https://public@o1.ingest.de.sentry.io/1',
+      );
+      expect(ranWithTrailingDotHost, isTrue);
+      expect(ErrorReporting.active, isFalse);
+      expect(ErrorReporting.debugInitFuture, isNull);
+      expect(loadCalls, 0);
+
+      var ranWithResolvedNull = false;
+      ErrorReporting.debugWebHost = null;
+      final resolved = resolveSentryDsn(
+        hasDefine: false,
+        define: '',
+        release: true,
+        fallback: 'https://k@o1.ingest.de.sentry.io/1',
+        webHost: '127.0.0.1',
+      );
+      expect(resolved, isNull);
+      await ErrorReporting.run(() => ranWithResolvedNull = true, dsn: resolved);
+      expect(ranWithResolvedNull, isTrue);
+      expect(ErrorReporting.active, isFalse);
+      expect(ErrorReporting.debugInitFuture, isNull);
+      expect(loadCalls, 0);
     });
   });
 
@@ -1172,6 +1297,12 @@ void _registerWebIdleSentryTests() {
   testWidgets('non-web boot keeps post-frame deferral without waiting for ContentReady.signal', _testNonWebDeferral);
   test('web backend disables WebSdkIntegration and uses NoOpTransport while non-web keeps native defaults',
       _testWebHttpTransportOptions);
+  test('resetForTesting clears debugWaitBeforeInit hook so later tests do not inherit override', () {
+    ErrorReporting.debugWaitBeforeInit = () async {};
+    expect(ErrorReporting.debugWaitBeforeInit, isNotNull);
+    ErrorReporting.resetForTesting();
+    expect(ErrorReporting.debugWaitBeforeInit, isNull);
+  });
 }
 
 typedef _WebIdleHarness = ({

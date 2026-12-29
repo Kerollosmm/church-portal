@@ -10,6 +10,7 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/schedule.dart';
 import 'package:church_portal/domain/schedule_snapshot.dart';
+import 'package:church_portal/domain/season_mode_banner.dart';
 import 'package:church_portal/domain/today.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/mass_schedule_page.dart';
@@ -144,6 +145,46 @@ void main() {
       expect(seasonInclusiveEndDate(revival), DateTime(2027, 7, 1));
       const openEnded = Season(id: 'open', key: 'open', nameAr: 'م', nameEn: 'O');
       expect(seasonInclusiveEndDate(openEnded), isNull);
+    });
+
+    test('inclusiveSeasonEndDate handles standard midnight, April DST spring-forward, and non-midnight end times', () {
+      // Standard midnight (EET +02:00): 2026-04-12 00:00 Cairo -> 2026-04-11
+      expect(inclusiveSeasonEndDate(_cairo(2026, 4, 12)), DateTime(2026, 4, 11));
+      expect(inclusiveSeasonEndDate(_cairo(2026, 4, 12).toUtc()), DateTime(2026, 4, 11));
+
+      // Egypt April DST spring-forward Friday (2026-04-24 01:00 EEST == 2026-04-23T22:00:00Z) -> 2026-04-23
+      expect(inclusiveSeasonEndDate(_cairo(2026, 4, 24)), DateTime(2026, 4, 23));
+      expect(inclusiveSeasonEndDate(DateTime.utc(2026, 4, 23, 22, 0)), DateTime(2026, 4, 23));
+
+      // 01:01 EEST on spring-forward Friday (strictly after start of day) -> 2026-04-24
+      expect(inclusiveSeasonEndDate(_cairo(2026, 4, 24, 61)), DateTime(2026, 4, 24));
+      // Mid-day and 23:59 end times keep their same Cairo calendar day
+      expect(inclusiveSeasonEndDate(_cairo(2026, 4, 24, 12 * 60)), DateTime(2026, 4, 24));
+      expect(inclusiveSeasonEndDate(_cairo(2026, 4, 24, 23 * 60 + 59)), DateTime(2026, 4, 24));
+
+      final dstSeason = Season(
+        id: 'dst-end',
+        key: 'great_lent',
+        nameAr: 'الصوم الكبير',
+        nameEn: 'Great Lent',
+        startsAt: _cairo(2026, 4, 15),
+        endsAt: DateTime.utc(2026, 4, 23, 22, 0), // 2026-04-24 01:00 EEST
+        active: true,
+      );
+      expect(seasonInclusiveEndDate(dstSeason), DateTime(2026, 4, 23));
+      expect(formatSeasonDateRange(dstSeason, arabic: false), '15 Apr – 23 Apr');
+      expect(formatSeasonDateRange(dstSeason, arabic: true), '15 أبريل – 23 أبريل');
+      const lentMass = Liturgy(
+        id: 'dst-mass',
+        type: 'mass',
+        nameAr: 'قداس',
+        nameEn: 'Mass',
+        weekday: 1,
+        start: '08:00',
+        end: '10:00',
+        seasonKey: 'great_lent',
+      );
+      expect(liturgyRecurUntil(lentMass, season: dstSeason), DateTime(2026, 4, 23));
     });
 
     test('inherits parent season inclusive end date for undated seasonal liturgies', () {
@@ -469,6 +510,7 @@ void main() {
       await pumpEmptyHolyWeek(tester);
       expect(find.byKey(const Key('seasonModeBanner')), findsOneWidget);
       expect(find.byKey(const Key('seasonModeWeeklyLink')), findsNothing); // full pause has no regular masses
+      expect(find.byKey(const Key('seasonPendingWeeklyLink-holy_week')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -478,6 +520,10 @@ void main() {
       expect(find.byKey(const Key('seasonPendingNotice')), findsOneWidget);
       expect(find.text('أسبوع الآلام'), findsWidgets);
       expect(find.text('لا يوجد محتوى هنا حاليًا'), findsNothing);
+      expect(find.byKey(const Key('seasonPendingWeeklyLink-holy_week')), findsNothing);
+      expect(find.text(massSchedulePageStrings['seasonPendingFullPauseBody']![0]), findsOneWidget);
+      expect(find.text(massSchedulePageStrings['seasonPendingBody']![0]), findsNothing);
+      expect(find.byKey(const Key('seasonPendingContactLink-holy_week')), findsOneWidget);
     });
 
     testWidgets('TopEventCard passes parent season end date as recurUntil for undated seasonal programme service',
@@ -509,6 +555,87 @@ void main() {
       expect(find.byKey(const Key('topEventCard')), findsOneWidget);
       final remind = tester.widget<RemindMeButton>(find.byType(RemindMeButton));
       expect(remind.recurUntil, DateTime(2027, 7, 1));
+    });
+  });
+
+  group('weekdayShift banner regressions (#1, #2)', () {
+    test('does not emit empty remaining-days clause when combined shifted weekdays cover all 7 days (#1)', () {
+      final monThu = Season(
+        id: 'mon-thu',
+        key: 'mon_thu_shift',
+        nameAr: 'صوم ١',
+        nameEn: 'Fast 1',
+        startsAt: _cairo(2027, 3, 1),
+        endsAt: _cairo(2027, 3, 14),
+        active: true,
+        replacesRegular: false,
+        replaceWeekdays: const [1, 2, 3, 4],
+      );
+      final friSun = Season(
+        id: 'fri-sun',
+        key: 'fri_sun_shift',
+        nameAr: 'صوم ٢',
+        nameEn: 'Fast 2',
+        startsAt: _cairo(2027, 3, 1),
+        endsAt: _cairo(2027, 3, 14),
+        active: true,
+        replacesRegular: false,
+        replaceWeekdays: const [5, 6, 7],
+      );
+      final ar = seasonModeBannerText([monThu, friSun], arabic: true);
+      final en = seasonModeBannerText([monThu, friSun], arabic: false);
+      expect(ar, isNot(contains('  ')));
+      expect(en, isNot(contains('  ')));
+      expect(ar, isNot(contains('وتستمر قداسات')));
+      expect(en, isNot(contains('regular  masses continue')));
+    });
+
+    test('uses natural Arabic connector for 1 or 2 shifted weekdays (#1)', () {
+      final oneDayShift = Season(
+        id: 'one-day',
+        key: 'one_day_shift',
+        nameAr: 'صوم يوم',
+        nameEn: 'One-Day Fast',
+        startsAt: _cairo(2027, 3, 1),
+        endsAt: _cairo(2027, 3, 10),
+        active: true,
+        replacesRegular: false,
+        replaceWeekdays: const [DateTime.friday],
+      );
+      final twoDayShift = Season(
+        id: 'two-days',
+        key: 'two_day_shift',
+        nameAr: 'صوم يومين',
+        nameEn: 'Two-Day Fast',
+        startsAt: _cairo(2027, 3, 1),
+        endsAt: _cairo(2027, 3, 10),
+        active: true,
+        replacesRegular: false,
+        replaceWeekdays: const [DateTime.monday, DateTime.tuesday],
+      );
+      final arOne = seasonModeBannerText([oneDayShift], arabic: true);
+      final arTwo = seasonModeBannerText([twoDayShift], arabic: true);
+      expect(arOne, isNot(contains('من الجمعة')));
+      expect(arTwo, contains('في يومي الاثنين والثلاثاء'));
+    });
+
+    test('mentions selected feast dates when shifted weekdays coexist with replaceDates (#2)', () {
+      final lentWithDates = Season(
+        id: 'lent-dates',
+        key: 'lent_dates',
+        nameAr: 'الصوم الكبير',
+        nameEn: 'Great Lent',
+        startsAt: _cairo(2027, 3, 1),
+        endsAt: _cairo(2027, 4, 18),
+        active: true,
+        replacesRegular: false,
+        replaceWeekdays: const [1, 2, 3, 4, 5],
+        replaceDates: const ['2027-04-07'],
+      );
+      final ar = seasonModeBannerText([lentWithDates], arabic: true);
+      final en = seasonModeBannerText([lentWithDates], arabic: false);
+      expect(ar, contains('أيام محددة'));
+      expect(en.toLowerCase(), contains('selected'));
     });
   });
 }

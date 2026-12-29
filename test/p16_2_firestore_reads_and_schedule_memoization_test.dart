@@ -48,6 +48,12 @@ class _SpyRepository extends SeedRepository {
   int count(String name) => calls[name] ?? 0;
 
   @override
+  ChurchSettings? get initialSettings => settingsOverride ?? super.initialSettings;
+
+  @override
+  FeatureSettings? get initialFeatures => featureOverride ?? super.initialFeatures;
+
+  @override
   Stream<ChurchSettings> settings() =>
       _track('settings', settingsOverride != null ? Stream.value(settingsOverride!) : super.settings());
 
@@ -62,25 +68,21 @@ class _SpyRepository extends SeedRepository {
   Stream<List<Season>> seasons() => _track('seasons', super.seasons());
 
   @override
-  Stream<List<Meeting>> meetings() => _track('meetings', super.meetings());
-
-  @override
-  Stream<List<Activity>> activities() => _track('activities', super.activities());
-
-  @override
-  Stream<List<Facility>> facilities() => _track('facilities', super.facilities());
-
-  @override
   Stream<List<Alert>> alerts() => _track('alerts', super.alerts());
-
-  @override
-  Stream<List<Priest>> priests() => _track('priests', super.priests());
 
   @override
   Stream<List<Saint>> saints() => _track('saints', super.saints());
 
   @override
   Stream<List<Milestone>> milestones() => _track('milestones', super.milestones());
+
+  @override
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      _track(collection, super.watchCollection(collection, fromMap, sort: sort));
 
   @override
   Stream<T> watchGuardedDoc<T>(
@@ -273,11 +275,19 @@ void _registerAndroidAskTests() {
       );
       await tester.pumpAndSettle();
 
+      // Lazy grounding (PR #567): 0 grounding streams on cold mount before first send.
+      expect(repo.count('liturgies'), 0);
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+
       expect(repo.count('liturgies'), greaterThan(0));
       expect(repo.count('meetings'), 0);
       expect(repo.count('activities'), 0);
       expect(repo.count('categories'), 0);
       expect(repo.count('entries'), 0);
+      expect(repo.count('pages'), 0);
     });
   });
 }
@@ -348,7 +358,7 @@ void _registerNonCustomRouteTests() {
       expect(repo.count('categories'), 0);
     });
 
-    testWidgets('/page/<slug> with a /section/ link subscribes to categories but not entries', (tester) async {
+    testWidgets('/page/<slug> with a /section/ link subscribes to categories and entries', (tester) async {
       const page = CustomPage(
         id: 'p2',
         slug: 'links',
@@ -358,7 +368,7 @@ void _registerNonCustomRouteTests() {
       );
       const cat = CustomCategory(id: 'c1', slug: 'youth', nameAr: 'شباب', nameEn: 'Youth');
       final repo = await pumpRoute(tester, '/page/links', pages: const [page], categories: const [cat]);
-      expect(repo.count('entries'), 0);
+      expect(repo.count('entries'), greaterThan(0));
       expect(repo.count('categories'), greaterThan(0));
     });
   });
@@ -386,8 +396,8 @@ void _registerScheduleMemoizationTests() {
           liturgiesProvider.overrideWith((ref) => litCtrl.stream),
           seasonsProvider.overrideWith((ref) => Stream.value(const <Season>[])),
           nowProvider.overrideWith((ref) => nowCtrl.stream),
-          featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
-          settingsProvider.overrideWith((ref) => Stream.value(_testSettings)),
+          featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
+          settingsProvider.overrideWithStream((ref) => Stream.value(_testSettings)),
           synaxariumProvider.overrideWith((ref) async => SynaxariumData.empty),
           repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
         ],

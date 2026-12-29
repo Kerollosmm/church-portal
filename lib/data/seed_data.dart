@@ -52,10 +52,6 @@ class SeedData {
   List<Alert> get alerts => list('alerts', Alert.fromMap);
   List<Season> get seasons => list('seasons', Season.fromMap);
   List<Liturgy> get liturgies => list('liturgies', Liturgy.fromMap);
-  List<Meeting> get meetings => list('meetings', Meeting.fromMap);
-  List<Activity> get activities => list('activities', Activity.fromMap);
-  List<Facility> get facilities => list('facilities', Facility.fromMap);
-  List<Priest> get priests => list('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order));
   List<Milestone> get milestones => list('milestones', Milestone.fromMap, sort: compareMilestonesByYear);
   List<Saint> get saints => list('saints', Saint.fromMap, sort: (a, b) => a.order.compareTo(b.order));
 }

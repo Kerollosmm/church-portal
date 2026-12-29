@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/data/web_push_repository.dart' as web_push;
@@ -21,7 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-class FakeTestPushEnv implements PushEnv {
+class FakeTestPushEnv implements PushEnv, WebPushBridge {
   @override
   bool isSupported;
   @override
@@ -57,33 +58,31 @@ class FakeTestPushEnv implements PushEnv {
   }
 
   @override
-  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async {
+  Future<bool> showLocalNotification(WebPushNotificationPayload payload) async {
     localNotifCalls++;
     return true;
   }
   @override
-  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async {
+  Future<String?> enableAndGetToken(WebPushTokenRequest request) async {
     enableCalls++;
     return 'test_token';
   }
   @override
-  Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'test_token';
+  Future<String?> getWebToken(WebPushTokenRequest request) async => 'test_token';
   @override
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
   @override
-  Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
+  Future<bool> showSwTestNotification([
+    WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
+  ]) async =>
+      true;
   @override
   Future<List<WebInboxItem>> readInbox() async => const [];
   @override
   Future<bool> clearInbox() async => true;
   int syncQuietHoursCalls = 0;
   @override
-  Future<bool> syncQuietHours({
-    required bool enabled,
-    required String start,
-    required String end,
-    bool remindersRespectQuietHours = false,
-  }) async {
+  Future<bool> syncQuietHours(PushPrefs prefs) async {
     syncQuietHoursCalls++;
     return true;
   }
@@ -194,7 +193,7 @@ void main() {
   Widget buildTestable({
     required Widget child,
     required PushSettings pushSettings,
-    required PushEnv pushEnv,
+    required FakeTestPushEnv pushEnv,
     required InstallEnv installEnv,
     List<Reminder> initialReminders = const [],
     Locale locale = const Locale('ar'),
@@ -203,9 +202,10 @@ void main() {
       overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
         nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 6, 12 * 60).toUtc())),
-        featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+        featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
         pushSettingsProvider.overrideWithValue(pushSettings),
         pushEnvProvider.overrideWithValue(pushEnv),
+        webPushBridgeProvider.overrideWithValue(pushEnv),
         installEnvProvider.overrideWithValue(installEnv),
         userRemindersProvider.overrideWith(() => _FakeRemindersNotifier(initialReminders)),
       ],
@@ -1241,13 +1241,14 @@ void main() {
         overrides: [
           repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
           nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 6, 12 * 60).toUtc())),
-          featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+          featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings.defaults)),
           pushSettingsProvider.overrideWithValue(const PushSettings(
             enabled: true,
             offered: [NotifyType.announcements],
             vapidKey: 'test_vapid_key_01234567890123456789012345678901234567890123456789012345678901234567890123456789',
           )),
           pushEnvProvider.overrideWithValue(pushEnv),
+          webPushBridgeProvider.overrideWithValue(pushEnv),
           installEnvProvider.overrideWithValue(installEnv),
           userRemindersProvider.overrideWith(() => _FakeRemindersNotifier(const [])),
         ],
@@ -1963,7 +1964,7 @@ class _DelayedEnablePushEnv extends FakeTestPushEnv {
   _DelayedEnablePushEnv(this._completer) : super(permission: 'granted');
 
   @override
-  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) {
+  Future<String?> enableAndGetToken(WebPushTokenRequest request) {
     enableCalls++;
     return _completer.future;
   }

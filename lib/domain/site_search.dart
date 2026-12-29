@@ -12,11 +12,11 @@ import 'rules.dart';
 import 'schedule.dart'
     show
         announcedSeasonsAt,
-        formatSeasonDateRange,
         isWithinValidityDates,
         scheduleTabForWeekday,
         scheduleTabQuerySlug,
         seasonalSchedule;
+import 'season_mode_banner.dart' show formatSeasonDateRange;
 import 'time_format.dart';
 
 bool _isSearchWhitespace(int c) {
@@ -983,14 +983,14 @@ String _alertRoute(
       '/';
 }
 
-List<_IndexedSearchEntry> _indexAlerts(SiteSearchInput input) {
+List<_IndexedSearchEntry> _indexAlerts(SiteSearchInput input, CustomContentIndex? customIndex) {
   final f = input.features;
   if (!f.enabled(Sections.alerts)) return const [];
   final visible = input.alerts.where((a) => a.visible);
   final active = (input.now != null ? visibleAlerts(visible, input.now!) : visible.where((a) => a.active)).toList();
   if (active.isEmpty) return const [];
-  final pageSlugs = {for (final p in publicPages(input.pages, now: input.now)) p.slug};
-  final categorySlugs = {for (final c in publicCategories(input.categories)) c.slug};
+  final pageSlugs = customIndex?.publicPageSlugs ?? const <String>{};
+  final categorySlugs = customIndex?.publicCategorySlugs ?? const <String>{};
   return [
     for (final a in active)
       _indexEntry(
@@ -1158,6 +1158,33 @@ List<_IndexedSearchEntry> _indexCustomSections(CustomContentIndex customIndex) {
   return items;
 }
 
+void _appendDonationBlockData(
+  PageDonationData d,
+  List<String> texts,
+  List<_DeepField> deepFields,
+) {
+  final accountParts = [d.bank, d.account, d.iban].where((v) => v.isNotEmpty).join(' — ');
+  if (accountParts.isNotEmpty) {
+    texts.add(accountParts);
+    deepFields.add(
+      _DeepField(
+        labelAr: 'بيانات الحساب',
+        labelEn: 'account',
+        textAr: d.bank.isEmpty ? ltrIsolate(accountParts) : accountParts,
+        textEn: accountParts,
+      ),
+    );
+  }
+  if (d.instapay.isNotEmpty) {
+    texts.add(d.instapay);
+    deepFields.add(_DeepField(labelAr: 'إنستاباي', labelEn: 'InstaPay', textAr: ltrIsolate(d.instapay), textEn: d.instapay));
+  }
+  if (d.wallet.isNotEmpty) {
+    texts.add(d.wallet);
+    deepFields.add(_DeepField(labelAr: 'المحفظة', labelEn: 'wallet', textAr: ltrIsolate(d.wallet), textEn: d.wallet));
+  }
+}
+
 ({List<String> texts, List<_DeepField> deepFields}) _visiblePageBlockData(
   CustomPage page,
   FeatureSettings features,
@@ -1165,7 +1192,7 @@ List<_IndexedSearchEntry> _indexCustomSections(CustomContentIndex customIndex) {
 ) {
   final texts = <String>[];
   final deepFields = <_DeepField>[];
-  for (final b in page.blocks) {
+  for (final b in parseCustomPageBlocks(page)) {
     final visible = !b.isEmpty &&
         isPageBlockVisible(
           b,
@@ -1181,30 +1208,7 @@ List<_IndexedSearchEntry> _indexCustomSections(CustomContentIndex customIndex) {
       deepFields.add(_DeepField(labelAr: 'محتوى الصفحة', labelEn: 'page content', textAr: ar, textEn: en));
     }
     if (b.isDonation) {
-      final d = b.donation;
-      final accountParts = [d.bank, d.account, d.iban].where((v) => v.isNotEmpty).join(' — ');
-      if (accountParts.isNotEmpty) {
-        texts.add(accountParts);
-        deepFields.add(
-          _DeepField(
-            labelAr: 'بيانات الحساب',
-            labelEn: 'account',
-            textAr: d.bank.isEmpty ? ltrIsolate(accountParts) : accountParts,
-            textEn: accountParts,
-          ),
-        );
-      }
-    } else if (b.account.isNotEmpty) {
-      texts.add(b.account);
-      deepFields.add(_DeepField(labelAr: 'بيانات الحساب', labelEn: 'account', textAr: ltrIsolate(b.account), textEn: b.account));
-    }
-    if (b.instapay.isNotEmpty) {
-      texts.add(b.instapay);
-      deepFields.add(_DeepField(labelAr: 'إنستاباي', labelEn: 'InstaPay', textAr: ltrIsolate(b.instapay), textEn: b.instapay));
-    }
-    if (b.wallet.isNotEmpty) {
-      texts.add(b.wallet);
-      deepFields.add(_DeepField(labelAr: 'المحفظة', labelEn: 'wallet', textAr: ltrIsolate(b.wallet), textEn: b.wallet));
+      _appendDonationBlockData(b.donation, texts, deepFields);
     }
   }
   return (texts: texts, deepFields: deepFields);
@@ -1232,20 +1236,13 @@ List<_IndexedSearchEntry> _indexCustomPages(CustomContentIndex customIndex, Feat
 
 void _addCustomGroups(
   SiteSearchInput input,
+  CustomContentIndex? customIndex,
   void Function(SearchResultKind kind, List<_IndexedSearchEntry> entries) addGroup,
 ) {
+  if (customIndex == null) return;
   final f = input.features;
-  final customSectionsOn = f.enabled(Sections.customSections);
-  final customPagesOn = f.enabled(Sections.customPages);
-  if (!customSectionsOn && !customPagesOn) return;
-  final customIndex = CustomContentIndex.build(
-    categories: customSectionsOn ? input.categories : const [],
-    entries: customSectionsOn ? input.entries : const [],
-    pages: customPagesOn ? input.pages : const [],
-    now: input.now,
-  );
-  if (customSectionsOn) addGroup(SearchResultKind.customSection, _indexCustomSections(customIndex));
-  if (customPagesOn) addGroup(SearchResultKind.customPage, _indexCustomPages(customIndex, f));
+  if (f.enabled(Sections.customSections)) addGroup(SearchResultKind.customSection, _indexCustomSections(customIndex));
+  if (f.enabled(Sections.customPages)) addGroup(SearchResultKind.customPage, _indexCustomPages(customIndex, f));
 }
 
 /// Immutable pre-normalized search index built once per [SiteSearchInput]
@@ -1284,6 +1281,18 @@ class SearchIndex {
       }
     }
 
+    final f = input.features;
+    final customSectionsOn = f.enabled(Sections.customSections);
+    final customPagesOn = f.enabled(Sections.customPages);
+    final customIndex = (customSectionsOn || customPagesOn)
+        ? CustomContentIndex.build(
+            categories: customSectionsOn ? input.categories : const [],
+            entries: customSectionsOn ? input.entries : const [],
+            pages: customPagesOn ? input.pages : const [],
+            now: input.now,
+          )
+        : null;
+
     addGroup(SearchResultKind.liturgy, _indexLiturgies(input));
     addGroup(SearchResultKind.meeting, _indexMeetings(input));
     addGroup(SearchResultKind.activity, _indexActivities(input));
@@ -1291,9 +1300,9 @@ class SearchIndex {
     addGroup(SearchResultKind.priest, _indexPriests(input));
     addGroup(SearchResultKind.saint, _indexSaints(input));
     addGroup(SearchResultKind.milestone, _indexMilestones(input));
-    addGroup(SearchResultKind.alert, _indexAlerts(input));
+    addGroup(SearchResultKind.alert, _indexAlerts(input, customIndex));
     addGroup(SearchResultKind.churchInfo, _indexChurchInfo(input));
-    _addCustomGroups(input, addGroup);
+    _addCustomGroups(input, customIndex, addGroup);
 
     return SearchIndex._(List<_IndexedSearchGroup>.unmodifiable(groups));
   }

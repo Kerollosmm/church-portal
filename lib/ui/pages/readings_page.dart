@@ -13,6 +13,7 @@ import '../../core/document_title.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
+import '../../data/error_reporting.dart';
 import '../../data/readings_store.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/coptic_calendar.dart';
@@ -26,6 +27,7 @@ import '../../state/providers.dart';
 import '../../state/readings_providers.dart';
 import '../widgets/cards.dart' show EdgeAccent, whatsappGreen;
 import '../widgets/common.dart' show BootSafeSpinner, EmptyState, SkeletonList, localProseDigits;
+import '../widgets/deferred_action.dart' show DeferredActionHandle, DeferredActionSpinner, runDeferredAction;
 import 'readings_date_picker.dart' deferred as date_picker;
 import 'readings_widgets.dart';
 
@@ -43,8 +45,8 @@ VoidCallback? debugOnReadingsThemeBuilt;
 @visibleForTesting
 VoidCallback? debugOnKatamerosItemsBuilt;
 
-/// Max reading column width on desktop/tablet screens (comfortable reading measure).
-const double kReadingsMaxWidth = 768;
+/// Max reading column width on desktop/tablet screens (comfortable <=72ch measure).
+const double kReadingsMaxWidth = 660;
 
 /// Deferred-chunk strings for [ReadingsPage] (keeps `main.dart.js` unchanged).
 const Map<String, List<String>> readingsPageStrings = {
@@ -99,6 +101,10 @@ const Map<String, List<String>> readingsPageStrings = {
   'readingsNonFasting': ['فطر', 'Non-fasting'],
   'readingsWeeklyFast': ['يوم صوم', 'Fast day'],
   'readingsPassageActionsHint': ['اضغط مطولاً للمشاركة أو النسخ', 'Long-press to share or copy'],
+  'readingsOfflineSaved': ['محفوظ بدون إنترنت', 'Saved offline'],
+  'readingsOfflineSavedShort': ['محفوظ', 'Offline'],
+  'readingsOfflineCache': ['نسخة محفوظة بدون إنترنت', 'Offline cached copy'],
+  'katamerosCredit': ['المصدر: القطمارس (katameros.app)', 'Source: Katameros (katameros.app)'],
 };
 
 enum _ReadingsErrorKind { notAvailable, networkError }
@@ -117,17 +123,25 @@ class _CommemorationItem extends _KatamerosItem {
 
 class _SectionHeaderItem extends _KatamerosItem {
   final String sectionKey;
+  final int sectionOrdinal;
   final ReadingsSection section;
   final int readingCount;
   final bool isCollapsed;
   @override
   final String? anchorId;
-  _SectionHeaderItem(this.sectionKey, this.section, {this.anchorId, this.readingCount = 0, this.isCollapsed = false})
-      : super(ValueKey('section_$sectionKey'));
+  _SectionHeaderItem(
+    this.sectionKey,
+    this.section, {
+    this.sectionOrdinal = 0,
+    this.anchorId,
+    this.readingCount = 0,
+    this.isCollapsed = false,
+  }) : super(ValueKey(readingsSectionAnchorId(sectionKey, sectionOrdinal)));
 }
 
 class _ReadingCardItem extends _KatamerosItem {
   final String sectionKey;
+  final int sectionOrdinal;
   final int readingIndex;
   final ReadingItem reading;
   @override
@@ -136,8 +150,9 @@ class _ReadingCardItem extends _KatamerosItem {
     this.sectionKey,
     this.readingIndex,
     this.reading, {
+    this.sectionOrdinal = 0,
     required this.anchorId,
-  }) : super(ValueKey('reading_${sectionKey}_$readingIndex'));
+  }) : super(ValueKey(readingsItemAnchorId(sectionKey, sectionOrdinal, readingIndex)));
 }
 
 class _AttributionItem extends _KatamerosItem {
@@ -169,6 +184,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   late bool _dateValid;
   int _selectedTab = 0; // 0 = katameros, 1 = verse
   bool _isLoading = true;
+  bool _fromCache = false;
   DayReadings? _readings;
   _ReadingsErrorKind? _errorKind;
   late ReadingsStore _store;
@@ -192,11 +208,16 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   DayReadings? _cachedOutlineReadings;
   List<ReadingsOutlineEntry> _cachedOutline = const [];
   Set<String> _cachedOutlineIds = const {};
+  int? _cachedWindowDays;
+  int _offlineCountGeneration = 0;
+  final DeferredActionHandle _datePickerHandle = DeferredActionHandle();
+  bool _loadingDatePicker = false;
 
   @override
   void initState() {
     super.initState();
     _store = widget.store ?? ref.read(readingsStoreProvider);
+    _store.cacheRevision.addListener(_onStoreCacheChanged);
     final parsed = _tryParseIsoDate(widget.dateIso);
     _dateValid = parsed != null;
     _currentDate = parsed ?? _todayCairoDate();
@@ -206,6 +227,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       _selectedTab = 0;
     }
     _loadReadings();
+    _refreshOfflineCount();
   }
 
   @override
@@ -213,7 +235,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     super.didUpdateWidget(oldWidget);
     var storeChanged = false;
     if (!identical(oldWidget.store, widget.store)) {
+      _store.cacheRevision.removeListener(_onStoreCacheChanged);
       _store = widget.store ?? ref.read(readingsStoreProvider);
+      _store.cacheRevision.addListener(_onStoreCacheChanged);
       storeChanged = true;
     }
     if (oldWidget.dateIso != widget.dateIso || storeChanged) {
@@ -222,6 +246,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       _currentDate = parsed ?? _todayCairoDate();
       _resetScroll(postFrame: true);
       _loadReadings();
+      if (storeChanged) {
+        _refreshOfflineCount();
+      }
     }
     if (oldWidget.initialTab != widget.initialTab) {
       final newTab = widget.initialTab == 'verse' ? 1 : 0;
@@ -236,6 +263,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   @override
   void dispose() {
+    _datePickerHandle.dispose();
+    _store.cacheRevision.removeListener(_onStoreCacheChanged);
     _activeOutlineId.dispose();
     _scrollController.dispose();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -244,6 +273,22 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       } catch (_) {}
     });
     super.dispose();
+  }
+
+  void _onStoreCacheChanged() => _refreshOfflineCount();
+
+  Future<void> _refreshOfflineCount({DateTime? todayCairo}) async {
+    final generation = ++_offlineCountGeneration;
+    try {
+      final today = todayCairo ?? ref.read(cairoDateProvider);
+      final count = await _store.countCachedWindowDays(todayCairo: today);
+      if (!mounted || generation != _offlineCountGeneration) return;
+      if (_cachedWindowDays != count) {
+        setState(() => _cachedWindowDays = count);
+      }
+    } catch (_) {
+      // Best-effort status badge; never disrupt readings display.
+    }
   }
 
   void _resetFocusPostFrame() {
@@ -489,6 +534,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     if (!_dateValid) {
       setState(() {
         _isLoading = false;
+        _fromCache = false;
         _readings = null;
         _errorKind = null;
       });
@@ -503,29 +549,37 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       final result = await _store.fetchReadings(_currentIso, forceFetch: forceFetch);
       if (!mounted || generation != _loadGeneration) return;
       switch (result) {
-        case ReadingsLoaded(:final readings):
+        case ReadingsLoaded(:final readings, :final fromCache):
           setState(() {
             _readings = readings;
+            _fromCache = fromCache;
             _errorKind = null;
             _isLoading = false;
           });
         case ReadingsNotAvailable():
           setState(() {
             _readings = null;
+            _fromCache = false;
             _errorKind = _ReadingsErrorKind.notAvailable;
             _isLoading = false;
           });
         case ReadingsNetworkError():
           setState(() {
             _readings = null;
+            _fromCache = false;
             _errorKind = _ReadingsErrorKind.networkError;
             _isLoading = false;
           });
       }
-    } catch (_) {
+    } catch (e, st) {
+      final offline = mounted && !(ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline);
+      if (!offline && !ReadingsStore.isConnectivityError(e)) {
+        ErrorReporting.capture(e, st, section: 'content:readings', source: 'page');
+      }
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _readings = null;
+        _fromCache = false;
         _errorKind = _ReadingsErrorKind.networkError;
         _isLoading = false;
       });
@@ -552,30 +606,39 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   OccasionColors _effectivePalette(BuildContext context, bool darkReadingMode) =>
       (darkReadingMode && !context.pal.dark) ? kDarkReadingColors : context.pal;
 
-  Future<void> _pickDate() async {
-    final today = _todayCairoDate();
-    final firstDate = DateTime(today.year - 1, today.month, today.day);
-    final lastDate = DateTime(today.year + 1, today.month, today.day);
-    var initialDate = DateTime(_currentDate.year, _currentDate.month, _currentDate.day);
-    if (initialDate.isBefore(firstDate)) {
-      initialDate = firstDate;
-    } else if (initialDate.isAfter(lastDate)) {
-      initialDate = lastDate;
-    }
-    await date_picker.loadLibrary();
-    if (!mounted) return;
-    final pal = _effectivePalette(context, ref.read(readingDarkModeProvider));
-    final picked = await date_picker.showReadingsDatePicker(
-      context,
-      initialDate: initialDate,
-      range: DateTimeRange(start: firstDate, end: lastDate),
-      pal: pal,
-    );
-    if (picked == null || !mounted) return;
-    final target = DateTime.utc(picked.year, picked.month, picked.day);
-    if (_dateValid && _formatIso(target) == _currentIso) return;
-    _navigateToDate(target);
-  }
+  Future<void> _pickDate() => runDeferredAction(
+        context: context,
+        loadLibrary: date_picker.loadLibrary,
+        source: 'readings_date_picker',
+        handle: _datePickerHandle,
+        guardKey: _datePickerHandle,
+        onLoadingChanged: (loading) {
+          if (mounted) setState(() => _loadingDatePicker = loading);
+        },
+        onLoaded: () async {
+          if (!mounted) return;
+          final today = _todayCairoDate();
+          final firstDate = DateTime(today.year - 1, today.month, today.day);
+          final lastDate = DateTime(today.year + 1, today.month, today.day);
+          var initialDate = DateTime(_currentDate.year, _currentDate.month, _currentDate.day);
+          if (initialDate.isBefore(firstDate)) {
+            initialDate = firstDate;
+          } else if (initialDate.isAfter(lastDate)) {
+            initialDate = lastDate;
+          }
+          final pal = _effectivePalette(context, ref.read(readingDarkModeProvider));
+          final picked = await date_picker.showReadingsDatePicker(
+            context,
+            initialDate: initialDate,
+            range: DateTimeRange(start: firstDate, end: lastDate),
+            pal: pal,
+          );
+          if (picked == null || !mounted) return;
+          final target = DateTime.utc(picked.year, picked.month, picked.day);
+          if (_dateValid && _formatIso(target) == _currentIso) return;
+          _navigateToDate(target);
+        },
+      );
 
   void _syncRoute({String? iso, int? tab}) {
     final targetIso = iso ?? _currentIso;
@@ -790,9 +853,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     }
 
     final seenSectionCounts = <String, int>{};
+    final seenAllSectionCounts = <String, int>{};
     for (final section in readings.sections) {
+      final widgetOrdinal = seenAllSectionCounts[section.key] ?? 0;
+      seenAllSectionCounts[section.key] = widgetOrdinal + 1;
       if (section.readings.isEmpty) {
-        items.add(_SectionHeaderItem(section.key, section));
+        items.add(_SectionHeaderItem(section.key, section, sectionOrdinal: widgetOrdinal));
         continue;
       }
       final count = seenSectionCounts[section.key] ?? 0;
@@ -803,6 +869,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         _SectionHeaderItem(
           section.key,
           section,
+          sectionOrdinal: widgetOrdinal,
           anchorId: sectionId,
           readingCount: section.readings.length,
           isCollapsed: isCollapsed,
@@ -815,6 +882,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             section.key,
             i,
             section.readings[i],
+            sectionOrdinal: widgetOrdinal,
             anchorId: readingsItemAnchorId(section.key, count, i),
           ),
         );
@@ -842,6 +910,17 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   Widget build(BuildContext context) {
     debugOnReadingsPageBuild?.call();
     registerStrings(readingsPageStrings);
+    ref.listen<DateTime>(cairoDateProvider, (_, next) => _refreshOfflineCount(todayCairo: next));
+    ref.listen<AsyncValue<bool>>(connectivityProvider, (prev, next) {
+      if (prev?.value == false &&
+          next.value == true &&
+          _errorKind == _ReadingsErrorKind.networkError &&
+          !_isLoading &&
+          _dateValid) {
+        _loadReadings(forceFetch: true);
+      }
+    });
+    final isOffline = ref.watch(connectivityProvider.select((c) => c.value == false));
     final darkReadingMode = ref.watch(readingDarkModeProvider);
     ref.watch(readingSpacingProvider);
     final pal = _effectivePalette(context, darkReadingMode);
@@ -920,7 +999,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 ),
                 Expanded(
                   child: _selectedTab == 0
-                      ? _buildKatamerosTab(pal, isAr, (body: effectiveBodyScale, header: headerScale), todayIso)
+                      ? _buildKatamerosTab(
+                          pal,
+                          isAr,
+                          (body: effectiveBodyScale, header: headerScale),
+                          todayIso,
+                          showOfflineCacheChip: isOffline && _fromCache,
+                        )
                       : _buildVerseTab(verse, pal, isAr, effectiveBodyScale, versesLoading: versesLoading),
                 ),
               ],
@@ -941,12 +1026,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     bool isTomorrow = false,
     Verse? verse,
   }) {
+    final clampedScaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.0);
+    final highScale = clampedScaler.scale(16) / 16 > 1.5;
+    final narrowViewport = MediaQuery.sizeOf(context).width < 360;
+    final hPad = narrowViewport ? 6.0 : 12.0;
     return MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.0),
-      ),
+      data: MediaQuery.of(context).copyWith(textScaler: clampedScaler),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 16, 12, 2),
+        padding: EdgeInsets.fromLTRB(hPad, (highScale || narrowViewport) ? 2 : 12, hPad, 0),
         decoration: BoxDecoration(
           color: pal.background,
           border: Border(bottom: BorderSide(color: pal.hairline.withValues(alpha: 0.55))),
@@ -986,10 +1073,63 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         fast.label,
         key: const Key('readingsFastingStatus'),
         style: TextStyle(
-          fontSize: 12,
+          fontSize: 14,
           fontWeight: fast.isFasting ? FontWeight.w700 : FontWeight.w600,
           color: fast.isFasting ? pal.primary : pal.muted,
-          height: 1.2,
+          height: 1.45,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOfflineStatusBadge(
+    OccasionColors pal,
+    int cachedDays, {
+    bool compact = false,
+    bool countOnly = false,
+  }) {
+    const totalDays = ReadingsStore.defaultForegroundPrefetchDays;
+    final isReady = cachedDays >= totalDays;
+    final fg = isReady ? pal.primary : pal.muted;
+    final count = '\u2066$cachedDays/$totalDays\u2069';
+    final fullLabel = '${context.tr('readingsOfflineSaved')} $count';
+    final visibleLabel = countOnly
+        ? count
+        : (compact ? '${context.tr('readingsOfflineSavedShort')} $count' : fullLabel);
+    return Semantics(
+      excludeSemantics: true,
+      label: fullLabel,
+      child: Container(
+        key: const Key('readingsOfflineStatusBadge'),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: pal.surfaceAlt,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isReady ? Icons.offline_pin_rounded : Icons.cloud_download_outlined,
+              size: 13,
+              color: fg,
+            ),
+            const SizedBox(width: 3),
+            Flexible(
+              child: Text(
+                visibleLabel,
+                key: const Key('readingsOfflineStatusText'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: countOnly ? 12 : 12.5,
+                  fontWeight: isReady ? FontWeight.w700 : FontWeight.w600,
+                  color: fg,
+                  height: 1.45,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -998,7 +1138,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   Widget _buildStatusLineContent(
     OccasionColors pal,
     bool isAr,
-    ({String coptic, bool isTomorrow, bool narrow}) status,
+    ({String coptic, bool isTomorrow, bool narrow, bool ultraNarrow, bool hideOfflineBadge}) status,
   ) {
     final gregorianLabel = '${weekdayName(_currentDate.weekday, arabic: isAr)} ${formatDate(_currentDate, arabic: isAr)}';
     final tomorrowBadge = status.isTomorrow
@@ -1008,27 +1148,38 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             decoration: BoxDecoration(color: pal.primary, borderRadius: BorderRadius.circular(999)),
             child: Text(
               context.tr('tomorrowReadings'),
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pal.onPrimary),
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: pal.onPrimary, height: 1.45),
             ),
           )
         : null;
     final fastBadge = _buildFastingBadge(pal, isAr);
+    final cachedDays = _cachedWindowDays ?? 0;
+    final offlineBadge = cachedDays > 0 && !status.hideOfflineBadge
+        ? _buildOfflineStatusBadge(
+            pal,
+            cachedDays,
+            compact: status.narrow,
+            countOnly: status.ultraNarrow,
+          )
+        : null;
     final gregorianText = Semantics(
       header: true,
       child: Text(
         gregorianLabel,
         key: const Key('readingsDateHeaderText'),
         textAlign: TextAlign.center,
-        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: pal.ink, height: 1.25),
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: pal.ink, height: 1.45),
       ),
     );
     final copticText = Text(
       status.coptic,
       key: const Key('readingsCopticDateText'),
       textAlign: TextAlign.center,
-      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: pal.goldText, height: 1.25),
+      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: pal.goldText, height: 1.45),
     );
-    final calIcon = Icon(Icons.calendar_today_rounded, size: 13.5, color: pal.muted);
+    final calIcon = _loadingDatePicker
+        ? DeferredActionSpinner(size: 13.5, color: pal.muted)
+        : Icon(Icons.calendar_today_rounded, size: 13.5, color: pal.muted);
     if (status.narrow) {
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -1038,10 +1189,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             alignment: WrapAlignment.center,
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 6,
-            runSpacing: 2,
-            children: [?tomorrowBadge, fastBadge, gregorianText, calIcon],
+            runSpacing: 0,
+            children: [?tomorrowBadge, fastBadge, ?offlineBadge, gregorianText, calIcon],
           ),
-          const SizedBox(height: 2),
           copticText,
         ],
       );
@@ -1051,7 +1201,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 10,
       runSpacing: 2,
-      children: [?tomorrowBadge, fastBadge, gregorianText, copticText, calIcon],
+      children: [?tomorrowBadge, fastBadge, gregorianText, copticText, calIcon, ?offlineBadge],
     );
   }
 
@@ -1081,10 +1231,10 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                   Text(
                     context.tr('readingsToday'),
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: 14,
                       fontWeight: FontWeight.w700,
                       color: pal.primary,
-                      height: 1.2,
+                      height: 1.45,
                     ),
                   ),
                 ],
@@ -1133,6 +1283,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final narrow = constraints.maxWidth < 460 || scaleFactor > 1.3;
+        final stackNav = scaleFactor > 1.5 && constraints.maxWidth < 400;
         final dateTap = Tooltip(
           message: context.tr('readingsPickDate'),
           child: InkWell(
@@ -1144,12 +1295,18 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                  padding: EdgeInsets.symmetric(horizontal: 4, vertical: narrow ? 0 : 3),
                   child: Center(
                     child: _buildStatusLineContent(
                       pal,
                       isAr,
-                      (coptic: status.coptic, isTomorrow: status.isTomorrow, narrow: narrow),
+                      (
+                        coptic: status.coptic,
+                        isTomorrow: status.isTomorrow,
+                        narrow: narrow,
+                        ultraNarrow: constraints.maxWidth < 340,
+                        hideOfflineBadge: constraints.maxWidth < 340 && stackNav && status.isNotToday,
+                      ),
                     ),
                   ),
                 ),
@@ -1157,12 +1314,19 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             ),
           ),
         );
-        final rawNavRow = (scaleFactor > 1.5 && constraints.maxWidth < 400)
+        final rawNavRow = stackNav
             ? Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [prevButton, nextButton]),
-                  Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 2), child: dateTap),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      prevButton,
+                      if (status.isNotToday) Flexible(child: _buildTodayPill(pal)),
+                      nextButton,
+                    ],
+                  ),
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: dateTap),
                 ],
               )
             : Row(children: [prevButton, Expanded(child: dateTap), nextButton]);
@@ -1174,7 +1338,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 ),
               )
             : rawNavRow;
-        if (!status.isNotToday) return navRow;
+        if (!status.isNotToday || stackNav) return navRow;
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [navRow, _buildTodayPill(pal)],
@@ -1203,7 +1367,10 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           child: Container(
-            padding: EdgeInsets.symmetric(horizontal: (compact || narrowPadding) ? 4 : 10, vertical: 6),
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 0 : (narrowPadding ? 2 : 10),
+              vertical: (compact || narrowPadding) ? 2 : 4,
+            ),
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
@@ -1214,18 +1381,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             ),
             child: Center(
               widthFactor: 1.0,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: TextStyle(
-                    fontSize: compact ? 13 : 14,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected ? pal.primary : (pal.dark ? pal.ink.withValues(alpha: 0.80) : pal.muted),
-                    height: 1.2,
-                  ),
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? pal.primary : (pal.dark ? pal.ink.withValues(alpha: 0.80) : pal.muted),
+                  height: 1.45,
                 ),
               ),
             ),
@@ -1297,82 +1460,109 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final showDarkToggle = !context.pal.dark;
     return LayoutBuilder(
       builder: (context, constraints) {
+        final osScale = MediaQuery.textScalerOf(context).scale(16) / 16;
         final compact = constraints.maxWidth < 370;
         final narrowTabs = constraints.maxWidth < 460;
-        final moveDarkToMenu = showDarkToggle && constraints.maxWidth < 332;
+        final wrapBar = osScale > 1.25 && constraints.maxWidth < 560;
+        final moveDarkToMenu = showDarkToggle && constraints.maxWidth < 350;
+        final tabItems = [
+          _buildQuietTab(
+            key: const Key('katamerosTabButton'),
+            label: context.tr('readingsTabKatameros'),
+            selected: _selectedTab == 0,
+            pal: pal,
+            compact: compact,
+            narrowPadding: narrowTabs,
+            onTap: () => _selectTab(0),
+          ),
+          _buildQuietTab(
+            key: const Key('verseTabButton'),
+            label: context.tr('readingsTabVerse'),
+            selected: _selectedTab == 1,
+            pal: pal,
+            compact: compact,
+            narrowPadding: narrowTabs,
+            onTap: () => _selectTab(1),
+          ),
+        ];
         final tabs = Semantics(
           role: SemanticsRole.tabBar,
           container: true,
           child: Row(
             children: [
-              Flexible(
-                child: _buildQuietTab(
-                  key: const Key('katamerosTabButton'),
-                  label: context.tr('readingsTabKatameros'),
-                  selected: _selectedTab == 0,
-                  pal: pal,
-                  compact: compact,
-                  narrowPadding: narrowTabs,
-                  onTap: () => _selectTab(0),
-                ),
-              ),
-              if (!narrowTabs) const SizedBox(width: 2),
-              Flexible(
-                child: _buildQuietTab(
-                  key: const Key('verseTabButton'),
-                  label: context.tr('readingsTabVerse'),
-                  selected: _selectedTab == 1,
-                  pal: pal,
-                  compact: compact,
-                  narrowPadding: narrowTabs,
-                  onTap: () => _selectTab(1),
-                ),
-              ),
+              if (wrapBar || narrowTabs) ...[
+                Expanded(child: tabItems[0]),
+                if (wrapBar) const SizedBox(width: 4),
+                Expanded(child: tabItems[1]),
+              ] else ...[
+                Flexible(child: tabItems[0]),
+                const SizedBox(width: 2),
+                Flexible(child: tabItems[1]),
+              ],
             ],
           ),
         );
         final controlGap = narrowTabs ? 4.0 : 6.0;
-        final controls = Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildFontSizeControl(pal, isAr, textScale, compact: compact),
-            if (showDarkToggle && !moveDarkToMenu) ...[
-              SizedBox(width: controlGap),
-              IconButton(
-                key: const Key('readingDarkModeToggle'),
-                tooltip: context.tr(darkMode ? 'readingsLightMode' : 'readingsDarkMode'),
-                style: IconButton.styleFrom(
-                  foregroundColor: darkMode ? pal.primary : pal.muted,
-                  backgroundColor: pal.surface,
-                  side: BorderSide(color: pal.controlBorder.withValues(alpha: 0.72)),
-                  minimumSize: const Size(48, 48),
-                  tapTargetSize: MaterialTapTargetSize.padded,
-                ),
-                icon: Icon(darkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 20),
-                onPressed: () => ref.read(readingDarkModeProvider.notifier).toggle(),
-              ),
-            ],
-            SizedBox(width: controlGap),
+        final controlItems = [
+          _buildFontSizeControl(pal, isAr, textScale, compact: compact),
+          if (showDarkToggle && !moveDarkToMenu)
             IconButton(
-              key: const Key('readingsMoreMenuButton'),
-              tooltip: context.tr('readingsMoreOptions'),
+              key: const Key('readingDarkModeToggle'),
+              tooltip: context.tr(darkMode ? 'readingsLightMode' : 'readingsDarkMode'),
               style: IconButton.styleFrom(
-                foregroundColor: pal.muted,
+                foregroundColor: darkMode ? pal.primary : pal.muted,
                 backgroundColor: pal.surface,
-                side: BorderSide(color: pal.controlBorder.withValues(alpha: 0.72)),
+                side: BorderSide(color: pal.controlBorder),
                 minimumSize: const Size(48, 48),
                 tapTargetSize: MaterialTapTargetSize.padded,
               ),
-              icon: const Icon(Icons.more_horiz_rounded, size: 20),
-              onPressed: () => _openMoreMenu(pal, verse: verse, includeDarkToggle: moveDarkToMenu),
+              icon: Icon(darkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 20),
+              onPressed: () => ref.read(readingDarkModeProvider.notifier).toggle(),
             ),
-          ],
-        );
+          IconButton(
+            key: const Key('readingsMoreMenuButton'),
+            tooltip: context.tr('readingsMoreOptions'),
+            style: IconButton.styleFrom(
+              foregroundColor: pal.muted,
+              backgroundColor: pal.surface,
+              side: BorderSide(color: pal.controlBorder),
+              minimumSize: const Size(48, 48),
+              tapTargetSize: MaterialTapTargetSize.padded,
+            ),
+            icon: const Icon(Icons.more_horiz_rounded, size: 20),
+            onPressed: () => _openMoreMenu(pal, verse: verse, includeDarkToggle: moveDarkToMenu),
+          ),
+        ];
+        if (wrapBar) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              tabs,
+              const SizedBox(height: 2),
+              Wrap(
+                spacing: controlGap,
+                runSpacing: 4,
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: controlItems,
+              ),
+            ],
+          );
+        }
         return Row(
           children: [
             Expanded(child: tabs),
             SizedBox(width: narrowTabs ? 2 : 4),
-            controls,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < controlItems.length; i++) ...[
+                  if (i > 0) SizedBox(width: controlGap),
+                  controlItems[i],
+                ],
+              ],
+            ),
           ],
         );
       },
@@ -1391,8 +1581,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
       style: IconButton.styleFrom(
-        foregroundColor: pal.muted,
-        disabledForegroundColor: pal.muted.withValues(alpha: 0.4),
+        foregroundColor: pal.ink,
+        disabledForegroundColor: pal.muted,
+        disabledBackgroundColor: pal.surfaceAlt,
         tapTargetSize: MaterialTapTargetSize.padded,
         minimumSize: const Size(48, 48),
       ),
@@ -1400,12 +1591,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         meta.label,
         maxLines: 1,
         softWrap: false,
-        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.35),
         style: TextStyle(
-          fontSize: 13.5,
+          fontSize: 14,
           fontWeight: FontWeight.w700,
-          color: enabled ? pal.muted : pal.muted.withValues(alpha: 0.4),
-          height: 1.1,
+          color: enabled ? pal.ink : pal.muted,
+          decoration: enabled ? null : TextDecoration.lineThrough,
+          decorationColor: pal.muted,
+          height: 1.45,
         ),
       ),
       onPressed: onPressed,
@@ -1425,7 +1617,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       decoration: BoxDecoration(
         color: pal.surface,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: pal.controlBorder.withValues(alpha: 0.72)),
+        border: Border.all(color: pal.controlBorder),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1452,11 +1644,10 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               onTap: canReset
                   ? () => ref.read(readingTextScaleProvider.notifier).reset()
                   : null,
-              child: SizedBox(
-                width: compact ? 36 : 48,
-                height: 48,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       border: Border.symmetric(
@@ -1466,19 +1657,20 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                         ),
                       ),
                     ),
-                    child: Center(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: Center(
+                        widthFactor: 1.0,
                         child: Text(
                           '$scalePercent%',
                           maxLines: 1,
                           softWrap: false,
-                          textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.35),
                           style: TextStyle(
-                            fontSize: compact ? 12 : 12.5,
+                            fontSize: 14,
                             fontWeight: FontWeight.w700,
                             fontFeatures: const [FontFeature.tabularFigures()],
                             color: canReset ? pal.primary : pal.muted,
+                            height: 1.45,
                           ),
                         ),
                       ),
@@ -1541,12 +1733,45 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         children: [Icon(icon), Text(label)],
       );
 
+  Widget _buildOfflineCacheChip(OccasionColors pal) {
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        key: const Key('readingsOfflineCacheChip'),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        decoration: BoxDecoration(
+          color: pal.surfaceAlt,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.cloud_off_rounded, size: 14, color: pal.muted),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                context.tr('readingsOfflineCache'),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: pal.muted,
+                  height: 1.45,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildKatamerosTab(
     OccasionColors pal,
     bool isAr,
     ({double body, double header}) scales,
-    String todayIso,
-  ) {
+    String todayIso, {
+    bool showOfflineCacheChip = false,
+  }) {
     if (!_dateValid) {
       return _buildInvalidDateView();
     }
@@ -1613,7 +1838,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     final items = _memoizedKatamerosItems(_readings!, isAr);
     final (outline, outlineIds) = _memoizedOutline(_readings!);
-    final jumpBarExtent = (54.0 + (scales.header - 1.0) * 16.0).ceilToDouble().clamp(54.0, 70.0);
+    final scaledChipText = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.0).scale(14.0);
+    final jumpBarExtent = math.max(54.0, (scaledChipText * 1.45 + 24.0).ceilToDouble());
     _currentOutline = outline;
     _currentJumpBarExtent = jumpBarExtent;
     final bodyMediaQuery = MediaQuery.of(context).copyWith(
@@ -1642,8 +1868,25 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 onSelect: (entry) => _jumpToEntry(entry, items),
               ),
             ),
+          if (showOfflineCacheChip)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(16, outline.length >= 2 ? 8 : 12, 16, 0),
+                child: _centeredColumn(
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: _buildOfflineCacheChip(pal),
+                  ),
+                ),
+              ),
+            ),
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(16, outline.length >= 2 ? 8 : 12, 16, 28),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              showOfflineCacheChip ? 8 : (outline.length >= 2 ? 8 : 12),
+              16,
+              28,
+            ),
             sliver: MediaQuery(
               data: bodyMediaQuery,
               child: SliverList.builder(
@@ -1783,11 +2026,16 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             ),
           ),
         _SectionHeaderItem() => _buildSectionHeader(item, pal, isAr),
-        _ReadingCardItem(:final sectionKey, :final readingIndex, :final reading) => _buildReadingCard(
+        _ReadingCardItem(:final sectionKey, :final sectionOrdinal, :final readingIndex, :final reading) =>
+          _buildReadingCard(
             reading,
             pal,
             isAr,
-            cardKey: ValueKey('readingPassage_${sectionKey}_$readingIndex'),
+            cardKey: ValueKey(
+              sectionOrdinal == 0
+                  ? 'readingPassage_${sectionKey}_$readingIndex'
+                  : 'readingPassage_${sectionKey}_${sectionOrdinal}_$readingIndex',
+            ),
           ),
         _AttributionItem() => Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
@@ -1976,9 +2224,10 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                             formatBidiScriptureRef(disp.ref, isRtl: disp.rtl),
                             textDirection: verseDir,
                             style: TextStyle(
-                              fontSize: 13.5,
+                              fontSize: 14,
                               fontWeight: FontWeight.w600,
                               color: pal.goldText,
+                              height: 1.45,
                             ),
                           ),
                         ],

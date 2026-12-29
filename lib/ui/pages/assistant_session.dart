@@ -166,13 +166,21 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   bool _disposed = false;
   bool _authDisabledLatched = false;
   bool _authDisabledReported = false;
+  final Map<String, ProviderSubscription<Object?>> _groundingSubs = {};
+  ProviderSubscription<FeatureSettings>? _featuresSub;
+  bool _groundingActive = false;
 
   @visibleForTesting
   Future<void>? debugWarmUpFuture;
 
   @override
   AssistantSessionState build() {
-    ref.onDispose(() => _disposed = true);
+    ref.onDispose(() {
+      _disposed = true;
+      _closeGroundingSubscriptions();
+    });
+    // Keep local platform/browser connectivity signal active without rebuilding AssistantPage.
+    ref.listen(connectivityProvider, (_, _) {});
     conversation = AssistantConversation(
       ref.read(assistantModelProvider),
       defaultModel: AppConfig.geminiModel,
@@ -182,6 +190,57 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     );
     _attachUsageStore();
     return const AssistantSessionState();
+  }
+
+  void _activateGroundingSubscriptions() {
+    if (_disposed || _groundingActive) return;
+    _groundingActive = true;
+    _featuresSub = ref.listen(featuresProvider, (_, next) {
+      if (!_disposed) _syncGroundingSubscriptions(next);
+    });
+    _syncGroundingSubscriptions(ref.read(featuresProvider));
+  }
+
+  void _syncSub(String key, bool enabled, ProviderListenable<Object?> provider) {
+    if (enabled) {
+      _groundingSubs.putIfAbsent(key, () => ref.listen(provider, (_, _) {}));
+    } else {
+      _groundingSubs.remove(key)?.close();
+    }
+  }
+
+  void _syncGroundingSubscriptions(FeatureSettings f) {
+    final scheduleOn = f.enabled(Sections.schedule);
+    final contactOn = f.enabled(Sections.contactForm);
+    final priestsOn = f.enabled(Sections.priests) || f.enabled(Sections.departedPriests);
+    final customSectionsOn = f.enabled(Sections.customSections);
+    final customPagesOn = f.enabled(Sections.customPages);
+    _syncSub(Sections.schedule, scheduleOn, liturgiesProvider);
+    _syncSub('seasons', scheduleOn || contactOn, seasonsProvider);
+    _syncSub(Sections.meetings, f.enabled(Sections.meetings), meetingsProvider);
+    _syncSub(Sections.activities, f.enabled(Sections.activities), activitiesProvider);
+    _syncSub(Sections.services, f.enabled(Sections.services), facilitiesProvider);
+    _syncSub(Sections.alerts, f.enabled(Sections.alerts), alertsProvider);
+    _syncSub(Sections.priests, priestsOn, priestsProvider);
+    _syncSub(Sections.saints, f.enabled(Sections.saints), saintsProvider);
+    _syncSub('synaxarium', f.today.commemoration, synaxariumProvider);
+    _syncSub(Sections.milestones, f.enabled(Sections.milestones), milestonesProvider);
+    _syncSub(Sections.contactForm, contactOn, contactSettingsProvider);
+    _syncSub('rawCategories', customSectionsOn, rawCategoriesProvider);
+    _syncSub('categories', customSectionsOn, categoriesProvider);
+    _syncSub('entries', customSectionsOn, entriesProvider);
+    _syncSub('rawPages', customPagesOn, rawPagesProvider);
+    _syncSub('customPages', customPagesOn, customPagesProvider);
+  }
+
+  void _closeGroundingSubscriptions() {
+    _featuresSub?.close();
+    _featuresSub = null;
+    for (final sub in _groundingSubs.values) {
+      sub.close();
+    }
+    _groundingSubs.clear();
+    _groundingActive = false;
   }
 
   void _onConversationError(AssistantFailure failure, StackTrace st) {
@@ -260,8 +319,11 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   void resetConversation() {
     if (state.busy) return;
     conversation.clearHistory();
+    final contactEnabled = ref.read(featuresProvider).routeEnabled('/contact');
     state = state.copyWith(
-      messages: state.authUnconfigured ? [_failureMsg(AssistantFailureKind.unconfigured, '')] : const [],
+      messages: state.authUnconfigured
+          ? [_failureMsg(AssistantFailureKind.unconfigured, '', contactEnabled: contactEnabled)]
+          : const [],
     );
   }
 
@@ -341,8 +403,8 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     final done = <String>{};
     try {
       await Future.wait<Object?>([
-        ref.read(settingsProvider.future),
-        ref.read(featuresStreamProvider.future),
+        waitForAsyncProvider(ref, settingsProvider),
+        waitForAsyncProvider(ref, featuresStreamProvider),
         ref.read(assistantSettingsProvider.future),
       ]).timeout(deadline.difference(DateTime.now()));
       while (true) {
@@ -426,27 +488,40 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     }
   }
 
-  static String _failureKey(AssistantFailureKind kind) => switch (kind) {
-        AssistantFailureKind.offline => 'askErrorOffline',
-        AssistantFailureKind.overloaded => 'askErrorOverloaded',
-        AssistantFailureKind.timeout => 'askErrorTimeout',
-        AssistantFailureKind.throttled => 'askErrorThrottled',
-        AssistantFailureKind.unconfigured => 'askErrorUnconfigured',
-        AssistantFailureKind.generic => 'askErrorGeneric',
+  static String _failureKey(AssistantFailureKind kind, {bool contactEnabled = true}) => switch (kind) {
+        AssistantFailureKind.offline => contactEnabled ? 'askErrorOffline' : 'askErrorOfflineNoContact',
+        AssistantFailureKind.overloaded => contactEnabled ? 'askErrorOverloaded' : 'askErrorOverloadedNoContact',
+        AssistantFailureKind.timeout => contactEnabled ? 'askErrorTimeout' : 'askErrorTimeoutNoContact',
+        AssistantFailureKind.throttled => contactEnabled ? 'askErrorThrottled' : 'askErrorThrottledNoContact',
+        AssistantFailureKind.unconfigured => contactEnabled ? 'askErrorUnconfigured' : 'askErrorUnconfiguredNoContact',
+        AssistantFailureKind.generic => contactEnabled ? 'askErrorGeneric' : 'askErrorGenericNoContact',
       };
 
-  static AssistantMessage _failureMsg(AssistantFailureKind kind, String question) => AssistantMessage(
+  static AssistantMessage _failureMsg(
+    AssistantFailureKind kind,
+    String question, {
+    bool contactEnabled = true,
+  }) =>
+      AssistantMessage(
         false,
         '',
-        localizedText: LocalizedMessage(_failureKey(kind)),
+        localizedText: LocalizedMessage(_failureKey(kind, contactEnabled: contactEnabled)),
         error: true,
         retryQuestion: kind.retryable ? question : null,
         failureKind: kind,
       );
 
-  static LocalizedMessage _blockedMessage(AssistantOutcome o, AssistantSettings s) => switch (o) {
+  static LocalizedMessage _blockedMessage(
+    AssistantOutcome o,
+    AssistantSettings s, {
+    bool contactEnabled = true,
+  }) =>
+      switch (o) {
         AssistantOutcome.rateLimitedMinute => const LocalizedMessage('askSlowDown'),
-        AssistantOutcome.rateLimitedDay => LocalizedMessage('askDayLimit', numericArgs: {'n': s.perDay}),
+        AssistantOutcome.rateLimitedDay => LocalizedMessage(
+            contactEnabled ? 'askDayLimit' : 'askDayLimitNoContact',
+            numericArgs: {'n': s.perDay},
+          ),
         AssistantOutcome.serverRateLimitedMinute => const LocalizedMessage('askServerMinuteLimit'),
         AssistantOutcome.serverRateLimitedDay => const LocalizedMessage('askServerDayLimit'),
         AssistantOutcome.serverBusyOrQuota => const LocalizedMessage('askServerBusyOrQuota'),
@@ -455,29 +530,60 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         _ => const LocalizedMessage('askError'),
       };
 
-  static String _sourceSearchText(String question, AssistantSettings s) {
+  static String _sourceSearchText(
+    String question,
+    AssistantSettings s, {
+    required bool contactEnabled,
+  }) {
     final ar = looksArabic(question);
     final domains = s.effectiveSourceDomains;
     final searchLabel = ar ? 'ابحث في ${domains.join('، ')}' : 'Search ${domains.join(', ')}';
     final contactLabel = ar ? 'صفحة تواصل معنا' : 'Contact page';
-    return '${s.faithReply(ar)}\n'
-        '- [$searchLabel](${sourceSearchUrl(domains, question)})\n'
-        '- [$contactLabel](/contact)';
+    final lines = [
+      s.faithReply(ar),
+      '- [$searchLabel](${sourceSearchUrl(domains, question)})',
+      if (contactEnabled) '- [$contactLabel](/contact)',
+    ];
+    return lines.join('\n');
   }
 
-  static AssistantMessage _replyToMsg(AssistantReply r, String q, AssistantSettings s) => switch (r.outcome) {
+  static AssistantMessage _replyToMsg(
+    AssistantReply r,
+    String q,
+    AssistantSettings s, {
+    required bool contactEnabled,
+  }) =>
+      switch (r.outcome) {
         AssistantOutcome.answer || AssistantOutcome.refused => AssistantMessage(false, r.text, outcome: r.outcome),
-        AssistantOutcome.sourceSearch => AssistantMessage(false, _sourceSearchText(q, s), outcome: r.outcome),
-        AssistantOutcome.error => _failureMsg(r.failureKind ?? AssistantFailureKind.generic, q),
+        AssistantOutcome.sourceSearch => AssistantMessage(
+            false,
+            _sourceSearchText(q, s, contactEnabled: contactEnabled),
+            outcome: r.outcome,
+          ),
+        AssistantOutcome.error => _failureMsg(
+            r.failureKind ?? AssistantFailureKind.generic,
+            q,
+            contactEnabled: contactEnabled,
+          ),
         AssistantOutcome.serverRateLimitedMinute => AssistantMessage(
             false,
             '',
-            localizedText: _blockedMessage(AssistantOutcome.serverRateLimitedMinute, s),
+            localizedText: _blockedMessage(
+              AssistantOutcome.serverRateLimitedMinute,
+              s,
+              contactEnabled: contactEnabled,
+            ),
             error: true,
             retryQuestion: q,
             outcome: AssistantOutcome.serverRateLimitedMinute,
           ),
-        final o => AssistantMessage(false, '', localizedText: _blockedMessage(o, s), error: true, outcome: o),
+        final o => AssistantMessage(
+            false,
+            '',
+            localizedText: _blockedMessage(o, s, contactEnabled: contactEnabled),
+            error: true,
+            outcome: o,
+          ),
       };
 
   void _applyOutcomeMessage(
@@ -525,14 +631,15 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     VoidCallback? onAccepted,
   }) {
     final isRetry = replaceIndex != null && replaceIndex >= 0 && replaceIndex < state.messages.length;
+    final contactEnabled = ref.read(featuresProvider).routeEnabled('/contact');
     final next = List<AssistantMessage>.of(state.messages);
     if (isRetry) {
-      next[replaceIndex] = _failureMsg(kind, q);
+      next[replaceIndex] = _failureMsg(kind, q, contactEnabled: contactEnabled);
     } else {
       onAccepted?.call();
       next
         ..add(AssistantMessage(true, q))
-        ..add(_failureMsg(kind, q));
+        ..add(_failureMsg(kind, q, contactEnabled: contactEnabled));
     }
     state = state.copyWith(
       messages: next,
@@ -584,8 +691,15 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       activeNow = now;
       final blocked = conversation.precheck(q, s, now);
       if (blocked != null) {
+        final contactEnabled = ref.read(featuresProvider).routeEnabled('/contact');
         _applyOutcomeMessage(
-          AssistantMessage(false, '', localizedText: _blockedMessage(blocked, s), error: true, outcome: blocked),
+          AssistantMessage(
+            false,
+            '',
+            localizedText: _blockedMessage(blocked, s, contactEnabled: contactEnabled),
+            error: true,
+            outcome: blocked,
+          ),
           cairoDay: cairoDayKey(now),
           replaceIndex: isRetry ? replaceIndex : null,
           replyOutcome: blocked,
@@ -598,7 +712,10 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         state = state.copyWith(messages: [...state.messages, AssistantMessage(true, q)]);
       }
       final clientGrounding = ref.read(assistantClientGroundingProvider);
-      if (clientGrounding) await _awaitContent();
+      if (clientGrounding) {
+        _activateGroundingSubscriptions();
+        await _awaitContent();
+      }
       final askNow = ref.read(nowProvider).value ?? DateTime.now();
       activeNow = askNow;
       final f = ref.read(featuresProvider);
@@ -613,8 +730,10 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         stamp: '[Current Cairo time: ${_cairoStamp(askNow)}]',
         enabled: f.enabled,
       );
+      final liveSettings = _settings;
+      final contactEnabled = ref.read(featuresProvider).routeEnabled('/contact');
       _applyOutcomeMessage(
-        _replyToMsg(r, q, s),
+        _replyToMsg(r, q, liveSettings, contactEnabled: contactEnabled),
         cairoDay: cairoDayKey(askNow),
         replaceIndex: isRetry ? replaceIndex : null,
         replyOutcome: r.outcome,
@@ -631,16 +750,21 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         }
       }
       final typed = classifyServerOutcome(e);
+      final contactEnabled = ref.read(featuresProvider).routeEnabled('/contact');
       final msg = typed != null
           ? AssistantMessage(
               false,
               '',
-              localizedText: _blockedMessage(typed, _settings),
+              localizedText: _blockedMessage(
+                typed,
+                _settings,
+                contactEnabled: contactEnabled,
+              ),
               error: true,
               retryQuestion: typed == AssistantOutcome.serverRateLimitedMinute ? q : null,
               outcome: typed,
             )
-          : _failureMsg(classifyAssistantFailure(e), q);
+          : _failureMsg(classifyAssistantFailure(e), q, contactEnabled: contactEnabled);
       _applyOutcomeMessage(
         msg,
         cairoDay: cairoDayKey(activeNow),

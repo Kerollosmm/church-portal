@@ -10,11 +10,11 @@
 //    configured custom starter suggestions.
 
 import 'assistant_notices.dart';
-import 'cairo_time.dart';
 import 'coptic_feasts.dart';
 import 'features.dart' show Sections;
 import 'models.dart' show Season;
 import 'season_keys.dart';
+import 'season_mode.dart' show inclusiveSeasonEndDate;
 import 'season_preset.dart' show SeasonPresetPhase;
 
 /// Canonical Coptic Orthodox hall-booking rule for assistant system prompts
@@ -53,7 +53,7 @@ String contactWeddingPauseNotice({
     activeFast: activeFast,
     activeFastingSeason: activeFastingSeason,
   );
-  final resumeDate = resumeAt == null ? '' : _formatCairoDate(resumeAt);
+  final resumeDate = resumeAt == null ? '' : _formatCalendarDate(inclusiveSeasonEndDate(resumeAt));
   return _formatWeddingPauseNotice(
     arabic: arabic,
     seasonName: seasonName,
@@ -147,6 +147,62 @@ const List<_SuggestionEntry> _apostlesSuggestions = [
   (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
 ];
 
+const List<_SuggestionEntry> _nativitySuggestions = [
+  (Sections.schedule, 'مواعيد قداس ليلة عيد الميلاد والبرمون إيه؟', 'What are Nativity Eve and Paramoun liturgy times?'),
+  (Sections.dailyVerse, 'قراءات عيد الميلاد اليوم إيه؟', "What are today's Nativity feast readings?"),
+  (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
+  (Sections.contactInfo, 'أرقام تليفونات الكنيسة', 'Church phone numbers'),
+];
+
+const List<_SuggestionEntry> _epiphanySuggestions = [
+  (Sections.schedule, 'مواعيد اللقان وقداس عيد الغطاس إيه؟', 'What are Epiphany Eve and Lakkan liturgy times?'),
+  (Sections.dailyVerse, 'قراءات عيد الغطاس اليوم إيه؟', "What are today's Epiphany feast readings?"),
+  (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
+  (Sections.contactInfo, 'أرقام تليفونات الكنيسة', 'Church phone numbers'),
+];
+
+const List<_SuggestionEntry> _nayrouzSuggestions = [
+  (Sections.schedule, 'مواعيد قداسات عيد النيروز إيه؟', 'What are the Nayrouz (Coptic New Year) liturgy times?'),
+  (Sections.dailyVerse, 'قراءات وسنكسار اليوم في عيد النيروز إيه؟', "What are today's Nayrouz readings and Synaxarium?"),
+  (Sections.meetings, 'مواعيد الاجتماعات الأسبوعية', 'Weekly meetings schedule'),
+  (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
+];
+
+const List<_SuggestionEntry> _fastSuggestions = [
+  (Sections.schedule, 'مواعيد قداسات الصوم إيه؟', 'What are the fasting season liturgy times?'),
+  (Sections.dailyVerse, 'قراءات القطمارس اليوم إيه؟', "What are today's Katameros readings?"),
+  (Sections.contactForm, 'هل حجز قاعة الأفراح متاح في الصوم؟', 'Is wedding hall booking available during fasting?'),
+  (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
+];
+
+const List<_SuggestionEntry> _jonahFastSuggestions = [
+  (Sections.schedule, 'مواعيد قداسات صوم يونان وفصح يونان إيه؟', "What are Jonah's Fast and Passover liturgy times?"),
+  (Sections.dailyVerse, 'قراءات صوم يونان اليوم إيه؟', "What are today's Jonah's Fast readings?"),
+  (Sections.contactForm, 'هل حجز قاعة الأفراح متاح في صوم يونان؟', "Is wedding hall booking available during Jonah's Fast?"),
+  (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
+];
+
+const List<_SuggestionEntry> _revivalMaximusSuggestions = [
+  (Sections.schedule, 'مواعيد نهضة وقداسات مكسيموس ودوماديوس إيه؟', 'St. Maximus & Domadius revival & liturgy times?'),
+  (Sections.dailyVerse, 'قراءات وسنكسار اليوم إيه؟', "What are today's readings and Synaxarium?"),
+  (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
+  (Sections.contactInfo, 'أرقام تليفونات الكنيسة', 'Church phone numbers'),
+];
+
+const List<_SuggestionEntry> _revivalMosesSuggestions = [
+  (Sections.schedule, 'مواعيد نهضة وقداسات الأنبا موسى الأسود إيه؟', 'St. Moses the Black revival & liturgy times?'),
+  (Sections.dailyVerse, 'قراءات وسنكسار اليوم إيه؟', "What are today's readings and Synaxarium?"),
+  (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
+  (Sections.contactInfo, 'أرقام تليفونات الكنيسة', 'Church phone numbers'),
+];
+
+const List<_SuggestionEntry> _genericRevivalSuggestions = [
+  (Sections.schedule, 'مواعيد نهضة وقداسات الكنيسة إيه؟', 'What are the evening revival and liturgy times?'),
+  (Sections.dailyVerse, 'قراءات وسنكسار اليوم إيه؟', "What are today's readings and Synaxarium?"),
+  (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
+  (Sections.contactInfo, 'أرقام تليفونات الكنيسة', 'Church phone numbers'),
+];
+
 const List<_SuggestionEntry> _defaultSuggestions = [
   (Sections.schedule, 'مواعيد قداسات بكرة إيه؟', "What are tomorrow's liturgy times?"),
   (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
@@ -154,23 +210,32 @@ const List<_SuggestionEntry> _defaultSuggestions = [
   (Sections.contactInfo, 'أرقام تليفونات الكنيسة', 'Church phone numbers'),
 ];
 
+/// Seasonal starter chip groups in liturgical priority order:
+/// Holy Week → major feasts → multi-day fasts → patron revivals.
 const List<(List<String> keys, List<_SuggestionEntry> candidates)> _seasonalSuggestionGroups = [
   ([SeasonKeys.holyWeek], _holyWeekSuggestions),
-  ([SeasonKeys.kiahk], _kiahkSuggestions),
-  ([SeasonKeys.greatLent], _greatLentSuggestions),
-  (['revival_mary', SeasonKeys.marian], _marianSuggestions),
   (['resurrection', SeasonKeys.pascha], _resurrectionSuggestions),
+  ([SeasonKeys.nativity], _nativitySuggestions),
+  ([SeasonKeys.epiphany], _epiphanySuggestions),
+  ([SeasonKeys.nayrouz], _nayrouzSuggestions),
+  ([SeasonKeys.greatLent], _greatLentSuggestions),
+  ([SeasonKeys.jonahFast], _jonahFastSuggestions),
+  ([SeasonKeys.kiahk], _kiahkSuggestions),
+  (['revival_mary', SeasonKeys.marian], _marianSuggestions),
   ([SeasonKeys.apostles], _apostlesSuggestions),
+  ([SeasonKeys.fast], _fastSuggestions),
+  ([SeasonKeys.revivalMaximus], _revivalMaximusSuggestions),
+  ([SeasonKeys.revivalMoses], _revivalMosesSuggestions),
 ];
 
 /// Built-in bilingual starter questions shown under the welcome message on
 /// `/ask` when no custom suggestions are configured in admin settings.
 ///
-/// Adapts to [activeSeasonKeys] (including `holy_week`, `kiahk`, `great_lent`,
-/// `revival_mary`/`marian`, `resurrection`/`pascha`, and `apostles`), falling
-/// back to the pure-Dart local Coptic season for [liturgicalDate] when no
-/// explicit season key matches, omitting paused meetings and regular weekly
-/// mass prompts during Holy Week, and filtering every candidate by [enabled].
+/// Adapts to all 13 canonical liturgical [SeasonKeys] (plus custom `revival_*`
+/// parish revivals), falling back to the pure-Dart local Coptic season for
+/// [liturgicalDate] when no explicit season key matches, omitting paused
+/// meetings and regular weekly mass prompts during Holy Week, and filtering
+/// every candidate by [enabled].
 List<String> defaultAssistantSuggestions({
   required bool arabic,
   required bool Function(String section) enabled,
@@ -194,6 +259,7 @@ List<_SuggestionEntry>? _candidatesForSeasons(Set<String> keys) {
   for (final (seasonKeys, candidates) in _seasonalSuggestionGroups) {
     if (seasonKeys.any(keys.contains)) return candidates;
   }
+  if (keys.any((k) => k.startsWith('revival_'))) return _genericRevivalSuggestions;
   return null;
 }
 
@@ -210,9 +276,8 @@ String _pickLocale(String ar, String en, {required bool arabic}) {
   return e.isNotEmpty ? e : a;
 }
 
-String _formatCairoDate(DateTime d) {
-  final c = CairoTime.fromInstant(d);
-  final mm = c.month.toString().padLeft(2, '0');
-  final dd = c.day.toString().padLeft(2, '0');
-  return '${c.year}-$mm-$dd';
+String _formatCalendarDate(DateTime d) {
+  final mm = d.month.toString().padLeft(2, '0');
+  final dd = d.day.toString().padLeft(2, '0');
+  return '${d.year}-$mm-$dd';
 }

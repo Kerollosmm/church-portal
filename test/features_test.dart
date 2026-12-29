@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/assistant_context.dart';
 import 'package:church_portal/domain/attention.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -131,6 +132,32 @@ void main() {
       expect(off.routeEnabled('/about'), isTrue);
       // A look-alike prefix is not a sub-route.
       expect(off.routeEnabled('/church-educationx'), isTrue);
+    });
+
+    test('routeEnabled ignores query strings, fragments, and trailing slashes', () {
+      final f = FeatureSettings.fromMap({
+        'sections': {
+          'contactInfo': false,
+          'socials': false,
+          'contactForm': false,
+          'meetings': false,
+        },
+      });
+      for (final p in [
+        '/contact',
+        '/contact/',
+        '/contact?tab=form',
+        '/contact/?tab=form',
+        '/contact#hours',
+        '/contact?tab=form#hours',
+        '/church-education?day=fri',
+        '/church-education/youth?tab=1#top',
+        '/notifications?unread=1',
+        '/notifications/#all',
+      ]) {
+        expect(f.routeEnabled(p), isFalse, reason: p);
+      }
+      expect(f.routeEnabled('/mass-schedule?day=fri#morning'), isTrue);
     });
 
     test('sectionsForPath maps exact and sub paths', () {
@@ -296,9 +323,9 @@ void main() {
           settings: seed.settings,
           liturgies: seed.liturgies,
           seasons: seed.seasons,
-          meetings: seed.meetings,
-          activities: seed.activities,
-          facilities: seed.facilities,
+          meetings: seed.list('meetings', Meeting.fromMap),
+          activities: seed.list('activities', Activity.fromMap),
+          facilities: seed.list('facilities', Facility.fromMap),
           now: CairoTime.at(2026, 11, 1, 600),
           features: f,
         ));

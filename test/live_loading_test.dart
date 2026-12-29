@@ -13,6 +13,7 @@ import 'dart:io';
 import 'package:church_portal/core/theme.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -21,7 +22,7 @@ import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
-import 'package:church_portal/ui/widgets/common.dart' show NotFoundPage;
+import 'package:church_portal/ui/pages/not_found_page.dart' show NotFoundPage;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -42,7 +43,7 @@ const _page = CustomPage(id: 'p9', slug: 'hark-page', titleAr: 'صفحة', title
 
 /// Seed data with custom content / contact types fed by test controllers, so
 /// a test decides when (and whether) each stream answers.
-class _LateRepo extends SeedRepository {
+class _LateRepo extends SeedRepository with ContactSubmitService {
   _LateRepo() : super(_seed());
   final cats = StreamController<List<CustomCategory>>.broadcast();
   final entriesCtl = StreamController<List<CategoryEntry>>.broadcast();
@@ -569,13 +570,11 @@ void main() {
       ]));
       await tester.pump();
       await tester.pump();
-      await tester.tap(find.byKey(const Key('contactCategory')));
-      await tester.pumpAndSettle();
       for (final l in ['General inquiry', 'Hall booking', 'Complaint', 'Suggestion', 'Prayer request', 'Feedback']) {
         expect(find.text(l), findsWidgets, reason: l);
       }
       expect(find.text('Hidden type'), findsNothing);
-      await tester.tap(find.text('Prayer request').last);
+      await tester.tap(find.byKey(const ValueKey('category-cq7w2e9r4t1')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('anonSwitch')), findsNothing, reason: 'a general type is never anonymous');
       await tester.enterText(find.byKey(const Key('contactNameField')), 'Mina');
@@ -587,10 +586,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(repo.sent.single['category'], 'cq7w2e9r4t1');
       expect(repo.sent.single['kind'], ContactKinds.general);
-      // The suggestion-kind type offers anonymous sending.
-      await tester.tap(find.byKey(const Key('contactCategory')));
+      // Reset confirmation receipt before selecting another category.
+      await tester.tap(find.byKey(const Key('contactSendAnotherButton')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Feedback').last);
+      // The suggestion-kind type offers anonymous sending.
+      await tester.tap(find.byKey(const ValueKey('category-cz81mq0w4re')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('anonSwitch')), findsOneWidget);
     });

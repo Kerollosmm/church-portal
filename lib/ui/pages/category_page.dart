@@ -14,6 +14,7 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/custom_section_widgets.dart';
+import '../widgets/golden.dart' show Reveal;
 import '../widgets/highlight_target.dart';
 import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 
@@ -81,77 +82,117 @@ class CategoryPage extends ConsumerWidget {
           description: intro.isNotEmpty ? intro : title,
         );
         final shareUrl = shareableUrlForPath(path, english: !context.isAr);
+        final entriesAsync = ref.watch(entriesProvider);
+        final now = entriesAsync.hasValue ? ref.watch(customScheduleNowProvider) : null;
+        final customPagesOn = entriesAsync.hasValue && ref.watch(sectionEnabled(Sections.customPages));
+        final pagesAsync = customPagesOn ? ref.watch(customPagesProvider) : null;
+        final eager = (highlightId ?? '').isNotEmpty;
+        final items = entriesAsync.hasValue && entriesAsync.value != null
+            ? entriesOf(c.id, entriesAsync.value!, now: now!)
+            : null;
+        final pagesList = pagesAsync?.value;
+        final sPages = pagesList != null ? sectionPages(c.id, pagesList, now: now!) : const <CustomPage>[];
         return PageBody(
           key: Key('category-${c.slug}'),
-          eager: (highlightId ?? '').isNotEmpty,
+          eager: eager,
           header: PageHeader(title: title, icon: categoryIcon(c.icon)),
-          children: [
+          sliverBuilder: (context, maxWidth) => [
             if (intro.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: PosterSurfaceCard(
-                  variant: PosterSurfaceVariant.parchment,
-                  padding: const EdgeInsets.all(16),
-                  child: Text(intro, style: TextStyle(height: 1.75, color: context.pal.ink)),
+              sliverBox(
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: PosterSurfaceCard(
+                    variant: PosterSurfaceVariant.parchment,
+                    padding: const EdgeInsets.all(16),
+                    child: Text(intro, style: TextStyle(height: 1.75, color: context.pal.ink)),
+                  ),
+                ),
+                revealKey: 'category-intro-${c.slug}',
+              ),
+            SliverToBoxAdapter(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: ShareLinkButton(key: const Key('categoryShare'), url: shareUrl, title: title),
                 ),
               ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: ShareLinkButton(key: const Key('categoryShare'), url: shareUrl, title: title),
-              ),
             ),
-            AsyncSection(
-              provider: entriesProvider,
-              retry: entriesProvider,
-              builder: (context, all) {
-                final now = ref.watch(customScheduleNowProvider);
-                final items = entriesOf(c.id, all, now: now);
-                final customPagesOn = ref.watch(sectionEnabled(Sections.customPages));
-                final pagesAsync = customPagesOn ? ref.watch(customPagesProvider) : null;
-                final pagesList = pagesAsync?.value;
-                final sPages = pagesList != null ? sectionPages(c.id, pagesList, now: now) : const <CustomPage>[];
-                if (items.isEmpty && sPages.isEmpty) {
-                  if (pagesAsync != null && pagesList == null) {
-                    if (pagesAsync.hasError) {
-                      return ErrorState(onRetry: () => ref.invalidate(rawPagesProvider));
-                    }
-                    if (pagesAsync.isLoading) {
-                      return const SkeletonList(count: 2);
-                    }
-                  }
-                  return EmptyState(message: context.tr('categoryEmpty'));
-                }
-                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (items.isNotEmpty)
-                    ResponsiveGrid(children: [
-                      for (final e in items)
-                        HighlightTarget(
-                          highlighted: highlightId != null && highlightId == e.id,
-                          child: EntryCard(entry: e, category: c),
-                        ),
-                    ]),
-                  if (sPages.isNotEmpty) ...[
-                    if (items.isNotEmpty) const SizedBox(height: 16),
-                    ResponsiveGrid(children: [
-                      for (final p in sPages) CustomPageCard(key: Key('sectionPage-${p.slug}'), page: p),
-                    ]),
-                  ],
-                  if (pagesAsync != null && pagesList == null && pagesAsync.hasError) ...[
-                    if (items.isNotEmpty || sPages.isNotEmpty) const SizedBox(height: 16),
-                    ErrorState(onRetry: () => ref.invalidate(rawPagesProvider)),
-                  ] else if (pagesAsync != null && pagesList == null && pagesAsync.isLoading) ...[
-                    if (items.isNotEmpty || sPages.isNotEmpty) const SizedBox(height: 16),
-                    const SkeletonList(count: 1),
-                  ],
-                ]);
-              },
+            ...asyncSlivers<List<CategoryEntry>>(
+              value: entriesAsync,
+              onRetry: () => ref.invalidate(entriesProvider),
+              data: (_) => _buildCategorySlivers(
+                context,
+                c,
+                items ?? const <CategoryEntry>[],
+                sPages: sPages,
+                pagesList: pagesList,
+                pagesAsync: pagesAsync,
+                onRetryPages: () => ref.invalidate(rawPagesProvider),
+                maxWidth: maxWidth,
+                eager: eager,
+              ),
             ),
           ],
         );
       },
     );
+  }
+
+  List<Widget> _buildCategorySlivers(
+    BuildContext context,
+    CustomCategory c,
+    List<CategoryEntry> items, {
+    required List<CustomPage> sPages,
+    required List<CustomPage>? pagesList,
+    required AsyncValue<List<CustomPage>>? pagesAsync,
+    required VoidCallback onRetryPages,
+    required double maxWidth,
+    required bool eager,
+  }) {
+    if (items.isEmpty && sPages.isEmpty) {
+      if (pagesAsync != null && pagesList == null) {
+        if (pagesAsync.hasError) return [SliverToBoxAdapter(child: ErrorState(onRetry: onRetryPages))];
+        if (pagesAsync.isLoading) return [const SliverToBoxAdapter(child: SkeletonList(count: 2))];
+      }
+      return [SliverToBoxAdapter(child: EmptyState(message: context.tr('categoryEmpty')))];
+    }
+    return [
+      if (items.isNotEmpty)
+        SliverResponsiveGrid(
+          maxWidth: maxWidth,
+          eager: eager,
+          itemCount: items.length,
+          itemBuilder: (context, i) => Reveal(
+            key: ValueKey('category-entry-reveal-${items[i].id}'),
+            storageKey: 'category-entry-${items[i].id}',
+            child: HighlightTarget(
+              highlighted: highlightId != null && highlightId == items[i].id,
+              child: EntryCard(entry: items[i], category: c),
+            ),
+          ),
+        ),
+      if (sPages.isNotEmpty) ...[
+        if (items.isNotEmpty) const SliverToBoxAdapter(child: SizedBox(height: 16)),
+        SliverResponsiveGrid(
+          maxWidth: maxWidth,
+          eager: eager,
+          itemCount: sPages.length,
+          itemBuilder: (context, i) => Reveal(
+            key: ValueKey('category-page-reveal-${sPages[i].id}'),
+            storageKey: 'category-page-${sPages[i].id}',
+            child: CustomPageCard(key: Key('sectionPage-${sPages[i].slug}'), page: sPages[i]),
+          ),
+        ),
+      ],
+      if (pagesAsync != null && pagesList == null && pagesAsync.hasError) ...[
+        if (items.isNotEmpty || sPages.isNotEmpty) const SliverToBoxAdapter(child: SizedBox(height: 16)),
+        SliverToBoxAdapter(child: ErrorState(onRetry: onRetryPages)),
+      ] else if (pagesAsync != null && pagesList == null && pagesAsync.isLoading) ...[
+        if (items.isNotEmpty || sPages.isNotEmpty) const SliverToBoxAdapter(child: SizedBox(height: 16)),
+        const SliverToBoxAdapter(child: SkeletonList(count: 1)),
+      ],
+    ];
   }
 }
 
@@ -187,6 +228,14 @@ class EntryCard extends ConsumerWidget {
     // The item's own style, else the category's default (ADR-023).
     final style = e.imageStyle.isNotEmpty ? e.imageStyle : category.imageStyle;
     final linkLabel = context.pick(e.externalLabelAr.trim(), e.externalLabelEn.trim());
+    final features = ref.watch(featuresProvider);
+    final slugs = watchCustomLinkSlugs(ref, features, [e.externalUrl]);
+    final resolvedLink = resolvePublicLink(
+      e.externalUrl,
+      features: features,
+      pageSlugs: slugs.pageSlugs,
+      categorySlugs: slugs.categorySlugs,
+    );
     final primary = context.pal.primary;
     return PosterSurfaceCard(
       key: Key('entry-${e.id}'),
@@ -219,7 +268,7 @@ class EntryCard extends ConsumerWidget {
               const SizedBox(height: Space.s),
               Text(desc, style: const TextStyle(height: 1.7)),
             ],
-            if (e.contactPhone.isNotEmpty || e.externalUrl.isNotEmpty) ...[
+            if (e.contactPhone.isNotEmpty || resolvedLink != null) ...[
               const SizedBox(height: 8),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 if (e.contactPhone.isNotEmpty)
@@ -236,15 +285,15 @@ class EntryCard extends ConsumerWidget {
                       semanticLabel: actionSemanticLabel(context.tr('whatsapp'), title),
                       color: whatsappGreen,
                       onTap: () => openWhatsApp(e.contactPhone)),
-                if (e.externalUrl.isNotEmpty)
+                if (resolvedLink != null)
                   ActionChipButton(
-                      icon: isInternalAppLink(e.externalUrl)
+                      icon: isInternalAppLink(resolvedLink)
                           ? Icons.arrow_forward_rounded
                           : Icons.open_in_new_rounded,
                       label: linkLabel.isEmpty ? context.tr('learnMore') : linkLabel,
                       semanticLabel: actionSemanticLabel(linkLabel.isEmpty ? context.tr('learnMore') : linkLabel, title),
                       color: context.pal.bar,
-                      onTap: () => openLink(context, e.externalUrl)),
+                      onTap: () => openLink(context, resolvedLink)),
               ]),
             ],
           ]),

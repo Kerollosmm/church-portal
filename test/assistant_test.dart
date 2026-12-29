@@ -12,6 +12,7 @@ import 'package:church_portal/data/assistant_usage_store.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/assistant_context.dart';
 import 'package:church_portal/domain/assistant_conversation.dart';
 import 'package:church_portal/domain/assistant_quota.dart';
@@ -24,7 +25,9 @@ import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets, contrastRatio;
+import 'package:church_portal/domain/share.dart' show kCanonicalOrigin;
 import 'package:church_portal/domain/time_format.dart';
+import 'package:church_portal/state/assistant_providers.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
@@ -34,6 +37,7 @@ import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/poster_system.dart';
 import 'package:church_portal/ui/widgets/safe_markdown.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -120,6 +124,7 @@ Future<AssistantReply> _ask(AssistantConversation c, String q,
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
+  setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('prompt building (scope + grounding)', () {
     test('default prompt: persona, allowed topics, out-of-scope token, never-invent rule, office phone', () {
@@ -1074,16 +1079,16 @@ void main() {
         expect(instr, contains(formatRangeLatin(l.start, l.end)));
       }
       expect(instr, contains('## Holy seasons'));
-      for (final m in s.meetings) {
+      for (final m in s.list('meetings', Meeting.fromMap)) {
         expect(instr, contains(m.nameAr));
       }
-      for (final a in s.activities) {
+      for (final a in s.list('activities', Activity.fromMap)) {
         expect(instr, contains(a.titleAr));
       }
-      for (final x in s.facilities) {
+      for (final x in s.list('facilities', Facility.fromMap)) {
         expect(instr, contains(x.nameAr));
       }
-      for (final p in s.priests) {
+      for (final p in s.list('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order))) {
         expect(instr, contains(p.name));
       }
       for (final x in s.saints) {
@@ -1179,16 +1184,181 @@ void main() {
       expect(spans.firstWhere((s) => s.text == 'Contact page').recognizer, isNotNull);
     });
 
-    testWidgets('shows built-in default suggested-question chips under welcome message when admin suggestions are off',
+    testWidgets('faith-search omits /contact when /contact is disabled and reads live settings after content load',
         (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final noContactFeatures = FeatureSettings.fromMap({
+        'sections': {'contactInfo': false, 'socials': false, 'contactForm': false},
+      });
+      final settingsController = StreamController<AssistantSettings>();
+      addTearDown(settingsController.close);
+      final model = _FakeModel(reply: sourceSearchToken);
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(_Repo(seed(), AssistantSettings.defaults)),
+          featuresStreamProvider.overrideWithValue(AsyncData(noContactFeatures)),
+          assistantSettingsProvider.overrideWith((ref) => settingsController.stream),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          assistantModelProvider.overrideWithValue(model),
+          assistantUsageStoreProvider.overrideWith((ref) async => MemoryUsageStore()),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          supportedLocales: [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(body: AssistantPage()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'Who was Saint Moses the Black?');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      // Emit live assistant settings while _awaitContent() is waiting.
+      settingsController.add(AssistantSettings.fromMap({
+        'faithReplyEn': 'Live Orthodox faith reply.',
+        'sourceDomains': 'copticchurch.net',
+      }));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Live Orthodox faith reply.'), findsOneWidget);
+      final spans = _spansIn(tester);
+      expect(spans.firstWhere((s) => s.text == 'Search copticchurch.net').recognizer, isNotNull);
+      expect(spans.where((s) => (s.text ?? '').contains('Contact page')), isEmpty);
+      expect(find.byKey(const Key('safeMarkdownLink_0')), findsOneWidget);
+      expect(find.byKey(const Key('safeMarkdownLink_1')), findsNothing);
+    });
+
+    testWidgets('daily-limit bubble omits /contact link and prompt when /contact is disabled (AR & EN)',
+        (tester) async {
+      final noContactFeatures = FeatureSettings.fromMap({
+        'sections': {'contactInfo': false, 'socials': false, 'contactForm': false},
+      });
+      for (final (locale, expectedLimitText, forbiddenContactText) in const [
+        ('en', "You've reached today's limit of 1 questions on this device. It resets at midnight.", 'contact page'),
+        ('ar', 'وصلت إلى حد الأسئلة اليومي (\u20661\u2069) على هذا الجهاز. يتجدد بعد منتصف الليل.', 'صفحة تواصل معنا'),
+      ]) {
+        tester.view.physicalSize = const Size(900, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final usage = MemoryUsageStore(usage: DailyUsage(cairoDayKey(DateTime.now()), 1));
+        final container = ProviderContainer(overrides: [
+          repositoryProvider.overrideWithValue(_Repo(seed(), AssistantSettings.fromMap({'perDay': 1}))),
+          featuresStreamProvider.overrideWithValue(AsyncData(noContactFeatures)),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          assistantModelProvider.overrideWithValue(_FakeModel(reply: 'unused')),
+          assistantUsageStoreProvider.overrideWith((ref) async => usage),
+        ]);
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: Locale(locale),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(body: AssistantPage()),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        // Trigger precheck rateLimitedDay directly to produce the daily-limit message bubble.
+        await container.read(assistantSessionProvider.notifier).send('When is mass?');
+        await tester.pumpAndSettle();
+
+        final text = tester
+            .widgetList<RichText>(find.descendant(of: find.byType(SafeMarkdown), matching: find.byType(RichText)))
+            .map((r) => r.text.toPlainText())
+            .join('\n');
+        expect(text, contains(expectedLimitText), reason: locale);
+        expect(text.toLowerCase(), isNot(contains(forbiddenContactText.toLowerCase())), reason: locale);
+        expect(text, isNot(contains('/contact')), reason: locale);
+        expect(_spansIn(tester).where((s) => s.recognizer != null), isEmpty, reason: locale);
+        expect(find.byKey(const Key('safeMarkdownLink_0')), findsNothing, reason: locale);
+        expect(find.byKey(const Key('askQuotaContactButton')), findsNothing, reason: locale);
+      }
+    });
+
+    testWidgets('/ask bubble degrades disabled internal Markdown links to plain text while keeping enabled and external links clickable',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final features = FeatureSettings.fromMap({
+        'sections': {
+          'contactInfo': false,
+          'socials': false,
+          'contactForm': false,
+          'meetings': false,
+        },
+      });
+      final model = _FakeModel(
+        reply: 'Check [Contact](/contact), [Meetings](/church-education), [Contact Form](/contact?tab=form), '
+            '[Schedule](/mass-schedule), and [St-Takla](https://st-takla.org).',
+      );
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(_Repo(seed(), AssistantSettings.defaults)),
+          featuresStreamProvider.overrideWithValue(AsyncData(features)),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          assistantModelProvider.overrideWithValue(model),
+          assistantUsageStoreProvider.overrideWith((ref) async => MemoryUsageStore()),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          supportedLocales: [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(body: AssistantPage()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'Where are meetings and contact?');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+
+      final tappable = _spansIn(tester).where((s) => s.recognizer != null).map((s) => s.text).toList();
+      expect(tappable, ['Schedule', 'St-Takla']);
+      expect(find.byKey(const Key('safeMarkdownLink_0')), findsOneWidget);
+      expect(find.byKey(const Key('safeMarkdownLink_1')), findsOneWidget);
+      expect(find.byKey(const Key('safeMarkdownLink_2')), findsNothing);
+    });
+
+    testWidgets('hides all suggested-question chips when showSuggestions is off (even with custom text)',
+        (tester) async {
+      await pump(
+        tester,
+        settings: AssistantSettings.defaults,
+        now: CairoTime.at(2026, 10, 8, 10 * 60),
+      );
+      expect(find.byType(ActionChip), findsNothing);
+      expect(find.byKey(const Key('askSuggestedHeading')), findsNothing);
+
       await pump(
         tester,
         settings: AssistantSettings.fromMap({'suggestionsEn': 'When is mass?'}),
         now: CairoTime.at(2026, 10, 8, 10 * 60),
       );
-      expect(find.byType(ActionChip), findsNWidgets(4));
-      expect(find.widgetWithText(ActionChip, "What are tomorrow's liturgy times?"), findsOneWidget);
-      expect(find.widgetWithText(ActionChip, 'When is mass?'), findsNothing);
+      expect(find.byType(ActionChip), findsNothing);
+      expect(find.byKey(const Key('askSuggestedHeading')), findsNothing);
+
+      await pump(
+        tester,
+        locale: 'ar',
+        settings: AssistantSettings.fromMap({'suggestionsAr': 'متى القداس؟'}),
+        now: CairoTime.at(2026, 10, 8, 10 * 60),
+      );
+      expect(find.byType(ActionChip), findsNothing);
+      expect(find.byKey(const Key('askSuggestedHeading')), findsNothing);
     });
 
     testWidgets('"Show suggested questions" on shows only the admin questions', (tester) async {
@@ -1282,6 +1452,49 @@ void main() {
     testWidgets('"Show suggested questions" on with an empty list falls back to built-in starter chips', (tester) async {
       await pump(tester, settings: AssistantSettings.fromMap({'showSuggestions': true}));
       expect(find.byType(ActionChip), findsNWidgets(4));
+    });
+
+    testWidgets('"Show suggested questions" on with all custom questions gated by disabled sections falls back safely',
+        (tester) async {
+      await pump(
+        tester,
+        locale: 'ar',
+        repo: _HiddenRepo.new,
+        now: CairoTime.at(2026, 10, 8, 10 * 60),
+        settings: AssistantSettings.fromMap({
+          'showSuggestions': true,
+          'suggestionsAr': 'اجتماع الشباب امتى؟',
+        }),
+      );
+      expect(find.byType(ActionChip), findsWidgets);
+      expect(find.widgetWithText(ActionChip, 'اجتماع الشباب امتى؟'), findsNothing);
+      expect(find.widgetWithText(ActionChip, 'مواعيد مدارس الأحد'), findsNothing);
+      expect(find.widgetWithText(ActionChip, 'مواعيد قداسات بكرة إيه؟'), findsOneWidget);
+    });
+
+    testWidgets('"Show suggested questions" on with custom questions in one language falls back in the other',
+        (tester) async {
+      final cfg = AssistantSettings.fromMap({
+        'showSuggestions': true,
+        'suggestionsAr': 'سؤال مخصص بالعربي',
+      });
+      await pump(
+        tester,
+        locale: 'ar',
+        settings: cfg,
+        now: CairoTime.at(2026, 10, 8, 10 * 60),
+      );
+      expect(find.widgetWithText(ActionChip, 'سؤال مخصص بالعربي'), findsOneWidget);
+      expect(find.byType(ActionChip), findsOneWidget);
+
+      await pump(
+        tester,
+        locale: 'en',
+        settings: cfg,
+        now: CairoTime.at(2026, 10, 8, 10 * 60),
+      );
+      expect(find.byType(ActionChip), findsNWidgets(4));
+      expect(find.widgetWithText(ActionChip, "What are tomorrow's liturgy times?"), findsOneWidget);
     });
 
     testWidgets('double-tapping Send while seasonsProvider is pending triggers only one generate call', (tester) async {
@@ -1597,7 +1810,7 @@ void main() {
       final errState = container.read(settingsProvider);
       expect(errState.hasError, isTrue);
       expect(errState.hasValue, isFalse);
-      expect(errState.isLoading, isTrue);
+      expect(errState, isA<AsyncError<ChurchSettings>>());
       expect(find.byType(ErrorState), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('AssistantLoaded'), findsNothing);
@@ -1640,7 +1853,7 @@ void main() {
       final errState = container.read(settingsProvider);
       expect(errState.hasError, isTrue);
       expect(errState.hasValue, isFalse);
-      expect(errState.isLoading, isTrue);
+      expect(errState, isA<AsyncError<ChurchSettings>>());
       expect(find.byType(PosterStateCard), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('Retry'), findsOneWidget);
@@ -1809,6 +2022,12 @@ void main() {
   group('PR4 — /ask UI simplification, WCAG AA, BiDi, and 0 seasonsProvider subscriptions', () {
     testWidgets('AssistantGate meets WCAG AA in goldenHour/holyWeek, >=48px, BiDi phone, 928 width, 0 seasons', _testPr4Gate);
     testWidgets('/ask uses 928 width, Western BiDi counters/markdown, thinking label, 0 seasonsProvider', _testPr4ActiveAsk);
+    testWidgets('/ask renders 1-tap Copy & WhatsApp Share on answer/refused/sourceSearch with >=48px, contrast & 0 seasons',
+        _testReplyCopyAndWhatsAppShare);
+    testWidgets('/ask Copy shows fallback snackbar when clipboard fails and retrying bubbles omit share row',
+        _testReplyCopyFallbackAndRetrying);
+    testWidgets('/ask composer disclaimer renders in empty, active & quota-exhausted states with WCAG AA contrast & 0 seasons',
+        _testComposerDisclaimerCaption);
   });
 }
 
@@ -1888,6 +2107,7 @@ Future<void> _testPr4ActiveAsk(WidgetTester tester) async {
     key: UniqueKey(),
     overrides: [
       repositoryProvider.overrideWithValue(spy),
+      assistantSettingsProvider.overrideWithValue(const AsyncData(AssistantSettings(showSuggestions: true))),
       featuresProvider.overrideWithValue(FeatureSettings.defaults),
       featuresReadyProvider.overrideWithValue(true),
       assistantVisibleProvider.overrideWithValue(true),
@@ -1909,6 +2129,14 @@ Future<void> _testPr4ActiveAsk(WidgetTester tester) async {
   expect((spy.seasonsCalls, box.constraints.maxWidth), (0, 928));
   expect(find.text(formatWesternBidi('0/500')), findsOneWidget);
   expect(find.byType(ActionChip), findsWidgets);
+  expect(
+    find.byKey(const Key('askDisclaimerCaption')),
+    findsOneWidget,
+  );
+  expect(
+    tester.widget<Text>(find.byKey(const Key('askDisclaimerCaption'))).data,
+    'إجابات آلية قد تحتوي أخطاء — تأكد بالاتصال بالكنيسة.',
+  );
 
   await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
   await tester.tap(find.byKey(const Key('askSendButton')));
@@ -1917,11 +2145,240 @@ Future<void> _testPr4ActiveAsk(WidgetTester tester) async {
 
   pending.complete('القداس الساعة ٧:٠٠ ص والرقم ٠٣٥٣٦٨٨٨٨');
   await tester.pumpAndSettle();
+  expect(find.byKey(const Key('askDisclaimerCaption')), findsOneWidget);
   final mdText = tester
       .widgetList<RichText>(find.descendant(of: find.byType(SafeMarkdown), matching: find.byType(RichText)))
       .map((r) => r.text.toPlainText())
       .join('\n');
   expect(mdText, allOf(contains('\u20667:00\u2069'), contains('\u2066035368888\u2069'), isNot(contains('٧'))));
+}
+
+Future<void> _testComposerDisclaimerCaption(WidgetTester tester) async {
+  const arDisclaimer = 'إجابات آلية قد تحتوي أخطاء — تأكد بالاتصال بالكنيسة.';
+  const enDisclaimer = 'Automated answers may contain mistakes — confirm by calling the church.';
+  final base = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+
+  for (final themeKey in [ThemePresets.goldenHour, ThemePresets.holyWeek]) {
+    for (final (size, locale, expectedText, textScale) in [
+      (const Size(320, 720), 'ar', arDisclaimer, 1.0),
+      (const Size(320, 720), 'ar', arDisclaimer, 1.4),
+      (const Size(1366, 900), 'ar', arDisclaimer, 1.0),
+      (const Size(320, 720), 'en', enDisclaimer, 1.0),
+    ]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final spy = _SpySeasonsRepo(base);
+      final usageStore = MemoryUsageStore();
+      await tester.pumpWidget(ProviderScope(
+        key: UniqueKey(),
+        overrides: [
+          repositoryProvider.overrideWithValue(spy),
+          assistantSettingsProvider.overrideWithValue(
+            const AsyncData(AssistantSettings(rawPerDay: 1, showSuggestions: true)),
+          ),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          featuresReadyProvider.overrideWithValue(true),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          connectivityProvider.overrideWithValue(const AsyncData(true)),
+          assistantModelProvider.overrideWithValue(_FakeModel(reply: 'القداس الساعة ٧:٠٠ ص.')),
+          assistantUsageStoreProvider.overrideWith((_) async => usageStore),
+        ],
+        child: MaterialApp(
+          locale: Locale(locale),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(Locale(locale), palette: ThemePresets.palettes[themeKey]!, key: themeKey),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+          home: const Scaffold(body: AssistantPage()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final reason = '$themeKey $locale ${size.width}x${size.height} scale=$textScale';
+      expect(tester.takeException(), isNull, reason: reason);
+      expect(spy.seasonsCalls, 0, reason: reason);
+
+      final captionFinder = find.byKey(const Key('askDisclaimerCaption'));
+      expect(captionFinder, findsOneWidget, reason: '$reason (empty)');
+      final captionWidget = tester.widget<Text>(captionFinder);
+      expect(captionWidget.data, expectedText, reason: reason);
+      expect(captionWidget.softWrap, isTrue, reason: reason);
+
+      // Verify WCAG AA contrast (>= 4.5:1) against pal.background.
+      final pal = tester.element(captionFinder).pal;
+      expect(
+        contrastRatio(captionWidget.style!.color!.toARGB32(), pal.background.toARGB32()),
+        greaterThanOrEqualTo(4.5),
+        reason: '$reason contrast',
+      );
+
+      // Send a question (which also exhausts perDay: 1 quota) and verify the disclaimer
+      // remains visible in both active conversation and quota-exhausted states.
+      await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull, reason: '$reason (after reply)');
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isFalse, reason: '$reason (quota exhausted)');
+      expect(captionFinder, findsOneWidget, reason: '$reason (active + quota exhausted)');
+      expect(tester.widget<Text>(captionFinder).data, expectedText, reason: '$reason (after reply)');
+    }
+  }
+}
+
+Future<void> _pumpAskWithModel(
+  WidgetTester tester, {
+  required AssistantModel model,
+  required _SpySeasonsRepo spy,
+  String themeKey = ThemePresets.goldenHour,
+  Size size = const Size(400, 844),
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(ProviderScope(
+    key: UniqueKey(),
+    overrides: [
+      repositoryProvider.overrideWithValue(spy),
+      featuresProvider.overrideWithValue(FeatureSettings.defaults),
+      featuresReadyProvider.overrideWithValue(true),
+      assistantVisibleProvider.overrideWithValue(true),
+      firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+      connectivityProvider.overrideWithValue(const AsyncData(true)),
+      assistantModelProvider.overrideWithValue(model),
+      assistantUsageStoreProvider.overrideWith((_) async => MemoryUsageStore()),
+    ],
+    child: MaterialApp(
+      locale: const Locale('ar'),
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: buildTheme(const Locale('ar'), palette: ThemePresets.palettes[themeKey]!, key: themeKey),
+      home: const Scaffold(body: AssistantPage()),
+    ),
+  ));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _testReplyCopyAndWhatsAppShare(WidgetTester tester) async {
+  String? copiedText;
+  final launchedUrls = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      copiedText = (call.arguments as Map)['text'] as String?;
+    }
+    return null;
+  });
+  const urlChannel = MethodChannel('plugins.flutter.io/url_launcher');
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(urlChannel, (call) async {
+    final args = call.arguments;
+    if (args is Map && args['url'] is String) launchedUrls.add(args['url'] as String);
+    return true;
+  });
+  addTearDown(() {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(urlChannel, null);
+  });
+
+  final base = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+  for (final themeKey in [ThemePresets.goldenHour, ThemePresets.holyWeek]) {
+    final spy = _SpySeasonsRepo(base);
+    final model = _FakeModel(
+      reply: '**مواعيد القداسات**\n- الجمعة: ٧:٠٠ ص\n- راجع [جدول القداسات](/mass-schedule)',
+    );
+    await _pumpAskWithModel(tester, model: model, spy: spy, themeKey: themeKey);
+    expect(spy.seasonsCalls, 0);
+    // Submit an answer first and test 1-tap Copy & WhatsApp Share directly while in view.
+    await tester.enterText(find.byKey(const Key('askInput')), 'متى قداس الجمعة؟');
+    await tester.tap(find.byKey(const Key('askSendButton')));
+    await tester.pumpAndSettle();
+
+    copiedText = null;
+    launchedUrls.clear();
+    await tester.tap(find.byKey(const Key('askCopyButton_1')));
+    await tester.pump();
+    expect(find.text('تم النسخ'), findsOneWidget);
+    expect(copiedText, isNotNull);
+    expect(copiedText, isNot(contains('**')));
+    expect(copiedText, contains('• الجمعة: \u20667:00\u2069 ص'));
+    expect(copiedText, contains('\u2066$kCanonicalOrigin/mass-schedule\u2069'));
+    expect(copiedText, isNot(contains('utm_')));
+
+    await tester.tap(find.byKey(const Key('askWhatsAppShareButton_1')));
+    await tester.pump();
+    expect(launchedUrls, hasLength(1));
+    final waUri = Uri.parse(launchedUrls.single);
+    expect('${waUri.scheme}://${waUri.host}${waUri.path}', 'https://wa.me/');
+    expect(waUri.queryParameters['text'], copiedText);
+    // Clear the Copy confirmation snackbar so it does not cover askSendButton.
+    ScaffoldMessenger.of(tester.element(find.byType(AssistantPage))).clearSnackBars();
+    await tester.pumpAndSettle();
+
+    // Submit refused and sourceSearch outcomes and verify all three reply bubbles render >=48x48 WCAG AA buttons.
+    model.reply = outOfScopeToken;
+    await tester.enterText(find.byKey(const Key('askInput')), 'احكي لي نكتة');
+    await tester.tap(find.byKey(const Key('askSendButton')));
+    await tester.pumpAndSettle();
+
+    model.reply = sourceSearchToken;
+    await tester.enterText(find.byKey(const Key('askInput')), 'ما هو صوم يونان؟');
+    await tester.tap(find.byKey(const Key('askSendButton')));
+    await tester.pumpAndSettle();
+
+    // User messages are indices 0, 2, 4; assistant replies are indices 1 (answer), 3 (refused), 5 (sourceSearch).
+    for (final userIdx in [0, 2, 4]) {
+      expect(find.byKey(Key('askCopyButton_$userIdx')), findsNothing);
+      expect(find.byKey(Key('askWhatsAppShareButton_$userIdx')), findsNothing);
+    }
+    for (final replyIdx in [1, 3, 5]) {
+      final copyBtn = find.byKey(Key('askCopyButton_$replyIdx'));
+      final waBtn = find.byKey(Key('askWhatsAppShareButton_$replyIdx'));
+      expect(copyBtn, findsOneWidget, reason: '$themeKey reply $replyIdx');
+      expect(waBtn, findsOneWidget, reason: '$themeKey reply $replyIdx');
+      expect(tester.getSize(copyBtn).width, greaterThanOrEqualTo(48));
+      expect(tester.getSize(copyBtn).height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(waBtn).width, greaterThanOrEqualTo(48));
+      expect(tester.getSize(waBtn).height, greaterThanOrEqualTo(48));
+      _expectBtnContrast(tester.widget<OutlinedButton>(copyBtn).style);
+      _expectBtnContrast(tester.widget<OutlinedButton>(waBtn).style);
+    }
+  }
+}
+
+Future<void> _testReplyCopyFallbackAndRetrying(WidgetTester tester) async {
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      throw PlatformException(code: 'clipboard_denied');
+    }
+    return null;
+  });
+  addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+  final base = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+  final pending = Completer<String?>();
+  await _pumpAskWithModel(
+    tester,
+    model: _PendingModel(pending.future, nextReply: ''),
+    spy: _SpySeasonsRepo(base),
+  );
+  await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+  await tester.tap(find.byKey(const Key('askSendButton')));
+  await tester.pump();
+  // While busy/thinking, no Copy/WhatsApp Share buttons appear.
+  expect(find.byKey(const Key('askStatusBubble')), findsOneWidget);
+  expect(find.text('نسخ'), findsNothing);
+  expect(find.text('مشاركة على واتساب'), findsNothing);
+
+  pending.complete('القداس الساعة 07:00 ص.');
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('askCopyButton_1')));
+  await tester.pump();
+  expect(find.text('تعذّر النسخ تلقائيًا. يمكنك تحديد النص ونسخه يدويًا.'), findsOneWidget);
 }
 
 class _UnavailableRepo extends SeedRepository {

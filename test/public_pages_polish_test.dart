@@ -19,6 +19,7 @@ import 'package:church_portal/ui/pages/item_detail_page.dart';
 import 'package:church_portal/ui/pages/public_services_page.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/pages/search_page.dart';
+import 'package:church_portal/ui/pages/not_found_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/custom_section_widgets.dart';
 import 'package:church_portal/ui/widgets/item_image.dart';
@@ -43,13 +44,17 @@ class _PolishRepo extends SeedRepository {
   }) : super(SeedData(const {}));
 
   @override
-  Stream<List<Activity>> activities() => Stream.value(activitiesList);
-
-  @override
-  Stream<List<Facility>> facilities() => Stream.value(facilitiesList);
-
-  @override
-  Stream<List<Priest>> priests() => Stream.value(priestsList);
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      switch (collection) {
+        'activities' => Stream.value(activitiesList as List<T>),
+        'facilities' => Stream.value(facilitiesList as List<T>),
+        'priests' => Stream.value(priestsList as List<T>),
+        _ => super.watchCollection(collection, fromMap, sort: sort),
+      };
 
   @override
   Stream<List<Milestone>> milestones() => Stream.value(milestonesList);

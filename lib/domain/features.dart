@@ -230,15 +230,6 @@ class PageCustom {
         introEn: _str(m['introEn']),
       );
 
-  Map<String, dynamic> toMap() => {
-        'titleAr': titleAr,
-        'titleEn': titleEn,
-        'subtitleAr': subtitleAr,
-        'subtitleEn': subtitleEn,
-        'introAr': introAr,
-        'introEn': introEn,
-      };
-
   @override
   bool operator ==(Object other) =>
       other is PageCustom &&
@@ -276,14 +267,6 @@ class FooterConfig {
       noteEn: _str(v['noteEn']),
     );
   }
-
-  Map<String, dynamic> toMap() => {
-        'showPhones': showPhones,
-        'showSocials': showSocials,
-        'showQuickLinks': showQuickLinks,
-        'noteAr': noteAr,
-        'noteEn': noteEn,
-      };
 }
 
 /// Known pages only, empty entries dropped, in [CustomizablePages.all] order.
@@ -394,6 +377,10 @@ class FeatureSettings {
   /// Active reminder sources: 'lit', 'mtg', 'day' (ADR-059). Never written by [toMap].
   final String reminderSources;
 
+  /// Runtime overlay flag: true when [effectiveAt] disabled `Sections.meetings`
+  /// specifically due to a staged `hideMeetings` preset (not a manual toggle).
+  final bool meetingsHiddenByPreset;
+
   const FeatureSettings({
     this.sections = const {},
     this.homeOrder = HomeBlocks.defaultOrder,
@@ -428,6 +415,7 @@ class FeatureSettings {
     this.pushSettings = PushSettings.defaults,
     this.notifyTypes = const [],
     this.reminderSources = 'lit,mtg,day',
+    this.meetingsHiddenByPreset = false,
   });
 
   /// Everything on: used before the doc loads and when it does not exist.
@@ -492,36 +480,6 @@ class FeatureSettings {
     );
   }
 
-  Map<String, dynamic> toMap() => {
-        'sections': {for (final s in Sections.all) s: enabled(s)},
-        'homeOrder': homeOrder,
-        'homeHidden': homeHidden.toList()..sort(),
-        'heroTitleAr': heroTitleAr,
-        'heroTitleEn': heroTitleEn,
-        'heroSubtitleAr': heroSubtitleAr,
-        'heroSubtitleEn': heroSubtitleEn,
-        'bannerEnabled': bannerEnabled,
-        'bannerAr': bannerAr,
-        'bannerEn': bannerEn,
-        'bannerLink': bannerLink,
-        'theme': ThemePresets.isFirestoreKey(theme) ? theme : ThemePresets.goldenHour,
-        'pageHeaders': {
-          for (final k in CustomizablePages.all)
-            if (pageHeaders[k] != null && !pageHeaders[k]!.isEmpty) k: pageHeaders[k]!.toMap(),
-        },
-        'footer': footer.toMap(),
-        'heroMotion': heroMotion,
-        'heroSeasonTint': heroSeasonTint,
-        'heroShowAddress': heroShowAddress,
-        'aboutMilestones': aboutMilestones,
-        'imageStyles': {for (final c in ImageStyles.collections) if (imageStyles[c] != null) c: imageStyles[c]},
-        'dailyVerse': dailyVerse.toMap(),
-        'occasions': occasions.toMap(),
-        'themeColors': occasions.colorsToMap(),
-        'errorReporting': errorReporting,
-        'englishEnabled': englishEnabled,
-      };
-
   FeatureSettings copyWith({
     Map<String, bool>? sections,
     List<String>? homeOrder,
@@ -552,6 +510,7 @@ class FeatureSettings {
     String? reminderSources,
     TodaySettings? today,
     bool? weddingBookingOff,
+    bool? meetingsHiddenByPreset,
   }) =>
       FeatureSettings(
         sections: sections ?? this.sections,
@@ -587,6 +546,7 @@ class FeatureSettings {
         pushSettings: pushSettings ?? this.pushSettings,
         notifyTypes: notifyTypes ?? this.notifyTypes,
         reminderSources: reminderSources ?? this.reminderSources,
+        meetingsHiddenByPreset: meetingsHiddenByPreset ?? this.meetingsHiddenByPreset,
       );
 
   /// Returns a copy with [preset] replacing [seasonPreset], preserving all
@@ -625,6 +585,7 @@ class FeatureSettings {
         pushSettings: pushSettings,
         notifyTypes: notifyTypes,
         reminderSources: reminderSources,
+        meetingsHiddenByPreset: preset == null ? false : meetingsHiddenByPreset,
       );
 
   /// What visitors see at [instant] (ADR-042 / ADR-133).
@@ -649,12 +610,15 @@ class FeatureSettings {
   FeatureSettings _stagedAt(SeasonPreset p, DateTime instant) {
     if (!p.seasonRunningAt(instant)) return this;
     final stagedLive = p.has(PresetOption.live) && p.stagedLiveUrl.isNotEmpty;
+    final hideMeetings = p.has(PresetOption.hideMeetings);
+    final pausedByPreset = hideMeetings && enabled(Sections.meetings);
     return copyWith(
-      sections: p.has(PresetOption.hideMeetings) ? {...sections, Sections.meetings: false} : sections,
+      sections: hideMeetings ? {...sections, Sections.meetings: false} : sections,
       theme: _stagedTheme(p),
       heroMotion: p.has(PresetOption.heroMotionOff) ? false : heroMotion,
       weddingBookingOff: p.has(PresetOption.weddingOff) ? true : weddingBookingOff,
       today: stagedLive ? _todayWithLive(today, p.stagedLiveUrl, p.stagedLiveEndsAt ?? today.liveEndsAt) : today,
+      meetingsHiddenByPreset: pausedByPreset,
     );
   }
 
@@ -675,6 +639,7 @@ class FeatureSettings {
       weddingBookingOff:
           p.has(PresetOption.weddingOff) ? (p.prevBool(PresetPrev.weddingBookingOff) ?? false) : weddingBookingOff,
       today: _restoredToday(p, today),
+      meetingsHiddenByPreset: false,
     );
   }
 
@@ -684,6 +649,17 @@ class FeatureSettings {
   }
 
   bool enabled(String section) => sections[section] ?? true;
+
+  /// Whether `Sections.meetings` is currently hidden strictly by an active
+  /// `hideMeetings` [SeasonPreset] rather than a manual section toggle.
+  bool isMeetingsPausedByPresetAt(DateTime instant) {
+    if (enabled(Sections.meetings)) return false;
+    if (meetingsHiddenByPreset) return true;
+    final p = seasonPreset;
+    if (p == null || p.isStaged || !p.has(PresetOption.hideMeetings)) return false;
+    if (!p.seasonRunningAt(instant)) return false;
+    return p.prevBool(PresetPrev.meetings) ?? true;
+  }
 
   /// Admin overrides for [pageKey] (one of [CustomizablePages.all]).
   PageCustom pageHeader(String pageKey) => pageHeaders[pageKey] ?? PageCustom.empty;
@@ -710,8 +686,8 @@ class FeatureSettings {
   /// Whether a public route (or one of its detail sub-routes, such as
   /// `/church-education/<id>`) is available. Unknown routes are always allowed.
   bool routeEnabled(String path) {
-    if (path == '/notifications' || path.startsWith('/notifications/')) return pushSettings.enabled;
     final p = _normalizePath(path);
+    if (p == '/notifications' || p.startsWith('/notifications/')) return pushSettings.enabled;
     if (p == '/about') {
       return enabled(Sections.history) ||
           enabled(Sections.saints) ||
@@ -719,7 +695,7 @@ class FeatureSettings {
           enabled(Sections.departedPriests) ||
           showAboutMilestones;
     }
-    final sections = sectionsForPath(path);
+    final sections = sectionsForPath(p);
     if (sections == null) return true;
     return sections.any(enabled);
   }
@@ -796,8 +772,15 @@ List<String>? sectionsForPath(String path) {
 }
 
 String _normalizePath(String p) {
-  if (p.length > 1 && p.endsWith('/')) return p.substring(0, p.length - 1);
-  return p;
+  var out = p;
+  final hashIdx = out.indexOf('#');
+  if (hashIdx >= 0) out = out.substring(0, hashIdx);
+  final qIdx = out.indexOf('?');
+  if (qIdx >= 0) out = out.substring(0, qIdx);
+  while (out.length > 1 && out.endsWith('/')) {
+    out = out.substring(0, out.length - 1);
+  }
+  return out;
 }
 
 /// Known blocks only, no duplicates; blocks missing from [order] are appended

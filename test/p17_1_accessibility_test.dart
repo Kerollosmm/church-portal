@@ -82,10 +82,6 @@ class _FakePushEnv extends PlatformPushEnv {
   @override
   final String permission;
   const _FakePushEnv({this.isSupported = true, this.permission = 'granted'});
-  @override
-  Future<String> requestPermission() async => permission;
-  @override
-  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async => true;
 }
 
 final _now = CairoTime.at(2026, 11, 1, 12 * 60).toUtc();

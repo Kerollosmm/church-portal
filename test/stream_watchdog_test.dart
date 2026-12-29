@@ -697,7 +697,7 @@ void main() {
         final values = <List<Facility>>[];
         final errors = <Object>[];
 
-        final sub = repo.facilities().listen(values.add, onError: errors.add);
+        final sub = repo.watchCollection('facilities', Facility.fromMap).listen(values.add, onError: errors.add);
         async.flushMicrotasks();
 
         expect(db.metadataFlags['facilities'], isFalse);
@@ -733,7 +733,7 @@ void main() {
         final values = <List<Facility>>[];
         final errors = <Object>[];
 
-        final sub = repo.facilities().listen(values.add, onError: errors.add);
+        final sub = repo.watchCollection('facilities', Facility.fromMap).listen(values.add, onError: errors.add);
         async.flushMicrotasks();
 
         // Cold empty persistence snapshot arrives first — must NOT emit `[]` or clear timer.
@@ -773,7 +773,7 @@ void main() {
         final values = <List<Facility>>[];
         final errors = <Object>[];
 
-        final sub = repo.facilities().listen(values.add, onError: errors.add);
+        final sub = repo.watchCollection('facilities', Facility.fromMap).listen(values.add, onError: errors.add);
         async.flushMicrotasks();
 
         db.stream('facilities').add(_FakeQuerySnapshot(
@@ -800,7 +800,7 @@ void main() {
         final values = <List<Facility>>[];
         final errors = <Object>[];
 
-        final sub = repo.facilities().listen(values.add, onError: errors.add);
+        final sub = repo.watchCollection('facilities', Facility.fromMap).listen(values.add, onError: errors.add);
         async.flushMicrotasks();
 
         db.stream('facilities').add(_FakeQuerySnapshot(
@@ -823,7 +823,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings())),
+            featuresStreamProvider.overrideWithStream((ref) => Stream.value(FeatureSettings())),
             alertsProvider.overrideWith((ref) => Stream<List<Alert>>.error(TimeoutException('alerts timed out'))),
           ],
           child: const MaterialApp(
@@ -843,7 +843,7 @@ void main() {
         final values = <List<Facility>>[];
         final errors = <Object>[];
 
-        final sub = repo.facilities().listen(values.add, onError: errors.add);
+        final sub = repo.watchCollection('facilities', Facility.fromMap).listen(values.add, onError: errors.add);
         async.flushMicrotasks();
 
         // Mid-seed partial write reaches facilities before settings/church exists.
@@ -883,7 +883,7 @@ void main() {
         final values = <List<Facility>>[];
         final errors = <Object>[];
 
-        final sub = repo.facilities().listen(values.add, onError: errors.add);
+        final sub = repo.watchCollection('facilities', Facility.fromMap).listen(values.add, onError: errors.add);
         async.flushMicrotasks();
 
         db.stream('facilities').add(_FakeQuerySnapshot(

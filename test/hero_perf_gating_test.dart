@@ -306,5 +306,312 @@ void main() {
       expect(videoWidget().play, isTrue);
       expect(ambientWidget().play, isTrue);
     });
+
+    testWidgets('defers hero_clip and hero_dom while enclosing Scrollable is actively scrolling', (tester) async {
+      var clipLoads = 0;
+      var domLoads = 0;
+      HeroStage.debugOnHeroClipLoad = () => clipLoads++;
+      HeroStage.debugOnHeroDomLoad = () => domLoads++;
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+
+      await tester.pumpWidget(
+        _shell(
+          SingleChildScrollView(
+            controller: scroll,
+            child: const Column(
+              children: [
+                SizedBox(
+                  width: 1400,
+                  height: 600,
+                  child: HeroStage(
+                    image: ArtAssets.heroWide,
+                    video: ArtAssets.heroVideo,
+                    poster: ArtAssets.heroPoster,
+                    motion: true,
+                  ),
+                ),
+                SizedBox(height: 3000),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      ContentReady.signal();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      // Begin an active drag so isScrollingNotifier.value is true when postQuietDelay expires.
+      final gesture = await tester.startGesture(const Offset(700, 400));
+      await gesture.moveBy(const Offset(0, -100));
+      await tester.pump();
+      expect(scroll.position.isScrollingNotifier.value, isTrue);
+
+      await tester.pump(HeroStage.postQuietDelay + const Duration(milliseconds: 200));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(clipLoads, 0);
+      expect(domLoads, 0);
+      expect(find.byType(video_io.HeroVideo), findsNothing);
+      expect(find.byType(ambient_io.HeroAmbientLayer), findsNothing);
+
+      // Release drag and let scroll settle with hero still >= 40% visible (~500/600 = 83%).
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(scroll.position.isScrollingNotifier.value, isFalse);
+      expect(clipLoads, 1);
+      expect(domLoads, 1);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(video_io.HeroVideo), findsOneWidget);
+      expect(find.byType(ambient_io.HeroAmbientLayer), findsOneWidget);
+    });
+
+    testWidgets('keeps layers unmounted for sliver (< 40%) or viewportLead band until hero returns >= 40%',
+        (tester) async {
+      var clipLoads = 0;
+      var domLoads = 0;
+      HeroStage.debugOnHeroClipLoad = () => clipLoads++;
+      HeroStage.debugOnHeroDomLoad = () => domLoads++;
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+
+      await tester.pumpWidget(
+        _shell(
+          SingleChildScrollView(
+            controller: scroll,
+            child: const Column(
+              children: [
+                SizedBox(
+                  width: 1400,
+                  height: 600,
+                  child: HeroStage(
+                    key: ValueKey('sliver-hero'),
+                    image: ArtAssets.heroWide,
+                    video: ArtAssets.heroVideo,
+                    poster: ArtAssets.heroPoster,
+                    motion: true,
+                  ),
+                ),
+                SizedBox(height: 3000),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      ContentReady.signal();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      // Scroll so hero is within the 120 px viewportLead band (0% visible, but visibleInViewport == true).
+      scroll.jumpTo(650);
+      await tester.pump();
+      final stageState = tester.state(find.byKey(const ValueKey('sliver-hero'))) as dynamic;
+      expect(stageState.visibleInViewport, isTrue);
+      expect(stageState.visibleViewportFraction, 0.0);
+
+      await tester.pump(HeroStage.postQuietDelay + const Duration(milliseconds: 200));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      expect(clipLoads, 0);
+      expect(domLoads, 0);
+
+      // Scroll back slightly to a 10% sliver (60/600 = 0.1 < 0.4; visibleInViewport stays true).
+      scroll.jumpTo(540);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      expect(stageState.visibleInViewport, isTrue);
+      expect(stageState.visibleViewportFraction, closeTo(0.1, 0.01));
+      expect(clipLoads, 0);
+      expect(domLoads, 0);
+      expect(find.byType(video_io.HeroVideo), findsNothing);
+      expect(find.byType(ambient_io.HeroAmbientLayer), findsNothing);
+
+      // Scroll back so >= 40% of the hero is visible (300/600 = 0.5 >= 0.4).
+      scroll.jumpTo(300);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      expect(stageState.visibleViewportFraction, closeTo(0.5, 0.01));
+      expect(clipLoads, 1);
+      expect(domLoads, 1);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(video_io.HeroVideo), findsOneWidget);
+      expect(find.byType(ambient_io.HeroAmbientLayer), findsOneWidget);
+    });
+
+    testWidgets('guards deferred loadLibrary completion if scrolling starts mid-load without re-loading',
+        (tester) async {
+      var clipLoads = 0;
+      var domLoads = 0;
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+
+      HeroStage.debugOnHeroClipLoad = () {
+        clipLoads++;
+        // Simulate scrolling starting right after loadLibrary() is kicked off.
+        scroll.position.isScrollingNotifier.value = true;
+      };
+      HeroStage.debugOnHeroDomLoad = () => domLoads++;
+
+      await tester.pumpWidget(
+        _shell(
+          SingleChildScrollView(
+            controller: scroll,
+            child: const Column(
+              children: [
+                SizedBox(
+                  width: 1400,
+                  height: 600,
+                  child: HeroStage(
+                    image: ArtAssets.heroWide,
+                    video: ArtAssets.heroVideo,
+                    poster: ArtAssets.heroPoster,
+                    motion: true,
+                  ),
+                ),
+                SizedBox(height: 3000),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      ContentReady.signal();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      await tester.pump(HeroStage.postQuietDelay + const Duration(milliseconds: 200));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      // hero_clip started loading, then scrolling started -> must not mount mid-scroll.
+      expect(clipLoads, 1);
+      expect(find.byType(video_io.HeroVideo), findsNothing);
+      expect(find.byType(ambient_io.HeroAmbientLayer), findsNothing);
+
+      // Once scroll settles, hero_clip mounts without calling loadLibrary() a second time.
+      scroll.position.isScrollingNotifier.value = false;
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(clipLoads, 1);
+      expect(domLoads, 1);
+      expect(find.byType(video_io.HeroVideo), findsOneWidget);
+      expect(find.byType(ambient_io.HeroAmbientLayer), findsOneWidget);
+    });
+
+    testWidgets('disposing HeroStage while scroll-idle listener is armed leaves no dangling listener or error',
+        (tester) async {
+      final spy = _SpyScrollController();
+      addTearDown(spy.dispose);
+
+      await tester.pumpWidget(
+        _shell(
+          SingleChildScrollView(
+            controller: spy,
+            child: const Column(
+              children: [
+                SizedBox(
+                  width: 1400,
+                  height: 600,
+                  child: HeroStage(
+                    image: ArtAssets.heroWide,
+                    video: ArtAssets.heroVideo,
+                    poster: ArtAssets.heroPoster,
+                    motion: true,
+                  ),
+                ),
+                SizedBox(height: 3000),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final baselineListeners = spy.spyPosition.scrollingNotifier.listenerCount;
+
+      ContentReady.signal();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      // Mark scrolling active and let postQuietDelay expire so HeroStage arms its one-shot listener.
+      spy.spyPosition.scrollingNotifier.value = true;
+      await tester.pump(HeroStage.postQuietDelay + const Duration(milliseconds: 200));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      expect(spy.spyPosition.scrollingNotifier.listenerCount, baselineListeners + 1);
+
+      // Dispose HeroStage inside the still-mounted Scrollable while the one-shot listener is armed.
+      await tester.pumpWidget(
+        _shell(
+          SingleChildScrollView(
+            controller: spy,
+            child: const SizedBox(height: 3600),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(spy.spyPosition.scrollingNotifier.listenerCount, baselineListeners);
+
+      // Toggling the live notifier afterwards must not invoke a disposed state or throw.
+      spy.spyPosition.scrollingNotifier.value = false;
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
   });
+}
+
+class _CountingValueNotifier<T> extends ValueNotifier<T> {
+  _CountingValueNotifier(super.value);
+  int listenerCount = 0;
+
+  @override
+  void addListener(VoidCallback listener) {
+    listenerCount++;
+    super.addListener(listener);
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    listenerCount--;
+    super.removeListener(listener);
+  }
+}
+
+class _SpyScrollPosition extends ScrollPositionWithSingleContext {
+  _SpyScrollPosition({
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.oldPosition,
+  });
+
+  final _CountingValueNotifier<bool> scrollingNotifier = _CountingValueNotifier<bool>(false);
+
+  @override
+  ValueNotifier<bool> get isScrollingNotifier => scrollingNotifier;
+}
+
+class _SpyScrollController extends ScrollController {
+  late _SpyScrollPosition spyPosition;
+
+  @override
+  ScrollPosition createScrollPosition(ScrollPhysics physics, ScrollContext context, ScrollPosition? oldPosition) =>
+      spyPosition = _SpyScrollPosition(
+        physics: physics,
+        context: context,
+        initialPixels: initialScrollOffset,
+        oldPosition: oldPosition,
+      );
 }

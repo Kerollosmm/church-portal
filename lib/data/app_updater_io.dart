@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/app_config.dart';
 import '../domain/app_update.dart';
+import '../domain/error_privacy.dart';
 import 'error_reporting.dart';
 
 export '../domain/app_update.dart'
@@ -103,28 +104,34 @@ class PlatformAppUpdater {
   }
 
   /// Verifies that the downloaded APK's signing certificate matches the installed application.
-  Future<bool> verifyApkSignature(String filePath, {String? expectedCertSha256}) async {
+  Future<bool> verifyApkSignature(String filePath, {String? expectedCertSha256}) async =>
+      (await _verifyApkSignatureOutcome(filePath, expectedCertSha256: expectedCertSha256)).valid;
+
+  Future<({bool valid, Object? error, StackTrace? stackTrace})> _verifyApkSignatureOutcome(
+    String filePath, {
+    String? expectedCertSha256,
+  }) async {
     try {
       final match = await channel.invokeMethod<bool>('verifyApkSignature', {
         'filePath': filePath,
         'expectedCertSha256': ?expectedCertSha256,
       });
-      return match ?? false;
+      return (valid: match ?? false, error: null, stackTrace: null);
     } catch (e, st) {
       // Fail closed (PR B §3.3): no proven certificate match → never launch the installer.
-      ErrorReporting.capture(
-        e,
-        st,
-        section: 'app_update',
-        source: 'verify_apk_signature',
-      );
-      return false;
+      _reportUpdateError(e, st, source: 'verify_apk_signature', localFilePath: filePath);
+      return (valid: false, error: e, stackTrace: st);
     }
   }
 
   /// Launches the native package installer intent for the given APK file path.
   Future<void> installApk(String filePath) async {
-    await channel.invokeMethod<void>('installApk', {'filePath': filePath});
+    try {
+      await channel.invokeMethod<void>('installApk', {'filePath': filePath});
+    } catch (e, st) {
+      _reportUpdateError(e, st, source: 'install_apk', localFilePath: filePath);
+      rethrow;
+    }
   }
 
   /// Resolves the local cache directory used for update files.
@@ -170,6 +177,74 @@ class PlatformAppUpdater {
     ];
   }
 
+  static const List<String> _connectivityErrorMarkers = <String>[
+    'socketexception',
+    'failed host lookup',
+    'network is unreachable',
+    'connection refused',
+    'connection reset',
+    'connection closed before full header',
+    'software caused connection abort',
+    'no route to host',
+    'offline',
+  ];
+
+  static bool _isConnectivityError(Object error) {
+    if (error is SocketException || error is TimeoutException) return true;
+    final text = error.toString().toLowerCase();
+    return _connectivityErrorMarkers.any(text.contains);
+  }
+
+  static String _scrubLocalPath(String message, String? localFilePath) {
+    var sanitized = scrubText(message);
+    if (localFilePath != null && localFilePath.isNotEmpty) {
+      sanitized = sanitized.replaceAll(localFilePath, '[path]');
+    }
+    return sanitized;
+  }
+
+  static Object _sanitizeErrorForReporting(Object error, {String? localFilePath}) {
+    if (error is PlatformException) {
+      return PlatformException(
+        code: error.code,
+        message: error.message == null ? null : _scrubLocalPath(error.message!, localFilePath),
+      );
+    }
+    if (error is HttpException) {
+      return HttpException(_scrubLocalPath(error.message, localFilePath));
+    }
+    if (error is FileSystemException) {
+      return FileSystemException(_scrubLocalPath(error.message, localFilePath));
+    }
+    if (error is UpdateIntegrityException) {
+      return UpdateIntegrityException(_scrubLocalPath(error.message, localFilePath));
+    }
+    return error;
+  }
+
+  static void _reportUpdateError(
+    Object error,
+    StackTrace stack, {
+    required String source,
+    String? localFilePath,
+  }) {
+    ErrorReporting.capture(
+      _sanitizeErrorForReporting(error, localFilePath: localFilePath),
+      stack,
+      section: 'app_update',
+      source: source,
+    );
+  }
+
+  Future<(UpdateManifest, Uri)> _parseManifestResponse(
+    HttpClientResponse response,
+    Uri uri,
+  ) async {
+    final body = await response.transform(utf8.decoder).join();
+    final decoded = jsonDecode(body);
+    return (parseAppReleaseManifestJson(decoded), uri);
+  }
+
   Future<(UpdateManifest, Uri)?> _fetchSingleManifest(
     HttpClient client,
     String targetUrl,
@@ -183,13 +258,24 @@ class PlatformAppUpdater {
         final response = await request.close();
         if (response.statusCode != HttpStatus.ok) {
           await response.drain<void>();
+          _reportUpdateError(
+            HttpException('Manifest request failed with status ${response.statusCode}'),
+            StackTrace.current,
+            source: 'manifest_http_status',
+          );
           return null;
         }
-        final body = await response.transform(utf8.decoder).join();
-        final decoded = jsonDecode(body);
-        return (parseAppReleaseManifestJson(decoded), uri);
+        try {
+          return await _parseManifestResponse(response, uri);
+        } on FormatException catch (e, st) {
+          _reportUpdateError(e, st, source: 'manifest_parse');
+          return null;
+        }
       }().timeout(attemptTimeout);
-    } catch (_) {
+    } catch (e, st) {
+      if (!_isConnectivityError(e)) {
+        _reportUpdateError(e, st, source: 'manifest_fetch');
+      }
       return null;
     }
   }
@@ -200,7 +286,10 @@ class PlatformAppUpdater {
     try {
       client = clientFactory != null ? clientFactory!() : HttpClient();
       client.connectionTimeout = timeout;
-    } catch (_) {
+    } catch (e, st) {
+      if (!_isConnectivityError(e)) {
+        _reportUpdateError(e, st, source: 'manifest_fetch');
+      }
       return null;
     }
     try {
@@ -271,17 +360,59 @@ class PlatformAppUpdater {
     );
   }
 
-  /// Removes stale `.apk` and `.apk.part` files from the updates cache directory,
-  /// preserving files for [keepBuild] when provided (ADR-204).
-  Future<void> cleanupStaleUpdates({int? keepBuild}) async {
-    final updatesDir = await getUpdatesDirectory();
-    _cleanupStaleFiles(updatesDir, keepBuild: keepBuild);
+  final Map<int, int> _activeDownloadCounts = <int, int>{};
+
+  static final RegExp _updateFileBuildPattern = RegExp(r'^church-portal-(\d+)\.apk(?:\.part)?$');
+
+  /// The build number of an active [downloadUpdate] stream, if any.
+  int? get activeDownloadBuild =>
+      _activeDownloadCounts.isEmpty ? null : _activeDownloadCounts.keys.last;
+
+  void _beginActiveDownload(int build) {
+    _activeDownloadCounts[build] = (_activeDownloadCounts[build] ?? 0) + 1;
   }
 
-  static void _cleanupStaleFiles(Directory updatesDir, {int? keepBuild}) {
+  void _endActiveDownload(int build) {
+    final remaining = (_activeDownloadCounts[build] ?? 0) - 1;
+    if (remaining <= 0) {
+      _activeDownloadCounts.remove(build);
+    } else {
+      _activeDownloadCounts[build] = remaining;
+    }
+  }
+
+  static int? _parseBuildFromFilename(String name) {
+    final match = _updateFileBuildPattern.firstMatch(name);
+    if (match == null) return null;
+    return int.tryParse(match.group(1)!);
+  }
+
+  /// Removes stale `.apk` and `.apk.part` files from the updates cache directory,
+  /// preserving files for [keepBuild] and any active downloads (ADR-204).
+  ///
+  /// When [maxBuild] is provided, only files whose build number is `<= maxBuild`
+  /// are deleted so pending newer downloads are preserved across offline checks.
+  Future<void> cleanupStaleUpdates({int? keepBuild, int? maxBuild}) async {
+    final updatesDir = await getUpdatesDirectory();
+    _cleanupStaleFiles(
+      updatesDir,
+      keepBuild: keepBuild,
+      maxBuild: maxBuild,
+      protectedBuilds: _activeDownloadCounts.keys,
+    );
+  }
+
+  static void _cleanupStaleFiles(
+    Directory updatesDir, {
+    int? keepBuild,
+    int? maxBuild,
+    Iterable<int> protectedBuilds = const <int>[],
+  }) {
     if (!updatesDir.existsSync()) return;
-    final keepApk = keepBuild == null ? null : 'church-portal-$keepBuild.apk';
-    final keepPart = keepBuild == null ? null : 'church-portal-$keepBuild.apk.part';
+    final protected = <int>{
+      ?keepBuild,
+      ...protectedBuilds,
+    };
     final List<FileSystemEntity> entries;
     try {
       entries = updatesDir.listSync(followLinks: false);
@@ -292,7 +423,9 @@ class PlatformAppUpdater {
       if (entity is! File) continue;
       final name = entity.uri.pathSegments.isEmpty ? '' : entity.uri.pathSegments.last;
       if (!name.endsWith('.apk') && !name.endsWith('.apk.part')) continue;
-      if (name == keepApk || name == keepPart) continue;
+      final fileBuild = _parseBuildFromFilename(name);
+      if (fileBuild != null && protected.contains(fileBuild)) continue;
+      if (maxBuild != null && (fileBuild == null || fileBuild > maxBuild)) continue;
       try {
         entity.deleteSync();
       } catch (_) {}
@@ -301,6 +434,27 @@ class PlatformAppUpdater {
 
   /// Streams progress while downloading an APK update with HTTP Range resumption.
   Stream<UpdateDownloadProgress> downloadUpdate(
+    ApkAsset asset, {
+    required int build,
+    void Function()? onCancel,
+  }) async* {
+    _beginActiveDownload(build);
+    try {
+      await for (final progress in _downloadUpdateInternal(asset, build: build, onCancel: onCancel)) {
+        yield progress;
+      }
+    } on UpdateIntegrityException catch (e, st) {
+      _reportUpdateError(e, st, source: 'download_integrity');
+      rethrow;
+    } catch (e, st) {
+      _reportUpdateError(e, st, source: 'download');
+      rethrow;
+    } finally {
+      _endActiveDownload(build);
+    }
+  }
+
+  Stream<UpdateDownloadProgress> _downloadUpdateInternal(
     ApkAsset asset, {
     required int build,
     void Function()? onCancel,
@@ -321,7 +475,11 @@ class PlatformAppUpdater {
     }
 
     final updatesDir = await getUpdatesDirectory();
-    _cleanupStaleFiles(updatesDir, keepBuild: build);
+    _cleanupStaleFiles(
+      updatesDir,
+      keepBuild: build,
+      protectedBuilds: _activeDownloadCounts.keys,
+    );
     final partFile = File('${updatesDir.path}/church-portal-$build.apk.part');
     final finalFile = File('${updatesDir.path}/church-portal-$build.apk');
 
@@ -462,10 +620,30 @@ class PlatformAppUpdater {
     return digestAccumulator.value.toString();
   }
 
+  Future<void> _deleteRejectedCachedApk(String filePath) async {
+    if (filePath.isEmpty) return;
+    try {
+      final file = File(filePath);
+      if (!file.existsSync()) return;
+      final updatesDir = await getUpdatesDirectory();
+      final canonicalDir = updatesDir.resolveSymbolicLinksSync();
+      final canonicalFile = file.resolveSymbolicLinksSync();
+      final dirPrefix = canonicalDir.endsWith(Platform.pathSeparator)
+          ? canonicalDir
+          : '$canonicalDir${Platform.pathSeparator}';
+      if (!canonicalFile.startsWith(dirPrefix)) return;
+      await file.delete();
+    } catch (_) {}
+  }
+
   /// Verifies signature, checks install permissions, and triggers APK installation.
   Future<void> installDownloadedUpdate(String filePath, {String? expectedCertSha256}) async {
-    final validSignature = await verifyApkSignature(filePath, expectedCertSha256: expectedCertSha256);
-    if (!validSignature) {
+    final outcome = await _verifyApkSignatureOutcome(filePath, expectedCertSha256: expectedCertSha256);
+    if (!outcome.valid) {
+      if (outcome.error != null) {
+        Error.throwWithStackTrace(outcome.error!, outcome.stackTrace ?? StackTrace.current);
+      }
+      await _deleteRejectedCachedApk(filePath);
       const error = UpdateSignatureException('APK signature does not match installed application');
       ErrorReporting.capture(
         error,

@@ -1,7 +1,7 @@
 // Error tracking with Sentry (ADR-034): crash / error reports from the web
 // and Android apps, privacy first (PDPL) and switchable in /admin.
 //
-// - Off without a DSN (debug runs and tests; see resolveSentryDsn).
+// - Off without a DSN (debug runs, tests, and loopback web hosts; see resolveSentryDsn).
 // - Off while the admin switch `settings/features.errorReporting` is off:
 //   [ErrorReportingGate] answers every event and the SDK is closed.
 // - No visitor identity, form text or URL query strings (scrubbed in
@@ -122,6 +122,8 @@ class ErrorReporting {
   static Future<void>? debugInitFuture;
   @visibleForTesting
   static Future<void>? debugLastFlushFuture;
+  @visibleForTesting
+  static String? debugWebHost;
 
   /// Clears deferred initialization state between tests.
   @visibleForTesting
@@ -137,6 +139,8 @@ class ErrorReporting {
     debugWrapPreInitTransport = null;
     debugInitFuture = null;
     debugLastFlushFuture = null;
+    debugWaitBeforeInit = null;
+    debugWebHost = null;
     _pendingCaptures.clear();
   }
 
@@ -400,7 +404,8 @@ class ErrorReporting {
   /// and flushes buffered pre-init captures once active.
   static Future<void> run(FutureOr<void> Function() appRunner, {String? dsn, String? environment, String? release}) async {
     _registerGateListener();
-    final useDsn = dsn ?? AppConfig.sentryDsn;
+    final webHost = debugWebHost ?? (kIsWeb ? Uri.base.host : null);
+    final useDsn = isLoopbackWebHost(webHost) ? null : (dsn ?? AppConfig.sentryDsn);
     if (useDsn == null || useDsn.isEmpty) {
       _abortEarlyInit();
       await appRunner();

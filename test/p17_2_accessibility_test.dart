@@ -256,7 +256,7 @@ void main() {
           assistantClientGroundingProvider.overrideWithValue(false),
           assistantModelProvider.overrideWithValue(fakeModel),
           assistantUsageStoreProvider.overrideWithValue(AsyncData(MemoryUsageStore())),
-          settingsProvider.overrideWith((_) => Stream.value(_church)),
+          settingsProvider.overrideWithStream((_) => Stream.value(_church)),
         ],
         child: _wrapMaterialApp(const AssistantPage(), const Locale('ar')),
       ));

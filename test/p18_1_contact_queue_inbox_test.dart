@@ -7,6 +7,7 @@ import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/core/date_localizations.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/data/contact_submit_service.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/media_repository.dart';
@@ -50,7 +51,7 @@ class _FakeConnectivity extends ConnectivityEnv {
   void dispose() => _ctl.close();
 }
 
-class _QueueTestRepo extends SeedRepository {
+class _QueueTestRepo extends SeedRepository with ContactSubmitService {
   Completer<void>? nextCommit;
   bool sendImmediately = false;
   bool verifyResult = false;
@@ -366,8 +367,8 @@ void main() {
           overrides: [
             firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
             repositoryProvider.overrideWithValue(repo),
-            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
-            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            featuresStreamProvider.overrideWithStream((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWithStream((_) => Stream.value(seed.settings)),
             dailyVersesProvider.overrideWith((_) async => const []),
             connectivityEnvProvider.overrideWithValue(env),
             connectivityProvider.overrideWith((_) => Stream.value(false)),
@@ -459,8 +460,8 @@ void main() {
           overrides: [
             firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
             repositoryProvider.overrideWithValue(repo),
-            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
-            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            featuresStreamProvider.overrideWithStream((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWithStream((_) => Stream.value(seed.settings)),
             dailyVersesProvider.overrideWith((_) async => const []),
             connectivityEnvProvider.overrideWithValue(env),
             connectivityProvider.overrideWith((_) => Stream.value(false)),
@@ -542,8 +543,8 @@ void main() {
           overrides: [
             firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
             repositoryProvider.overrideWithValue(repo),
-            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
-            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            featuresStreamProvider.overrideWithStream((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWithStream((_) => Stream.value(seed.settings)),
             dailyVersesProvider.overrideWith((_) async => const []),
             connectivityEnvProvider.overrideWithValue(env),
             connectivityProvider.overrideWith((_) => Stream.value(false)),

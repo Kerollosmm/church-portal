@@ -10,8 +10,15 @@ import 'golden.dart';
 class SealTabHomeLink extends StatefulWidget {
   final double width;
   final double height;
+  final double? maxSealWidth;
   final VoidCallback onTap;
-  const SealTabHomeLink({super.key, required this.width, required this.height, required this.onTap});
+  const SealTabHomeLink({
+    super.key,
+    required this.width,
+    required this.height,
+    this.maxSealWidth,
+    required this.onTap,
+  });
 
   @override
   State<SealTabHomeLink> createState() => _SealTabHomeLinkState();
@@ -46,7 +53,7 @@ class _SealTabHomeLinkState extends State<SealTabHomeLink> {
               borderRadius: radius,
               border: _focused ? Border.all(color: pal.onPrimaryAccent, width: 2.5) : null,
             ),
-            child: SealTab(width: widget.width, height: widget.height),
+            child: SealTab(width: widget.width, height: widget.height, maxSealWidth: widget.maxSealWidth),
           ),
         ),
       ),

@@ -10,6 +10,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/coptic_feasts.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/season_keys.dart';
 import 'package:church_portal/domain/today.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
@@ -161,6 +162,38 @@ void main() {
         contains(const CopticFeast('برمون عيد الميلاد المجيد', 'Nativity Paramoun', FeastRank.fast)),
       );
     });
+
+    test('post-Coptic-leap years recognize 28–29 Kiahk Nativity and Paramoun before 28 Kiahk', () {
+      const np = 'Nativity Paramoun';
+      const nf = 'Nativity Fast';
+      // 1744 AM (after leap 1743 AM): 28 Kiahk = Fri 2028-01-07, 29 Kiahk = Sat 2028-01-08.
+      // 1-day Paramoun on Thu 2028-01-06 (27 Kiahk); Nativity on both Jan 7 and Jan 8.
+      expect(
+        [
+          DateTime(2028, 1, 5),
+          DateTime(2028, 1, 6),
+          DateTime(2028, 1, 7),
+          DateTime(2028, 1, 8),
+        ].map((d) => copticFastOn(d)?.en).toList(),
+        [nf, np, null, null],
+      );
+      expect(copticFeastsOn(DateTime(2028, 1, 6)).single.en, np);
+      expect(copticFeastsOn(DateTime(2028, 1, 7)).single.en, contains('Nativity'));
+      expect(copticFeastsOn(DateTime(2028, 1, 8)).single.en, contains('Nativity'));
+
+      // 1752 AM (after leap 1751 AM): 28 Kiahk = Mon 2036-01-07 -> 3-day Paramoun Fri..Sun Jan 4..6.
+      expect(
+        [
+          DateTime(2036, 1, 3),
+          DateTime(2036, 1, 4),
+          DateTime(2036, 1, 5),
+          DateTime(2036, 1, 6),
+          DateTime(2036, 1, 7),
+          DateTime(2036, 1, 8),
+        ].map((d) => copticFastOn(d)?.en).toList(),
+        [nf, np, np, np, null, null],
+      );
+    });
   });
 
   group('Glorious Cross & Holy Week Annunciation suppression', () {
@@ -200,14 +233,138 @@ void main() {
     });
 
     test('excludes Wednesday/Friday during Holy Fifty Days, Nativity, and Theophany', () {
-      // Holy Fifty Days (2027 Easter May 2: May 5 Wed, May 7 Fri), Nativity (Jan 7, 2026 Wed), Theophany (Jan 19, 2022 Wed).
+      // Holy Fifty Days (2027 Easter May 2: May 5 Wed, May 7 Fri), Nativity (Jan 7, 2026 Wed),
+      // post-Coptic-leap 29 Kiahk Nativity (Fri 2044-01-08 / 1760 AM, Wed 2048-01-08 / 1764 AM),
+      // and Theophany (Jan 19, 2022 Wed).
       final excluded = [
         DateTime(2027, 5, 5),
         DateTime(2027, 5, 7),
         DateTime(2026, 1, 7),
+        DateTime(2044, 1, 8),
+        DateTime(2048, 1, 8),
         DateTime(2022, 1, 19),
       ].map(copticFastOn).toList();
       expect(excluded, everyElement(isNull));
+      // Normal year Jan 8 (30 Kiahk 1743 = Fri 2027-01-08) is not Nativity and remains a weekly fast.
+      expect(copticFastOn(DateTime(2027, 1, 8))?.en, 'Wednesday/Friday weekly fast');
+    });
+  });
+
+  group('localLiturgicalSeasonKey — fixed & movable liturgical periods', () {
+    test('detects Nativity from 29 Kiahk (or 28 Kiahk post-leap) through 1 Tobi', () {
+      // Normal year (1743 AM): Jan 6 = 28 Kiahk (kiahk), Jan 7..9 = 29 Kiahk..1 Tobi (nativity), Jan 10 = 2 Tobi (null).
+      expect(
+        [
+          DateTime(2027, 1, 6),
+          DateTime(2027, 1, 7),
+          DateTime(2027, 1, 8),
+          DateTime(2027, 1, 9),
+          DateTime(2027, 1, 10),
+        ].map(localLiturgicalSeasonKey).toList(),
+        [SeasonKeys.kiahk, SeasonKeys.nativity, SeasonKeys.nativity, SeasonKeys.nativity, null],
+      );
+
+      // Post-Coptic-leap year (1744 AM): Jan 6 = 27 Kiahk (kiahk), Jan 7..10 = 28 Kiahk..1 Tobi (nativity), Jan 11 = 2 Tobi (null).
+      expect(
+        [
+          DateTime(2028, 1, 6),
+          DateTime(2028, 1, 7),
+          DateTime(2028, 1, 8),
+          DateTime(2028, 1, 9),
+          DateTime(2028, 1, 10),
+          DateTime(2028, 1, 11),
+        ].map(localLiturgicalSeasonKey).toList(),
+        [SeasonKeys.kiahk, SeasonKeys.nativity, SeasonKeys.nativity, SeasonKeys.nativity, SeasonKeys.nativity, null],
+      );
+    });
+
+    test('detects Epiphany Paramoun and 10–12 Tobi (including multi-day Paramoun and post-leap)', () {
+      // 2027 (1-day Paramoun on Mon Jan 18 = 10 Tobi, Tue Jan 19 = 11 Tobi, Wed Jan 20 = 12 Tobi).
+      expect(
+        [
+          DateTime(2027, 1, 17),
+          DateTime(2027, 1, 18),
+          DateTime(2027, 1, 19),
+          DateTime(2027, 1, 20),
+          DateTime(2027, 1, 21),
+        ].map(localLiturgicalSeasonKey).toList(),
+        [null, SeasonKeys.epiphany, SeasonKeys.epiphany, SeasonKeys.epiphany, null],
+      );
+
+      // 2026 (3-day Paramoun Fri Jan 16..Sun Jan 18 = 8..10 Tobi, feast Jan 19 = 11 Tobi, Jan 20 = 12 Tobi).
+      expect(
+        [
+          DateTime(2026, 1, 15),
+          DateTime(2026, 1, 16),
+          DateTime(2026, 1, 17),
+          DateTime(2026, 1, 18),
+          DateTime(2026, 1, 19),
+          DateTime(2026, 1, 20),
+          DateTime(2026, 1, 21),
+        ].map(localLiturgicalSeasonKey).toList(),
+        [
+          null,
+          SeasonKeys.epiphany,
+          SeasonKeys.epiphany,
+          SeasonKeys.epiphany,
+          SeasonKeys.epiphany,
+          SeasonKeys.epiphany,
+          null,
+        ],
+      );
+
+      // Post-leap 2028 (10..12 Tobi = Jan 19..21).
+      expect(
+        [
+          DateTime(2028, 1, 18),
+          DateTime(2028, 1, 19),
+          DateTime(2028, 1, 20),
+          DateTime(2028, 1, 21),
+          DateTime(2028, 1, 22),
+        ].map(localLiturgicalSeasonKey).toList(),
+        [null, SeasonKeys.epiphany, SeasonKeys.epiphany, SeasonKeys.epiphany, null],
+      );
+    });
+
+    test('detects Nayrouz (1–17 Tout) and excludes 5 Nasie and 18 Tout', () {
+      // 1743 AM: 1 Tout = Sep 11, 2026; 17 Tout = Sep 27, 2026.
+      expect(
+        [
+          DateTime(2026, 9, 10),
+          DateTime(2026, 9, 11),
+          DateTime(2026, 9, 27),
+          DateTime(2026, 9, 28),
+        ].map(localLiturgicalSeasonKey).toList(),
+        [null, SeasonKeys.nayrouz, SeasonKeys.nayrouz, null],
+      );
+    });
+
+    test("detects Jonah's Fast and Passover (-69..-66 before Orthodox Easter)", () {
+      // 2027 Orthodox Easter = May 2 -> -69..-66 = Mon Feb 22..Thu Feb 25.
+      expect(
+        [
+          DateTime(2027, 2, 21),
+          DateTime(2027, 2, 22),
+          DateTime(2027, 2, 23),
+          DateTime(2027, 2, 24),
+          DateTime(2027, 2, 25),
+          DateTime(2027, 2, 26),
+        ].map(localLiturgicalSeasonKey).toList(),
+        [null, SeasonKeys.jonahFast, SeasonKeys.jonahFast, SeasonKeys.jonahFast, SeasonKeys.jonahFast, null],
+      );
+    });
+
+    test('detects pre-Kiahk Nativity Fast (16–30 Hatour) and transitions to Kiahk on 1 Kiahk', () {
+      // 1743 AM: 15 Hatour = Nov 24, 2026; 16 Hatour = Nov 25; 30 Hatour = Dec 9; 1 Kiahk = Dec 10.
+      expect(
+        [
+          DateTime(2026, 11, 24),
+          DateTime(2026, 11, 25),
+          DateTime(2026, 12, 9),
+          DateTime(2026, 12, 10),
+        ].map(localLiturgicalSeasonKey).toList(),
+        [null, SeasonKeys.fast, SeasonKeys.fast, SeasonKeys.kiahk],
+      );
     });
   });
 

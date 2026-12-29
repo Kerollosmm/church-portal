@@ -19,78 +19,6 @@ enum NotifyType {
   feasts,
   reminders;
 
-  /// Arabic display label.
-  String get labelAr {
-    switch (this) {
-      case NotifyType.announcements:
-        return 'تنويهات وأخبار';
-      case NotifyType.verse_daily:
-        return 'آية اليوم';
-      case NotifyType.katameros_daily:
-        return 'قراءات القطمارس';
-      case NotifyType.seasons:
-        return 'مواسم وأعياد خاصة';
-      case NotifyType.feasts:
-        return 'أعياد وتذكارات';
-      case NotifyType.reminders:
-        return 'تذكيراتي';
-    }
-  }
-
-  /// English display label.
-  String get labelEn {
-    switch (this) {
-      case NotifyType.announcements:
-        return 'Announcements & news';
-      case NotifyType.verse_daily:
-        return 'Daily verse';
-      case NotifyType.katameros_daily:
-        return 'Katameros readings';
-      case NotifyType.seasons:
-        return 'Seasons & special occasions';
-      case NotifyType.feasts:
-        return 'Feasts & commemorations';
-      case NotifyType.reminders:
-        return 'My reminders';
-    }
-  }
-
-  /// Arabic one-line description.
-  String get descriptionAr {
-    switch (this) {
-      case NotifyType.announcements:
-        return 'إعلانات وتنبيهات هامة من الكنيسة';
-      case NotifyType.verse_daily:
-        return 'آية يومية مشجعة مع قراءات اليوم';
-      case NotifyType.katameros_daily:
-        return 'قراءات القداس اليومية بحسب طقس الكنيسة القبطية';
-      case NotifyType.seasons:
-        return 'تنبيهات مواسم الصوم وأسبوع الآلام والنهضات والمناسبات الكنسية';
-      case NotifyType.feasts:
-        return 'أعياد وتذكارات القديسين وشفعاء الكنيسة';
-      case NotifyType.reminders:
-        return 'تذكيرات للقداسات والخدمات والاجتماعات التي تختارها بنفسك';
-    }
-  }
-
-  /// English one-line description.
-  String get descriptionEn {
-    switch (this) {
-      case NotifyType.announcements:
-        return 'Important church announcements & updates';
-      case NotifyType.verse_daily:
-        return 'Encouraging daily verse with scripture reference';
-      case NotifyType.katameros_daily:
-        return 'Daily Coptic liturgical readings';
-      case NotifyType.seasons:
-        return 'Fasting seasons, Holy Week, revivals and special church seasons';
-      case NotifyType.feasts:
-        return 'Feasts and commemorations of patron saints';
-      case NotifyType.reminders:
-        return 'Custom reminders for liturgies and meetings chosen by you';
-    }
-  }
-
   static NotifyType? tryParse(String? name) {
     if (name == null) return null;
     for (final t in NotifyType.values) {
@@ -1397,4 +1325,25 @@ class WebInboxItem {
         'receivedAt': receivedAt.toIso8601String(),
       };
 }
+
+/// Payload for a local device notification sent via `WebPushBridge`.
+typedef WebPushNotificationPayload = ({
+  String title,
+  String body,
+  String? icon,
+  String? link,
+});
+
+/// Optional payload for a Service Worker test notification sent via `WebPushBridge`.
+typedef WebPushTestNotificationPayload = ({
+  String? title,
+  String? body,
+  String? link,
+});
+
+/// Parameters for requesting or refreshing a Web Push token via `WebPushBridge`.
+typedef WebPushTokenRequest = ({
+  String vapidKey,
+  Map<String, dynamic> firebaseConfig,
+});
 

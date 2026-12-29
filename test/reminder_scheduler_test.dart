@@ -2,7 +2,9 @@
 // and WorkManager replenishment task (ADR-058 / PR B).
 
 import 'dart:convert';
+import 'dart:ui' show AppLifecycleState;
 
+import 'package:church_portal/core/motion_env.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +30,9 @@ class FakeLocalNotifier implements LocalNotifier {
   bool exactAlarmsAllowed = true;
   String? launchPayload;
   List<PlannedNotification> scheduledPlan = [];
+  int schedulePlanCalls = 0;
+  int applyPlanDiffCalls = 0;
+  NotificationPlanDiff? lastDiff;
   final List<int> cancelledIds = [];
   bool allCancelled = false;
   final List<(int, String, String, String?, String?)> shownInstants = [];
@@ -49,11 +54,14 @@ class FakeLocalNotifier implements LocalNotifier {
 
   @override
   Future<void> schedulePlan(List<PlannedNotification> plan, {String? lang}) async {
+    schedulePlanCalls++;
     scheduledPlan = List<PlannedNotification>.from(plan);
   }
 
   @override
   Future<void> applyPlanDiff(NotificationPlanDiff diff, {String? lang}) async {
+    applyPlanDiffCalls++;
+    lastDiff = diff;
     for (final id in diff.toCancel) {
       cancelledIds.add(id);
       scheduledPlan.removeWhere((n) => n.id == id);
@@ -560,6 +568,188 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
+    });
+
+    test('reminder-only user with satisfied horizon skips schedulePlan and records heartbeat; low horizon replenishes',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final fakeNotifier = FakeLocalNotifier();
+      final now = CairoTime.at(2026, 11, 7, 10 * 60);
+
+      final recurring = Reminder(
+        eventKey: 'lit-sun',
+        lead: 30,
+        every: true,
+        title: const {'ar': 'قداس الأحد', 'en': 'Sunday Mass'},
+        startsAt: CairoTime.at(2026, 11, 8, 7 * 60),
+        createdAt: now,
+      );
+
+      final fourUpcoming = [
+        for (var w = 0; w < 4; w++)
+          PlannedNotification(
+            id: 900 + w,
+            key: 'local:reminders:${isoDate(CairoTime.at(2026, 11, 8 + w * 7))}:lit-sun:30',
+            type: NotifyType.reminders,
+            scheduledAt: CairoTime.at(2026, 11, 8 + w * 7, 6 * 60 + 30),
+            titleAr: 'تذكير',
+            titleEn: 'Reminder',
+            bodyAr: 'قداس الأحد',
+            bodyEn: 'Sunday Mass',
+            exact: true,
+            channelId: NotificationChannels.reminders,
+          ),
+      ];
+
+      await prefs.setString(notifyPlanStorageKey, jsonEncode(fourUpcoming.map((n) => n.toJson()).toList()));
+      await savePlannerSnapshot(
+        prefs: prefs,
+        now: now,
+        pushPrefs: PushPrefs(types: {NotifyType.reminders}, lang: 'ar', updatedAt: now),
+        features: const FeatureSettings(
+          pushSettings: PushSettings(enabled: true, offered: NotifyType.values),
+        ),
+        reminders: [recurring],
+        verseConfig: DailyVerseConfig.defaults,
+        verses: const [],
+        liturgies: const [
+          Liturgy(
+            id: 'sun',
+            type: 'mass',
+            nameAr: 'قداس الأحد',
+            nameEn: 'Sunday Mass',
+            weekday: 7,
+            start: '07:00',
+            end: '09:30',
+          ),
+        ],
+        meetings: const [],
+        seasons: const [],
+      );
+
+      // 1. Horizon satisfied (4 upcoming occurrences) -> heartbeat recorded, NO schedulePlan call!
+      final okSatisfied = await executeReplenishmentTask(now: now, prefs: prefs, notifier: fakeNotifier);
+      expect(okSatisfied, isTrue);
+      expect(fakeNotifier.schedulePlanCalls, equals(0));
+      expect(prefs.getString(notifyDiagLastReplenishKey), isNotNull);
+
+      // 2. Horizon drops to 2 upcoming occurrences -> replenishes normally back to 4!
+      await prefs.setString(
+        notifyPlanStorageKey,
+        jsonEncode(fourUpcoming.take(2).map((n) => n.toJson()).toList()),
+      );
+      final okLow = await executeReplenishmentTask(now: now, prefs: prefs, notifier: fakeNotifier);
+      expect(okLow, isTrue);
+      expect(fakeNotifier.schedulePlanCalls, equals(1));
+      expect(fakeNotifier.scheduledPlan.where((n) => n.type == NotifyType.reminders).length, equals(4));
+    });
+  });
+
+  group('Android resume capability-aware replan', () {
+    testWidgets('upgrades shifted inexact reminders to exact via applyPlanDiff on resume, skips unchanged resumes, and downgrades on revocation',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final fakeNotifier = FakeLocalNotifier()
+        ..exactAlarmsAllowed = false
+        ..notificationsEnabled = true;
+
+      // Anchor reminder in the far future so DateTime.now() inside resume-triggered replan
+      // always sees the reminder as upcoming.
+      final futureStart = CairoTime.at(2030, 5, 12, 8 * 60);
+      final reminder = Reminder(
+        eventKey: 'day-test-event',
+        occurrence: '2030-05-12',
+        lead: 30,
+        title: const {'ar': 'قداس', 'en': 'Liturgy'},
+        startsAt: futureStart,
+        createdAt: CairoTime.at(2026, 1, 1, 10 * 60),
+      );
+      final nominalFire = futureStart.subtract(const Duration(minutes: 30));
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      MotionEnv.debugIsTestOverride = false;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        MotionEnv.debugIsTestOverride = null;
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          localNotifierProvider.overrideWithValue(fakeNotifier),
+          pushPrefsProvider.overrideWith(
+            () => _TestPushPrefsNotifier(PushPrefs(
+              types: {NotifyType.verse_daily, NotifyType.reminders},
+              lang: 'ar',
+              updatedAt: DateTime.utc(2026, 1, 1),
+            )),
+          ),
+          userRemindersProvider.overrideWith(() => _TestUserRemindersNotifier([reminder])),
+          dailyVersesProvider.overrideWithValue(const AsyncData([
+            Verse(textAr: 'الرب نوري', refAr: 'مزمور 27: 1', textEn: 'The Lord is my light'),
+          ])),
+          featuresStreamProvider.overrideWithValue(
+            const AsyncData(FeatureSettings(
+              pushSettings: PushSettings(enabled: true, offered: NotifyType.values),
+            )),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final planner = container.read(notifyPlannerProvider);
+      await planner.replan(prefs: prefs);
+
+      expect(fakeNotifier.schedulePlanCalls, equals(1));
+      expect(fakeNotifier.applyPlanDiffCalls, equals(0));
+      final initialRem = fakeNotifier.scheduledPlan.singleWhere((n) => n.type == NotifyType.reminders);
+      expect(initialRem.exact, isFalse);
+      expect(initialRem.scheduledAt.isAtSameMomentAs(nominalFire.subtract(const Duration(minutes: 10))), isTrue);
+
+      Future<void> simulateAndroidResume() async {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      // 1. Routine resume with unchanged capabilities -> NO unnecessary reschedule
+      await simulateAndroidResume();
+      expect(fakeNotifier.schedulePlanCalls, equals(1));
+      expect(fakeNotifier.applyPlanDiffCalls, equals(0));
+
+      // 2. User grants exact-alarm permission and resumes -> incremental applyPlanDiff upgrades ONLY reminder
+      fakeNotifier.exactAlarmsAllowed = true;
+      await simulateAndroidResume();
+
+      expect(fakeNotifier.schedulePlanCalls, equals(1),
+          reason: 'Must use incremental applyPlanDiff, not cancel-all schedulePlan');
+      expect(fakeNotifier.applyPlanDiffCalls, equals(1));
+      expect(fakeNotifier.lastDiff, isNotNull);
+      expect(fakeNotifier.lastDiff!.toCancel, isEmpty);
+      expect(fakeNotifier.lastDiff!.toSchedule.every((n) => n.type == NotifyType.reminders), isTrue,
+          reason: 'Daily verse notifications must remain untouched');
+      final upgradedRem = fakeNotifier.scheduledPlan.singleWhere((n) => n.type == NotifyType.reminders);
+      expect(upgradedRem.exact, isTrue);
+      expect(upgradedRem.scheduledAt.isAtSameMomentAs(nominalFire), isTrue);
+
+      // 3. Routine resume after upgrade -> NO unnecessary reschedule
+      await simulateAndroidResume();
+      expect(fakeNotifier.applyPlanDiffCalls, equals(1));
+
+      // 4. User revokes exact-alarm permission and resumes -> downgrades gracefully to 10-min-early inexact
+      fakeNotifier.exactAlarmsAllowed = false;
+      await simulateAndroidResume();
+
+      expect(fakeNotifier.applyPlanDiffCalls, equals(2));
+      final downgradedRem = fakeNotifier.scheduledPlan.singleWhere((n) => n.type == NotifyType.reminders);
+      expect(downgradedRem.exact, isFalse);
+      expect(downgradedRem.scheduledAt.isAtSameMomentAs(nominalFire.subtract(const Duration(minutes: 10))), isTrue);
     });
   });
 }

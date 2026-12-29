@@ -10,7 +10,7 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/site_search.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
-import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/pages/not_found_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -487,5 +487,12 @@ class _P18SearchRepo extends SeedRepository {
       ]);
 
   @override
-  Stream<List<Meeting>> meetings() => meetingsStream ?? Stream.value(const [_youthMeeting]);
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      collection == 'meetings'
+          ? (meetingsStream ?? Stream.value(const [_youthMeeting])) as Stream<List<T>>
+          : super.watchCollection(collection, fromMap, sort: sort);
 }

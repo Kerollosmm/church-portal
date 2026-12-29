@@ -31,8 +31,17 @@ class _PerfRepo extends SeedRepository {
   int seasonsSubscribes = 0;
   _PerfRepo({required this.featuresCtrl, this.meetingList = const [], this.activityList = const [], this.categoryList = const [], this.pageList = const []}) : super(SeedData(const {}));
   @override Stream<FeatureSettings> features() => featuresCtrl.stream;
-  @override Stream<List<Meeting>> meetings() => Stream.value(meetingList);
-  @override Stream<List<Activity>> activities() => Stream.value(activityList);
+  @override
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      switch (collection) {
+        'meetings' => Stream.value(meetingList as List<T>),
+        'activities' => Stream.value(activityList as List<T>),
+        _ => super.watchCollection(collection, fromMap, sort: sort),
+      };
   @override Stream<List<CustomCategory>> categories() => Stream.value(categoryList);
   @override Stream<List<CustomPage>> pages() => Stream.value(pageList);
   @override Stream<List<Season>> seasons() { seasonsSubscribes++; return Stream.value(const []); }
@@ -66,7 +75,7 @@ void main() {
     final featCtrl = StreamController<FeatureSettings>.broadcast();
     addTearDown(() async { await nowCtrl.close(); await featCtrl.close(); });
     const mass = Liturgy(id: 'm1', type: 'mass', nameAr: 'قداس', nameEn: 'Mass', weekday: 5, start: '07:00', end: '09:00');
-    final c = ProviderContainer(overrides: [nowProvider.overrideWith((_) => nowCtrl.stream), featuresStreamProvider.overrideWith((_) => featCtrl.stream), liturgiesProvider.overrideWith((_) => Stream.value([mass])), seasonsProvider.overrideWith((_) => Stream.value(const [])), rawPagesProvider.overrideWith((_) => Stream.value(const [])), entriesProvider.overrideWith((_) => Stream.value(const []))]);
+    final c = ProviderContainer(overrides: [nowProvider.overrideWith((_) => nowCtrl.stream), featuresStreamProvider.overrideWithStream((_) => featCtrl.stream), liturgiesProvider.overrideWith((_) => Stream.value([mass])), seasonsProvider.overrideWith((_) => Stream.value(const [])), rawPagesProvider.overrideWith((_) => Stream.value(const [])), entriesProvider.overrideWith((_) => Stream.value(const []))]);
     addTearDown(c.dispose);
     var massN = 0, customN = 0, themeN = 0;
     c.listen(nextMassProvider, (_, _) => massN++);

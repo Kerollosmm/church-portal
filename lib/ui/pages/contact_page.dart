@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
-import '../../data/content_repository.dart';
+import '../../data/contact_submit_service.dart';
 import '../../data/error_reporting.dart';
 import '../../domain/booking_policy.dart';
 import '../../domain/cairo_time.dart';
@@ -28,6 +28,50 @@ import 'contact_form_fields.dart';
 import 'contact_info_column.dart';
 import 'contact_wedding_pause_banner.dart';
 
+const Map<String, List<String>> contactPageStrings = {
+  'contactForm': ['راسلنا', 'Send us a message'],
+  'emailOptional': ['البريد الإلكتروني (اختياري)', 'Email (optional)'],
+  'contactMethodHint': ['أدخل رقم الموبايل أو البريد الإلكتروني للتواصل معك', 'Enter a mobile number or email so we can reply'],
+  'contactRetryingIn': ['جارٍ إعادة محاولة الإرسال خلال {t} ثانية… رسالتك محفوظة في النموذج.', 'Retrying send in {t}s… your message is still in the form.'],
+  'sentBooking': ['تم إرسال طلب حجز ({occasion}) بتاريخ {date}. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.', 'Booking request ({occasion}) for {date} sent. The church office will contact you to confirm.'],
+  'sentBookingDateOnly': ['تم إرسال طلب الحجز بتاريخ {date}. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.', 'Booking request for {date} sent. The church office will contact you to confirm.'],
+  'contactReceiptTitle': ['تم استلام رسالتك بنجاح', 'Message received'],
+  'contactReceiptTitleBooking': ['تم استلام طلب الحجز', 'Booking request received'],
+  'contactReceiptTitleAnon': ['تم استلام رسالتك بسرية', 'Anonymous message received'],
+  'sendTimeoutRetry': ['لم نتمكن من تأكيد وصول رسالتك بسبب ضعف الاتصال، وقد تصل لاحقًا. لا تُعِد إرسالها (رسالتك ما زالت في النموذج)، واتصل بمكتب الكنيسة للتأكد من وصولها.', 'We could not confirm that your message arrived (weak connection); it may still arrive. Please do not send it again (it is still in the form) — call the church office to check.'],
+  'sendFailed': ['تعذّر إرسال الرسالة (بياناتك ما زالت محفوظة في النموذج). راجعها وحاول مرة أخرى أو اتصل بنا.', 'Could not send your message (your draft is still in the form). Review your details and try again, or call us.'],
+  'contactQueuedOffline': ['تم حفظ رسالتك وستُرسَل تلقائيًا عند عودة الاتصال بالإنترنت — يُرجى إبقاء التطبيق مفتوحًا.', 'Saved — it will be sent when internet returns. Keep the app open.'],
+  'contactUnverifiedPrevious': ['قد لا تكون رسالتك السابقة قد أُرسلت — يُرجى الاتصال بالكنيسة للتأكد.', 'Your previous message may not have been sent — please call the church to confirm'],
+  'contactUnavailable': ['النموذج غير متاح حاليًا — برجاء الاتصال بنا هاتفيًا.', 'The form is unavailable right now — please call us.'],
+  'rateLimited': ['برجاء الانتظار {t} ثانية قبل إرسال رسالة أخرى.', 'Please wait {t} seconds before sending another message.'],
+  'errNameEmpty': ['اكتب اسمك', 'Please enter your name'],
+  'errNameTooShort': ['الاسم قصير جدًا (على الأقل حرفان)', 'Name is too short (at least 2 characters)'],
+  'errNameTooLong': ['الاسم طويل جدًا (بحد أقصى 80 حرفًا)', 'Name is too long (maximum 80 characters)'],
+  'errPhone': ['رقم مصري غير صحيح (مثال: 01012345678)', 'Invalid Egyptian number (e.g. 01012345678)'],
+  'errPhoneOrEmail': ['أدخل رقم الموبايل أو البريد الإلكتروني', 'Enter a mobile number or an email'],
+  'errMessageEmpty': ['اكتب رسالتك', 'Please enter your message'],
+  'errMessageTooShort': ['الرسالة قصيرة جدًا (على الأقل 5 أحرف)', 'Message is too short (at least 5 characters)'],
+  'errMessageTooLong': ['الرسالة طويلة جدًا (بحد أقصى 1000 حرف)', 'Message is too long (maximum 1000 characters)'],
+  'phoneHelper': ['مثال: 01012345678 أو رقم أرضي (يقبل +20)', 'e.g. 01012345678 or landline (+20 accepted)'],
+  'messageHelper': ['على الأقل 5 أحرف', 'At least 5 characters'],
+  'privacyNotice': ['خصوصيتك: اسمك وبيانات التواصل ورسالتك يطّلع عليها فقط الآباء الكهنة وسكرتارية الكنيسة المفوَّضون، لغرض الرد عليك فقط، ولا تتم مشاركتها مع أي جهة أخرى. تُحفَظ الرسائل على خدمة Google Firebase السحابية، وقد تكون خوادمها خارج مصر.', 'Your privacy: your name, contact details and message are read only by the church\'s authorized clergy and secretariat, solely to reply to you, and are never shared with anyone else. Messages are stored on Google Firebase cloud servers, which may be outside Egypt.'],
+  'consentLabel': ['أوافق على استخدام بياناتي للرد على رسالتي', 'I agree to my details being used to reply to my message'],
+  'errConsent': ['برجاء الموافقة على إشعار الخصوصية لإرسال الرسالة', 'Please accept the privacy notice to send your message'],
+  'contactCategory': ['نوع الرسالة', 'Message type'],
+  'sendAnonymously': ['إرسال دون ذكر الاسم', 'Send anonymously'],
+  'anonymousHint': ['لن يُحفَظ اسمك أو رقمك أو بريدك على الإطلاق، ولذلك لن نستطيع الرد عليك. لتبقى مجهولًا لا تكتب داخل الرسالة ما يدل على شخصيتك.', 'Your name, phone and email are not stored at all, so we cannot reply to you. To stay anonymous, leave anything that identifies you out of the message.'],
+  'privacyNoticeAnon': ['خصوصيتك: تُرسَل هذه الرسالة دون أي بيانات شخصية؛ يُحفَظ نص الرسالة فقط ويطّلع عليه الآباء الكهنة وسكرتارية الكنيسة المفوَّضون لغرض المتابعة فقط، ولا تتم مشاركته مع أي جهة أخرى. تُحفَظ الرسائل على خدمة Google Firebase السحابية، وقد تكون خوادمها خارج مصر.', 'Your privacy: this message is sent without any personal details; only the message text is stored, read by the church\'s authorized clergy and secretariat for follow-up only, and never shared with anyone else. Messages are stored on Google Firebase cloud servers, which may be outside Egypt.'],
+  'consentLabelAnon': ['أوافق على حفظ نص رسالتي ليطّلع عليه المسؤولون', 'I agree to my message text being stored and read by those responsible'],
+  'errPhoneRequired': ['رقم الموبايل مطلوب لطلب الحجز', 'A mobile number is required for a booking request'],
+  'errSubtype': ['اختر نوع المناسبة', 'Choose the occasion'],
+  'errDate': ['اختر تاريخًا صحيحًا من اليوم فصاعدًا', 'Choose a valid date from today on'],
+  'errWeddingDateForbidden': ['لا تُعقد الأكاليل والأفراح في هذا التاريخ ({reason})؛ يُرجى اختيار يوم آخر.', 'Weddings are not held on this date ({reason}); please choose another day.'],
+  'errWeddingDateForbiddenGeneric': ['لا تُعقد الأكاليل والأفراح في أيام الأصوام أو الأربعاء والجمعة؛ يُرجى اختيار يوم آخر.', 'Weddings are not held during fasts or on Wednesdays and Fridays; please choose another day.'],
+  'errTime': ['اختر الوقت المفضل', 'Choose a preferred time'],
+  'errTimePast': ['اختر وقتًا لاحقًا للوقت الحالي', 'Choose a time later than now'],
+  'errDeceasedName': ['اسم المنتقل من 2 إلى 80 حرفًا', 'Deceased name must be 2–80 characters'],
+};
+
 /// Shared across visits to the page within a session.
 var _rateLimiter = ContactRateLimiter();
 
@@ -41,66 +85,123 @@ void resetContactRateLimiterForTest({
 /// Mirrors `Icons.schedule_send_rounded` in RTL layouts (ADR-208).
 const IconData _kScheduleSendRtlIcon = kContactScheduleSendRtlIcon;
 
-class ContactPage extends ConsumerWidget {
+class ContactPage extends ConsumerStatefulWidget {
   final String? highlightId;
   final String? initialCategory;
   final String? initialSubtype;
   const ContactPage({super.key, this.highlightId, this.initialCategory, this.initialSubtype});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ContactPage> createState() => _ContactPageState();
+}
+
+class _ContactPageState extends ConsumerState<ContactPage> {
+  final _phonesKey = GlobalKey();
+  final _addressKey = GlobalKey();
+  final _mapKey = GlobalKey();
+  final _infoKey = GlobalKey();
+
+  void _scrollTo(GlobalKey key) {
+    final targetCtx = key.currentContext;
+    if (targetCtx == null) return;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 280);
+    Scrollable.ensureVisible(
+      targetCtx,
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      alignment: 0.08,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    registerStrings(contactPageStrings);
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final showInfo = ref.watch(sectionEnabled(Sections.contactInfo));
     final showSocial = ref.watch(sectionEnabled(Sections.socials));
     final showForm = ref.watch(sectionEnabled(Sections.contactForm));
     return DeferredDateLocalizationsScope(
       child: PageBody(
-      eager: (highlightId ?? '').isNotEmpty,
-      header: CustomizablePageHeader(
-          pageKey: CustomizablePages.contact,
-          title: context.tr('contact'), subtitle: context.tr('dir_contact'), icon: Icons.call_rounded),
-      children: [
-        const PageIntro(pageKey: CustomizablePages.contact),
-        AsyncSection<ChurchSettings>(
-          provider: settingsProvider,
-          retry: settingsProvider,
-          loading: const PosterStateCard.loading(lineCount: 4, skeletonHeight: 160),
-          builder: (context, s) {
-            final hasInfo = showInfo || showSocial;
-            final info = HighlightTarget(
-              highlighted: highlightId == 'contact',
-              child: ContactInfoColumn(s: s, showInfo: showInfo, showSocial: showSocial),
-            );
-            final form = ContactForm(
-              initialCategory: initialCategory,
-              initialSubtype: initialSubtype,
-            );
-            final Widget top;
-            if (hasInfo && showForm) {
-              top = wide
-                  ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Expanded(child: info),
-                      const SizedBox(width: 16),
-                      Expanded(child: form),
-                    ])
-                  : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [info, const SizedBox(height: 16), form]);
-            } else {
-              top = hasInfo ? info : (showForm ? form : const SizedBox.shrink());
-            }
-            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              top,
-              if (showInfo) ...[
-                Padding(
-                  padding: const EdgeInsets.only(top: Space.l, bottom: Space.s),
-                  child: PosterSectionHeader(title: context.tr('location'), titleSize: 22),
+        eager: (widget.highlightId ?? '').isNotEmpty,
+        header: CustomizablePageHeader(
+            pageKey: CustomizablePages.contact,
+            title: context.tr('contact'),
+            subtitle: context.tr('dir_contact'),
+            icon: Icons.call_rounded),
+        children: [
+          const PageIntro(pageKey: CustomizablePages.contact),
+          AsyncSection<ChurchSettings>(
+            provider: settingsProvider,
+            retry: settingsProvider,
+            loading: const PosterStateCard.loading(lineCount: 4, skeletonHeight: 160),
+            builder: (context, s) {
+              final hasSocial = showSocial && hasConfiguredSocials(s);
+              final hasInfo = showInfo || hasSocial;
+              final info = HighlightTarget(
+                highlighted: widget.highlightId == 'contact',
+                child: ContactInfoColumn(
+                  s: s,
+                  showInfo: showInfo,
+                  showSocial: hasSocial,
+                  phonesKey: wide ? null : _phonesKey,
+                  addressKey: wide ? null : _addressKey,
+                  mapSection: (wide && showInfo) ? ChurchMap(settings: s, height: 250) : null,
                 ),
-                ChurchMap(settings: s, height: 380),
-              ],
-            ]);
-          },
-        ),
-      ],
-    ),
+              );
+              final form = ContactForm(
+                initialCategory: widget.initialCategory,
+                initialSubtype: widget.initialSubtype,
+              );
+              if (wide) {
+                if (hasInfo && showForm) {
+                  return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(child: info),
+                    const SizedBox(width: 16),
+                    Expanded(child: form),
+                  ]);
+                }
+                return hasInfo ? info : (showForm ? form : const SizedBox.shrink());
+              }
+              final mobileMap = showInfo
+                  ? KeyedSubtree(
+                      key: _mapKey,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: Space.l, bottom: Space.s),
+                            child: PosterSectionHeader(title: context.tr('location'), titleSize: 20),
+                          ),
+                          ChurchMap(settings: s, height: 260),
+                        ],
+                      ),
+                    )
+                  : null;
+              if (hasInfo && showForm) {
+                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  ContactMobileJumpStrip(
+                    onJumpPhones: showInfo && s.phones.isNotEmpty ? () => _scrollTo(_phonesKey) : null,
+                    onJumpAddress: showInfo ? () => _scrollTo(_addressKey) : null,
+                    onJumpMap: showInfo ? () => _scrollTo(_mapKey) : null,
+                    onJumpSocial: !showInfo && hasSocial ? () => _scrollTo(_infoKey) : null,
+                  ),
+                  const SizedBox(height: 12),
+                  form,
+                  const SizedBox(height: 16),
+                  KeyedSubtree(key: _infoKey, child: info),
+                  ?mobileMap,
+                ]);
+              }
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (hasInfo) KeyedSubtree(key: _infoKey, child: info) else if (showForm) form,
+                ?mobileMap,
+              ]);
+            },
+          ),
+        ],
+      ),
     );
   }
 }
@@ -164,6 +265,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   LocalizedMessage? _status;
   ContactSubmissionSummary? _statusSummary;
   _ContactStatusTone _statusTone = _ContactStatusTone.error;
+  bool _receiptActive = false;
+  bool _dismissedQueueReceipt = false;
   ContactDraft? _queuedDraftBaseline;
   int _formRevision = 0;
   int? _queuedRevision;
@@ -198,11 +301,28 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     }
   }
 
-  void _applyInitialSelection() {
+  bool _applyInitialSelection() {
     final initCat = widget.initialCategory?.trim();
     final initSub = widget.initialSubtype?.trim();
-    if (initCat != null && initCat.isNotEmpty) _slot = initCat;
-    if (initSub != null && initSub.isNotEmpty) _bookingType = initSub;
+    var applied = false;
+    if (initCat != null && initCat.isNotEmpty) {
+      _slot = initCat;
+      applied = true;
+    }
+    if (initSub != null && initSub.isNotEmpty) {
+      _bookingType = initSub;
+      applied = true;
+    }
+    return applied;
+  }
+
+  void _scheduleClearCompletedQueueNotice() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (ref.read(contactQueueProvider).phase == ContactQueuePhase.sent) {
+        ref.read(contactQueueProvider.notifier).clearNotice();
+      }
+    });
   }
 
   @override
@@ -221,12 +341,25 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     _emailFocus.addListener(_onEmailFocusChange);
     _messageFocus.addListener(_onMessageFocusChange);
     final queue = ref.read(contactQueueProvider);
+    var clearingSentOnDeepLink = false;
     if (queue.draft != null) {
       _runWithoutRevisionBump(() => _restoreDraft(queue.draft!));
       _queuedDraftBaseline = queue.draft;
       _queuedRevision = _formRevision;
     } else {
-      _applyInitialSelection();
+      final hasExplicitSelection = _applyInitialSelection();
+      if (hasExplicitSelection && queue.phase == ContactQueuePhase.sent) {
+        clearingSentOnDeepLink = true;
+        _dismissedQueueReceipt = true;
+        _scheduleClearCompletedQueueNotice();
+      }
+    }
+    if ((queue.phase == ContactQueuePhase.sent || queue.phase == ContactQueuePhase.failed) &&
+        !queue.presentedOnContactPage &&
+        !clearingSentOnDeepLink) {
+      Future.microtask(() {
+        if (mounted) ref.read(contactQueueProvider.notifier).markOutcomePresentedOnContactPage();
+      });
     }
     if (queue.phase == ContactQueuePhase.failed) {
       unawaited(ref.read(contactQueueProvider.notifier).acknowledgeFailedNotice());
@@ -239,13 +372,24 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final queryChanged = widget.initialCategory != oldWidget.initialCategory ||
         widget.initialSubtype != oldWidget.initialSubtype;
     if (queryChanged && !ref.read(contactQueueProvider).hasPendingWrites) {
+      final nextCat = widget.initialCategory?.trim();
+      final nextSub = widget.initialSubtype?.trim() ?? '';
+      final hasExplicitSelection = (nextCat != null && nextCat.isNotEmpty) || nextSub.isNotEmpty;
       _runWithoutRevisionBump(() {
-        _slot = widget.initialCategory?.trim();
-        if (_slot != null && _slot!.isEmpty) _slot = null;
-        _bookingType = widget.initialSubtype?.trim() ?? '';
+        _slot = (nextCat != null && nextCat.isNotEmpty) ? nextCat : null;
+        _bookingType = nextSub;
         _resetCount++;
         _errors = const {};
+        if (hasExplicitSelection) {
+          _receiptActive = false;
+          _status = null;
+          _statusSummary = null;
+          _dismissedQueueReceipt = true;
+        }
       });
+      if (hasExplicitSelection && ref.read(contactQueueProvider).phase == ContactQueuePhase.sent) {
+        _scheduleClearCompletedQueueNotice();
+      }
     }
   }
 
@@ -366,13 +510,18 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   }
 
   void _clearFieldErrors(List<ContactField> fields) {
-    if (!fields.any(_errors.containsKey)) return;
-    setState(() {
-      final next = Map.of(_errors);
-      for (final f in fields) {
-        next.remove(f);
+    final hasMatchingError = fields.any(_errors.containsKey);
+    final queueSent = ref.read(contactQueueProvider).phase == ContactQueuePhase.sent;
+    final hasReceipt = _receiptActive || _statusTone == _ContactStatusTone.success || queueSent;
+    if (!hasMatchingError && !hasReceipt) return;
+    _setStateWithReceiptDismissed(() {
+      if (hasMatchingError) {
+        final next = Map.of(_errors);
+        for (final f in fields) {
+          next.remove(f);
+        }
+        _errors = next;
       }
-      _errors = next;
     });
   }
 
@@ -581,6 +730,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       _errors = v.errors;
       _status = null;
       _statusSummary = null;
+      _receiptActive = false;
+      _dismissedQueueReceipt = false;
     });
     if (!v.isValid) {
       _scrollToFirstError(v.errors);
@@ -610,6 +761,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       slot: cat?.slot ?? _slot,
       bookingType: isBooking ? effectiveBookingType : '',
       preferredDate: isBooking ? _date.text.trim() : '',
+      preferredTime: isBooking ? _time.text.trim() : '',
     );
     ref.read(contactQueueProvider.notifier).clearNotice();
     final draft = _collectDraft(bookingType: effectiveBookingType);
@@ -697,10 +849,39 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       _statusSummary = summary;
       _statusTone = tone;
       if (tone == _ContactStatusTone.success && clearForm) {
+        _receiptActive = true;
         _clearFormFields();
+      } else if (tone != _ContactStatusTone.success) {
+        _receiptActive = false;
       }
     });
     _scrollToStatusBanner();
+  }
+
+  void _resetReceipt() {
+    ref.read(contactQueueProvider.notifier).clearNotice();
+    setState(() {
+      _receiptActive = false;
+      _status = null;
+      _statusSummary = null;
+      _errors = const {};
+    });
+  }
+
+  void _setStateWithReceiptDismissed(VoidCallback update) {
+    final queueSent = ref.read(contactQueueProvider).phase == ContactQueuePhase.sent;
+    if (queueSent) {
+      ref.read(contactQueueProvider.notifier).clearNotice();
+    }
+    setState(() {
+      if (_receiptActive || _statusTone == _ContactStatusTone.success || queueSent) {
+        _receiptActive = false;
+        _status = null;
+        _statusSummary = null;
+        if (queueSent) _dismissedQueueReceipt = true;
+      }
+      update();
+    });
   }
 
   void _clearFormFields() {
@@ -804,7 +985,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
           : null,
     );
     if (picked == null || !mounted) return;
-    setState(() {
+    _setStateWithReceiptDismissed(() {
       _date.text = '${picked.year}-${_two(picked.month)}-${_two(picked.day)}';
       final next = Map.of(_errors)..remove(ContactField.date);
       if (next[ContactField.time] == ContactError.timeInPast) next.remove(ContactField.time);
@@ -827,7 +1008,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       ),
     );
     if (picked == null || !mounted) return;
-    setState(() {
+    _setStateWithReceiptDismissed(() {
       _time.text = '${_two(picked.hour)}:${_two(picked.minute)}';
       _errors = Map.of(_errors)..remove(ContactField.time);
     });
@@ -856,15 +1037,21 @@ class _ContactFormState extends ConsumerState<ContactForm> {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(contactPageStrings);
     ref.listen<ContactQueueState>(contactQueueProvider, (prev, next) {
       if (!mounted) return;
+      if (_dismissedQueueReceipt && next.phase != ContactQueuePhase.sent) {
+        _dismissedQueueReceipt = false;
+      }
       if (prev?.phase == ContactQueuePhase.pending && next.phase == ContactQueuePhase.sent) {
+        ref.read(contactQueueProvider.notifier).markOutcomePresentedOnContactPage();
         setState(() {
           _sending = false;
           _status = const LocalizedMessage('sent');
           _statusSummary = next.summary;
           _statusTone = _ContactStatusTone.success;
           if (_queuedRevision == null || _formRevision == _queuedRevision) {
+            _receiptActive = true;
             _clearFormFields();
           } else {
             _queuedDraftBaseline = null;
@@ -873,6 +1060,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         });
         _scrollToStatusBanner();
       } else if (prev?.phase != ContactQueuePhase.failed && next.phase == ContactQueuePhase.failed) {
+        ref.read(contactQueueProvider.notifier).markOutcomePresentedOnContactPage();
         unawaited(ref.read(contactQueueProvider.notifier).acknowledgeFailedNotice());
         setState(() {
           _sending = false;
@@ -911,27 +1099,79 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final hasPendingWrites = queue.hasPendingWrites;
     final String? visibleStatus;
     final _ContactStatusTone visibleTone;
+    final ContactSubmissionSummary? resolvedSummary;
+    final bool showReceipt;
     if (hasPendingWrites) {
       visibleStatus = const LocalizedMessage('contactQueuedOffline').resolve(context);
       visibleTone = _ContactStatusTone.queued;
+      resolvedSummary = null;
+      showReceipt = false;
     } else if (_status == null && _statusSummary == null && queue.phase == ContactQueuePhase.failed) {
       visibleStatus = const LocalizedMessage('contactQueuedFailed').resolve(context);
       visibleTone = _ContactStatusTone.error;
-    } else if (_status == null && _statusSummary == null && _errors.isEmpty && queue.phase == ContactQueuePhase.sent) {
+      resolvedSummary = null;
+      showReceipt = false;
+    } else if (!_dismissedQueueReceipt &&
+        _status == null &&
+        _statusSummary == null &&
+        _errors.isEmpty &&
+        queue.phase == ContactQueuePhase.sent) {
+      resolvedSummary = queue.summary;
       visibleStatus = _confirmationMessage(queue.summary, cfg, rawCfg);
       visibleTone = _ContactStatusTone.success;
+      showReceipt = true;
     } else if (_statusSummary != null) {
+      resolvedSummary = _statusSummary;
       visibleStatus = _confirmationMessage(_statusSummary, cfg, rawCfg);
       visibleTone = _statusTone;
+      showReceipt = _receiptActive && _statusTone == _ContactStatusTone.success;
     } else {
+      resolvedSummary = null;
       visibleStatus = _status?.resolve(context);
       visibleTone = _statusTone;
+      showReceipt = _receiptActive && _statusTone == _ContactStatusTone.success && visibleStatus != null;
     }
     final cats = cfg.visible;
     final cat = _category(cfg);
     final anonymous = _anonymous && (cat?.allowsAnonymous ?? false);
     final booking = cat?.isBooking ?? false;
     final effectiveSub = _effectiveBookingType(cat);
+    Widget buildReceiptCard() {
+      final summary = resolvedSummary;
+      final summaryCat = summary == null ? null : _categoryForSlot(cfg, rawCfg, summary.slot);
+      final isAnonReceipt = summary?.anonymous ?? false;
+      final isBookingReceipt = !isAnonReceipt &&
+          ((summary?.bookingType.isNotEmpty ?? false) ||
+              (summary?.preferredDate.trim().isNotEmpty ?? false));
+      final title = isAnonReceipt
+          ? context.tr('contactReceiptTitleAnon')
+          : (isBookingReceipt ? context.tr('contactReceiptTitleBooking') : context.tr('contactReceiptTitle'));
+      final categoryLabel = (summaryCat == null || isAnonReceipt)
+          ? null
+          : context.pick(summaryCat.labelAr, summaryCat.labelEn);
+      final occasionLabel = (summary != null && summary.bookingType.isNotEmpty && !isAnonReceipt)
+          ? _bookingOccasionLabel(summaryCat, rawCfg, summary.slot, summary.bookingType)
+          : null;
+      String? dateTimeLabel;
+      if (summary != null && !isAnonReceipt && summary.preferredDate.trim().isNotEmpty) {
+        final dateStr = formatLooseDate(summary.preferredDate.trim(), arabic: context.isAr);
+        final rawTime = summary.preferredTime.trim();
+        final formattedTime = rawTime.isEmpty
+            ? ''
+            : (context.isAr ? formatTimeArabic(rawTime) : formatTimeLatin(rawTime));
+        dateTimeLabel = formattedTime.isNotEmpty ? '$dateStr · ${posterIsolateBidi(formattedTime)}' : dateStr;
+      }
+      return ContactConfirmationReceipt(
+        receiptKey: _statusBannerKey,
+        title: title,
+        confirmationCopy: visibleStatus ?? context.tr('sent'),
+        categoryLabel: categoryLabel,
+        occasionLabel: occasionLabel,
+        dateTimeLabel: dateTimeLabel,
+        anonymous: isAnonReceipt,
+        onSendAnother: _resetReceipt,
+      );
+    }
     return PosterSurfaceCard(
       variant: PosterSurfaceVariant.parchment,
       padding: const EdgeInsets.all(16),
@@ -940,9 +1180,13 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            PosterSectionHeader(title: context.tr('contactForm'), titleSize: 20),
+            if (showReceipt) ...[
+              buildReceiptCard(),
+              const SizedBox(height: 12),
+            ],
             AutofillGroup(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          PosterSectionHeader(title: context.tr('contactForm'), titleSize: 20),
             if (queue.hasUnverifiedPrevious) ...[
               const SizedBox(height: 10),
               Semantics(
@@ -982,32 +1226,41 @@ class _ContactFormState extends ConsumerState<ContactForm> {
             ],
             const SizedBox(height: 12),
             if (cats.length > 1) ...[
-              // Rebuilt when the admin-managed list (settings/contact,
-              // ADR-028) arrives or changes: a form field keeps its first
-              // value, so a default type must not stay selected (PR #23).
+              // Dynamic admin-managed categories (settings/contact, ADR-028)
+              // exposed as 1-tap ChoiceChips in the warm parchment poster theme.
               contactFieldLabel(context, context.tr('contactCategory')),
+              const SizedBox(height: 4),
               KeyedSubtree(
                 key: ValueKey('contactCats-$_resetCount-${[for (final c in cats) c.slot].join(',')}'),
-                child: DropdownButtonFormField<String>(
-                  key: const Key('contactCategory'),
-                  isExpanded: true,
-                  initialValue: cat?.slot,
-                  decoration: contactPosterFieldDecoration(
-                    context,
-                    const ContactPosterFieldSpec(prefixIcon: Icon(Icons.forum_outlined)),
+                child: Semantics(
+                  container: true,
+                  label: context.tr('contactCategory'),
+                  child: Wrap(
+                    key: const Key('contactCategory'),
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final c in cats)
+                        contactPosterChoiceChip(
+                          context,
+                          key: ValueKey('category-${c.slot}'),
+                          label: context.pick(c.labelAr, c.labelEn),
+                          selected: cat?.slot == c.slot,
+                          onSelected: (_) {
+                            if (cat?.slot == c.slot) return;
+                            _setStateWithReceiptDismissed(() {
+                              _formRevision++;
+                              _slot = c.slot;
+                              _bookingType = '';
+                              _errors = const {};
+                            });
+                          },
+                        ),
+                    ],
                   ),
-                  items: [
-                    for (final c in cats) DropdownMenuItem(value: c.slot, child: Text(context.pick(c.labelAr, c.labelEn))),
-                  ],
-                  onChanged: (v) => setState(() {
-                    _formRevision++;
-                    _slot = v;
-                    _bookingType = '';
-                    _errors = const {};
-                  }),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 12),
             ],
             if (cat?.allowsAnonymous ?? false) ...[
               SwitchListTile(
@@ -1015,7 +1268,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 contentPadding: EdgeInsets.zero,
                 title: Text(context.tr('sendAnonymously'), style: const TextStyle(fontWeight: FontWeight.w700)),
                 value: _anonymous,
-                onChanged: (v) => setState(() {
+                onChanged: (v) => _setStateWithReceiptDismissed(() {
                   _formRevision++;
                   _anonymous = v;
                   _errors = const {};
@@ -1050,13 +1303,14 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                     children: [
                       Text('${context.tr('bookingType')} *', style: const TextStyle(fontWeight: FontWeight.w700)),
                       const SizedBox(height: 6),
-                      Wrap(spacing: 8, runSpacing: 6, children: [
+                      Wrap(spacing: 8, runSpacing: 8, children: [
                         for (final s in cat.subtypes)
-                          ChoiceChip(
+                          contactPosterChoiceChip(
+                            context,
                             key: ValueKey('subtype-${s.key}'),
-                            label: Text(context.pick(s.labelAr, s.labelEn)),
+                            label: context.pick(s.labelAr, s.labelEn),
                             selected: effectiveSub == s.key,
-                            onSelected: (_) => setState(() {
+                            onSelected: (_) => _setStateWithReceiptDismissed(() {
                               _formRevision++;
                               _bookingType = s.key;
                               final next = Map.of(_errors)..remove(ContactField.subtype);
@@ -1254,7 +1508,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 dense: true,
                 minTileHeight: 48,
                 value: _consented,
-                onChanged: (v) => setState(() {
+                onChanged: (v) => _setStateWithReceiptDismissed(() {
                   _formRevision++;
                   _consented = v ?? false;
                   if (_consented && _errors.containsKey(ContactField.consent)) {
@@ -1292,7 +1546,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   : Icon(hasPendingWrites ? _kScheduleSendRtlIcon : Icons.send_rounded),
               label: Text(context.tr(_sending ? 'sending' : 'send')),
             ),
-            if (visibleStatus != null)
+            if (visibleStatus != null && !showReceipt)
               ContactStatusBanner(
                 bannerKey: _statusBannerKey,
                 statusText: visibleStatus,
@@ -1306,6 +1560,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               child: ExcludeSemantics(
                 child: Offstage(
                   child: TextField(
+                    key: const Key('contactHoneypot'),
                     controller: _honeypot,
                     focusNode: _honeypotFocus,
                     autofillHints: null,

@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
 import '../core/bootstrap_cache.dart';
+import '../core/bootstrap_rest_fetch.dart';
 import '../domain/custom_content.dart';
 import '../domain/features.dart';
 import '../domain/models.dart';
@@ -12,83 +13,7 @@ import 'firebase_bootstrap.dart' show firestoreSettings;
 import 'seed_data.dart';
 import 'stream_watchdog.dart';
 
-class ContactUnavailableException implements Exception {
-  @override
-  String toString() => 'Contact form is unavailable (Firebase not configured).';
-}
-
-/// Outcome of a public contact form submission ([ContentRepository.submitContact]).
-enum ContactSubmitStatus { sent, queuedOffline }
-
-class ContactSubmitResult {
-  final ContactSubmitStatus status;
-
-  /// Generated document ID in `contact_messages/{msgId}` for this submission.
-  final String? msgId;
-
-  /// When [status] is [ContactSubmitStatus.queuedOffline], completes when
-  /// Firestore syncs the queued batch or errors if security rules reject it.
-  final Future<void>? pendingCommit;
-
-  const ContactSubmitResult._(this.status, {this.msgId, this.pendingCommit});
-
-  static const sent = ContactSubmitResult._(ContactSubmitStatus.sent);
-
-  const ContactSubmitResult.queuedOffline({String? msgId, Future<void>? pendingCommit})
-      : this._(ContactSubmitStatus.queuedOffline, msgId: msgId, pendingCommit: pendingCommit);
-
-  bool get isSent => status == ContactSubmitStatus.sent;
-  bool get isQueuedOffline => status == ContactSubmitStatus.queuedOffline;
-}
-
-/// Default page size for the `/news` archive cursor pagination (ADR-224).
-const int newsArchivePageSize = 20;
-
-/// One page of `/news` archive announcements sorted newest-first.
-class NewsArchivePage {
-  final List<Alert> items;
-  final Object? lastDoc;
-  final bool hasMore;
-  const NewsArchivePage({required this.items, this.lastDoc, this.hasMore = false});
-}
-
-int compareNewsAlerts(Alert a, Alert b) {
-  final da = a.updatedAt ?? a.startsAt ?? a.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-  final db = b.updatedAt ?? b.startsAt ?? b.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-  final byDate = db.compareTo(da);
-  if (byDate != 0) return byDate;
-  final byOrder = a.order.compareTo(b.order);
-  return byOrder != 0 ? byOrder : a.id.compareTo(b.id);
-}
-
-class _NewsArchiveCursor {
-  final List<Alert> items;
-  final int offset;
-  const _NewsArchiveCursor(this.items, this.offset);
-}
-
-NewsArchivePage _sliceNewsArchive(List<Alert> sorted, {required int limit, int offset = 0}) {
-  final pageSize = limit < 1 ? 1 : limit;
-  final start = offset > 0 ? offset : 0;
-  if (start >= sorted.length) return const NewsArchivePage(items: []);
-  final end = start + pageSize < sorted.length ? start + pageSize : sorted.length;
-  final hasMore = end < sorted.length;
-  return NewsArchivePage(
-    items: sorted.sublist(start, end),
-    lastDoc: hasMore ? _NewsArchiveCursor(sorted, end) : null,
-    hasMore: hasMore,
-  );
-}
-
-NewsArchivePage _paginateSeedAlerts(Iterable<Alert> alerts, {required int limit, Object? startAfter}) {
-  if (startAfter is _NewsArchiveCursor) {
-    return _sliceNewsArchive(startAfter.items, limit: limit, offset: startAfter.offset);
-  }
-  final sorted = alerts.where((a) => a.visible && !isTestOrDraftAlert(a)).toList()..sort(compareNewsAlerts);
-  return _sliceNewsArchive(sorted, limit: limit, offset: startAfter is int ? startAfter : 0);
-}
-
-/// Read access to the public content + the one public write (contact form).
+/// Read access to the public content.
 abstract class ContentRepository {
   /// True when content comes from Firestore (false = bundled seed data).
   bool get isLive;
@@ -97,22 +22,33 @@ abstract class ContentRepository {
   /// (no Firebase, database not seeded yet, or a query fell back).
   ValueListenable<bool> get servingSeed;
 
+  /// Synchronously available `settings/church` decoded before first build
+  /// (e.g. `WebBootstrapCache` on web warm boot or [SeedRepository]), or `null`
+  /// when callers must wait for [settings].
+  ChurchSettings? get initialSettings => null;
+
+  /// Synchronously available `settings/features` decoded before first build
+  /// (e.g. `WebBootstrapCache` on web warm boot or [SeedRepository]), or `null`
+  /// when callers must wait for [features].
+  FeatureSettings? get initialFeatures => null;
+
   Stream<ChurchSettings> settings();
 
   /// Section toggles + home layout (`settings/features`; defaults = all on).
   Stream<FeatureSettings> features();
   Stream<List<Alert>> alerts();
-
-  /// One newest-first page of public announcements for `/news` (ADR-224).
-  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter});
   Stream<List<Season>> seasons();
   Stream<List<Liturgy>> liturgies();
-  Stream<List<Meeting>> meetings();
-  Stream<List<Activity>> activities();
-  Stream<List<Facility>> facilities();
-  Stream<List<Priest>> priests();
   Stream<List<Milestone>> milestones();
   Stream<List<Saint>> saints();
+
+  /// Generic guarded stream for a seeded public collection (e.g.
+  /// `meetings`, `activities`, `facilities`, `priests`).
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  });
 
   /// Admin-defined categories, their items and custom pages (ADR-027). Not
   /// in the bundled seed: empty until an admin creates some.
@@ -135,17 +71,6 @@ abstract class ContentRepository {
     T Function(Map<String, dynamic> data) fromMap, {
     required T fallback,
   });
-
-  /// Writes a validated contact message (payload from validateContactForm).
-  Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang});
-
-  /// Best-effort check after restart whether previously queued offline writes
-  /// have been flushed to Firestore and exist on the server (returns true only
-  /// when the server confirms the document exists).
-  Future<bool> verifyPendingContactWrites({
-    String? msgId,
-    Duration timeout = const Duration(seconds: 5),
-  });
 }
 
 /// Offline / unconfigured implementation backed by assets/seed/seed.json.
@@ -162,30 +87,32 @@ class SeedRepository implements ContentRepository {
   Stream<T> _once<T>(T v) => Stream<T>.value(v);
 
   @override
+  ChurchSettings? get initialSettings => runtimeType == SeedRepository ? seed.settings : null;
+
+  @override
+  FeatureSettings? get initialFeatures => runtimeType == SeedRepository ? seed.features : null;
+
+  @override
   Stream<ChurchSettings> settings() => _once(seed.settings);
   @override
   Stream<FeatureSettings> features() => _once(seed.features);
   @override
   Stream<List<Alert>> alerts() => _once(seed.alerts);
   @override
-  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter}) async =>
-      _paginateSeedAlerts(seed.alerts, limit: limit, startAfter: startAfter);
-  @override
   Stream<List<Season>> seasons() => _once(seed.seasons);
   @override
   Stream<List<Liturgy>> liturgies() => _once(seed.liturgies);
   @override
-  Stream<List<Meeting>> meetings() => _once(seed.meetings);
-  @override
-  Stream<List<Activity>> activities() => _once(seed.activities);
-  @override
-  Stream<List<Facility>> facilities() => _once(seed.facilities);
-  @override
-  Stream<List<Priest>> priests() => _once(seed.priests);
-  @override
   Stream<List<Milestone>> milestones() => _once(seed.milestones);
   @override
   Stream<List<Saint>> saints() => _once(seed.saints);
+  @override
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      _once(seed.list(collection, fromMap, sort: sort));
   @override
   Stream<List<CustomCategory>> categories() => _once(const []);
   @override
@@ -206,17 +133,6 @@ class SeedRepository implements ContentRepository {
     required T fallback,
   }) =>
       _once(fallback);
-
-  @override
-  Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async =>
-      throw ContactUnavailableException();
-
-  @override
-  Future<bool> verifyPendingContactWrites({
-    String? msgId,
-    Duration timeout = const Duration(seconds: 5),
-  }) async =>
-      false;
 }
 
 /// Converts Firestore-specific values to plain Dart (Timestamp -> UTC DateTime).
@@ -981,6 +897,9 @@ class PrewarmedStream<T> {
   /// Whether [take] has already handed this stream to a downstream consumer.
   bool get isConsumed => _consumed;
 
+  /// The most recent buffered value, or `null` if none has arrived yet.
+  T? get latestValue => _hasValue ? _latestValue : null;
+
   /// Consumes the prewarmed stream, immediately replaying the buffered latest
   /// value and/or error (value first, then error) before forwarding subsequent
   /// events from the same subscription.
@@ -1030,6 +949,7 @@ class FirestoreRepository implements ContentRepository {
   final Duration contactSubmitTimeout;
   final bool _hasLocalPersistence;
   final WebBootstrapCache? _bootstrapCache;
+  final BootstrapRestFetcher _restFetch;
   FirestoreRepository(
     this.db,
     SeedData? seed, {
@@ -1037,16 +957,24 @@ class FirestoreRepository implements ContentRepository {
     Future<SeedData> Function()? loadSeed,
     this.contactSubmitTimeout = defaultContactSubmitTimeout,
     WebBootstrapCache? bootstrapCache,
+    BootstrapRestFetcher? bootstrapRestFetch,
   })  : _seed = seed,
         _loadSeed = loadSeed ?? SeedData.load,
         _hasLocalPersistence =
             bootstrapCache == null && (firestoreSettings(isWeb: kIsWeb).persistenceEnabled ?? true),
         _bootstrapCache = bootstrapCache ??
-            ((firestoreSettings(isWeb: kIsWeb).persistenceEnabled ?? true) ? null : const WebBootstrapCache());
+            ((firestoreSettings(isWeb: kIsWeb).persistenceEnabled ?? true) ? null : const WebBootstrapCache()),
+        _restFetch = bootstrapRestFetch ?? fetchBootstrapDocRest;
 
   /// The already-loaded bundled seed, or `null` while no fallback has needed
   /// `assets/seed/seed.json`.
   SeedData? get seed => _seed;
+
+  /// Seeding gate exposed for deferred services (e.g. `NewsArchiveService`).
+  SeedGate get seedGate => _gate;
+
+  /// Loads and caches the bundled seed on demand for deferred services.
+  Future<SeedData> ensureSeed() => _ensureSeed();
 
   Future<SeedData> _ensureSeed() {
     final existing = _seed;
@@ -1066,6 +994,16 @@ class FirestoreRepository implements ContentRepository {
   int _settingsListenerCount = 0;
   PrewarmedStream<ChurchSettings>? _prewarmedSettings;
   PrewarmedStream<FeatureSettings>? _prewarmedFeatures;
+  ChurchSettings? _initialSettings;
+  FeatureSettings? _initialFeatures;
+
+  @override
+  ChurchSettings? get initialSettings =>
+      _gate.markerAbsent ? null : (_prewarmedSettings?.latestValue ?? _initialSettings);
+
+  @override
+  FeatureSettings? get initialFeatures =>
+      _gate.markerAbsent ? null : (_prewarmedFeatures?.latestValue ?? _initialFeatures);
 
   /// Starts the `settings/church` and `settings/features` snapshot listeners
   /// immediately on cold boot so the browser dispatches those requests before
@@ -1242,16 +1180,16 @@ class FirestoreRepository implements ContentRepository {
     );
   }
 
-  ({T value, Map<String, dynamic> raw})? _readBootstrapDoc<T>(
+  ({T value, Map<String, dynamic> raw, bool isFresh})? _peekBootstrapDoc<T>(
     BootstrapDoc doc,
     T Function(Map<String, dynamic> data) parse,
   ) {
     final cache = _bootstrapCache;
     if (cache == null) return null;
-    final raw = cache.read(doc);
-    if (raw == null) return null;
+    final entry = cache.readPreservingStale(doc);
+    if (entry == null) return null;
     try {
-      return (value: parse(raw), raw: raw);
+      return (value: parse(entry.data), raw: entry.data, isFresh: entry.isFresh);
     } catch (_) {
       cache.remove(doc);
       return null;
@@ -1269,20 +1207,103 @@ class FirestoreRepository implements ContentRepository {
     return (unchanged: previous != null && bootstrapJsonEquals(previous, next), json: next);
   }
 
+  void _raceBootstrapRest<T>({
+    required BootstrapDoc doc,
+    required BootstrapRestAbort abort,
+    required T Function(Map<String, dynamic> data) parse,
+    required bool Function() canEmit,
+    required void Function(T value, Map<String, dynamic> raw) onWin,
+    void Function()? onNoWin,
+  }) {
+    unawaited(() async {
+      var won = false;
+      try {
+        final raw = await _restFetch(doc, abort: abort);
+        if (raw == null || abort.isAborted || !canEmit()) return;
+        final value = parse(raw);
+        if (abort.isAborted || !canEmit()) return;
+        won = true;
+        onWin(value, raw);
+      } catch (_) {
+      } finally {
+        if (!won) onNoWin?.call();
+      }
+    }());
+  }
+
   Stream<ChurchSettings> _settingsLive() {
     late final StreamController<ChurchSettings> controller;
     StreamSubscription<ChurchSettings>? sub;
     Map<String, dynamic>? lastJson;
+    var serverConfirmed = false;
+    var emittedDoc = false;
+    var cancelled = false;
+    var restPending = false;
+    ({Object error, StackTrace stackTrace})? pendingError;
+    BootstrapRestAbort? restAbort;
+    void cancelRest() {
+      restAbort?.abort();
+      restAbort = null;
+    }
+
     controller = StreamController<ChurchSettings>(
       onListen: () {
         _onSettingsListener(1);
-        final cached = _readBootstrapDoc(BootstrapDoc.church, ChurchSettings.fromMap);
-        if (cached != null) {
-          lastJson = cached.raw;
-          controller.add(cached.value);
+        final offline = isOffline?.call() ?? false;
+        final entry = _peekBootstrapDoc(BootstrapDoc.church, ChurchSettings.fromMap);
+        final immediate = entry != null && (entry.isFresh || offline) ? entry : null;
+        final staleFallback = entry != null && !entry.isFresh ? entry : null;
+
+        bool serveStaleFallback() {
+          if (staleFallback == null || emittedDoc || cancelled || controller.isClosed) return false;
+          emittedDoc = true;
+          _gate.markSeeded();
+          lastJson = staleFallback.raw;
+          controller.add(staleFallback.value);
+          return true;
+        }
+
+        if (immediate != null) {
+          emittedDoc = true;
+          _initialSettings = immediate.value;
+          lastJson = immediate.raw;
+          controller.add(immediate.value);
+        } else if (_bootstrapCache != null && !offline) {
+          restAbort = BootstrapRestAbort();
+          restPending = true;
+          _raceBootstrapRest<ChurchSettings>(
+            doc: BootstrapDoc.church,
+            abort: restAbort!,
+            parse: ChurchSettings.fromMap,
+            canEmit: () => !serverConfirmed && !cancelled && !controller.isClosed,
+            onWin: (value, raw) {
+              restPending = false;
+              pendingError = null;
+              emittedDoc = true;
+              _gate.markSeeded();
+              final rec = _cacheLiveBootstrapDoc(BootstrapDoc.church, raw, lastJson);
+              lastJson = rec.json;
+              if (!rec.unchanged) controller.add(value);
+            },
+            onNoWin: () {
+              restPending = false;
+              final err = pendingError;
+              pendingError = null;
+              if (err != null && !serveStaleFallback()) {
+                _gate.markLiveListenerError(err.error, err.stackTrace);
+                controller.addError(err.error, err.stackTrace);
+              }
+            },
+          );
         }
         sub = db.doc('settings/church').snapshots().asyncExpand<ChurchSettings>((d) async* {
+          if (!d.metadata.isFromCache) {
+            serverConfirmed = true;
+            cancelRest();
+            pendingError = null;
+          }
           if (d.exists) {
+            emittedDoc = true;
             _gate.markSeeded();
             final normalized = normalizeDoc(d.data());
             final rec = _cacheLiveBootstrapDoc(BootstrapDoc.church, normalized, lastJson);
@@ -1290,19 +1311,28 @@ class FirestoreRepository implements ContentRepository {
             if (!rec.unchanged) yield ChurchSettings.fromMap(normalized);
             return;
           }
-          if (!d.metadata.isFromCache) {
-            _gate.markMarkerAbsent();
-            _bootstrapCache?.remove(BootstrapDoc.church);
-          }
+          if (d.metadata.isFromCache) return;
+          emittedDoc = true;
+          _gate.markMarkerAbsent();
+          _bootstrapCache?.remove(BootstrapDoc.church);
           lastJson = null;
           yield _seed?.settings ?? await _seedSettings();
         }).listen(
           controller.add,
           onError: (Object e, StackTrace st) {
+            if (!emittedDoc && staleFallback != null) {
+              if (restPending) {
+                pendingError = (error: e, stackTrace: st);
+                return;
+              }
+              if (serveStaleFallback()) return;
+            }
             _gate.markLiveListenerError(e, st);
             controller.addError(e, st);
           },
           onDone: () {
+            cancelled = true;
+            cancelRest();
             if (sub != null) {
               sub = null;
               _onSettingsListener(-1);
@@ -1314,6 +1344,8 @@ class FirestoreRepository implements ContentRepository {
       onPause: () => sub?.pause(),
       onResume: () => sub?.resume(),
       onCancel: () {
+        cancelled = true;
+        cancelRest();
         final s = sub;
         if (s == null) return null;
         sub = null;
@@ -1328,33 +1360,108 @@ class FirestoreRepository implements ContentRepository {
     late final StreamController<FeatureSettings> controller;
     StreamSubscription<FeatureSettings>? sub;
     Map<String, dynamic>? lastJson;
+    var serverConfirmed = false;
+    var emittedDoc = false;
+    var cancelled = false;
+    var restPending = false;
+    ({Object error, StackTrace stackTrace})? pendingError;
+    BootstrapRestAbort? restAbort;
+    void cancelRest() {
+      restAbort?.abort();
+      restAbort = null;
+    }
+
     controller = StreamController<FeatureSettings>(
       onListen: () {
-        final cached = _readBootstrapDoc(BootstrapDoc.features, FeatureSettings.fromMap);
-        if (cached != null) {
-          lastJson = cached.raw;
-          controller.add(cached.value);
+        final offline = isOffline?.call() ?? false;
+        final entry = _peekBootstrapDoc(BootstrapDoc.features, FeatureSettings.fromMap);
+        final immediate = entry != null && (entry.isFresh || offline) ? entry : null;
+        final staleFallback = entry != null && !entry.isFresh ? entry : null;
+
+        bool serveStaleFallback() {
+          if (staleFallback == null || emittedDoc || cancelled || controller.isClosed) return false;
+          emittedDoc = true;
+          lastJson = staleFallback.raw;
+          controller.add(staleFallback.value);
+          return true;
+        }
+
+        if (immediate != null) {
+          emittedDoc = true;
+          _initialFeatures = immediate.value;
+          lastJson = immediate.raw;
+          controller.add(immediate.value);
+        } else if (_bootstrapCache != null && !offline) {
+          restAbort = BootstrapRestAbort();
+          restPending = true;
+          _raceBootstrapRest<FeatureSettings>(
+            doc: BootstrapDoc.features,
+            abort: restAbort!,
+            parse: FeatureSettings.fromMap,
+            canEmit: () => !serverConfirmed && !cancelled && !controller.isClosed,
+            onWin: (value, raw) {
+              restPending = false;
+              pendingError = null;
+              emittedDoc = true;
+              final rec = _cacheLiveBootstrapDoc(BootstrapDoc.features, raw, lastJson);
+              lastJson = rec.json;
+              if (!rec.unchanged) controller.add(value);
+            },
+            onNoWin: () {
+              restPending = false;
+              final err = pendingError;
+              pendingError = null;
+              if (err != null && !serveStaleFallback()) {
+                controller.addError(err.error, err.stackTrace);
+              }
+            },
+          );
         }
         sub = db.doc('settings/features').snapshots().asyncExpand<FeatureSettings>((d) async* {
+          if (!d.metadata.isFromCache) {
+            serverConfirmed = true;
+            cancelRest();
+            pendingError = null;
+          }
           if (d.exists) {
+            emittedDoc = true;
             final normalized = normalizeDoc(d.data());
             final rec = _cacheLiveBootstrapDoc(BootstrapDoc.features, normalized, lastJson);
             lastJson = rec.json;
             if (!rec.unchanged) yield FeatureSettings.fromMap(normalized);
             return;
           }
-          if (!d.metadata.isFromCache) _bootstrapCache?.remove(BootstrapDoc.features);
+          if (d.metadata.isFromCache) return;
+          emittedDoc = true;
+          _bootstrapCache?.remove(BootstrapDoc.features);
           lastJson = null;
           yield _seed?.features ?? await _seedFeatures();
         }).listen(
           controller.add,
-          onError: controller.addError,
-          onDone: controller.close,
+          onError: (Object e, StackTrace st) {
+            if (!emittedDoc && staleFallback != null) {
+              if (restPending) {
+                pendingError = (error: e, stackTrace: st);
+                return;
+              }
+              if (serveStaleFallback()) return;
+            }
+            controller.addError(e, st);
+          },
+          onDone: () {
+            cancelled = true;
+            cancelRest();
+            controller.close();
+          },
         );
       },
       onPause: () => sub?.pause(),
       onResume: () => sub?.resume(),
-      onCancel: () => sub?.cancel(),
+      onCancel: () {
+        cancelled = true;
+        cancelRest();
+        return sub?.cancel();
+      },
     );
     return controller.stream;
   }
@@ -1362,6 +1469,7 @@ class FirestoreRepository implements ContentRepository {
   Stream<ChurchSettings> _takeSettingsLive() {
     final pre = _prewarmedSettings;
     if (pre != null && !pre.isConsumed) {
+      _initialSettings = pre.latestValue ?? _initialSettings;
       _prewarmedSettings = null;
       return pre.take();
     }
@@ -1371,6 +1479,7 @@ class FirestoreRepository implements ContentRepository {
   Stream<FeatureSettings> _takeFeaturesLive() {
     final pre = _prewarmedFeatures;
     if (pre != null && !pre.isConsumed) {
+      _initialFeatures = pre.latestValue ?? _initialFeatures;
       _prewarmedFeatures = null;
       return pre.take();
     }
@@ -1378,18 +1487,25 @@ class FirestoreRepository implements ContentRepository {
   }
 
   Future<ChurchSettings?> _readSettingsCache() async {
-    if (!_hasLocalPersistence) return null;
-    final d = await db.doc('settings/church').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
-    if (!d.exists) return null;
+    if (_hasLocalPersistence) {
+      final d = await db.doc('settings/church').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
+      if (d.exists) {
+        _gate.markSeeded();
+        return ChurchSettings.fromMap(normalizeDoc(d.data()));
+      }
+    }
+    final stale = _peekBootstrapDoc(BootstrapDoc.church, ChurchSettings.fromMap);
+    if (stale == null) return null;
     _gate.markSeeded();
-    return ChurchSettings.fromMap(normalizeDoc(d.data()));
+    return stale.value;
   }
 
   Future<FeatureSettings?> _readFeaturesCache() async {
-    if (!_hasLocalPersistence) return null;
-    final d = await db.doc('settings/features').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
-    if (!d.exists) return null;
-    return FeatureSettings.fromMap(normalizeDoc(d.data()));
+    if (_hasLocalPersistence) {
+      final d = await db.doc('settings/features').get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
+      if (d.exists) return FeatureSettings.fromMap(normalizeDoc(d.data()));
+    }
+    return _peekBootstrapDoc(BootstrapDoc.features, FeatureSettings.fromMap)?.value;
   }
 
   Future<ChurchSettings> _seedSettings() => _ensureSeed().then((s) => s.settings);
@@ -1433,57 +1549,21 @@ class FirestoreRepository implements ContentRepository {
       );
   @override
   Stream<List<Alert>> alerts() => _col('alerts', Alert.fromMap);
-
-  Future<bool> _isSeededForArchive() async {
-    if (!_gate.isSeeded && _servingSeed.value) return false;
-    try {
-      return await _gate.check().timeout(streamWatchdogTimeout);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  @override
-  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter}) async {
-    final pageSize = limit < 1 ? 1 : limit;
-    if (startAfter is _NewsArchiveCursor) {
-      return _sliceNewsArchive(startAfter.items, limit: pageSize, offset: startAfter.offset);
-    }
-    if (startAfter is int) {
-      return _paginateSeedAlerts((await _ensureSeed()).alerts, limit: pageSize, startAfter: startAfter);
-    }
-    if (!await _isSeededForArchive()) {
-      return _paginateSeedAlerts((await _ensureSeed()).alerts, limit: pageSize);
-    }
-    // Equality-only public query (no orderBy('updatedAt')): requires zero
-    // composite indexes, includes seeded alerts that omit updatedAt
-    // (preserving tool/seed_firestore.js admin-edit provenance), and sorts
-    // the full public archive newest-first before slicing so pagination never
-    // drops newer items or silently truncates on error.
-    final snap = await publicContentQuery(db.collection('alerts'), 'alerts', limit: 0)
-        .get()
-        .timeout(streamWatchdogTimeout);
-    final items = _docs(snap, Alert.fromMap, sort: compareNewsAlerts)
-        .where((a) => !isTestOrDraftAlert(a))
-        .toList();
-    return _sliceNewsArchive(items, limit: pageSize);
-  }
   @override
   Stream<List<Season>> seasons() => _col('seasons', Season.fromMap);
   @override
   Stream<List<Liturgy>> liturgies() => _col('liturgies', Liturgy.fromMap);
   @override
-  Stream<List<Meeting>> meetings() => _col('meetings', Meeting.fromMap);
-  @override
-  Stream<List<Activity>> activities() => _col('activities', Activity.fromMap);
-  @override
-  Stream<List<Facility>> facilities() => _col('facilities', Facility.fromMap);
-  @override
-  Stream<List<Priest>> priests() => _col('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order));
-  @override
   Stream<List<Milestone>> milestones() => _col('milestones', Milestone.fromMap, sort: compareMilestonesByYear);
   @override
   Stream<List<Saint>> saints() => _col('saints', Saint.fromMap, sort: (a, b) => a.order.compareTo(b.order));
+  @override
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      _col(collection, fromMap, sort: sort);
   @override
   Stream<List<CustomCategory>> categories() => _custom('categories', CustomCategory.fromMap);
   @override
@@ -1514,107 +1594,4 @@ class FirestoreRepository implements ContentRepository {
         // defaults even while the seeding check cannot answer (PR #23).
         confirms: (v) => !identical(v, fallback),
       );
-
-  @override
-  Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async {
-    // Batched with a global throttle doc so the rules can rate-limit public
-    // submissions on the server (see firestore.rules: meta/contact_rate).
-    // meta/contact_rate.lastMsgId names the message created in the same
-    // batch, so the rules can reject a standalone write to the throttle doc.
-    final batch = db.batch();
-    final msgRef = db.collection('contact_messages').doc();
-    // The payload's own keys only: an anonymous message (ADR-028) has no
-    // name / phone / email key at all.
-    batch.set(msgRef, {
-      ...payload,
-      'lang': lang,
-      'status': 'new',
-      'deletedAt': null,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    batch.set(db.doc('meta/contact_rate'), {
-      'lastAt': FieldValue.serverTimestamp(),
-      'lastMsgId': msgRef.id,
-    });
-    final commitFuture = batch.commit();
-    if (isOffline?.call() ?? false) {
-      final result = await _checkQueuedOrSent(commitFuture, msgRef);
-      if (result != null) return result;
-    }
-    try {
-      await commitFuture.timeout(contactSubmitTimeout);
-      return ContactSubmitResult.sent;
-    } on TimeoutException {
-      // On slow / lie-fi networks where navigator.onLine stays true, Firestore
-      // may still have queued the batch in local persistence before the 15 s
-      // timeout fired. Hand off to the pending-write queue so the marker is
-      // persisted and commitFuture is observed; otherwise absorb late errors
-      // on the orphaned future before propagating TimeoutException (ADR-181).
-      final result = await _checkQueuedOrSent(commitFuture, msgRef);
-      if (result != null) return result;
-      commitFuture.ignore();
-      rethrow;
-    }
-  }
-
-  static Future<ContactSubmitResult?> _checkQueuedOrSent(
-    Future<void> commitFuture,
-    DocumentReference<Map<String, dynamic>> msgRef,
-  ) async {
-    var done = false;
-    String outcome;
-    try {
-      outcome = await Future.any<String>([
-        commitFuture.then((_) => 'sent'),
-        _waitForPendingWrite(msgRef, isDone: () => done).then((observed) => observed ? 'queued' : 'unobserved'),
-      ]);
-    } finally {
-      done = true;
-    }
-    if (outcome == 'sent') return ContactSubmitResult.sent;
-    if (outcome == 'queued') {
-      return ContactSubmitResult.queuedOffline(msgId: msgRef.id, pendingCommit: commitFuture);
-    }
-    return null;
-  }
-
-  @override
-  Future<bool> verifyPendingContactWrites({
-    String? msgId,
-    Duration timeout = const Duration(seconds: 5),
-  }) async {
-    if (isOffline?.call() ?? false) return false;
-    final id = msgId?.trim() ?? '';
-    if (id.isEmpty) return false;
-    try {
-      await db.waitForPendingWrites().timeout(timeout);
-      if (isOffline?.call() ?? false) return false;
-      final snap = await db
-          .collection('contact_messages')
-          .doc(id)
-          .get(const GetOptions(source: Source.server))
-          .timeout(timeout);
-      if (isOffline?.call() ?? false) return false;
-      return snap.exists && !snap.metadata.isFromCache && !snap.metadata.hasPendingWrites;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  static Future<bool> _waitForPendingWrite(
-    DocumentReference<Map<String, dynamic>> ref, {
-    bool Function()? isDone,
-  }) async {
-    for (var i = 0; i < 40; i++) {
-      if (isDone?.call() ?? false) return false;
-      try {
-        final snap = await ref.get(const GetOptions(source: Source.cache));
-        if (snap.exists && snap.metadata.hasPendingWrites) return true;
-      } catch (_) {
-        // Not yet in local persistence cache; poll briefly until queued.
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-    }
-    return false;
-  }
 }

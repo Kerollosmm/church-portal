@@ -52,7 +52,14 @@ class _ScopedTestRepo extends SeedRepository {
   Stream<List<Liturgy>> liturgies() => Stream.value(liturgyList);
 
   @override
-  Stream<List<Meeting>> meetings() => Stream.value(meetingList);
+  Stream<List<T>> watchCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap, {
+    int Function(T a, T b)? sort,
+  }) =>
+      collection == 'meetings'
+          ? Stream.value(meetingList as List<T>)
+          : super.watchCollection(collection, fromMap, sort: sort);
 }
 
 Future<int> _measureRebuilds(

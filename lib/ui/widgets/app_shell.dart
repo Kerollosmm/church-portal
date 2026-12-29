@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/back_navigation.dart';
+import '../../core/contact_marker_storage.dart';
 import '../../core/content_ready.dart';
 import '../../core/l10n.dart';
 import '../../core/motion_env.dart';
@@ -19,19 +20,28 @@ import '../../domain/item_detail.dart';
 import '../../domain/reminders.dart';
 import '../../router.dart' show consumePendingNotificationRoute, isWebProvider;
 import '../../state/notify_bootstrap.dart';
-import '../../state/providers.dart';
+import '../../state/providers.dart' hide ContactQueuePhase, ContactQueueState, contactQueueProvider;
 import 'a11y.dart';
 import 'accessible_nav.dart';
+import 'contact_queue_bridge_stub.dart' if (dart.library.js_interop) 'contact_queue_bridge_web.dart' as contact_queue;
 import 'custom_section_widgets.dart' show categoryIcon;
 import 'common.dart' show launchInstallEntry;
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
+import 'deferred_install_banner_host.dart';
 import 'golden.dart';
-import 'install_banner.dart';
 import 'landmarks.dart';
 import 'offline_banner.dart';
 import 'today_widgets.dart';
 import 'update_banner.dart';
+
+/// Test seam overriding web contact-marker lookup in [AppShell].
+@visibleForTesting
+String? Function(String key)? debugReadWebContactMarkerRaw;
+
+/// Test seam invoked when [AppShell] attaches the deferred contact-queue listener.
+@visibleForTesting
+VoidCallback? debugOnContactQueueAttach;
 
 class NavItem {
   final String key;
@@ -63,13 +73,7 @@ bool shouldSubscribeCustomNav({
 List<NavItem> _customNavCategories(WidgetRef ref) {
   final f = ref.watch(featuresProvider);
   if (!f.enabled(Sections.customSections)) return const [];
-  final customNow = ref.watch(customScheduleNowProvider);
-  final rawCats = ref.watch(categoriesProvider).value ?? const <CustomCategory>[];
-  final entries = ref.watch(entriesProvider).value ?? const <CategoryEntry>[];
-  final pages = f.enabled(Sections.customPages)
-      ? (ref.watch(customPagesProvider).value ?? const <CustomPage>[])
-      : const <CustomPage>[];
-  final cats = publicNonEmptyCategories(rawCats, entries, pages, now: customNow);
+  final cats = ref.watch(publicNonEmptyCategoriesProvider).value ?? const <CustomCategory>[];
   return [
     for (final c in cats)
       if (c.showInNav) NavItem('cat-${c.slug}', c.path, categoryIcon(c.icon), labelAr: c.nameAr, labelEn: c.nameEn),
@@ -339,7 +343,9 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
   ProviderSubscription<List<Reminder>>? _remindersSub;
   ProviderSubscription<Locale>? _localeSub;
   ProviderSubscription<PushPrefs>? _pushPrefsSub;
-  ProviderSubscription<ContactQueueState>? _contactQueueSub;
+  ProviderSubscription<Object?>? _contactQueueSub;
+  bool _contactQueueAttaching = false;
+  bool _contactQueueIdleReady = false;
   void Function()? _unlistenInstall;
   dynamic _webPushRepo;
   final DeferredActionHandle _deferredHandle = DeferredActionHandle();
@@ -392,13 +398,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
     _contactQueueWaiter.waitOnce(
       () => ContentReady.whenIdlePriority(IdlePriority.background),
       isMounted: () => mounted,
-      onReady: () {
-        _contactQueueSub ??= ref.listenManual<ContactQueueState>(
-          contactQueueProvider,
-          _onContactQueueChanged,
-          fireImmediately: true,
-        );
-      },
+      onReady: _maybeAttachContactQueueOnIdle,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -425,18 +425,44 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
     }
   }
 
-  void _onContactQueueChanged(ContactQueueState? prev, ContactQueueState next) {
+  void _maybeAttachContactQueueOnIdle() {
+    _contactQueueIdleReady = true;
+    if (widget.isWeb ?? kIsWeb) {
+      final raw = (debugReadWebContactMarkerRaw ?? readWebContactMarkerRaw)(contactPendingMarkerKey);
+      if (raw == null || raw.isEmpty) return;
+    }
+    unawaited(_attachContactQueue());
+  }
+
+  Future<void> _attachContactQueue() async {
+    if (_contactQueueSub != null || _contactQueueAttaching) return;
+    _contactQueueAttaching = true;
+    try {
+      final loaded = await loadDeferredLibraryWithStaleReload(
+        loadLibrary: contact_queue.loadContactQueueLibrary,
+        section: 'contact',
+        source: 'contact_queue',
+        handle: _deferredHandle,
+      );
+      if (!loaded || !mounted || _contactQueueSub != null) return;
+      debugOnContactQueueAttach?.call();
+      _contactQueueSub = contact_queue.listenContactQueue(ref, _onContactQueueEvent);
+    } finally {
+      _contactQueueAttaching = false;
+    }
+  }
+
+  void _onContactQueueEvent({required bool isSent, required bool isFailed, required bool anonymous}) {
     if (!mounted || location == '/contact') return;
-    if (prev?.phase != ContactQueuePhase.pending) return;
-    if (next.phase == ContactQueuePhase.sent) {
-      final msgKey = next.summary?.anonymous == true ? 'sentAnonymous' : 'sent';
+    if (isSent) {
+      final msgKey = anonymous ? 'sentAnonymous' : 'sent';
       _showContactQueueSnackBar(
         SnackBar(
           key: const Key('contactSentSnackBar'),
           content: Text(context.tr(msgKey)),
         ),
       );
-    } else if (next.phase == ContactQueuePhase.failed) {
+    } else if (isFailed) {
       _showContactQueueSnackBar(
         SnackBar(
           key: const Key('contactFailedSnackBar'),
@@ -470,7 +496,8 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
     );
     if (!loaded || !mounted) return;
     try {
-      final repo = web_push.WebPushRepository.sharedFor(pushEnv);
+      final bridge = ref.read(web_push.webPushBridgeProvider);
+      final repo = web_push.WebPushRepository.sharedFor(pushEnv, bridge: bridge);
       _webPushRepo = repo;
       if (repo.syncedToken == null) return;
       await repo.syncPreferences(
@@ -479,6 +506,21 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
       );
     } catch (e, st) {
       ErrorReporting.capture(e, st, section: 'notifications', source: 'web_push_sync');
+    }
+  }
+
+  Future<void> _syncWebPushQuietHours(PushPrefs prefs) async {
+    final loaded = await loadDeferredLibraryWithStaleReload(
+      loadLibrary: web_push.loadLibrary,
+      section: 'notifications',
+      source: 'web_push_quiet_hours',
+      handle: _deferredHandle,
+    );
+    if (!loaded || !mounted) return;
+    try {
+      await ref.read(web_push.webPushBridgeProvider).syncQuietHours(prefs);
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'notifications', source: 'web_push_quiet_hours');
     }
   }
 
@@ -508,12 +550,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
           prev.quiet.from != next.quiet.from ||
           prev.quiet.to != next.quiet.to ||
           prev.remindersRespectQuietHours != next.remindersRespectQuietHours) {
-        unawaited(pushEnv.syncQuietHours(
-          enabled: next.quietHoursEnabled,
-          start: next.quiet.from,
-          end: next.quiet.to,
-          remindersRespectQuietHours: next.remindersRespectQuietHours,
-        ));
+        unawaited(_syncWebPushQuietHours(next));
       }
       _syncWebPushState(prefs: next);
     });
@@ -536,16 +573,12 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
       );
       if (!loaded || !mounted) return;
       try {
-        final repo = web_push.WebPushRepository.sharedFor(pushEnv);
+        final bridge = ref.read(web_push.webPushBridgeProvider);
+        final repo = web_push.WebPushRepository.sharedFor(pushEnv, bridge: bridge);
         _webPushRepo = repo;
         if (repo.syncedToken == null) return;
         final freshPrefs = ref.read(pushPrefsProvider);
-        unawaited(pushEnv.syncQuietHours(
-          enabled: freshPrefs.quietHoursEnabled,
-          start: freshPrefs.quiet.from,
-          end: freshPrefs.quiet.to,
-          remindersRespectQuietHours: freshPrefs.remindersRespectQuietHours,
-        ));
+        unawaited(bridge.syncQuietHours(freshPrefs));
         if (hasPending && (pushEnv.permission == 'granted' || freshPrefs.types.isEmpty)) {
           await repo.resumePendingSync(
             prefs: freshPrefs,
@@ -603,6 +636,13 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
       if (oldPath != newPath) {
         _previousInAppLocation = oldFull;
       }
+    }
+    if ((widget.isWeb ?? kIsWeb) &&
+        _contactQueueIdleReady &&
+        oldWidget.location == '/contact' &&
+        widget.location != '/contact' &&
+        _contactQueueSub == null) {
+      unawaited(_attachContactQueue());
     }
     if (oldWidget.location != widget.location) {
       final resetScroll = _scrolled.value;
@@ -1001,6 +1041,8 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
         ]),
       ]),
     );
+    final compactScale = wide ? (58.0 / tabW) : 1.0;
+    final sealAnchor = AlignmentDirectional.topStart.resolve(Directionality.of(context));
     final content = FocusScope(
       node: _shellFocusScope,
       child: Focus(
@@ -1021,20 +1063,23 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                 position: _sealSlideAnim,
                 child: FadeTransition(
                   opacity: _sealFadeAnim,
-                  child: RepaintBoundary(
-                    child: IgnorePointer(
-                      ignoring: focusMode,
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: _scrolled,
-                        builder: (context, scrolled, _) => TweenAnimationBuilder<double>(
-                          tween: Tween<double>(end: (wide && scrolled) ? 1.0 : 0.0),
-                          duration: reducedMotionOf(context) ? Duration.zero : const Duration(milliseconds: 200),
-                          curve: Curves.easeOutCubic,
-                          builder: (context, t, _) {
-                            final sealW = wide ? tabW + (58.0 - tabW) * t : tabW;
-                            final sealH = wide ? tabH + ((mainBarH - 8.0) - tabH) * t : tabH;
-                            return SealTabHomeLink(width: sealW, height: sealH, onTap: _goHome);
-                          },
+                  child: IgnorePointer(
+                    ignoring: focusMode,
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _scrolled,
+                      child: RepaintBoundary(
+                        child: SealTabHomeLink(width: tabW, height: tabH, onTap: _goHome),
+                      ),
+                      builder: (context, scrolled, sealChild) => TweenAnimationBuilder<double>(
+                        tween: Tween<double>(end: (wide && scrolled) ? compactScale : 1.0),
+                        duration: reducedMotionOf(context) ? Duration.zero : const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        child: sealChild,
+                        builder: (context, scale, child) => Transform.scale(
+                          key: const Key('sealTabScale'),
+                          scale: scale,
+                          alignment: sealAnchor,
+                          child: child,
                         ),
                       ),
                     ),
@@ -1062,7 +1107,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
             order: const NumericFocusOrder(3),
             child: Offstage(
               offstage: _drawerOpen || focusMode,
-              child: InstallBanner(
+              child: DeferredInstallBannerHost(
                 currentPath: location,
                 hidden: _drawerOpen || focusMode,
               ),
@@ -1218,6 +1263,12 @@ class _ServicesMenu extends ConsumerWidget {
   final String location;
   const _ServicesMenu({required this.location});
 
+  List<NavItem>? _eagerCustom(WidgetRef ref, bool builtInEmpty, bool onSectionRoute) {
+    if (!onSectionRoute && !builtInEmpty) return null;
+    if (builtInEmpty && !onSectionRoute && !ref.watch(customNavReadyProvider)) return const [];
+    return _customNavCategories(ref);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(featuresProvider);
@@ -1229,9 +1280,12 @@ class _ServicesMenu extends ConsumerWidget {
     if (builtIn.isEmpty && !customSectionsEnabled) return const SizedBox.shrink();
     final onSectionRoute = location.startsWith('/section/');
     // Defer custom-category subscriptions until the visitor opens the menu or
-    // is already viewing a `/section/` route.
-    final eagerCustom =
-        customSectionsEnabled && onSectionRoute ? _customNavCategories(ref) : const <NavItem>[];
+    // is already viewing a `/section/` route, except when no built-in routes
+    // are enabled (where visibility depends on whether any custom nav item exists).
+    final eagerCustom = customSectionsEnabled
+        ? _eagerCustom(ref, builtIn.isEmpty, onSectionRoute)
+        : const <NavItem>[];
+    if (builtIn.isEmpty && (eagerCustom?.isEmpty ?? true)) return const SizedBox.shrink();
     final selected =
         builtIn.any((i) => i.path != '/mass-schedule' && _isNavSelected(location, i.path)) ||
             (customSectionsEnabled && onSectionRoute);
@@ -1242,11 +1296,10 @@ class _ServicesMenu extends ConsumerWidget {
       onSelected: (p) => context.go(p),
       itemBuilder: (_) => [
         for (final i in builtIn) _buildItem(context, i, primary, _isNavSelected(location, i.path)),
-        if (customSectionsEnabled)
-          if (onSectionRoute)
-            for (final i in eagerCustom) _buildItem(context, i, primary, _isNavSelected(location, i.path))
-          else
-            _CustomServicesMenuSection(location: location, primary: primary),
+        if (eagerCustom != null)
+          for (final i in eagerCustom) _buildItem(context, i, primary, _isNavSelected(location, i.path))
+        else
+          _CustomServicesMenuSection(location: location, primary: primary),
       ],
     );
   }

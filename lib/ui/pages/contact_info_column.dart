@@ -10,22 +10,38 @@ import '../widgets/common.dart';
 import '../widgets/poster_system.dart';
 import 'home_page.dart' show PhoneRow;
 
+const Map<String, List<String>> contactInfoColumnStrings = {
+  'copyAddress': ['نسخ العنوان', 'Copy address'],
+  'social': ['تابعنا', 'Follow us'],
+  'transport': ['المواصلات', 'Getting here'],
+  'addressCopyFailed': ['تعذّر نسخ العنوان: {a}', 'Could not copy the address: {a}'],
+};
+
+/// Whether [s] has at least one non-empty configured social link URL.
+bool hasConfiguredSocials(ChurchSettings s) =>
+    [s.whatsappChannel, s.whatsapp, s.facebook, s.youtube, s.instagram].any((u) => u.trim().isNotEmpty);
+
 /// Parish contact info column displayed beside (or above) [ContactForm]:
 /// phones, social channels, address, transport directions, and quick actions.
 class ContactInfoColumn extends StatelessWidget {
   final ChurchSettings s;
   final bool showInfo;
   final bool showSocial;
+  final GlobalKey? phonesKey;
+  final GlobalKey? addressKey;
+  final Widget? mapSection;
 
   const ContactInfoColumn({
     super.key,
     required this.s,
     this.showInfo = true,
     this.showSocial = true,
+    this.phonesKey,
+    this.addressKey,
+    this.mapSection,
   });
 
-  bool get _hasSocials =>
-      [s.whatsappChannel, s.whatsapp, s.facebook, s.youtube, s.instagram].any((u) => u.isNotEmpty);
+  bool get _hasSocials => hasConfiguredSocials(s);
 
   bool get _hasDestination {
     if (s.mapsQuery.trim().isNotEmpty) return true;
@@ -140,13 +156,16 @@ class ContactInfoColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(contactInfoColumnStrings);
     final address = context.pick(s.addressAr, s.addressEn).trim();
     final displayAddress = context.isAr ? localizeArabicDisplayDigits(address) : address;
     final transport = formatTransportDisplay(context.pick(s.transportAr, s.transportEn), arabic: context.isAr);
     final addressActions = _buildAddressActions(context, address);
+    final hasPrecedingCards = showInfo || (showSocial && _hasSocials);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (showInfo && s.phones.isNotEmpty) ...[
         PosterSurfaceCard(
+          key: phonesKey,
           variant: PosterSurfaceVariant.parchment,
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -159,6 +178,7 @@ class ContactInfoColumn extends StatelessWidget {
       ],
       if (showInfo) ...[
         PosterSurfaceCard(
+          key: addressKey,
           variant: PosterSurfaceVariant.parchment,
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -190,7 +210,7 @@ class ContactInfoColumn extends StatelessWidget {
             SizedBox(
               width: double.infinity,
               child: Wrap(alignment: WrapAlignment.start, spacing: 6, runSpacing: 6, children: [
-                if (s.whatsappChannel.isNotEmpty)
+                if (s.whatsappChannel.trim().isNotEmpty)
                   _posterSocialPill(
                     context,
                     icon: Icons.forum_rounded,
@@ -198,7 +218,7 @@ class ContactInfoColumn extends StatelessWidget {
                     accentColor: whatsappGreen,
                     onTap: () => openUrl(s.whatsappChannel),
                   ),
-                if (s.whatsapp.isNotEmpty)
+                if (s.whatsapp.trim().isNotEmpty)
                   _posterSocialPill(
                     context,
                     icon: Icons.chat_bubble_rounded,
@@ -206,21 +226,21 @@ class ContactInfoColumn extends StatelessWidget {
                     accentColor: whatsappGreen,
                     onTap: () => openWhatsApp(s.whatsapp),
                   ),
-                if (s.facebook.isNotEmpty)
+                if (s.facebook.trim().isNotEmpty)
                   _posterSocialPill(
                     context,
                     icon: Icons.facebook,
                     label: context.tr('facebook'),
                     onTap: () => openUrl(s.facebook),
                   ),
-                if (s.youtube.isNotEmpty)
+                if (s.youtube.trim().isNotEmpty)
                   _posterSocialPill(
                     context,
                     icon: Icons.play_circle_filled_rounded,
                     label: context.tr('youtube'),
                     onTap: () => openUrl(s.youtube),
                   ),
-                if (s.instagram.isNotEmpty)
+                if (s.instagram.trim().isNotEmpty)
                   _posterSocialPill(
                     context,
                     icon: Icons.photo_camera_rounded,
@@ -231,6 +251,10 @@ class ContactInfoColumn extends StatelessWidget {
             ),
           ]),
         ),
+      if (mapSection != null) ...[
+        if (hasPrecedingCards) const SizedBox(height: 10),
+        mapSection!,
+      ],
     ]);
   }
 }

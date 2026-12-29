@@ -305,7 +305,7 @@ void main() {
         features: const FeatureSettings(),
       );
       expect(seasonAr, contains('نهضة السيدة العذراء'));
-      expect(seasonAr, contains('7 أغسطس 2027 – 21 أغسطس 2027'));
+      expect(seasonAr, contains('7 أغسطس 2027 – 20 أغسطس 2027'));
       expect(seasonAr, contains('المتكلم: الأنبا إرميا'));
       expect(seasonAr, contains('الموضوع: العذراء قدوة الطهارة'));
       expect(seasonAr, contains('https://maximos-domadios-church.web.app/mass-schedule?src=wa'));
@@ -324,8 +324,56 @@ void main() {
         features: const FeatureSettings(sections: {Sections.schedule: false}),
       );
       expect(seasonEnDisabled, contains("St. Mary's Revival"));
-      expect(seasonEnDisabled, contains('7 Aug 2027 – 21 Aug 2027'));
+      expect(seasonEnDisabled, contains('7 Aug 2027 – 20 Aug 2027'));
       expect(seasonEnDisabled, isNot(contains('https://')));
+    });
+
+    test('resolves inclusive end date for midnight, single-day, April DST spring-forward, and non-midnight seasons', () {
+      // Single-day midnight-to-midnight ending on April DST spring-forward Friday (2026-04-24 01:00 EEST) collapses to one date.
+      final singleDstAr = formatAdminWhatsAppMessage(
+        AdminShareItem(
+          collection: 'seasons',
+          data: {
+            'nameAr': 'عيد البشارة',
+            'nameEn': 'Annunciation',
+            'startsAt': CairoTime.at(2026, 4, 23).toUtc(),
+            'endsAt': DateTime.utc(2026, 4, 23, 22, 0),
+          },
+        ),
+        features: const FeatureSettings(),
+      );
+      expect(singleDstAr, contains('23 أبريل 2026'));
+      expect(singleDstAr, isNot(contains('24 أبريل 2026')));
+      expect(singleDstAr, isNot(contains('–')));
+
+      final multiDstEn = formatAdminWhatsAppMessage(
+        AdminShareItem(
+          collection: 'seasons',
+          arabic: false,
+          data: {
+            'nameEn': 'Great Lent',
+            'startsAt': CairoTime.at(2026, 4, 15).toUtc(),
+            'endsAt': DateTime.utc(2026, 4, 23, 22, 0),
+          },
+        ),
+        features: const FeatureSettings(),
+      );
+      expect(multiDstEn, contains('15 Apr 2026 – 23 Apr 2026'));
+
+      // Non-midnight end times (01:01 EEST on spring-forward Friday and 23:59) keep their calendar date.
+      final afterStartEn = formatAdminWhatsAppMessage(
+        AdminShareItem(
+          collection: 'seasons',
+          arabic: false,
+          data: {
+            'nameEn': 'Great Lent',
+            'startsAt': CairoTime.at(2026, 4, 15).toUtc(),
+            'endsAt': CairoTime.at(2026, 4, 24, 61).toUtc(),
+          },
+        ),
+        features: const FeatureSettings(),
+      );
+      expect(afterStartEn, contains('15 Apr 2026 – 24 Apr 2026'));
     });
   });
 
@@ -395,7 +443,7 @@ void main() {
         now: baseDay,
       );
       expect(msg, contains('نهضة السيدة العذراء'));
-      expect(msg, contains('7 أغسطس 2027 – 21 أغسطس 2027'));
+      expect(msg, contains('7 أغسطس 2027 – 20 أغسطس 2027'));
       expect(msg, isNot(contains('بروفة داخلية مخفية')));
       expect(msg, contains('المتكلم: القمص بولا'));
       expect(msg, contains('الموضوع: قوة التوبة'));
@@ -438,6 +486,24 @@ void main() {
       expect(next3En, isNot(contains('صلاة اليوم العاشر')));
       expect(next3En, contains('Speaker: القمص بولا'));
       expect(next3En, isNot(contains('https://')));
+    });
+
+    test('formatSeasonProgramWhatsAppMessage collapses single-day midnight season and handles April DST end', () {
+      final dstSingle = formatSeasonProgramWhatsAppMessage(
+        header: SeasonWhatsAppHeader(
+          nameAr: 'نهضة يوم واحد',
+          nameEn: 'One-Day Vigil',
+          startsAt: CairoTime.at(2026, 4, 23),
+          endsAt: DateTime.utc(2026, 4, 23, 22, 0), // 2026-04-24 01:00 EEST
+        ),
+        items: const [],
+        features: const FeatureSettings(),
+        arabic: false,
+        now: CairoTime.at(2026, 4, 23),
+      );
+      expect(dstSingle, contains('23 Apr 2026'));
+      expect(dstSingle, isNot(contains('24 Apr 2026')));
+      expect(dstSingle, isNot(contains('–')));
     });
 
     test('checkWhatsAppShareUri enforces safe encoded URI length threshold', () {

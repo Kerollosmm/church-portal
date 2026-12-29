@@ -6,6 +6,7 @@ import '../../core/l10n.dart';
 import '../../core/media_url.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../domain/admin_serialization.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
 import '../../domain/media.dart' show isRelativeMediaPath;

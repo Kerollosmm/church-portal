@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:church_portal/core/bootstrap_cache.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/news_archive_service.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
@@ -71,6 +72,66 @@ void _registerCacheHygieneTests() {
       clock = clock.add(const Duration(milliseconds: 1));
       expect(cache.read(BootstrapDoc.church), isNull);
       expect(store.hasDoc(BootstrapDoc.church), isFalse);
+    });
+
+    test('retains 24h-to-7d entries without eviction when allowStale is true, and evicts past 7d', () {
+      final store = _FakeBootstrapStore();
+      var clock = DateTime.utc(2026, 12, 20, 8, 0);
+      final cache = WebBootstrapCache(store: store, now: () => clock);
+
+      cache.write(BootstrapDoc.church, const {'nameEn': 'Offline Cached'});
+
+      // Past 24h online TTL, within 7-day offline ceiling -> returned and retained.
+      clock = clock.add(bootstrapCacheTtl + const Duration(hours: 12));
+      expect(cache.read(BootstrapDoc.church, allowStale: true)?['nameEn'], 'Offline Cached');
+      expect(store.hasDoc(BootstrapDoc.church), isTrue);
+
+      // Exactly at 7-day offline ceiling -> still valid offline.
+      clock = DateTime.utc(2026, 12, 20, 8, 0).add(bootstrapCacheOfflineTtl);
+      expect(cache.read(BootstrapDoc.church, allowStale: true)?['nameEn'], 'Offline Cached');
+      expect(store.hasDoc(BootstrapDoc.church), isTrue);
+
+      // Past 7-day offline ceiling -> evicted even when offline.
+      clock = clock.add(const Duration(milliseconds: 1));
+      expect(cache.read(BootstrapDoc.church, allowStale: true), isNull);
+      expect(store.hasDoc(BootstrapDoc.church), isFalse);
+    });
+
+    test('still evicts corrupt, mismatched-schema, oversized, and invalid-timestamp entries when allowStale is true', () {
+      final store = _FakeBootstrapStore();
+      final clock = DateTime.utc(2026, 12, 20, 8, 0);
+      final cache = WebBootstrapCache(store: store, now: () => clock, maxBytes: 256);
+
+      store.putEnvelope(BootstrapDoc.church, {
+        'v': bootstrapCacheSchemaVersion + 1,
+        'savedAt': clock.millisecondsSinceEpoch,
+        'data': {'nameEn': 'Bad Schema'},
+      });
+      expect((cache.read(BootstrapDoc.church, allowStale: true), store.hasDoc(BootstrapDoc.church)), (null, false));
+
+      store.putMalformedJson(BootstrapDoc.features);
+      expect((cache.read(BootstrapDoc.features, allowStale: true), store.hasDoc(BootstrapDoc.features)), (null, false));
+
+      store.putEnvelope(BootstrapDoc.church, {
+        'v': bootstrapCacheSchemaVersion,
+        'savedAt': 0,
+        'data': {'nameEn': 'Bad Timestamp'},
+      });
+      expect((cache.read(BootstrapDoc.church, allowStale: true), store.hasDoc(BootstrapDoc.church)), (null, false));
+
+      store.putEnvelope(BootstrapDoc.church, {
+        'v': bootstrapCacheSchemaVersion,
+        'savedAt': clock.add(const Duration(minutes: 10)).millisecondsSinceEpoch,
+        'data': {'nameEn': 'Future Timestamp'},
+      });
+      expect((cache.read(BootstrapDoc.church, allowStale: true), store.hasDoc(BootstrapDoc.church)), (null, false));
+
+      store.putEnvelope(BootstrapDoc.features, {
+        'v': bootstrapCacheSchemaVersion,
+        'savedAt': clock.millisecondsSinceEpoch,
+        'data': {'bannerEn': 'x' * 300},
+      });
+      expect((cache.read(BootstrapDoc.features, allowStale: true), store.hasDoc(BootstrapDoc.features)), (null, false));
     });
 
     test('rejects mismatched schema version, malformed JSON, and oversized payloads', () {
@@ -239,6 +300,178 @@ void _registerBootstrapHydrationTests() {
         db.dispose();
       });
     });
+
+    test('hydrates 3-day-old bootstrap cache while offline and refreshes savedAt when live Firestore arrives', () {
+      fakeAsync((async) {
+        final db = _FakeBootstrapFirestore();
+        final store = _FakeBootstrapStore();
+        var clock = DateTime.utc(2026, 12, 20, 8, 0);
+        final cache = WebBootstrapCache(store: store, now: () => clock);
+
+        _seedBootstrapCache(
+          cache,
+          const {'nameAr': 'كنيسة مخبأة', 'nameEn': 'Stale Offline Church'},
+          const {'errorReporting': false, 'bannerEnabled': true, 'bannerEn': 'Offline V1'},
+        );
+
+        // Advance 3 days (> 24h online TTL, < 7d offline TTL) and boot offline.
+        clock = clock.add(const Duration(days: 3));
+        var offline = true;
+        final repo = FirestoreRepository(
+          db,
+          _testSeed(),
+          isOffline: () => offline,
+          bootstrapCache: cache,
+        );
+        final container = ProviderContainer(overrides: [repositoryProvider.overrideWithValue(repo)]);
+        addTearDown(container.dispose);
+
+        final probe = _HydrationProbe(container, repo);
+        probe.subscribe();
+        async.flushMicrotasks();
+
+        expect((probe.settingsEvents.single.nameEn, probe.featureEvents.single.bannerEn), (
+          'Stale Offline Church',
+          'Offline V1',
+        ));
+        expect((store.hasDoc(BootstrapDoc.church), store.hasDoc(BootstrapDoc.features)), (true, true));
+
+        // Reconnect and receive live Firestore snapshots -> refreshes savedAt and reconciles payload.
+        offline = false;
+        clock = clock.add(const Duration(minutes: 5));
+        db.emitDoc(
+          BootstrapDoc.church,
+          _FakeDocSnap(exists: true, rawData: const {'nameAr': 'كنيسة محدثة', 'nameEn': 'Fresh Live Church'}),
+        );
+        db.emitDoc(
+          BootstrapDoc.features,
+          _FakeDocSnap(
+            exists: true,
+            rawData: const {'errorReporting': true, 'bannerEnabled': true, 'bannerEn': 'Live V2'},
+          ),
+        );
+        async.flushMicrotasks();
+
+        expect((probe.settingsEvents.last.nameEn, probe.featureEvents.last.bannerEn), (
+          'Fresh Live Church',
+          'Live V2',
+        ));
+        expect((store.decodeDoc(BootstrapDoc.church)['savedAt'], store.decodeDoc(BootstrapDoc.features)['savedAt']), (
+          clock.millisecondsSinceEpoch,
+          clock.millisecondsSinceEpoch,
+        ));
+        // Online read now succeeds with the refreshed savedAt.
+        expect(cache.read(BootstrapDoc.church)?['nameEn'], 'Fresh Live Church');
+        expect(cache.read(BootstrapDoc.features)?['bannerEn'], 'Live V2');
+
+        db.dispose();
+      });
+    });
+
+    test('preserves 1-7d bootstrap cache on lie-fi online boot and serves it when revalidation fails', () {
+      fakeAsync((async) {
+        final db = _FakeBootstrapFirestore(stallServerGets: true);
+        final store = _FakeBootstrapStore();
+        var clock = DateTime.utc(2026, 12, 20, 8, 0);
+        final cache = WebBootstrapCache(store: store, now: () => clock);
+        cache.write(BootstrapDoc.church, const {'nameAr': 'مخبأ قديم', 'nameEn': '3-Day Cached Church'});
+        cache.write(BootstrapDoc.features, const {'bannerEnabled': true, 'bannerEn': '3-Day Cached Banner'});
+        clock = clock.add(const Duration(days: 3));
+
+        final churchRest = Completer<Map<String, dynamic>?>();
+        final featuresRest = Completer<Map<String, dynamic>?>();
+        final repo = FirestoreRepository(
+          db,
+          _testSeed(),
+          isOffline: () => false,
+          bootstrapCache: cache,
+          bootstrapRestFetch: (doc, {abort}) => doc == BootstrapDoc.church ? churchRest.future : featuresRest.future,
+        );
+
+        final settingsGot = <ChurchSettings>[];
+        final featureGot = <FeatureSettings>[];
+        final errors = <Object>[];
+        final sSub = repo.settings().listen(settingsGot.add, onError: errors.add);
+        final fSub = repo.features().listen(featureGot.add, onError: errors.add);
+        async.flushMicrotasks();
+
+        // Entry > 24h must remain in storage during revalidation instead of being deleted on read.
+        expect((store.hasDoc(BootstrapDoc.church), store.hasDoc(BootstrapDoc.features)), (true, true));
+        expect((settingsGot.isEmpty, featureGot.isEmpty), (true, true));
+
+        // Simulate lie-fi: REST fails and Firestore never responds before watchdog timeout.
+        churchRest.completeError(StateError('lie-fi rest failed'));
+        featuresRest.complete(null);
+        async.flushMicrotasks();
+
+        expect((store.hasDoc(BootstrapDoc.church), store.hasDoc(BootstrapDoc.features)), (true, true));
+
+        async.elapse(FirestoreRepository.streamWatchdogTimeout);
+
+        expect(errors, isEmpty);
+        expect(settingsGot.last.nameEn, '3-Day Cached Church');
+        expect(featureGot.last.bannerEn, '3-Day Cached Banner');
+        expect(repo.servingSeed.value, isFalse);
+
+        // Live server reconciliation later succeeds and refreshes savedAt.
+        clock = clock.add(const Duration(minutes: 5));
+        db.emitDoc(BootstrapDoc.church, _FakeDocSnap(exists: true, rawData: const {'nameEn': 'Live Reconciled'}));
+        async.flushMicrotasks();
+        expect(settingsGot.last.nameEn, 'Live Reconciled');
+        expect(cache.read(BootstrapDoc.church)?['nameEn'], 'Live Reconciled');
+
+        sSub.cancel();
+        fSub.cancel();
+        db.dispose();
+      });
+
+      // Also verify direct Firestore stream error after REST failure serves preserved 1-7d cache.
+      fakeAsync((async) {
+        final db = _FakeBootstrapFirestore(stallServerGets: true);
+        final store = _FakeBootstrapStore();
+        var clock = DateTime.utc(2026, 12, 20, 8, 0);
+        final cache = WebBootstrapCache(store: store, now: () => clock);
+        cache.write(BootstrapDoc.church, const {'nameEn': 'Stale OnError Church'});
+        cache.write(BootstrapDoc.features, const {'bannerEn': 'Stale OnError Banner'});
+        clock = clock.add(const Duration(days: 2));
+
+        final churchRest = Completer<Map<String, dynamic>?>();
+        final featuresRest = Completer<Map<String, dynamic>?>();
+        final repo = FirestoreRepository(
+          db,
+          _testSeed(),
+          isOffline: () => false,
+          bootstrapCache: cache,
+          bootstrapRestFetch: (doc, {abort}) => doc == BootstrapDoc.church ? churchRest.future : featuresRest.future,
+        );
+
+        final settingsGot = <ChurchSettings>[];
+        final featureGot = <FeatureSettings>[];
+        final errors = <Object>[];
+        final sSub = repo.settings().listen(settingsGot.add, onError: errors.add);
+        final fSub = repo.features().listen(featureGot.add, onError: errors.add);
+        async.flushMicrotasks();
+
+        // Firestore errors first while REST is pending -> holds until REST settles, then serves stale cache.
+        db.emitError(BootstrapDoc.church, StateError('network unreachable'));
+        db.emitError(BootstrapDoc.features, StateError('network unreachable'));
+        async.flushMicrotasks();
+        expect((errors.isEmpty, settingsGot.isEmpty, featureGot.isEmpty), (true, true, true));
+
+        churchRest.complete(null);
+        featuresRest.completeError(StateError('rest timeout'));
+        async.flushMicrotasks();
+
+        expect(errors, isEmpty);
+        expect(settingsGot.single.nameEn, 'Stale OnError Church');
+        expect(featureGot.single.bannerEn, 'Stale OnError Banner');
+        expect((store.hasDoc(BootstrapDoc.church), store.hasDoc(BootstrapDoc.features)), (true, true));
+
+        sSub.cancel();
+        fSub.cancel();
+        db.dispose();
+      });
+    });
   });
 }
 
@@ -289,13 +522,13 @@ void _registerSourceCacheBypassTests() {
       final webDb = _FakeBootstrapFirestore();
       final webCache = WebBootstrapCache(store: _FakeBootstrapStore());
       final webRepo = FirestoreRepository(webDb, _testSeed(), bootstrapCache: webCache);
-      await webRepo.newsArchivePage();
+      await RepositoryNewsArchiveService(webRepo).newsArchivePage();
       expect((webDb.cacheGets(BootstrapDoc.church), webDb.serverGets(BootstrapDoc.church)), (0, 1));
       webDb.dispose();
 
       final nativeDb = _FakeBootstrapFirestore();
       final nativeRepo = FirestoreRepository(nativeDb, _testSeed());
-      await nativeRepo.newsArchivePage();
+      await RepositoryNewsArchiveService(nativeRepo).newsArchivePage();
       expect((nativeDb.cacheGets(BootstrapDoc.church), nativeDb.serverGets(BootstrapDoc.church)), (1, 1));
       nativeDb.dispose();
     });
@@ -487,6 +720,7 @@ class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
       return _FakeDocSnap(exists: false, isFromCache: true);
     }
     db._serverGets[path] = (db._serverGets[path] ?? 0) + 1;
+    if (db.stallServerGets) return Completer<DocumentSnapshot<Map<String, dynamic>>>().future;
     return _FakeDocSnap(exists: false);
   }
 
@@ -495,14 +729,18 @@ class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
 }
 
 class _FakeBootstrapFirestore implements FirebaseFirestore {
+  final bool stallServerGets;
   final Map<String, StreamController<DocumentSnapshot<Map<String, dynamic>>>> _docStreams = {};
   final Map<String, int> _cacheGets = {};
   final Map<String, int> _serverGets = {};
+
+  _FakeBootstrapFirestore({this.stallServerGets = false});
 
   int cacheGets(BootstrapDoc doc) => _cacheGets[_firestorePath(doc)] ?? 0;
   int serverGets(BootstrapDoc doc) => _serverGets[_firestorePath(doc)] ?? 0;
 
   void emitDoc(BootstrapDoc doc, _FakeDocSnap snap) => _streamForPath(_firestorePath(doc)).add(snap);
+  void emitError(BootstrapDoc doc, Object error) => _streamForPath(_firestorePath(doc)).addError(error);
 
   StreamController<DocumentSnapshot<Map<String, dynamic>>> _streamForPath(String path) =>
       _docStreams.putIfAbsent(path, () => StreamController<DocumentSnapshot<Map<String, dynamic>>>.broadcast());

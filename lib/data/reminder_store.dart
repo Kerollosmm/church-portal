@@ -97,9 +97,22 @@ class ReminderStore {
 
   /// Removes all reminders whose event has passed (recurring «كل مرة»
   /// reminders never expire; see [Reminder.isExpired]).
-  void clearExpired(DateTime now) {
+  ///
+  /// When [only] is provided (e.g. `reconciled.expired`), removes only those
+  /// specific reminder records (matched by `eventKey` and `occurrence`) so
+  /// reminders whose stored `startsAt` has passed but whose live event moved
+  /// to a future time are preserved.
+  void clearExpired(DateTime now, {Iterable<Reminder>? only}) {
     final current = List<Reminder>.of(load());
-    current.removeWhere((r) => r.isExpired(now));
+    if (only != null) {
+      final expiredKeys = {
+        for (final r in only) (r.eventKey, r.occurrence),
+      };
+      if (expiredKeys.isEmpty) return;
+      current.removeWhere((r) => expiredKeys.contains((r.eventKey, r.occurrence)));
+    } else {
+      current.removeWhere((r) => r.isExpired(now));
+    }
     save(current);
   }
 

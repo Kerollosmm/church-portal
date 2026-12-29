@@ -117,8 +117,8 @@ String prompt(List<Liturgy> lits, List<Season> seasons, DateTime now) {
     seasons: seasons,
     meetings: const [],
     activities: const [],
-    facilities: seed.facilities,
-    priests: seed.priests,
+    facilities: seed.list('facilities', Facility.fromMap),
+    priests: seed.list('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order)),
     now: now,
   ));
 }

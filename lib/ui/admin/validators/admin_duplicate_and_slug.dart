@@ -1,5 +1,6 @@
 // Slug generation, trash slug resolution, and document duplication defaults.
 import '../../../data/admin_repository.dart' show AdminDoc;
+import '../../../domain/admin_serialization.dart';
 import '../../../domain/cairo_time.dart';
 import '../../../domain/custom_content.dart' show PagePlacements, isValidSlug, slugMaxLength;
 import '../../../domain/media.dart' show MediaImage, MediaSource, allMediaContentCollections;

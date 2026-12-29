@@ -18,6 +18,7 @@ import 'dart:io';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/assistant_context.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
@@ -168,8 +169,8 @@ String prompt(List<Liturgy> lits, List<Season> seasons, DateTime now) {
     seasons: seasons,
     meetings: const [],
     activities: const [],
-    facilities: seed.facilities,
-    priests: seed.priests,
+    facilities: seed.list('facilities', Facility.fromMap),
+    priests: seed.list('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order)),
     now: now,
   ));
 }

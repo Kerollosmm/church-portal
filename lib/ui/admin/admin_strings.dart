@@ -1,4 +1,5 @@
 import '../../core/l10n.dart';
+import 'admin_settings_strings.dart';
 
 /// Localization strings used exclusively by the deferred `/admin` chunk.
 /// Registering via [registerAdminStrings] keeps admin-only copy out of
@@ -74,7 +75,6 @@ const Map<String, List<String>> adminStrings = {
   'opt_instapay': ['إنستاباي', 'InstaPay'],
   'opt_vodafone_cash': ['فودافون كاش', 'Vodafone Cash'],
   'opt_wallet': ['محفظة إلكترونية', 'Mobile wallet'],
-  'opt_other': ['أخرى', 'Other'],
   'donationMethodsTooMany': ['الحد الأقصى 12 وسيلة تحويل في الجهة الواحدة', 'Maximum 12 transfer methods per category'],
   'donationMethodTooLong': ['إحدى وسائل التحويل أطول من الحد المسموح (4000 حرف)', 'A transfer method exceeds the 4000-character limit'],
   'donationMethodFieldTooLong': ['أحد حقول وسيلة التحويل يتجاوز الحد المسموح', 'A transfer method field exceeds its maximum length'],
@@ -544,6 +544,7 @@ const Map<String, List<String>> adminStrings = {
   'spHolyWeekBtn': ['إنشاء جدول أسبوع الآلام الجاهز', 'Generate Holy Week schedule'],
   'spKiahkBtn': ['توليد سهرات تسبحة كيهك', 'Generate Kiahk vigils'],
   'spJonahFastBtn': ['توليد جدول صوم يونان', 'Generate Jonah\'s Fast schedule'],
+  'spMarianBtn': ['توليد جدول نهضة السيدة العذراء', 'Generate St. Mary\'s Revival schedule'],
   'spMoreTemplates': ['قوالب أخرى', 'Other templates'],
   'spNoKiahkWeekends': ['لا توجد عطلات سبت/أحد داخل فترة الموسم المحددة.', 'No Saturday–Sunday weekends fall within the selected season dates.'],
   'spRevivalBtn': ['توليد أيام النهضة تلقائياً', 'Auto-generate Revival days'],
@@ -1518,6 +1519,7 @@ const Map<String, List<String>> adminStrings = {
   ],
   'draftRestore': ['استرجاع المسودة', 'Restore draft'],
   'draftDiscard': ['تجاهل المسودة', 'Discard draft'],
+  ...adminSettingsStrings,
 };
 
 

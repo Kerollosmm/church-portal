@@ -158,7 +158,7 @@ void _registerPhoneSpacingTests() {
           key: ValueKey('phone-${locale.languageCode}'),
           overrides: [
             repositoryProvider.overrideWithValue(SeedRepository(seed)),
-            settingsProvider.overrideWith((_) => Stream.value(settings)),
+            settingsProvider.overrideWithStream((_) => Stream.value(settings)),
             featuresProvider.overrideWithValue(const FeatureSettings()),
             featuresReadyProvider.overrideWithValue(true),
           ],

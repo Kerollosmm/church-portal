@@ -2,10 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:church_portal/core/connectivity_env.dart';
+import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/data/synaxarium_source.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/state/notify_bootstrap_io.dart';
+import 'package:church_portal/state/notify_providers.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/state/readings_providers.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
@@ -16,6 +20,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:workmanager/workmanager.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -27,6 +32,7 @@ void main() {
   _registerSharedProviderTests();
   _registerIdlePrefetchWindowTest();
   _registerIdlePrefetchRecoveryTests();
+  _registerSynaxariumOfflineAndPrefetchTests();
   _registerReadingsPageCacheRetentionTest();
   _registerReadingsPageErrorActionTests();
   _registerReadingsPageErrorLayoutTest();
@@ -201,6 +207,64 @@ void _registerCombinedDeadlineTests() {
   });
 }
 
+class _RecordedPeriodicTask {
+  final String uniqueName;
+  final String taskName;
+  final Duration? frequency;
+  final Constraints? constraints;
+  final ExistingPeriodicWorkPolicy? existingWorkPolicy;
+
+  const _RecordedPeriodicTask({
+    required this.uniqueName,
+    required this.taskName,
+    required this.frequency,
+    required this.constraints,
+    required this.existingWorkPolicy,
+  });
+}
+
+class _FakeWorkmanager implements Workmanager {
+  final List<_RecordedPeriodicTask> periodicTasks = [];
+  bool initialized = false;
+
+  @override
+  Future<void> initialize(
+    Function callbackDispatcher, {
+    bool isInDebugMode = false,
+  }) async {
+    initialized = true;
+  }
+
+  @override
+  Future<void> registerPeriodicTask(
+    String uniqueName,
+    String taskName, {
+    Duration? frequency,
+    Duration? flexInterval,
+    String? tag,
+    ExistingPeriodicWorkPolicy? existingWorkPolicy,
+    Duration? initialDelay,
+    Constraints? constraints,
+    BackoffPolicy? backoffPolicy,
+    Duration? backoffPolicyDelay,
+    Map<String, dynamic>? inputData,
+    ForegroundServiceConfig? foregroundServiceConfig,
+  }) async {
+    periodicTasks.add(
+      _RecordedPeriodicTask(
+        uniqueName: uniqueName,
+        taskName: taskName,
+        frequency: frequency,
+        constraints: constraints,
+        existingWorkPolicy: existingWorkPolicy,
+      ),
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void _registerSharedProviderTests() {
   group('readingsStoreProvider lifecycle and connectivity', () {
     test('retains a single instance across connectivity toggles while updating isOffline live', () async {
@@ -228,12 +292,12 @@ void _registerSharedProviderTests() {
       expect(second.isOffline?.call(), isFalse);
     });
 
-    test('shouldRunForegroundReadingsPrefetch matches web and iOS only', () {
+    test('shouldRunForegroundReadingsPrefetch matches web, iOS, and Android', () {
       const cases = [
         (isWeb: true, platform: TargetPlatform.android, expected: true),
         (isWeb: true, platform: TargetPlatform.iOS, expected: true),
         (isWeb: false, platform: TargetPlatform.iOS, expected: true),
-        (isWeb: false, platform: TargetPlatform.android, expected: false),
+        (isWeb: false, platform: TargetPlatform.android, expected: true),
         (isWeb: false, platform: TargetPlatform.linux, expected: false),
         (isWeb: false, platform: TargetPlatform.macOS, expected: false),
         (isWeb: false, platform: TargetPlatform.windows, expected: false),
@@ -245,6 +309,20 @@ void _registerSharedProviderTests() {
           reason: 'isWeb=${c.isWeb}, platform=${c.platform}',
         );
       }
+    });
+
+    test('registerAndroidBackgroundWorkWith registers readings prefetch with NetworkType.connected and update policy',
+        () async {
+      final wm = _FakeWorkmanager();
+      await registerAndroidBackgroundWorkWith(wm);
+
+      expect(wm.initialized, isTrue);
+      final readingsTask = wm.periodicTasks.firstWhere((t) => t.taskName == readingsPrefetchTaskName);
+      expect(readingsTask.uniqueName, readingsPrefetchUniqueName);
+      expect(readingsTask.frequency, const Duration(hours: 24));
+      expect(readingsTask.constraints?.networkType, NetworkType.connected);
+      expect(readingsTask.constraints?.requiresBatteryNotLow, isTrue);
+      expect(readingsTask.existingWorkPolicy, ExistingPeriodicWorkPolicy.update);
     });
   });
 }
@@ -273,7 +351,7 @@ ProviderContainer _makePrefetchContainer({
 }
 
 void _registerIdlePrefetchWindowTest() {
-  test('readingsIdlePrefetchProvider waits for idle gate, fetches 3 Cairo days, prunes < yesterday, and throttles',
+  test('readingsIdlePrefetchProvider waits for idle gate, fetches 7 Cairo days, prunes < yesterday, and throttles',
       () async {
     SharedPreferences.setMockInitialValues({
       '${ReadingsStore.prefix}2026-12-08': jsonEncode(_sampleReadingJson('2026-12-08')),
@@ -300,19 +378,28 @@ void _registerIdlePrefetchWindowTest() {
 
     idleGate.complete();
     expect(await future, isTrue);
-    expect(requestedDates, ['2026-12-10', '2026-12-11', '2026-12-12']);
-    expect(await store.listCachedDates(), ['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12']);
+    const expectedWindow = [
+      '2026-12-10',
+      '2026-12-11',
+      '2026-12-12',
+      '2026-12-13',
+      '2026-12-14',
+      '2026-12-15',
+      '2026-12-16',
+    ];
+    expect(requestedDates, unorderedEquals(expectedWindow));
+    expect(await store.listCachedDates(), ['2026-12-09', ...expectedWindow]);
 
     // Same Cairo day: throttled with zero additional HTTP calls.
     final fixedToday = CairoTime.at(2026, 12, 10, 10 * 60);
     expect(await store.prefetchForegroundWindow(todayCairo: fixedToday), isFalse);
-    expect(requestedDates, hasLength(3));
+    expect(requestedDates, hasLength(7));
 
     // Next Cairo day: runs again and prunes 2026-12-09.
     final nextDay = CairoTime.at(2026, 12, 11, 8 * 60);
     expect(await store.prefetchForegroundWindow(todayCairo: nextDay), isTrue);
-    expect(requestedDates.last, '2026-12-13');
-    expect(await store.listCachedDates(), ['2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13']);
+    expect(requestedDates.last, '2026-12-17');
+    expect(await store.listCachedDates(), [...expectedWindow, '2026-12-17']);
   });
 }
 
@@ -342,7 +429,18 @@ void _registerIdlePrefetchRecoveryTests() {
       env.setOnline(true);
       await Future<void>.delayed(Duration.zero);
       expect(await container.read(readingsIdlePrefetchProvider.future), isTrue);
-      expect(requestedDates, ['2026-12-10', '2026-12-11', '2026-12-12']);
+      expect(
+        requestedDates,
+        unorderedEquals([
+          '2026-12-10',
+          '2026-12-11',
+          '2026-12-12',
+          '2026-12-13',
+          '2026-12-14',
+          '2026-12-15',
+          '2026-12-16',
+        ]),
+      );
     });
 
     test('does not stamp throttle key or prune when network fails mid-prefetch', () async {
@@ -358,6 +456,227 @@ void _registerIdlePrefetchRecoveryTests() {
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
       expect(await store.listCachedDates(), ['2026-12-08']);
+    });
+  });
+}
+
+void _registerSynaxariumOfflineAndPrefetchTests() {
+  group('synaxariumProvider offline SeedRepository boot & foreground idle prefetch', () {
+    tearDown(ContentReady.resetForTest);
+
+    test('synaxariumProvider returns cached today.json on offline cold boot with SeedRepository (isLive == false)',
+        () async {
+      final fixedNow = CairoTime.at(2026, 12, 10, 10 * 60);
+      SharedPreferences.setMockInitialValues({
+        SynaxariumSource.storeKey: jsonEncode({
+          'days': {
+            '2026-12-10': {
+              'ar': ['تذكار القديس مكسيموس'],
+              'en': ['Commemoration of St. Maximus'],
+            },
+          },
+        }),
+      });
+      ContentReady.signal();
+
+      final env = _FakeConnectivityEnv(false);
+      final container = ProviderContainer(
+        overrides: [
+          connectivityEnvProvider.overrideWithValue(env),
+          repositoryProvider.overrideWithValue(SeedRepository(_MinimalSeedData())),
+          nowProvider.overrideWith((_) => Stream.value(fixedNow.toUtc())),
+          cairoDateProvider.overrideWithValue(CairoTime.startOfDay(fixedNow)),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        env.dispose();
+      });
+
+      final data = await container.read(synaxariumProvider.future);
+      final day = data.dayOf(DateTime(2026, 12, 10));
+      expect(day, isNotNull);
+      expect(day!.ar, ['تذكار القديس مكسيموس']);
+      expect(day.en, ['Commemoration of St. Maximus']);
+    });
+
+    test('synaxariumProvider skips Firestore fallback when !isLive even if Hosting lacks requested date', () async {
+      final fixedNow = CairoTime.at(2026, 12, 10, 10 * 60);
+      ContentReady.signal();
+
+      final env = _FakeConnectivityEnv(true);
+      final container = ProviderContainer(
+        overrides: [
+          connectivityEnvProvider.overrideWithValue(env),
+          repositoryProvider.overrideWithValue(SeedRepository(_MinimalSeedData())),
+          nowProvider.overrideWith((_) => Stream.value(fixedNow.toUtc())),
+          cairoDateProvider.overrideWithValue(CairoTime.startOfDay(fixedNow)),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        env.dispose();
+      });
+
+      final data = await http.runWithClient(
+        () => container.read(synaxariumProvider.future),
+        () => MockClient((_) async => http.Response.bytes(
+              utf8.encode(jsonEncode({
+                'days': {
+                  '2026-12-09': {
+                    'ar': ['تذكار الأمس'],
+                    'en': ['Yesterday'],
+                  },
+                },
+              })),
+              200,
+            )),
+      );
+
+      expect(data.days.keys.toSet(), {'2026-12-09'});
+    });
+
+    test('synaxariumProvider waits for ContentReady on web and resolves without signal off-web', () async {
+      final fixedNow = CairoTime.at(2026, 12, 10, 10 * 60);
+      SharedPreferences.setMockInitialValues({
+        SynaxariumSource.storeKey: jsonEncode({
+          'days': {
+            '2026-12-10': {
+              'ar': ['تذكار القديس مكسيموس'],
+              'en': ['Commemoration of St. Maximus'],
+            },
+          },
+        }),
+      });
+
+      // Off-web: resolves without ContentReady.signal().
+      ContentReady.resetForTest();
+      final offWebEnv = _FakeConnectivityEnv(false);
+      final offWebContainer = ProviderContainer(
+        overrides: [
+          connectivityEnvProvider.overrideWithValue(offWebEnv),
+          repositoryProvider.overrideWithValue(SeedRepository(_MinimalSeedData())),
+          nowProvider.overrideWith((_) => Stream.value(fixedNow.toUtc())),
+          cairoDateProvider.overrideWithValue(CairoTime.startOfDay(fixedNow)),
+        ],
+      );
+      addTearDown(() {
+        offWebContainer.dispose();
+        offWebEnv.dispose();
+      });
+      final offWebData = await offWebContainer.read(synaxariumProvider.future);
+      expect(offWebData.dayOf(DateTime(2026, 12, 10)), isNotNull);
+
+      // On web: waits for ContentReady.signal() before loading.
+      ContentReady.resetForTest();
+      ContentReady.debugIsWebOverride = true;
+      final webEnv = _FakeConnectivityEnv(false);
+      final webContainer = ProviderContainer(
+        overrides: [
+          connectivityEnvProvider.overrideWithValue(webEnv),
+          repositoryProvider.overrideWithValue(SeedRepository(_MinimalSeedData())),
+          nowProvider.overrideWith((_) => Stream.value(fixedNow.toUtc())),
+          cairoDateProvider.overrideWithValue(CairoTime.startOfDay(fixedNow)),
+        ],
+      );
+      addTearDown(() {
+        webContainer.dispose();
+        webEnv.dispose();
+      });
+
+      var completed = false;
+      final webFuture = webContainer.read(synaxariumProvider.future).then((data) {
+        completed = true;
+        return data;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(completed, isFalse);
+
+      ContentReady.signal();
+      final webData = await webFuture;
+      expect(completed, isTrue);
+      expect(webData.dayOf(DateTime(2026, 12, 10)), isNotNull);
+    });
+
+    test('readingsIdlePrefetchProvider warms SynaxariumSource and isolates Synaxarium failures', () async {
+      final requestedDates = <String>[];
+      final store = _makeStore(
+        client: MockClient((req) async {
+          final date = req.url.pathSegments.last.replaceAll('.json', '');
+          requestedDates.add(date);
+          return http.Response.bytes(utf8.encode(jsonEncode(_sampleReadingJson(date))), 200);
+        }),
+      );
+      final container = _makePrefetchContainer(
+        env: _FakeConnectivityEnv(true),
+        store: store,
+        idleGate: () async {},
+      );
+
+      var synaxariumGets = 0;
+      final ok = await http.runWithClient(
+        () => container.read(readingsIdlePrefetchProvider.future),
+        () => MockClient((req) async {
+          synaxariumGets++;
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'days': {
+                '2026-12-10': {
+                  'ar': ['تذكار اليوم'],
+                  'en': ['Today'],
+                },
+              },
+            })),
+            200,
+          );
+        }),
+      );
+
+      expect(ok, isTrue);
+      expect(
+        requestedDates,
+        unorderedEquals([
+          '2026-12-10',
+          '2026-12-11',
+          '2026-12-12',
+          '2026-12-13',
+          '2026-12-14',
+          '2026-12-15',
+          '2026-12-16',
+        ]),
+      );
+      expect(synaxariumGets, 1);
+      final prefs = await SharedPreferences.getInstance();
+      final cachedSynax = SynaxariumSource.parse(prefs.getString(SynaxariumSource.storeKey) ?? '');
+      expect(cachedSynax.dayOf(DateTime(2026, 12, 10))?.ar, ['تذكار اليوم']);
+
+      // Failure isolation: Synaxarium HTTP error does not fail Katameros prefetch.
+      SharedPreferences.setMockInitialValues({});
+      final store2 = _makeStore(
+        client: MockClient((req) async {
+          final date = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(utf8.encode(jsonEncode(_sampleReadingJson(date))), 200);
+        }),
+      );
+      final container2 = _makePrefetchContainer(
+        env: _FakeConnectivityEnv(true),
+        store: store2,
+        idleGate: () async {},
+      );
+      final okWithSynaxFailure = await http.runWithClient(
+        () => container2.read(readingsIdlePrefetchProvider.future),
+        () => MockClient((_) async => throw http.ClientException('network down')),
+      );
+      expect(okWithSynaxFailure, isTrue);
+      expect(await store2.listCachedDates(), [
+        '2026-12-10',
+        '2026-12-11',
+        '2026-12-12',
+        '2026-12-13',
+        '2026-12-14',
+        '2026-12-15',
+        '2026-12-16',
+      ]);
     });
   });
 }

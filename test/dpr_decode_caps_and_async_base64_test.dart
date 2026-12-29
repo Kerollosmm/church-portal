@@ -283,7 +283,8 @@ void main() {
       expect(largeImg.image, isA<AssetImage>());
     });
 
-    testWidgets('SealTab passes DPR-scaled cacheWidth and never upscales past 384 px', (tester) async {
+    testWidgets('SealTab passes DPR-scaled cacheWidth, enables gaplessPlayback, and never upscales past 384 px',
+        (tester) async {
       await tester.pumpWidget(
         const MediaQuery(
           data: MediaQueryData(size: Size(400, 800), devicePixelRatio: 2.0),
@@ -291,8 +292,21 @@ void main() {
         ),
       );
       final smallImg = tester.widget<Image>(find.descendant(of: find.byType(SealTab), matching: find.byType(Image)));
+      expect(smallImg.gaplessPlayback, isTrue);
       expect(smallImg.image, isA<ResizeImage>());
       expect((smallImg.image as ResizeImage).width, (88 * 0.76 * 2.0).round());
+
+      // maxSealWidth keeps ResizeImage.width stable even when rendered width shrinks.
+      await tester.pumpWidget(
+        const MediaQuery(
+          data: MediaQueryData(size: Size(400, 800), devicePixelRatio: 2.0),
+          child: MaterialApp(home: Scaffold(body: SealTab(width: 58, height: 68, maxSealWidth: 88))),
+        ),
+      );
+      final pinnedImg = tester.widget<Image>(find.descendant(of: find.byType(SealTab), matching: find.byType(Image)));
+      expect(pinnedImg.gaplessPlayback, isTrue);
+      expect(pinnedImg.image, isA<ResizeImage>());
+      expect((pinnedImg.image as ResizeImage).width, (88 * 0.76 * 2.0).round());
 
       await tester.pumpWidget(
         const MediaQuery(

@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
+import 'package:flutter_riverpod/misc.dart' show Override, ProviderListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -20,13 +20,14 @@ import '../core/content_ready.dart';
 import '../core/install_env.dart';
 import '../core/locale_storage.dart';
 import '../core/push_env.dart';
+import '../data/contact_submit_service.dart';
 import '../data/content_repository.dart';
 import '../data/error_reporting.dart';
 import '../data/firebase_bootstrap.dart';
 import '../data/media_repository.dart';
 import '../data/reminder_store.dart';
 import 'app_release_fetch.dart';
-import '../data/synaxarium_source.dart' deferred as synaxarium_source;
+import 'synaxarium_fetch.dart';
 import 'readings_providers.dart' deferred as readings_providers;
 import '../domain/cairo_time.dart';
 import '../domain/coptic_calendar.dart';
@@ -41,6 +42,8 @@ import '../domain/schedule.dart' show NextMassResult, activeSeasonsAt, computeNe
 import '../domain/schedule_index.dart';
 import '../domain/season_preset.dart' show SeasonPresetPhase;
 import '../domain/today.dart';
+
+export '../core/contact_marker_storage.dart' show contactPendingMarkerKey;
 
 /// Connectivity environment provider (overridable in tests).
 final connectivityEnvProvider = Provider<ConnectivityEnv>((ref) => const PlatformConnectivityEnv());
@@ -121,10 +124,133 @@ final repositoryProvider = Provider<ContentRepository>((ref) => throw Unimplemen
 /// Firebase is unavailable (inline images then show their placeholder).
 final mediaRepositoryProvider = Provider<MediaRepository?>((ref) => null);
 
-final settingsProvider = StreamProvider<ChurchSettings>((ref) => ref.watch(repositoryProvider).settings());
+/// Riverpod [Notifier] that hydrates synchronously with [AsyncData] when a
+/// prewarmed bootstrap value is already in memory (eliminating the Frame 1
+/// `AsyncLoading` spinner on warm web reloads), while immediately subscribing
+/// to the live Firestore stream for revalidation, updates, and error handling.
+class HydratedStreamNotifier<T> extends Notifier<AsyncValue<T>> {
+  final T? Function(ContentRepository repo)? _initial;
+  final Stream<T> Function(ContentRepository repo)? _repoStream;
+  final Stream<T> Function(Ref ref)? _customStream;
+  final AsyncValue<T>? _fixed;
+
+  HydratedStreamNotifier(this._initial, this._repoStream)
+      : _customStream = null,
+        _fixed = null;
+
+  HydratedStreamNotifier.fromStream(this._customStream)
+      : _initial = null,
+        _repoStream = null,
+        _fixed = null;
+
+  HydratedStreamNotifier.fixed(this._fixed)
+      : _initial = null,
+        _repoStream = null,
+        _customStream = null;
+
+  @override
+  AsyncValue<T> build() {
+    final fixed = _fixed;
+    if (fixed != null) return fixed;
+
+    final Stream<T> source;
+    final T? initial;
+    try {
+      final custom = _customStream;
+      if (custom != null) {
+        source = custom(ref);
+        initial = null;
+      } else {
+        final repo = ref.watch(repositoryProvider);
+        initial = _initial!(repo);
+        source = _repoStream!(repo);
+      }
+    } catch (error, stackTrace) {
+      return AsyncError<T>(error, stackTrace);
+    }
+    return _attachStream(source, initial != null ? AsyncData<T>(initial) : AsyncLoading<T>());
+  }
+
+  AsyncValue<T> _attachStream(Stream<T> source, AsyncValue<T> initialState) {
+    var building = true;
+    var active = true;
+    var seed = initialState;
+    void apply(AsyncValue<T> next) {
+      if (!active) return;
+      if (building) {
+        seed = next;
+      } else {
+        state = next;
+      }
+    }
+
+    final sub = source.listen(
+      (data) => apply(AsyncData<T>(data)),
+      onError: (Object error, StackTrace stackTrace) => apply(AsyncError<T>(error, stackTrace)),
+    );
+    building = false;
+    ref.onCancel(() => _pauseIfActive(sub, active));
+    ref.onResume(() => _resumeIfActive(sub, active));
+    ref.onDispose(() {
+      active = false;
+      unawaited(sub.cancel());
+    });
+    return seed;
+  }
+
+  void _pauseIfActive(StreamSubscription<T> sub, bool active) {
+    if (active && !sub.isPaused) sub.pause();
+  }
+
+  void _resumeIfActive(StreamSubscription<T> sub, bool active) {
+    if (active && sub.isPaused) sub.resume();
+  }
+}
+
+/// Test override helpers matching [StreamProvider] ergonomics for hydrated
+/// bootstrap stream providers ([settingsProvider], [featuresStreamProvider]).
+extension HydratedStreamProviderOverrides<T> on NotifierProvider<HydratedStreamNotifier<T>, AsyncValue<T>> {
+  Override overrideWithValue(AsyncValue<T> value) => overrideWith(() => HydratedStreamNotifier<T>.fixed(value));
+
+  Override overrideWithStream(Stream<T> Function(Ref ref) create) =>
+      overrideWith(() => HydratedStreamNotifier<T>.fromStream(create));
+}
+
+/// Completes with the current or next value/error of a hydrated [AsyncValue]
+/// provider (replacing `StreamProvider.future`).
+Future<T> waitForAsyncProvider<T>(Ref ref, ProviderListenable<AsyncValue<T>> provider) {
+  final current = ref.read(provider);
+  if (current.hasValue) return Future<T>.value(current.value as T);
+  if (current.hasError) return Future<T>.error(current.error!, current.stackTrace);
+  final completer = Completer<T>();
+  late final ProviderSubscription<AsyncValue<T>> sub;
+  sub = ref.listen(provider, (_, next) {
+    if (completer.isCompleted) return;
+    if (next.hasValue) {
+      sub.close();
+      completer.complete(next.value as T);
+    } else if (next.hasError) {
+      sub.close();
+      completer.completeError(next.error!, next.stackTrace);
+    }
+  });
+  ref.onDispose(() {
+    sub.close();
+    if (!completer.isCompleted) {
+      completer.completeError(StateError('Provider disposed before emitting a value'));
+    }
+  });
+  return completer.future;
+}
+
+final settingsProvider = NotifierProvider<HydratedStreamNotifier<ChurchSettings>, AsyncValue<ChurchSettings>>(
+  () => HydratedStreamNotifier<ChurchSettings>((repo) => repo.initialSettings, (repo) => repo.settings()),
+);
 
 /// Raw `settings/features` stream (one doc, streamed and cached by Firestore).
-final featuresStreamProvider = StreamProvider<FeatureSettings>((ref) => ref.watch(repositoryProvider).features());
+final featuresStreamProvider = NotifierProvider<HydratedStreamNotifier<FeatureSettings>, AsyncValue<FeatureSettings>>(
+  () => HydratedStreamNotifier<FeatureSettings>((repo) => repo.initialFeatures, (repo) => repo.features()),
+);
 
 /// Current feature toggles. Until the doc arrives, everything is on (the
 /// bundled defaults), so the first paint never blanks the page.
@@ -270,11 +396,19 @@ final alertsProvider = StreamProvider<List<Alert>>(
 );
 final seasonsProvider = StreamProvider<List<Season>>((ref) => ref.watch(repositoryProvider).seasons());
 final liturgiesProvider = StreamProvider<List<Liturgy>>((ref) => _public(ref.watch(repositoryProvider).liturgies()));
-final meetingsProvider = StreamProvider<List<Meeting>>((ref) => _public(ref.watch(repositoryProvider).meetings()));
-final activitiesProvider = StreamProvider<List<Activity>>((ref) => _public(ref.watch(repositoryProvider).activities()));
-final facilitiesProvider = StreamProvider<List<Facility>>((ref) => _public(ref.watch(repositoryProvider).facilities()));
+final meetingsProvider = StreamProvider<List<Meeting>>(
+  (ref) => _public(ref.watch(repositoryProvider).watchCollection('meetings', Meeting.fromMap)),
+);
+final activitiesProvider = StreamProvider<List<Activity>>(
+  (ref) => _public(ref.watch(repositoryProvider).watchCollection('activities', Activity.fromMap)),
+);
+final facilitiesProvider = StreamProvider<List<Facility>>(
+  (ref) => _public(ref.watch(repositoryProvider).watchCollection('facilities', Facility.fromMap)),
+);
 final priestsProvider = StreamProvider<List<Priest>>(
-  (ref) => _public(ref.watch(repositoryProvider).priests())
+  (ref) => _public(ref
+          .watch(repositoryProvider)
+          .watchCollection('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order)))
       .map((items) => items.where((p) => !isTestOrDraftPriest(p)).toList()),
 );
 final milestonesProvider = StreamProvider<List<Milestone>>(
@@ -356,6 +490,58 @@ final customPagesProvider = Provider<AsyncValue<List<CustomPage>>>((ref) {
   final hasScheduled = pages.any((p) => p.startsAt != null || p.endsAt != null);
   final now = hasScheduled ? ref.watch(customPagesScheduleNowProvider) : null;
   return AsyncData<List<CustomPage>>(publicPages(pages, now: now));
+});
+
+/// Public custom categories that currently have at least one visible scheduled
+/// entry or (when [Sections.customPages] is enabled) at least one visible
+/// scheduled section page, backed by [publicNonEmptyCategories].
+///
+/// Preserves optimistic non-flickering loading semantics: stays loading (so
+/// `.value` is `null`) until all required input streams have emitted, and uses
+/// boundary-aware schedule clocks only when loaded entries or section pages
+/// actually declare `startsAt` or `endsAt` bounds.
+final publicNonEmptyCategoriesProvider = Provider<AsyncValue<List<CustomCategory>>>((ref) {
+  final cats = ref.watch(categoriesProvider);
+  final entries = ref.watch(entriesProvider);
+  final pagesOn = ref.watch(sectionEnabled(Sections.customPages));
+  final pages = pagesOn ? ref.watch(customPagesProvider) : const AsyncData<List<CustomPage>>([]);
+
+  if (!cats.hasValue) return cats;
+  if (!entries.hasValue) {
+    return entries.hasError
+        ? AsyncError<List<CustomCategory>>(entries.error!, entries.stackTrace!)
+        : const AsyncLoading<List<CustomCategory>>();
+  }
+  if (pagesOn && !pages.hasValue) {
+    return pages.hasError
+        ? AsyncError<List<CustomCategory>>(pages.error!, pages.stackTrace!)
+        : const AsyncLoading<List<CustomCategory>>();
+  }
+
+  final catList = cats.requireValue;
+  final entryList = entries.requireValue;
+  final pageList = pagesOn ? pages.requireValue : const <CustomPage>[];
+
+  final hasScheduledEntries = entryList.any((e) => e.startsAt != null || e.endsAt != null);
+  final hasScheduledSectionPages = pagesOn &&
+      pageList.any(
+        (p) =>
+            p.effectivePlacement == PagePlacements.section &&
+            p.categoryId.isNotEmpty &&
+            (p.startsAt != null || p.endsAt != null),
+      );
+  if (hasScheduledEntries) {
+    ref.watch(customEntriesScheduleNowProvider);
+  }
+  if (hasScheduledSectionPages) {
+    ref.watch(customPagesScheduleNowProvider);
+  }
+  final now = (hasScheduledEntries || hasScheduledSectionPages)
+      ? (ref.read(nowProvider).value ?? DateTime.now())
+      : null;
+  return AsyncData<List<CustomCategory>>(
+    publicNonEmptyCategories(catList, entryList, pageList, now: now),
+  );
 });
 
 /// Post-`app-content-ready` gate for loading bundled verses on web so the
@@ -647,14 +833,17 @@ final liturgicalDayProvider = Provider<LiturgicalDay>((ref) {
   );
 });
 
-/// True on platforms without Android WorkManager background readings prefetch
-/// (web and iOS, ADR-168).
+/// True on platforms that run foreground idle readings prefetch
+/// (web, iOS, and Android, ADR-168).
 @visibleForTesting
 bool shouldRunForegroundReadingsPrefetch({
   bool isWeb = kIsWeb,
   TargetPlatform? platform,
-}) =>
-    isWeb || (platform ?? defaultTargetPlatform) == TargetPlatform.iOS;
+}) {
+  if (isWeb) return true;
+  final target = platform ?? defaultTargetPlatform;
+  return target == TargetPlatform.iOS || target == TargetPlatform.android;
+}
 
 /// Overridable platform check for [readingsIdlePrefetchProvider].
 final readingsPrefetchPlatformSupportedProvider = Provider<bool>(
@@ -667,8 +856,8 @@ final readingsPrefetchIdleGateProvider = Provider<Future<void> Function()>(
   (ref) => () => ContentReady.whenIdlePriority(IdlePriority.background),
 );
 
-/// Bounded once-per-Cairo-day 3-day foreground readings prefetch on web and
-/// iOS after [ContentReady.whenIdle] when online (ADR-168, ADR-201).
+/// Bounded once-per-Cairo-day 7-day foreground readings prefetch on web, iOS,
+/// and Android after [ContentReady.whenIdle] when online (ADR-168, ADR-201).
 final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
   if (!ref.watch(readingsPrefetchPlatformSupportedProvider)) return false;
   if (!ref.watch(repositoryProvider).isLive) return false;
@@ -683,28 +872,46 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
     return false;
   }
   if (!ref.mounted) return false;
-  return ref.read(readings_providers.readingsStoreProvider).prefetchForegroundWindow(todayCairo: today);
+  final prefetched =
+      await ref.read(readings_providers.readingsStoreProvider).prefetchForegroundWindow(todayCairo: today);
+  if (!ref.mounted) return prefetched;
+  try {
+    await loadSynaxariumData(
+      date: today,
+      allowFirestoreFallback: true,
+      isOffline: () {
+        final currentlyOnline = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
+        return !currentlyOnline;
+      },
+      now: () => today,
+      isMounted: () => ref.mounted,
+    );
+  } catch (_) {
+    // Best-effort: never fail Katameros prefetch if Synaxarium warming fails.
+  }
+  return prefetched;
 });
 
 /// The Katameros commemoration (/data/today.json), loaded after the page is
-/// complete and idle; empty in seed mode (no Firebase: offline or tests).
+/// complete and idle; reads cached `today.json` even in seed/offline mode and
+/// gates Firestore single-day fallback on `repositoryProvider.isLive`.
 final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
-  if (!ref.watch(repositoryProvider).isLive) return SynaxariumData.empty;
+  final isLive = ref.watch(repositoryProvider).isLive;
   final date = ref.watch(liturgicalDayProvider.select((d) => d.date));
-  await ContentReady.whenIdlePriority(IdlePriority.background);
-  if (!ref.mounted) return SynaxariumData.empty;
-  try {
-    await synaxarium_source.loadLibrary();
-  } catch (_) {
-    return SynaxariumData.empty;
+  if (ContentReady.isWeb) {
+    await ContentReady.whenIdlePriority(IdlePriority.background);
   }
   if (!ref.mounted) return SynaxariumData.empty;
-  return synaxarium_source.SynaxariumSource(
+  return loadSynaxariumData(
+    date: date,
+    allowFirestoreFallback: isLive,
     isOffline: () {
       final online = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
       return !online;
     },
-  ).load(date);
+    now: () => ref.read(cairoDateProvider),
+    isMounted: () => ref.mounted,
+  );
 });
 
 /// The home page's top event (church event > today's programme service >
@@ -869,9 +1076,9 @@ class UserRemindersNotifier extends Notifier<List<Reminder>> {
     state = store.load();
   }
 
-  void clearExpired(DateTime now) {
+  void clearExpired(DateTime now, {Iterable<Reminder>? only}) {
     final store = ref.read(reminderStoreProvider);
-    store.clearExpired(now);
+    store.clearExpired(now, only: only);
     state = store.load();
   }
 }
@@ -895,7 +1102,19 @@ final updateDecisionProvider = FutureProvider<UpdateDecision?>((ref) async {
 
   final currentBuild = await ref.watch(currentAppBuildProvider.future);
 
-  return updater.checkForUpdate(currentBuild: currentBuild);
+  final decision = await updater.checkForUpdate(currentBuild: currentBuild);
+  if (decision != null && !decision.hasUpdate) {
+    final activeBuild = updater.activeDownloadBuild;
+    unawaited(
+      Future<void>.sync(
+        () => updater.cleanupStaleUpdates(
+          keepBuild: activeBuild,
+          maxBuild: currentBuild,
+        ),
+      ).catchError((Object _) {}),
+    );
+  }
+  return decision;
 });
 
 /// Deferred loader for the live `/app/android/version.json` release manifest.
@@ -929,10 +1148,6 @@ class ReaderFocusModeNotifier extends Notifier<bool> {
 }
 
 // ------------------- Offline Contact Queue (PR 6F-2) -------------------
-
-/// SharedPreferences key storing ONLY `{msgId, timestamp}` when a contact
-/// submission is queued offline (never message text/name/phone per ADR-034).
-const contactPendingMarkerKey = 'church_portal_contact_pending_marker';
 
 /// Preserved form draft for an offline-queued contact message so a later
 /// Firestore rules/throttle rejection in the current session keeps the
@@ -975,12 +1190,14 @@ class ContactSubmissionSummary {
   final String? slot;
   final String bookingType;
   final String preferredDate;
+  final String preferredTime;
 
   const ContactSubmissionSummary({
     this.anonymous = false,
     this.slot,
     this.bookingType = '',
     this.preferredDate = '',
+    this.preferredTime = '',
   });
 
   factory ContactSubmissionSummary.fromDraft(ContactDraft draft) => ContactSubmissionSummary(
@@ -988,6 +1205,7 @@ class ContactSubmissionSummary {
         slot: draft.slot,
         bookingType: draft.bookingType,
         preferredDate: draft.preferredDate,
+        preferredTime: draft.preferredTime,
       );
 
   @override
@@ -996,10 +1214,11 @@ class ContactSubmissionSummary {
       other.anonymous == anonymous &&
       other.slot == slot &&
       other.bookingType == bookingType &&
-      other.preferredDate == preferredDate;
+      other.preferredDate == preferredDate &&
+      other.preferredTime == preferredTime;
 
   @override
-  int get hashCode => Object.hash(anonymous, slot, bookingType, preferredDate);
+  int get hashCode => Object.hash(anonymous, slot, bookingType, preferredDate, preferredTime);
 }
 
 enum ContactQueuePhase { idle, pending, sent, failed }
@@ -1013,6 +1232,7 @@ class ContactQueueState {
   final ContactSubmissionSummary? summary;
   final bool hasPendingWrites;
   final bool hasUnverifiedPrevious;
+  final bool presentedOnContactPage;
   final Object? error;
 
   const ContactQueueState({
@@ -1021,12 +1241,15 @@ class ContactQueueState {
     this.summary,
     this.hasPendingWrites = false,
     this.hasUnverifiedPrevious = false,
+    this.presentedOnContactPage = false,
     this.error,
   });
 
-  ContactQueueState asSent([ContactSubmissionSummary? summary]) => ContactQueueState(
+  ContactQueueState asSent([ContactSubmissionSummary? summary, bool presentedOnContactPage = false]) =>
+      ContactQueueState(
         phase: ContactQueuePhase.sent,
         summary: summary,
+        presentedOnContactPage: presentedOnContactPage,
       );
 
   ContactQueueState asPending(ContactDraft draft, [ContactSubmissionSummary? summary]) => ContactQueueState(
@@ -1048,6 +1271,17 @@ class ContactQueueState {
         summary: summary,
         hasPendingWrites: hasPendingWrites,
         hasUnverifiedPrevious: status == UnverifiedNoticeStatus.shown,
+        presentedOnContactPage: presentedOnContactPage,
+        error: error,
+      );
+
+  ContactQueueState markOutcomePresentedOnContactPage() => ContactQueueState(
+        phase: phase,
+        draft: draft,
+        summary: summary,
+        hasPendingWrites: hasPendingWrites,
+        hasUnverifiedPrevious: hasUnverifiedPrevious,
+        presentedOnContactPage: true,
         error: error,
       );
 }
@@ -1246,7 +1480,7 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
 
   Future<bool> _verifyServerFlush(_MarkerCheck check) async {
     if (!await _isOnlineSafe() || _isStale(check.token)) return false;
-    final verified = await ref.read(repositoryProvider).verifyPendingContactWrites(msgId: check.msgId);
+    final verified = await ref.read(contactSubmitServiceProvider).verifyPendingContactWrites(msgId: check.msgId);
     if (_isStale(check.token) || !verified) return false;
     if (!await _isOnlineSafe() || _isStale(check.token)) return false;
     return true;
@@ -1264,6 +1498,12 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     await _markerStore.clear();
   }
 
+  void markOutcomePresentedOnContactPage() {
+    if (state.phase != ContactQueuePhase.sent && state.phase != ContactQueuePhase.failed) return;
+    if (state.presentedOnContactPage) return;
+    state = state.markOutcomePresentedOnContactPage();
+  }
+
   void clearNotice() {
     if (state.phase == ContactQueuePhase.pending) return;
     if (state.phase == ContactQueuePhase.failed) {
@@ -1276,7 +1516,7 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
   Future<ContactSubmitResult> submit(ContactSubmissionRequest request) async {
     final token = _QueueToken();
     _token = token;
-    final result = await ref.read(repositoryProvider).submitContact(
+    final result = await ref.read(contactSubmitServiceProvider).submitContact(
           request.payload,
           lang: request.lang,
         );
@@ -1301,7 +1541,7 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     }
     request.onSynced?.call();
     if (_isStale(token)) return;
-    state = state.asSent(request.resolvedSummary);
+    state = state.asSent(request.resolvedSummary, true);
   }
 
   Future<void> _queueOfflineSubmission(

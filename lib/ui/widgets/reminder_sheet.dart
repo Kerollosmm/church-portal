@@ -8,12 +8,16 @@ import '../../core/launch.dart';
 import '../../core/l10n.dart';
 import '../../core/push_env.dart';
 import '../../core/theme.dart';
+import '../../core/web_push_bridge.dart';
 import '../../data/error_reporting.dart';
 import '../../data/reminder_store.dart';
 import '../../data/web_push_repository.dart' deferred as web_push;
+import '../../domain/bidi.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/calendar_ics.dart';
+import '../../domain/features.dart' show Sections;
 import '../../domain/push.dart';
+import '../../domain/reminder_reconciliation.dart';
 import '../../domain/reminders.dart';
 import '../../domain/time_format.dart';
 import '../../state/notify_providers.dart';
@@ -71,6 +75,10 @@ const Map<String, List<String>> reminderSheetStrings = {
   'remindOpenNotificationsBtn': ['إعدادات الإشعارات', 'Notification settings'],
   'remindDeletedMsg': ['تم حذف التذكير', 'Reminder removed'],
   'remindUndoAction': ['تراجع', 'Undo'],
+  'remindStatusMoved': ['تغيّر الموعد', 'Time changed'],
+  'remindStatusChanged': ['استُبدل أو أُلغي', 'Superseded / changed'],
+  'remindStatusPaused': ['متوقف مؤقتًا', 'Paused'],
+  'remindStatusExpired': ['منتهٍ', 'Expired'],
 };
 
 /// Preloads the deferred web-push library outside `FakeAsync` test zones.
@@ -800,7 +808,8 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     setState(() => _enabling = true);
 
     try {
-      final granted = await _ensurePermissionGranted(pushEnv);
+      final bridge = ref.read(webPushBridgeProvider);
+      final granted = await _ensurePermissionGranted(bridge);
       if (!mounted || !context.mounted) return;
       if (!granted) {
         setState(() => _enabling = false);
@@ -827,6 +836,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
       final outcome = await _syncAfterReminderSaved(
         web: web,
         pushEnv: pushEnv,
+        bridge: bridge,
         pushSettings: currentPushSettings,
         lang: lang,
       );
@@ -846,9 +856,9 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     }
   }
 
-  Future<bool> _ensurePermissionGranted(PushEnv pushEnv) async {
+  Future<bool> _ensurePermissionGranted(WebPushBridge bridge) async {
     if (ref.read(pushPermissionProvider) == 'granted') return true;
-    final res = await pushEnv.requestPermission();
+    final res = await bridge.requestPermission();
     if (mounted) ref.invalidate(pushPermissionProvider);
     return res == 'granted';
   }
@@ -883,6 +893,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
   Future<_ReminderWebSyncOutcome> _syncAfterReminderSaved({
     required bool web,
     required PushEnv pushEnv,
+    required WebPushBridge bridge,
     required PushSettings pushSettings,
     required String lang,
   }) async {
@@ -893,6 +904,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     try {
       return await _syncWebPushOnEnable(
         pushEnv,
+        bridge,
         pushSettings,
         lang: lang,
       );
@@ -904,9 +916,10 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
 
   Future<bool> _ensureWebToken(
     PushEnv pushEnv,
+    WebPushBridge bridge,
     PushSettings pushSettings,
   ) async {
-    final repo = web_push.WebPushRepository.sharedFor(pushEnv, now: _readLiveNow);
+    final repo = web_push.WebPushRepository.sharedFor(pushEnv, bridge: bridge, now: _readLiveNow);
     if (repo.syncedToken != null) return true;
     if (pushSettings.vapidKey.trim().isEmpty) return false;
     final token = await repo.enable(vapidKey: pushSettings.vapidKey);
@@ -925,6 +938,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
 
   Future<_ReminderWebSyncOutcome> _syncWebPushOnEnable(
     PushEnv pushEnv,
+    WebPushBridge bridge,
     PushSettings pushSettings, {
     required String lang,
   }) async {
@@ -941,7 +955,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
           ? _ReminderWebSyncOutcome.dismissed
           : _ReminderWebSyncOutcome.enableFailed;
     }
-    final repo = web_push.WebPushRepository.sharedFor(pushEnv, now: _readLiveNow);
+    final repo = web_push.WebPushRepository.sharedFor(pushEnv, bridge: bridge, now: _readLiveNow);
     if (!repo.canWriteInEnvironment) return _ReminderWebSyncOutcome.ok;
     final hadTokenBefore = repo.syncedToken != null;
 
@@ -952,18 +966,13 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
       prefs = prefs.copyWith(lang: lang);
     }
 
-    if (!await _ensureWebToken(pushEnv, pushSettings)) {
+    if (!await _ensureWebToken(pushEnv, bridge, pushSettings)) {
       return _ReminderWebSyncOutcome.enableFailed;
     }
 
     final livePrefs = _readLivePrefs(fallback: prefs);
     if (!hadTokenBefore && livePrefs.types.isNotEmpty) {
-      unawaited(pushEnv.syncQuietHours(
-        enabled: livePrefs.quietHoursEnabled,
-        start: livePrefs.quiet.from,
-        end: livePrefs.quiet.to,
-        remindersRespectQuietHours: livePrefs.remindersRespectQuietHours,
-      ));
+      unawaited(bridge.syncQuietHours(livePrefs));
     }
 
     final liveReminders = _readLiveReminders(fallback: fallbackReminders);
@@ -978,8 +987,25 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
 
 enum _ReminderWebSyncOutcome { ok, syncPendingRetry, enableFailed, dismissed }
 
-int _remindersStateKey(List<Reminder> list, DateTime now) => Object.hashAll([
-      for (final r in list) Object.hash(r.id, r.isExpired(now), r.nextFireTime(now).millisecondsSinceEpoch, r.nextStartsAt(now).millisecondsSinceEpoch),
+DateTime _effectiveReminderStartsAt(ReconciledItem item, DateTime now) {
+  if (item.state == ReminderState.moved && item.newStartsAt != null) {
+    return item.newStartsAt!;
+  }
+  return item.reminder.nextStartsAt(now);
+}
+
+DateTime _effectiveReminderFireTime(ReconciledItem item, DateTime now) =>
+    _effectiveReminderStartsAt(item, now).subtract(Duration(minutes: item.reminder.lead));
+
+int _remindersStateKey(LiveReminderReconciliation live, DateTime now) => Object.hashAll([
+      for (final item in live.reconciled.items)
+        Object.hash(
+          item.reminder.id,
+          item.state,
+          live.isPaused(item.reminder),
+          _effectiveReminderStartsAt(item, now).millisecondsSinceEpoch,
+          _effectiveReminderFireTime(item, now).millisecondsSinceEpoch,
+        ),
     ]);
 
 /// The «تذكيراتي» list widget embedded into /notifications (ADR-057).
@@ -1009,13 +1035,58 @@ class MyRemindersSection extends ConsumerWidget {
       );
     }
 
-    ref.watch(nowProvider.select((n) => _remindersStateKey(rawReminders, n.value ?? DateTime.now())));
-    final now = ref.read(nowProvider).value ?? DateTime.now();
-    // Sorted by next fire time (a recurring reminder by its next occurrence).
-    final reminders = List<Reminder>.of(rawReminders)
-      ..sort((a, b) => a.nextFireTime(now).compareTo(b.nextFireTime(now)));
+    final liturgiesAsync = ref.watch(liturgiesProvider);
+    final seasonsAsync = ref.watch(seasonsProvider);
+    final meetingsAsync = ref.watch(meetingsProvider);
+    final liturgies = liturgiesAsync.value ?? const [];
+    final seasons = seasonsAsync.value ?? const [];
+    final meetings = meetingsAsync.value ?? const [];
+    final liturgiesLoaded = liturgiesAsync.hasValue;
+    final meetingsLoaded = meetingsAsync.hasValue;
+    ref.watch(featuresProvider.select((f) => (
+          f.dayEvents,
+          f.seasonPreset,
+          f.sections[Sections.meetings],
+        )));
+    final fallbackFeatures = ref.watch(featuresProvider);
+    final features = ref.watch(featuresStreamProvider).value ?? fallbackFeatures;
 
-    final hasExpired = reminders.any((r) => r.isExpired(now));
+    ref.watch(nowProvider.select((n) {
+      final t = n.value ?? DateTime.now();
+      final live = reconcileLiveReminders(
+        reminders: rawReminders,
+        now: t,
+        liturgies: liturgies,
+        seasons: seasons,
+        meetings: meetings,
+        features: features,
+        liturgiesLoaded: liturgiesLoaded,
+        meetingsLoaded: meetingsLoaded,
+      );
+      return _remindersStateKey(live, t);
+    }));
+    final now = ref.read(nowProvider).value ?? DateTime.now();
+
+    final live = reconcileLiveReminders(
+      reminders: rawReminders,
+      now: now,
+      liturgies: liturgies,
+      seasons: seasons,
+      meetings: meetings,
+      features: features,
+      liturgiesLoaded: liturgiesLoaded,
+      meetingsLoaded: meetingsLoaded,
+    );
+
+    // Pair each reconciled item with its original stored reminder so editing
+    // replaces the stored record while opening with the reconciled startsAt.
+    final entries = [
+      for (var i = 0; i < live.reconciled.items.length; i++)
+        (item: live.reconciled.items[i], original: rawReminders[i]),
+    ]..sort((a, b) => _effectiveReminderFireTime(a.item, now)
+        .compareTo(_effectiveReminderFireTime(b.item, now)));
+
+    final hasExpired = live.reconciled.expired.isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1032,7 +1103,11 @@ class MyRemindersSection extends ConsumerWidget {
             ),
             if (hasExpired)
               TextButton(
-                onPressed: () => ref.read(userRemindersProvider.notifier).clearExpired(ref.read(nowProvider).value ?? DateTime.now()),
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: () => ref.read(userRemindersProvider.notifier).clearExpired(
+                      ref.read(nowProvider).value ?? DateTime.now(),
+                      only: live.reconciled.expired,
+                    ),
                 child: Text(context.tr('myRemindersClearExpired'), style: TextStyle(color: pal.primary)),
               ),
           ],
@@ -1041,22 +1116,59 @@ class MyRemindersSection extends ConsumerWidget {
         ListView.separated(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          itemCount: reminders.length,
+          itemCount: entries.length,
           separatorBuilder: (ctx, i) => const SizedBox(height: 8),
           itemBuilder: (ctx, i) {
-            final r = reminders[i];
-            final expired = r.isExpired(now);
+            final entry = entries[i];
+            final item = entry.item;
+            final original = entry.original;
+            final r = item.reminder;
+            final state = item.state;
+            final paused = state == ReminderState.changed && live.isPaused(original);
+            final expired = state == ReminderState.expired;
+            final inactive = expired || paused || state == ReminderState.changed;
             final title = context.pick(r.title['ar'] ?? '', r.title['en'] ?? '');
             final lead = leadLabel(r.lead, context.isAr ? 'ar' : 'en');
-            // Cairo wall time of the next occurrence (a recurring reminder
-            // rolls forward weekly; the stored instant is UTC).
-            final cairoStartsAt = CairoTime.fromInstant(r.nextStartsAt(now));
-            final dateStr = formatDate(cairoStartsAt, arabic: context.isAr);
-            final hm = '${cairoStartsAt.hour.toString().padLeft(2, '0')}:${cairoStartsAt.minute.toString().padLeft(2, '0')}';
-            final timeStr = context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm);
+
+            final effectiveStartsAt = _effectiveReminderStartsAt(item, now);
+            final cairoStartsAt = CairoTime.fromInstant(effectiveStartsAt);
+            final dateStr = formatWesternBidi(formatDate(cairoStartsAt, arabic: context.isAr));
+            final hm =
+                '${cairoStartsAt.hour.toString().padLeft(2, '0')}:${cairoStartsAt.minute.toString().padLeft(2, '0')}';
+            final timeStr = formatWesternBidi(context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm));
+
+            final IconData leadingIcon;
+            final Color leadingColor;
+            String? statusBadgeText;
+            Color? statusBadgeTint;
+
+            if (expired) {
+              leadingIcon = Icons.event_busy;
+              leadingColor = pal.muted;
+              statusBadgeText = context.tr('remindStatusExpired');
+              statusBadgeTint = pal.muted;
+            } else if (paused) {
+              leadingIcon = Icons.pause_circle_outline;
+              leadingColor = pal.muted;
+              statusBadgeText = context.tr('remindStatusPaused');
+              statusBadgeTint = pal.muted;
+            } else if (state == ReminderState.changed) {
+              leadingIcon = Icons.warning_amber_rounded;
+              leadingColor = pal.alert;
+              statusBadgeText = context.tr('remindStatusChanged');
+              statusBadgeTint = pal.alert;
+            } else if (state == ReminderState.moved) {
+              leadingIcon = Icons.schedule;
+              leadingColor = pal.goldText;
+              statusBadgeText = context.tr('remindStatusMoved');
+              statusBadgeTint = pal.goldText;
+            } else {
+              leadingIcon = Icons.alarm;
+              leadingColor = pal.goldText;
+            }
 
             return Dismissible(
-              key: Key(r.id),
+              key: Key(original.id),
               direction: DismissDirection.endToStart,
               background: Container(
                 alignment: AlignmentDirectional.centerEnd,
@@ -1067,7 +1179,7 @@ class MyRemindersSection extends ConsumerWidget {
                 ),
                 child: Icon(Icons.delete_outline, color: pal.onPrimary),
               ),
-              onDismissed: (_) => _removeWithUndo(context, ref, r),
+              onDismissed: (_) => _removeWithUndo(context, ref, original),
               child: Material(
                 color: pal.surface,
                 shape: RoundedRectangleBorder(
@@ -1076,61 +1188,96 @@ class MyRemindersSection extends ConsumerWidget {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
-                  onTap: () => showReminderSheet(
-                    context,
-                    eventKey: r.eventKey,
-                    occurrence: r.occurrence,
-                    title: r.title,
-                    startsAt: r.nextStartsAt(now),
-                    recurring: r.every,
-                    existing: r,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                      children: [
-                        Icon(
-                          expired ? Icons.event_busy : Icons.alarm,
-                          color: expired ? pal.muted : pal.goldText,
-                          size: 24,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                title.isNotEmpty ? title : r.eventKey,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14.5,
-                                  color: expired ? pal.muted : pal.ink,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '$dateStr • $timeStr • $lead',
-                                style: TextStyle(fontSize: 12.5, color: pal.muted),
-                              ),
-                              if (r.every)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 4),
-                                  child: Text(
-                                    context.tr('remindOccurrenceEvery'),
-                                    style: TextStyle(fontSize: 12, color: pal.goldText, fontWeight: FontWeight.bold),
+                  onTap: () {
+                    final effectiveOccurrence = (!original.every &&
+                            state == ReminderState.moved &&
+                            original.occurrence != null)
+                        ? isoDate(cairoStartsAt)
+                        : original.occurrence;
+                    showReminderSheet(
+                      context,
+                      eventKey: original.eventKey,
+                      occurrence: effectiveOccurrence,
+                      title: original.title,
+                      startsAt: effectiveStartsAt,
+                      recurring: original.every,
+                      existing: original,
+                    );
+                  },
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          Icon(
+                            leadingIcon,
+                            color: leadingColor,
+                            size: 24,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  title.isNotEmpty ? title : original.eventKey,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14.5,
+                                    color: inactive ? pal.muted : pal.ink,
                                   ),
                                 ),
-                            ],
+                                const SizedBox(height: 4),
+                                Text(
+                                  '$dateStr • $timeStr • $lead',
+                                  style: TextStyle(fontSize: 12.5, color: pal.muted),
+                                ),
+                                if (original.every || statusBadgeText != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 6),
+                                    child: Wrap(
+                                      spacing: 8,
+                                      runSpacing: 4,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      children: [
+                                        if (statusBadgeText != null && statusBadgeTint != null)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                            decoration: pal.pillDecoration(statusBadgeTint, bordered: true),
+                                            child: Text(
+                                              statusBadgeText,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: pal.pillForeground(statusBadgeTint),
+                                              ),
+                                            ),
+                                          ),
+                                        if (original.every)
+                                          Text(
+                                            context.tr('remindOccurrenceEvery'),
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: inactive ? pal.muted : pal.goldText,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete_outline, size: 20),
-                          color: pal.muted,
-                          tooltip: context.tr('remindCancelButton'),
-                          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                          onPressed: () => _removeWithUndo(context, ref, r),
-                        ),
-                      ],
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline, size: 20),
+                            color: pal.muted,
+                            tooltip: context.tr('remindCancelButton'),
+                            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                            onPressed: () => _removeWithUndo(context, ref, original),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

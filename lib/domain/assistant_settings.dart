@@ -287,10 +287,15 @@ class AssistantSettings {
   final String welcomeAr, welcomeEn;
 
   /// Suggested questions, one per line. Shown only when [showSuggestions]
-  /// is on; there are no built-in fallbacks.
+  /// is on; when [showSuggestions] is false all starter chips are hidden on
+  /// `/ask`, and when it is true with no visible custom questions
+  /// `AssistantPage` falls back to `defaultAssistantSuggestions(...)`.
   final String suggestionsAr, suggestionsEn;
 
-  /// "Show suggested questions" (default off).
+  /// "Show suggested questions" (default off). When false, hides all starter
+  /// chips on `/ask`; when true, shows custom section-filtered questions or
+  /// falls back in `AssistantPage` to `defaultAssistantSuggestions(...)` when
+  /// none are visible.
   final bool showSuggestions;
 
   /// Shown (before the search and contact links) for faith / church questions
@@ -454,7 +459,10 @@ class AssistantSettings {
   /// '' = the app's built-in welcome text.
   String welcome(bool arabic) => arabic ? welcomeAr : welcomeEn;
 
-  /// The chips the page shows: none unless [showSuggestions] is on. With
+  /// The admin-configured chips: none when [showSuggestions] is false (which
+  /// hides all starter chips on `/ask`). When [showSuggestions] is true,
+  /// returns the custom section-filtered questions; if none are visible,
+  /// `AssistantPage` falls back to `defaultAssistantSuggestions(...)`. With
   /// [enabled], a suggestion about a switched-off section is dropped
   /// ([topicSections], ADR-051 issue 7), like the allowed topics.
   List<String> visibleSuggestions(bool arabic, [bool Function(String section)? enabled]) => showSuggestions

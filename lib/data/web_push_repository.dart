@@ -9,9 +9,12 @@ import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
 import '../core/push_env.dart';
+import '../core/web_push_bridge.dart';
 import '../domain/push.dart';
 import '../domain/reminders.dart';
 import '../firebase_options.dart';
+
+export '../core/web_push_bridge.dart' show PlatformWebPushBridge, WebPushBridge, webPushBridgeProvider;
 
 typedef BatchWriterFn = Future<void> Function(
   String qid,
@@ -82,18 +85,28 @@ class WebPushRepository {
 
   static WebPushRepository? _sharedInstance;
   static PushEnv? _sharedEnv;
+  static WebPushBridge? _sharedBridge;
 
   /// Returns a shared repository coordinated for [env] so [AppShell] and
   /// [NotificationsPage] serialize flushes and localStorage writes safely.
-  static WebPushRepository sharedFor(PushEnv env, {DateTime Function()? now}) {
+  static WebPushRepository sharedFor(
+    PushEnv env, {
+    WebPushBridge? bridge,
+    DateTime Function()? now,
+  }) {
+    final resolvedBridge = bridge ?? const PlatformWebPushBridge();
     final existing = _sharedInstance;
-    if (existing != null && !existing._disposed && identical(_sharedEnv, env)) {
+    if (existing != null &&
+        !existing._disposed &&
+        identical(_sharedEnv, env) &&
+        identical(_sharedBridge, resolvedBridge)) {
       if (now != null) existing._now = now;
       return existing;
     }
-    final created = WebPushRepository(pushEnv: env, now: now);
+    final created = WebPushRepository(pushEnv: env, bridge: resolvedBridge, now: now);
     _sharedInstance = created;
     _sharedEnv = env;
+    _sharedBridge = resolvedBridge;
     return created;
   }
 
@@ -104,6 +117,7 @@ class WebPushRepository {
   static const String _legacyTestPushTopicStorageKey = 'church_portal_test_push_topic';
 
   final PushEnv pushEnv;
+  final WebPushBridge bridge;
   final BatchWriterFn? _batchWriter;
   final Future<DateTime> Function()? _fetchServerDate;
   final http.Client? _httpClient;
@@ -134,6 +148,7 @@ class WebPushRepository {
 
   WebPushRepository({
     PushEnv? pushEnv,
+    WebPushBridge? bridge,
     FirebaseFirestore? firestore,
     BatchWriterFn? batchWriter,
     this._fetchServerDate,
@@ -144,6 +159,7 @@ class WebPushRepository {
     this.retryBaseDelay = const Duration(seconds: 15),
     this.httpRetryDelay = const Duration(milliseconds: 500),
   })  : pushEnv = pushEnv ?? const PlatformPushEnv(),
+        bridge = bridge ?? const PlatformWebPushBridge(),
         _batchWriter = batchWriter ?? debugBatchWriter,
         _workerUrl = (workerUrl ?? AppConfig.resolvedPushQueueWorkerUrl).trim(),
         _now = now ?? DateTime.now {
@@ -228,10 +244,10 @@ class WebPushRepository {
     Map<String, dynamic>? firebaseConfig,
   }) async {
     final cfg = firebaseConfig ?? defaultWebFirebaseConfig();
-    final token = await pushEnv.enableAndGetToken(
+    final token = await bridge.enableAndGetToken((
       vapidKey: vapidKey,
       firebaseConfig: cfg,
-    );
+    ));
     if (token != null && token.isNotEmpty) {
       _syncedToken = token;
       _pendingSync = true;
@@ -478,10 +494,10 @@ class WebPushRepository {
 
     final prefsVersionBefore = _prefsVersion;
     final cfg = firebaseConfig ?? defaultWebFirebaseConfig();
-    final freshToken = await pushEnv.getWebToken(
+    final freshToken = await bridge.getWebToken((
       vapidKey: vapidKey,
       firebaseConfig: cfg,
-    );
+    ));
 
     if (freshToken == null || freshToken.isEmpty) return;
     final oldToken = _syncedToken;
@@ -527,7 +543,7 @@ class WebPushRepository {
       }
 
       final cfg = firebaseConfig ?? defaultWebFirebaseConfig();
-      await pushEnv.deleteWebToken(firebaseConfig: cfg);
+      await bridge.deleteWebToken(firebaseConfig: cfg);
     }
 
     _syncedToken = null;
@@ -720,11 +736,11 @@ class WebPushRepository {
   }
 
   Future<bool> showTestNotification({String? title, String? body, String? link}) =>
-      pushEnv.showSwTestNotification(title: title, body: body, link: link);
+      bridge.showSwTestNotification((title: title, body: body, link: link));
 
-  Future<List<WebInboxItem>> getInbox() => pushEnv.readInbox();
+  Future<List<WebInboxItem>> getInbox() => bridge.readInbox();
 
-  Future<bool> clearInbox() => pushEnv.clearInbox();
+  Future<bool> clearInbox() => bridge.clearInbox();
 
   Future<bool> setQuietHours({
     required bool enabled,
@@ -732,12 +748,12 @@ class WebPushRepository {
     required String end,
     bool remindersRespectQuietHours = false,
   }) =>
-      pushEnv.syncQuietHours(
-        enabled: enabled,
-        start: start,
-        end: end,
+      bridge.syncQuietHours(PushPrefs(
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        quietHoursEnabled: enabled,
+        quiet: QuietHours(from: start, to: end),
         remindersRespectQuietHours: remindersRespectQuietHours,
-      );
+      ));
 
   /// Cancels any active debounce or retry timers owned by this repository.
   void dispose() {

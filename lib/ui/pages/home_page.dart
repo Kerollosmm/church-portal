@@ -22,9 +22,8 @@ import '../widgets/a11y.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/coptic_cross.dart' show ChurchSeal;
+import '../widgets/home_deferred_slots.dart';
 import '../widgets/item_image.dart';
-import '../widgets/map_embed.dart';
-import '../widgets/milestone_card.dart';
 import '../widgets/golden.dart';
 import '../widgets/poster_system.dart';
 import '../widgets/today_widgets.dart';
@@ -146,7 +145,14 @@ class HomePage extends ConsumerWidget {
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _HomeSectionHeader(title: context.tr('location'), accent: context.tr('accentLocation')),
           if (s != null)
-            ChurchMap(settings: s)
+            _DeferredHomeSection(
+              storageKey: 'map',
+              placeholder: const PosterStateCard.loading(skeletonHeight: 300),
+              builder: (_) => buildDeferredChurchMap(
+                settings: s,
+                loadingPlaceholder: const PosterStateCard.loading(skeletonHeight: 300),
+              ),
+            )
           else if (settings.hasError)
             _HomeErrorCard(
               key: const Key('homeMapError'),
@@ -405,8 +411,10 @@ class _MilestonesBlock extends StatelessWidget {
               retry: milestonesProvider,
               isEmpty: (d) => d.isEmpty,
               loading: const PosterStateCard.loading(lineCount: 3, skeletonHeight: 120),
-              builder: (context, items) => ResponsiveGrid(
-                children: [for (final m in items) MilestoneCard(m, key: ValueKey('homeMilestone-${m.id}'))],
+              builder: (context, items) => buildDeferredMilestoneGrid(
+                items: items,
+                gridBuilder: (children) => ResponsiveGrid(children: children),
+                loadingPlaceholder: const PosterStateCard.loading(lineCount: 3, skeletonHeight: 120),
               ),
             ),
           ),
@@ -550,13 +558,7 @@ class _DirectoryWithCustom extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final customNow = ref.watch(customScheduleNowProvider);
-    final customCats = publicNonEmptyCategories(
-      ref.watch(categoriesProvider).value ?? const [],
-      ref.watch(entriesProvider).value ?? const [],
-      features.enabled(Sections.customPages) ? (ref.watch(customPagesProvider).value ?? const []) : const [],
-      now: customNow,
-    );
+    final customCats = ref.watch(publicNonEmptyCategoriesProvider).value ?? const <CustomCategory>[];
     final cards = [
       ...builtIn,
       for (final c in customCats)
@@ -650,22 +652,12 @@ class _AnnouncementBanner extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final text = localProseDigits(context, context.pick(features.bannerAr, features.bannerEn));
     final rawLink = features.bannerLink.trim();
-    final canonicalPath = isInternalAppLink(rawLink) ? canonicalRoute(rawLink) : null;
-    final pages = canonicalPath != null &&
-            canonicalPath.startsWith('/page/') &&
-            features.enabled(Sections.customPages)
-        ? ref.watch(customPagesProvider).value
-        : null;
-    final categories = canonicalPath != null &&
-            canonicalPath.startsWith('/section/') &&
-            features.enabled(Sections.customSections)
-        ? ref.watch(categoriesProvider).value
-        : null;
+    final slugs = watchCustomLinkSlugs(ref, features, [rawLink]);
     final link = resolvePublicLink(
           rawLink,
           features: features,
-          pages: pages,
-          categories: categories,
+          pageSlugs: slugs.pageSlugs,
+          categorySlugs: slugs.categorySlugs,
         ) ??
         '';
     final pal = context.pal;
@@ -983,7 +975,7 @@ class _PatronsTeaserContent extends ConsumerWidget {
         DetailKind.saint,
         saint.id,
         saint.details,
-        hasContent: hasBio || itemHasDetailOnlyContent(saint),
+        hasContent: hasBio || itemDetailsHasDetailOnlyContent(saint.details),
       );
       final hasAdminImage = f.showImages && saint.image != null;
       final painting = hasAdminImage ? null : ArtAssets.paintingForSaint(saint.id);

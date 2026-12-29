@@ -45,17 +45,24 @@ SeasonMode? classifyActiveSeasonsMode(Iterable<Season> seasons) {
   return _modePrecedence.cast<SeasonMode?>().firstWhere(modes.contains, orElse: () => null);
 }
 
+/// Inclusive Cairo calendar end date derived from an exclusive half-open
+/// `endsAt` bound.
+///
+/// Any instant matching Cairo's start of day for its calendar date (including
+/// `01:00 EEST` on Egypt's April DST spring-forward Friday when `00:00`–`00:59`
+/// does not exist) belongs to the end of the preceding Cairo calendar day; any
+/// later instant on that day keeps that calendar day.
+DateTime inclusiveSeasonEndDate(DateTime endsAt) {
+  final c = CairoTime.fromInstant(endsAt);
+  final isStartOfDay = c.isAtSameMomentAs(CairoTime.startOfDay(c));
+  return DateTime(c.year, c.month, isStartOfDay ? c.day - 1 : c.day);
+}
+
 /// Inclusive Cairo calendar end date derived from a season's half-open
 /// `[startsAt, endsAt)` window.
-///
-/// Exact Cairo midnight (`00:00:00.000`) belongs to the end of the previous
-/// Cairo calendar day; any later time on that day keeps that calendar day.
 DateTime? seasonInclusiveEndDate(Season season) {
   final end = season.endsAt;
-  if (end == null) return null;
-  final c = CairoTime.fromInstant(end);
-  final isMidnight = (c.hour | c.minute | c.second | c.millisecond | c.microsecond) == 0;
-  return DateTime(c.year, c.month, isMidnight ? c.day - 1 : c.day);
+  return end == null ? null : inclusiveSeasonEndDate(end);
 }
 
 /// Calendar / reminder recurrence upper bound for [liturgy].
@@ -120,12 +127,21 @@ Season? _resolveParentSeason(Liturgy liturgy, Iterable<Season> seasons, {DateTim
 List<int> _sortedDistinctWeekdays(Iterable<int> weekdays) =>
     _validWeekdays(weekdays).toList()..sort();
 
-bool _isContiguous(List<int> sorted) =>
+bool isContiguousWeekdays(List<int> sorted) =>
     sorted.length >= 3 && sorted.last - sorted.first == sorted.length - 1;
 
-List<int> _combinedReplaceWeekdays(Iterable<Season> seasons) => _sortedDistinctWeekdays(
+List<int> combinedReplaceWeekdays(Iterable<Season> seasons) => _sortedDistinctWeekdays(
       seasons.where((s) => !s.replacesRegular).expand((s) => s.replaceWeekdays),
     );
+
+String _pickSeasonName(Season s, {required bool arabic}) {
+  final primary = arabic ? s.nameAr : s.nameEn;
+  final fallback = arabic ? s.nameEn : s.nameAr;
+  return primary.isNotEmpty ? primary : fallback;
+}
+
+String joinSeasonNames(Iterable<Season> seasons, {required bool arabic}) =>
+    seasons.map((s) => _pickSeasonName(s, arabic: arabic)).where((n) => n.isNotEmpty).join(arabic ? '، ' : ', ');
 
 class _SeasonFormatter {
   const _SeasonFormatter({required this.arabic});
@@ -144,78 +160,24 @@ class _SeasonFormatter {
     return '${names.sublist(0, names.length - 1).join(', ')}, and ${names.last}';
   }
 
-  String formatTwoBounds(DateTime start, DateTime end) {
-    final sameYear = start.year == end.year;
-    final from = sameYear ? formatDayMonth(start, arabic: arabic) : formatDate(start, arabic: arabic);
-    final to = sameYear ? formatDayMonth(end, arabic: arabic) : formatDate(end, arabic: arabic);
-    return from == to ? from : '$from – $to';
-  }
-
-  String pickSeasonName(Season s) {
-    final primary = arabic ? s.nameAr : s.nameEn;
-    final fallback = arabic ? s.nameEn : s.nameAr;
-    return primary.isNotEmpty ? primary : fallback;
-  }
-
-  String joinSeasonNames(Iterable<Season> seasons) =>
-      seasons.map(pickSeasonName).where((n) => n.isNotEmpty).join(arabic ? '، ' : ', ');
-
   String fullPauseCardLabel(List<Season> seasons) {
-    final names = joinSeasonNames(seasons);
+    final names = joinSeasonNames(seasons, arabic: arabic);
     return arabic ? '$names — تتوقف القداسات المعتادة' : '$names — Regular masses paused';
   }
 
   String additiveCardLabel(List<Season> seasons) {
-    final names = joinSeasonNames(seasons);
+    final names = joinSeasonNames(seasons, arabic: arabic);
     return arabic ? '$names — بجانب القداسات المعتادة' : '$names — Alongside regular masses';
   }
 
   String weekdayShiftCardLabel(List<Season> seasons) {
-    final names = joinSeasonNames(seasons);
-    final shifted = _combinedReplaceWeekdays(seasons);
+    final names = joinSeasonNames(seasons, arabic: arabic);
+    final shifted = combinedReplaceWeekdays(seasons);
     if (shifted.isEmpty) {
       return arabic ? '$names — تتغير بعض الأيام المعتادة' : '$names — Selected days shifted';
     }
     final daysText = formatWeekdayList(shifted, arabic: arabic);
     return arabic ? '$names — جدول موسمي ($daysText)' : '$names — Shifted schedule ($daysText)';
-  }
-
-  String bannerHeader(List<Season> seasons) {
-    final names = joinSeasonNames(seasons);
-    final range = seasons.length == 1 ? formatSeasonDateRange(seasons.first, arabic: arabic) : '';
-    return range.isEmpty ? names : '$names ($range)';
-  }
-
-  String fullPauseBannerText(List<Season> seasons) {
-    final header = bannerHeader(seasons);
-    return arabic
-        ? '$header: تتوقف جميع القداسات المعتادة خلال هذا الموسم وتُقام صلوات الموسم فقط.'
-        : '$header: All regular masses are paused during this season; only seasonal services are held.';
-  }
-
-  String additiveBannerText(List<Season> seasons) {
-    final header = bannerHeader(seasons);
-    return arabic
-        ? '$header: تُقام صلوات هذا الموسم بجانب جدول القداسات الأسبوعي المعتاد.'
-        : '$header: Seasonal services run alongside the regular weekly mass schedule.';
-  }
-
-  String weekdayShiftBannerText(List<Season> seasons) {
-    final header = bannerHeader(seasons);
-    final shifted = _combinedReplaceWeekdays(seasons);
-    if (shifted.isEmpty) {
-      return arabic
-          ? '$header: تتغير مواعيد القداسات في أيام محددة، وتستمر القداسات المعتادة في باقي الأيام.'
-          : '$header: Mass times shift on selected feast dates, while regular masses continue on other days.';
-    }
-    final shiftedText = formatWeekdayList(shifted, arabic: arabic);
-    final remaining = List.generate(7, (i) => i + 1).where((w) => !shifted.contains(w));
-    final remainingText = formatWeekdayList(remaining, arabic: arabic);
-    if (arabic) {
-      final prep = _isContiguous(shifted) ? 'من' : 'في أيام';
-      return '$header: تتغير مواعيد القداسات $prep $shiftedText، وتستمر قداسات $remainingText المعتادة.';
-    }
-    return '$header: Mass times shift on $shiftedText, while regular $remainingText masses continue.';
   }
 }
 
@@ -227,20 +189,9 @@ String formatWeekdayList(Iterable<int> weekdays, {required bool arabic}) {
   if (sorted.isEmpty) return '';
   if (sorted.length == 1) return weekdayName(sorted.first, arabic: arabic);
   final fmt = _SeasonFormatter(arabic: arabic);
-  if (_isContiguous(sorted)) return fmt.formatContiguousWeekdays(sorted);
+  if (isContiguousWeekdays(sorted)) return fmt.formatContiguousWeekdays(sorted);
   final names = sorted.map((w) => weekdayName(w, arabic: arabic)).toList();
   return fmt.joinWeekdayNames(names);
-}
-
-/// Formats a season's inclusive date window in Arabic or English, omitting the
-/// year when both bounds fall in the same year and omitting the range when
-/// unbounded.
-String formatSeasonDateRange(Season season, {required bool arabic}) {
-  final start = season.startsAt == null ? null : CairoTime.calendarDate(season.startsAt!);
-  final end = seasonInclusiveEndDate(season);
-  if (start != null && end != null) return _SeasonFormatter(arabic: arabic).formatTwoBounds(start, end);
-  final single = start ?? end;
-  return single == null ? '' : formatDayMonth(single, arabic: arabic);
 }
 
 /// Concise, mode-specific badge label for `NextMassCard` showing the active
@@ -254,19 +205,5 @@ String seasonModeCardLabel(Iterable<Season> activeSeasons, {required bool arabic
     SeasonMode.fullPause => fmt.fullPauseCardLabel(list),
     SeasonMode.weekdayShift => fmt.weekdayShiftCardLabel(list),
     SeasonMode.additive => fmt.additiveCardLabel(list),
-  };
-}
-
-/// Contextual Season Mode Banner sentence for `/mass-schedule`, naming the
-/// active season(s), inclusive date window, and exact schedule rule.
-String seasonModeBannerText(Iterable<Season> activeSeasons, {required bool arabic}) {
-  final list = activeSeasons.toList();
-  final mode = classifyActiveSeasonsMode(list);
-  if (mode == null) return '';
-  final fmt = _SeasonFormatter(arabic: arabic);
-  return switch (mode) {
-    SeasonMode.fullPause => fmt.fullPauseBannerText(list),
-    SeasonMode.weekdayShift => fmt.weekdayShiftBannerText(list),
-    SeasonMode.additive => fmt.additiveBannerText(list),
   };
 }

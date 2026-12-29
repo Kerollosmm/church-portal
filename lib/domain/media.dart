@@ -200,18 +200,6 @@ class MediaImage {
 
   double? get aspectRatio => (w != null && h != null && w! > 0 && h! > 0) ? w! / h! : null;
 
-  Map<String, dynamic> toMap() => {
-        'source': source,
-        if (url.isNotEmpty) 'url': url,
-        if (mediaId.isNotEmpty) 'mediaId': mediaId,
-        if (alt.isNotEmpty) 'alt': alt,
-        if (w != null) 'w': w,
-        if (h != null) 'h': h,
-      };
-
-  MediaImage copyWith({String? url, String? alt}) =>
-      MediaImage(source: source, url: url ?? this.url, mediaId: mediaId, alt: alt ?? this.alt, w: w, h: h);
-
   @override
   bool operator ==(Object other) =>
       other is MediaImage &&
@@ -301,6 +289,36 @@ String normalizeMediaUrlForStorageWithOrigin(String url, {String? currentOrigin}
   final s = url.trim();
   if (s.isEmpty) return '';
   return _extractSiteMediaPath(s, currentOrigin: currentOrigin) ?? s;
+}
+
+/// Physical pixel threshold at or below which standard `i.ytimg.com` YouTube
+/// thumbnails are rewritten to 16:9 `mqdefault.jpg` (320x180).
+const kYoutubeThumbnailDownscaleMaxPx = 480;
+
+final _youtubeThumbPathRe = RegExp(
+  r'^(/vi/[A-Za-z0-9_-]+/)(?:maxresdefault|sddefault|hqdefault)\.jpg$',
+);
+
+/// Rewrites standard `https://i.ytimg.com/vi/<video_id>/(maxresdefault|sddefault|hqdefault).jpg`
+/// URLs to 16:9 `mqdefault.jpg` (320x180) when [targetPhysicalPx] is bounded and
+/// `<= kYoutubeThumbnailDownscaleMaxPx`. Returns [url] unchanged otherwise.
+String downscaleYoutubeThumbnailUrl(String url, {int? targetPhysicalPx}) {
+  if (targetPhysicalPx == null ||
+      targetPhysicalPx <= 0 ||
+      targetPhysicalPx > kYoutubeThumbnailDownscaleMaxPx) {
+    return url;
+  }
+  final uri = Uri.tryParse(url);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host.toLowerCase() != 'i.ytimg.com' ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasPort) {
+    return url;
+  }
+  final match = _youtubeThumbPathRe.firstMatch(uri.path);
+  if (match == null) return url;
+  return uri.replace(path: '${match.group(1)}mqdefault.jpg').toString();
 }
 
 /// https URL with a host or safe relative `/media/...` path, no spaces, ≤ 500 chars

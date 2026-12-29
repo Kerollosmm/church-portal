@@ -45,6 +45,11 @@ class DeferredLoader extends StatefulWidget {
   /// [FutureBuilder] and renders [builder] synchronously on frame 0.
   final bool immediate;
 
+  /// Optional widget shown while [loadLibrary] is in flight. Defaults to a
+  /// centered [BootSafeSpinner]; inline sections can pass their skeleton card
+  /// to prevent layout shift (CLS) while the chunk downloads.
+  final Widget? loadingPlaceholder;
+
   const DeferredLoader({
     super.key,
     required this.loadLibrary,
@@ -52,6 +57,7 @@ class DeferredLoader extends StatefulWidget {
     this.fullScreen = false,
     this.source,
     this.immediate = false,
+    this.loadingPlaceholder,
   });
 
   @override
@@ -139,30 +145,32 @@ class _DeferredLoaderState extends State<DeferredLoader> {
     super.dispose();
   }
 
+  Widget _defaultLoading(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(40),
+          child: Semantics(
+            liveRegion: true,
+            label: context.tr('loadingPage'),
+            child: const BootSafeSpinner(),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     if (widget.immediate) return widget.builder(context);
     return FutureBuilder<void>(
       future: _future,
-        builder: (context, snap) {
-          if (snap.connectionState == ConnectionState.done && !snap.hasError) return widget.builder(context);
-          // A retry in flight keeps the previous error in the snapshot: show
-          // the spinner until it completes, not a second Retry button.
-          final failed = snap.connectionState == ConnectionState.done && snap.hasError;
-          final Widget placeholder = failed
-              ? Center(child: ErrorState(onRetry: _retry))
-              : Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(40),
-                    child: Semantics(
-                      liveRegion: true,
-                      label: context.tr('loadingPage'),
-                      child: const BootSafeSpinner(),
-                    ),
-                  ),
-                );
-          return widget.fullScreen ? Scaffold(body: placeholder) : placeholder;
-        },
-      );
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.done && !snap.hasError) return widget.builder(context);
+        // A retry in flight keeps the previous error in the snapshot: show
+        // the loading placeholder until it completes, not a second Retry button.
+        final failed = snap.connectionState == ConnectionState.done && snap.hasError;
+        final Widget placeholder = failed
+            ? Center(child: ErrorState(onRetry: _retry))
+            : widget.loadingPlaceholder ?? _defaultLoading(context);
+        return widget.fullScreen ? Scaffold(body: placeholder) : placeholder;
+      },
+    );
   }
 }

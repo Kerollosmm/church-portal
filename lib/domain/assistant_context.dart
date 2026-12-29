@@ -13,6 +13,7 @@ import 'models.dart';
 import 'rules.dart';
 import 'schedule.dart';
 import 'schedule_snapshot.dart';
+import 'season_preset.dart' show PresetOption, SeasonPreset;
 import 'time_format.dart';
 import 'today.dart' show SynaxariumData;
 
@@ -571,12 +572,35 @@ void _appendCommunitySections(StringBuffer b, AssistantPromptData d, tz.TZDateTi
   );
 }
 
+bool _isHideMeetingsPresetActive(SeasonPreset? preset, DateTime instant) {
+  if (preset == null || !preset.has(PresetOption.hideMeetings)) return false;
+  return preset.isStaged ? preset.seasonRunningAt(instant) : !preset.expiredAt(instant);
+}
+
+String _meetingsPausedDirective(AssistantPromptData d) {
+  final holyWeek = isHolyWeekDate(d.now);
+  final presetPause = _isHideMeetingsPresetActive(d.features.seasonPreset, d.now);
+  final reason = switch ((holyWeek, presetPause)) {
+    (true, true) => 'during Holy Week and the active church season (Cairo time)',
+    (true, false) => 'during Holy Week (Cairo time)',
+    (false, _) => 'for the active church season (Cairo time)',
+  };
+  return 'Regular Sunday school & church meetings are currently paused $reason. '
+      'Do not report regular weekly meeting times as active right now; '
+      'direct visitors to /church-education or the church office for details.';
+}
+
 void _appendMeetings(StringBuffer b, AssistantPromptData d, tz.TZDateTime cairoNow) {
   final f = d.features;
-  if (!f.enabled(Sections.meetings)) return;
+  final pausedByPreset = f.isMeetingsPausedByPresetAt(d.now);
+  if (!f.enabled(Sections.meetings) && !pausedByPreset) return;
   b
     ..writeln()
     ..writeln('## Sunday school & meetings');
+  if (isMeetingsPausedAt(d.now, preset: f.seasonPreset)) {
+    b.writeln(_meetingsPausedDirective(d));
+    return;
+  }
   for (final m in d.meetings) {
     if (m.weekday != null && !isWithinValidityDates(m.validFrom, m.validUntil, cairoNow)) continue;
     final day = m.weekday != null ? weekdayNamesEn[m.weekday!] : 'no fixed day (ask the church)';
@@ -975,16 +999,17 @@ void _appendCustomPage(StringBuffer b, CustomPage p, FeatureSettings f, _PublicS
     ..writeln('## ${_bi(p.titleAr, p.titleEn)} (page ${customPagePath(p.slug)})');
   if (sub.isNotEmpty) b.writeln(sub);
 
-  final reserved = _reserveCompactBlocks(p.blocks, f, slugs);
+  final blocks = parseCustomPageBlocks(p);
+  final reserved = _reserveCompactBlocks(blocks, f, slugs);
   var narrativeBudget = _pageTextBudget - reserved.chars;
   var emittedNarrative = 0;
-  for (var i = 0; i < p.blocks.length; i++) {
+  for (var i = 0; i < blocks.length; i++) {
     final compact = reserved.lines[i];
     if (compact != null) {
       b.writeln(compact);
       continue;
     }
-    final x = p.blocks[i];
+    final x = blocks[i];
     if (x.isEmpty || x.type == BlockTypes.image) continue;
     final sep = emittedNarrative > 0 ? 1 : 0;
     if (_isCompactStructuredBlock(x) || narrativeBudget - sep <= 0) continue;

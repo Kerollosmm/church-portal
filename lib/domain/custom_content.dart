@@ -821,6 +821,7 @@ class CustomPage implements Hideable {
   final String id, slug, titleAr, titleEn, subtitleAr, subtitleEn;
   final MediaImage? image;
   final List<PageBlock> blocks;
+  final List<Object?>? rawBlocks;
   final String placement, categoryId;
   final bool showInNav, featured;
   @override
@@ -838,6 +839,7 @@ class CustomPage implements Hideable {
     this.subtitleEn = '',
     this.image,
     this.blocks = const [],
+    this.rawBlocks,
     this.placement = '',
     this.categoryId = '',
     this.showInNav = false,
@@ -862,7 +864,7 @@ class CustomPage implements Hideable {
       subtitleAr: _s(m['subtitleAr']),
       subtitleEn: _s(m['subtitleEn']),
       image: MediaImage.fromMap(m['image']),
-      blocks: raw is List ? [for (final b in raw) ?PageBlock.fromStored(b)] : const [],
+      rawBlocks: raw is List ? List<Object?>.unmodifiable(raw) : null,
       placement: p,
       categoryId: _s(m['categoryId']),
       // Off by default: a page is reached from notices / links unless placed in nav.
@@ -885,6 +887,14 @@ class CustomPage implements Hideable {
 
   String get path => customPagePath(slug);
   bool get isUsable => isValidSlug(slug) && (titleAr.trim().isNotEmpty || titleEn.trim().isNotEmpty);
+}
+
+/// Lazily parses [CustomPage.rawBlocks] for deferred callers, falling back to
+/// [CustomPage.blocks] for in-memory fixtures and const instances.
+List<PageBlock> parseCustomPageBlocks(CustomPage page) {
+  final raw = page.rawBlocks;
+  if (raw == null) return page.blocks;
+  return [for (final b in raw) ?PageBlock.fromStored(b)];
 }
 
 /// Public custom pages (visible, usable, unique slugs, within schedule if [now]
