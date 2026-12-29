@@ -1,17 +1,53 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/admin_whatsapp.dart';
+import '../../domain/cairo_time.dart';
+import '../../domain/custom_content.dart' show canonicalRoute;
 import '../../domain/features.dart';
+import '../../domain/models.dart' show isExpiredAdminDoc;
 import '../../domain/season_schedule_templates.dart';
 import 'admin_strings.dart';
-import 'freshness_stamp.dart';
 
 /// Optional test hook overriding external `wa.me` URL launch in widget tests.
 @visibleForTesting
-Future<void> Function(String url)? debugLaunchAdminWhatsAppUrl;
+Future<bool> Function(String url)? debugLaunchAdminWhatsAppUrl;
+
+/// Builds non-blocking pre-share warning messages for an admin document in
+/// Document Editor or Collection List.
+List<String> adminDocShareWarnings(
+  BuildContext context, {
+  required String collection,
+  required Map<String, dynamic> data,
+  required FeatureSettings features,
+  required DateTime nowCairo,
+  bool unsaved = false,
+  bool? isHiddenOverride,
+}) {
+  final warnings = <String>[];
+  if (unsaved) {
+    warnings.add(context.tr('waWarnUnsaved'));
+  }
+  final hiddenOrInactive =
+      (isHiddenOverride ?? (data['visible'] == false)) || data['active'] == false;
+  if (hiddenOrInactive) {
+    warnings.add(context.tr('waWarnHiddenOrInactive'));
+  }
+  if (isExpiredAdminDoc(collection, data, CairoTime.fromInstant(nowCairo))) {
+    warnings.add(context.tr('waWarnExpired'));
+  }
+  if (collection == 'alerts') {
+    final rawLink = '${data['link'] ?? ''}'.trim();
+    final canon = canonicalRoute(rawLink);
+    if (canon != null && !features.routeEnabled(canon)) {
+      warnings.add(context.tr('waWarnDisabledRoute'));
+    }
+  }
+  return warnings;
+}
 
 /// Optional customization for [AdminWhatsAppShareSheet] (custom message
 /// formatter, initial language override, and non-blocking warning notices).
@@ -39,6 +75,7 @@ Future<void> showAdminWhatsAppShareSheet(
   AdminWhatsAppShareOptions? options,
 }) async {
   registerAdminStrings();
+  final requestedArabic = options?.initialArabic ?? item?.arabic ?? context.isAr;
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -50,11 +87,31 @@ Future<void> showAdminWhatsAppShareSheet(
       seasonHeader: seasonHeader,
       seasonItems: seasonItems,
       now: now,
-      initialArabic: options?.initialArabic ?? item?.arabic ?? context.isAr,
+      initialArabic: features.englishEnabled ? requestedArabic : true,
       feedbackContext: context,
       options: options,
     ),
   );
+}
+
+enum _InlineFeedbackKind { success, info, error }
+
+class _InlineFeedback {
+  final _InlineFeedbackKind kind;
+  final String message;
+  final String? manualCopyText;
+
+  const _InlineFeedback(this.kind, this.message, {this.manualCopyText});
+}
+
+class _PendingTemplateChange {
+  final bool nextArabic;
+  final int? nextUpcomingDays;
+
+  const _PendingTemplateChange({
+    required this.nextArabic,
+    required this.nextUpcomingDays,
+  });
 }
 
 /// Reusable deferred admin WhatsApp preview, edit, copy, and direct `wa.me`
@@ -91,13 +148,19 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
   late bool _arabic;
   int? _upcomingDays;
   late final TextEditingController _controller;
+  late String _lastGeneratedMessage;
+  bool _updatingController = false;
+  bool _actionBusy = false;
+  _InlineFeedback? _feedback;
+  _PendingTemplateChange? _pendingChange;
 
   @override
   void initState() {
     super.initState();
     registerAdminStrings();
-    _arabic = widget.initialArabic;
-    _controller = TextEditingController(text: _buildMessage());
+    _arabic = widget.features.englishEnabled ? widget.initialArabic : true;
+    _lastGeneratedMessage = _buildMessage();
+    _controller = TextEditingController(text: _lastGeneratedMessage);
     _controller.addListener(_onTextEdited);
   }
 
@@ -109,8 +172,16 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
     super.dispose();
   }
 
+  bool get _hasManualEdits => _controller.text != _lastGeneratedMessage;
+
   void _onTextEdited() {
-    if (mounted) setState(() {});
+    if (!mounted || _updatingController) return;
+    setState(() {
+      _feedback = null;
+      if (!_hasManualEdits) {
+        _pendingChange = null;
+      }
+    });
   }
 
   String _buildMessage() {
@@ -142,51 +213,147 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
 
   void _refreshMessage() {
     final next = _buildMessage();
-    _controller.value = TextEditingValue(
-      text: next,
-      selection: TextSelection.collapsed(offset: next.length),
-    );
+    _lastGeneratedMessage = next;
+    _updatingController = true;
+    try {
+      _controller.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+    } finally {
+      _updatingController = false;
+    }
   }
 
-  void _setArabic(bool arabic) {
-    if (_arabic == arabic) return;
+  void _requestTemplateChange({required bool nextArabic, required int? nextUpcomingDays}) {
+    if (!widget.features.englishEnabled && !nextArabic) return;
+    if (nextArabic == _arabic && nextUpcomingDays == _upcomingDays) {
+      if (_pendingChange != null) {
+        setState(() => _pendingChange = null);
+      }
+      return;
+    }
+    if (_hasManualEdits) {
+      setState(() {
+        _feedback = null;
+        _pendingChange = _PendingTemplateChange(
+          nextArabic: nextArabic,
+          nextUpcomingDays: nextUpcomingDays,
+        );
+      });
+      return;
+    }
     setState(() {
-      _arabic = arabic;
+      _arabic = nextArabic;
+      _upcomingDays = nextUpcomingDays;
+      _pendingChange = null;
+      _feedback = null;
       _refreshMessage();
     });
   }
 
-  void _setUpcomingDays(int? days) {
-    if (_upcomingDays == days) return;
+  void _confirmPendingChange() {
+    final pending = _pendingChange;
+    if (pending == null) return;
     setState(() {
-      _upcomingDays = days;
+      _arabic = widget.features.englishEnabled ? pending.nextArabic : true;
+      _upcomingDays = pending.nextUpcomingDays;
+      _pendingChange = null;
+      _feedback = null;
       _refreshMessage();
     });
   }
 
-  BuildContext get _snackContext =>
-      widget.feedbackContext?.mounted == true ? widget.feedbackContext! : context;
+  void _cancelPendingChange() {
+    if (_pendingChange == null) return;
+    setState(() => _pendingChange = null);
+  }
+
+  void _setArabic(bool arabic) =>
+      _requestTemplateChange(nextArabic: arabic, nextUpcomingDays: _upcomingDays);
+
+  void _setUpcomingDays(int? days) =>
+      _requestTemplateChange(nextArabic: _arabic, nextUpcomingDays: days);
+
+  Future<bool> _tryCopyToClipboard(String text) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<void> _copyText() async {
     final text = _controller.text.trim();
-    if (text.isEmpty) return;
-    await copyAdminWhatsApp(_snackContext, text: text);
+    if (text.isEmpty || _actionBusy) return;
+    setState(() {
+      _actionBusy = true;
+      _feedback = null;
+    });
+    try {
+      final copied = await _tryCopyToClipboard(text);
+      if (!mounted) return;
+      setState(() {
+        _feedback = copied
+            ? _InlineFeedback(_InlineFeedbackKind.success, context.tr('copiedWhatsApp'))
+            : _InlineFeedback(
+                _InlineFeedbackKind.error,
+                context.tr('copyWhatsAppFailed'),
+                manualCopyText: text,
+              );
+      });
+    } finally {
+      if (mounted) setState(() => _actionBusy = false);
+    }
   }
 
   Future<void> _openInWhatsApp(WhatsAppLaunchCheck check) async {
     final text = _controller.text.trim();
-    if (text.isEmpty) return;
-    if (check.exceedsLimit) {
-      await copyTextWithFeedback(
-        _snackContext,
-        text: text,
-        copiedMessage: context.tr('waFallbackCopied'),
-        copyFailedMessage: '${context.tr('copyWhatsAppFailed')}\n$text',
-      );
-      return;
+    if (text.isEmpty || _actionBusy) return;
+    setState(() {
+      _actionBusy = true;
+      _feedback = null;
+    });
+    try {
+      if (check.exceedsLimit) {
+        final copied = await _tryCopyToClipboard(text);
+        if (!mounted) return;
+        setState(() {
+          _feedback = copied
+              ? _InlineFeedback(_InlineFeedbackKind.info, context.tr('waFallbackCopied'))
+              : _InlineFeedback(
+                  _InlineFeedbackKind.error,
+                  context.tr('copyWhatsAppFailed'),
+                  manualCopyText: text,
+                );
+        });
+        return;
+      }
+      final launcher = debugLaunchAdminWhatsAppUrl ?? openUrl;
+      bool launched = false;
+      try {
+        launched = await launcher(check.uri.toString());
+      } catch (_) {
+        launched = false;
+      }
+      if (!mounted) return;
+      if (!launched) {
+        final copied = await _tryCopyToClipboard(text);
+        if (!mounted) return;
+        setState(() {
+          _feedback = copied
+              ? _InlineFeedback(_InlineFeedbackKind.info, context.tr('waLaunchBlockedCopied'))
+              : _InlineFeedback(
+                  _InlineFeedbackKind.error,
+                  context.tr('waLaunchBlockedCopyFailed'),
+                  manualCopyText: text,
+                );
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _actionBusy = false);
     }
-    final launcher = debugLaunchAdminWhatsAppUrl ?? openUrl;
-    await launcher(check.uri.toString());
   }
 
   Widget _chipButton({
@@ -216,12 +383,13 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
             selected: _arabic,
             onTap: () => _setArabic(true),
           ),
-          _chipButton(
-            key: const Key('wa-sheet-lang-en'),
-            label: context.tr('waLangEn'),
-            selected: !_arabic,
-            onTap: () => _setArabic(false),
-          ),
+          if (widget.features.englishEnabled)
+            _chipButton(
+              key: const Key('wa-sheet-lang-en'),
+              label: context.tr('waLangEn'),
+              selected: !_arabic,
+              onTap: () => _setArabic(false),
+            ),
         ],
       );
 
@@ -269,6 +437,109 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
           style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color, height: 1.4),
         ),
       );
+
+  Widget _overwriteConfirmBanner(BuildContext context) {
+    final color = context.pal.goldText;
+    return Container(
+      key: const Key('wa-sheet-overwrite-confirm'),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.55)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            context.tr('waOverwriteConfirmText'),
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color, height: 1.4),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.end,
+            children: [
+              OutlinedButton(
+                key: const Key('wa-sheet-overwrite-cancel'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: _cancelPendingChange,
+                child: Text(context.tr('waOverwriteCancel')),
+              ),
+              FilledButton(
+                key: const Key('wa-sheet-overwrite-apply'),
+                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: _confirmPendingChange,
+                child: Text(context.tr('waOverwriteApply')),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _feedbackBanner(BuildContext context, _InlineFeedback feedback) {
+    final color = switch (feedback.kind) {
+      _InlineFeedbackKind.success => context.pal.success,
+      _InlineFeedbackKind.info => context.pal.primary,
+      _InlineFeedbackKind.error => context.pal.alert,
+    };
+    final icon = switch (feedback.kind) {
+      _InlineFeedbackKind.success => Icons.check_circle_outline_rounded,
+      _InlineFeedbackKind.info => Icons.info_outline_rounded,
+      _InlineFeedbackKind.error => Icons.error_outline_rounded,
+    };
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: Container(
+        key: const Key('wa-sheet-feedback'),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: 0.55)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(icon, size: 18, color: color),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    feedback.message,
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color, height: 1.4),
+                  ),
+                ),
+              ],
+            ),
+            if (feedback.manualCopyText != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: context.pal.surface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: color.withValues(alpha: 0.35)),
+                ),
+                child: SelectableText(
+                  feedback.manualCopyText!,
+                  key: const Key('wa-sheet-manual-copy-text'),
+                  textDirection: _arabic ? TextDirection.rtl : TextDirection.ltr,
+                  style: TextStyle(fontSize: 12.5, color: context.pal.ink, height: 1.4),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget? _warningsSection(BuildContext context) {
     final warnings = widget.options?.warnings ?? const <String>[];
@@ -338,6 +609,10 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
               const SizedBox(height: 8),
               _scopeRow(context),
             ],
+            if (_pendingChange != null) ...[
+              const SizedBox(height: 8),
+              _overwriteConfirmBanner(context),
+            ],
             if (windowEmpty) ...[
               const SizedBox(height: 8),
               _noticeBanner(
@@ -370,6 +645,10 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
                 context.pal.alert,
               ),
             ],
+            if (_feedback case final fb?) ...[
+              const SizedBox(height: 10),
+              _feedbackBanner(context, fb),
+            ],
             const SizedBox(height: 12),
             Wrap(
               spacing: 10,
@@ -381,14 +660,14 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
                   style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
                   icon: const Icon(Icons.copy_rounded, size: 18),
                   label: Text(context.tr('waCopyText')),
-                  onPressed: text.isEmpty ? null : _copyText,
+                  onPressed: text.isEmpty || _actionBusy ? null : _copyText,
                 ),
                 FilledButton.icon(
                   key: const Key('wa-sheet-open-btn'),
                   style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
                   icon: const Icon(Icons.open_in_new_rounded, size: 18),
                   label: Text(context.tr('waOpenInWhatsApp')),
-                  onPressed: text.isEmpty ? null : () => _openInWhatsApp(check),
+                  onPressed: text.isEmpty || _actionBusy ? null : () => _openInWhatsApp(check),
                 ),
               ],
             ),

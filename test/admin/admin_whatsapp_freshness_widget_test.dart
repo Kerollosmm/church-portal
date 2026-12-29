@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/domain/admin_whatsapp.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/season_schedule_templates.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
+import 'package:church_portal/ui/admin/notifications_admin.dart';
 import 'package:church_portal/ui/admin/season_program_panel.dart';
 import 'package:church_portal/ui/admin/whatsapp_share_sheet.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +28,7 @@ void main() {
     launchedUrls.clear();
     debugLaunchAdminWhatsAppUrl = (url) async {
       launchedUrls.add(url);
+      return true;
     };
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
@@ -131,7 +136,22 @@ void main() {
     expect(copiedClipboard, contains('تنبيه جديد'));
     expect(copiedClipboard, contains('تفاصيل التنبيه الجديد'));
     expect(copiedClipboard, contains('https://maximos-domadios-church.web.app/mass-schedule?src=wa'));
-    expect(find.text('تم نسخ رسالة الواتساب'), findsOneWidget);
+    // Confirmation renders visibly inside admin-wa-share-sheet (not behind it in a parent SnackBar).
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('admin-wa-share-sheet')),
+        matching: find.byKey(const Key('wa-sheet-feedback')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('wa-sheet-feedback')),
+        matching: find.text('تم نسخ رسالة الواتساب'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('CollectionListScreen shows WhatsApp share for seasons when schedule enabled and hides when disabled',
@@ -449,5 +469,352 @@ void main() {
     expect(Uri.parse(launchedUrls.single).queryParameters['text'], contains('اليوم 1'));
     expect(Uri.parse(launchedUrls.single).queryParameters['text'], isNot(contains('اليوم 2')));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AdminWhatsAppShareSheet renders in-sheet launch-blocked and clipboard-failure selectable fallbacks',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    var failClipboard = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          if (failClipboard) {
+            throw PlatformException(code: 'CLIPBOARD_DENIED', message: 'denied');
+          }
+          copiedClipboard = (call.arguments as Map)['text'] as String?;
+          return null;
+        }
+        return null;
+      },
+    );
+
+    debugLaunchAdminWhatsAppUrl = (url) async {
+      launchedUrls.add(url);
+      return false;
+    };
+
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        Scaffold(
+          body: Builder(
+            builder: (ctx) => Center(
+              child: FilledButton(
+                key: const Key('open-sheet-btn'),
+                onPressed: () => showAdminWhatsAppShareSheet(
+                  ctx,
+                  features: FeatureSettings.defaults,
+                  item: const AdminShareItem(
+                    collection: 'alerts',
+                    data: {'titleAr': 'خبر عاجل', 'bodyAr': 'موعد القداس الجديد', 'active': true},
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('open-sheet-btn')));
+    await tester.pumpAndSettle();
+
+    // Blocked launch -> auto-copies to clipboard and renders inline feedback inside sheet
+    await tester.tap(find.byKey(const Key('wa-sheet-open-btn')));
+    await tester.pumpAndSettle();
+
+    expect(launchedUrls, hasLength(1));
+    expect(copiedClipboard, contains('خبر عاجل'));
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('admin-wa-share-sheet')),
+        matching: find.byKey(const Key('wa-sheet-feedback')),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(SnackBar), findsNothing);
+
+    // Editing text clears the inline feedback
+    await tester.enterText(find.byKey(const Key('wa-sheet-preview')), 'خبر عاجل معدل');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('wa-sheet-feedback')), findsNothing);
+
+    // Blocked launch + clipboard failure -> renders selectable manual-copy fallback inside sheet
+    failClipboard = true;
+    await tester.tap(find.byKey(const Key('wa-sheet-open-btn')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('admin-wa-share-sheet')),
+        matching: find.byKey(const Key('wa-sheet-manual-copy-text')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<SelectableText>(find.byKey(const Key('wa-sheet-manual-copy-text'))).data,
+      'خبر عاجل معدل',
+    );
+    expect(find.byType(SnackBar), findsNothing);
+
+    // Direct Copy failure -> also renders selectable manual-copy fallback inside sheet
+    await tester.tap(find.byKey(const Key('wa-sheet-copy-btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('wa-sheet-manual-copy-text')), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('AdminWhatsAppShareSheet hides English chip when englishEnabled is false and guards manual edits',
+      (tester) async {
+    final now = CairoTime.at(2027, 8, 7, 10 * 60);
+    final items = [
+      SeasonPrayerDraft(uid: 'd1', nameAr: 'قداس اليوم الأول', date: CairoTime.at(2027, 8, 7), start: '08:00'),
+      SeasonPrayerDraft(uid: 'd2', nameAr: 'قداس اليوم الثاني', date: CairoTime.at(2027, 8, 8), start: '08:00'),
+    ];
+
+    // 1. englishEnabled == false hides wa-sheet-lang-en and locks preview to Arabic RTL
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('en'),
+        Scaffold(
+          body: AdminWhatsAppShareSheet(
+            features: FeatureSettings.defaults.copyWith(englishEnabled: false),
+            initialArabic: false,
+            item: const AdminShareItem(
+              collection: 'alerts',
+              data: {'titleAr': 'تنبيه عربي', 'titleEn': 'English Alert', 'active': true},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('wa-sheet-lang-en')), findsNothing);
+    final previewField = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview')));
+    expect(previewField.textDirection, TextDirection.rtl);
+    expect(previewField.controller!.text, contains('تنبيه عربي'));
+
+    // 2. Manual edits trigger inline overwrite confirmation on language & scope switch
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        Scaffold(
+          body: AdminWhatsAppShareSheet(
+            features: FeatureSettings.defaults.copyWith(englishEnabled: true),
+            seasonHeader: SeasonWhatsAppHeader(
+              nameAr: 'نهضة العذراء',
+              nameEn: "St. Mary's Revival",
+              startsAt: CairoTime.at(2027, 8, 7),
+              endsAt: CairoTime.at(2027, 8, 21),
+            ),
+            seasonItems: items,
+            now: now,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Edit preview text manually
+    await tester.enterText(find.byKey(const Key('wa-sheet-preview')), 'تعديل يدوي خاص بالخادم');
+    await tester.pumpAndSettle();
+
+    // Tapping English chip must NOT erase manual edits immediately
+    await tester.tap(find.byKey(const Key('wa-sheet-lang-en')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('wa-sheet-overwrite-confirm')), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text,
+      'تعديل يدوي خاص بالخادم',
+    );
+
+    // Cancel keeps manual edits
+    await tester.tap(find.byKey(const Key('wa-sheet-overwrite-cancel')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('wa-sheet-overwrite-confirm')), findsNothing);
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text,
+      'تعديل يدوي خاص بالخادم',
+    );
+
+    // Tapping Today scope chip shows inline confirmation; confirming replaces edits
+    await tester.tap(find.byKey(const Key('wa-sheet-scope-1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('wa-sheet-overwrite-confirm')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('wa-sheet-overwrite-apply')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('wa-sheet-overwrite-confirm')), findsNothing);
+    final updated = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
+    expect(updated, contains('قداس اليوم الأول'));
+    expect(updated, isNot(contains('قداس اليوم الثاني')));
+  });
+
+  testWidgets('DocEditor and CollectionList pass unsaved, hidden/inactive, and Cairo-expired warnings and enforce busy lock',
+      (tester) async {
+    final nowCairo = CairoTime.at(2026, 12, 20, 12 * 60);
+    final expiredEnd = CairoTime.at(2026, 12, 19, 10 * 60).toUtc();
+    final alertsDef = adminCollections.firstWhere((c) => c.name == 'alerts');
+
+    // 1. CollectionList: hidden/inactive + expired alert passes non-blocking warnings
+    final repo = TestAdminBackend(
+      initialCollections: {
+        'alerts': [
+          AdminDoc('a_warn', {
+            'titleAr': 'تنبيه منتهي ومخفي',
+            'bodyAr': 'تفاصيل قديمة',
+            'active': false,
+            'endsAt': expiredEnd,
+          }),
+        ],
+      },
+    );
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        CollectionListScreen(
+          repo: repo,
+          def: alertsDef,
+          now: () => nowCairo.toUtc(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final colWaBtn = find.byKey(const ValueKey('copy-wa-a_warn'));
+    expect(tester.getSize(colWaBtn).height, greaterThanOrEqualTo(48));
+    expect(find.descendant(of: colWaBtn, matching: find.text('مشاركة على واتساب')), findsOneWidget);
+    await tester.ensureVisible(colWaBtn);
+    await tester.tap(colWaBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('wa-sheet-warnings')), findsOneWidget);
+    expect(find.byKey(const ValueKey('wa-sheet-warning-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('wa-sheet-warning-1')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('wa-sheet-close-btn')));
+    await tester.pumpAndSettle();
+
+    // 2. DocEditor: unsaved + inactive + expired alert warnings, plus disabled while saving (actionLocked)
+    final saveCompleter = Completer<void>();
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        DocEditor(
+          title: 'تنبيه',
+          fields: alertsDef.fields,
+          def: alertsDef,
+          docId: 'a_warn',
+          now: () => nowCairo.toUtc(),
+          data: {
+            'titleAr': 'تنبيه منتهي',
+            'bodyAr': 'نص',
+            'active': false,
+            'endsAt': expiredEnd,
+          },
+          onSave: (_) => saveCompleter.future,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Make editor dirty (unsaved)
+    final titleField = find.byKey(const ValueKey('field-titleAr'));
+    await tester.enterText(titleField, 'تنبيه معدل غير محفوظ');
+    await tester.pumpAndSettle();
+
+    final editorWaBtn = find.byKey(const Key('editor-copy-whatsapp'));
+    await tester.ensureVisible(editorWaBtn);
+    await tester.tap(editorWaBtn);
+    await tester.pumpAndSettle();
+
+    // Should have 3 warnings: unsaved, hidden/inactive, expired
+    expect(find.byKey(const ValueKey('wa-sheet-warning-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('wa-sheet-warning-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('wa-sheet-warning-2')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('wa-sheet-close-btn')));
+    await tester.pumpAndSettle();
+
+    // Trigger save (in-flight) -> editor-copy-whatsapp must be disabled while actionLocked
+    final saveBtn = find.byKey(const ValueKey('unsaved-bar-save'));
+    await tester.ensureVisible(saveBtn);
+    await tester.tap(saveBtn);
+    await tester.pump();
+
+    final waTextBtn = tester.widget<TextButton>(
+      find.descendant(of: editorWaBtn, matching: find.byType(TextButton)),
+    );
+    expect(waTextBtn.onPressed, isNull);
+
+    saveCompleter.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('NotificationsAdmin opens AdminWhatsAppShareSheet for scheduled push with warnings', (tester) async {
+    final row = ScheduledNotification(
+      id: 'p1',
+      atUtc: DateTime.utc(2026, 1, 1, 8, 0), // expired (>24h ago)
+      targets: 'all',
+      titleAr: 'إشعار قداس خاص',
+      titleEn: 'Special Liturgy Notice',
+      bodyAr: 'تفاصيل القداس الخاص غداً',
+      bodyEn: 'Special liturgy details tomorrow',
+      link: '/mass-schedule',
+    );
+    final repo = TestAdminBackend(
+      initialDocs: {
+        'settings/features': {
+          'englishEnabled': true,
+          'sections': {Sections.schedule: false},
+        },
+        'settings/notifications': {
+          'enabled': true,
+          'schedule': [row.toRow()],
+          'status': {
+            'p1': {'state': 'error'},
+          },
+        },
+      },
+    );
+
+    await tester.binding.setSurfaceSize(const Size(420, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        Scaffold(body: NotificationsAdminSection(repo: repo, role: 'owner')),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final shareBtn = find.byKey(const ValueKey('copy-wa-p1'));
+    expect(shareBtn, findsOneWidget);
+    expect(tester.getSize(shareBtn).height, greaterThanOrEqualTo(48));
+    await tester.ensureVisible(shareBtn);
+    await tester.tap(shareBtn);
+    await tester.pumpAndSettle();
+
+    // Opens AdminWhatsAppShareSheet instead of raw clipboard copy
+    expect(copiedClipboard, isNull);
+    expect(find.byKey(const Key('admin-wa-share-sheet')), findsOneWidget);
+    // Warnings for failed push + disabled target route
+    expect(find.byKey(const ValueKey('wa-sheet-warning-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('wa-sheet-warning-1')), findsOneWidget);
+
+    final arPreview = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
+    expect(arPreview, contains('إشعار قداس خاص'));
+
+    await tester.tap(find.byKey(const Key('wa-sheet-lang-en')));
+    await tester.pumpAndSettle();
+    final enPreview = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
+    expect(enPreview, contains('Special Liturgy Notice'));
   });
 }

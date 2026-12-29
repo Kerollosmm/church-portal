@@ -1252,7 +1252,7 @@ const Map<String, List<String>> adminStrings = {
     'The detail page is hidden from visitors until description, hours, phone, or details are added.',
   ],
   // PR D: WhatsApp copy (?src=wa) & 30-day stale stamp
-  'copyWhatsApp': ['نسخ كرسالة واتساب', 'Copy as WhatsApp message'],
+  'copyWhatsApp': ['مشاركة على واتساب', 'Share on WhatsApp'],
   'copiedWhatsApp': ['تم نسخ رسالة الواتساب', 'WhatsApp message copied'],
   'copyWhatsAppFailed': ['تعذر النسخ التلقائي — انسخ النص يدوياً', 'Could not copy automatically — copy manually'],
   'spShareWhatsApp': ['مشاركة على واتساب', 'Share on WhatsApp'],
@@ -1277,6 +1277,40 @@ const Map<String, List<String>> adminStrings = {
   'waFallbackCopied': [
     'تم نسخ النص بالكامل لأن الرسالة تتجاوز حد رابط واتساب — الصقها في واتساب مباشرة',
     'Full text copied (exceeded WhatsApp link length) — paste directly in WhatsApp',
+  ],
+  'waLaunchBlockedCopied': [
+    'تعذر فتح واتساب تلقائيًا — تم نسخ الرسالة بالكامل، الصقها في واتساب مباشرة.',
+    'Could not open WhatsApp automatically — full message copied, paste it directly in WhatsApp.',
+  ],
+  'waLaunchBlockedCopyFailed': [
+    'تعذر فتح واتساب والنسخ التلقائي — حدّد النص أدناه وانسخه يدويًا.',
+    'Could not open WhatsApp or copy automatically — select and copy the text below manually.',
+  ],
+  'waOverwriteConfirmText': [
+    'لديك تعديلات يدوية على نص الرسالة — هل تريد استبدالها بالقالب الجديد؟',
+    'You have manual edits in the message — replace them with the newly generated template?',
+  ],
+  'waOverwriteApply': ['استبدال التعديلات', 'Replace edits'],
+  'waOverwriteCancel': ['الاحتفاظ بتعديلاتي', 'Keep my edits'],
+  'waWarnUnsaved': [
+    'التعديلات غير محفوظة بعد — احفظ التغييرات أولًا ليظهر التحديث للزوار على الموقع.',
+    'Unsaved changes — save first so visitors see the update on the site.',
+  ],
+  'waWarnHiddenOrInactive': [
+    'هذا العنصر مخفي أو غير مفعّل حاليًا — لن يظهر للزوار على الموقع حتى تفعّله.',
+    'This item is currently hidden or inactive — visitors will not see it on the site until enabled.',
+  ],
+  'waWarnExpired': [
+    'انتهى وقت هذا العنصر بتوقيت القاهرة — لن يظهر للزوار على الموقع.',
+    'This item has already expired (Cairo time) — it is no longer shown to visitors.',
+  ],
+  'waWarnDisabledRoute': [
+    'الرابط يشير إلى قسم مقفول حاليًا في الإعدادات — لن يعمل مع الزوار حتى يُفعّل.',
+    'The link points to a section that is currently disabled — visitors cannot open it until enabled.',
+  ],
+  'waWarnPushNotSent': [
+    'هذا الإشعار لم يكتمل إرساله (ملغي أو منتهي أو به خطأ) — راجع نصه قبل المشاركة على واتساب.',
+    'This push notice did not complete sending (cancelled, failed, or expired) — review it before sharing on WhatsApp.',
   ],
   'waWindowEmpty': [
     'لا توجد صلوات ظاهرة في هذه الفترة.',

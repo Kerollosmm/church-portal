@@ -146,30 +146,34 @@ bool _isHttpUri(Uri? uri) =>
     (uri.scheme == 'http' || uri.scheme == 'https') &&
     uri.host.isNotEmpty;
 
-Future<void> openUrl(String url, {bool sameTab = false}) async {
+Future<bool> openUrl(String url, {bool sameTab = false}) async {
   final t = url.trim();
-  if (t.isEmpty) return;
+  if (t.isEmpty) return false;
   var uri = Uri.tryParse(t);
-  if (uri == null) return;
+  if (uri == null) return false;
   // Scheme-less links (e.g. "facebook.com/church" or "//example.org") would be
   // resolved relative to the portal on web; treat them as https.
   if (!uri.hasScheme) {
     uri = Uri.tryParse(t.startsWith('//') ? 'https:$t' : 'https://$t');
-    if (uri == null) return;
+    if (uri == null) return false;
   }
-  if (!_allowedUrlSchemes.contains(uri.scheme)) return;
+  if (!_allowedUrlSchemes.contains(uri.scheme)) return false;
   final external = uri.scheme == 'http' || uri.scheme == 'https';
-  if (external && uri.host.isEmpty) return;
-  await launchUrl(
-    uri,
-    mode: external ? LaunchMode.externalApplication : LaunchMode.platformDefault,
-    webOnlyWindowName: (external && !sameTab) ? '_blank' : '_self',
-  );
+  if (external && uri.host.isEmpty) return false;
+  try {
+    return await launchUrl(
+      uri,
+      mode: external ? LaunchMode.externalApplication : LaunchMode.platformDefault,
+      webOnlyWindowName: (external && !sameTab) ? '_blank' : '_self',
+    );
+  } catch (_) {
+    return false;
+  }
 }
 
-Future<void> callPhone(String number) => openUrl(telLink(number));
+Future<bool> callPhone(String number) => openUrl(telLink(number));
 
-Future<void> openWhatsApp(String number, {String? text}) => openUrl(whatsappLink(number, text: text));
+Future<bool> openWhatsApp(String number, {String? text}) => openUrl(whatsappLink(number, text: text));
 
 /// Google Maps search URL for the church.
 String mapsSearchUrl(ChurchSettings s) {

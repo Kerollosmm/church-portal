@@ -38,10 +38,15 @@ Future<void> _pumpBannerEditor(
 
 Future<void> _testShareSheetFlowAndGuard(WidgetTester tester) async {
   String? copied;
+  var clipboardWrites = 0;
   final launched = <String>[];
-  debugLaunchAdminWhatsAppUrl = (u) async => launched.add(u);
+  debugLaunchAdminWhatsAppUrl = (u) async {
+    launched.add(u);
+    return true;
+  };
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
     if (call.method == 'Clipboard.setData') {
+      clipboardWrites++;
       copied = (call.arguments as Map?)?['text'] as String?;
     }
     return null;
@@ -63,6 +68,7 @@ Future<void> _testShareSheetFlowAndGuard(WidgetTester tester) async {
 
   final triggerSize = tester.getSize(find.byKey(const Key('banner-copy-whatsapp')));
   await _tapKey(tester, const Key('banner-copy-whatsapp'));
+  final clipboardWritesOnOpen = clipboardWrites;
 
   final arText = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
   await _tapKey(tester, const Key('wa-sheet-lang-en'));
@@ -71,25 +77,39 @@ Future<void> _testShareSheetFlowAndGuard(WidgetTester tester) async {
   await tester.enterText(find.byKey(const Key('wa-sheet-preview')), '$enText\nEdited line');
   await tester.pumpAndSettle();
   await _tapKey(tester, const Key('wa-sheet-copy-btn'));
+  final feedbackInSheetOnCopy = find
+      .descendant(
+        of: find.byKey(const Key('admin-wa-share-sheet')),
+        matching: find.byKey(const Key('wa-sheet-feedback')),
+      )
+      .evaluate()
+      .length;
+  final snackBarsOnCopy = find.byType(SnackBar).evaluate().length;
   await _tapKey(tester, const Key('wa-sheet-open-btn'));
 
   expect(
     {
       'triggerMinSize': triggerSize.width >= 48 && triggerSize.height >= 48,
       'sheetVisible': find.byKey(const Key('admin-wa-share-sheet')).evaluate().length,
+      'noClipboardWriteOnOpen': clipboardWritesOnOpen == 0,
       'noWarningsOnClean': find.byKey(const Key('wa-sheet-warnings')).evaluate().isEmpty,
       'arHasText': arText.contains('قداس عيد الميلاد المجيد'),
       'enHasLink': enText.contains('/mass-schedule?lang=en&src=wa'),
       'copiedEdited': copied?.contains('Edited line') == true,
+      'feedbackInSheetOnCopy': feedbackInSheetOnCopy,
+      'snackBarsOnCopy': snackBarsOnCopy,
       'launchedWaMe': launched.length == 1 && launched.single.startsWith('https://wa.me/?text='),
     },
     {
       'triggerMinSize': true,
       'sheetVisible': 1,
+      'noClipboardWriteOnOpen': true,
       'noWarningsOnClean': true,
       'arHasText': true,
       'enHasLink': true,
       'copiedEdited': true,
+      'feedbackInSheetOnCopy': 1,
+      'snackBarsOnCopy': 0,
       'launchedWaMe': true,
     },
   );
@@ -98,7 +118,10 @@ Future<void> _testShareSheetFlowAndGuard(WidgetTester tester) async {
 Future<void> _testLongMessageGuard(WidgetTester tester) async {
   String? copied;
   final launched = <String>[];
-  debugLaunchAdminWhatsAppUrl = (u) async => launched.add(u);
+  debugLaunchAdminWhatsAppUrl = (u) async {
+    launched.add(u);
+    return true;
+  };
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
     if (call.method == 'Clipboard.setData') {
       copied = (call.arguments as Map?)?['text'] as String?;
@@ -120,15 +143,30 @@ Future<void> _testLongMessageGuard(WidgetTester tester) async {
   );
 
   await _tapKey(tester, const Key('banner-copy-whatsapp'));
+  expect(copied, isNull);
   await _tapKey(tester, const Key('wa-sheet-open-btn'));
 
   expect(
     {
       'lengthWarningVisible': find.byKey(const Key('wa-sheet-length-warning')).evaluate().length,
+      'fallbackFeedbackInSheet': find
+          .descendant(
+            of: find.byKey(const Key('admin-wa-share-sheet')),
+            matching: find.byKey(const Key('wa-sheet-feedback')),
+          )
+          .evaluate()
+          .length,
+      'noParentSnackBar': find.byType(SnackBar).evaluate().length,
       'didNotLaunchWaMe': launched.isEmpty,
       'fallbackCopied': copied?.contains('إعلان طويل جدًا') == true,
     },
-    {'lengthWarningVisible': 1, 'didNotLaunchWaMe': true, 'fallbackCopied': true},
+    {
+      'lengthWarningVisible': 1,
+      'fallbackFeedbackInSheet': 1,
+      'noParentSnackBar': 0,
+      'didNotLaunchWaMe': true,
+      'fallbackCopied': true,
+    },
   );
 }
 
