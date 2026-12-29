@@ -643,7 +643,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
             _savedHeroImageUrl = nextHeroImageUrl;
             _pendingHeroImageUrl = null;
           }
-          _draftHelper.clear();
+          if (mounted) _draftHelper.clear();
           messenger.showSnackBar(SnackBar(content: Text(ok)));
           if (mounted) {
             setState(() {
@@ -908,6 +908,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
                   ),
                 if (_draftHelper.hasPendingDraft)
                   AdminDraftRestoreBanner(
+                    enabled: !_saving,
                     onRestore: _draftHelper.restorePending,
                     onDiscard: _draftHelper.discardPending,
                   ),

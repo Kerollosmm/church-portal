@@ -355,7 +355,7 @@ class BannerEditorState extends State<BannerEditor>
         setState(() => _saving = true);
         try {
           await widget.onSave(collected);
-          _draftHelper.clear();
+          if (mounted) _draftHelper.clear();
           messenger.showSnackBar(SnackBar(content: Text(ok)));
           if (mounted) {
             setState(() {
@@ -462,6 +462,7 @@ class BannerEditorState extends State<BannerEditor>
                     ),
                   if (_draftHelper.hasPendingDraft)
                     AdminDraftRestoreBanner(
+                      enabled: !_saving,
                       onRestore: _draftHelper.restorePending,
                       onDiscard: _draftHelper.discardPending,
                     ),

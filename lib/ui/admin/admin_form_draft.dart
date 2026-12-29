@@ -42,6 +42,7 @@ class AdminFormDraftHelper {
   Timer? _timer;
   VoidCallback? _removeBeforeUnload;
   AdminDraftRecord? _pendingDraft;
+  bool _disposed = false;
 
   AdminFormDraftHelper({
     required this.formId,
@@ -77,9 +78,12 @@ class AdminFormDraftHelper {
   /// Whether a recovered draft is waiting for the admin to restore or discard.
   bool get hasPendingDraft => _pendingDraft != null;
 
+  bool get _canMutate => !_disposed && isMounted();
+
   /// Binds the active admin UID, registers the `beforeunload` flush hook, and
   /// loads any fresh draft for [formId].
   void init() {
+    _disposed = false;
     _boundUid = _uidOverride ?? AdminDraftStore.activeUid;
     _removeBeforeUnload?.call();
     _removeBeforeUnload = addBeforeUnloadFlush(flushNow);
@@ -104,7 +108,7 @@ class AdminFormDraftHelper {
 
   /// Synchronously flushes the current form values to `sessionStorage` when dirty.
   void flushNow() {
-    if (!isMounted() || isSaving()) return;
+    if (!_canMutate) return;
     final uid = _activeDraftUid;
     if (uid == null) return;
     if (!isDirty()) {
@@ -119,6 +123,7 @@ class AdminFormDraftHelper {
   /// Applies [pendingDraft] through [onRestore] while preserving the caller's
   /// Firestore baseline, then clears the banner state.
   void restorePending() {
+    if (!_canMutate || isSaving()) return;
     final draft = _pendingDraft;
     if (draft == null) return;
     _pendingDraft = null;
@@ -128,6 +133,7 @@ class AdminFormDraftHelper {
 
   /// Discards [pendingDraft] and removes it from `sessionStorage`.
   void discardPending() {
+    if (!_canMutate || isSaving()) return;
     clear();
     onChanged?.call();
   }
@@ -137,6 +143,7 @@ class AdminFormDraftHelper {
     _timer?.cancel();
     _timer = null;
     _pendingDraft = null;
+    if (_disposed) return;
     final uid = _effectiveUid;
     if (uid != null && uid.isNotEmpty) {
       _store.clearFormDraft(uid, formId);
@@ -145,6 +152,7 @@ class AdminFormDraftHelper {
 
   /// Releases the debounce timer and `beforeunload` hook.
   void dispose() {
+    _disposed = true;
     _timer?.cancel();
     _timer = null;
     _removeBeforeUnload?.call();
@@ -157,6 +165,7 @@ class AdminFormDraftHelper {
 class AdminDraftRestoreBanner extends StatelessWidget {
   final VoidCallback onRestore;
   final VoidCallback onDiscard;
+  final bool enabled;
   final Key? bannerKey;
   final EdgeInsetsGeometry margin;
 
@@ -164,6 +173,7 @@ class AdminDraftRestoreBanner extends StatelessWidget {
     super.key,
     required this.onRestore,
     required this.onDiscard,
+    this.enabled = true,
     this.bannerKey = const ValueKey('draft-restore-banner'),
     this.margin = const EdgeInsets.only(bottom: 14),
   });
@@ -194,12 +204,12 @@ class AdminDraftRestoreBanner extends StatelessWidget {
               ),
               FilledButton(
                 key: const ValueKey('draft-restore-btn'),
-                onPressed: onRestore,
+                onPressed: enabled ? onRestore : null,
                 child: Text(context.tr('draftRestore')),
               ),
               TextButton(
                 key: const ValueKey('draft-discard-btn'),
-                onPressed: onDiscard,
+                onPressed: enabled ? onDiscard : null,
                 child: Text(context.tr('draftDiscard')),
               ),
             ],

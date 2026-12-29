@@ -234,7 +234,7 @@ class AppearanceEditorState extends State<AppearanceEditor>
         setState(() => _saving = true);
         try {
           await widget.onSave(collected);
-          _draftHelper.clear();
+          if (mounted) _draftHelper.clear();
           final saved = normalizeFeaturesForSave(collected);
           messenger.showSnackBar(SnackBar(content: Text(ok)));
           if (mounted) {
@@ -369,6 +369,7 @@ class AppearanceEditorState extends State<AppearanceEditor>
                     ),
                   if (_draftHelper.hasPendingDraft)
                     AdminDraftRestoreBanner(
+                      enabled: !_saving,
                       onRestore: _draftHelper.restorePending,
                       onDiscard: _draftHelper.discardPending,
                     ),

@@ -326,7 +326,8 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     final now = CairoTime.now();
     final defaultDay = DateTime(now.year, now.month, now.day + 1);
     final rawDay = values['day'];
-    final restoredDay = rawDay is DateTime ? DateTime(rawDay.year, rawDay.month, rawDay.day) : defaultDay;
+    final localDay = rawDay is DateTime ? rawDay.toLocal() : null;
+    final restoredDay = localDay != null ? DateTime(localDay.year, localDay.month, localDay.day) : defaultDay;
     final rawMinutes = values['minutes'];
     final restoredMinutes = rawMinutes is int && rawMinutes >= 0 && rawMinutes < 24 * 60 ? rawMinutes : 9 * 60;
     final rawTargets = values['targets'] is String ? values['targets'] as String : 'all';
@@ -396,8 +397,9 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       _englishTileCtrl.collapse();
     }
 
+    final restoredId = existingRow?.id ?? (!rawEditingExisting && rawId.isNotEmpty ? rawId : DayEvent.generateRandomId());
     _draft = _Draft(
-      id: existingRow?.id ?? (rawId.isNotEmpty ? rawId : DayEvent.generateRandomId()),
+      id: restoredId,
       soon: values['soon'] == true,
       day: restoredDay,
       minutes: restoredMinutes,
@@ -1389,7 +1391,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                                 ],
                                 _statusCard(context, loading: notifLoading),
                                 const SizedBox(height: 16),
-                                _scheduledSection(context),
+                                _scheduledSection(context, loading: notifLoading),
                                 const SizedBox(height: 16),
                                 _typesSection(context),
                                 const SizedBox(height: 16),
@@ -1589,7 +1591,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   // ---- 2. scheduled announcements ----
 
-  Widget _scheduledSection(BuildContext context) {
+  Widget _scheduledSection(BuildContext context, {required bool loading}) {
     final now = DateTime.now().toUtc();
     final rows = List<ScheduledNotification>.of(_schedule.schedule);
     final pending = rows.where((r) => const {'scheduled', 'queued', 'sending'}.contains(_schedule.phaseOf(r, now))).toList()
@@ -1621,8 +1623,9 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           _banner(context, icon: Icons.info_outline, color: context.pal.goldText, text: context.tr('nm_fullHint')),
           const SizedBox(height: 8),
         ],
-        if (_draftHelper.hasPendingDraft)
+        if (_draftHelper.hasPendingDraft && !loading)
           AdminDraftRestoreBanner(
+            enabled: !_saving,
             onRestore: _draftHelper.restorePending,
             onDiscard: _draftHelper.discardPending,
           ),

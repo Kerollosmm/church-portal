@@ -39,6 +39,7 @@ void main() {
   setUpAll(registerAdminStrings);
 
   group('AdminDraftRestoreBanner Arabic RTL layout', _registerRestoreBannerTests);
+  group('AdminFormDraftHelper lifecycle & save-active guards', _registerHelperGuardTests);
 
   group('Standalone admin form draft recovery', () {
     testWidgets(
@@ -373,4 +374,83 @@ Future<void> _testNotificationsComposerDraftRecovery(WidgetTester tester) async 
   for (final text in const ['قداس عيد الميلاد', 'القداس الساعة 7 مساءً']) {
     expect(find.text(text), findsWidgets);
   }
+}
+
+void _registerHelperGuardTests() {
+  test('flushNow persists dirty draft while saving and blocks restore/discard during save', _testHelperSaveActiveGuards);
+  test('disposed helper clear() does not delete a newer editor draft', _testDisposedHelperClear);
+  testWidgets('AdminDraftRestoreBanner disables buttons when enabled is false', _testDisabledRestoreBanner);
+}
+
+void _testHelperSaveActiveGuards() {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage);
+  var saving = true;
+  var restored = 0;
+
+  final helper = AdminFormDraftHelper(
+    formId: 'banner_editor',
+    store: store,
+    draftUid: 'u-guard',
+    isMounted: () => true,
+    isDirty: () => true,
+    isSaving: () => saving,
+    collect: () => {'bannerAr': 'مسودة أثناء الحفظ'},
+    onRestore: (_) => restored++,
+  )..init();
+  addTearDown(helper.dispose);
+
+  helper.flushNow();
+  final key = formDraftStorageKey('u-guard', 'banner_editor');
+  expect(storage.data[key], contains('مسودة أثناء الحفظ'));
+
+  helper.loadPending();
+  helper.restorePending();
+  helper.discardPending();
+  expect(restored, 0);
+  expect(helper.hasPendingDraft, isTrue);
+
+  saving = false;
+  helper.restorePending();
+  expect(restored, 1);
+}
+
+void _testDisposedHelperClear() {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage);
+  final key = formDraftStorageKey('u-owner', 'banner_editor');
+
+  final oldHelper = AdminFormDraftHelper(
+    formId: 'banner_editor',
+    store: store,
+    draftUid: 'u-owner',
+    isMounted: () => false,
+    isDirty: () => false,
+    isSaving: () => false,
+    collect: () => const {},
+    onRestore: (_) {},
+  )..init();
+  oldHelper.dispose();
+
+  store.saveFormDraft(uid: 'u-owner', formId: 'banner_editor', values: {'bannerAr': 'مسودة المحرر الجديد'});
+  oldHelper.clear();
+  expect(storage.data[key], contains('مسودة المحرر الجديد'));
+}
+
+Future<void> _testDisabledRestoreBanner(WidgetTester tester) async {
+  var clicks = 0;
+  await _pumpArabic(
+    tester,
+    Scaffold(
+      body: AdminDraftRestoreBanner(
+        enabled: false,
+        onRestore: () => clicks++,
+        onDiscard: () => clicks++,
+      ),
+    ),
+  );
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.tap(find.byKey(const ValueKey('draft-discard-btn')));
+  await tester.pump();
+  expect(clicks, 0);
 }
