@@ -29,9 +29,11 @@ import 'item_image.dart';
 import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
 import 'program_details.dart';
 import 'remind_me.dart';
+import 'share_helpers.dart';
 import 'styled_image.dart';
 
 export 'program_details.dart' show ProgramDetails, parallelSummary, parallelThenLine;
+export 'share_helpers.dart' show shareCardText, shareParishName;
 export 'styled_image.dart';
 
 bool _sameCairoDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
@@ -135,23 +137,6 @@ class CompactShareButton extends StatelessWidget {
         onPressed: onTap,
         icon: Icon(Icons.share_rounded, size: 20, color: color ?? context.pal.muted),
       );
-}
-
-void shareCardText(BuildContext context, {required String title, required String text}) => shareOrCopy(
-      context, title: title, shareText: text, copyText: text,
-      copiedMessage: context.tr('copied'), copyFailedMessage: context.tr('linkCopyFailed', {'u': text}),
-    );
-
-/// Resolves the parish name for public share payloads from [settings]
-/// (`ChurchSettings.nameAr` in Arabic, `nameEn` in English), falling back to
-/// the localized `appShort` string when settings are absent or blank.
-String shareParishName(BuildContext context, ChurchSettings? settings) {
-  final raw = context.isAr
-      ? (settings?.nameAr.trim() ?? '')
-      : (settings?.nameEn.trim().isNotEmpty == true
-          ? settings!.nameEn.trim()
-          : (settings?.nameAr.trim() ?? ''));
-  return raw.isNotEmpty ? raw : context.tr('appShort');
 }
 
 class CalendarExportData {
@@ -684,8 +669,7 @@ class NextMassCard extends ConsumerWidget {
       String nowParallelText = '',
       List<String> parallelThen = const [],
       List<Season> allSeasons = const [],
-      ChurchSettings? contactSettings,
-      ChurchSettings? parishSettings]) {
+      ChurchSettings? contactSettings, ChurchSettings? parishSettings]) {
     if (r.isEmpty) return EmptyState(message: context.tr('noUpcoming'), icon: Icons.event_busy, onEspresso: true);
     final pal = context.pal;
     final poster = pal.poster;
@@ -869,13 +853,7 @@ class NextMassCard extends ConsumerWidget {
         OutlinedButton.icon(
           key: const Key('nextMassWhatsappShare'),
           onPressed: () => openUrl(
-            whatsappShareUri(
-              title: shareTitle,
-              text: shareText,
-              parishName: parishName,
-              path: sharePath,
-              english: !context.isAr,
-            ).toString(),
+            whatsappShareUri(title: shareTitle, text: shareText, parishName: parishName, path: sharePath, english: !context.isAr).toString(),
           ),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(48, 48),

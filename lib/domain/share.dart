@@ -67,39 +67,49 @@ int _safeEndIndex(String text, int index) {
   return index;
 }
 
+final RegExp _trailingPunctuationRe = RegExp(r'[\s،,:;\-–—]+$');
+
+bool _isSentencePunctuation(String ch) =>
+    ch == '.' || ch == '!' || ch == '?' || ch == '؟';
+
+bool _isWordSeparator(String ch) => ch == ' ' || ch == '\n' || ch == '\t';
+
+bool _isSentenceEndAt(String slice, int i) {
+  final ch = slice[i];
+  if (ch == '\n') return true;
+  if (!_isSentencePunctuation(ch)) return false;
+  return i + 1 == slice.length || slice[i + 1] == ' ' || slice[i + 1] == '\n';
+}
+
+int _findSentenceCut(String slice, int floor) {
+  for (var i = slice.length - 1; i >= floor; i--) {
+    if (!_isSentenceEndAt(slice, i)) continue;
+    return slice[i] == '\n' ? i : i + 1;
+  }
+  return -1;
+}
+
+int _findWordCut(String slice, int floor) {
+  for (var i = slice.length - 1; i >= floor; i--) {
+    if (_isWordSeparator(slice[i])) return i;
+  }
+  return -1;
+}
+
 String _trimAtCleanBoundary(String text, int maxEnd) {
   final end = _safeEndIndex(text, maxEnd);
   if (end <= 0) return '';
-  var slice = text.substring(0, end);
-  if (end < text.length) {
-    final minKeep = (slice.length * 0.55).floor();
-    // Prefer a sentence or newline boundary in the last 25% of the slice.
-    final sentenceFloor = (slice.length * 0.75).floor();
-    var cut = -1;
-    for (var i = slice.length - 1; i >= sentenceFloor; i--) {
-      final ch = slice[i];
-      if (ch == '\n') {
-        cut = i;
-        break;
-      }
-      if ((ch == '.' || ch == '!' || ch == '?' || ch == '؟') &&
-          (i + 1 == slice.length || slice[i + 1] == ' ' || slice[i + 1] == '\n')) {
-        cut = i + 1;
-        break;
-      }
-    }
-    if (cut == -1) {
-      for (var i = slice.length - 1; i >= minKeep; i--) {
-        final ch = slice[i];
-        if (ch == ' ' || ch == '\n' || ch == '\t') {
-          cut = i;
-          break;
-        }
-      }
-    }
-    if (cut > 0) slice = slice.substring(0, cut);
+  final slice = text.substring(0, end);
+  if (end >= text.length) {
+    return slice.replaceFirst(_trailingPunctuationRe, '');
   }
-  return slice.replaceFirst(RegExp(r'[\s،,:;\-–—]+$'), '');
+  // Prefer a sentence or newline boundary in the last 25% of the slice.
+  final sentenceCut = _findSentenceCut(slice, (slice.length * 0.75).floor());
+  final cut = sentenceCut > 0
+      ? sentenceCut
+      : _findWordCut(slice, (slice.length * 0.55).floor());
+  final trimmed = cut > 0 ? slice.substring(0, cut) : slice;
+  return trimmed.replaceFirst(_trailingPunctuationRe, '');
 }
 
 String _fitBodyToUriBudget(
@@ -129,6 +139,101 @@ String _fitBodyToUriBudget(
   return '$clean…$closingQuote';
 }
 
+bool _isParishOrSignature(String tail, String cleanParish) =>
+    (cleanParish.isNotEmpty && tail == cleanParish) ||
+    (tail.length <= 120 && !tail.contains('\n'));
+
+bool _isCompactTrailingRef(List<String> segments, String sep) =>
+    sep == '\n' &&
+    segments.length >= 2 &&
+    segments.first.length > segments.last.length &&
+    segments.last.length <= 80 &&
+    !segments.last.contains('\n');
+
+List<String> _extractShareFooter(
+  List<String> segments, {
+  required String sep,
+  required String cleanParish,
+}) {
+  if (segments.isEmpty || !_isHttpUrl(segments.last)) return <String>[];
+  final footer = <String>[segments.removeLast()];
+  if (segments.length >= 2 && _isParishOrSignature(segments.last, cleanParish)) {
+    footer.insert(0, segments.removeLast());
+  }
+  if (_isCompactTrailingRef(segments, sep)) {
+    footer.insert(0, segments.removeLast());
+  }
+  return footer;
+}
+
+String _extractShareHeader(List<String> segments) {
+  if (segments.length < 2) return '';
+  final first = segments.first;
+  final looksLikeHeader = first.length <= 160 &&
+      !first.contains('\n') &&
+      !first.startsWith('«') &&
+      !first.startsWith('"');
+  return looksLikeHeader ? segments.removeAt(0) : '';
+}
+
+(String, String) _stripClosingBodyQuote(String body) {
+  if (body.length < 2) return (body, '');
+  if (body.startsWith('«') && body.endsWith('»')) {
+    return (body.substring(0, body.length - 1), '»');
+  }
+  if (body.startsWith('"') && body.endsWith('"')) {
+    return (body.substring(0, body.length - 1), '"');
+  }
+  return (body, '');
+}
+
+String _fitShareBody({
+  required String body,
+  required int maxUriLength,
+  required String prefix,
+  required String suffix,
+  required String closingQuote,
+}) {
+  if (body.isEmpty) return '';
+  final withHeader = _fitBodyToUriBudget(
+    body,
+    maxUriLength: maxUriLength,
+    prefix: prefix,
+    suffix: suffix,
+    closingQuote: closingQuote,
+  );
+  if (withHeader.isNotEmpty) return '$prefix$withHeader$suffix';
+  if (prefix.isEmpty) return '';
+  final withoutHeader = _fitBodyToUriBudget(
+    body,
+    maxUriLength: maxUriLength,
+    prefix: '',
+    suffix: suffix,
+    closingQuote: closingQuote,
+  );
+  return withoutHeader.isEmpty ? '' : '$withoutHeader$suffix';
+}
+
+String _fallbackTruncatedShare({
+  required String trimmed,
+  required String header,
+  required List<String> footer,
+  required String sep,
+  required int maxUriLength,
+}) {
+  final candidates = <String>[
+    [if (header.isNotEmpty) header, ...footer].join(sep),
+    footer.join(sep),
+    if (footer.isNotEmpty) footer.last,
+  ];
+  for (final candidate in candidates) {
+    if (candidate.isNotEmpty && _whatsAppUriLength(candidate) <= maxUriLength) {
+      return candidate;
+    }
+  }
+  return _fitBodyToUriBudget(trimmed, maxUriLength: maxUriLength, prefix: '', suffix: '');
+}
+
 /// Ensures [text] encodes into a `https://wa.me/?text=...` URI no longer than
 /// [maxUriLength] characters, preserving the header/reference, parish branding,
 /// and canonical URL while trimming over-budget body text cleanly at a word or
@@ -150,99 +255,32 @@ String truncateWhatsAppShareText(
       .where((s) => s.isNotEmpty)
       .toList();
 
-  final footer = <String>[];
-  final cleanParish = parishName?.trim() ?? '';
-  if (segments.isNotEmpty && _isHttpUrl(segments.last)) {
-    footer.add(segments.removeLast());
-  }
-  if (segments.length >= 2 && footer.isNotEmpty) {
-    final tail = segments.last;
-    final isParishOrSignature =
-        (cleanParish.isNotEmpty && tail == cleanParish) ||
-        (tail.length <= 120 && !tail.contains('\n'));
-    if (isParishOrSignature) {
-      footer.insert(0, segments.removeLast());
-    }
-  }
-  if (sep == '\n' &&
-      segments.length >= 2 &&
-      footer.isNotEmpty &&
-      segments.first.length > segments.last.length &&
-      segments.last.length <= 80 &&
-      !segments.last.contains('\n')) {
-    footer.insert(0, segments.removeLast());
-  }
-
-  var header = '';
-  if (segments.length >= 2) {
-    final first = segments.first;
-    final looksLikeHeader =
-        first.length <= 160 &&
-        !first.contains('\n') &&
-        !first.startsWith('«') &&
-        !first.startsWith('"');
-    if (looksLikeHeader) {
-      header = segments.removeAt(0);
-    }
-  }
-
-  var body = segments.join(sep);
-  var closingQuote = '';
-  if (body.startsWith('«') && body.endsWith('»') && body.length >= 2) {
-    body = body.substring(0, body.length - 1);
-    closingQuote = '»';
-  } else if (body.startsWith('"') && body.endsWith('"') && body.length >= 2) {
-    body = body.substring(0, body.length - 1);
-    closingQuote = '"';
-  }
-
+  final footer = _extractShareFooter(
+    segments,
+    sep: sep,
+    cleanParish: parishName?.trim() ?? '',
+  );
+  final header = _extractShareHeader(segments);
+  final (body, closingQuote) = _stripClosingBodyQuote(segments.join(sep));
   final suffix = footer.isEmpty ? '' : '$sep${footer.join(sep)}';
   final prefix = header.isEmpty ? '' : '$header$sep';
 
-  if (body.isNotEmpty) {
-    final withHeader = _fitBodyToUriBudget(
-      body,
-      maxUriLength: maxUriLength,
-      prefix: prefix,
-      suffix: suffix,
-      closingQuote: closingQuote,
-    );
-    if (withHeader.isNotEmpty) {
-      return '$prefix$withHeader$suffix';
-    }
-    if (prefix.isNotEmpty) {
-      final withoutHeader = _fitBodyToUriBudget(
-        body,
-        maxUriLength: maxUriLength,
-        prefix: '',
-        suffix: suffix,
-        closingQuote: closingQuote,
-      );
-      if (withoutHeader.isNotEmpty) {
-        return '$withoutHeader$suffix';
-      }
-    }
-  }
-
-  final headerAndFooter = [if (header.isNotEmpty) header, ...footer].join(sep);
-  if (headerAndFooter.isNotEmpty && _whatsAppUriLength(headerAndFooter) <= maxUriLength) {
-    return headerAndFooter;
-  }
-  final footerOnly = footer.join(sep);
-  if (footerOnly.isNotEmpty && _whatsAppUriLength(footerOnly) <= maxUriLength) {
-    return footerOnly;
-  }
-  if (footer.isNotEmpty && _whatsAppUriLength(footer.last) <= maxUriLength) {
-    return footer.last;
-  }
-  final hardTrimmed = _fitBodyToUriBudget(
-    trimmed,
+  final fitted = _fitShareBody(
+    body: body,
     maxUriLength: maxUriLength,
-    prefix: '',
-    suffix: '',
+    prefix: prefix,
+    suffix: suffix,
+    closingQuote: closingQuote,
   );
-  if (hardTrimmed.isNotEmpty) return hardTrimmed;
-  return '';
+  if (fitted.isNotEmpty) return fitted;
+
+  return _fallbackTruncatedShare(
+    trimmed: trimmed,
+    header: header,
+    footer: footer,
+    sep: sep,
+    maxUriLength: maxUriLength,
+  );
 }
 
 /// Resolves [origin] + [path] into a canonical share URL with normalized
