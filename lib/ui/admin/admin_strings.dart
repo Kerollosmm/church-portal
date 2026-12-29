@@ -503,6 +503,7 @@ const Map<String, List<String>> adminStrings = {
     'Cannot save a season that replaces the regular weekly schedule with 0 visible seasonal prayers; otherwise the mass schedule (/mass-schedule) would appear empty to visitors. Add at least one seasonal prayer or use a liturgical template first.',
   ],
   'seasonZeroPrayersJumpProgram': ['الانتقال إلى برنامج الصلوات', 'Go to prayer programme'],
+  'seasonZeroPrayersUnhide': ['إظهار الصلوات المخفية ({n})', 'Show hidden prayers ({n})'],
   'seasonZeroPrayersPresetBlocked': [
     'لا يمكن تطبيق هذا التجهيز لأنه يستبدل الجدول الأسبوعي ولا توجد صلوات موسمية ظاهرة مرتبطة بهذا الموسم؛ وإلا سيظهر جدول القداسات (/mass-schedule) فارغًا للزوار. أضف صلوات للموسم أولًا من «المواسم» أو أزِل علامة استبدال الجدول الأسبوعي.',
     'Cannot apply this preset because it replaces the weekly schedule while 0 visible seasonal prayers are linked; otherwise /mass-schedule would appear empty to visitors. Add seasonal prayers first in Seasons or untick "replace weekly schedule".',
@@ -529,8 +530,18 @@ const Map<String, List<String>> adminStrings = {
   'wsPdfUrlLabel': ['رابط ملف برنامج الموسم PDF (اختياري)', 'Season programme PDF link (optional)'],
   'wsLiveUrlLabel': ['رابط البث المباشر للموسم (اختياري)', 'Season live-stream URL (optional)'],
   'wsDraftOnlyNotice': [
-    'هذا الموسم في وضع المسودة (غير مُفعَّل): حفظ المسودة لا يُطبِّق تغييرات الموقع (إخفاء الاجتماعات، إيقاف حجز الأفراح، تهدئة فيديو الواجهة، الثيم، ورابط البث المباشر) حتى تقوم بتفعيل الموسم.',
-    'This season is a draft (inactive): site-wide behavior overrides (hiding meetings, disabling wedding bookings, calming the hero video, theme, and live-stream link) will only be staged when the season is activated.',
+    'هذا الموسم في وضع المسودة (غير مُفعَّل): إعدادات الموقع العامة (إخفاء الاجتماعات، إيقاف حجز الأفراح، تهدئة فيديو الواجهة، الثيم) ورابط البث المباشر معطَّلة مؤقتًا وتُفتح للتعديل فور تفعيل الموسم.',
+    'This season is in draft mode (inactive): site-wide overrides (hiding meetings, disabling wedding bookings, calm static hero, theme) and the live-stream URL are disabled until you activate the season.',
+  ],
+  'wsPauseConfirmTitle': ['إيقاف تفعيل الموسم؟', 'Deactivate this season?'],
+  'wsPauseConfirmBody': [
+    'إيقاف تفعيل الموسم سيمسح إعدادات الموقع العامة (إخفاء الاجتماعات، إيقاف حجز الأفراح، تهدئة الواجهة، الثيم) ورابط البث المباشر المرتبطة به، وستحتاج لإعادة تفعيلها عند تشغيل الموسم مرة أخرى.',
+    'Deactivating this season will clear its active/staged site-wide overrides (meetings, wedding bookings, calm hero, theme) and live-stream URL. You will need to configure them again when reactivating.',
+  ],
+  'wsPauseConfirmBtn': ['إيقاف ومسح الإعدادات', 'Deactivate & clear overrides'],
+  'wsRestoreConfirmBody': [
+    'سيتم إلغاء التجهيز المرتبط بهذا الموسم واسترجاع إعدادات الموقع وحقول الموسم السابقة كما كانت قبل تطبيقه.',
+    'This will clear the preset owned by this season and restore the previous site-wide and preset-managed season fields.',
   ],
   'wsOtherPresetWarn': [
     'يوجد تجهيز نشط لموسم آخر حاليًا؛ سيُحفظ هذا الموسم دون تغيير التجهيز النشط.',
@@ -570,7 +581,21 @@ const Map<String, List<String>> adminStrings = {
   'spTopic': ['موضوع العظة', 'Sermon topic'],
   'spGenerate': ['توليد', 'Generate'],
   'spPickDate': ['اختر التاريخ', 'Pick date'],
-  'spWeekday': ['أسبوعي (يوم {d})', 'Weekly (day {d})'],
+  'spWeekday': ['أسبوعي ({d})', 'Weekly ({d})'],
+  'spPrayerVisible': ['ظاهرة', 'Visible'],
+  'spPrayerHidden': ['مخفية', 'Hidden'],
+  'spToggleVisibleTip': ['إخفاء هذه الصلاة عن الزوار', 'Hide this prayer from visitors'],
+  'spToggleHiddenTip': ['إظهار هذه الصلاة للزوار', 'Show this prayer to visitors'],
+  'spCountWithHidden': ['{v} ظاهرة · {h} مخفية', '{v} visible · {h} hidden'],
+  'spShareWhatsAppDisabledTip': [
+    'أضف صلاة ظاهرة واحدة على الأقل لتفعيل المشاركة على واتساب.',
+    'Add or show at least one visible prayer to enable WhatsApp sharing.',
+  ],
+  'spRevivalErrStart': ['أدخل وقت بداية صحيح مثل 18:30.', 'Enter a valid start time such as 18:30.'],
+  'spRevivalErrEnd': [
+    'أدخل وقت نهاية صحيح ومختلف عن وقت البداية (أو اتركه فارغًا).',
+    'Enter a valid end time different from start time (or leave blank).',
+  ],
   'spErrTitle': ['أدخل اسم الصلاة في الصف {row}.', 'Enter a prayer title in row {row}.'],
   'spErrDate': ['حدّد التاريخ في الصف {row}.', 'Pick a date in row {row}.'],
   'spErrStart': ['أدخل وقت البداية بشكل صحيح في الصف {row}.', 'Enter a valid start time in row {row}.'],

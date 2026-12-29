@@ -415,7 +415,9 @@ void _registerWorkspaceWidgetTests() {
       expect(_switchVal(tester, const ValueKey('ws-opt-weddingOff')), isFalse);
       expect(find.byKey(const ValueKey('ws-theme-swatch-resurrection')), findsOneWidget);
 
-      // Manually customize hideMeetings to true, then switch to Revival -> manual override is preserved!
+      // Manually customize hideMeetings after activating (site-wide toggles are disabled in draft mode),
+      // then switch to Revival -> manual override is preserved!
+      await _tapKey(tester, const ValueKey('field-active'));
       await _tapKey(tester, const ValueKey('ws-opt-hideMeetings'));
       expect(_switchVal(tester, const ValueKey('ws-opt-hideMeetings')), isTrue);
 
@@ -477,11 +479,12 @@ void _registerWorkspaceWidgetTests() {
 
       await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'أسبوع الآلام ٢٠٢٧');
       await tester.enterText(find.byKey(const ValueKey('ws-pdf-url')), 'https://drive.google.com/file/d/hw/view');
-      await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/hw-live');
       await tester.pumpAndSettle();
 
-      // Draft-only banner is visible while active is off, and visitor preview still simulates staged overrides locally.
+      // Draft-only banner is visible while active is off, ws-live-url is disabled,
+      // and visitor preview still simulates staged overrides locally.
       expect(find.byKey(const Key('ws-draft-only-notice')), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(const ValueKey('ws-live-url'))).enabled, isFalse);
       await tester.ensureVisible(find.byKey(const Key('ws-visitor-preview')));
       await tester.tap(find.byKey(const Key('ws-visitor-preview')));
       await tester.pumpAndSettle();
@@ -502,9 +505,12 @@ void _registerWorkspaceWidgetTests() {
       Navigator.of(tester.element(find.text('إدارة صلوات الموسم'))).pop();
       await tester.pumpAndSettle();
 
-      // Enable active before saving so settings/features.seasonPreset is staged atomically.
+      // Enable active before saving so ws-live-url unlocks and settings/features.seasonPreset is staged atomically.
       await _tapKey(tester, const ValueKey('field-active'));
       expect(find.byKey(const Key('ws-draft-only-notice')), findsNothing);
+      expect(tester.widget<TextField>(find.byKey(const ValueKey('ws-live-url'))).enabled, isTrue);
+      await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/hw-live');
+      await tester.pumpAndSettle();
 
       await _tapKey(tester, const ValueKey('unsaved-bar-save'));
 
@@ -595,6 +601,8 @@ void _registerWorkspaceWidgetTests() {
       expect(find.byKey(const Key('ws-draft-only-notice')), findsOneWidget);
 
       await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+      expect(find.byKey(const Key('ws-pause-confirm-dialog')), findsOneWidget);
+      await _tapKey(tester, const Key('ws-pause-confirm-ok'));
 
       expect(repo.atomicBatches, hasLength(1));
       final batch = repo.atomicBatches.single;
@@ -673,13 +681,16 @@ Future<void> _testEditInactiveDraftPreservesOtherPreset(WidgetTester tester) asy
 
   await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'مسودة محدثة');
   await tester.enterText(find.byKey(const ValueKey('ws-pdf-url')), 'https://drive.google.com/file/d/draft/view');
-  await _tapKey(tester, const ValueKey('ws-opt-hideMeetings'));
+  await tester.pumpAndSettle();
+  expect(tester.widget<AdminStateSwitch>(find.byKey(const ValueKey('ws-opt-hideMeetings'))).onChanged, isNull);
   await _tapKey(tester, const ValueKey('unsaved-bar-save'));
 
-  expect(repo.atomicBatches, hasLength(1));
-  final batch = repo.atomicBatches.single;
-  expect((batch.containsKey('settings/features'), batch['seasons/hwDraft']?['nameAr'], batch['seasons/hwDraft']?['attachmentUrl']),
-      (false, 'مسودة محدثة', 'https://drive.google.com/file/d/draft/view'));
+  expect(repo.atomicBatches, isEmpty);
+  expect(repo.docSaves.any((e) => e.$1 == 'settings/features'), isFalse);
+  expect(repo.savedDocs, hasLength(1));
+  final saved = repo.savedDocs.single;
+  expect((saved.collection, saved.id, saved.data['nameAr'], saved.data['attachmentUrl']),
+      ('seasons', 'hwDraft', 'مسودة محدثة', 'https://drive.google.com/file/d/draft/view'));
   expect(SeasonPreset.fromMap(repo.docs['settings/features']?['seasonPreset'])?.seasonId, 'lent27');
 }
 

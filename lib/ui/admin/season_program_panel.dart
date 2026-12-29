@@ -5,6 +5,7 @@ import '../../domain/admin_whatsapp.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/season_schedule_templates.dart';
+import '../../domain/time_format.dart' show weekdayName;
 import '../widgets/common.dart' show localDigits;
 import 'admin_strings.dart';
 import 'whatsapp_share_sheet.dart';
@@ -30,6 +31,14 @@ class SeasonProgramPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
+    final visibleCount = items.where((d) => d.visible).length;
+    final hiddenCount = items.length - visibleCount;
+    final countLabel = hiddenCount > 0
+        ? context.tr('spCountWithHidden', {
+            'v': localDigits(context, '$visibleCount'),
+            'h': localDigits(context, '$hiddenCount'),
+          })
+        : localDigits(context, '$visibleCount');
     return Card(
       key: const Key('season-program-panel'), margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
@@ -42,7 +51,7 @@ class SeasonProgramPanel extends StatelessWidget {
               key: const Key('sp-count-badge'),
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(color: context.pal.primary.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
-              child: Text(localDigits(context, '${items.length}'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: context.pal.primary)),
+              child: Text(countLabel, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: context.pal.primary)),
             ),
           ]),
           const SizedBox(height: 8),
@@ -118,12 +127,16 @@ class SeasonProgramPanel extends StatelessWidget {
         label: Text(context.tr('spAddPrayer')),
         onPressed: busy ? null : _addManualPrayer,
       ),
-      OutlinedButton.icon(
-        key: const Key('sp-share-wa-btn'),
-        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-        icon: const Icon(Icons.share_outlined, size: 18),
-        label: Text(context.tr('spShareWhatsApp')),
-        onPressed: busy || !hasVisible ? null : () => _openShareSheet(context),
+      Tooltip(
+        key: const Key('sp-share-wa-tooltip'),
+        message: !hasVisible ? context.tr('spShareWhatsAppDisabledTip') : '',
+        child: OutlinedButton.icon(
+          key: const Key('sp-share-wa-btn'),
+          style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+          icon: const Icon(Icons.share_outlined, size: 18),
+          label: Text(context.tr('spShareWhatsApp')),
+          onPressed: busy || !hasVisible ? null : () => _openShareSheet(context),
+        ),
       ),
     ]);
   }
@@ -235,6 +248,7 @@ class SeasonProgramPanel extends StatelessWidget {
 
   Future<RevivalBulkConfig?> _showRevivalDialog(BuildContext context, DateTime start, DateTime end) {
     var sTime = '18:30', eTime = '21:00', place = '', prefix = 'صلاة النهضة', serviceType = 'vespers';
+    String? startErr, endErr;
     return showDialog<RevivalBulkConfig>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setS) => AlertDialog(
@@ -242,10 +256,28 @@ class SeasonProgramPanel extends StatelessWidget {
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextFormField(key: const Key('sp-rev-prefix'), initialValue: prefix, decoration: InputDecoration(labelText: ctx.tr('spTitlePrefix')), onChanged: (v) => prefix = v),
           const SizedBox(height: 8),
-          Row(children: [
-            Expanded(child: TextFormField(key: const Key('sp-rev-start'), initialValue: sTime, textDirection: TextDirection.ltr, decoration: InputDecoration(labelText: ctx.tr('spStart'), hintText: '18:30'), onChanged: (v) => sTime = v)),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: TextFormField(
+              key: const Key('sp-rev-start'),
+              initialValue: sTime,
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(labelText: ctx.tr('spStart'), hintText: '18:30', errorText: startErr, errorMaxLines: 3),
+              onChanged: (v) {
+                sTime = v;
+                if (startErr != null || endErr != null) setS(() { startErr = null; endErr = null; });
+              },
+            )),
             const SizedBox(width: 8),
-            Expanded(child: TextFormField(key: const Key('sp-rev-end'), initialValue: eTime, textDirection: TextDirection.ltr, decoration: InputDecoration(labelText: ctx.tr('spEnd'), hintText: '21:00'), onChanged: (v) => eTime = v)),
+            Expanded(child: TextFormField(
+              key: const Key('sp-rev-end'),
+              initialValue: eTime,
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(labelText: ctx.tr('spEnd'), hintText: '21:00', errorText: endErr, errorMaxLines: 3),
+              onChanged: (v) {
+                eTime = v;
+                if (endErr != null) setS(() => endErr = null);
+              },
+            )),
           ]),
           const SizedBox(height: 8),
           TextFormField(key: const Key('sp-rev-place'), initialValue: place, decoration: InputDecoration(labelText: ctx.tr('spPlace')), onChanged: (v) => place = v),
@@ -254,7 +286,38 @@ class SeasonProgramPanel extends StatelessWidget {
         ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ctx.tr('cancel'))),
-          FilledButton(key: const Key('sp-rev-submit'), onPressed: () => Navigator.pop(ctx, RevivalBulkConfig(startsAt: start, endsAt: end, startTime: sTime, endTime: eTime, serviceType: serviceType, titlePrefix: prefix, placeAr: place, uidSeed: _nextSeed)), child: Text(ctx.tr('spGenerate'))),
+          FilledButton(
+            key: const Key('sp-rev-submit'),
+            onPressed: () {
+              final nextStartErr = isValidSeasonHm(sTime) ? null : ctx.tr('spRevivalErrStart');
+              final trimmedEnd = eTime.trim();
+              final invalidEnd = trimmedEnd.isNotEmpty &&
+                  (!isValidSeasonHm(trimmedEnd) ||
+                      (nextStartErr == null && normalizeSeasonHm(trimmedEnd) == normalizeSeasonHm(sTime)));
+              final nextEndErr = invalidEnd ? ctx.tr('spRevivalErrEnd') : null;
+              if (nextStartErr != null || nextEndErr != null) {
+                setS(() {
+                  startErr = nextStartErr;
+                  endErr = nextEndErr;
+                });
+                return;
+              }
+              Navigator.pop(
+                ctx,
+                RevivalBulkConfig(
+                  startsAt: start,
+                  endsAt: end,
+                  startTime: sTime,
+                  endTime: eTime,
+                  serviceType: serviceType,
+                  titlePrefix: prefix,
+                  placeAr: place,
+                  uidSeed: _nextSeed,
+                ),
+              );
+            },
+            child: Text(ctx.tr('spGenerate')),
+          ),
         ],
       )),
     );
@@ -271,8 +334,28 @@ class SeasonProgramPanel extends StatelessWidget {
 
   Widget _rowCard(BuildContext context, int i, bool wide) {
     final d = items[i], c = d.date == null ? null : CairoTime.calendarDate(d.date!);
-    final dateText = c != null ? '${c.year}-${c.month.toString().padLeft(2, '0')}-${c.day.toString().padLeft(2, '0')}' : (d.weekday != null ? context.tr('spWeekday', {'d': '${d.weekday}'}) : context.tr('spPickDate'));
-    final dateBtn = OutlinedButton.icon(key: Key('sp-date-${d.uid}'), style: OutlinedButton.styleFrom(minimumSize: const Size(48, 44), padding: const EdgeInsets.symmetric(horizontal: 10)), icon: const Icon(Icons.event_outlined, size: 16), label: Text(dateText, style: const TextStyle(fontSize: 12.5)), onPressed: busy ? null : () => _pickDate(context, i));
+    final dayLabel = d.weekday != null ? weekdayName(d.weekday, arabic: context.isAr) : '';
+    final dateText = c != null
+        ? '${c.year}-${c.month.toString().padLeft(2, '0')}-${c.day.toString().padLeft(2, '0')}'
+        : (dayLabel.isNotEmpty ? context.tr('spWeekday', {'d': dayLabel}) : context.tr('spPickDate'));
+    final dateBtn = OutlinedButton.icon(key: Key('sp-date-${d.uid}'), style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 10)), icon: const Icon(Icons.event_outlined, size: 16), label: Text(dateText, style: const TextStyle(fontSize: 12.5)), onPressed: busy ? null : () => _pickDate(context, i));
+    final visColor = d.visible ? context.pal.success : context.pal.goldText;
+    final visBtn = Tooltip(
+      message: context.tr(d.visible ? 'spToggleVisibleTip' : 'spToggleHiddenTip'),
+      child: OutlinedButton.icon(
+        key: Key('sp-vis-${d.uid}'),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          foregroundColor: visColor,
+          backgroundColor: visColor.withValues(alpha: 0.1),
+          side: BorderSide(color: visColor.withValues(alpha: 0.5)),
+        ),
+        icon: Icon(d.visible ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 16),
+        label: Text(context.tr(d.visible ? 'spPrayerVisible' : 'spPrayerHidden'), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+        onPressed: busy ? null : () => _updateRow(i, d.withPatch(SeasonPrayerPatch(visible: !d.visible))),
+      ),
+    );
     final controls = Row(mainAxisSize: MainAxisSize.min, children: [
       IconButton(key: Key('sp-up-$i'), tooltip: context.tr('moveUp'), icon: const Icon(Icons.arrow_upward_rounded, size: 18), onPressed: busy || i == 0 ? null : () => _moveRow(i, i - 1)),
       IconButton(key: Key('sp-down-$i'), tooltip: context.tr('moveDown'), icon: const Icon(Icons.arrow_downward_rounded, size: 18), onPressed: busy || i == items.length - 1 ? null : () => _moveRow(i, i + 1)),
@@ -286,10 +369,30 @@ class SeasonProgramPanel extends StatelessWidget {
     final topicF = _input('sp-topic-${d.uid}', d.topicAr, context.tr('spTopic'), (v) => _updateRow(i, d.withPatch(SeasonPrayerPatch(topicAr: v))));
     return Container(
       key: Key('sp-row-${d.uid}'), margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: context.pal.controlBorder.withValues(alpha: 0.4))),
+      decoration: BoxDecoration(
+        color: context.pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: d.visible ? context.pal.controlBorder.withValues(alpha: 0.4) : context.pal.goldText.withValues(alpha: 0.55)),
+      ),
       child: wide
-          ? Column(children: [Row(children: [dateBtn, const SizedBox(width: 8), Expanded(flex: 3, child: nameF), const SizedBox(width: 8), SizedBox(width: 96, child: startF), const SizedBox(width: 8), SizedBox(width: 96, child: endF), const SizedBox(width: 8), Expanded(flex: 2, child: placeF), controls]), const SizedBox(height: 8), Row(children: [Expanded(child: speakerF), const SizedBox(width: 8), Expanded(child: topicF)])])
-          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Row(children: [Expanded(child: Align(alignment: AlignmentDirectional.centerStart, child: dateBtn)), controls]), const SizedBox(height: 8), nameF, const SizedBox(height: 8), Row(children: [Expanded(child: startF), const SizedBox(width: 8), Expanded(child: endF)]), const SizedBox(height: 8), placeF, const SizedBox(height: 8), speakerF, const SizedBox(height: 8), topicF]),
+          ? Column(children: [
+              Row(children: [dateBtn, const SizedBox(width: 8), Expanded(flex: 3, child: nameF), const SizedBox(width: 8), SizedBox(width: 96, child: startF), const SizedBox(width: 8), SizedBox(width: 96, child: endF), const SizedBox(width: 8), Expanded(flex: 2, child: placeF), controls]),
+              const SizedBox(height: 8),
+              Row(children: [visBtn, const SizedBox(width: 8), Expanded(child: speakerF), const SizedBox(width: 8), Expanded(child: topicF)]),
+            ])
+          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [dateBtn, visBtn, controls]),
+              const SizedBox(height: 8),
+              nameF,
+              const SizedBox(height: 8),
+              Row(children: [Expanded(child: startF), const SizedBox(width: 8), Expanded(child: endF)]),
+              const SizedBox(height: 8),
+              placeF,
+              const SizedBox(height: 8),
+              speakerF,
+              const SizedBox(height: 8),
+              topicF,
+            ]),
     );
   }
 

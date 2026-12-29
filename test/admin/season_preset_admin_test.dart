@@ -17,18 +17,19 @@ import 'admin_test_helpers.dart';
 final _start = DateTime.utc(2027, 4, 25, 4);
 final _end = DateTime.utc(2027, 5, 1, 22);
 
-AdminDoc _season(String id, String nameEn, {bool deleted = false, bool replacesRegular = false}) => AdminDoc(id, {
+AdminDoc _season(String id, String nameEn, {bool deleted = false, bool replacesRegular = false, bool active = false}) => AdminDoc(id, {
   'key': 'holy_week',
   'nameAr': 'أسبوع الآلام',
   'nameEn': nameEn,
   'startsAt': _start,
   'endsAt': _end,
   'replacesRegular': replacesRegular,
+  if (active) 'active': true,
   if (deleted) 'deletedAt': DateTime.utc(2027, 1, 1),
 });
 
-TestAdminBackend _repo() => TestAdminBackend(initialCollections: {
-  'seasons': [_season('hw', 'Holy Week'), _season('gone', 'Deleted Season', deleted: true)],
+TestAdminBackend _repo({bool active = false}) => TestAdminBackend(initialCollections: {
+  'seasons': [_season('hw', 'Holy Week', active: active), _season('gone', 'Deleted Season', deleted: true)],
   'liturgies': const [],
 });
 
@@ -77,7 +78,7 @@ void main() {
       await tester.pumpWidget(adminTestApp(
         UnsavedGuardScope(
           registry: registry,
-          child: SeasonsHubScreen(repo: _repo(), now: () => _start.subtract(const Duration(days: 3))),
+          child: SeasonsHubScreen(repo: _repo(active: true), now: () => _start.subtract(const Duration(days: 3))),
         ),
       ));
       await tester.pumpAndSettle();

@@ -44,6 +44,7 @@ import '../../domain/season_preset.dart';
 import '../../domain/season_schedule_templates.dart';
 import '../../domain/time_format.dart';
 import '../../domain/today.dart' show DayEvent;
+import '../widgets/common.dart' show localDigits;
 import '../widgets/item_image.dart';
 import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
@@ -372,6 +373,7 @@ class DocEditorState extends State<DocEditor> {
   final Set<String> _wsCustomized = {};
   TextEditingController? _wsLiveUrl;
   String _wsInitialLiveUrl = '';
+  String _lastWsLiveUrlText = '';
   String? _wsLiveUrlError;
   List<SeasonPrayerDraft> _wsProgramInitial = const [];
   List<SeasonPrayerDraft> _wsProgramDrafts = const [];
@@ -379,6 +381,7 @@ class DocEditorState extends State<DocEditor> {
   bool _wsProgramAutoUnrebased = false;
   String? _wsProgramError;
   final GlobalKey _wsProgramPanelKey = GlobalKey();
+  final GlobalKey _wsBehaviorPanelKey = GlobalKey();
 
   bool get _isSeasonWorkspace => widget.def?.name == 'seasons' && widget.repo != null;
   DateTime _wsNow() => (widget.now ?? DateTime.now)();
@@ -770,6 +773,19 @@ class DocEditorState extends State<DocEditor> {
         g.alt.dispose();
       }
     }
+    _wsLiveUrl?.dispose();
+    _wsLiveUrl = null;
+    _wsCustomized.clear();
+    _wsOptions = {};
+    _wsInitialOptions = {};
+    _wsInitialLiveUrl = '';
+    _lastWsLiveUrlText = '';
+    _wsLiveUrlError = null;
+    _wsProgramInitial = const [];
+    _wsProgramDrafts = const [];
+    _wsProgramManualEdit = false;
+    _wsProgramAutoUnrebased = false;
+    _wsProgramError = null;
     _text.clear();
     _values.clear();
     _rows.clear();
@@ -801,6 +817,7 @@ class DocEditorState extends State<DocEditor> {
           _rawInitialTimeText[f.key] = raw;
         }
       }
+      _initSeasonWorkspace();
     } finally {
       _initializing = false;
     }
@@ -873,7 +890,10 @@ class DocEditorState extends State<DocEditor> {
       _wsCustomized.addAll(PresetOption.all);
     }
     _wsInitialOptions = Set.of(_wsOptions);
+    _wsLiveUrl?.dispose();
     _wsLiveUrl = _ctrl(_wsInitialLiveUrl);
+    _lastWsLiveUrlText = _wsInitialLiveUrl;
+    _wsLiveUrlError = null;
     _loadSeasonProgramDrafts(key);
   }
 
@@ -972,18 +992,82 @@ class DocEditorState extends State<DocEditor> {
   Future<void> _restoreSeasonPreset() => _actionGuard.runExclusive(() async {
         final id = _effectiveDocId;
         if (id == null || widget.repo == null || _saving) return;
-        setState(() => _saving = true);
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            key: const Key('ws-restore-preset-dialog'),
+            title: Text(ctx.tr('presetRestoreConfirmTitle')),
+            content: Text(ctx.tr('wsRestoreConfirmBody')),
+            actions: [
+              TextButton(
+                key: const Key('ws-restore-preset-cancel'),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(ctx.tr('cancel')),
+              ),
+              FilledButton(
+                key: const Key('ws-restore-preset-confirm'),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(ctx.tr('presetRestore')),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final isAr = context.isAr;
+        setState(() {
+          _saving = true;
+          _saveError = null;
+        });
         try {
-          await restoreSeasonWorkspacePreset(widget.repo!, id);
+          final restored = await restoreSeasonWorkspacePreset(widget.repo!, id);
           if (!mounted) return;
-          setState(() {
-            _wsOptions.removeWhere((o) => o != PresetOption.replaceRegular);
+          _initializing = true;
+          try {
+            if (restored.containsKey('active')) {
+              _values['active'] = restored['active'] == true;
+            }
+            if (restored.containsKey('replacesRegular')) {
+              _values['replacesRegular'] = restored['replacesRegular'] == true;
+            }
+            for (final k in const ['attachmentUrl', 'attachmentLabelAr', 'attachmentLabelEn']) {
+              if (restored.containsKey(k)) {
+                final v = '${restored[k] ?? ''}';
+                final ctrl = _text[k];
+                if (ctrl != null) {
+                  ctrl.text = v;
+                } else {
+                  _text[k] = _ctrl(v);
+                }
+              }
+            }
+            if (restored.isNotEmpty) {
+              _initialValues = {
+                ..._initialValues,
+                for (final e in restored.entries) e.key: e.value,
+              };
+              if (_shown != null) {
+                _shown = AdminDoc(_shown!.id, {..._shown!.data, ...restored});
+              }
+            }
+            _wsOptions = {
+              if (_values['replacesRegular'] == true) PresetOption.replaceRegular,
+            };
             _wsInitialOptions = Set.of(_wsOptions);
             _wsLiveUrl?.clear();
             _wsInitialLiveUrl = '';
-            _dirty = _computeDirty;
-          });
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr('saved'))));
+            _lastWsLiveUrlText = '';
+            _wsLiveUrlError = null;
+          } finally {
+            _initializing = false;
+          }
+          setState(() => _dirty = _computeDirty);
+          messenger?.showSnackBar(SnackBar(content: Text(context.tr('saved'))));
+        } catch (e) {
+          if (!mounted) return;
+          final errText = context.tr('saveFailed', {'e': formatAdminError(e, isAr: isAr)});
+          messenger?.showSnackBar(SnackBar(content: Text(errText)));
+          setState(() => _saveError = errText);
         } finally {
           if (mounted) setState(() => _saving = false);
         }
@@ -1024,7 +1108,7 @@ class DocEditorState extends State<DocEditor> {
         options: _wsOptions,
         features: _liveFeatures,
         now: _wsNow(),
-        linkedServiceCount: _wsProgramDrafts.length,
+        linkedServiceCount: _wsProgramDrafts.where((d) => d.visible).length,
         pdfUrlController: _text['attachmentUrl'] ??= _ctrl(''),
         liveUrlController: _wsLiveUrl ??= _ctrl(''),
         busy: _saving || _reverting || _actionGuard.isBusy,
@@ -1204,12 +1288,17 @@ class DocEditorState extends State<DocEditor> {
       _syncAutoSeasonProgramDates();
       _seasonDraftTick.value++;
     }
+    final curLiveUrl = _wsLiveUrl?.text ?? '';
+    final liveUrlChanged = curLiveUrl != _lastWsLiveUrlText;
+    if (liveUrlChanged) _lastWsLiveUrlText = curLiveUrl;
+    final clearLiveUrlErr = liveUrlChanged && _wsLiveUrlError != null;
     final nextDirty = _computeDirty;
     final nextCanCopy = _canCopyWhatsApp;
     if (nextDirty != _dirty ||
         nextCanCopy != _lastCanCopyWhatsApp ||
         _showErrorSummary ||
-        _saveError != null) {
+        _saveError != null ||
+        clearLiveUrlErr) {
       if (_saveError != null) {
         ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
       }
@@ -1218,6 +1307,7 @@ class DocEditorState extends State<DocEditor> {
         _dirty = nextDirty;
         _lastCanCopyWhatsApp = nextCanCopy;
         _saveError = null;
+        if (clearLiveUrlErr) _wsLiveUrlError = null;
         if (_showErrorSummary && _collectErrors().isEmpty) {
           _showErrorSummary = false;
         }
@@ -1999,14 +2089,18 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
-  void _scrollToSeasonProgramPanel() {
+  void _scrollToPanel(GlobalKey key) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctx = _wsProgramPanelKey.currentContext;
+      final ctx = key.currentContext;
       if (mounted && ctx != null) {
         Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
       }
     });
   }
+
+  void _scrollToSeasonProgramPanel() => _scrollToPanel(_wsProgramPanelKey);
+
+  void _scrollToSeasonBehaviorPanel() => _scrollToPanel(_wsBehaviorPanelKey);
 
   void _applyPrimaryTemplateFromBlock(BuildContext context, Season draft, SeasonScheduleTemplateSpec spec) {
     final generated = spec.build(SeasonTemplateConfig(
@@ -2016,7 +2110,8 @@ class DocEditorState extends State<DocEditor> {
       uidSeed: _wsNow().microsecondsSinceEpoch ^ _wsProgramDrafts.length,
     ));
     if (generated.isEmpty) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr('spNoKiahkWeekends'))));
+      final msgKey = spec.kind == SeasonScheduleTemplateKind.kiahk ? 'spNoKiahkWeekends' : 'spInvalidRange';
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr(msgKey))));
       _scrollToSeasonProgramPanel();
       return;
     }
@@ -2040,6 +2135,7 @@ class DocEditorState extends State<DocEditor> {
       }
     });
     final primary = _isSeasonWorkspace ? primaryTemplateForSeasonKey(draft.key) : null;
+    final hiddenCount = _isSeasonWorkspace ? _wsProgramDrafts.where((d) => !d.visible).length : 0;
     final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -2065,6 +2161,13 @@ class DocEditorState extends State<DocEditor> {
               onPressed: () => Navigator.pop(ctx, 'jump'),
               child: Text(context.tr('seasonZeroPrayersJumpProgram')),
             ),
+          if (hiddenCount > 0)
+            FilledButton.tonalIcon(
+              key: const Key('seasonZeroPrayersUnhide'),
+              icon: const Icon(Icons.visibility_rounded, size: 18),
+              onPressed: () => Navigator.pop(ctx, 'unhide'),
+              label: Text(context.tr('seasonZeroPrayersUnhide', {'n': localDigits(context, '$hiddenCount')})),
+            ),
           if (primary != null)
             FilledButton.icon(
               key: const Key('seasonZeroPrayersApplyTemplate'),
@@ -2076,7 +2179,19 @@ class DocEditorState extends State<DocEditor> {
       ),
     );
     if (!context.mounted) return;
-    if (action == 'template' && primary != null) {
+    if (action == 'unhide') {
+      setState(() {
+        _wsProgramManualEdit = true;
+        _wsProgramDrafts = [
+          for (final d in _wsProgramDrafts)
+            d.visible ? d : d.withPatch(const SeasonPrayerPatch(visible: true)),
+        ];
+        _wsProgramError = null;
+        _saveError = null;
+        _dirty = _computeDirty;
+      });
+      _scrollToSeasonProgramPanel();
+    } else if (action == 'template' && primary != null) {
       _applyPrimaryTemplateFromBlock(context, draft, primary);
     } else if (action == 'jump') {
       _scrollToSeasonProgramPanel();
@@ -2302,15 +2417,28 @@ class DocEditorState extends State<DocEditor> {
     }
     if (_isSeasonWorkspace) {
       final live = _wsLiveUrl?.text.trim() ?? '';
-      if (live.isNotEmpty &&
+      if (data['active'] == true &&
+          live.isNotEmpty &&
           presetProblem(PresetRequest(options: const {PresetOption.live}, liveUrl: live), _draftSeason(data)) == 'liveUrl') {
-        setState(() => _wsLiveUrlError = context.tr('invalidUrl'));
+        final msg = context.tr('invalidUrl');
+        messenger?.showSnackBar(SnackBar(content: Text(msg)));
+        setState(() {
+          _wsLiveUrlError = msg;
+          _saveError = msg;
+        });
+        _scrollToSeasonBehaviorPanel();
         return false;
       }
       if (_wsLiveUrlError != null) setState(() => _wsLiveUrlError = null);
       final progErr = validateSeasonProgram(_wsProgramDrafts);
       if (progErr != null) {
-        setState(() => _wsProgramError = context.tr(progErr.errorKey, {'row': '${progErr.rowIndex + 1}'}));
+        final msg = context.tr(progErr.errorKey, {'row': '${progErr.rowIndex + 1}'});
+        messenger?.showSnackBar(SnackBar(content: Text(msg)));
+        setState(() {
+          _wsProgramError = msg;
+          _saveError = msg;
+        });
+        _scrollToSeasonProgramPanel();
         return false;
       }
       if (_wsProgramError != null) setState(() => _wsProgramError = null);
@@ -2411,6 +2539,34 @@ class DocEditorState extends State<DocEditor> {
     }
     if (widget.def?.name == 'seasons') {
       final draft = _draftSeason(data);
+      if (_isSeasonWorkspace && _initialValues['active'] == true && !draft.active) {
+        final ownsPreset = _effectiveDocId != null && _liveFeatures.seasonPreset?.seasonId == _effectiveDocId;
+        final hasLiveUrl = (_wsLiveUrl?.text.trim() ?? '').isNotEmpty || _wsInitialLiveUrl.isNotEmpty;
+        if (ownsPreset || hasLiveUrl) {
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              key: const Key('ws-pause-confirm-dialog'),
+              title: Text(ctx.tr('wsPauseConfirmTitle')),
+              content: Text(ctx.tr('wsPauseConfirmBody')),
+              actions: [
+                TextButton(
+                  key: const Key('ws-pause-confirm-cancel'),
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(ctx.tr('cancel')),
+                ),
+                FilledButton(
+                  key: const Key('ws-pause-confirm-ok'),
+                  style: FilledButton.styleFrom(backgroundColor: context.pal.alert),
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(ctx.tr('wsPauseConfirmBtn')),
+                ),
+              ],
+            ),
+          );
+          if (confirmed != true || !mounted) return false;
+        }
+      }
       if (draft.active) {
         final prayerCount = countEffectiveSeasonPrayers(draft, _effectivePrayerCandidates(draft.key.trim()));
         final guard = evaluateSeasonReplaceGuardrails(
@@ -3000,6 +3156,18 @@ class DocEditorState extends State<DocEditor> {
       }
       _setupAutoSlug();
       _setupLiturgyValidityListener();
+      if (_isSeasonWorkspace) {
+        if (isNew && !_persisted) _wsCustomized.clear();
+        _wsOptions = Set.of(_wsInitialOptions);
+        _wsLiveUrl?.dispose();
+        _wsLiveUrl = _ctrl(_wsInitialLiveUrl);
+        _lastWsLiveUrlText = _wsInitialLiveUrl;
+        _wsLiveUrlError = null;
+        _wsProgramDrafts = List.of(_wsProgramInitial);
+        _wsProgramManualEdit = false;
+        _wsProgramAutoUnrebased = false;
+        _wsProgramError = null;
+      }
     } finally {
       _initializing = false;
     }
@@ -5278,7 +5446,11 @@ class DocEditorState extends State<DocEditor> {
                             builder: (context, _) => _buildSeasonProgramPanel(context),
                           ),
                         ),
-                      if (_isSeasonWorkspace && _hasInitialValues) _buildSeasonBehaviorPanel(context),
+                      if (_isSeasonWorkspace && _hasInitialValues)
+                        KeyedSubtree(
+                          key: _wsBehaviorPanelKey,
+                          child: _buildSeasonBehaviorPanel(context),
+                        ),
                       if (widget.def?.name == 'facilities' && _hasInitialValues)
                         _facilityEmptyDetailHintBanner(context),
                       if (widget.def?.name == 'alerts' && _hasInitialValues)
