@@ -2616,24 +2616,20 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     return _actionGuard.runExclusive(() async {
       final repo = widget.repo;
       final epoch = _screenEpoch;
-      final ok = await confirmNamedAction(
-        context,
-        summary: context.tr('deleteSelectedConfirm', {'n': '${targets.length}'}),
-        actionLabel: context.tr('delete'),
-        destructive: true,
-      );
-      if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-      final items = [for (final d in targets) (doc: d, title: _title(d))];
-      final messenger = _messenger;
-      final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
-      final undoLabel = context.tr('undo');
-      final undoAllLabel = context.tr('undoAll');
-      setState(() {
-        _bulkBusy = true;
-        _selectionMode = false;
-        _selectedIds.clear();
-      });
+      setState(() => _bulkBusy = true);
       try {
+        final ok = await confirmNamedAction(
+          context,
+          summary: context.tr('deleteSelectedConfirm', {'n': '${targets.length}'}),
+          actionLabel: context.tr('delete'),
+          destructive: true,
+        );
+        if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        final items = [for (final d in targets) (doc: d, title: _title(d))];
+        final messenger = _messenger;
+        final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
+        final undoLabel = context.tr('undo');
+        final undoAllLabel = context.tr('undoAll');
         await _undo.deleteBatch(
           repo: repo,
           collection: def.name,
@@ -2643,6 +2639,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           undoLabel: undoLabel,
           undoAllLabel: undoAllLabel,
         );
+        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        setState(() {
+          _selectionMode = false;
+          _selectedIds.clear();
+        });
       } finally {
         if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
           setState(() => _bulkBusy = false);
@@ -2741,11 +2742,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             destructive: true,
           );
           if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          await _softDeleteCategories(targets, entries: entries, pages: pages);
+          if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
           setState(() {
             _selectionMode = false;
             _selectedIds.clear();
           });
-          await _softDeleteCategories(targets, entries: entries, pages: pages);
         } finally {
           if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
             setState(() => _bulkBusy = false);
