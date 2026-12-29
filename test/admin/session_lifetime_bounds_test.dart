@@ -9,6 +9,7 @@ import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/session_policy.dart';
 import 'package:church_portal/ui/admin/unsaved_guard.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -322,6 +323,67 @@ Future<void> _testSafePersistenceOrder() async {
     rememberMe: true,
   );
   expect([personalResult, personalAttempts], [Persistence.SESSION, [Persistence.LOCAL, Persistence.SESSION]]);
+}
+
+void _testSafePersistenceTimeouts() {
+  fakeAsync((async) {
+    // Shared PC: first candidate (SESSION) hangs -> times out after 5s and falls back to NONE (never LOCAL).
+    final sharedAttempts = <Persistence>[];
+    final sharedErrors = <(String, Object)>[];
+    Persistence? sharedResult;
+    setSafeAuthPersistence(
+      (p) {
+        sharedAttempts.add(p);
+        if (p == Persistence.SESSION) return Completer<void>().future;
+        return Future.value();
+      },
+      rememberMe: false,
+      onError: (e, _, source) => sharedErrors.add((source, e)),
+    ).then((v) => sharedResult = v);
+
+    async.elapse(const Duration(seconds: 4));
+    expect(sharedResult, isNull);
+    async.elapse(const Duration(seconds: 1));
+    expect(sharedResult, Persistence.NONE);
+    expect(sharedAttempts, [Persistence.SESSION, Persistence.NONE]);
+    expect(sharedAttempts, isNot(contains(Persistence.LOCAL)));
+    expect(sharedErrors.single.$1, 'set_persistence_session');
+    expect(sharedErrors.single.$2, isA<TimeoutException>());
+
+    // Personal device: LOCAL hangs -> falls back to SESSION.
+    final personalAttempts = <Persistence>[];
+    Persistence? personalResult;
+    setSafeAuthPersistence(
+      (p) {
+        personalAttempts.add(p);
+        if (p == Persistence.LOCAL) return Completer<void>().future;
+        return Future.value();
+      },
+      rememberMe: true,
+    ).then((v) => personalResult = v);
+    async.elapse(const Duration(seconds: 5));
+    expect(personalResult, Persistence.SESSION);
+    expect(personalAttempts, [Persistence.LOCAL, Persistence.SESSION]);
+
+    // All candidates hang -> rejects with TimeoutException after 2 * timeout.
+    final allAttempts = <Persistence>[];
+    Object? allErr;
+    setSafeAuthPersistence(
+      (p) {
+        allAttempts.add(p);
+        return Completer<void>().future;
+      },
+      rememberMe: false,
+      timeout: const Duration(seconds: 3),
+    ).then((_) {}, onError: (Object e) {
+      allErr = e;
+    });
+    async.elapse(const Duration(seconds: 5));
+    expect(allErr, isNull);
+    async.elapse(const Duration(seconds: 1));
+    expect(allErr, isA<TimeoutException>());
+    expect(allAttempts, [Persistence.SESSION, Persistence.NONE]);
+  });
 }
 
 Future<void> _testDirtySleepSkipsConfirmDialog(WidgetTester tester) async {
@@ -677,6 +739,7 @@ void main() {
     test('shared and personal policy constants match PR-23.5 spec', _testPolicyConstantsAndModes);
     test('cross-tab rememberMe isolation preserves personal opt-in across restart', _testCrossTabRememberIsolation);
     test('setSafeAuthPersistence follows SESSION->NONE and LOCAL->SESSION order', _testSafePersistenceOrder);
+    test('setSafeAuthPersistence bounds each candidate and fails cleanly when all time out', _testSafePersistenceTimeouts);
   });
 
   group('AdminSessionGuard & fail-closed sign-out', () {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 
 /// Actionable error categories for `/admin` sign-in and password reset.
@@ -55,6 +57,7 @@ AdminAuthErrorKind _classifySignInCode(String code) => switch (code.trim()) {
 /// [AdminAuthErrorKind.invalidCredentials] to prevent account enumeration.
 AdminAuthErrorKind classifySignInError(Object error) {
   if (error is FirebaseAuthMultiFactorException) return AdminAuthErrorKind.mfaRequired;
+  if (error is TimeoutException) return AdminAuthErrorKind.network;
   if (error is! FirebaseAuthException) return AdminAuthErrorKind.unknown;
   return _classifySignInCode(error.code);
 }
@@ -64,6 +67,7 @@ AdminAuthErrorKind classifySignInError(Object error) {
 /// Returns `null` for `user-not-found` so callers show the same silent-success
 /// confirmation and never leak whether an account exists.
 AdminAuthErrorKind? classifyResetPasswordError(Object error) {
+  if (error is TimeoutException) return AdminAuthErrorKind.network;
   if (error is! FirebaseAuthException) return AdminAuthErrorKind.unknown;
   return switch (error.code.trim()) {
     'user-not-found' => null,

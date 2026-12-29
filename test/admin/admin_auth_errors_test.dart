@@ -88,6 +88,7 @@ void _testCommonAuthMappings() {
     (FirebaseAuthException(code: 'invalid-email'), AdminAuthErrorKind.invalidEmail, 'invalid-email'),
     (FirebaseAuthException(code: 'too-many-requests'), AdminAuthErrorKind.tooManyRequests, 'too-many-requests'),
     (FirebaseAuthException(code: 'network-request-failed'), AdminAuthErrorKind.network, 'network'),
+    (TimeoutException('timed out'), AdminAuthErrorKind.network, 'timeout'),
     (FirebaseAuthException(code: 'internal-error'), AdminAuthErrorKind.unknown, 'internal-error'),
     (StateError('boom'), AdminAuthErrorKind.unknown, 'non-firebase'),
   ];

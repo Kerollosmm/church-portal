@@ -478,17 +478,20 @@ Future<void> batchWriteChunked(
 /// the guard against stalled writes.
 class AdminRepository implements AdminBackend {
   static const int maxBatchOps = 400;
+  static const Duration defaultAuthTimeout = defaultFirestoreOperationTimeout;
 
   final FirebaseFirestore db;
   final FirebaseAuth auth;
   final Duration readTimeout;
   final Duration writeTimeout;
+  final Duration authTimeout;
 
   AdminRepository(
     this.db,
     this.auth, {
     this.readTimeout = defaultFirestoreOperationTimeout,
     this.writeTimeout = defaultFirestoreOperationTimeout,
+    this.authTimeout = defaultAuthTimeout,
   });
 
   /// Reads [ref] directly from Firestore's backend (`BatchGetDocuments` RPC).
@@ -540,28 +543,86 @@ class AdminRepository implements AdminBackend {
     writeTimeout: writeTimeout,
   );
 
+  Future<void>? _pendingSignIn;
+
   Stream<User?> authChanges() => auth.authStateChanges();
 
-  Future<void> signIn(String email, String password) =>
-      auth.signInWithEmailAndPassword(email: email.trim(), password: password);
+  /// Signs in with email/password bounded by [authTimeout].
+  ///
+  /// Serializes sign-in attempts so an earlier timed-out Firebase request
+  /// cannot complete later and overwrite a newer account's session. If a
+  /// timed-out request eventually succeeds, it is signed out before any queued
+  /// attempt proceeds.
+  Future<void> signIn(String email, String password) {
+    var cancelled = false;
+    return _signInSerialized(
+      email.trim(),
+      password,
+      isCancelled: () => cancelled,
+    ).timeout(
+      authTimeout,
+      onTimeout: () {
+        cancelled = true;
+        throw TimeoutException('Sign-in timed out', authTimeout);
+      },
+    );
+  }
 
-  Future<void> signOut() => auth.signOut();
+  Future<void> _signInSerialized(
+    String email,
+    String password, {
+    required bool Function() isCancelled,
+  }) async {
+    while (_pendingSignIn != null) {
+      await _pendingSignIn;
+      if (isCancelled()) return;
+    }
+    final done = Completer<void>();
+    _pendingSignIn = done.future;
+    try {
+      await auth.signInWithEmailAndPassword(email: email, password: password);
+      if (isCancelled()) {
+        await _cleanupStaleSignIn();
+      }
+    } catch (_) {
+      if (!isCancelled()) rethrow;
+    } finally {
+      if (identical(_pendingSignIn, done.future)) {
+        _pendingSignIn = null;
+      }
+      done.complete();
+    }
+  }
 
-  /// Sends a password-reset email and lets [FirebaseAuthException] propagate
-  /// so callers can handle `user-not-found` silently while surfacing network,
-  /// rate-limit, or invalid-email errors.
+  Future<void> _cleanupStaleSignIn() async {
+    try {
+      await auth.signOut().timeout(authTimeout);
+    } catch (_) {
+      // Best-effort cleanup so a timed-out attempt cannot leave a stale
+      // session or block a subsequent sign-in.
+    }
+  }
+
+  Future<void> signOut() => auth.signOut().timeout(authTimeout);
+
+  /// Sends a password-reset email and lets [FirebaseAuthException] and
+  /// [TimeoutException] propagate so callers can handle `user-not-found`
+  /// silently while surfacing network, timeout, rate-limit, or invalid-email
+  /// errors.
   Future<void> sendPasswordResetEmail(String email) =>
-      auth.sendPasswordResetEmail(email: email.trim());
+      auth.sendPasswordResetEmail(email: email.trim()).timeout(authTimeout);
 
   /// Sends a reset email. Returns false only for errors that do not reveal
-  /// whether the account exists (network, rate limit, invalid email...).
+  /// whether the account exists (network, timeout, rate limit, invalid email...).
   Future<bool> sendPasswordReset(String email) async {
     try {
-      await auth.sendPasswordResetEmail(email: email.trim());
+      await sendPasswordResetEmail(email);
       return true;
     } on FirebaseAuthException catch (e) {
       // Same answer as success: never reveal whether an account exists.
       if (e.code == 'user-not-found') return true;
+      return false;
+    } on TimeoutException {
       return false;
     }
   }
