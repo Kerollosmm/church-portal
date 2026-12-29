@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/ui/admin/admin_access.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -24,6 +25,9 @@ class _FakeAuth extends Fake implements FirebaseAuth {
   String? lastSignInPassword;
   String? lastResetEmail;
   Object? resetError;
+  bool hangSignIn = false;
+  bool hangSignOut = false;
+  bool hangReset = false;
 
   @override
   User? get currentUser => user;
@@ -32,15 +36,23 @@ class _FakeAuth extends Fake implements FirebaseAuth {
   Stream<User?> authStateChanges() => authController.stream;
 
   @override
-  Future<UserCredential> signInWithEmailAndPassword({required String email, required String password}) async {
+  Future<UserCredential> signInWithEmailAndPassword({required String email, required String password}) {
     lastSignInEmail = email;
     lastSignInPassword = password;
-    return _FakeUserCredential();
+    if (hangSignIn) return Completer<UserCredential>().future;
+    return Future.value(_FakeUserCredential());
+  }
+
+  @override
+  Future<void> signOut() {
+    if (hangSignOut) return Completer<void>().future;
+    return Future.value();
   }
 
   @override
   Future<void> sendPasswordResetEmail({required String email, ActionCodeSettings? actionCodeSettings}) async {
     lastResetEmail = email;
+    if (hangReset) return Completer<void>().future;
     final err = resetError;
     if (err != null) throw err;
   }
@@ -256,6 +268,43 @@ void _testAuthActorAndReset() {
 
     auth.resetError = StateError('boom');
     await expectLater(repo.sendPasswordReset('boom@church.org'), throwsA(isA<StateError>()));
+  });
+
+  test('auth operations default to 15s timeout and fail cleanly on stalled network', () {
+    fakeAsync((async) {
+      final auth = _FakeAuth()
+        ..hangSignIn = true
+        ..hangSignOut = true
+        ..hangReset = true;
+      final repo = AdminRepository(_FakeFirestore(), auth);
+      expect(repo.authTimeout, const Duration(seconds: 15));
+
+      Object? signInErr;
+      Object? signOutErr;
+      Object? resetEmailErr;
+      bool? resetResult;
+
+      repo.signIn('admin@church.org', 'pw').then((_) {}, onError: (Object e) {
+        signInErr = e;
+      });
+      repo.signOut().then((_) {}, onError: (Object e) {
+        signOutErr = e;
+      });
+      repo.sendPasswordResetEmail('admin@church.org').then((_) {}, onError: (Object e) {
+        resetEmailErr = e;
+      });
+      repo.sendPasswordReset('admin@church.org').then((v) => resetResult = v);
+
+      async.elapse(const Duration(seconds: 14));
+      expect([signInErr, signOutErr, resetEmailErr, resetResult], [null, null, null, null]);
+
+      async.elapse(const Duration(seconds: 1));
+      expect(signInErr, isA<TimeoutException>());
+      expect(signOutErr, isA<TimeoutException>());
+      expect(resetEmailErr, isA<TimeoutException>());
+      expect(resetResult, isFalse);
+      auth.authController.close();
+    });
   });
 }
 

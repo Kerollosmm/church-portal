@@ -478,17 +478,20 @@ Future<void> batchWriteChunked(
 /// the guard against stalled writes.
 class AdminRepository implements AdminBackend {
   static const int maxBatchOps = 400;
+  static const Duration defaultAuthTimeout = defaultFirestoreOperationTimeout;
 
   final FirebaseFirestore db;
   final FirebaseAuth auth;
   final Duration readTimeout;
   final Duration writeTimeout;
+  final Duration authTimeout;
 
   AdminRepository(
     this.db,
     this.auth, {
     this.readTimeout = defaultFirestoreOperationTimeout,
     this.writeTimeout = defaultFirestoreOperationTimeout,
+    this.authTimeout = defaultAuthTimeout,
   });
 
   /// Reads [ref] directly from Firestore's backend (`BatchGetDocuments` RPC).
@@ -543,25 +546,28 @@ class AdminRepository implements AdminBackend {
   Stream<User?> authChanges() => auth.authStateChanges();
 
   Future<void> signIn(String email, String password) =>
-      auth.signInWithEmailAndPassword(email: email.trim(), password: password);
+      auth.signInWithEmailAndPassword(email: email.trim(), password: password).timeout(authTimeout);
 
-  Future<void> signOut() => auth.signOut();
+  Future<void> signOut() => auth.signOut().timeout(authTimeout);
 
-  /// Sends a password-reset email and lets [FirebaseAuthException] propagate
-  /// so callers can handle `user-not-found` silently while surfacing network,
-  /// rate-limit, or invalid-email errors.
+  /// Sends a password-reset email and lets [FirebaseAuthException] and
+  /// [TimeoutException] propagate so callers can handle `user-not-found`
+  /// silently while surfacing network, timeout, rate-limit, or invalid-email
+  /// errors.
   Future<void> sendPasswordResetEmail(String email) =>
-      auth.sendPasswordResetEmail(email: email.trim());
+      auth.sendPasswordResetEmail(email: email.trim()).timeout(authTimeout);
 
   /// Sends a reset email. Returns false only for errors that do not reveal
-  /// whether the account exists (network, rate limit, invalid email...).
+  /// whether the account exists (network, timeout, rate limit, invalid email...).
   Future<bool> sendPasswordReset(String email) async {
     try {
-      await auth.sendPasswordResetEmail(email: email.trim());
+      await sendPasswordResetEmail(email);
       return true;
     } on FirebaseAuthException catch (e) {
       // Same answer as success: never reveal whether an account exists.
       if (e.code == 'user-not-found') return true;
+      return false;
+    } on TimeoutException {
       return false;
     }
   }

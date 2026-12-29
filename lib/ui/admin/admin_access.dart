@@ -139,12 +139,19 @@ bool isAdminAuthError(Object? error) {
   return error.code == 'permission-denied' || error.code == 'unauthenticated';
 }
 
+/// Default per-candidate timeout when configuring Firebase Auth web persistence.
+const Duration defaultAuthPersistenceTimeout = Duration(seconds: 5);
+
 /// Sets Firebase Auth persistence with safe fallback order:
 /// - shared PC (`rememberMe == false`): `SESSION` -> `NONE` (never `LOCAL`).
 /// - personal device (`rememberMe == true`): `LOCAL` -> `SESSION`.
+///
+/// Each candidate attempt is bounded by [timeout] so a stalled browser storage
+/// backend falls back promptly instead of holding the login action guard.
 Future<Persistence> setSafeAuthPersistence(
   Future<void> Function(Persistence persistence) setter, {
   required bool rememberMe,
+  Duration timeout = defaultAuthPersistenceTimeout,
   void Function(Object error, StackTrace stack, String source)? onError,
 }) async {
   final candidates = rememberMe
@@ -154,7 +161,7 @@ Future<Persistence> setSafeAuthPersistence(
   StackTrace? lastStack;
   for (final persistence in candidates) {
     try {
-      await setter(persistence);
+      await setter(persistence).timeout(timeout);
       return persistence;
     } catch (e, st) {
       lastError = e;
@@ -166,11 +173,17 @@ Future<Persistence> setSafeAuthPersistence(
 }
 
 extension AdminRepositoryAccessExt on AdminRepository {
-  Future<void> signInWithPersistence(String email, String password, {bool rememberMe = false}) async {
+  Future<void> signInWithPersistence(
+    String email,
+    String password, {
+    bool rememberMe = false,
+    Duration persistenceTimeout = defaultAuthPersistenceTimeout,
+  }) async {
     if (kIsWeb) {
       await setSafeAuthPersistence(
         auth.setPersistence,
         rememberMe: rememberMe,
+        timeout: persistenceTimeout,
         onError: (e, st, source) => ErrorReporting.capture(e, st, section: 'admin_auth', source: source),
       );
     }
@@ -233,6 +246,7 @@ class AdminTokenRefresher {
   static const defaultRefreshInterval = Duration(minutes: 45);
   static const defaultMinResumeInterval = Duration(minutes: 5);
   static const defaultErrorCooldown = Duration(seconds: 60);
+  static const defaultMaxErrorBackoff = Duration(minutes: 5);
   static const defaultTimeout = Duration(seconds: 15);
 
   final Future<void> Function() refreshToken;
@@ -240,9 +254,11 @@ class AdminTokenRefresher {
   final Duration refreshInterval;
   final Duration minResumeInterval;
   final Duration errorCooldown;
+  final Duration maxErrorBackoff;
 
   DateTime _lastRefreshAt;
   DateTime? _lastErrorAt;
+  int _consecutiveFailures = 0;
   Timer? _timer;
   bool _started = false;
   bool _inFlight = false;
@@ -254,6 +270,7 @@ class AdminTokenRefresher {
     this.refreshInterval = defaultRefreshInterval,
     this.minResumeInterval = defaultMinResumeInterval,
     this.errorCooldown = defaultErrorCooldown,
+    this.maxErrorBackoff = defaultMaxErrorBackoff,
   })  : _now = now ?? DateTime.now,
         _lastRefreshAt = (now ?? DateTime.now)();
 
@@ -261,7 +278,8 @@ class AdminTokenRefresher {
     if (_disposed || _started) return;
     _started = true;
     _lastRefreshAt = _now();
-    _scheduleNext();
+    _consecutiveFailures = 0;
+    _scheduleNext(refreshInterval);
   }
 
   /// Triggers a silent refresh when returning to the tab/app if enough time
@@ -279,10 +297,21 @@ class AdminTokenRefresher {
     unawaited(_refresh());
   }
 
-  void _scheduleNext() {
+  Duration _retryDelayForFailure(int failures) {
+    if (errorCooldown <= Duration.zero) return Duration.zero;
+    final cap = maxErrorBackoff < errorCooldown ? errorCooldown : maxErrorBackoff;
+    var delay = errorCooldown;
+    for (var i = 1; i < failures && delay < cap; i++) {
+      final doubled = delay * 2;
+      delay = doubled > cap ? cap : doubled;
+    }
+    return delay;
+  }
+
+  void _scheduleNext(Duration delay) {
     _timer?.cancel();
     if (_disposed || !_started) return;
-    _timer = Timer(refreshInterval, () {
+    _timer = Timer(delay, () {
       if (!_disposed && _started) unawaited(_refresh());
     });
   }
@@ -295,12 +324,14 @@ class AdminTokenRefresher {
       if (!_disposed) {
         _lastRefreshAt = _now();
         _lastErrorAt = null;
-        _scheduleNext();
+        _consecutiveFailures = 0;
+        _scheduleNext(refreshInterval);
       }
     } catch (_) {
       if (!_disposed) {
         _lastErrorAt = _now();
-        _scheduleNext();
+        _consecutiveFailures++;
+        _scheduleNext(_retryDelayForFailure(_consecutiveFailures));
       }
     } finally {
       _inFlight = false;

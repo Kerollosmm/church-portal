@@ -304,6 +304,103 @@ void main() {
         expect(attempts, 2);
 
         refresher.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('retries periodic failures with exponential backoff capped at 300s and resets to 45m on recovery', () {
+      fakeAsync((async) {
+        var now = DateTime.utc(2026, 12, 18, 10, 0);
+        var fail = true;
+        var attempts = 0;
+        final refresher = AdminTokenRefresher(
+          refreshToken: () async {
+            attempts++;
+            if (fail) throw StateError('offline');
+          },
+          now: () => now,
+        )..start();
+
+        void advance(Duration d) {
+          now = now.add(d);
+          async.elapse(d);
+        }
+
+        // First periodic refresh fails at 45m -> retries at 60s, 120s, 240s, 300s (cap).
+        advance(const Duration(minutes: 45));
+        expect(attempts, 1);
+
+        advance(const Duration(seconds: 59));
+        expect(attempts, 1);
+        advance(const Duration(seconds: 1));
+        expect(attempts, 2);
+
+        advance(const Duration(seconds: 119));
+        expect(attempts, 2);
+        advance(const Duration(seconds: 1));
+        expect(attempts, 3);
+
+        advance(const Duration(seconds: 239));
+        expect(attempts, 3);
+        advance(const Duration(seconds: 1));
+        expect(attempts, 4);
+
+        advance(const Duration(seconds: 299));
+        expect(attempts, 4);
+        advance(const Duration(seconds: 1));
+        expect(attempts, 5);
+
+        // Next retry stays capped at 300s and succeeds -> returns to 45m interval.
+        fail = false;
+        advance(const Duration(seconds: 300));
+        expect(attempts, 6);
+
+        advance(const Duration(minutes: 44));
+        expect(attempts, 6);
+        advance(const Duration(minutes: 1));
+        expect(attempts, 7);
+
+        // A later failure starts backoff again from 60s (counter was reset).
+        fail = true;
+        advance(const Duration(minutes: 45));
+        expect(attempts, 8);
+        advance(const Duration(seconds: 60));
+        expect(attempts, 9);
+
+        refresher.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('schedules backoff retry on resume-triggered failure and cancels all timers on dispose', () {
+      fakeAsync((async) {
+        var now = DateTime.utc(2026, 12, 18, 10, 0);
+        var attempts = 0;
+        final pending = Completer<void>();
+        final refresher = AdminTokenRefresher(
+          refreshToken: () {
+            attempts++;
+            if (attempts == 1) return Future<void>.error(StateError('offline'));
+            return pending.future;
+          },
+          now: () => now,
+        )..start();
+
+        now = now.add(const Duration(minutes: 10));
+        refresher.onResume();
+        async.flushMicrotasks();
+        expect(attempts, 1);
+
+        // Scheduled 60s retry fires automatically without another onResume.
+        now = now.add(const Duration(seconds: 60));
+        async.elapse(const Duration(seconds: 60));
+        expect(attempts, 2);
+
+        // Disposing while in-flight cancels timers and leaves none after completion.
+        refresher.dispose();
+        pending.completeError(StateError('late'));
+        async.flushMicrotasks();
+        expect(async.pendingTimers, isEmpty);
       });
     });
   });
