@@ -347,6 +347,40 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   bool _isDeleteDisabled(String collection, String id) =>
       _actionGuard.isKeyBusy(_visKey(collection, id)) || _actionGuard.isDialogOpen;
 
+  bool _isShareDisabled(String collection, String id) =>
+      _bulkBusy || _isDeleteDisabled(collection, id) || _actionGuard.isBusy;
+
+  Future<void> _shareDocWhatsApp(
+    BuildContext context,
+    CollectionDef def,
+    AdminDoc d, {
+    required bool hidden,
+  }) =>
+      _actionGuard.runDialog(() async {
+        final warnings = adminDocShareWarnings(
+          context,
+          (
+            collection: def.name,
+            data: d.data,
+            features: _features,
+            nowCairo: _now(),
+            unsaved: false,
+            isHiddenOverride: hidden,
+          ),
+        );
+        await showAdminWhatsAppShareSheet(
+          context,
+          features: _features,
+          item: AdminShareItem(
+            collection: def.name,
+            docId: d.id,
+            data: d.data,
+            arabic: context.isAr,
+          ),
+          options: AdminWhatsAppShareOptions(warnings: warnings),
+        );
+      });
+
   @override
   void initState() {
     super.initState();
@@ -2373,18 +2407,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                       null)
                     CopyWhatsAppButton(
                       key: ValueKey('copy-wa-${d.id}'),
-                      onPressed: () {
-                        showAdminWhatsAppShareSheet(
-                          context,
-                          features: _features,
-                          item: AdminShareItem(
-                            collection: def.name,
-                            docId: d.id,
-                            data: d.data,
-                            arabic: context.isAr,
-                          ),
-                        );
-                      },
+                      onPressed: _isShareDisabled(def.name, d.id)
+                          ? null
+                          : () => _shareDocWhatsApp(context, def, d, hidden: hidden),
                     ),
                   if (duplicatableCollections.contains(def.name))
                     TextButton.icon(

@@ -29,13 +29,13 @@ void main() {
   test('openUrl launches allowlisted https, http, tel, mailto, and scheme-less URLs', () async {
     final calls = installMockLauncher();
 
-    await openUrl('https://example.org');
-    await openUrl('http://example.org');
-    await openUrl('  HTTPS://example.org/path  ');
-    await openUrl('facebook.com/church');
-    await openUrl('//example.org/path');
-    await openUrl('tel:+201000000000');
-    await openUrl('mailto:info@example.org');
+    expect(await openUrl('https://example.org'), isTrue);
+    expect(await openUrl('http://example.org'), isTrue);
+    expect(await openUrl('  HTTPS://example.org/path  '), isTrue);
+    expect(await openUrl('facebook.com/church'), isTrue);
+    expect(await openUrl('//example.org/path'), isTrue);
+    expect(await openUrl('tel:+201000000000'), isTrue);
+    expect(await openUrl('mailto:info@example.org'), isTrue);
 
     expect(calls.map((c) => c['url']).toList(), [
       'https://example.org',
@@ -61,10 +61,32 @@ void main() {
       '',
       '   ',
     ]) {
-      await openUrl(blocked);
+      expect(await openUrl(blocked), isFalse, reason: blocked);
     }
 
     expect(calls, isEmpty);
+  });
+
+  test('openUrl returns false when platform launchUrl returns false or throws', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'launch') return false;
+      if (call.method == 'canLaunch') return true;
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    expect(await openUrl('https://wa.me/?text=hello'), isFalse);
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'launch') throw PlatformException(code: 'BLOCKED');
+      return true;
+    });
+    expect(await openUrl('https://wa.me/?text=hello'), isFalse);
   });
 
   test('mapsSearchUrl returns valid http(s) mapsUrl and falls back on custom schemes', () {

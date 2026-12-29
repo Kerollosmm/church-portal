@@ -16,7 +16,7 @@ import '../../data/error_reporting.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/bidi.dart' show stripBidiMarks;
 import '../../domain/cairo_time.dart';
-import '../../domain/custom_content.dart' show builtInLinkTargets, customPagePath, categoryPath, isValidSlug;
+import '../../domain/custom_content.dart' show builtInLinkTargets, canonicalRoute, customPagePath, categoryPath, isValidSlug;
 import '../../domain/error_privacy.dart' show redact, scrubText;
 import '../../domain/features.dart' show FeatureSettings;
 import '../../domain/item_detail.dart' show DetailKind, detailPathFor;
@@ -38,6 +38,7 @@ import 'state_switch.dart';
 import 'unsaved_bar.dart';
 import 'unsaved_guard.dart';
 import 'web_push_health.dart';
+import 'whatsapp_share_sheet.dart';
 
 const Map<String, List<String>> _notificationsAdminStrings = {
   'nm_statusSubtitle': [
@@ -1526,6 +1527,47 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         Flexible(child: Text(text, style: TextStyle(fontSize: 12.5, color: context.pal.muted), overflow: TextOverflow.ellipsis)),
       ]);
 
+  List<String> _pushShareWarnings(
+    BuildContext context,
+    ScheduledNotification row,
+    String phase,
+  ) {
+    final warnings = <String>[];
+    if (const {'cancelled', 'error', 'partial', 'unconfirmed', 'expired'}.contains(phase)) {
+      warnings.add(context.tr('waWarnPushNotSent'));
+    }
+    final targetPath = row.link.trim().isEmpty ? '/' : row.link.trim();
+    final canon = canonicalRoute(targetPath);
+    final routeDisabled = (canon != null && !_latestFeatures.routeEnabled(canon)) ||
+        adminSectionShareUrl(_latestFeatures, AdminShareItem(collection: targetPath)) == null;
+    if (routeDisabled) {
+      warnings.add(context.tr('waWarnDisabledRoute'));
+    }
+    return warnings;
+  }
+
+  Future<void> _shareScheduledPush(
+    BuildContext context,
+    ScheduledNotification row,
+    String phase,
+  ) =>
+      _actionGuard.runExclusive(() async {
+        final warnings = _pushShareWarnings(context, row, phase);
+        await showAdminWhatsAppShareSheet(
+          context,
+          features: _latestFeatures,
+          options: AdminWhatsAppShareOptions(
+            initialArabic: _latestFeatures.englishEnabled ? context.isAr : true,
+            warnings: warnings,
+            messageBuilder: (arabic) => formatScheduledPushWhatsAppMessage(
+              row,
+              features: _latestFeatures,
+              arabic: arabic,
+            ),
+          ),
+        );
+      });
+
   Widget _rowCard(BuildContext context, ScheduledNotification row) {
     final now = DateTime.now().toUtc();
     final phase = _schedule.phaseOf(row, now);
@@ -1571,22 +1613,12 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         Align(
           alignment: AlignmentDirectional.centerEnd,
           child: Wrap(spacing: 4, children: [
-            if (adminSectionShareUrl(
-                  _latestFeatures,
-                  AdminShareItem(collection: row.link.trim().isEmpty ? '/' : row.link.trim()),
-                ) !=
-                null)
-              CopyWhatsAppButton(
-                key: ValueKey('copy-wa-${row.id}'),
-                onPressed: () {
-                  final text = formatScheduledPushWhatsAppMessage(
-                    row,
-                    features: _latestFeatures,
-                    arabic: context.isAr,
-                  );
-                  copyAdminWhatsApp(context, text: text);
-                },
-              ),
+            CopyWhatsAppButton(
+              key: ValueKey('copy-wa-${row.id}'),
+              onPressed: (_saving || _actionGuard.isBusy)
+                  ? null
+                  : () => _shareScheduledPush(context, row, phase),
+            ),
             if (canEdit)
               TextButton.icon(
                 key: ValueKey('edit-${row.id}'),

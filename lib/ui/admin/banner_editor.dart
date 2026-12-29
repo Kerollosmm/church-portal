@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
@@ -546,8 +545,6 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
         final initialText = formatBannerWhatsAppMessage(collected, arabic: initialArabic);
         if (initialText.isEmpty) return;
         final warnings = _bannerShareWarnings(context, collected);
-        // Best-effort clipboard pre-copy without blocking the share sheet.
-        Clipboard.setData(ClipboardData(text: initialText)).catchError((_) {});
         await showAdminWhatsAppShareSheet(
           context,
           features: collected,

@@ -112,6 +112,7 @@ void _testWidgets() {
             AdminFreshnessStamp(updatedAt: now.subtract(const Duration(days: 2)), updatedBy: 'u1', nowCairo: now),
             AdminFreshnessStamp(updatedAt: now.subtract(const Duration(days: 40)), updatedBy: '', nowCairo: now),
             CopyWhatsAppButton(onPressed: () => copies++),
+            const CopyWhatsAppButton(key: ValueKey('disabled-wa-btn'), onPressed: null),
           ],
         ),
       ),
@@ -122,9 +123,23 @@ void _testWidgets() {
     expect(find.byKey(const ValueKey('stale-stamp-badge')), findsOneWidget);
     expect(find.textContaining('u1'), findsOneWidget);
     expect(find.textContaining('— —'), findsOneWidget);
+    expect(find.text('Share on WhatsApp'), findsNWidgets(2));
 
-    await tester.tap(find.byType(CopyWhatsAppButton));
+    final enabledBtnFinder = find.byType(CopyWhatsAppButton).first;
+    final btnSize = tester.getSize(enabledBtnFinder);
+    expect(btnSize.width, greaterThanOrEqualTo(48));
+    expect(btnSize.height, greaterThanOrEqualTo(48));
+
+    await tester.tap(enabledBtnFinder);
     expect(copies, 1);
+
+    final disabledBtn = tester.widget<TextButton>(
+      find.descendant(
+        of: find.byKey(const ValueKey('disabled-wa-btn')),
+        matching: find.byType(TextButton),
+      ),
+    );
+    expect(disabledBtn.onPressed, isNull);
   });
 
   testWidgets('confirmSaveDiff renders metadata, changedOnly, old->new, overflow, and returns choice', (tester) async {

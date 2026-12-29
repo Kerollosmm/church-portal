@@ -1172,28 +1172,46 @@ class DocEditorState extends State<DocEditor> {
       });
 
   Widget _buildSeasonProgramPanel(BuildContext context) {
-    final draft = _draftSeason(collect());
+    final collected = collect();
+    final draft = _draftSeason(collected);
     return SeasonProgramPanel(
       key: ValueKey('ws-program-panel-$_resetEpoch'),
       seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
       items: _wsProgramDrafts, busy: _saving || _reverting || _actionGuard.isBusy, errorText: _wsProgramError,
       onChanged: (next) => setState(() { _wsProgramManualEdit = true; _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
-      onShareWhatsApp: () => showAdminWhatsAppShareSheet(
-        context,
-        features: _liveFeatures,
-        seasonHeader: SeasonWhatsAppHeader(
-          nameAr: draft.nameAr,
-          nameEn: draft.nameEn,
-          startsAt: draft.startsAt,
-          endsAt: draft.endsAt,
-          speakerAr: draft.program.speakerAr,
-          speakerEn: draft.program.speakerEn,
-          topicAr: draft.program.topicAr,
-          topicEn: draft.program.topicEn,
-        ),
-        seasonItems: _wsProgramDrafts,
-        now: _wsNow(),
-      ),
+      onShareWhatsApp: () => _actionGuard.runExclusive(() async {
+        final now = _wsNow();
+        final latest = collect();
+        final latestDraft = _draftSeason(latest);
+        final warnings = adminDocShareWarnings(
+          context,
+          (
+            collection: 'seasons',
+            data: latest,
+            features: _liveFeatures,
+            nowCairo: now,
+            unsaved: _dirty || !_persisted,
+            isHiddenOverride: null,
+          ),
+        );
+        await showAdminWhatsAppShareSheet(
+          context,
+          features: _liveFeatures,
+          seasonHeader: SeasonWhatsAppHeader(
+            nameAr: latestDraft.nameAr,
+            nameEn: latestDraft.nameEn,
+            startsAt: latestDraft.startsAt,
+            endsAt: latestDraft.endsAt,
+            speakerAr: latestDraft.program.speakerAr,
+            speakerEn: latestDraft.program.speakerEn,
+            topicAr: latestDraft.program.topicAr,
+            topicEn: latestDraft.program.topicEn,
+          ),
+          seasonItems: _wsProgramDrafts,
+          now: now,
+          options: AdminWhatsAppShareOptions(warnings: warnings),
+        );
+      }),
     );
   }
 
@@ -5396,20 +5414,33 @@ class DocEditorState extends State<DocEditor> {
         null;
   }
 
-  void _copyWhatsApp() {
-    final def = widget.def;
-    if (def == null) return;
-    showAdminWhatsAppShareSheet(
-      context,
-      features: _liveFeatures,
-      item: AdminShareItem(
-        collection: def.name,
-        docId: _effectiveDocId,
-        data: collect(),
-        arabic: context.isAr,
-      ),
-    );
-  }
+  Future<void> _copyWhatsApp() => _actionGuard.runExclusive(() async {
+        final def = widget.def;
+        if (def == null) return;
+        final collected = collect();
+        final warnings = adminDocShareWarnings(
+          context,
+          (
+            collection: def.name,
+            data: collected,
+            features: _liveFeatures,
+            nowCairo: _wsNow(),
+            unsaved: _dirty || !_persisted,
+            isHiddenOverride: null,
+          ),
+        );
+        await showAdminWhatsAppShareSheet(
+          context,
+          features: _liveFeatures,
+          item: AdminShareItem(
+            collection: def.name,
+            docId: _effectiveDocId,
+            data: collected,
+            arabic: context.isAr,
+          ),
+          options: AdminWhatsAppShareOptions(warnings: warnings),
+        );
+      });
 
   void _openPagePreview() {
     final collected = collect();
@@ -5664,7 +5695,7 @@ class DocEditorState extends State<DocEditor> {
                             if (_canCopyWhatsApp)
                               CopyWhatsAppButton(
                                 key: const Key('editor-copy-whatsapp'),
-                                onPressed: _copyWhatsApp,
+                                onPressed: actionLocked ? null : _copyWhatsApp,
                               ),
                             if (_canRevert)
                               OutlinedButton.icon(
