@@ -10,6 +10,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/motion_env.dart';
 import '../../core/theme.dart';
+import '../../domain/bidi.dart' show isolateWesternNumeralsInText;
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart' show isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart' show Sections;
@@ -51,10 +52,10 @@ class TopUtilityBar extends ConsumerWidget {
   /// clips), so 200 % text stays readable without pushing the page down twice.
   static const maxTextScale = 1.6;
 
-  /// The bar's height for the visitor's text size: 32 px at 100 %.
+  /// The bar's height for the visitor's text size: 48 px at 100 % (48dp touch target).
   static double heightFor(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: maxTextScale).scale(13) / 13;
-    return (32.0 + 20.0 * (scale - 1)).clamp(32.0, 32.0 + 20.0 * (maxTextScale - 1)).roundToDouble();
+    return (48.0 + 20.0 * (scale - 1)).clamp(48.0, 48.0 + 20.0 * (maxTextScale - 1)).roundToDouble();
   }
 
   @override
@@ -78,58 +79,71 @@ class TopUtilityBar extends ConsumerWidget {
         key: const Key('copticDateStrip'),
         width: double.infinity,
         height: heightFor(context),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
           gradient: pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
-          border: Border(bottom: BorderSide(color: pal.barEdge ?? pal.ornamentLine)),
         ),
-        child: Row(
-          children: [
-            // The date takes the free width; the badge keeps its own (≤ 150 px).
-            Expanded(
-              child: showDate
-                  ? Semantics(
-                      container: true,
-                      button: readingsEnabled,
-                      link: readingsEnabled,
-                      linkUrl: readingsEnabled ? Uri.parse(readingsPath) : null,
-                      onTap: openReadings,
-                      label: readingsEnabled
-                          ? '${context.tr('copticDate')}: $label — ${context.tr('readReadings')}'
-                          : '${context.tr('copticDate')}: $label',
-                      excludeSemantics: true,
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: InkWell(
-                          key: readingsEnabled ? const Key('copticDateLink') : null,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: pal.barEdge ?? pal.ornamentLine)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // The date takes the free width; the badge keeps its own (≤ 150 px).
+                Expanded(
+                  child: showDate
+                      ? Semantics(
+                          container: true,
+                          button: readingsEnabled,
+                          link: readingsEnabled,
+                          linkUrl: readingsEnabled ? Uri.parse(readingsPath) : null,
                           onTap: openReadings,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.event_note_rounded, size: 14, color: pal.onBarAccent),
-                              const SizedBox(width: 6),
-                              Flexible(
-                                child: Text(
-                                  label,
-                                  key: const Key('copticDateLabel'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: pal.onBar),
+                          label: readingsEnabled
+                              ? '${context.tr('copticDate')}: $label — ${context.tr('readReadings')}'
+                              : '${context.tr('copticDate')}: $label',
+                          excludeSemantics: true,
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: InkWell(
+                              key: readingsEnabled ? const Key('copticDateLink') : null,
+                              onTap: openReadings,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                                child: Center(
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(Icons.event_note_rounded, size: 14, color: pal.onBarAccent),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          label,
+                                          key: const Key('copticDateLabel'),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: pal.onBar),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ],
+                            ),
                           ),
-                        ),
-                      ),
-                    )
-                  : const SizedBox.shrink(),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                if (liveActive) ...[
+                  const SizedBox(width: 8),
+                  _LiveBadge(settings: t),
+                ],
+              ],
             ),
-            if (liveActive) ...[
-              const SizedBox(width: 8),
-              _LiveBadge(settings: t),
-            ],
-          ],
+          ),
         ),
       ),
     );
@@ -164,29 +178,35 @@ class _LiveBadge extends StatelessWidget {
           onTap: open,
           borderRadius: BorderRadius.circular(999),
           child: ExcludeSemantics(
-            child: Container(
-              constraints: BoxConstraints(minWidth: 48, minHeight: 24, maxWidth: narrow ? 150 : 220),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-              decoration: BoxDecoration(
-                color: red,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: onRed.withValues(alpha: 0.4), width: 0.8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const _PulseDot(size: 7, maxDuration: Duration(seconds: 4)),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: onRed, fontWeight: FontWeight.w700, fontSize: 12),
-                    ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              child: Center(
+                widthFactor: 1.0,
+                child: Container(
+                  constraints: BoxConstraints(minWidth: 48, minHeight: 24, maxWidth: narrow ? 150 : 220),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: red,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: onRed.withValues(alpha: 0.4), width: 0.8),
                   ),
-                ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const _PulseDot(size: 7, maxDuration: Duration(seconds: 4)),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: onRed, fontWeight: FontWeight.w700, fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -484,13 +504,16 @@ class TopEventCard extends ConsumerWidget {
           padding: const EdgeInsets.only(top: 8),
           child: Wrap(spacing: spacing, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
         );
+    String formatBidiProse(String raw) =>
+        isolateWesternNumeralsInText(localProseDigits(context, raw), isRtl: context.isAr);
+    final displayTitle = formatBidiProse(title);
     final children = <Widget>[
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(kicker, style: TextStyle(color: context.pal.goldText, fontWeight: FontWeight.w800, fontSize: 13)),
             const SizedBox(height: 4),
-            Text(title, key: const Key('topEventTitle'), style: displayStyle(context, size: 22, color: primary, height: 1.4)),
+            Text(displayTitle, key: const Key('topEventTitle'), style: displayStyle(context, size: 22, color: primary, height: 1.4)),
           ]),
         ),
         Row(mainAxisSize: MainAxisSize.min, children: [
@@ -513,11 +536,11 @@ class TopEventCard extends ConsumerWidget {
         children.add(Padding(padding: const EdgeInsets.only(top: 6), child: TimeRangeText(ev.start, ev.end)));
       }
       if (speaker.isNotEmpty) {
-        children.add(IconLine(Icons.record_voice_over_outlined, '${context.tr('speakerLabel')}: $speaker'));
+        children.add(IconLine(Icons.record_voice_over_outlined, '${context.tr('speakerLabel')}: ${formatBidiProse(speaker)}'));
       }
-      if (topic.isNotEmpty) children.add(IconLine(Icons.menu_book_outlined, '${context.tr('topicLabel')}: $topic'));
+      if (topic.isNotEmpty) children.add(IconLine(Icons.menu_book_outlined, '${context.tr('topicLabel')}: ${formatBidiProse(topic)}'));
       if (note.isNotEmpty) {
-        children.add(Padding(padding: const EdgeInsets.only(top: 4), child: Text(note, style: const TextStyle(height: 1.6))));
+        children.add(Padding(padding: const EdgeInsets.only(top: 4), child: Text(formatBidiProse(note), style: const TextStyle(height: 1.6))));
       }
       // The event's programme / PDF with its own labelled button (ADR-045).
       if (ev.attachmentUrl.isNotEmpty) {
@@ -605,24 +628,34 @@ class TopEventCard extends ConsumerWidget {
       for (final l in lines.where((l) => l.trim().isNotEmpty && l.trim() != title)) {
         children.add(Padding(
           padding: const EdgeInsets.only(top: 4),
-          child: Text('• $l', style: TextStyle(color: context.pal.ink, height: 1.5)),
+          child: Text('• ${formatBidiProse(l)}', style: TextStyle(color: context.pal.ink, height: 1.5)),
         ));
       }
       if (readingsEnabled) {
         final poster = context.pal.poster;
+        final readingBtnStyle = OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          tapTargetSize: MaterialTapTargetSize.padded,
+          foregroundColor: primary,
+          backgroundColor: context.pal.dark ? context.pal.surface : poster.parchmentSurface,
+          side: BorderSide(color: poster.goldBorder, width: 1.2),
+          shape: const StadiumBorder(),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+        );
         children.add(actionWrap([
+          if (e.kind == TopEventKind.commemoration)
+            OutlinedButton.icon(
+              key: const Key('readSynaxariumButton'),
+              onPressed: () => context.go('/readings/$readingsIso?tab=synaxarium'),
+              style: readingBtnStyle,
+              icon: const Icon(Icons.auto_stories_rounded, size: 16),
+              label: Text(context.tr('readSynaxarium')),
+            ),
           OutlinedButton.icon(
             key: const Key('readKatamerosButton'),
             onPressed: () => context.go('/readings/$readingsIso'),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(48, 48),
-              foregroundColor: primary,
-              backgroundColor: context.pal.dark ? context.pal.surface : poster.parchmentSurface,
-              side: BorderSide(color: poster.goldBorder, width: 1.2),
-              shape: const StadiumBorder(),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
-            ),
+            style: readingBtnStyle,
             icon: const Icon(Icons.menu_book_rounded, size: 16),
             label: Text(context.tr('readReadings')),
           ),

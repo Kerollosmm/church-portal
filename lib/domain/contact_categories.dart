@@ -314,6 +314,27 @@ class ContactSettings {
     return null;
   }
 
+  /// Resolves a deep-linked or selected category identifier (exact slot id
+  /// such as `'c2'` or semantic alias `'halls'` / `'booking'`) to a visible
+  /// [ContactCategory], falling back to the first visible category.
+  ContactCategory? resolveVisibleCategory(String? requested) {
+    final list = visible;
+    if (list.isEmpty) return null;
+    final key = requested?.trim();
+    if (key != null && key.isNotEmpty) {
+      for (final c in list) {
+        if (c.slot == key) return c;
+      }
+      final lower = key.toLowerCase();
+      if (lower == 'halls' || lower == ContactKinds.booking) {
+        for (final c in list) {
+          if (c.isBooking) return c;
+        }
+      }
+    }
+    return list.first;
+  }
+
   /// A fresh id for a new category (null when [contactMaxCategories] are
   /// used). [retired] = ids that must never come back (e.g. categories
   /// deleted in the editor before saving); random ids make a clash with

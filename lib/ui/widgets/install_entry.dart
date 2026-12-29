@@ -38,6 +38,7 @@ Future<void> launchInstallEntry(
   InstallEnv env,
   InstallSettings settings, {
   UpdateManifest? releaseManifest,
+  Future<UpdateManifest?> Function()? loadReleaseManifest,
   void Function(bool loading)? onLoadingChanged,
   DeferredActionHandle? handle,
 }) async {
@@ -46,21 +47,42 @@ Future<void> launchInstallEntry(
     platform: env.platform,
     maxTouchPoints: env.maxTouchPoints,
   );
+  var manifest = releaseManifest;
+  if (manifest == null &&
+      loadReleaseManifest != null &&
+      osInfo.os == InstallOs.android &&
+      !osInfo.inAppBrowser) {
+    onLoadingChanged?.call(true);
+    try {
+      manifest = await loadReleaseManifest();
+    } catch (_) {
+      manifest = null;
+    } finally {
+      onLoadingChanged?.call(false);
+    }
+    if (!context.mounted) return;
+  }
+  final arm64 = manifest != null ? releaseApkForAbi(manifest, kArm64Abi) : null;
+  final arm32 = manifest != null ? releaseApkForAbi(manifest, kArm32Abi) : null;
+  final mainAsset = arm64 ?? arm32;
+  final olderAsset = arm64 != null ? arm32 : null;
+  final resolvedAndroidUrl = (mainAsset?.url ?? '').trim().isNotEmpty
+      ? mainAsset!.url.trim()
+      : settings.androidUrl;
   final action = resolveInstallEntryAction(
     os: osInfo.os,
-    androidUrl: settings.androidUrl,
+    androidUrl: resolvedAndroidUrl,
     hasPrompt: env.hasDeferredPrompt,
     inAppBrowser: osInfo.inAppBrowser,
   );
   switch (action) {
     case InstallAction.apk:
-      final arm64 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm64Abi) : null;
-      final arm32 = releaseManifest != null ? releaseApkForAbi(releaseManifest, kArm32Abi) : null;
-      final mainUrl = arm64?.url ?? settings.androidUrl;
-      final olderUrl = arm32?.url ?? settings.androidUrl32;
-      final mainSizeMb = arm64 != null ? releaseApkSizeMb(arm64.size) : 0.0;
-      final olderSizeMb = arm32 != null ? releaseApkSizeMb(arm32.size) : 0.0;
-      openUrl(resolveInstallUrl(mainUrl, Uri.base));
+      final olderUrl = (olderAsset?.url ?? '').trim().isNotEmpty
+          ? olderAsset!.url.trim()
+          : settings.androidUrl32;
+      final mainSizeMb = mainAsset != null ? releaseApkSizeMb(mainAsset.size) : settings.apkSizeMb;
+      final olderSizeMb = olderAsset != null ? releaseApkSizeMb(olderAsset.size) : settings.apkSize32Mb;
+      openUrl(resolveInstallUrl(resolvedAndroidUrl, Uri.base));
       final hasOlder = olderUrl.trim().isNotEmpty;
       await _loadInstallGuide(
         context,

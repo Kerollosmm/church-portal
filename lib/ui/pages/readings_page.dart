@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
 // ignore: unnecessary_import
@@ -211,6 +212,29 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   Set<String> _cachedOutlineIds = const {};
   final DeferredActionHandle _datePickerHandle = DeferredActionHandle();
   bool _loadingDatePicker = false;
+  bool _pendingSynaxariumJump = false;
+
+  static bool _isSynaxariumTab(String? tab) => tab?.trim().toLowerCase() == 'synaxarium';
+
+  void _schedulePendingSynaxariumJump() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pendingSynaxariumJump || _selectedTab != 0) return;
+      final readings = _readings;
+      if (readings == null) return;
+      _pendingSynaxariumJump = false;
+      final outline = _memoizedOutline(readings).$1;
+      ReadingsOutlineEntry? synaxEntry;
+      for (final entry in outline) {
+        if (entry.kind == 'synaxarium' || entry.sectionKey == 'synaxarium') {
+          synaxEntry = entry;
+          break;
+        }
+      }
+      if (synaxEntry == null) return;
+      final items = _memoizedKatamerosItems(readings, context.isAr);
+      unawaited(_jumpToEntry(synaxEntry, items));
+    });
+  }
 
   @override
   void initState() {
@@ -223,6 +247,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       _selectedTab = 1;
     } else {
       _selectedTab = 0;
+      _pendingSynaxariumJump = _isSynaxariumTab(widget.initialTab);
     }
     _loadReadings();
   }
@@ -235,13 +260,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       _store = widget.store ?? ref.read(readingsStoreProvider);
       storeChanged = true;
     }
-    if (oldWidget.dateIso != widget.dateIso || storeChanged) {
-      final parsed = _tryParseIsoDate(widget.dateIso);
-      _dateValid = parsed != null;
-      _currentDate = parsed ?? _todayCairoDate();
-      _resetScroll(postFrame: true);
-      _loadReadings();
-    }
+    final dateOrStoreChanged = oldWidget.dateIso != widget.dateIso || storeChanged;
     if (oldWidget.initialTab != widget.initialTab) {
       final newTab = widget.initialTab == 'verse' ? 1 : 0;
       if (_selectedTab != newTab) {
@@ -250,6 +269,22 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         }
         _selectedTab = newTab;
       }
+      if (_isSynaxariumTab(widget.initialTab)) {
+        _pendingSynaxariumJump = true;
+        if (!dateOrStoreChanged && !_isLoading && _readings != null) {
+          _schedulePendingSynaxariumJump();
+        }
+      } else {
+        _pendingSynaxariumJump = false;
+      }
+    }
+    if (dateOrStoreChanged) {
+      final parsed = _tryParseIsoDate(widget.dateIso);
+      _dateValid = parsed != null;
+      _currentDate = parsed ?? _todayCairoDate();
+      _pendingSynaxariumJump = _isSynaxariumTab(widget.initialTab);
+      _resetScroll(postFrame: true);
+      _loadReadings();
     }
   }
 
@@ -524,6 +559,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   Future<void> _loadReadings({bool forceFetch = false}) async {
     final generation = ++_loadGeneration;
     if (!_dateValid) {
+      _pendingSynaxariumJump = false;
       setState(() {
         _isLoading = false;
         _fromCache = false;
@@ -548,7 +584,11 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             _errorKind = null;
             _isLoading = false;
           });
+          if (_pendingSynaxariumJump) {
+            _schedulePendingSynaxariumJump();
+          }
         case ReadingsNotAvailable():
+          _pendingSynaxariumJump = false;
           setState(() {
             _readings = null;
             _fromCache = false;
@@ -556,6 +596,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             _isLoading = false;
           });
         case ReadingsNetworkError():
+          _pendingSynaxariumJump = false;
           setState(() {
             _readings = null;
             _fromCache = false;

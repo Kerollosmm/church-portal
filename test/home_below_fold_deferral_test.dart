@@ -430,7 +430,7 @@ void main() {
     );
 
     testWidgets(
-      'mobile 390x740 Arabic RTL defers below-fold alerts/liturgies/discovery streams until scroll',
+      'mobile 390x740 Arabic RTL surfaces peeking top-of-body cards while deferring below-fold discovery streams until scroll',
       (tester) async {
         tester.view.physicalSize = const Size(390, 740);
         tester.view.devicePixelRatio = 1.0;
@@ -446,23 +446,24 @@ void main() {
 
         expect(find.byKey(const Key('homeHero')), findsOneWidget);
         expect(find.byKey(const Key('liveStreamBanner')), findsNothing);
+        // With the compact mobile hero (< 600px minHeight 460), top-of-body
+        // alerts/liturgies cards peek at the mobile fold, while truly
+        // below-fold discovery streams stay unsubscribed until scrolled.
         expect(
           (
-            repo.alertsCalls,
-            repo.liturgiesCalls,
             repo.milestonesCalls,
             repo.saintsCalls,
             repo.categoriesCalls,
             repo.entriesCalls,
             repo.pagesCalls,
           ),
-          (0, 0, 0, 0, 0, 0, 0),
+          (0, 0, 0, 0, 0),
         );
 
         final scrollable = find.descendant(of: find.byType(PageBody), matching: find.byType(Scrollable)).first;
         await tester.scrollUntilVisible(
-          find.byType(NextMassCard),
-          350,
+          find.text('تنويه عاجل عن القداس'),
+          150,
           scrollable: scrollable,
         );
         await tester.pumpAndSettle();
