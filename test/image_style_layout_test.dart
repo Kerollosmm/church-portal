@@ -14,7 +14,6 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/about_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
-import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:church_portal/ui/widgets/item_image.dart';
 import 'package:church_portal/ui/widgets/styled_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -156,12 +155,10 @@ void main() {
       expect(within('b', 'cardCover'), findsOneWidget);
       expect(within('b', 'cardAvatar'), findsNothing);
       expect(within('c', 'cardBanner'), findsOneWidget);
-      // No image: warm HaloPortrait + HaloCrossFill placeholder, no cover / avatar.
+      // No image: the person placeholder, no cover / avatar at all.
       expect(within('d', 'cardAvatar'), findsNothing);
       expect(within('d', 'cardCover'), findsNothing);
-      expect(find.descendant(of: find.byKey(const ValueKey('d')), matching: find.byType(HaloPortrait)), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const ValueKey('d')), matching: find.byType(HaloCrossFill)), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const ValueKey('d')), matching: find.byIcon(Icons.person)), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('d')), matching: find.byIcon(Icons.person)), findsOneWidget);
     });
 
     testWidgets('the admin section default applies when the item has none', (tester) async {
@@ -204,9 +201,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('cardAvatar')), findsNothing);
       expect(find.byKey(const Key('cardCover')), findsNothing);
-      expect(find.byType(HaloPortrait), findsNWidgets(2));
-      expect(find.byType(HaloCrossFill), findsNWidgets(2));
-      expect(find.byIcon(Icons.person), findsNothing);
+      expect(find.byIcon(Icons.person), findsOneWidget);
     });
 
     testWidgets('detail cover follows the style', (tester) async {

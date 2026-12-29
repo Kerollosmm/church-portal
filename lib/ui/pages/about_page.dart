@@ -13,7 +13,6 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/coptic_cross.dart';
-import '../widgets/golden.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/milestone_card.dart';
 import '../widgets/poster_system.dart';
@@ -369,7 +368,19 @@ class PriestCard extends StatelessWidget {
                               size: 64,
                               label: name,
                               enlargeOnTap: detail == null,
-                              placeholder: const HaloPortrait(size: 64, child: HaloCrossFill()),
+                              placeholder: Container(
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: poster.goldBorder, width: 1.5),
+                                ),
+                                child: CircleAvatar(
+                                  radius: 30,
+                                  backgroundColor: p.departed
+                                      ? pal.surface
+                                      : pal.ornament.withValues(alpha: pal.dark ? 0.22 : 0.16),
+                                  child: Icon(Icons.person, size: 30, color: pal.primary),
+                                ),
+                              ),
                             ),
                             Expanded(
                               child: Column(
@@ -504,6 +515,7 @@ class SaintCard extends ConsumerWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Row(children: [
+                        // No image: nothing here, the card keeps its text-only look.
                         CardLead(
                           collection: 'saints',
                           itemStyle: s.imageStyle,
@@ -511,7 +523,6 @@ class SaintCard extends ConsumerWidget {
                           size: 68,
                           label: name,
                           enlargeOnTap: detail == null,
-                          placeholder: const HaloPortrait(size: 68, child: HaloCrossFill()),
                         ),
                         Expanded(
                           child: Text(

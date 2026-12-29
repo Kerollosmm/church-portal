@@ -940,7 +940,11 @@ class _PriestHeaderCard extends StatelessWidget {
       circle: true,
       alignment: kPortraitAlignment,
       label: title,
-      placeholder: const HaloPortrait(size: 120, child: HaloCrossFill()),
+      placeholder: CircleAvatar(
+        radius: 60,
+        backgroundColor: pal.surfaceAlt,
+        child: Icon(Icons.person_rounded, size: 52, color: pal.primary),
+      ),
     );
     final info = Column(
       crossAxisAlignment: CrossAxisAlignment.start,

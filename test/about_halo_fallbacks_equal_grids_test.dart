@@ -178,7 +178,7 @@ Widget _wrapApp(
 }
 
 void _registerFallbackTests() {
-  testWidgets('PriestCard missing portrait uses HaloPortrait(64) + HaloCrossFill', (tester) async {
+  testWidgets('PriestCard without image preserves CircleAvatar + Icons.person placeholder', (tester) async {
     await tester.pumpWidget(_wrapApp(
       const Scaffold(
         body: SizedBox(
@@ -189,14 +189,13 @@ void _registerFallbackTests() {
     ));
     await tester.pumpAndSettle();
 
-    final halo = tester.widget<HaloPortrait>(find.byType(HaloPortrait));
-    expect(halo.size, 64);
-    expect(find.byType(HaloCrossFill), findsOneWidget);
-    expect(find.byIcon(Icons.person), findsNothing);
-    expect(find.byType(CircleAvatar), findsNothing);
+    expect(find.byType(CircleAvatar), findsOneWidget);
+    expect(find.byIcon(Icons.person), findsOneWidget);
+    expect(find.byType(HaloPortrait), findsNothing);
+    expect(find.byType(HaloCrossFill), findsNothing);
   });
 
-  testWidgets('SaintCard missing portrait uses HaloPortrait(68) and aligns title with photo sibling', (tester) async {
+  testWidgets('SaintCard without image keeps text-only look with no placeholder', (tester) async {
     tester.view.physicalSize = const Size(1366, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -223,22 +222,13 @@ void _registerFallbackTests() {
 
     final noPhotoCard = find.byKey(const ValueKey('no-photo'));
     final withPhotoCard = find.byKey(const ValueKey('with-photo'));
-    final fallbackHalo = tester.widget<HaloPortrait>(
-      find.descendant(of: noPhotoCard, matching: find.byType(HaloPortrait)),
-    );
-    expect(fallbackHalo.size, 68);
-    expect(find.descendant(of: noPhotoCard, matching: find.byType(HaloCrossFill)), findsOneWidget);
-
-    final noPhotoCardRect = tester.getRect(noPhotoCard);
-    final withPhotoCardRect = tester.getRect(withPhotoCard);
-    final noPhotoTitleRect = tester.getRect(find.text('القديس مارمينا العجايبي'));
-    final withPhotoTitleRect = tester.getRect(find.text('القديسة دميانة'));
-    final noPhotoOffsetFromRight = noPhotoCardRect.right - noPhotoTitleRect.right;
-    final withPhotoOffsetFromRight = withPhotoCardRect.right - withPhotoTitleRect.right;
-    expect(noPhotoOffsetFromRight, closeTo(withPhotoOffsetFromRight, 1.0));
+    expect(find.descendant(of: noPhotoCard, matching: find.byType(HaloPortrait)), findsNothing);
+    expect(find.descendant(of: noPhotoCard, matching: find.byType(HaloCrossFill)), findsNothing);
+    expect(find.descendant(of: noPhotoCard, matching: find.byType(CircleAvatar)), findsNothing);
+    expect(find.descendant(of: withPhotoCard, matching: find.byType(HaloPortrait)), findsOneWidget);
   });
 
-  testWidgets('_PriestHeaderCard missing portrait uses HaloPortrait(120) + HaloCrossFill with fallback key',
+  testWidgets('_PriestHeaderCard without image preserves CircleAvatar + Icons.person_rounded placeholder',
       (tester) async {
     tester.view.physicalSize = const Size(1366, 900);
     tester.view.devicePixelRatio = 1;
@@ -254,13 +244,13 @@ void _registerFallbackTests() {
     expect(heroCard, findsOneWidget);
     final fallback = find.byKey(const Key('priestPortraitFallback'));
     expect(fallback, findsOneWidget);
-    final halo = tester.widget<HaloPortrait>(
-      find.descendant(of: fallback, matching: find.byType(HaloPortrait)),
+    final avatar = tester.widget<CircleAvatar>(
+      find.descendant(of: fallback, matching: find.byType(CircleAvatar)),
     );
-    expect(halo.size, 120);
-    expect(find.descendant(of: fallback, matching: find.byType(HaloCrossFill)), findsOneWidget);
-    expect(find.descendant(of: heroCard, matching: find.byIcon(Icons.person_rounded)), findsNothing);
-    expect(find.descendant(of: heroCard, matching: find.byType(CircleAvatar)), findsNothing);
+    expect(avatar.radius, 60);
+    expect(find.descendant(of: fallback, matching: find.byIcon(Icons.person_rounded)), findsOneWidget);
+    expect(find.descendant(of: heroCard, matching: find.byType(HaloPortrait)), findsNothing);
+    expect(find.descendant(of: heroCard, matching: find.byType(HaloCrossFill)), findsNothing);
   });
 }
 
@@ -277,7 +267,7 @@ void _registerGridLayoutTests() {
     final grids = tester.widgetList<ResponsiveGrid>(find.byType(ResponsiveGrid)).toList();
     expect(grids, hasLength(5));
     expect(grids.every((g) => g.equalRowHeights), isTrue);
-    expect(find.byIcon(Icons.person), findsNothing);
+    expect(find.byIcon(Icons.person), findsNWidgets(2));
 
     final altarCards = find.descendant(
       of: find.byType(ResponsiveGrid).first,
@@ -327,6 +317,6 @@ void _registerGridLayoutTests() {
 }
 
 void main() {
-  group('HaloPortrait + HaloCrossFill fallbacks', _registerFallbackTests);
+  group('Preserved image-free placeholders', _registerFallbackTests);
   group('AboutPage equal-height grids and RTL responsiveness', _registerGridLayoutTests);
 }

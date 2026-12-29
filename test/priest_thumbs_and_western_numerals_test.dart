@@ -88,10 +88,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.byType(HaloPortrait), findsNWidgets(2));
-      expect(find.byType(HaloCrossFill), findsNWidgets(2));
-      expect(find.byType(CircleAvatar), findsNothing);
-      expect(find.byIcon(Icons.person), findsNothing);
+      expect(find.byType(CircleAvatar), findsNWidgets(2));
+      expect(find.byIcon(Icons.person), findsNWidgets(2));
       expect(find.byIcon(Icons.broken_image_outlined), findsNothing);
       expect(find.byIcon(Icons.refresh_rounded), findsNothing);
       expect(find.byKey(const Key('imageLoadError')), findsNothing);

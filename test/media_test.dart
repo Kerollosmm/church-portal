@@ -19,7 +19,6 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/pages/about_page.dart';
-import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:church_portal/ui/widgets/item_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -657,8 +656,7 @@ void main() {
           await tester.pump();
         }
         await tester.pumpAndSettle();
-        expect(find.byType(HaloCrossFill), findsOneWidget);
-        expect(find.byIcon(Icons.person), findsNothing);
+        expect(find.byIcon(Icons.person), findsOneWidget);
         expect(find.byKey(const Key('itemImage')), findsOneWidget);
         // alt falls back to the name
         final semNode = tester.getSemantics(imgSemFinder);
