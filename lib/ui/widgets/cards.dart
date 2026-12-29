@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/document_lang.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
@@ -158,7 +157,7 @@ CalendarExportData liturgyCalendarData(BuildContext context, Liturgy l,
     CalendarExportData(
       uid: l.date == null ? 'liturgy-${l.id}@maximos-domadios' : 'liturgy-${l.id}-${isoDate(CairoTime.calendarDate(l.date!))}@maximos-domadios',
       title: context.pick(l.nameAr, l.nameEn), startsAt: schedule.startsAt, endsAt: schedule.endsAt, recurringWeekly: l.date == null,
-      recurUntil: schedule.recurUntil, description: shareableUrlForPath(target.path ?? '/mass-schedule', english: !context.isAr),
+      recurUntil: schedule.recurUntil, description: canonicalShareUrl(path: target.path ?? '/mass-schedule', english: !context.isAr),
       location: target.location, filename: safeIcsFilename('liturgy_${l.id}', fallback: 'liturgy'),
     );
 
@@ -415,9 +414,9 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       runSpacing: 4,
       children: [
         if (next != null && !nextState.past) ...[
-          Builder(builder: (context) {
-            final f = ref.read(featuresProvider);
-            final settings = f.enabled(Sections.contactInfo) ? ref.read(settingsProvider).value : null;
+          Consumer(builder: (context, ref, _) {
+            final f = ref.watch(featuresProvider.select((f) => (contact: f.enabled(Sections.contactInfo), opts: f.programOptions)));
+            final settings = f.contact ? ref.watch(settingsProvider.select((s) => s.value)) : null;
             return RemindMeButton(
               eventKey: EventKey.liturgy(l.id),
               occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
@@ -426,8 +425,8 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
               endsAt: l.startMinutes == null ? null : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
               recurring: isWeekly,
               recurUntil: effectiveRecurUntil,
-              location: calendarLocation(context, settings, place: servicePlace(context, f.programOptions, l)),
-              description: shareableUrlForPath(_liturgyTargetPath(l), english: !context.isAr),
+              location: calendarLocation(context, settings, place: servicePlace(context, f.opts, l)),
+              description: canonicalShareUrl(path: _liturgyTargetPath(l), english: !context.isAr),
             );
           }),
         ],

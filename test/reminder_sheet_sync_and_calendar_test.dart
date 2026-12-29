@@ -10,7 +10,9 @@ import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/data/web_push_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/deferred_action.dart';
 import 'package:church_portal/ui/widgets/ics_download.dart';
 import 'package:church_portal/ui/widgets/remind_me.dart';
@@ -504,5 +506,117 @@ void main() {
       expect(downloaded[0].content, contains('TRIGGER:-PT15M\r\n'));
       expect(downloaded[1].content, contains('TRIGGER:-PT60M\r\n'));
     });
+
+    testWidgets('liturgyCalendarData preserves season and highlight query parameters', _testLiturgyCalendarDataPreservesQuery);
+
+    testWidgets('LiturgyCard preserves query params and updates reminder location reactively', _testLiturgyCardReminderReactiveLocation);
   });
+}
+
+Future<void> _testLiturgyCalendarDataPreservesQuery(WidgetTester tester) async {
+  const seasonal = Liturgy(
+    id: 'lit-seasonal',
+    type: 'mass',
+    nameAr: 'قداس العيد',
+    nameEn: 'Feast Liturgy',
+    weekday: 5,
+    start: '08:00',
+    end: '10:00',
+    seasonKey: 'nativity',
+  );
+  final startsAt = CairoTime.at(2026, 11, 6, 8 * 60).toUtc();
+  final endsAt = CairoTime.at(2026, 11, 6, 10 * 60).toUtc();
+  final urls = <String>[];
+
+  for (final locale in const [Locale('ar'), Locale('en')]) {
+    await tester.pumpWidget(MaterialApp(
+      locale: locale,
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: Builder(builder: (ctx) {
+        final data = liturgyCalendarData(
+          ctx,
+          seasonal,
+          schedule: (startsAt: startsAt, endsAt: endsAt, recurUntil: null),
+          target: (location: 'الكنيسة الكبرى', path: '/mass-schedule?season=1&highlight=lit-seasonal'),
+        );
+        urls.add(data.description);
+        return const SizedBox.shrink();
+      }),
+    ));
+    await tester.pump();
+  }
+
+  expect(urls, [
+    'https://maximos-domadios-church.web.app/mass-schedule?season=1&highlight=lit-seasonal',
+    'https://maximos-domadios-church.web.app/mass-schedule?season=1&highlight=lit-seasonal&lang=en',
+  ]);
+}
+
+Future<void> _testLiturgyCardReminderReactiveLocation(WidgetTester tester) async {
+  final now = CairoTime.at(2026, 11, 5, 10 * 60).toUtc();
+  const seasonal = Liturgy(
+    id: 'lit-seasonal',
+    type: 'mass',
+    nameAr: 'قداس العيد',
+    nameEn: 'Feast Liturgy',
+    weekday: 5,
+    start: '08:00',
+    end: '10:00',
+    placeAr: 'الكنيسة الكبرى',
+    seasonKey: 'nativity',
+  );
+  final settingsCtrl = StreamController<ChurchSettings>();
+  final featuresCtrl = StreamController<FeatureSettings>();
+  addTearDown(() async {
+    await settingsCtrl.close();
+    await featuresCtrl.close();
+  });
+
+  await tester.pumpWidget(ProviderScope(
+    key: UniqueKey(),
+    overrides: [
+      repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+      settingsProvider.overrideWithStream((_) => settingsCtrl.stream),
+      featuresStreamProvider.overrideWithStream((_) => featuresCtrl.stream),
+      seasonsProvider.overrideWith((_) => Stream.value(const <Season>[])),
+      nowProvider.overrideWith((_) => Stream.value(now)),
+      connectivityProvider.overrideWith((_) => Stream.value(true)),
+    ],
+    child: MaterialApp(
+      locale: const Locale('ar'),
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: buildTheme(const Locale('ar')),
+      home: const Scaffold(body: LiturgyCard(liturgy: seasonal)),
+    ),
+  ));
+  await tester.pumpAndSettle();
+
+  RemindMeButton currentBtn() => tester.widget<RemindMeButton>(find.byType(RemindMeButton));
+
+  expect(
+    currentBtn().description,
+    'https://maximos-domadios-church.web.app/mass-schedule?season=1&highlight=lit-seasonal',
+  );
+  expect(currentBtn().location, 'الكنيسة الكبرى');
+
+  // Settings resolve after cold start: church name and address appear in location.
+  settingsCtrl.add(const ChurchSettings(
+    nameAr: 'كنيسة مكسيموس',
+    nameEn: 'St. Maximos Church',
+    addressAr: 'العصافرة',
+    addressEn: 'Asafra',
+  ));
+  await tester.pumpAndSettle();
+  expect(currentBtn().location, contains('الكنيسة الكبرى'));
+  expect(currentBtn().location, contains('كنيسة مكسيموس'));
+  expect(currentBtn().location, contains('العصافرة'));
+
+  // Contact info switched off: church name/address are omitted while place remains.
+  featuresCtrl.add(FeatureSettings.fromMap(const {
+    'sections': {'contactInfo': false},
+  }));
+  await tester.pumpAndSettle();
+  expect(currentBtn().location, 'الكنيسة الكبرى');
 }
