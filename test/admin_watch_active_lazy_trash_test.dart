@@ -92,6 +92,12 @@ class _RecordingQuery implements Query<Map<String, dynamic>> {
   }
 
   @override
+  Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    final slice = log.limit != null && docs.length > log.limit! ? docs.sublist(0, log.limit!) : docs;
+    return _FakeQuerySnap(slice);
+  }
+
+  @override
   Stream<QuerySnapshot<Map<String, dynamic>>> snapshots({
     bool includeMetadataChanges = false,
     ListenSource source = ListenSource.defaultSource,
@@ -138,15 +144,23 @@ class _DummyAuth implements FirebaseAuth {
 class _SpyAdminBackend extends TestAdminBackend {
   final List<String> bareWatchCalls = [];
   final List<String> watchActiveCalls = [];
+  final List<(String, int?)> watchActiveRequests = [];
+  final List<String> getActiveOnceCalls = [];
   final List<(String, int)> watchDeletedCalls = [];
   final List<(String, int)> watchBoundedCalls = [];
   final List<String> getCollectionOnceCalls = [];
   final List<String> watchDocCalls = [];
   final Map<String, int> activeDeletedListeners = {};
+  final Map<String, Stream<AdminDoc?>> docStreamOverrides;
 
   final Map<String, AdminRevision> revisions;
 
-  _SpyAdminBackend({super.initialCollections, super.initialDocs, this.revisions = const {}});
+  _SpyAdminBackend({
+    super.initialCollections,
+    super.initialDocs,
+    this.revisions = const {},
+    this.docStreamOverrides = const {},
+  });
 
   @override
   Future<AdminRevision?> getRevision(String collection, String docId) async =>
@@ -161,6 +175,7 @@ class _SpyAdminBackend extends TestAdminBackend {
   @override
   Stream<List<AdminDoc>> watchActive(String collection, {int limit = 200}) {
     watchActiveCalls.add(collection);
+    watchActiveRequests.add((collection, limit));
     return super.watch(collection).map((docs) {
       final active = [
         for (final d in docs)
@@ -168,6 +183,22 @@ class _SpyAdminBackend extends TestAdminBackend {
       ];
       return active.length <= limit ? active : active.sublist(0, limit);
     });
+  }
+
+  @override
+  Stream<List<AdminDoc>> watchActiveAll(String collection) {
+    watchActiveCalls.add(collection);
+    watchActiveRequests.add((collection, null));
+    return super.watch(collection).map((docs) => [
+          for (final d in docs)
+            if (d.data['deletedAt'] == null) d,
+        ]);
+  }
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) {
+    getActiveOnceCalls.add(collection);
+    return watchActiveAll(collection).first;
   }
 
   @override
@@ -212,7 +243,7 @@ class _SpyAdminBackend extends TestAdminBackend {
   @override
   Stream<AdminDoc?> watchDoc(String path) {
     watchDocCalls.add(path);
-    return super.watchDoc(path);
+    return docStreamOverrides[path] ?? super.watchDoc(path);
   }
 }
 
@@ -234,6 +265,26 @@ void main() {
       expect(fs.queries.single.wheres, isEmpty);
       expect(fs.queries.single.orderBys, isEmpty);
       expect(docs.map((d) => d.id), ['u1', 'u2']);
+    });
+
+    test('getActiveOnce and watchActiveAll filter deletedAt == null with no limit cap', () async {
+      final fs = _RecordingFirestore();
+      fs.docsByCol['liturgies'] = [
+        for (var i = 0; i < 205; i++) _FakeDocSnap('l$i', {'nameAr': 'قداس $i', 'deletedAt': null}),
+      ];
+      final repo = AdminRepository(fs, _DummyAuth());
+
+      final once = await repo.getActiveOnce('liturgies');
+      final streamed = await repo.watchActiveAll('liturgies').first;
+
+      expect(fs.queries, hasLength(2));
+      for (final q in fs.queries) {
+        expect(q.collection, 'liturgies');
+        expect(q.wheres, ['deletedAt:isNull=true']);
+        expect(q.limit, isNull);
+      }
+      expect(once, hasLength(205));
+      expect(streamed, hasLength(205));
     });
   });
 
@@ -702,6 +753,160 @@ void main() {
       expect(repo.watchBoundedCalls, [('admins', 200)]);
       expect(find.textContaining('owner@church.org'), findsOneWidget);
       expect(find.textContaining('editor@church.org'), findsOneWidget);
+    });
+
+    testWidgets('AdminsScreen exposes Load more when hitting 200-doc cap and reveals 201st admin', (tester) async {
+      tester.view.physicalSize = const Size(1000, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repo = _SpyAdminBackend(initialCollections: {
+        'admins': [
+          for (var i = 0; i < 201; i++)
+            AdminDoc('a-$i', {
+              'email': 'admin${i.toString().padLeft(3, '0')}@church.org',
+              'role': i == 0 ? AdminRoles.owner : AdminRoles.editor,
+            }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        AdminsScreen(repo: repo, selfUid: 'a-0'),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(repo.watchBoundedCalls, [('admins', 200)]);
+      final loadMore = find.byKey(const Key('admins-load-more'));
+      await tester.scrollUntilVisible(loadMore, 2000, maxScrolls: 100, scrollable: find.byType(Scrollable).first);
+      expect(loadMore, findsOneWidget);
+
+      await tester.tap(loadMore);
+      await tester.pumpAndSettle();
+
+      expect(repo.watchBoundedCalls, [('admins', 200), ('admins', 400)]);
+      expect(find.byKey(const Key('admins-load-more')), findsNothing);
+    });
+
+    testWidgets('CollectionListScreen exposes Load more for >200 active docs and >50 Trash docs', (tester) async {
+      tester.view.physicalSize = const Size(1000, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.now().toUtc();
+      final repo = _SpyAdminBackend(initialCollections: {
+        'alerts': [
+          for (var i = 0; i < 201; i++)
+            AdminDoc('a-$i', {
+              'titleAr': 'تنبيه ${i.toString().padLeft(3, '0')}',
+              'visible': true,
+              'order': i,
+              'deletedAt': null,
+            }),
+          for (var i = 0; i < 51; i++)
+            AdminDoc('d-$i', {
+              'titleAr': 'محذوف ${i.toString().padLeft(3, '0')}',
+              'visible': false,
+              'order': i,
+              'deletedAt': now.subtract(Duration(minutes: i)),
+            }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: collectionById('alerts')!, repo: repo, isOwner: true),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Active list hits 200 cap -> Load more increases limit to 400.
+      expect(repo.watchActiveRequests, [('alerts', 200)]);
+      final activeLoadMore = find.byKey(const Key('collection-load-more'));
+      await tester.scrollUntilVisible(
+        activeLoadMore,
+        2000,
+        maxScrolls: 100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(activeLoadMore, findsOneWidget);
+      await tester.tap(activeLoadMore);
+      await tester.pumpAndSettle();
+      expect(repo.watchActiveRequests, [('alerts', 200), ('alerts', 400)]);
+
+      // Trash view hits 50 cap -> Load more increases limit to 100.
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('filter-deleted')),
+        -2000,
+        maxScrolls: 100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+
+      expect(repo.watchDeletedCalls, [('alerts', 50)]);
+      final trashLoadMore = find.byKey(const Key('trash-load-more'));
+      await tester.scrollUntilVisible(
+        trashLoadMore,
+        2000,
+        maxScrolls: 100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(trashLoadMore, findsOneWidget);
+      await tester.tap(trashLoadMore);
+      await tester.pumpAndSettle();
+      expect(repo.watchDeletedCalls, [('alerts', 50), ('alerts', 100)]);
+    });
+
+    testWidgets('CollectionListScreen waits for initial settings/features before opening liturgy editor',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final featuresCtrl = StreamController<AdminDoc?>.broadcast();
+      addTearDown(featuresCtrl.close);
+      final repo = _SpyAdminBackend(
+        initialCollections: {
+          'liturgies': [
+            AdminDoc('l-1', {
+              'type': 'mass',
+              'nameAr': 'قداس متأخر',
+              'weekday': 7,
+              'start': '07:00',
+              'visible': true,
+              'deletedAt': null,
+            }),
+          ],
+          'seasons': const [],
+        },
+        docStreamOverrides: {'settings/features': featuresCtrl.stream},
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: collectionById('liturgies')!, repo: repo, isOwner: true),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Open editor before settings/features has emitted.
+      await tester.tap(find.text('قداس متأخر'));
+      await tester.pump();
+
+      // Editor should not be open yet while waiting for settings/features.
+      expect(find.byType(DocEditor), findsNothing);
+
+      // Emit custom venue in settings/features -> editor opens with that custom venue.
+      featuresCtrl.add(AdminDoc('features', {
+        'venues': ['custom_chapel\u001fكنيسة مخصصة متأخرة\u001fDelayed Chapel'],
+      }));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(DocEditor), findsOneWidget);
+      final editor = tester.widget<DocEditor>(find.byType(DocEditor));
+      expect(
+        editor.dynamicChoices['venues']?.any((c) => c.$1 == 'custom_chapel' && c.$2 == 'كنيسة مخصصة متأخرة'),
+        isTrue,
+      );
     });
   });
 }

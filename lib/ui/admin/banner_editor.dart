@@ -63,8 +63,8 @@ class _BannerScreenState extends State<BannerScreen> {
     final gen = ++_targetLoadGen;
     try {
       final results = await Future.wait([
-        repo.watchActive('pages').first.catchError((_) => const <AdminDoc>[]),
-        repo.watchActive('categories').first.catchError((_) => const <AdminDoc>[]),
+        repo.getActiveOnce('pages').catchError((_) => const <AdminDoc>[]),
+        repo.getActiveOnce('categories').catchError((_) => const <AdminDoc>[]),
       ]);
       if (!mounted || gen != _targetLoadGen || widget.repo != repo) return;
       final next = linkTargets(

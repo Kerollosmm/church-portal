@@ -32,8 +32,9 @@ const VISIBLE_COLLECTIONS = [
   'alerts', 'liturgies', 'meetings', 'activities', 'facilities',
   'priests', 'milestones', 'saints', 'categories', 'entries',
 ];
-/** Every collection the backfill visits: content + seasons + pages. */
-const COLLECTIONS = [...VISIBLE_COLLECTIONS, 'seasons', 'pages'];
+/** Every collection the backfill visits: content + seasons + pages + donations (deletedAt-only). */
+const DONATIONS_COLLECTION = 'donations';
+const COLLECTIONS = [...VISIBLE_COLLECTIONS, 'seasons', 'pages', DONATIONS_COLLECTION];
 const CONTACT_MESSAGES_COLLECTION = 'contact_messages';
 const BATCH_SIZE = 400;
 
@@ -45,7 +46,7 @@ function missingPatch(col, data) {
   const d = data || {};
   const patch = {};
   if (!Object.prototype.hasOwnProperty.call(d, 'deletedAt')) patch.deletedAt = null;
-  if (col === CONTACT_MESSAGES_COLLECTION) {
+  if (col === CONTACT_MESSAGES_COLLECTION || col === DONATIONS_COLLECTION) {
     return Object.keys(patch).length ? patch : null;
   }
   if (col === 'seasons') {
@@ -152,7 +153,11 @@ function parseCliOptions(args) {
     process.exit(2);
   }
   const projectId = opt('--project') || process.env.GCLOUD_PROJECT || 'asafra-church-portal';
-  const targetCols = args.includes('--contact-messages') ? [CONTACT_MESSAGES_COLLECTION] : COLLECTIONS;
+  const targetCols = args.includes('--contact-messages')
+    ? [CONTACT_MESSAGES_COLLECTION]
+    : args.includes('--donations')
+      ? [DONATIONS_COLLECTION]
+      : COLLECTIONS;
   return { apply, projectId, targetCols };
 }
 
@@ -193,6 +198,7 @@ module.exports = {
   VISIBLE_COLLECTIONS,
   COLLECTIONS,
   CONTACT_MESSAGES_COLLECTION,
+  DONATIONS_COLLECTION,
   BATCH_SIZE,
   missingPatch,
   planBackfill,

@@ -2706,7 +2706,9 @@ class AdminsScreen extends StatefulWidget {
 
 class _AdminsScreenState extends State<AdminsScreen> {
   static const _addAdminKey = '__add_admin__';
-  late Stream<List<AdminDoc>> _stream = widget.repo.watchBounded('admins');
+  static const _pageSize = 200;
+  int _limit = _pageSize;
+  late Stream<List<AdminDoc>> _stream = widget.repo.watchBounded('admins', limit: _limit);
   List<AdminDoc> _latestAdmins = const [];
   final AdminActionGuard _actionGuard = AdminActionGuard();
 
@@ -2732,15 +2734,23 @@ class _AdminsScreenState extends State<AdminsScreen> {
     super.didUpdateWidget(oldWidget);
     // A different backend: re-bind the stream.
     if (widget.repo != oldWidget.repo) {
-      _stream = widget.repo.watchBounded('admins');
+      _limit = _pageSize;
+      _stream = widget.repo.watchBounded('admins', limit: _limit);
       _latestAdmins = const [];
     }
   }
 
   void _retry() {
     setState(() {
-      _stream = widget.repo.watchBounded('admins');
+      _stream = widget.repo.watchBounded('admins', limit: _limit);
       _latestAdmins = const [];
+    });
+  }
+
+  void _loadMore() {
+    setState(() {
+      _limit += _pageSize;
+      _stream = widget.repo.watchBounded('admins', limit: _limit);
     });
   }
 
@@ -2774,6 +2784,7 @@ class _AdminsScreenState extends State<AdminsScreen> {
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final admins = [...snap.data!]..sort((a, b) => '${a.data['email']}'.compareTo('${b.data['email']}'));
           _latestAdmins = admins;
+          final canLoadMore = snap.data!.length >= _limit;
           return LayoutBuilder(
             builder: (context, constraints) {
               final hPad = 12 + adminHorizontalInset(constraints.maxWidth);
@@ -2800,6 +2811,18 @@ class _AdminsScreenState extends State<AdminsScreen> {
                 ),
                 const SizedBox(height: 8),
                 for (final a in admins) _tile(context, a),
+                if (canLoadMore)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Center(
+                      child: OutlinedButton.icon(
+                        key: const Key('admins-load-more'),
+                        onPressed: _loadMore,
+                        icon: const Icon(Icons.expand_more),
+                        label: Text(context.tr('loadMore')),
+                      ),
+                    ),
+                  ),
               ]);
             },
           );

@@ -212,7 +212,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
       if (mounted && _liturgiesLoading) setState(() => _liturgiesLoading = false);
     }
 
-    _liturgySub = widget.repo.watchActive('liturgies').listen((docs) {
+    _liturgySub = widget.repo.watchActiveAll('liturgies').listen((docs) {
       if (!mounted) return;
       setState(() {
         _liturgies = [for (final d in docs) if (!isSoftDeleted(d.data)) Liturgy.fromMap(d.id, d.data)];

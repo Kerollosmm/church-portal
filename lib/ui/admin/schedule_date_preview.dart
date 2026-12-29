@@ -46,12 +46,12 @@ Future<void> showScheduleDatePreview(BuildContext context, {required AdminBacken
 }
 
 Future<List<Liturgy>> _loadLiturgies(AdminBackend repo) async => [
-      for (final d in await repo.watchActive('liturgies').first)
+      for (final d in await repo.getActiveOnce('liturgies'))
         if (!isSoftDeleted(d.data)) Liturgy.fromMap(d.id, d.data),
     ].where((l) => l.visible).toList();
 
 Future<List<Season>> _loadSeasons(AdminBackend repo) async => [
-      for (final d in await repo.watchActive('seasons').first)
+      for (final d in await repo.getActiveOnce('seasons'))
         if (!isSoftDeleted(d.data)) Season.fromMap(d.id, d.data),
     ];
 
