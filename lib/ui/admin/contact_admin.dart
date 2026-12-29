@@ -7,6 +7,7 @@ import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
+import 'admin_action_guard.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -45,6 +46,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   /// Retired booking subtype keys (persisted in settings/contact.retiredSubtypes).
   Set<String> _retiredSubtypes = {};
   Set<String> _savedRetiredSubtypes = {};
+  final AdminActionGuard _actionGuard = AdminActionGuard();
   bool _dirty = false;
   bool _saving = false;
   final _form = GlobalKey<FormState>();
@@ -52,9 +54,14 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   /// Bumped when the list is (re)loaded so the text fields re-read their values.
   int _gen = 0;
 
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    _actionGuard.addListener(_onGuardChanged);
     _watchFeatures();
   }
 
@@ -74,6 +81,9 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
 
   @override
   void dispose() {
+    _actionGuard
+      ..removeListener(_onGuardChanged)
+      ..dispose();
     _featuresSub?.cancel();
     super.dispose();
   }
@@ -154,38 +164,38 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     );
   }
 
-  Future<void> _confirmRemoveSubtype(int i, int j) async {
-    final c = _cats![i];
-    final target = c.subtypes[j];
-    if (target.isProtected) return;
-    if (!_canRetireSubtypes([target])) {
-      _showRetiredLimitSnack();
-      return;
-    }
-    final slot = c.slot;
-    final key = target.key;
-    final raw = context.pick(target.labelAr.trim(), target.labelEn.trim()).trim();
-    final name = raw.isEmpty ? context.tr('unnamedBookingSubtype') : raw;
-    final ok = await confirmNamedAction(
-      context,
-      summary: context.tr('confirmDeleteBookingSubtype', {'name': name}),
-      actionLabel: context.tr('remove'),
-      destructive: true,
-    );
-    if (!ok || !mounted || _cats == null) return;
-    final catIdx = _cats!.indexWhere((item) => item.slot == slot);
-    if (catIdx < 0) return;
-    final subIdx = _cats![catIdx].subtypes.indexWhere((s) => s.key == key);
-    if (subIdx < 0) return;
-    final currentTarget = _cats![catIdx].subtypes[subIdx];
-    if (currentTarget.isProtected) return;
-    if (!_canRetireSubtypes([currentTarget])) {
-      _showRetiredLimitSnack();
-      return;
-    }
-    _retireSubtypes([currentTarget]);
-    _edit(catIdx, _cats![catIdx].copyWith(subtypes: [..._cats![catIdx].subtypes]..removeAt(subIdx)));
-  }
+  Future<void> _confirmRemoveSubtype(int i, int j) => _actionGuard.runExclusive(() async {
+        final c = _cats![i];
+        final target = c.subtypes[j];
+        if (target.isProtected) return;
+        if (!_canRetireSubtypes([target])) {
+          _showRetiredLimitSnack();
+          return;
+        }
+        final slot = c.slot;
+        final key = target.key;
+        final raw = context.pick(target.labelAr.trim(), target.labelEn.trim()).trim();
+        final name = raw.isEmpty ? context.tr('unnamedBookingSubtype') : raw;
+        final ok = await confirmNamedAction(
+          context,
+          summary: context.tr('confirmDeleteBookingSubtype', {'name': name}),
+          actionLabel: context.tr('remove'),
+          destructive: true,
+        );
+        if (!ok || !mounted || _cats == null) return;
+        final catIdx = _cats!.indexWhere((item) => item.slot == slot);
+        if (catIdx < 0) return;
+        final subIdx = _cats![catIdx].subtypes.indexWhere((s) => s.key == key);
+        if (subIdx < 0) return;
+        final currentTarget = _cats![catIdx].subtypes[subIdx];
+        if (currentTarget.isProtected) return;
+        if (!_canRetireSubtypes([currentTarget])) {
+          _showRetiredLimitSnack();
+          return;
+        }
+        _retireSubtypes([currentTarget]);
+        _edit(catIdx, _cats![catIdx].copyWith(subtypes: [..._cats![catIdx].subtypes]..removeAt(subIdx)));
+      });
 
   Iterable<String> _allActiveSubtypeKeys() => [
         for (final cat in _cats!)
@@ -258,42 +268,42 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     _resetForm();
   }
 
-  Future<void> _confirmRemoveCategory(int i) async {
-    final c = _cats![i];
-    if (c.isBooking && c.hasProtectedSubtypes) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.tr('protectedCategoryDeleteLocked'))),
-      );
-      return;
-    }
-    if (!_canRetireSubtypes(c.subtypes)) {
-      _showRetiredLimitSnack();
-      return;
-    }
-    final slot = c.slot;
-    final raw = context.pick(c.labelAr.trim(), c.labelEn.trim()).trim();
-    final name = raw.isEmpty ? context.tr('unnamedContactType') : raw;
-    final ok = await confirmNamedAction(
-      context,
-      summary: context.tr('confirmDeleteContactType', {'name': name}),
-      actionLabel: context.tr('remove'),
-      destructive: true,
-    );
-    if (!ok || !mounted || _cats == null) return;
-    final idx = _cats!.indexWhere((item) => item.slot == slot);
-    final visibleAfter = _cats!.where((item) => item.slot != slot && item.on).length;
-    if (idx < 0 || _cats!.length <= 1 || visibleAfter < 1) return;
-    if (!_canRetireSubtypes(_cats![idx].subtypes)) {
-      _showRetiredLimitSnack();
-      return;
-    }
-    setState(() {
-      final removed = _cats!.removeAt(idx);
-      _retired.add(removed.slot);
-      _retireSubtypes(removed.subtypes);
-      _dirty = true;
-    });
-  }
+  Future<void> _confirmRemoveCategory(int i) => _actionGuard.runExclusive(() async {
+        final c = _cats![i];
+        if (c.isBooking && c.hasProtectedSubtypes) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr('protectedCategoryDeleteLocked'))),
+          );
+          return;
+        }
+        if (!_canRetireSubtypes(c.subtypes)) {
+          _showRetiredLimitSnack();
+          return;
+        }
+        final slot = c.slot;
+        final raw = context.pick(c.labelAr.trim(), c.labelEn.trim()).trim();
+        final name = raw.isEmpty ? context.tr('unnamedContactType') : raw;
+        final ok = await confirmNamedAction(
+          context,
+          summary: context.tr('confirmDeleteContactType', {'name': name}),
+          actionLabel: context.tr('remove'),
+          destructive: true,
+        );
+        if (!ok || !mounted || _cats == null) return;
+        final idx = _cats!.indexWhere((item) => item.slot == slot);
+        final visibleAfter = _cats!.where((item) => item.slot != slot && item.on).length;
+        if (idx < 0 || _cats!.length <= 1 || visibleAfter < 1) return;
+        if (!_canRetireSubtypes(_cats![idx].subtypes)) {
+          _showRetiredLimitSnack();
+          return;
+        }
+        setState(() {
+          final removed = _cats!.removeAt(idx);
+          _retired.add(removed.slot);
+          _retireSubtypes(removed.subtypes);
+          _dirty = true;
+        });
+      });
 
   void _retry() {
     setState(() {
@@ -456,7 +466,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     final visibleCount = cats.where((item) => item.on).length;
     final isLastVisible = c.on && visibleCount <= 1;
     final lockProtected = c.isBooking && c.hasProtectedSubtypes;
-    final canRemove = cats.length > 1 && !isLastVisible && !lockProtected;
+    final canRemove = cats.length > 1 && !isLastVisible && !lockProtected && !_actionGuard.isAnyBusy;
     String? req(String? v, int max) {
       final t = (v ?? '').trim();
       if (t.isEmpty) return context.tr('required');
@@ -653,8 +663,11 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
           IconButton(
             key: ValueKey('removeSub-${c.slot}-${s.key}'),
             tooltip: context.tr('remove'),
-            icon: Icon(Icons.close, color: context.pal.alert),
-            onPressed: () => _confirmRemoveSubtype(i, j),
+            icon: Icon(
+              Icons.close,
+              color: _actionGuard.isAnyBusy ? Theme.of(context).disabledColor : context.pal.alert,
+            ),
+            onPressed: _actionGuard.isAnyBusy ? null : () => _confirmRemoveSubtype(i, j),
           ),
       ],
     );
