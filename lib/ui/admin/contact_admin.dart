@@ -8,6 +8,8 @@ import '../../data/admin_repository.dart';
 import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
 import 'admin_action_guard.dart';
+import 'admin_draft_store.dart';
+import 'admin_form_draft.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -24,7 +26,14 @@ import 'unsaved_guard.dart';
 /// complaints and suggestions, and edit the booking occasions.
 class ContactCategoriesScreen extends StatefulWidget {
   final AdminBackend repo;
-  const ContactCategoriesScreen({super.key, required this.repo});
+  final AdminDraftStore? draftStore;
+  final String? draftUid;
+  const ContactCategoriesScreen({
+    super.key,
+    required this.repo,
+    this.draftStore,
+    this.draftUid,
+  });
 
   @override
   State<ContactCategoriesScreen> createState() => _ContactCategoriesScreenState();
@@ -50,6 +59,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   bool _saving = false;
   final AdminActionGuard _actionGuard = AdminActionGuard();
   final _form = GlobalKey<FormState>();
+  late final AdminFormDraftHelper _draftHelper;
 
   /// Bumped when the list is (re)loaded so the text fields re-read their values.
   int _gen = 0;
@@ -60,10 +70,48 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     if (mounted) setState(() {});
   }
 
+  Map<String, dynamic> _collectDraftValues() {
+    if (_cats == null) return const {};
+    final map = ContactSettings(_renumbered(), retiredSubtypes: _retiredSubtypes).toMap();
+    return <String, dynamic>{
+      'categories': map['categories'],
+      'retiredSubtypes': _retiredSubtypes.toList()..sort(),
+      'retiredSlots': _retired.toList()..sort(),
+    };
+  }
+
+  void _applyRestoredDraft(Map<String, dynamic> values) {
+    final parsed = ContactSettings.fromMap(values);
+    _cats = [...parsed.categories];
+    _retiredSubtypes = {...parsed.retiredSubtypes};
+    _retired.clear();
+    final rawRetiredSlots = values['retiredSlots'];
+    if (rawRetiredSlots is List) {
+      for (final slot in rawRetiredSlots) {
+        if (slot is String && isContactId(slot)) _retired.add(slot);
+      }
+    }
+    _gen++;
+    _dirty = _savedCats == null || !_same(_cats!, _savedCats!) || !_sameSet(_retiredSubtypes, _savedRetiredSubtypes);
+  }
+
   @override
   void initState() {
     super.initState();
     _actionGuard.addListener(_onActionGuardChanged);
+    _draftHelper = AdminFormDraftHelper(
+      formId: 'contact_admin',
+      store: widget.draftStore,
+      draftUid: widget.draftUid,
+      isMounted: () => mounted,
+      isDirty: () => _dirty,
+      isSaving: () => _saving,
+      collect: _collectDraftValues,
+      onRestore: _applyRestoredDraft,
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    )..init();
     _watchFeatures();
   }
 
@@ -83,6 +131,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
 
   @override
   void dispose() {
+    _draftHelper.dispose();
     _actionGuard.removeListener(_onActionGuardChanged);
     _actionGuard.dispose();
     _featuresSub?.cancel();
@@ -105,10 +154,13 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     }
   }
 
-  void _edit(int i, ContactCategory c) => setState(() {
-        _cats![i] = c;
-        _dirty = true;
-      });
+  void _edit(int i, ContactCategory c) {
+    setState(() {
+      _cats![i] = c;
+      _dirty = true;
+    });
+    _draftHelper.scheduleSave();
+  }
 
   /// Orders 10, 20, 30… following the on-screen order.
   List<ContactCategory> _renumbered() =>
@@ -241,6 +293,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             return {'settings/contact': payload};
           });
           if (!mounted || !identical(widget.repo, repo)) return;
+          _draftHelper.clear();
           messenger.showSnackBar(SnackBar(content: Text(saved)));
           setState(() {
             _savedCats = _cats != null ? [..._cats!] : null;
@@ -257,6 +310,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       });
 
   void _resetForm() {
+    _draftHelper.clear();
     setState(() {
       if (_savedCats != null) {
         _cats = [..._savedCats!];
@@ -312,6 +366,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
           _retireSubtypes(removed.subtypes);
           _dirty = true;
         });
+        _draftHelper.scheduleSave();
       });
 
   void _retry() {
@@ -402,7 +457,9 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                     TextButton(
                       onPressed: _controlsLocked
                           ? null
-                          : () => setState(() {
+                          : () {
+                              _draftHelper.clear();
+                              setState(() {
                                 _shown = latest;
                                 final parsed = ContactSettings.fromMap(latest?.data);
                                 _cats = [...parsed.categories];
@@ -412,7 +469,8 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                                 _savedRetiredSubtypes = {...parsed.retiredSubtypes};
                                 _gen++;
                                 _dirty = false;
-                              }),
+                              });
+                            },
                       child: Text(context.tr('reload')),
                     ),
                   ],
@@ -450,6 +508,11 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             ),
             Text(context.tr('contactCatsHint'), style: TextStyle(color: context.pal.muted, height: 1.6)),
             const SizedBox(height: 12),
+            if (_draftHelper.hasPendingDraft)
+              AdminDraftRestoreBanner(
+                onRestore: _draftHelper.restorePending,
+                onDiscard: _draftHelper.discardPending,
+              ),
             for (var i = 0; i < cats.length; i++) _card(context, i, cats[i]),
             Align(
               alignment: AlignmentDirectional.centerStart,
@@ -457,12 +520,15 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                 key: const Key('addContactCat'),
                 onPressed: full || _controlsLocked
                     ? null
-                    : () => setState(() {
+                    : () {
+                        setState(() {
                           // A fresh stable id, never one removed in this editor.
                           final id = ContactSettings(cats).newId(retired: _retired)!;
                           cats.add(ContactCategory(slot: id, labelAr: '', order: (cats.length + 1) * 10));
                           _dirty = true;
-                        }),
+                        });
+                        _draftHelper.scheduleSave();
+                      },
                 icon: const Icon(Icons.add),
                 label: Text(context.tr('addContactCat')),
               ),
@@ -585,20 +651,26 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                 tooltip: context.tr('moveUp'),
                 onPressed: i == 0 || _controlsLocked
                     ? null
-                    : () => setState(() {
+                    : () {
+                        setState(() {
                           cats.insert(i - 1, cats.removeAt(i));
                           _dirty = true;
-                        }),
+                        });
+                        _draftHelper.scheduleSave();
+                      },
                 icon: const Icon(Icons.arrow_upward),
               ),
               IconButton(
                 tooltip: context.tr('moveDown'),
                 onPressed: i == cats.length - 1 || _controlsLocked
                     ? null
-                    : () => setState(() {
+                    : () {
+                        setState(() {
                           cats.insert(i + 1, cats.removeAt(i));
                           _dirty = true;
-                        }),
+                        });
+                        _draftHelper.scheduleSave();
+                      },
                 icon: const Icon(Icons.arrow_downward),
               ),
             ]),

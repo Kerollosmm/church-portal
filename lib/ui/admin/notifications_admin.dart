@@ -27,7 +27,9 @@ import '../../domain/rules.dart' show normalizeDigits;
 import '../../domain/time_format.dart';
 import '../../domain/today.dart';
 import 'admin_action_guard.dart';
+import 'admin_draft_store.dart';
 import 'admin_env_guard.dart';
+import 'admin_form_draft.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -176,6 +178,8 @@ class NotificationsAdminSection extends StatefulWidget {
   /// Device notification test (injectable for tests).
   final PushEnv pushEnv;
   final WebPushBridge webPushBridge;
+  final AdminDraftStore? draftStore;
+  final String? draftUid;
   const NotificationsAdminSection({
     super.key,
     required this.repo,
@@ -183,6 +187,8 @@ class NotificationsAdminSection extends StatefulWidget {
     this.showTechnical = false,
     this.pushEnv = const PlatformPushEnv(),
     this.webPushBridge = const PlatformWebPushBridge(),
+    this.draftStore,
+    this.draftUid,
   });
 
   @override
@@ -223,6 +229,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   final ExpansibleController _englishTileCtrl = ExpansibleController();
 
   // ---- scheduled announcement editor ----
+  late final AdminFormDraftHelper _draftHelper;
   bool _editorOpen = false;
   bool _editingExisting = false;
   _Draft _draft = _Draft.initial();
@@ -281,14 +288,144 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         final discard = await confirmDiscardChanges(context);
         if (!discard || !mounted) return;
       }
+      _draftHelper.clear();
       setState(_closeEditorState);
     });
+  }
+
+  Map<String, dynamic> _collectComposerDraftValues() => <String, dynamic>{
+        'id': _draft.id,
+        'editingExisting': _editingExisting,
+        'soon': _draft.soon,
+        'day': _draft.day,
+        'minutes': _draft.minutes,
+        'targets': _draft.targets,
+        'link': _draft.link,
+        'linkLabelAr': _draft.linkLabelAr,
+        'linkLabelEn': _draft.linkLabelEn,
+        'eventKey': _draft.eventKey,
+        'titleAr': _draftTitleAr.text,
+        'titleEn': _draftTitleEn.text,
+        'bodyAr': _draftBodyAr.text,
+        'bodyEn': _draftBodyEn.text,
+      };
+
+  void _applyRestoredComposerDraft(Map<String, dynamic> values) {
+    final rawId = values['id'] is String ? (values['id'] as String).trim() : '';
+    final rawEditingExisting = values['editingExisting'] == true;
+    ScheduledNotification? existingRow;
+    if (rawEditingExisting && rawId.isNotEmpty) {
+      for (final r in _schedule.schedule) {
+        if (r.id == rawId) {
+          existingRow = r;
+          break;
+        }
+      }
+    }
+
+    final now = CairoTime.now();
+    final defaultDay = DateTime(now.year, now.month, now.day + 1);
+    final rawDay = values['day'];
+    final restoredDay = rawDay is DateTime ? DateTime(rawDay.year, rawDay.month, rawDay.day) : defaultDay;
+    final rawMinutes = values['minutes'];
+    final restoredMinutes = rawMinutes is int && rawMinutes >= 0 && rawMinutes < 24 * 60 ? rawMinutes : 9 * 60;
+    final rawTargets = values['targets'] is String ? values['targets'] as String : 'all';
+    final restoredTargets = const {'all', 'app', 'web'}.contains(rawTargets) ? rawTargets : 'all';
+    final restoredLink = values['link'] is String && (values['link'] as String).trim().isNotEmpty
+        ? (values['link'] as String).trim()
+        : '/';
+    final restoredEventKey = values['eventKey'] is String ? values['eventKey'] as String : '';
+    final fallbackLabel = _linkName(restoredLink);
+    final restoredLabelAr = values['linkLabelAr'] is String && (values['linkLabelAr'] as String).isNotEmpty
+        ? values['linkLabelAr'] as String
+        : fallbackLabel;
+    final restoredLabelEn = values['linkLabelEn'] is String && (values['linkLabelEn'] as String).isNotEmpty
+        ? values['linkLabelEn'] as String
+        : fallbackLabel;
+    final titleAr = values['titleAr'] is String ? values['titleAr'] as String : '';
+    final titleEn = values['titleEn'] is String ? values['titleEn'] as String : '';
+    final bodyAr = values['bodyAr'] is String ? values['bodyAr'] as String : '';
+    final bodyEn = values['bodyEn'] is String ? values['bodyEn'] as String : '';
+
+    _editorOpen = true;
+    _draftFieldErrors = const {};
+    _draftBannerError = null;
+    _draftBannerErrorDetail = null;
+    _englishRevealedForError = false;
+    _previewEnglish = false;
+
+    if (existingRow != null) {
+      _editingExisting = true;
+      final c = CairoTime.fromInstant(existingRow.atUtc);
+      final baseLabel = _linkName(existingRow.link);
+      _initialDraft = _Draft(
+        id: existingRow.id,
+        soon: false,
+        day: DateTime(c.year, c.month, c.day),
+        minutes: c.hour * 60 + c.minute,
+        targets: existingRow.targets,
+        link: existingRow.link,
+        linkLabelAr: baseLabel,
+        linkLabelEn: baseLabel,
+        eventKey: existingRow.eventKey,
+      );
+      _initialDraftTitleAr = existingRow.titleAr;
+      _initialDraftTitleEn = existingRow.titleEn;
+      _initialDraftBodyAr = existingRow.bodyAr;
+      _initialDraftBodyEn = existingRow.bodyEn;
+    } else {
+      _editingExisting = false;
+      _initialDraft = _Draft.initial();
+      _initialDraftTitleAr = '';
+      _initialDraftTitleEn = '';
+      _initialDraftBodyAr = '';
+      _initialDraftBodyEn = '';
+    }
+
+    _lastDraftText['titleAr'] = titleAr;
+    _lastDraftText['titleEn'] = titleEn;
+    _lastDraftText['bodyAr'] = bodyAr;
+    _lastDraftText['bodyEn'] = bodyEn;
+    _draftTitleAr.text = titleAr;
+    _draftTitleEn.text = titleEn;
+    _draftBodyAr.text = bodyAr;
+    _draftBodyEn.text = bodyEn;
+    if (titleEn.trim().isNotEmpty || bodyEn.trim().isNotEmpty) {
+      _englishTileCtrl.expand();
+    } else {
+      _englishTileCtrl.collapse();
+    }
+
+    _draft = _Draft(
+      id: existingRow?.id ?? (rawId.isNotEmpty ? rawId : DayEvent.generateRandomId()),
+      soon: values['soon'] == true,
+      day: restoredDay,
+      minutes: restoredMinutes,
+      targets: restoredTargets,
+      link: restoredLink,
+      linkLabelAr: restoredLabelAr,
+      linkLabelEn: restoredLabelEn,
+      eventKey: restoredEventKey,
+    );
   }
 
   @override
   void initState() {
     super.initState();
     _actionGuard.addListener(_onGuardChanged);
+    _draftHelper = AdminFormDraftHelper(
+      formId: 'notifications_composer',
+      store: widget.draftStore,
+      draftUid: widget.draftUid,
+      isMounted: () => mounted,
+      isDirty: () => _isDraftDirty,
+      isSaving: () => _saving,
+      collect: _collectComposerDraftValues,
+      onRestore: _applyRestoredComposerDraft,
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    )..init();
     for (final type in NotifyType.values) {
       final def = NotifyTypeSpec.builtInDefaults[type]!;
       _typeCtrls[type] = {
@@ -363,6 +500,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   void _onDraftFieldEdited(String field) {
     if (!mounted) return;
     setState(() => _clearDraftErrorKey(field));
+    _draftHelper.scheduleSave();
   }
 
   void _markDirty() {
@@ -374,6 +512,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   @override
   void dispose() {
+    _draftHelper.dispose();
     _actionGuard.removeListener(_onGuardChanged);
     _actionGuard.dispose();
     _englishTileCtrl.dispose();
@@ -552,6 +691,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   void _discardAllOnBrowserBack() {
     _resetSettingsForm();
     if (_editorOpen) {
+      _draftHelper.clear();
       setState(_closeEditorState);
     }
   }
@@ -788,6 +928,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           };
         });
         if (!mounted) return;
+        _draftHelper.clear();
         setState(_closeEditorState);
         _snack(context.tr(_draft.soon ? 'nm_savedSoon' : 'nm_savedAt', {'when': _whenText(row.atUtc)}));
       } on _UserFacing catch (e) {
@@ -1020,6 +1161,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       );
       _clearDraftErrorKey('link');
     });
+    _draftHelper.scheduleSave();
   }
 
   // ---------------------------------------------------------------------------
@@ -1479,6 +1621,11 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           _banner(context, icon: Icons.info_outline, color: context.pal.goldText, text: context.tr('nm_fullHint')),
           const SizedBox(height: 8),
         ],
+        if (_draftHelper.hasPendingDraft)
+          AdminDraftRestoreBanner(
+            onRestore: _draftHelper.restorePending,
+            onDiscard: _draftHelper.discardPending,
+          ),
         if (_editorOpen) _editor(context),
         if (rows.isEmpty && !_editorOpen)
           Padding(
@@ -1747,20 +1894,26 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                   label: context.tr('sendAtEarliest'),
                   icon: Icons.bolt,
                   selected: _draft.soon,
-                  onSelected: (_) => setState(() {
-                    _draft = _draft.copyWith(soon: true);
-                    _clearDraftErrorKey('when');
-                  }),
+                  onSelected: (_) {
+                    setState(() {
+                      _draft = _draft.copyWith(soon: true);
+                      _clearDraftErrorKey('when');
+                    });
+                    _draftHelper.scheduleSave();
+                  },
                 ),
                 _chip(
                   key: const ValueKey('when-at'),
                   label: context.tr('nm_whenAt'),
                   icon: Icons.event,
                   selected: !_draft.soon,
-                  onSelected: (_) => setState(() {
-                    _draft = _draft.copyWith(soon: false);
-                    _clearDraftErrorKey('when');
-                  }),
+                  onSelected: (_) {
+                    setState(() {
+                      _draft = _draft.copyWith(soon: false);
+                      _clearDraftErrorKey('when');
+                    });
+                    _draftHelper.scheduleSave();
+                  },
                 ),
               ]),
               if (!_draft.soon) ...[
@@ -1784,6 +1937,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                           _draft = _draft.copyWith(day: DateTime(picked.year, picked.month, picked.day));
                           _clearDraftErrorKey('when');
                         });
+                        _draftHelper.scheduleSave();
                       }
                     },
                   ),
@@ -1801,6 +1955,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                           _draft = _draft.copyWith(minutes: picked.hour * 60 + picked.minute);
                           _clearDraftErrorKey('when');
                         });
+                        _draftHelper.scheduleSave();
                       }
                     },
                   ),
@@ -1831,10 +1986,13 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                     label: _targetLook(t).$1,
                     icon: _targetLook(t).$2,
                     selected: _draft.targets == t,
-                    onSelected: (_) => setState(() {
-                      _draft = _draft.copyWith(targets: t);
-                      _clearDraftErrorKey('targets');
-                    }),
+                    onSelected: (_) {
+                      setState(() {
+                        _draft = _draft.copyWith(targets: t);
+                        _clearDraftErrorKey('targets');
+                      });
+                      _draftHelper.scheduleSave();
+                    },
                   ),
               ]),
               if (_fieldErr(context, 'targets') case final targetsErr?)

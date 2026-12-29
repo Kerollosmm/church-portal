@@ -8,6 +8,8 @@ import '../../domain/features.dart';
 import '../../domain/image_style.dart';
 import '../../domain/revisions.dart';
 import 'admin_action_guard.dart';
+import 'admin_draft_store.dart';
+import 'admin_form_draft.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
@@ -83,6 +85,8 @@ class AppearanceEditor extends StatefulWidget {
   final VoidCallback? onRevert;
   final VoidCallback? onClean;
   final AdminActionGuard? actionGuard;
+  final AdminDraftStore? draftStore;
+  final String? draftUid;
 
   const AppearanceEditor({
     super.key,
@@ -97,13 +101,16 @@ class AppearanceEditor extends StatefulWidget {
     this.onRevert,
     this.onClean,
     this.actionGuard,
+    this.draftStore,
+    this.draftUid,
   });
 
   @override
   State<AppearanceEditor> createState() => AppearanceEditorState();
 }
 
-class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesDomainEditorState {
+class AppearanceEditorState extends State<AppearanceEditor>
+    implements FeaturesDomainEditorState, AdminFormDraftClearable {
   late FeatureSettings _f = widget.initial;
   late FeatureSettings _savedBaseline = widget.initial;
   final _formKey = GlobalKey<FormState>();
@@ -113,6 +120,7 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
   bool _pendingReset = false;
   AdminActionGuard? _ownedGuard;
   AdminActionGuard? _listenedGuard;
+  late final AdminFormDraftHelper _draftHelper;
 
   AdminActionGuard get _guard => widget.actionGuard ?? (_ownedGuard ??= AdminActionGuard());
 
@@ -128,10 +136,38 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
     next.addListener(_onGuardChanged);
   }
 
+  Map<String, dynamic> _collectDraftValues() {
+    final m = _f.toMap();
+    return <String, dynamic>{
+      for (final k in appearanceFeatureRevisionKeys)
+        if (m.containsKey(k)) k: m[k],
+    };
+  }
+
+  void _applyRestoredDraft(Map<String, dynamic> values) {
+    final merged = <String, dynamic>{..._savedBaseline.toMap(), ...values};
+    _f = FeatureSettings.fromMap(merged);
+    _resetGen++;
+    _dirty = _computeDirty(_f);
+  }
+
   @override
   void initState() {
     super.initState();
     _bindGuard();
+    _draftHelper = AdminFormDraftHelper(
+      formId: 'appearance_editor',
+      store: widget.draftStore,
+      draftUid: widget.draftUid,
+      isMounted: () => mounted,
+      isDirty: () => _dirty,
+      isSaving: () => _saving,
+      collect: _collectDraftValues,
+      onRestore: _applyRestoredDraft,
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    )..init();
   }
 
   @override
@@ -143,7 +179,11 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
   }
 
   @override
+  void clearDraft() => _draftHelper.clear();
+
+  @override
   void dispose() {
+    _draftHelper.dispose();
     _listenedGuard?.removeListener(_onGuardChanged);
     _ownedGuard?.dispose();
     super.dispose();
@@ -167,6 +207,7 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
       _f = next;
       _dirty = _computeDirty(next);
     });
+    _draftHelper.scheduleSave();
     if (wasDirty && !_dirty && !_saving) {
       widget.onClean?.call();
     }
@@ -193,6 +234,7 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
         setState(() => _saving = true);
         try {
           await widget.onSave(collected);
+          _draftHelper.clear();
           final saved = normalizeFeaturesForSave(collected);
           messenger.showSnackBar(SnackBar(content: Text(ok)));
           if (mounted) {
@@ -222,6 +264,7 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
       _pendingReset = true;
       return;
     }
+    _draftHelper.clear();
     setState(() {
       _f = _savedBaseline;
       _resetGen++;
@@ -323,6 +366,11 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
                           ),
                         ],
                       ),
+                    ),
+                  if (_draftHelper.hasPendingDraft)
+                    AdminDraftRestoreBanner(
+                      onRestore: _draftHelper.restorePending,
+                      onDiscard: _draftHelper.discardPending,
                     ),
                   _card(
                     context.tr('themeColor'),

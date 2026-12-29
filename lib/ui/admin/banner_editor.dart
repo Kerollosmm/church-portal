@@ -11,6 +11,8 @@ import '../../domain/features.dart';
 import '../../domain/models.dart' show isSoftDeleted;
 import '../../domain/revisions.dart';
 import 'admin_action_guard.dart';
+import 'admin_draft_store.dart';
+import 'admin_form_draft.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
@@ -144,6 +146,8 @@ class BannerEditor extends StatefulWidget {
   final void Function(String sectionId)? onOpen;
   final List<LinkTarget>? targets;
   final AdminActionGuard? actionGuard;
+  final AdminDraftStore? draftStore;
+  final String? draftUid;
 
   const BannerEditor({
     super.key,
@@ -159,13 +163,16 @@ class BannerEditor extends StatefulWidget {
     this.onOpen,
     this.targets,
     this.actionGuard,
+    this.draftStore,
+    this.draftUid,
   });
 
   @override
   State<BannerEditor> createState() => BannerEditorState();
 }
 
-class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEditorState {
+class BannerEditorState extends State<BannerEditor>
+    implements FeaturesDomainEditorState, AdminFormDraftClearable {
   late FeatureSettings _f = widget.initial;
   late FeatureSettings _savedBaseline = widget.initial;
   late final TextEditingController _bannerAr = TextEditingController(text: _f.bannerAr);
@@ -178,6 +185,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
   bool? _previewArabic;
   AdminActionGuard? _ownedGuard;
   AdminActionGuard? _listenedGuard;
+  late final AdminFormDraftHelper _draftHelper;
 
   AdminActionGuard get _guard => widget.actionGuard ?? (_ownedGuard ??= AdminActionGuard());
 
@@ -193,10 +201,47 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
     next.addListener(_onGuardChanged);
   }
 
+  Map<String, dynamic> _collectDraftValues() {
+    final c = collect();
+    return <String, dynamic>{
+      'bannerEnabled': c.bannerEnabled,
+      'bannerAr': c.bannerAr,
+      'bannerEn': c.bannerEn,
+      'bannerLink': c.bannerLink,
+    };
+  }
+
+  void _applyRestoredDraft(Map<String, dynamic> values) {
+    final restored = _f.copyWith(
+      bannerEnabled: values['bannerEnabled'] is bool ? values['bannerEnabled'] as bool : _f.bannerEnabled,
+      bannerAr: values['bannerAr'] is String ? values['bannerAr'] as String : _f.bannerAr,
+      bannerEn: values['bannerEn'] is String ? values['bannerEn'] as String : _f.bannerEn,
+      bannerLink: values['bannerLink'] is String ? values['bannerLink'] as String : _f.bannerLink,
+    );
+    _f = restored;
+    _bannerAr.text = restored.bannerAr;
+    _bannerEn.text = restored.bannerEn;
+    _bannerLink.text = restored.bannerLink;
+    _dirty = _computeDirty(_f);
+  }
+
   @override
   void initState() {
     super.initState();
     _bindGuard();
+    _draftHelper = AdminFormDraftHelper(
+      formId: 'banner_editor',
+      store: widget.draftStore,
+      draftUid: widget.draftUid,
+      isMounted: () => mounted,
+      isDirty: () => _dirty,
+      isSaving: () => _saving,
+      collect: _collectDraftValues,
+      onRestore: _applyRestoredDraft,
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    )..init();
   }
 
   @override
@@ -214,7 +259,11 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
   bool get saving => _saving;
 
   @override
+  void clearDraft() => _draftHelper.clear();
+
+  @override
   void dispose() {
+    _draftHelper.dispose();
     _listenedGuard?.removeListener(_onGuardChanged);
     _ownedGuard?.dispose();
     _bannerAr.dispose();
@@ -244,6 +293,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
       _f = next;
       _dirty = _computeDirty(next);
     });
+    _draftHelper.scheduleSave();
     if (wasDirty && !_dirty && !_saving) {
       widget.onClean?.call();
     }
@@ -253,6 +303,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
     final nextDirty = _computeDirty(_f);
     final becameClean = _dirty && !nextDirty;
     setState(() => _dirty = nextDirty);
+    _draftHelper.scheduleSave();
     if (becameClean && !_saving) {
       widget.onClean?.call();
     }
@@ -304,6 +355,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
         setState(() => _saving = true);
         try {
           await widget.onSave(collected);
+          _draftHelper.clear();
           messenger.showSnackBar(SnackBar(content: Text(ok)));
           if (mounted) {
             setState(() {
@@ -332,6 +384,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
       _pendingReset = true;
       return;
     }
+    _draftHelper.clear();
     setState(() {
       _f = _savedBaseline;
       _bannerAr.text = _savedBaseline.bannerAr;
@@ -406,6 +459,11 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
                           ),
                         ],
                       ),
+                    ),
+                  if (_draftHelper.hasPendingDraft)
+                    AdminDraftRestoreBanner(
+                      onRestore: _draftHelper.restorePending,
+                      onDiscard: _draftHelper.discardPending,
                     ),
                   Card(
                     margin: const EdgeInsets.only(bottom: 14),

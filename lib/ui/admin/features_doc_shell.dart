@@ -6,6 +6,7 @@ import '../../domain/admin_serialization.dart';
 import '../../domain/features.dart';
 import '../../domain/revisions.dart';
 import 'admin_action_guard.dart';
+import 'admin_form_draft.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -176,6 +177,7 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
             },
           );
           if (!mounted) return;
+          if (_editorKey.currentState case final AdminFormDraftClearable c) c.clearDraft();
           setState(() {
             _shown = AdminDoc(
               doc.id,
@@ -335,6 +337,7 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
               actions: [
                 TextButton(
                   onPressed: () {
+                    if (_editorKey.currentState case final AdminFormDraftClearable c) c.clearDraft();
                     setState(() {
                       _shown = latest;
                       _editorKey = GlobalKey<S>();
