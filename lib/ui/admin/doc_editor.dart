@@ -3210,7 +3210,7 @@ class DocEditorState extends State<DocEditor> {
 
   Future<void> _handleCancel() => _actionGuard.runExclusive(() async {
         if (widget.popOnSave) {
-          Navigator.of(context).maybePop();
+          await Navigator.of(context).maybePop();
         } else {
           final discard = await _confirmDiscard();
           if (discard && mounted) {

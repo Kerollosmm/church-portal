@@ -205,6 +205,7 @@ class UnsavedGuard extends StatefulWidget {
 class _UnsavedGuardState extends State<UnsavedGuard> {
   UnsavedGuardRegistry? _registry;
   bool _registeredDirty = false;
+  bool _discardDialogOpen = false;
   DiscardHandler? _discardHandler;
 
   @override
@@ -256,24 +257,30 @@ class _UnsavedGuardState extends State<UnsavedGuard> {
 
   Future<bool> _handlePopDiscard() async {
     if (!mounted) return true;
-    final discard = await confirmDiscardChanges(context);
-    if (discard && mounted) {
-      widget.onConfirmedDiscard?.call();
-      if (widget.handlePop) {
-        final nav = Navigator.of(context);
-        if (nav.canPop()) {
-          nav.pop();
-        }
-      } else if (widget.onBrowserBackDiscard != null) {
-        widget.onBrowserBackDiscard!.call();
-      } else {
-        final nav = Navigator.of(context);
-        if (nav.canPop()) {
-          nav.pop();
+    if (_discardDialogOpen) return false;
+    _discardDialogOpen = true;
+    try {
+      final discard = await confirmDiscardChanges(context);
+      if (discard && mounted) {
+        widget.onConfirmedDiscard?.call();
+        if (widget.handlePop) {
+          final nav = Navigator.of(context);
+          if (nav.canPop()) {
+            nav.pop();
+          }
+        } else if (widget.onBrowserBackDiscard != null) {
+          widget.onBrowserBackDiscard!.call();
+        } else {
+          final nav = Navigator.of(context);
+          if (nav.canPop()) {
+            nav.pop();
+          }
         }
       }
+      return discard;
+    } finally {
+      _discardDialogOpen = false;
     }
-    return discard;
   }
 
   @override
@@ -295,14 +302,19 @@ class _UnsavedGuardState extends State<UnsavedGuard> {
     return PopScope(
       canPop: !widget.handlePop || !widget.dirty,
       onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
-        final discard = await confirmDiscardChanges(context);
-        if (discard && context.mounted) {
-          widget.onConfirmedDiscard?.call();
-          final nav = Navigator.of(context);
-          if (nav.canPop()) {
-            nav.pop(result);
+        if (didPop || _discardDialogOpen) return;
+        _discardDialogOpen = true;
+        try {
+          final discard = await confirmDiscardChanges(context);
+          if (discard && context.mounted) {
+            widget.onConfirmedDiscard?.call();
+            final nav = Navigator.of(context);
+            if (nav.canPop()) {
+              nav.pop(result);
+            }
           }
+        } finally {
+          _discardDialogOpen = false;
         }
       },
       child: widget.child,
