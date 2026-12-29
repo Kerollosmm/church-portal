@@ -704,7 +704,9 @@ class DocEditorState extends State<DocEditor> {
     if (_isSeasonWorkspace) {
       _wsInitialOptions = wsInitialOptionsBefore;
       _wsInitialLiveUrl = wsInitialLiveUrlBefore;
-      _wsProgramInitial = wsProgramInitialBefore;
+      if (draft.workspace?['programDrafts'] is List) {
+        _wsProgramInitial = wsProgramInitialBefore;
+      }
       _applyRestoredSeasonWorkspace(draft.workspace);
     }
     _rawInitialTimeText
@@ -2839,10 +2841,7 @@ class DocEditorState extends State<DocEditor> {
         } else {
           skipFreshCheck = true;
         }
-        if (!_persisted) {
-          _createdDocId = targetId;
-          _rekeyDraftToCreatedId(targetId);
-        }
+        final wasNewSeason = !_persisted;
         _persisted = true;
         _initialValues = {..._initialValues, ...payload};
         _wsInitialOptions = Set.of(_wsOptions);
@@ -2855,6 +2854,10 @@ class DocEditorState extends State<DocEditor> {
             _wsCommittedPrograms[committedKey] = List.of(programPlan.committed);
           }
           _wsProgramAutoUnrebased = false;
+        }
+        if (wasNewSeason) {
+          _createdDocId = targetId;
+          _rekeyDraftToCreatedId(targetId);
         }
         await attachCommittedChunkRefs();
         if (result.blockedByOtherPreset && mounted) {

@@ -427,6 +427,34 @@ void _testWorkspaceEnforces128KbCapAnd45mTtl() {
   expect(storage.data.containsKey(draftStorageKey('u1', 'seasons', 's-ttl')), isFalse);
 }
 
+void _testFromDraftMapHandlesInvalidAndMissingNumericFields() {
+  final invalidStrings = SeasonPrayerDraft.fromDraftMap(const {
+    'uid': 'row_1',
+    'nameAr': 'صلاة عشية',
+    'order': '10',
+    'weekday': '6',
+  });
+  expect(invalidStrings.uid, 'row_1');
+  expect(invalidStrings.nameAr, 'صلاة عشية');
+  expect(invalidStrings.order, 0);
+  expect(invalidStrings.weekday, isNull);
+
+  final nonFinite = SeasonPrayerDraft.fromDraftMap(const {
+    'uid': 'row_2',
+    'order': double.nan,
+    'weekday': double.infinity,
+  });
+  expect(nonFinite.order, 0);
+  expect(nonFinite.weekday, isNull);
+
+  final missingNumeric = SeasonPrayerDraft.fromDraftMap(const {
+    'uid': 'row_3',
+    'nameAr': 'قداس',
+  });
+  expect(missingNumeric.order, 0);
+  expect(missingNumeric.weekday, isNull);
+}
+
 void main() {
   group('AdminDraftStore allow-list & dynamic purge', () {
     test('strictly allows 11 content collections + pages and excludes sensitive/settings', _testAllowListEligibility);
@@ -445,5 +473,6 @@ void main() {
     test('round-trips SeasonPrayerDraft rows with DateTime dates, options, customized, and liveUrl', _testWorkspaceRoundTripWithDates);
     test('loads legacy entries without workspace as null and purges corrupt workspace', _testLegacyWithoutWorkspaceAndCorruptWorkspace);
     test('enforces combined 128 KB UTF-8 cap and 45m TTL across values + workspace', _testWorkspaceEnforces128KbCapAnd45mTtl);
+    test('SeasonPrayerDraft.fromDraftMap handles invalid and missing numeric fields safely', _testFromDraftMapHandlesInvalidAndMissingNumericFields);
   });
 }

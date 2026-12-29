@@ -75,17 +75,20 @@ class SeasonPrayerDraft {
 
   /// Reconstructs a [SeasonPrayerDraft] decoded from `AdminDraftStore`.
   factory SeasonPrayerDraft.fromDraftMap(Map<String, dynamic> m) {
-    final order = (m['order'] as num?)?.toInt() ?? 0;
+    final rawOrder = m['order'];
+    final order = rawOrder is num && rawOrder.isFinite ? rawOrder.toInt() : 0;
     final rawUid = m['uid'];
     final rawDocId = m['docId'];
     final rawDate = m['date'];
+    final rawWeekday = m['weekday'];
+    final weekday = rawWeekday is num && rawWeekday.isFinite ? rawWeekday.toInt() : null;
     return SeasonPrayerDraft(
       uid: rawUid is String && rawUid.isNotEmpty ? rawUid : 'draft_$order',
       docId: rawDocId is String && rawDocId.isNotEmpty ? rawDocId : null,
       type: m['type'] is String && (m['type'] as String).isNotEmpty ? m['type'] as String : 'vespers',
       nameAr: m['nameAr'] is String ? m['nameAr'] as String : '',
       date: rawDate is DateTime ? rawDate : (rawDate is String ? DateTime.tryParse(rawDate) : null),
-      weekday: (m['weekday'] as num?)?.toInt(),
+      weekday: weekday,
       start: m['start'] is String ? m['start'] as String : '18:00',
       end: m['end'] is String ? m['end'] as String : '',
       placeAr: m['placeAr'] is String ? m['placeAr'] as String : '',

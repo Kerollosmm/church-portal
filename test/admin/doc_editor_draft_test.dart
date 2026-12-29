@@ -608,18 +608,185 @@ Future<void> _testSeasonWorkspaceRekeyPreservesWorkspace(WidgetTester tester) as
   await editorKey.currentState!.save();
   await tester.pumpAndSettle();
 
-  // Verify the re-key write targeted a concrete created doc ID (not 'new') and preserved both values and workspace.
+  // Verify the re-key write targeted a concrete created doc ID (not 'new') and preserved both values and workspace
+  // WITH committed prayer docIds (not null).
   final rekeyedWrite = storage.writes.where((w) => w.$1.startsWith('admin_draft_v1:u1:seasons:') && !w.$1.endsWith(':new')).toList();
   expect(rekeyedWrite, isNotEmpty);
-  final decoded = jsonDecode(rekeyedWrite.last.$2) as Map<String, dynamic>;
+  final rekeyedKey = rekeyedWrite.last.$1;
+  final rekeyedRaw = rekeyedWrite.last.$2;
+  final createdId = rekeyedKey.split(':').last;
+  final decoded = jsonDecode(rekeyedRaw) as Map<String, dynamic>;
   expect((decoded['values'] as Map)['nameAr'], 'نهضة العذراء 2027');
   final ws = decoded['workspace'] as Map<String, dynamic>?;
   expect(ws, isNotNull);
   expect(ws!['liveUrl'], 'https://youtube.com/live/marian');
-  expect((ws['programDrafts'] as List).length, 1);
+  final rekeyedRows = ws['programDrafts'] as List;
+  expect(rekeyedRows.length, 1);
+  final committedPrayerId = (rekeyedRows.first as Map)['docId'] as String?;
+  expect(committedPrayerId, isNotNull);
+  expect(committedPrayerId, isNotEmpty);
   expect(ws['options'] as List, isNot(contains(PresetOption.hideMeetings)));
   expect(ws['options'] as List, contains(PresetOption.theme));
   expect(ws['customized'] as List, contains(PresetOption.hideMeetings));
+
+  // Simulate browser reload while post-commit media-ref attachment was still pending:
+  // put the intermediate rekeyed entry back into storage and open DocEditor for the created season ID
+  // with the committed liturgy row already present on the backend.
+  storage.data[rekeyedKey] = rekeyedRaw;
+  final committedSeasonData = Map<String, dynamic>.from(repo.docs['seasons/$createdId']!);
+  final committedLiturgyData = Map<String, dynamic>.from(repo.docs['liturgies/$committedPrayerId']!);
+  final committedLiturgyDoc = AdminDoc(committedPrayerId!, committedLiturgyData);
+  repo.docSaves.clear();
+  repo.savedPaths.clear();
+  repo.batchCalls.clear();
+  repo.deletedIds.clear();
+
+  final recoveryKey = GlobalKey<DocEditorState>();
+  await _pumpSeasonWorkspaceEditor(
+    tester,
+    store: store,
+    repo: repo,
+    editorKey: recoveryKey,
+    docId: createdId,
+    data: committedSeasonData,
+    linkedServices: [committedLiturgyDoc],
+    subtreeKey: const ValueKey('ws-rekey-recovery'),
+  );
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.pumpAndSettle();
+  expect(tester.takeException(), isNull);
+
+  // Saving after restoring the intermediate rekeyed draft must NOT soft-delete or recreate the committed liturgy row.
+  await recoveryKey.currentState!.save();
+  await tester.pumpAndSettle();
+  expect(repo.savedPaths.where((p) => p.startsWith('liturgies/')), isEmpty);
+  expect(repo.deletedIds.where((p) => p.startsWith('liturgies/')), isEmpty);
+  final allLiturgyUpdates = [
+    for (final call in repo.batchCalls)
+      for (final e in call.updates.entries)
+        if (e.key.$1 == 'liturgies') e,
+  ];
+  expect(allLiturgyUpdates, isEmpty);
+}
+
+Future<void> _testSeasonWorkspaceRestoreHandlesInvalidNumericRowFields(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 2200);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final storage = _TestDraftStorage();
+  final store = AdminDraftStore(storage: storage, now: () => _seasonNow);
+  final repo = TestAdminBackend();
+  final key = draftStorageKey('u1', 'seasons', 'season-bad-num');
+  storage.data[key] = jsonEncode({
+    'uid': 'u1',
+    'collection': 'seasons',
+    'docId': 'season-bad-num',
+    'savedAtMs': _seasonNow.millisecondsSinceEpoch,
+    'values': {'nameAr': 'أسبوع الآلام'},
+    'workspace': {
+      'programDrafts': [
+        {
+          'uid': 'bad_1',
+          'type': 'praise',
+          'nameAr': 'تسبحة كيهك',
+          'order': '10',
+          'weekday': '6',
+          'start': '20:00',
+        },
+      ],
+      'options': [PresetOption.replaceRegular],
+      'customized': <String>[],
+      'programManualEdit': true,
+      'liveUrl': '',
+    },
+  });
+
+  final editorKey = GlobalKey<DocEditorState>();
+  await _pumpSeasonWorkspaceEditor(
+    tester,
+    store: store,
+    repo: repo,
+    editorKey: editorKey,
+    docId: 'season-bad-num',
+    data: _baseSeasonData(),
+    linkedServices: _baseSeasonLiturgies(),
+    subtreeKey: const ValueKey('ws-bad-num'),
+  );
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.pumpAndSettle();
+  expect(tester.takeException(), isNull);
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsNothing);
+  final restoredName = tester.widget<EditableText>(
+    find.descendant(of: find.byKey(const ValueKey('sp-name-bad_1')), matching: find.byType(EditableText)),
+  );
+  expect(restoredName.controller.text, 'تسبحة كيهك');
+}
+
+Future<void> _testLegacyDraftKeyChangeDoesNotDeleteOldServices(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 2200);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final storage = _TestDraftStorage();
+  final store = AdminDraftStore(storage: storage, now: () => _seasonNow);
+  final inactiveSeasonA = {
+    ..._baseSeasonData(),
+    'key': 'holy_week',
+    'active': false,
+  };
+  final repo = TestAdminBackend(initialDocs: {'seasons/season-key-change': Map<String, dynamic>.from(inactiveSeasonA)});
+  final legacyKey = draftStorageKey('u1', 'seasons', 'season-key-change');
+  storage.data[legacyKey] = jsonEncode({
+    'uid': 'u1',
+    'collection': 'seasons',
+    'docId': 'season-key-change',
+    'savedAtMs': _seasonNow.millisecondsSinceEpoch,
+    'values': {'key': 'kiahk', 'nameAr': 'شهر كيهك'},
+  });
+
+  final editorKey = GlobalKey<DocEditorState>();
+  await _pumpSeasonWorkspaceEditor(
+    tester,
+    store: store,
+    repo: repo,
+    editorKey: editorKey,
+    docId: 'season-key-change',
+    data: inactiveSeasonA,
+    linkedServices: _baseSeasonLiturgies(),
+    subtreeKey: const ValueKey('ws-legacy-key-change'),
+  );
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.pumpAndSettle();
+  expect(tester.takeException(), isNull);
+
+  // Save and choose Keep in the season key-change dialog.
+  final saveFuture = editorKey.currentState!.save();
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('seasonKeyChange-keep')), findsOneWidget);
+  await tester.tap(find.byKey(const Key('seasonKeyChange-keep')));
+  await tester.pumpAndSettle();
+  await saveFuture;
+
+  // Verify the season key update was persisted, while old key's linked service ('lit-1') was NOT soft-deleted or touched.
+  expect(repo.docs['seasons/season-key-change']?['key'], 'kiahk');
+  expect(repo.savedPaths.where((p) => p.startsWith('liturgies/')), isEmpty);
+  expect(repo.deletedIds.where((p) => p.startsWith('liturgies/')), isEmpty);
+  final liturgyUpdates = [
+    for (final call in repo.batchCalls)
+      for (final e in call.updates.entries)
+        if (e.key.$1 == 'liturgies') e,
+  ];
+  expect(liturgyUpdates, isEmpty);
+  final liturgyDeletes = [
+    for (final call in repo.batchCalls)
+      for (final d in call.deletes)
+        if (d.$1 == 'liturgies') d,
+  ];
+  expect(liturgyDeletes, isEmpty);
 }
 
 void main() {
@@ -637,4 +804,6 @@ void main() {
   testWidgets('Season Workspace draft round-trips prayers, presets, liveUrl and preserves clean baseline in Arabic RTL', _testSeasonWorkspaceRoundTripAndBaseline);
   testWidgets('Season Workspace discard clears draft and legacy draft without workspace restores cleanly', _testSeasonWorkspaceDiscardAndLegacyDraft);
   testWidgets('Season Workspace re-key on new season creation preserves both values and workspace', _testSeasonWorkspaceRekeyPreservesWorkspace);
+  testWidgets('Season Workspace restore handles invalid numeric row fields without throwing', _testSeasonWorkspaceRestoreHandlesInvalidNumericRowFields);
+  testWidgets('Legacy draft changing season key does not stage deletions of old key services', _testLegacyDraftKeyChangeDoesNotDeleteOldServices);
 }
