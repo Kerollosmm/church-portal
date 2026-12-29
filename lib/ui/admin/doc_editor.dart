@@ -1190,7 +1190,7 @@ class DocEditorState extends State<DocEditor> {
             data: latest,
             features: _liveFeatures,
             nowCairo: now,
-            unsaved: _dirty,
+            unsaved: _dirty || !_persisted,
             isHiddenOverride: null,
           ),
         );
@@ -5422,7 +5422,7 @@ class DocEditorState extends State<DocEditor> {
             data: collected,
             features: _liveFeatures,
             nowCairo: _wsNow(),
-            unsaved: _dirty,
+            unsaved: _dirty || !_persisted,
             isHiddenOverride: null,
           ),
         );

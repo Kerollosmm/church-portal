@@ -1286,6 +1286,14 @@ const Map<String, List<String>> adminStrings = {
     'تعذر فتح واتساب والنسخ التلقائي — حدّد النص أدناه وانسخه يدويًا.',
     'Could not open WhatsApp or copy automatically — select and copy the text below manually.',
   ],
+  'waWebLaunchedCopied': [
+    'تم فتح واتساب — ونسخنا الرسالة احتياطيًا لو حجب المتصفح النافذة، يمكنك لصقها مباشرة.',
+    'Opening WhatsApp — message also copied to clipboard in case your browser blocked the popup.',
+  ],
+  'waWebLaunchedCopyFailed': [
+    'تم فتح واتساب — لو حجب المتصفح النافذة، حدّد النص أدناه وانسخه يدويًا.',
+    'Opening WhatsApp — if your browser blocked the popup, select and copy the text below manually.',
+  ],
   'waOverwriteConfirmText': [
     'لديك تعديلات يدوية على نص الرسالة — هل تريد استبدالها بالقالب الجديد؟',
     'You have manual edits in the message — replace them with the newly generated template?',

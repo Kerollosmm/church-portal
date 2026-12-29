@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
@@ -15,6 +16,10 @@ import 'admin_strings.dart';
 /// Optional test hook overriding external `wa.me` URL launch in widget tests.
 @visibleForTesting
 Future<bool> Function(String url)? debugLaunchAdminWhatsAppUrl;
+
+/// Optional test hook overriding web platform detection for popup-blocker fallback.
+@visibleForTesting
+bool? debugAdminWhatsAppIsWeb;
 
 /// Inputs describing an admin document checked for pre-share warnings.
 typedef AdminDocShareWarningInput = ({
@@ -318,6 +323,21 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
     }
   }
 
+  Future<void> _applyCopyFallback(
+    String text, {
+    required String copiedKey,
+    required String failedKey,
+    _InlineFeedbackKind failedKind = _InlineFeedbackKind.error,
+  }) async {
+    final copied = await _tryCopyToClipboard(text);
+    if (!mounted) return;
+    setState(() {
+      _feedback = copied
+          ? _InlineFeedback(_InlineFeedbackKind.info, context.tr(copiedKey))
+          : _InlineFeedback(failedKind, context.tr(failedKey), manualCopyText: text);
+    });
+  }
+
   Future<void> _openInWhatsApp(WhatsAppLaunchCheck check) async {
     final text = _controller.text.trim();
     if (text.isEmpty || _actionBusy) return;
@@ -327,17 +347,11 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
     });
     try {
       if (check.exceedsLimit) {
-        final copied = await _tryCopyToClipboard(text);
-        if (!mounted) return;
-        setState(() {
-          _feedback = copied
-              ? _InlineFeedback(_InlineFeedbackKind.info, context.tr('waFallbackCopied'))
-              : _InlineFeedback(
-                  _InlineFeedbackKind.error,
-                  context.tr('copyWhatsAppFailed'),
-                  manualCopyText: text,
-                );
-        });
+        await _applyCopyFallback(
+          text,
+          copiedKey: 'waFallbackCopied',
+          failedKey: 'copyWhatsAppFailed',
+        );
         return;
       }
       final launcher = debugLaunchAdminWhatsAppUrl ?? openUrl;
@@ -349,17 +363,21 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
       }
       if (!mounted) return;
       if (!launched) {
-        final copied = await _tryCopyToClipboard(text);
-        if (!mounted) return;
-        setState(() {
-          _feedback = copied
-              ? _InlineFeedback(_InlineFeedbackKind.info, context.tr('waLaunchBlockedCopied'))
-              : _InlineFeedback(
-                  _InlineFeedbackKind.error,
-                  context.tr('waLaunchBlockedCopyFailed'),
-                  manualCopyText: text,
-                );
-        });
+        await _applyCopyFallback(
+          text,
+          copiedKey: 'waLaunchBlockedCopied',
+          failedKey: 'waLaunchBlockedCopyFailed',
+        );
+      } else if (debugAdminWhatsAppIsWeb ?? kIsWeb) {
+        // On web, url_launcher_web opens with noopener,noreferrer and always
+        // returns true even if the browser blocks the popup, so always provide
+        // a clipboard/manual-copy fallback with visible in-sheet feedback.
+        await _applyCopyFallback(
+          text,
+          copiedKey: 'waWebLaunchedCopied',
+          failedKey: 'waWebLaunchedCopyFailed',
+          failedKind: _InlineFeedbackKind.info,
+        );
       }
     } finally {
       if (mounted) setState(() => _actionBusy = false);

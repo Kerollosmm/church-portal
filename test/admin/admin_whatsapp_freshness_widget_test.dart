@@ -44,6 +44,7 @@ void main() {
 
   tearDown(() {
     debugLaunchAdminWhatsAppUrl = null;
+    debugAdminWhatsAppIsWeb = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
       null,
@@ -477,10 +478,12 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     var failClipboard = false;
+    var clipboardAttempts = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
       (call) async {
         if (call.method == 'Clipboard.setData') {
+          clipboardAttempts++;
           if (failClipboard) {
             throw PlatformException(code: 'CLIPBOARD_DENIED', message: 'denied');
           }
@@ -562,10 +565,97 @@ void main() {
     );
     expect(find.byType(SnackBar), findsNothing);
 
-    // Direct Copy failure -> also renders selectable manual-copy fallback inside sheet
+    // Direct Copy failure -> attempts clipboard write and renders selectable manual-copy fallback inside sheet
+    clipboardAttempts = 0;
     await tester.tap(find.byKey(const Key('wa-sheet-copy-btn')));
     await tester.pumpAndSettle();
+    expect(clipboardAttempts, 1);
     expect(find.byKey(const Key('wa-sheet-manual-copy-text')), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('AdminWhatsAppShareSheet provides web clipboard and manual-copy fallback even when launch returns true',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    debugAdminWhatsAppIsWeb = true;
+    var failClipboard = false;
+    var clipboardAttempts = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboardAttempts++;
+          if (failClipboard) {
+            throw PlatformException(code: 'CLIPBOARD_DENIED', message: 'denied');
+          }
+          copiedClipboard = (call.arguments as Map)['text'] as String?;
+          return null;
+        }
+        return null;
+      },
+    );
+
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        Scaffold(
+          body: Builder(
+            builder: (ctx) => Center(
+              child: FilledButton(
+                key: const Key('open-sheet-btn'),
+                onPressed: () => showAdminWhatsAppShareSheet(
+                  ctx,
+                  features: FeatureSettings.defaults,
+                  item: const AdminShareItem(
+                    collection: 'alerts',
+                    data: {'titleAr': 'خبر ويب', 'bodyAr': 'تفاصيل الخبر', 'active': true},
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('open-sheet-btn')));
+    await tester.pumpAndSettle();
+
+    // On web, launcher returns true (cannot detect blocked popup) -> still copies and shows inline notice
+    await tester.tap(find.byKey(const Key('wa-sheet-open-btn')));
+    await tester.pumpAndSettle();
+
+    expect(launchedUrls, hasLength(1));
+    expect(clipboardAttempts, 1);
+    expect(copiedClipboard, contains('خبر ويب'));
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('admin-wa-share-sheet')),
+        matching: find.byKey(const Key('wa-sheet-feedback')),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('wa-sheet-manual-copy-text')), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+
+    // On web when clipboard is denied -> shows inline manual-copy SelectableText fallback
+    failClipboard = true;
+    clipboardAttempts = 0;
+    await tester.tap(find.byKey(const Key('wa-sheet-open-btn')));
+    await tester.pumpAndSettle();
+
+    expect(clipboardAttempts, 1);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('admin-wa-share-sheet')),
+        matching: find.byKey(const Key('wa-sheet-manual-copy-text')),
+      ),
+      findsOneWidget,
+    );
     expect(find.byType(SnackBar), findsNothing);
   });
 
@@ -755,6 +845,38 @@ void main() {
 
     saveCompleter.complete();
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('DocEditor warns that a new unedited document has never been saved when sharing on WhatsApp',
+      (tester) async {
+    final liturgiesDef = adminCollections.firstWhere((c) => c.name == 'liturgies');
+
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        DocEditor(
+          title: 'قداس جديد',
+          fields: liturgiesDef.fields,
+          def: liturgiesDef,
+          newDefaults: liturgiesDef.newDefaults,
+          onSave: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final editorWaBtn = find.byKey(const Key('editor-copy-whatsapp'));
+    expect(editorWaBtn, findsOneWidget);
+    await tester.ensureVisible(editorWaBtn);
+    await tester.tap(editorWaBtn);
+    await tester.pumpAndSettle();
+
+    // Even before any edits (_dirty == false), !_persisted must emit the unsaved warning
+    expect(find.byKey(const Key('admin-wa-share-sheet')), findsOneWidget);
+    expect(find.byKey(const ValueKey('wa-sheet-warning-0')), findsOneWidget);
   });
 
   testWidgets('NotificationsAdmin opens AdminWhatsAppShareSheet for scheduled push with warnings', (tester) async {
