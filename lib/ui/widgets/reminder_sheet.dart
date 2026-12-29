@@ -1048,7 +1048,8 @@ class MyRemindersSection extends ConsumerWidget {
           f.seasonPreset,
           f.sections[Sections.meetings],
         )));
-    final features = ref.read(featuresProvider);
+    final fallbackFeatures = ref.watch(featuresProvider);
+    final features = ref.watch(featuresStreamProvider).value ?? fallbackFeatures;
 
     ref.watch(nowProvider.select((n) {
       final t = n.value ?? DateTime.now();

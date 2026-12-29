@@ -296,11 +296,21 @@ void main() {
         [
           DateTime(2026, 1, 15),
           DateTime(2026, 1, 16),
+          DateTime(2026, 1, 17),
+          DateTime(2026, 1, 18),
           DateTime(2026, 1, 19),
           DateTime(2026, 1, 20),
           DateTime(2026, 1, 21),
         ].map(localLiturgicalSeasonKey).toList(),
-        [null, SeasonKeys.epiphany, SeasonKeys.epiphany, SeasonKeys.epiphany, null],
+        [
+          null,
+          SeasonKeys.epiphany,
+          SeasonKeys.epiphany,
+          SeasonKeys.epiphany,
+          SeasonKeys.epiphany,
+          SeasonKeys.epiphany,
+          null,
+        ],
       );
 
       // Post-leap 2028 (10..12 Tobi = Jan 19..21).

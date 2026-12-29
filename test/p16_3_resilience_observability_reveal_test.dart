@@ -19,6 +19,7 @@ import 'package:church_portal/domain/error_privacy.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/state/synaxarium_fetch_web.dart' as synaxarium_web;
 import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
@@ -524,6 +525,87 @@ void main() {
       expect(hostingResult.dayOf(DateTime.utc(2026, 11, 5))?.ar, ['تذكار historical-hosting']);
       expect(hostingResult.days.keys.toSet(), {'2026-11-05', '2026-11-10'});
       expect(await _storedSynaxariumKeys(), {'2026-11-10'});
+    });
+
+    test('Firestore fallback merge does not overwrite fresher entry saved concurrently (#28)', () async {
+      SharedPreferences.setMockInitialValues({});
+      final fsStarted = Completer<void>();
+      final fsRelease = Completer<void>();
+      final sp = await SharedPreferences.getInstance();
+
+      final src = SynaxariumSource(
+        isOffline: () => false,
+        now: () => DateTime.utc(2026, 11, 10, 10, 0),
+        client: MockClient((_) async => http.Response.bytes(
+              utf8.encode(_synaxariumJson({'2026-11-10': 'today'})),
+              200,
+            )),
+        prefs: () async => sp,
+        firestoreReader: (dateIso) async {
+          fsStarted.complete();
+          await fsRelease.future;
+          return {
+            'date': dateIso,
+            'synaxariumAr': ['سير قديمة'],
+            'synaxariumEn': ['Stale Firestore'],
+          };
+        },
+      );
+
+      final loadFuture = src.load(DateTime.utc(2026, 11, 12));
+      await fsStarted.future;
+
+      // Concurrent writer saves fresher Hosting data for 2026-11-12 before Firestore returns.
+      await sp.setString(
+        SynaxariumSource.storeKey,
+        _synaxariumJson({'2026-11-10': 'today', '2026-11-12': 'fresh-concurrent'}),
+      );
+      fsRelease.complete();
+
+      final res = await loadFuture;
+      expect(res.dayOf(DateTime.utc(2026, 11, 12))?.en, ['Commemoration fresh-concurrent']);
+    });
+
+    test('synaxarium_fetch_web reports deferred chunk failures and triggers stale chunk reload (#17)', () async {
+      final captured = <(Object, Map<String, String>)>[];
+      ErrorReporting.debugSink = (err, _, tags) => captured.add((err, tags));
+      addTearDown(() {
+        ErrorReporting.debugSink = null;
+        synaxarium_web.debugLoadSynaxariumLibraryOverride = null;
+        synaxarium_web.debugReloadStaleSynaxariumChunkOverride = null;
+      });
+
+      final reloadCalls = <Object>[];
+      synaxarium_web.debugReloadStaleSynaxariumChunkOverride = (e) {
+        reloadCalls.add(e);
+        return true;
+      };
+      synaxarium_web.debugLoadSynaxariumLibraryOverride = () async => throw StateError('chunk fetch error');
+
+      final data = await synaxarium_web.loadSynaxariumData(
+        date: DateTime.utc(2026, 11, 10),
+        allowFirestoreFallback: true,
+        isOffline: () => false,
+        now: () => DateTime.utc(2026, 11, 10),
+      );
+
+      expect(data.days, isEmpty);
+      expect(reloadCalls, hasLength(1));
+      expect(captured, hasLength(1));
+      expect(captured.single.$2['section'], 'content:synaxarium');
+      expect(captured.single.$2['source'], 'deferred_chunk_reload');
+
+      // When reload does not trigger (e.g. offline), falls back to deferred_chunk capture.
+      captured.clear();
+      synaxarium_web.debugReloadStaleSynaxariumChunkOverride = (_) => false;
+      await synaxarium_web.loadSynaxariumData(
+        date: DateTime.utc(2026, 11, 10),
+        allowFirestoreFallback: true,
+        isOffline: () => true,
+        now: () => DateTime.utc(2026, 11, 10),
+      );
+      expect(captured, hasLength(1));
+      expect(captured.single.$2['source'], 'deferred_chunk');
     });
   });
 

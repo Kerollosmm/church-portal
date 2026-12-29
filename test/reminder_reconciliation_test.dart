@@ -738,5 +738,221 @@ void main() {
         expect(find.text('Superseded / changed'), findsOneWidget);
       },
     );
+
+    test('preserves multi-day DayEvent occurrence day when occurrence has timezone offset (#6)', () {
+      final now = CairoTime.at(2026, 11, 9, 10 * 60);
+      final multiDay = DayEvent(
+        id: 'revival-1',
+        titleAr: 'نهضة',
+        titleEn: 'Revival',
+        date: DateTime.utc(2026, 11, 10),
+        endDate: DateTime.utc(2026, 11, 12),
+        start: '18:00',
+        end: '20:00',
+      );
+      final features = FeatureSettings(dayEvents: [multiDay]);
+      // Nov 12 in UTC-equivalent offset that parses with isUtc=true and time > 00:00Z,
+      // previously failing !parsedOcc.isAfter(e.lastDay!) and resetting to Nov 10.
+      final r = Reminder(
+        eventKey: 'day-revival-1',
+        occurrence: '2026-11-12T12:00:00Z',
+        lead: 30,
+        title: const {'ar': 'نهضة', 'en': 'Revival'},
+        startsAt: CairoTime.at(2026, 11, 12, 18 * 60).toUtc(),
+        createdAt: DateTime.utc(2026, 11, 1),
+      );
+
+      final res = reconcileLiveReminders(
+        reminders: [r],
+        now: now,
+        liturgies: const [],
+        seasons: const [],
+        meetings: const [],
+        features: features,
+      );
+
+      final item = res.reconciled.items.single;
+      expect(item.state, ReminderState.scheduled);
+      expect(item.newStartsAt, isNull);
+
+      // Also verify when event start hour moves, it moves to Nov 12 19:00 instead of resetting to Nov 10.
+      final shiftedFeatures = FeatureSettings(
+        dayEvents: [
+          DayEvent(
+            id: 'revival-1',
+            titleAr: 'نهضة',
+            titleEn: 'Revival',
+            date: DateTime.utc(2026, 11, 10),
+            endDate: DateTime.utc(2026, 11, 12),
+            start: '19:00',
+            end: '21:00',
+          ),
+        ],
+      );
+      final movedRes = reconcileLiveReminders(
+        reminders: [r],
+        now: now,
+        liturgies: const [],
+        seasons: const [],
+        meetings: const [],
+        features: shiftedFeatures,
+      );
+      final movedCairo = CairoTime.fromInstant(movedRes.reconciled.items.single.newStartsAt!);
+      expect([movedCairo.year, movedCairo.month, movedCairo.day, movedCairo.hour], [2026, 11, 12, 19]);
+    });
+
+    test('checks season active window against liturgy time instead of day midnight (#11)', () {
+      final now = CairoTime.at(2027, 1, 5, 10 * 60);
+      final eveningSeason = Season(
+        id: 'eve-season',
+        key: 'nativity_eve',
+        nameAr: 'برامون',
+        nameEn: 'Paramoun Eve',
+        startsAt: CairoTime.at(2027, 1, 6, 18 * 60),
+        endsAt: CairoTime.at(2027, 1, 7, 23 * 60),
+        active: true,
+        replacesRegular: true,
+      );
+      final seasonalEve = Liturgy(
+        id: 'paramoun-eve',
+        type: 'vespers',
+        nameAr: 'عشية البرامون',
+        nameEn: 'Paramoun Vespers',
+        date: DateTime.utc(2027, 1, 6),
+        start: '18:00',
+        end: '19:30',
+        seasonKey: 'nativity_eve',
+      );
+      const wedMorning = Liturgy(
+        id: 'wed-mass',
+        type: 'mass',
+        nameAr: 'قداس الأربعاء',
+        nameEn: 'Wednesday Mass',
+        weekday: DateTime.wednesday,
+        start: '07:00',
+        end: '09:00',
+      );
+      const wedEvening = Liturgy(
+        id: 'wed-vespers',
+        type: 'vespers',
+        nameAr: 'عشية الأربعاء',
+        nameEn: 'Wednesday Vespers',
+        weekday: DateTime.wednesday,
+        start: '19:00',
+        end: '20:30',
+      );
+      final rMorning = Reminder(
+        eventKey: 'lit-wed-mass',
+        occurrence: '2027-01-06',
+        lead: 30,
+        title: const {'ar': 'قداس الأربعاء', 'en': 'Wednesday Mass'},
+        startsAt: CairoTime.at(2027, 1, 6, 7 * 60).toUtc(),
+        createdAt: DateTime.utc(2027, 1, 1),
+      );
+      final rEvening = Reminder(
+        eventKey: 'lit-wed-vespers',
+        occurrence: '2027-01-06',
+        lead: 30,
+        title: const {'ar': 'عشية الأربعاء', 'en': 'Wednesday Vespers'},
+        startsAt: CairoTime.at(2027, 1, 6, 19 * 60).toUtc(),
+        createdAt: DateTime.utc(2027, 1, 1),
+      );
+
+      // Even before liturgies load (liturgiesLoaded: false), _seasonReplacesDay uses
+      // cTarget (19:00 >= 18:00 -> superseded) rather than dayStart midnight (00:00).
+      final coldRes = reconcileLiveReminders(
+        reminders: [rMorning, rEvening],
+        now: now,
+        liturgies: const [],
+        liturgiesLoaded: false,
+        seasons: [eveningSeason],
+        meetings: const [],
+        features: FeatureSettings.defaults,
+      );
+      expect(coldRes.isSuperseded(rMorning), isFalse);
+      expect(coldRes.isSuperseded(rEvening), isTrue);
+
+      // When liturgies are loaded with the evening seasonal service, 19:00 is superseded and 07:00 stays scheduled.
+      final liveRes = reconcileLiveReminders(
+        reminders: [rMorning, rEvening],
+        now: now,
+        liturgies: [wedMorning, wedEvening, seasonalEve],
+        seasons: [eveningSeason],
+        meetings: const [],
+        features: FeatureSettings.defaults,
+      );
+      expect(liveRes.isSuperseded(rMorning), isFalse);
+      expect(liveRes.isSuperseded(rEvening), isTrue);
+    });
+
+    testWidgets('MyRemindersSection passes raw featuresStreamProvider so active-now preset does not pause post-season reminder (#21)', (tester) async {
+      final realNow = CairoTime.fromInstant(DateTime.now());
+      final presetStart = realNow.subtract(const Duration(days: 1));
+      final presetEnd = realNow.add(const Duration(days: 2));
+      final afterSeason = CairoTime.fromInstant(presetEnd.add(const Duration(days: 7)));
+      final afterFriday = afterSeason.add(Duration(days: (DateTime.friday - afterSeason.weekday + 7) % 7));
+      final occurrenceIso = '${afterFriday.year.toString().padLeft(4, '0')}-${afterFriday.month.toString().padLeft(2, '0')}-${afterFriday.day.toString().padLeft(2, '0')}';
+
+      final featuresCtrl = StreamController<FeatureSettings>();
+      addTearDown(featuresCtrl.close);
+      final youth = const Meeting(
+        id: 'youth',
+        stage: 'youth',
+        nameAr: 'اجتماع الشباب',
+        nameEn: 'Youth Meeting',
+        weekday: DateTime.friday,
+        start: '19:00',
+        end: '21:00',
+      );
+      final reminder = Reminder(
+        eventKey: 'meeting-youth',
+        occurrence: occurrenceIso,
+        lead: 30,
+        title: const {'ar': 'اجتماع الشباب', 'en': 'Youth Meeting'},
+        startsAt: CairoTime.at(afterFriday.year, afterFriday.month, afterFriday.day, 19 * 60).toUtc(),
+        createdAt: realNow.subtract(const Duration(days: 2)).toUtc(),
+      );
+      featuresCtrl.add(
+        FeatureSettings(
+          seasonPreset: SeasonPreset(
+            seasonId: 'hw',
+            seasonKey: 'holy_week',
+            startsAt: presetStart,
+            endsAt: presetEnd,
+            options: const [PresetOption.hideMeetings],
+            isStaged: true,
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            installEnvProvider.overrideWithValue(FakeTestInstallEnv()),
+            pushEnvProvider.overrideWithValue(FakeTestPushEnv(permission: 'granted')),
+            localeProvider.overrideWith(() => _FixedLocaleNotifier(const Locale('en'))),
+            nowProvider.overrideWith((_) => Stream.value(realNow)),
+            userRemindersProvider.overrideWith(() => _TestRemindersNotifier([reminder])),
+            liturgiesProvider.overrideWith((_) => Stream.value(const <Liturgy>[])),
+            seasonsProvider.overrideWith((_) => Stream.value(const <Season>[])),
+            meetingsProvider.overrideWith((_) => Stream.value([youth])),
+            featuresStreamProvider.overrideWithStream((_) => featuresCtrl.stream),
+          ],
+          child: MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('en')),
+            home: const Scaffold(
+              body: SingleChildScrollView(child: MyRemindersSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // The reminder is after presetEnd, so raw features.effectiveAt(targetStartsAt)
+      // must NOT mark it paused even though the staged preset is active right now.
+      expect(find.textContaining('Paused'), findsNothing);
+    });
   });
 }

@@ -234,7 +234,7 @@ class SynaxariumSource {
     return _serializedWrite(() async {
       final current = _readCurrent(prefs);
       final fetchedAt = current.fetchedAt ?? base.fetchedAt ?? DateTime.now().toUtc();
-      final storedDays = pruneDays({...base.days, ...current.days, dateIso: fsDay}, anchor);
+      final storedDays = pruneDays({...base.days, dateIso: fsDay, ...current.days}, anchor);
       final stored = SynaxariumData(days: storedDays, fetchedAt: fetchedAt);
       await _saveRaw(prefs, jsonEncode(stored.toMap()));
       if (storedDays.containsKey(dateIso)) return stored;

@@ -916,7 +916,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     if (ok) {
       _snack(context.tr('deviceTestSuccess'));
     } else {
-      _snack(context.tr(widget.pushEnv.isSupported ? 'deviceTestPermDenied' : 'deviceTestUnsupported'), error: true);
+      await widget.pushEnv.refreshPermission();
+      if (!mounted) return;
+      final permDenied = widget.pushEnv.isSupported && widget.pushEnv.permission != 'granted';
+      _snack(context.tr(permDenied ? 'deviceTestPermDenied' : 'deviceTestUnsupported'), error: true);
     }
   }
 

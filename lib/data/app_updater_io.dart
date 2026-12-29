@@ -104,17 +104,23 @@ class PlatformAppUpdater {
   }
 
   /// Verifies that the downloaded APK's signing certificate matches the installed application.
-  Future<bool> verifyApkSignature(String filePath, {String? expectedCertSha256}) async {
+  Future<bool> verifyApkSignature(String filePath, {String? expectedCertSha256}) async =>
+      (await _verifyApkSignatureOutcome(filePath, expectedCertSha256: expectedCertSha256)).valid;
+
+  Future<({bool valid, Object? error, StackTrace? stackTrace})> _verifyApkSignatureOutcome(
+    String filePath, {
+    String? expectedCertSha256,
+  }) async {
     try {
       final match = await channel.invokeMethod<bool>('verifyApkSignature', {
         'filePath': filePath,
         'expectedCertSha256': ?expectedCertSha256,
       });
-      return match ?? false;
+      return (valid: match ?? false, error: null, stackTrace: null);
     } catch (e, st) {
       // Fail closed (PR B §3.3): no proven certificate match → never launch the installer.
       _reportUpdateError(e, st, source: 'verify_apk_signature', localFilePath: filePath);
-      return false;
+      return (valid: false, error: e, stackTrace: st);
     }
   }
 
@@ -632,8 +638,11 @@ class PlatformAppUpdater {
 
   /// Verifies signature, checks install permissions, and triggers APK installation.
   Future<void> installDownloadedUpdate(String filePath, {String? expectedCertSha256}) async {
-    final validSignature = await verifyApkSignature(filePath, expectedCertSha256: expectedCertSha256);
-    if (!validSignature) {
+    final outcome = await _verifyApkSignatureOutcome(filePath, expectedCertSha256: expectedCertSha256);
+    if (!outcome.valid) {
+      if (outcome.error != null) {
+        Error.throwWithStackTrace(outcome.error!, outcome.stackTrace ?? StackTrace.current);
+      }
       await _deleteRejectedCachedApk(filePath);
       const error = UpdateSignatureException('APK signature does not match installed application');
       ErrorReporting.capture(

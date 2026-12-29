@@ -1466,6 +1466,17 @@ void main() {
       expect(captured.single.$2['source'], 'verify_apk_signature');
       expect(captured.single.$1.toString(), isNot(contains(apkPath)));
       expect(captured.single.$1.toString(), isNot(contains('user@example.com')));
+
+      // 4. installDownloadedUpdate on verifyApkSignature exception -> preserves cached APK and emits 1 event (#35)
+      captured.clear();
+      final cachedFile = File(apkPath)..createSync(recursive: true)..writeAsBytesSync([1, 2, 3]);
+      await expectLater(
+        updater.installDownloadedUpdate(apkPath),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(cachedFile.existsSync(), isTrue);
+      expect(captured.length, 1);
+      expect(captured.single.$2['source'], 'verify_apk_signature');
     });
   });
 }

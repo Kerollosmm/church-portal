@@ -1627,5 +1627,83 @@ void main() {
       expect(plan.length, equals(1));
       expect(plan.single.key, contains('lit-sun-1'));
     });
+
+    test('needsReplenishment requires exact occurrence date match for one-off reminders (#32)', () {
+      final now = CairoTime.at(2026, 11, 7, 10 * 60);
+      final movedOneOff = Reminder(
+        eventKey: 'lit-sun-1',
+        occurrence: '2026-11-15',
+        lead: 30,
+        title: const {'ar': 'قداس الأحد', 'en': 'Sunday Mass'},
+        startsAt: CairoTime.at(2026, 11, 15, 8 * 60),
+        createdAt: now,
+      );
+      final staleDateNotif = PlannedNotification(
+        id: 1,
+        key: 'local:reminders:2026-11-08:lit-sun-1:30',
+        type: NotifyType.reminders,
+        scheduledAt: CairoTime.at(2026, 11, 8, 7 * 60 + 30),
+        titleAr: 'تذكير',
+        titleEn: 'Reminder',
+        bodyAr: 'قداس الأحد',
+        bodyEn: 'Sunday Mass',
+        exact: true,
+        channelId: 'reminders',
+      );
+      expect(
+        needsReplenishment(
+          [staleDateNotif],
+          now,
+          enabledTypes: {NotifyType.reminders},
+          reminders: [movedOneOff],
+        ),
+        isTrue,
+      );
+    });
+
+    test('needsReplenishment skips one-off reminders intentionally suppressed by planNotifications (#33)', () {
+      final now = CairoTime.at(2026, 11, 7, 10 * 60);
+      final pausedMtgReminder = Reminder(
+        eventKey: 'meeting-youth',
+        occurrence: '2026-11-08',
+        lead: 30,
+        title: const {'ar': 'اجتماع', 'en': 'Meeting'},
+        startsAt: CairoTime.at(2026, 11, 8, 19 * 60),
+        createdAt: now,
+      );
+      final replacedLitReminder = Reminder(
+        eventKey: 'lit-sun-1',
+        occurrence: '2026-11-08',
+        lead: 60,
+        title: const {'ar': 'قداس', 'en': 'Mass'},
+        startsAt: CairoTime.at(2026, 11, 8, 8 * 60),
+        createdAt: now,
+      );
+      // Created >10m ago with fire time only 5m from now under exactAlarmsAllowed=false -> skipped.
+      final tightInexactReminder = Reminder(
+        eventKey: 'day-revival',
+        occurrence: '2026-11-07',
+        lead: 30,
+        title: const {'ar': 'نهضة', 'en': 'Revival'},
+        startsAt: CairoTime.at(2026, 11, 7, 10 * 60 + 35),
+        createdAt: now.subtract(const Duration(minutes: 20)),
+      );
+
+      expect(
+        needsReplenishment(
+          const [],
+          now,
+          enabledTypes: {NotifyType.reminders},
+          reminders: [pausedMtgReminder, replacedLitReminder, tightInexactReminder],
+          features: const FeatureSettings(sections: {Sections.meetings: false}),
+          liturgies: const [],
+          plannedLiturgyDays: const {'2026-11-08'},
+          meetings: const [],
+          dayEvents: const [],
+          exactAlarmsAllowed: false,
+        ),
+        isFalse,
+      );
+    });
   });
 }

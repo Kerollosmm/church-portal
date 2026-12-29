@@ -82,16 +82,35 @@ class _FakeAdminRepo extends AdminBackend {
 
 class _FakePushEnv extends PushEnv implements WebPushBridge {
   int shown = 0;
+  int refreshCalls = 0;
+  final bool supported;
+  String currentPermission;
+  final String? nextPermission;
+  final bool showResult;
+
+  _FakePushEnv({
+    this.supported = true,
+    this.currentPermission = 'granted',
+    this.nextPermission,
+    this.showResult = true,
+  });
+
   @override
-  bool get isSupported => true;
+  bool get isSupported => supported;
   @override
-  String get permission => 'granted';
+  String get permission => currentPermission;
   @override
-  Future<String> requestPermission() async => 'granted';
+  Future<String> refreshPermission() async {
+    refreshCalls++;
+    if (nextPermission != null) currentPermission = nextPermission!;
+    return currentPermission;
+  }
+  @override
+  Future<String> requestPermission() async => currentPermission;
   @override
   Future<bool> showLocalNotification(WebPushNotificationPayload payload) async {
     shown++;
-    return true;
+    return showResult;
   }
   @override
   Future<String?> enableAndGetToken(WebPushTokenRequest request) async => 'test_token';
@@ -825,5 +844,32 @@ void main() {
     expect(repo.saves['settings/notifications'] ?? const [], isEmpty);
     expect((repo.docs['settings/notifications']!['sentLog'] as List), hasLength(2));
     expect(find.textContaining('عدّل مشرف آخر هذا العنصر'), findsOneWidget);
+  });
+
+  testWidgets('test on this device checks actual permission instead of claiming blocked when granted (#43)',
+      (tester) async {
+    final envGranted = _FakePushEnv(
+      supported: true,
+      currentPermission: 'granted',
+      showResult: false,
+    );
+    await pump(tester, env: envGranted);
+    await tapKey(tester, 'addScheduledPush');
+    await tapKey(tester, 'test-device');
+    expect(envGranted.refreshCalls, 1);
+    expect(find.text('هذا المتصفح لا يعرض إشعارات تجريبية.'), findsOneWidget);
+    expect(find.textContaining('الإشعارات مرفوضة'), findsNothing);
+
+    final envDenied = _FakePushEnv(
+      supported: true,
+      currentPermission: 'default',
+      nextPermission: 'denied',
+      showResult: false,
+    );
+    await pump(tester, env: envDenied);
+    await tapKey(tester, 'addScheduledPush');
+    await tapKey(tester, 'test-device');
+    expect(envDenied.refreshCalls, 1);
+    expect(find.textContaining('الإشعارات مرفوضة'), findsOneWidget);
   });
 }

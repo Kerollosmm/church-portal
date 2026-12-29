@@ -579,7 +579,7 @@ class ReadingsSection {
 }
 
 class ReadingItem {
-  final String kind; // psalm, gospel, pauline, catholic, acts, synaxarium, other
+  final String kind; // psalm, gospel, pauline, catholic, acts, prophecy, synaxarium, other
   final String titleAr;
   final String titleEn;
   final String refAr;

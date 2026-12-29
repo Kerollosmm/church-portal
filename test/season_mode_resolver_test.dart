@@ -557,4 +557,85 @@ void main() {
       expect(remind.recurUntil, DateTime(2027, 7, 1));
     });
   });
+
+  group('weekdayShift banner regressions (#1, #2)', () {
+    test('does not emit empty remaining-days clause when combined shifted weekdays cover all 7 days (#1)', () {
+      final monThu = Season(
+        id: 'mon-thu',
+        key: 'mon_thu_shift',
+        nameAr: 'صوم ١',
+        nameEn: 'Fast 1',
+        startsAt: _cairo(2027, 3, 1),
+        endsAt: _cairo(2027, 3, 14),
+        active: true,
+        replacesRegular: false,
+        replaceWeekdays: const [1, 2, 3, 4],
+      );
+      final friSun = Season(
+        id: 'fri-sun',
+        key: 'fri_sun_shift',
+        nameAr: 'صوم ٢',
+        nameEn: 'Fast 2',
+        startsAt: _cairo(2027, 3, 1),
+        endsAt: _cairo(2027, 3, 14),
+        active: true,
+        replacesRegular: false,
+        replaceWeekdays: const [5, 6, 7],
+      );
+      final ar = seasonModeBannerText([monThu, friSun], arabic: true);
+      final en = seasonModeBannerText([monThu, friSun], arabic: false);
+      expect(ar, isNot(contains('  ')));
+      expect(en, isNot(contains('  ')));
+      expect(ar, isNot(contains('وتستمر قداسات')));
+      expect(en, isNot(contains('regular  masses continue')));
+    });
+
+    test('uses natural Arabic connector for 1 or 2 shifted weekdays (#1)', () {
+      final oneDayShift = Season(
+        id: 'one-day',
+        key: 'one_day_shift',
+        nameAr: 'صوم يوم',
+        nameEn: 'One-Day Fast',
+        startsAt: _cairo(2027, 3, 1),
+        endsAt: _cairo(2027, 3, 10),
+        active: true,
+        replacesRegular: false,
+        replaceWeekdays: const [DateTime.friday],
+      );
+      final twoDayShift = Season(
+        id: 'two-days',
+        key: 'two_day_shift',
+        nameAr: 'صوم يومين',
+        nameEn: 'Two-Day Fast',
+        startsAt: _cairo(2027, 3, 1),
+        endsAt: _cairo(2027, 3, 10),
+        active: true,
+        replacesRegular: false,
+        replaceWeekdays: const [DateTime.monday, DateTime.tuesday],
+      );
+      final arOne = seasonModeBannerText([oneDayShift], arabic: true);
+      final arTwo = seasonModeBannerText([twoDayShift], arabic: true);
+      expect(arOne, isNot(contains('من الجمعة')));
+      expect(arTwo, contains('في يومي الاثنين والثلاثاء'));
+    });
+
+    test('mentions selected feast dates when shifted weekdays coexist with replaceDates (#2)', () {
+      final lentWithDates = Season(
+        id: 'lent-dates',
+        key: 'lent_dates',
+        nameAr: 'الصوم الكبير',
+        nameEn: 'Great Lent',
+        startsAt: _cairo(2027, 3, 1),
+        endsAt: _cairo(2027, 4, 18),
+        active: true,
+        replacesRegular: false,
+        replaceWeekdays: const [1, 2, 3, 4, 5],
+        replaceDates: const ['2027-04-07'],
+      );
+      final ar = seasonModeBannerText([lentWithDates], arabic: true);
+      final en = seasonModeBannerText([lentWithDates], arabic: false);
+      expect(ar, contains('أيام محددة'));
+      expect(en.toLowerCase(), contains('selected'));
+    });
+  });
 }
