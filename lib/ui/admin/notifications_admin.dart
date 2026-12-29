@@ -929,7 +929,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   Future<List<AdminDoc>?> _readCollectionForPicker(String collection) async {
     try {
-      return await widget.repo.getCollectionOnce(collection).timeout(const Duration(seconds: 10));
+      return await widget.repo.watchActive(collection).first.timeout(const Duration(seconds: 10));
     } catch (_) {
       return null;
     }

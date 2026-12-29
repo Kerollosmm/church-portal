@@ -2706,7 +2706,7 @@ class AdminsScreen extends StatefulWidget {
 
 class _AdminsScreenState extends State<AdminsScreen> {
   static const _addAdminKey = '__add_admin__';
-  late Stream<List<AdminDoc>> _stream = widget.repo.watch('admins');
+  late Stream<List<AdminDoc>> _stream = widget.repo.watchBounded('admins');
   List<AdminDoc> _latestAdmins = const [];
   final AdminActionGuard _actionGuard = AdminActionGuard();
 
@@ -2732,14 +2732,14 @@ class _AdminsScreenState extends State<AdminsScreen> {
     super.didUpdateWidget(oldWidget);
     // A different backend: re-bind the stream.
     if (widget.repo != oldWidget.repo) {
-      _stream = widget.repo.watch('admins');
+      _stream = widget.repo.watchBounded('admins');
       _latestAdmins = const [];
     }
   }
 
   void _retry() {
     setState(() {
-      _stream = widget.repo.watch('admins');
+      _stream = widget.repo.watchBounded('admins');
       _latestAdmins = const [];
     });
   }

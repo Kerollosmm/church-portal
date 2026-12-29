@@ -93,7 +93,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
   @override
   bool get wantKeepAlive => true;
 
-  late Stream<List<AdminDoc>> _seasons = widget.repo.watch('seasons');
+  late Stream<List<AdminDoc>> _seasons = widget.repo.watchActive('seasons');
   late Stream<AdminDoc?> _features = widget.repo.watchDoc('settings/features');
 
   String? _seasonId;
@@ -153,7 +153,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
   void didUpdateWidget(covariant SeasonPresetScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.repo != oldWidget.repo) {
-      _seasons = widget.repo.watch('seasons');
+      _seasons = widget.repo.watchActive('seasons');
       _features = widget.repo.watchDoc('settings/features');
     }
   }
@@ -212,7 +212,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
       if (mounted && _liturgiesLoading) setState(() => _liturgiesLoading = false);
     }
 
-    _liturgySub = widget.repo.watch('liturgies').listen((docs) {
+    _liturgySub = widget.repo.watchActive('liturgies').listen((docs) {
       if (!mounted) return;
       setState(() {
         _liturgies = [for (final d in docs) if (!isSoftDeleted(d.data)) Liturgy.fromMap(d.id, d.data)];
@@ -513,7 +513,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
 
   void _retry() {
     setState(() {
-      _seasons = widget.repo.watch('seasons');
+      _seasons = widget.repo.watchActive('seasons');
       _features = widget.repo.watchDoc('settings/features');
     });
   }

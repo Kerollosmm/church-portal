@@ -2854,7 +2854,7 @@ class DocEditorState extends State<DocEditor> {
       var slugCollision = slug.isNotEmpty && widget.takenSlugs.contains(slug);
       if (!slugCollision && slug.isNotEmpty && widget.def != null) {
         try {
-          final liveDocs = await repo.watch(widget.def!.name).first.timeout(const Duration(seconds: 2));
+          final liveDocs = await repo.watchActive(widget.def!.name).first.timeout(const Duration(seconds: 2));
           final liveTaken = collectTakenSlugs(liveDocs, excludeId: widget.docId);
           slugCollision = liveTaken.contains(slug);
         } catch (_) {}
@@ -2877,7 +2877,7 @@ class DocEditorState extends State<DocEditor> {
             .length;
         if (linkedCount == 0) {
           try {
-            final liveLiturgies = await repo.watch('liturgies').first.timeout(const Duration(seconds: 2));
+            final liveLiturgies = await repo.watchActive('liturgies').first.timeout(const Duration(seconds: 2));
             linkedCount = liveLiturgies
                 .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
                 .length;

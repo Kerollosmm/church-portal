@@ -1602,7 +1602,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
       case AdminSection.seasonSettings:
         return _isOwner
             ? AdminLiturgiesScope(
-                loadLiturgies: () => repo.watch('liturgies').first,
+                loadLiturgies: () => repo.watchActive('liturgies').first,
                 child: ChurchInfoScreen(
                   key: const ValueKey('seasonSettings'),
                   repo: repo,
