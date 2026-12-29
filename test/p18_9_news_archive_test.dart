@@ -573,10 +573,10 @@ void main() {
 }
 
 void _registerPosterCardAndBidiTests(DateTime now) {
-  group('NewsPage RTL dates, 48px lead alignment, poster CTA, and pagination error', () {
+  group('NewsPage RTL dates, placeholder preservation, poster CTA, and pagination error', () {
     for (final locale in const [Locale('ar'), Locale('en')]) {
       final isAr = locale.languageCode == 'ar';
-      testWidgets('renders dates without LRI/PDI markers and aligns 48px leading slots (${locale.languageCode})',
+      testWidgets('renders dates without LRI/PDI markers and preserves campaign-icon placeholder (${locale.languageCode})',
           (tester) async {
         tester.view.physicalSize = const Size(1280, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -611,10 +611,9 @@ void _registerPosterCardAndBidiTests(DateTime now) {
             .map((t) => t.data ?? '')
             .where((s) => s.contains('2026'))
             .toList();
-        final placeholderSize = tester.getSize(find.byKey(const Key('newsLeadPlaceholder-no-img')));
+        final noImgLeadIcon = find.descendant(of: noImgCard, matching: find.byIcon(Icons.campaign_rounded));
+        final noImgLead = tester.widget<CardLead>(find.descendant(of: noImgCard, matching: find.byType(CardLead)));
         final avatarSize = tester.getSize(find.descendant(of: avatarCard, matching: find.byKey(const Key('cardAvatar'))));
-        final noImgTitleRect = tester.getRect(find.text(isAr ? 'إعلان no-img' : 'Notice no-img'));
-        final avatarTitleRect = tester.getRect(find.text(isAr ? 'إعلان with-avatar' : 'Notice with-avatar'));
         final ctaSize = tester.getSize(find.byKey(const Key('newsLearnMore-no-img')));
         final noDateHasYear = tester
             .widgetList<Text>(find.descendant(of: noDateCard, matching: find.byType(Text)))
@@ -624,19 +623,17 @@ void _registerPosterCardAndBidiTests(DateTime now) {
           'dateTexts': dateTexts,
           'hasLriOrPdi': dateTexts.any((s) => s.contains('\u2066') || s.contains('\u2069')),
           'noDateHasYear': noDateHasYear,
-          'placeholderSize': placeholderSize,
+          'hasCampaignIcon': noImgLeadIcon.evaluate().length == 1,
+          'placeholderIsBareIcon': noImgLead.placeholder is Icon,
           'avatarSize': avatarSize,
-          'titleAligned': isAr
-              ? (noImgTitleRect.right - avatarTitleRect.right).abs() < 1.0
-              : (noImgTitleRect.left - avatarTitleRect.left).abs() < 1.0,
           'ctaMinTarget': ctaSize.width >= 48 && ctaSize.height >= 48,
         }, {
           'dateTexts': [expectedDate],
           'hasLriOrPdi': false,
           'noDateHasYear': false,
-          'placeholderSize': const Size(48, 48),
+          'hasCampaignIcon': true,
+          'placeholderIsBareIcon': true,
           'avatarSize': const Size(48, 48),
-          'titleAligned': true,
           'ctaMinTarget': true,
         });
       });
@@ -658,9 +655,10 @@ void _registerPosterCardAndBidiTests(DateTime now) {
       await tester.pumpWidget(_wrapPage(repo: repo, now: now, child: const NewsPage()));
       await tester.pumpAndSettle();
 
+      final coverCard = find.byKey(const Key('newsCard-cover-card'));
       expect({
         'hasCover': find.byKey(const Key('cardCover')).evaluate().length == 1,
-        'placeholderHidden': find.byKey(const Key('newsLeadPlaceholder-cover-card')).evaluate().isEmpty,
+        'placeholderHidden': find.descendant(of: coverCard, matching: find.byIcon(Icons.campaign_rounded)).evaluate().isEmpty,
       }, {
         'hasCover': true,
         'placeholderHidden': true,

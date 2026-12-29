@@ -339,10 +339,7 @@ class _NewsCard extends StatelessWidget {
                 image: alert.image,
                 size: 48,
                 label: title,
-                placeholder: _NewsLeadEmblem(
-                  key: Key('newsLeadPlaceholder-${alert.id}'),
-                  accentColor: badgeColor,
-                ),
+                placeholder: Icon(Icons.campaign_rounded, color: badgeColor),
               ),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -393,32 +390,6 @@ class _NewsCard extends StatelessWidget {
           ),
         ]),
       ),
-    );
-  }
-}
-
-class _NewsLeadEmblem extends StatelessWidget {
-  final Color accentColor;
-  const _NewsLeadEmblem({super.key, required this.accentColor});
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = context.pal;
-    final poster = pal.poster;
-    final bg = Color.alphaBlend(
-      poster.gold.withValues(alpha: pal.dark ? 0.16 : 0.12),
-      poster.parchmentSurface,
-    );
-    return Container(
-      width: 48,
-      height: 48,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: bg,
-        border: Border.all(color: poster.goldBorder.withValues(alpha: 0.8), width: kPosterBorderWidth),
-      ),
-      child: Icon(Icons.campaign_rounded, size: 22, color: readableOn(accentColor, [bg])),
     );
   }
 }
