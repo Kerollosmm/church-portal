@@ -53,7 +53,13 @@ class AssistantGate extends ConsumerWidget {
       return PageBody(
         maxContentWidth: _askMaxContentWidth,
         header: _askGateHeader(context),
-        children: const [PosterStateCard.loading(lineCount: 3, skeletonHeight: 96)],
+        children: [
+          PosterStateCard.loading(
+            lineCount: 3,
+            skeletonHeight: 96,
+            semanticLabel: context.tr('loadingPage'),
+          ),
+        ],
       );
     }
     final visible = ref.watch(assistantVisibleProvider);

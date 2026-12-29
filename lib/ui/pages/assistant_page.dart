@@ -1044,7 +1044,7 @@ class _WarmTypingDots extends StatefulWidget {
   State<_WarmTypingDots> createState() => _WarmTypingDotsState();
 }
 
-class _WarmTypingDotsState extends State<_WarmTypingDots> with SingleTickerProviderStateMixin {
+class _WarmTypingDotsState extends State<_WarmTypingDots> with TickerProviderStateMixin {
   AnimationController? _ctrl;
 
   @override

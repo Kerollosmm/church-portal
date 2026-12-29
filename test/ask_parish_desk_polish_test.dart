@@ -236,9 +236,35 @@ void main() {
       expect(find.byType(PageBody), findsOneWidget);
       expect(tester.widget<PageBody>(find.byType(PageBody)).maxContentWidth, 928);
       expect(find.byType(PosterStateCard), findsOneWidget);
+      expect(tester.widget<PosterStateCard>(find.byType(PosterStateCard)).semanticLabel, 'جارٍ تحميل الصفحة…');
       expect(find.byType(CopticCross), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.byIcon(Icons.auto_awesome_rounded), findsNothing);
+    });
+
+    testWidgets('loading gate localizes PosterStateCard semanticLabel for English locale', (tester) async {
+      final ctrl = StreamController<ChurchSettings>();
+      addTearDown(ctrl.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(_PendingSettingsRepo(_loadSeed(), ctrl.stream)),
+            assistantVisibleProvider.overrideWithValue(true),
+          ],
+          child: MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('en')),
+            home: Scaffold(body: AssistantGate(builder: (_) => const Text('LOADED'))),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final card = tester.widget<PosterStateCard>(find.byType(PosterStateCard));
+      expect(card.semanticLabel, 'Loading page…');
     });
 
     testWidgets('unavailable page uses CopticCross and adds enabled /mass-schedule and /readings stadium shortcuts',
@@ -362,6 +388,69 @@ void main() {
       pending.complete('قداس الجمعة الساعة 7:00 صباحًا.');
       await tester.pumpAndSettle();
       expect(status, findsNothing);
+    });
+
+    testWidgets('toggling disableAnimations false -> true -> false while pending recreates ticker without error',
+        (tester) async {
+      final pending = Completer<String?>();
+      final disableNotifier = ValueNotifier<bool>(false);
+      addTearDown(disableNotifier.dispose);
+      final router = _buildAskRouter();
+      addTearDown(router.dispose);
+      final now = CairoTime.at(2026, 12, 23, 12 * 60).toUtc();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
+            settingsProvider.overrideWithValue(const AsyncData(_church)),
+            assistantSettingsProvider.overrideWithValue(const AsyncData(_defaultAskSettings)),
+            featuresProvider.overrideWithValue(FeatureSettings.defaults),
+            featuresReadyProvider.overrideWithValue(true),
+            featuresLiveProvider.overrideWithValue(true),
+            assistantVisibleProvider.overrideWithValue(true),
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+            connectivityProvider.overrideWithValue(const AsyncData(true)),
+            assistantModelProvider.overrideWithValue(_StubModel(pending: pending)),
+            assistantUsageStoreProvider.overrideWith((_) async => MemoryUsageStore(usage: DailyUsage(cairoDayKey(now), 0))),
+            nowProvider.overrideWithValue(AsyncData(now)),
+          ],
+          child: MaterialApp.router(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            builder: (context, child) => ValueListenableBuilder<bool>(
+              valueListenable: disableNotifier,
+              builder: (_, disable, _) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(disableAnimations: disable),
+                child: child!,
+              ),
+            ),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'متى قداس الجمعة؟');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pump();
+      final stateBefore = tester.state(find.byKey(const Key('askTypingDots')));
+
+      disableNotifier.value = true;
+      await tester.pumpAndSettle();
+      expect(tester.state(find.byKey(const Key('askTypingDots'))), same(stateBefore));
+
+      disableNotifier.value = false;
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(tester.state(find.byKey(const Key('askTypingDots'))), same(stateBefore));
+
+      pending.complete('قداس الجمعة الساعة 7:00 صباحًا.');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('askStatusBubble')), findsNothing);
     });
   });
 
