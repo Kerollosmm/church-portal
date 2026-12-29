@@ -210,6 +210,7 @@ void main() {
 
       final heroWa = find.byKey(const Key('heroVerseWhatsappShare'));
       await tester.ensureVisible(heroWa);
+      await tester.pumpAndSettle();
       _expectTouchTargetAndArabicSemantics(tester, heroWa);
       await tester.tap(heroWa);
       await tester.pump();
@@ -226,6 +227,7 @@ void main() {
 
       final topWa = find.byKey(const Key('topEventWhatsappShare'));
       await tester.ensureVisible(topWa);
+      await tester.pumpAndSettle();
       _expectTouchTargetAndArabicSemantics(tester, topWa);
       await tester.tap(topWa);
       await tester.pump();
@@ -305,6 +307,55 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('MassSchedulePage weekly All-tab share URL preserves ?season=0 during an active replacing season',
+        (tester) async {
+      final launched = _captureLaunchedUrls(tester);
+      final now = CairoTime.at(2026, 4, 9, 10 * 60);
+      final replacingSeason = Season(
+        id: 'holy-week',
+        key: 'holy-week',
+        nameAr: 'أسبوع الآلام',
+        nameEn: 'Holy Week',
+        startsAt: DateTime.utc(2026, 4, 5),
+        endsAt: DateTime.utc(2026, 4, 13),
+        replacesRegular: true,
+      );
+      final overrides = <Override>[
+        repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+        liturgiesProvider.overrideWithValue(
+          const AsyncData([
+            Liturgy(
+              id: 'm1',
+              type: 'mass',
+              nameAr: 'القداس الأول',
+              nameEn: 'First Liturgy',
+              weekday: 7,
+              start: '07:00',
+              end: '09:00',
+            ),
+          ]),
+        ),
+        seasonsProvider.overrideWithValue(AsyncData([replacingSeason])),
+        nowProvider.overrideWithValue(AsyncData(now)),
+        settingsProvider.overrideWithValue(
+          const AsyncData(ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'أ', addressEn: 'A')),
+        ),
+        featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings.defaults)),
+        customPagesProvider.overrideWithValue(const AsyncData(<CustomPage>[])),
+      ];
+
+      await tester.pumpWidget(_rtlTestApp(const MassSchedulePage(initialSeason: '0'), overrides: overrides));
+      await tester.pumpAndSettle();
+
+      final headerWa = find.byKey(const Key('scheduleWhatsappShare'));
+      await tester.ensureVisible(headerWa);
+      await tester.pumpAndSettle();
+      await tester.tap(headerWa);
+      await tester.pump();
+      expect(launched, hasLength(1));
+      expect(Uri.parse(launched.last).queryParameters['text'], contains('$kCanonicalOrigin/mass-schedule?season=0'));
+    });
+
     testWidgets('Readings Verse card, Katameros & Synaxarium cards, and passage menu launch bounded wa.me URIs',
         (tester) async {
       tester.view.physicalSize = const Size(360, 900);
@@ -382,6 +433,7 @@ void main() {
       // 1. Katameros Gospel passage card 1-tap WhatsApp action.
       final gospelWa = find.byKey(const ValueKey('readingPassageWhatsapp_gospel_0'));
       await tester.ensureVisible(gospelWa);
+      await tester.pumpAndSettle();
       _expectTouchTargetAndArabicSemantics(tester, gospelWa);
       await tester.tap(gospelWa);
       await tester.pump();

@@ -358,7 +358,9 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final showScheduleHeaderShare = !waitingSeasons && !suppressEmpty && !waitingForPages && lits.hasValue;
     final activeSharePath = _seasons
         ? '/mass-schedule?season=1'
-        : (_tab == ScheduleTab.all ? '/mass-schedule' : '/mass-schedule?day=${_tab.name}');
+        : (_tab == ScheduleTab.all
+            ? (_hasActiveReplacingSeason(allSeasons, now) ? '/mass-schedule?season=0' : '/mass-schedule')
+            : '/mass-schedule?day=${scheduleTabQuerySlug(_tab)}');
     final activeShareTitle = _seasons
         ? '${context.tr('massSchedule')} — ${context.tr('churchSeasons')}'
         : (_tab == ScheduleTab.all

@@ -45,59 +45,52 @@ String _truncateOnWordBoundary(String text, int maxChars) {
 
 int _waUriLength(String payload) => Uri.https('wa.me', '/', {'text': payload}).toString().length;
 
+String? _binarySearchFit(
+  String source,
+  String Function(String truncated) compose,
+  int maxUriLength,
+) {
+  if (source.isEmpty) return null;
+  var lo = 0;
+  var hi = source.length;
+  String? best;
+  while (lo <= hi) {
+    final mid = (lo + hi) ~/ 2;
+    final candidate = compose(mid == 0 ? '' : _truncateOnWordBoundary(source, mid));
+    if (_waUriLength(candidate) <= maxUriLength) {
+      best = candidate;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best;
+}
+
 String _fitSectionedWhatsappText({
   required String prefix,
   required String body,
   required String suffix,
   required int maxUriLength,
 }) {
-  String compose(String mid) => [
-        if (prefix.isNotEmpty) prefix,
+  String compose(String head, String mid) => [
+        if (head.isNotEmpty) head,
         if (mid.isNotEmpty) mid,
         if (suffix.isNotEmpty) suffix,
       ].join('\n\n');
 
-  final full = compose(body);
+  final full = compose(prefix, body);
   if (_waUriLength(full) <= maxUriLength) return full;
 
-  if (body.isNotEmpty) {
-    var lo = 0;
-    var hi = body.length;
-    var best = '';
-    while (lo <= hi) {
-      final mid = (lo + hi) ~/ 2;
-      final candidateBody = mid == 0 ? '' : _truncateOnWordBoundary(body, mid);
-      final candidate = compose(candidateBody);
-      if (_waUriLength(candidate) <= maxUriLength) {
-        best = candidate;
-        lo = mid + 1;
-      } else {
-        hi = mid - 1;
-      }
-    }
-    if (best.isNotEmpty) return best;
-  }
+  final fittedBody = _binarySearchFit(body, (b) => compose(prefix, b), maxUriLength);
+  if (fittedBody != null && fittedBody.isNotEmpty) return fittedBody;
 
-  final withoutBody = compose('');
+  final withoutBody = compose(prefix, '');
   if (_waUriLength(withoutBody) <= maxUriLength) return withoutBody;
 
-  if (prefix.isNotEmpty) {
-    var lo = 0;
-    var hi = prefix.length;
-    var best = suffix;
-    while (lo <= hi) {
-      final mid = (lo + hi) ~/ 2;
-      final p = mid == 0 ? '' : _truncateOnWordBoundary(prefix, mid);
-      final candidate = [if (p.isNotEmpty) p, if (suffix.isNotEmpty) suffix].join('\n\n');
-      if (_waUriLength(candidate) <= maxUriLength) {
-        best = candidate;
-        lo = mid + 1;
-      } else {
-        hi = mid - 1;
-      }
-    }
-    if (_waUriLength(best) <= maxUriLength) return best;
-  }
+  final fittedPrefix = _binarySearchFit(prefix, (p) => compose(p, ''), maxUriLength);
+  if (fittedPrefix != null && _waUriLength(fittedPrefix) <= maxUriLength) return fittedPrefix;
+
   return suffix.isNotEmpty ? suffix : _truncateOnWordBoundary(full, 120);
 }
 
