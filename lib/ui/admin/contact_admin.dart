@@ -46,22 +46,24 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   /// Retired booking subtype keys (persisted in settings/contact.retiredSubtypes).
   Set<String> _retiredSubtypes = {};
   Set<String> _savedRetiredSubtypes = {};
-  final AdminActionGuard _actionGuard = AdminActionGuard();
   bool _dirty = false;
   bool _saving = false;
+  final AdminActionGuard _actionGuard = AdminActionGuard();
   final _form = GlobalKey<FormState>();
 
   /// Bumped when the list is (re)loaded so the text fields re-read their values.
   int _gen = 0;
 
-  void _onGuardChanged() {
+  bool get _controlsLocked => _saving || _actionGuard.isAnyBusy;
+
+  void _onActionGuardChanged() {
     if (mounted) setState(() {});
   }
 
   @override
   void initState() {
     super.initState();
-    _actionGuard.addListener(_onGuardChanged);
+    _actionGuard.addListener(_onActionGuardChanged);
     _watchFeatures();
   }
 
@@ -81,9 +83,8 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
 
   @override
   void dispose() {
-    _actionGuard
-      ..removeListener(_onGuardChanged)
-      ..dispose();
+    _actionGuard.removeListener(_onActionGuardChanged);
+    _actionGuard.dispose();
     _featuresSub?.cancel();
     super.dispose();
   }
@@ -164,14 +165,17 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     );
   }
 
-  Future<void> _confirmRemoveSubtype(int i, int j) => _actionGuard.runExclusive(() async {
+  Future<void> _confirmRemoveSubtype(int i, int j) => _actionGuard.runDialog(() async {
+        if (_cats == null || i < 0 || i >= _cats!.length) return;
         final c = _cats![i];
+        if (j < 0 || j >= c.subtypes.length) return;
         final target = c.subtypes[j];
         if (target.isProtected) return;
         if (!_canRetireSubtypes([target])) {
           _showRetiredLimitSnack();
           return;
         }
+        final repo = widget.repo;
         final slot = c.slot;
         final key = target.key;
         final raw = context.pick(target.labelAr.trim(), target.labelEn.trim()).trim();
@@ -182,7 +186,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
           actionLabel: context.tr('remove'),
           destructive: true,
         );
-        if (!ok || !mounted || _cats == null) return;
+        if (!ok || !mounted || !identical(widget.repo, repo) || _cats == null) return;
         final catIdx = _cats!.indexWhere((item) => item.slot == slot);
         if (catIdx < 0) return;
         final subIdx = _cats![catIdx].subtypes.indexWhere((s) => s.key == key);
@@ -204,51 +208,53 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
 
   static bool _sameSet(Set<String> a, Set<String> b) => a.length == b.length && a.containsAll(b);
 
-  Future<void> _save() async {
-    if (_saving || !_form.currentState!.validate()) return;
-    final messenger = ScaffoldMessenger.of(context);
-    if (_cats == null || !_cats!.any((c) => c.on)) {
-      messenger.showSnackBar(SnackBar(content: Text(context.tr('catAtLeastOneVisible'))));
-      return;
-    }
-    if (_cats!.any((c) => c.isBooking && c.hasProtectedSubtypes && !c.on)) {
-      messenger.showSnackBar(SnackBar(content: Text(context.tr('protectedCategoryVisibilityLocked'))));
-      return;
-    }
-    if (_retiredSubtypes.length > contactMaxRetiredSubtypes) {
-      _showRetiredLimitSnack();
-      return;
-    }
-    final saved = context.tr('saved');
-    final failed = context.tr('saveFailed', {'e': '{e}'});
-    final isAr = context.isAr;
-    setState(() => _saving = true);
-    try {
-      final payload = ContactSettings(_renumbered(), retiredSubtypes: _retiredSubtypes).toMap();
-      await widget.repo.saveDocsFresh(['settings/contact'], (current) {
-        if (isStaleDoc(
-          current['settings/contact'],
-          expectedExists: _shown != null,
-          expectedUpdatedAt: _shown?.updatedAt,
-        )) {
-          throw const StaleDocumentException('settings/contact');
+  Future<void> _save() => _actionGuard.runExclusive(() async {
+        if (_saving || !(_form.currentState?.validate() ?? false)) return;
+        final repo = widget.repo;
+        final messenger = ScaffoldMessenger.of(context);
+        if (_cats == null || !_cats!.any((c) => c.on)) {
+          messenger.showSnackBar(SnackBar(content: Text(context.tr('catAtLeastOneVisible'))));
+          return;
         }
-        return {'settings/contact': payload};
+        if (_cats!.any((c) => c.isBooking && c.hasProtectedSubtypes && !c.on)) {
+          messenger.showSnackBar(SnackBar(content: Text(context.tr('protectedCategoryVisibilityLocked'))));
+          return;
+        }
+        if (_retiredSubtypes.length > contactMaxRetiredSubtypes) {
+          _showRetiredLimitSnack();
+          return;
+        }
+        final saved = context.tr('saved');
+        final failed = context.tr('saveFailed', {'e': '{e}'});
+        final isAr = context.isAr;
+        setState(() => _saving = true);
+        try {
+          final payload = ContactSettings(_renumbered(), retiredSubtypes: _retiredSubtypes).toMap();
+          await repo.saveDocsFresh(['settings/contact'], (current) {
+            if (isStaleDoc(
+              current['settings/contact'],
+              expectedExists: _shown != null,
+              expectedUpdatedAt: _shown?.updatedAt,
+            )) {
+              throw const StaleDocumentException('settings/contact');
+            }
+            return {'settings/contact': payload};
+          });
+          if (!mounted || !identical(widget.repo, repo)) return;
+          messenger.showSnackBar(SnackBar(content: Text(saved)));
+          setState(() {
+            _savedCats = _cats != null ? [..._cats!] : null;
+            _savedRetiredSubtypes = {..._retiredSubtypes};
+            _dirty = false;
+          });
+        } catch (e) {
+          if (mounted && identical(widget.repo, repo)) {
+            messenger.showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
+          }
+        } finally {
+          if (mounted) setState(() => _saving = false);
+        }
       });
-      messenger.showSnackBar(SnackBar(content: Text(saved)));
-      if (mounted) {
-        setState(() {
-          _savedCats = _cats != null ? [..._cats!] : null;
-          _savedRetiredSubtypes = {..._retiredSubtypes};
-          _dirty = false;
-        });
-      }
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
 
   void _resetForm() {
     setState(() {
@@ -262,13 +268,15 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     });
   }
 
-  Future<void> _cancelEdits() async {
-    final discard = await confirmDiscardChanges(context);
-    if (!discard || !mounted) return;
-    _resetForm();
-  }
+  Future<void> _cancelEdits() => _actionGuard.runDialog(() async {
+        final repo = widget.repo;
+        final discard = await confirmDiscardChanges(context);
+        if (!discard || !mounted || !identical(widget.repo, repo)) return;
+        _resetForm();
+      });
 
-  Future<void> _confirmRemoveCategory(int i) => _actionGuard.runExclusive(() async {
+  Future<void> _confirmRemoveCategory(int i) => _actionGuard.runDialog(() async {
+        if (_cats == null || i < 0 || i >= _cats!.length) return;
         final c = _cats![i];
         if (c.isBooking && c.hasProtectedSubtypes) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -280,6 +288,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
           _showRetiredLimitSnack();
           return;
         }
+        final repo = widget.repo;
         final slot = c.slot;
         final raw = context.pick(c.labelAr.trim(), c.labelEn.trim()).trim();
         final name = raw.isEmpty ? context.tr('unnamedContactType') : raw;
@@ -289,7 +298,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
           actionLabel: context.tr('remove'),
           destructive: true,
         );
-        if (!ok || !mounted || _cats == null) return;
+        if (!ok || !mounted || !identical(widget.repo, repo) || _cats == null) return;
         final idx = _cats!.indexWhere((item) => item.slot == slot);
         final visibleAfter = _cats!.where((item) => item.slot != slot && item.on).length;
         if (idx < 0 || _cats!.length <= 1 || visibleAfter < 1) return;
@@ -331,6 +340,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
         bottomNavigationBar: UnsavedBar(
           dirty: _dirty,
           saving: _saving,
+          disabled: _actionGuard.isAnyBusy,
           onSave: _save,
           onCancel: _cancelEdits,
         ),
@@ -390,17 +400,19 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                   content: Text(context.tr('updatedElsewhere')),
                   actions: [
                     TextButton(
-                      onPressed: () => setState(() {
-                        _shown = latest;
-                        final parsed = ContactSettings.fromMap(latest?.data);
-                        _cats = [...parsed.categories];
-                        _savedCats = [...parsed.categories];
-                        _retired.clear();
-                        _retiredSubtypes = {...parsed.retiredSubtypes};
-                        _savedRetiredSubtypes = {...parsed.retiredSubtypes};
-                        _gen++;
-                        _dirty = false;
-                      }),
+                      onPressed: _controlsLocked
+                          ? null
+                          : () => setState(() {
+                                _shown = latest;
+                                final parsed = ContactSettings.fromMap(latest?.data);
+                                _cats = [...parsed.categories];
+                                _savedCats = [...parsed.categories];
+                                _retired.clear();
+                                _retiredSubtypes = {...parsed.retiredSubtypes};
+                                _savedRetiredSubtypes = {...parsed.retiredSubtypes};
+                                _gen++;
+                                _dirty = false;
+                              }),
                       child: Text(context.tr('reload')),
                     ),
                   ],
@@ -443,7 +455,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
               alignment: AlignmentDirectional.centerStart,
               child: OutlinedButton.icon(
                 key: const Key('addContactCat'),
-                onPressed: full
+                onPressed: full || _controlsLocked
                     ? null
                     : () => setState(() {
                           // A fresh stable id, never one removed in this editor.
@@ -466,7 +478,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     final visibleCount = cats.where((item) => item.on).length;
     final isLastVisible = c.on && visibleCount <= 1;
     final lockProtected = c.isBooking && c.hasProtectedSubtypes;
-    final canRemove = cats.length > 1 && !isLastVisible && !lockProtected && !_actionGuard.isAnyBusy;
+    final canRemove = cats.length > 1 && !isLastVisible && !lockProtected && !_controlsLocked;
     String? req(String? v, int max) {
       final t = (v ?? '').trim();
       if (t.isEmpty) return context.tr('required');
@@ -554,7 +566,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
               alignment: AlignmentDirectional.centerStart,
               child: TextButton.icon(
                 key: ValueKey('addSub-${c.slot}'),
-                onPressed: c.subtypes.length >= contactMaxSubtypes
+                onPressed: c.subtypes.length >= contactMaxSubtypes || _controlsLocked
                     ? null
                     : () => _edit(
                         i,
@@ -571,7 +583,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             Row(mainAxisSize: MainAxisSize.min, children: [
               IconButton(
                 tooltip: context.tr('moveUp'),
-                onPressed: i == 0
+                onPressed: i == 0 || _controlsLocked
                     ? null
                     : () => setState(() {
                           cats.insert(i - 1, cats.removeAt(i));
@@ -581,7 +593,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
               ),
               IconButton(
                 tooltip: context.tr('moveDown'),
-                onPressed: i == cats.length - 1
+                onPressed: i == cats.length - 1 || _controlsLocked
                     ? null
                     : () => setState(() {
                           cats.insert(i + 1, cats.removeAt(i));
@@ -665,9 +677,9 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             tooltip: context.tr('remove'),
             icon: Icon(
               Icons.close,
-              color: _actionGuard.isAnyBusy ? Theme.of(context).disabledColor : context.pal.alert,
+              color: _controlsLocked ? Theme.of(context).disabledColor : context.pal.alert,
             ),
-            onPressed: _actionGuard.isAnyBusy ? null : () => _confirmRemoveSubtype(i, j),
+            onPressed: _controlsLocked ? null : () => _confirmRemoveSubtype(i, j),
           ),
       ],
     );

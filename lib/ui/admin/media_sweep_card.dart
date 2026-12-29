@@ -43,23 +43,23 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
   List<MediaListItem>? _auditedMediaItems;
   String? _error;
 
-  bool get _busy => _scanning || _deleting || _backfilling || _actionGuard.isAnyBusy;
+  bool get _busy => _scanning || _deleting || _backfilling;
+  bool get _controlsDisabled => _actionGuard.isAnyBusy || _busy;
 
-  void _onGuardChanged() {
+  void _onActionGuardChanged() {
     if (mounted) setState(() {});
   }
 
   @override
   void initState() {
     super.initState();
-    _actionGuard.addListener(_onGuardChanged);
+    _actionGuard.addListener(_onActionGuardChanged);
   }
 
   @override
   void dispose() {
-    _actionGuard
-      ..removeListener(_onGuardChanged)
-      ..dispose();
+    _actionGuard.removeListener(_onActionGuardChanged);
+    _actionGuard.dispose();
     super.dispose();
   }
 
@@ -154,241 +154,240 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
     );
   }
 
-  Future<void> _scan() async {
-    final media = widget.repo.media;
-    if (media == null || _busy) return;
-    await _actionGuard.runExclusive(() async {
-      setState(() {
-        _scanning = true;
-        _error = null;
-      });
-      try {
-        final result = await _loadAndAudit(media);
-        if (!mounted) return;
+  Future<void> _scan() => _actionGuard.runExclusive(() async {
+        final repo = widget.repo;
+        final media = repo.media;
+        if (media == null || _busy) return;
         setState(() {
-          _result = result;
-          _scanning = false;
+          _scanning = true;
+          _error = null;
         });
-      } catch (e) {
-        if (!mounted) return;
-        setState(() {
-          _result = null;
-          _auditedMediaItems = null;
-          _scanning = false;
-          _error = context.tr('adv_sweepScanFailed', {'e': formatAdminError(e, isAr: context.isAr)});
-        });
-      } finally {
-        if (mounted && _scanning) setState(() => _scanning = false);
-      }
-    });
-  }
-
-  Future<void> _deleteOrphans() async {
-    final media = widget.repo.media;
-    final scan = _result;
-    if (media == null || scan == null || scan.orphanItems.isEmpty || _busy) return;
-
-    await _actionGuard.runExclusive(() async {
-      final isAr = context.isAr;
-      final messenger = ScaffoldMessenger.maybeOf(context);
-      final orphans = List<MediaListItem>.of(scan.orphanItems);
-      final ok = await confirmNamedAction(
-        context,
-        title: context.tr('adv_sweepDeleteConfirmTitle'),
-        summary: context.tr('adv_sweepDeleteConfirmBody', {
-          'n': '${orphans.length}',
-          'size': _formatSize(scan.reclaimableBytes, isAr: isAr),
-        }),
-        actionLabel: context.tr('adv_sweepDeleteAction'),
-        destructive: true,
-      );
-      if (!ok || !mounted) return;
-
-      setState(() {
-        _deleting = true;
-        _progressDone = 0;
-        _progressTotal = orphans.length;
-        _error = null;
-      });
-
-      final deletedIds = <String>{};
-      var skippedReferenced = 0;
-      try {
-        // Re-audit live docs & revisions once right before deleting (reusing the
-        // audited media metadata list) so scan-time orphans that gained a
-        // reference after the scan are skipped safely without re-scanning per item.
-        final mediaItems = _auditedMediaItems ?? await _loadMediaMetadata(media);
-        _auditedMediaItems = mediaItems;
-        final freshAudit = await _auditWithLiveDocs(mediaItems);
-        final freshOrphanIds = {for (final o in freshAudit.orphanItems) o.id};
-        final stillDeletable = <MediaListItem>[
-          for (final item in orphans)
-            if (freshOrphanIds.contains(item.id)) item,
-        ];
-        skippedReferenced += orphans.length - stillDeletable.length;
-        if (!mounted) return;
-        setState(() => _progressTotal = stillDeletable.length);
-
-        final freshCommittedRefs = <String, List<String>>{
-          ...freshAudit.refsMap,
-          for (final id in freshAudit.overflowedIds) id: const ['overflow'],
-        };
-
-        for (var i = 0; i < stillDeletable.length; i += 20) {
-          final end = (i + 20) > stillDeletable.length ? stillDeletable.length : i + 20;
-          final chunk = stillDeletable.sublist(i, end);
-          final chunkIds = [for (final item in chunk) item.id];
-          final res = media is FirestoreMediaRepository
-              ? await media.deleteUnreferencedBatch(
-                  chunkIds,
-                  committedRefsSnapshot: freshCommittedRefs,
-                  committedRefsComplete: true,
-                )
-              : await media.deleteUnreferencedBatch(
-                  chunkIds,
-                  committedRefsSnapshot: freshCommittedRefs,
-                );
-          deletedIds.addAll(res.deleted);
-          skippedReferenced += res.skippedReferenced.length;
-          for (final id in res.deleted) {
-            MediaCache.instance.evict(id);
-          }
-          if (!mounted) return;
-          setState(() => _progressDone = deletedIds.length);
-        }
-        if (deletedIds.isNotEmpty) {
-          _auditedMediaItems = [
-            for (final item in mediaItems)
-              if (!deletedIds.contains(item.id)) item,
-          ];
-        }
-        if (!mounted) return;
-        final doneMsg = skippedReferenced > 0
-            ? '${context.tr('adv_sweepDeletedDone', {'n': '${deletedIds.length}'})} • ${context.tr('adv_sweepDeleteSkipped', {'n': '$skippedReferenced'})}'
-            : context.tr('adv_sweepDeletedDone', {'n': '${deletedIds.length}'});
-        setState(() {
-          _result = freshAudit.withoutDeletedIds(deletedIds);
-          _deleting = false;
-        });
-        messenger
-          ?..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(doneMsg)));
-      } catch (e) {
-        if (deletedIds.isNotEmpty && _auditedMediaItems != null) {
-          _auditedMediaItems = [
-            for (final item in _auditedMediaItems!)
-              if (!deletedIds.contains(item.id)) item,
-          ];
-        }
-        if (!mounted) return;
-        setState(() {
-          _result = _result?.withoutDeletedIds(deletedIds);
-          _deleting = false;
-          _error = context.tr('adv_sweepDeleteFailed', {'e': formatAdminError(e, isAr: context.isAr)});
-        });
-      } finally {
-        if (mounted && _deleting) setState(() => _deleting = false);
-      }
-    });
-  }
-
-  Future<void> _backfillRefs() async {
-    final media = widget.repo.media;
-    final scan = _result;
-    if (media == null || scan == null || scan.backfillTargets.isEmpty || _busy) return;
-
-    await _actionGuard.runExclusive(() async {
-      final messenger = ScaffoldMessenger.maybeOf(context);
-      setState(() {
-        _backfilling = true;
-        _progressDone = 0;
-        _progressTotal = scan.backfillTargets.length;
-        _error = null;
-      });
-
-      var updated = 0;
-      try {
-        // Re-audit live docs & revisions right before writing (reusing the
-        // audited media metadata list) so a photo reused after the initial scan
-        // is never overwritten with stale refs.
-        final mediaItems = _auditedMediaItems ?? await _loadMediaMetadata(media);
-        _auditedMediaItems = mediaItems;
-        final freshAudit = await _auditWithLiveDocs(mediaItems);
-        final entries = freshAudit.backfillTargets.entries.toList();
-        if (!mounted) return;
-        if (entries.isEmpty) {
-          final emptyMsg = context.tr('adv_sweepBackfillEmpty');
+        try {
+          final result = await _loadAndAudit(media);
+          if (!mounted || !identical(widget.repo, repo)) return;
           setState(() {
-            _result = freshAudit;
+            _result = result;
+            _scanning = false;
+          });
+        } catch (e) {
+          if (!mounted || !identical(widget.repo, repo)) return;
+          setState(() {
+            _result = null;
+            _auditedMediaItems = null;
+            _scanning = false;
+            _error = context.tr('adv_sweepScanFailed', {'e': formatAdminError(e, isAr: context.isAr)});
+          });
+        } finally {
+          if (mounted && _scanning) setState(() => _scanning = false);
+        }
+      });
+
+  Future<void> _deleteOrphans() => _actionGuard.runExclusive(() async {
+        final repo = widget.repo;
+        final media = repo.media;
+        final scan = _result;
+        if (media == null || scan == null || scan.orphanItems.isEmpty || _busy) return;
+
+        final isAr = context.isAr;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final orphans = List<MediaListItem>.of(scan.orphanItems);
+        final ok = await confirmNamedAction(
+          context,
+          title: context.tr('adv_sweepDeleteConfirmTitle'),
+          summary: context.tr('adv_sweepDeleteConfirmBody', {
+            'n': '${orphans.length}',
+            'size': _formatSize(scan.reclaimableBytes, isAr: isAr),
+          }),
+          actionLabel: context.tr('adv_sweepDeleteAction'),
+          destructive: true,
+        );
+        if (!ok || !mounted || !identical(widget.repo, repo)) return;
+
+        setState(() {
+          _deleting = true;
+          _progressDone = 0;
+          _progressTotal = orphans.length;
+          _error = null;
+        });
+
+        final deletedIds = <String>{};
+        var skippedReferenced = 0;
+        try {
+          // Re-audit live docs & revisions once right before deleting (reusing the
+          // audited media metadata list) so scan-time orphans that gained a
+          // reference after the scan are skipped safely without re-scanning per item.
+          final mediaItems = _auditedMediaItems ?? await _loadMediaMetadata(media);
+          if (!mounted || !identical(widget.repo, repo)) return;
+          _auditedMediaItems = mediaItems;
+          final freshAudit = await _auditWithLiveDocs(mediaItems);
+          if (!mounted || !identical(widget.repo, repo)) return;
+          final freshOrphanIds = {for (final o in freshAudit.orphanItems) o.id};
+          final stillDeletable = <MediaListItem>[
+            for (final item in orphans)
+              if (freshOrphanIds.contains(item.id)) item,
+          ];
+          skippedReferenced += orphans.length - stillDeletable.length;
+          setState(() => _progressTotal = stillDeletable.length);
+
+          final freshCommittedRefs = <String, List<String>>{
+            ...freshAudit.refsMap,
+            for (final id in freshAudit.overflowedIds) id: const ['overflow'],
+          };
+
+          for (var i = 0; i < stillDeletable.length; i += 20) {
+            final end = (i + 20) > stillDeletable.length ? stillDeletable.length : i + 20;
+            final chunk = stillDeletable.sublist(i, end);
+            final chunkIds = [for (final item in chunk) item.id];
+            final res = media is FirestoreMediaRepository
+                ? await media.deleteUnreferencedBatch(
+                    chunkIds,
+                    committedRefsSnapshot: freshCommittedRefs,
+                    committedRefsComplete: true,
+                  )
+                : await media.deleteUnreferencedBatch(
+                    chunkIds,
+                    committedRefsSnapshot: freshCommittedRefs,
+                  );
+            deletedIds.addAll(res.deleted);
+            skippedReferenced += res.skippedReferenced.length;
+            for (final id in res.deleted) {
+              MediaCache.instance.evict(id);
+            }
+            if (!mounted || !identical(widget.repo, repo)) return;
+            setState(() => _progressDone = deletedIds.length);
+          }
+          if (deletedIds.isNotEmpty) {
+            _auditedMediaItems = [
+              for (final item in mediaItems)
+                if (!deletedIds.contains(item.id)) item,
+            ];
+          }
+          if (!mounted || !identical(widget.repo, repo)) return;
+          final doneMsg = skippedReferenced > 0
+              ? '${context.tr('adv_sweepDeletedDone', {'n': '${deletedIds.length}'})} • ${context.tr('adv_sweepDeleteSkipped', {'n': '$skippedReferenced'})}'
+              : context.tr('adv_sweepDeletedDone', {'n': '${deletedIds.length}'});
+          setState(() {
+            _result = freshAudit.withoutDeletedIds(deletedIds);
+            _deleting = false;
+          });
+          messenger
+            ?..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text(doneMsg)));
+        } catch (e) {
+          if (deletedIds.isNotEmpty && _auditedMediaItems != null) {
+            _auditedMediaItems = [
+              for (final item in _auditedMediaItems!)
+                if (!deletedIds.contains(item.id)) item,
+            ];
+          }
+          if (!mounted || !identical(widget.repo, repo)) return;
+          setState(() {
+            _result = _result?.withoutDeletedIds(deletedIds);
+            _deleting = false;
+            _error = context.tr('adv_sweepDeleteFailed', {'e': formatAdminError(e, isAr: context.isAr)});
+          });
+        } finally {
+          if (mounted && _deleting) setState(() => _deleting = false);
+        }
+      });
+
+  Future<void> _backfillRefs() => _actionGuard.runExclusive(() async {
+        final repo = widget.repo;
+        final media = repo.media;
+        final scan = _result;
+        if (media == null || scan == null || scan.backfillTargets.isEmpty || _busy) return;
+
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        setState(() {
+          _backfilling = true;
+          _progressDone = 0;
+          _progressTotal = scan.backfillTargets.length;
+          _error = null;
+        });
+
+        var updated = 0;
+        try {
+          // Re-audit live docs & revisions right before writing (reusing the
+          // audited media metadata list) so a photo reused after the initial scan
+          // is never overwritten with stale refs.
+          final mediaItems = _auditedMediaItems ?? await _loadMediaMetadata(media);
+          if (!mounted || !identical(widget.repo, repo)) return;
+          _auditedMediaItems = mediaItems;
+          final freshAudit = await _auditWithLiveDocs(mediaItems);
+          final entries = freshAudit.backfillTargets.entries.toList();
+          if (!mounted || !identical(widget.repo, repo)) return;
+          if (entries.isEmpty) {
+            final emptyMsg = context.tr('adv_sweepBackfillEmpty');
+            setState(() {
+              _result = freshAudit;
+              _backfilling = false;
+            });
+            messenger
+              ?..hideCurrentSnackBar()
+              ..showSnackBar(SnackBar(content: Text(emptyMsg)));
+            return;
+          }
+          setState(() => _progressTotal = entries.length);
+
+          final writtenRefs = <String, List<String>>{};
+          for (var i = 0; i < entries.length; i += 20) {
+            final end = (i + 20) > entries.length ? entries.length : i + 20;
+            final chunk = entries.sublist(i, end);
+            await Future.wait([
+              for (final e in chunk)
+                media.setRefs(e.key, e.value).then((_) {
+                  writtenRefs[e.key] = List<String>.from(e.value);
+                  updated++;
+                }),
+            ]);
+            if (!mounted || !identical(widget.repo, repo)) return;
+            setState(() => _progressDone = updated);
+          }
+          if (writtenRefs.isNotEmpty) {
+            _auditedMediaItems = [
+              for (final item in mediaItems)
+                if (writtenRefs.containsKey(item.id))
+                  MediaListItem(
+                    id: item.id,
+                    w: item.w,
+                    h: item.h,
+                    bytes: item.bytes,
+                    createdAt: item.createdAt,
+                    createdBy: item.createdBy,
+                    refs: writtenRefs[item.id],
+                  )
+                else
+                  item,
+            ];
+          }
+          if (!mounted || !identical(widget.repo, repo)) return;
+          final doneMsg = context.tr('adv_sweepBackfillDone', {'n': '$updated'});
+          setState(() {
+            _result = MediaAuditResult(
+              totalCount: freshAudit.totalCount,
+              referencedCount: freshAudit.referencedCount,
+              orphanItems: freshAudit.orphanItems,
+              recentSkippedCount: freshAudit.recentSkippedCount,
+              reclaimableBytes: freshAudit.reclaimableBytes,
+              refsMap: freshAudit.refsMap,
+              backfillTargets: const {},
+              overflowedIds: freshAudit.overflowedIds,
+            );
             _backfilling = false;
           });
           messenger
             ?..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(content: Text(emptyMsg)));
-          return;
+            ..showSnackBar(SnackBar(content: Text(doneMsg)));
+        } catch (e) {
+          if (!mounted || !identical(widget.repo, repo)) return;
+          setState(() {
+            _backfilling = false;
+            _error = context.tr('adv_sweepBackfillFailed', {'e': formatAdminError(e, isAr: context.isAr)});
+          });
+        } finally {
+          if (mounted && _backfilling) setState(() => _backfilling = false);
         }
-        setState(() => _progressTotal = entries.length);
-
-        final writtenRefs = <String, List<String>>{};
-        for (var i = 0; i < entries.length; i += 20) {
-          final end = (i + 20) > entries.length ? entries.length : i + 20;
-          final chunk = entries.sublist(i, end);
-          await Future.wait([
-            for (final e in chunk)
-              media.setRefs(e.key, e.value).then((_) {
-                writtenRefs[e.key] = List<String>.from(e.value);
-                updated++;
-              }),
-          ]);
-          if (!mounted) return;
-          setState(() => _progressDone = updated);
-        }
-        if (writtenRefs.isNotEmpty) {
-          _auditedMediaItems = [
-            for (final item in mediaItems)
-              if (writtenRefs.containsKey(item.id))
-                MediaListItem(
-                  id: item.id,
-                  w: item.w,
-                  h: item.h,
-                  bytes: item.bytes,
-                  createdAt: item.createdAt,
-                  createdBy: item.createdBy,
-                  refs: writtenRefs[item.id],
-                )
-              else
-                item,
-          ];
-        }
-        if (!mounted) return;
-        final doneMsg = context.tr('adv_sweepBackfillDone', {'n': '$updated'});
-        setState(() {
-          _result = MediaAuditResult(
-            totalCount: freshAudit.totalCount,
-            referencedCount: freshAudit.referencedCount,
-            orphanItems: freshAudit.orphanItems,
-            recentSkippedCount: freshAudit.recentSkippedCount,
-            reclaimableBytes: freshAudit.reclaimableBytes,
-            refsMap: freshAudit.refsMap,
-            backfillTargets: const {},
-            overflowedIds: freshAudit.overflowedIds,
-          );
-          _backfilling = false;
-        });
-        messenger
-          ?..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(doneMsg)));
-      } catch (e) {
-        if (!mounted) return;
-        setState(() {
-          _backfilling = false;
-          _error = context.tr('adv_sweepBackfillFailed', {'e': formatAdminError(e, isAr: context.isAr)});
-        });
-      } finally {
-        if (mounted && _backfilling) setState(() => _backfilling = false);
-      }
-    });
-  }
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -427,7 +426,7 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
               children: [
                 OutlinedButton.icon(
                   key: const ValueKey('adv-media-scan'),
-                  onPressed: media == null || _busy ? null : _scan,
+                  onPressed: media == null || _controlsDisabled ? null : _scan,
                   icon: _scanning
                       ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.search_rounded),
@@ -439,7 +438,7 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
                     backgroundColor: context.pal.alert,
                     foregroundColor: context.pal.onAlert,
                   ),
-                  onPressed: media == null || _busy || scan == null || scan.orphanItems.isEmpty
+                  onPressed: media == null || _controlsDisabled || scan == null || scan.orphanItems.isEmpty
                       ? null
                       : _deleteOrphans,
                   icon: _deleting
@@ -463,7 +462,7 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
                 if (scan != null && scan.backfillTargets.isNotEmpty)
                   OutlinedButton.icon(
                     key: const ValueKey('adv-media-backfill'),
-                    onPressed: media == null || _busy ? null : _backfillRefs,
+                    onPressed: media == null || _controlsDisabled ? null : _backfillRefs,
                     icon: _backfilling
                         ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.link_outlined),

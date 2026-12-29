@@ -279,6 +279,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   final Set<String> _togglingVisibility = {};
   final Set<String> _restoringTrashKeys = {};
   final Set<String> _reorderingCollections = {};
+  final AdminActionGuard _actionGuard = AdminActionGuard();
   final Map<String, bool> _optimisticVisible = {};
   final Map<String, bool> _latestStreamVisible = {};
   final Map<String, int> _settledAtStreamSeq = {};
@@ -316,7 +317,6 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   bool _openingEditor = false;
   bool _selectionMode = false;
   final Set<String> _selectedIds = {};
-  final AdminActionGuard _actionGuard = AdminActionGuard();
   bool _bulkBusy = false;
   final FocusNode _selectAllFocusNode = FocusNode();
   static const _maxScheduleRefreshDelay = Duration(hours: 24);
@@ -340,14 +340,17 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   /// restoring the category from Trash only re-shows entries deletion hid.
   final Map<String, Set<String>> _hiddenEntriesByCategory = {};
 
-  void _onGuardChanged() {
+  void _onActionGuardChanged() {
     if (mounted) setState(() {});
   }
+
+  bool _isDeleteDisabled(String collection, String id) =>
+      _actionGuard.isKeyBusy(_visKey(collection, id)) || _actionGuard.isDialogOpen;
 
   @override
   void initState() {
     super.initState();
-    _actionGuard.addListener(_onGuardChanged);
+    _actionGuard.addListener(_onActionGuardChanged);
     _bindFeatures();
   }
 
@@ -522,14 +525,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   @override
   void dispose() {
+    _actionGuard.removeListener(_onActionGuardChanged);
+    _actionGuard.dispose();
     _undoTapShieldTimer?.cancel();
     _cancelScheduleTimer();
     _featuresSub?.cancel();
     _hasDonationDoc.dispose();
     _selectAllFocusNode.dispose();
-    _actionGuard
-      ..removeListener(_onGuardChanged)
-      ..dispose();
     _undo.dispose();
     _search.dispose();
     super.dispose();
@@ -1584,7 +1586,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   Widget _namedDeleteButton(BuildContext context, {required Key key, required VoidCallback? onPressed}) {
-    final color = onPressed != null ? context.pal.alert : Theme.of(context).disabledColor;
+    final color = onPressed == null ? Theme.of(context).disabledColor : context.pal.alert;
     return Tooltip(
       message: context.tr('delete'),
       child: TextButton.icon(
@@ -1895,7 +1897,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     _namedDeleteButton(
                       context,
                       key: ValueKey('delete-${d.id}'),
-                      onPressed: _actionGuard.isAnyBusy ? null : () => _deleteCategory(d),
+                      onPressed: _isDeleteDisabled(def.name, d.id) ? null : () => _deleteCategory(d),
                     ),
                   ],
                 ),
@@ -2117,7 +2119,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               _namedDeleteButton(
                 context,
                 key: ValueKey('deleteSectionPage-${p.id}'),
-                onPressed: _actionGuard.isAnyBusy ? null : () => _confirmDelete(p, targetDef: pagesDef),
+                onPressed: _isDeleteDisabled(pagesDef.name, p.id) ? null : () => _confirmDelete(p, targetDef: pagesDef),
               ),
             ],
           ),
@@ -2218,7 +2220,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               _namedDeleteButton(
                 context,
                 key: ValueKey('deleteEntry-${e.id}'),
-                onPressed: _actionGuard.isAnyBusy ? null : () => _confirmDelete(e, targetDef: entriesDef),
+                onPressed: _isDeleteDisabled(entriesDef.name, e.id) ? null : () => _confirmDelete(e, targetDef: entriesDef),
               ),
             ],
           ),
@@ -2394,7 +2396,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                   _namedDeleteButton(
                     context,
                     key: ValueKey('delete-${d.id}'),
-                    onPressed: _actionGuard.isAnyBusy ? null : () => _confirmDelete(d),
+                    onPressed: _isDeleteDisabled(def.name, d.id) ? null : () => _confirmDelete(d),
                   ),
                 ],
               ),
@@ -2426,7 +2428,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   void _toggleSelected(String id) {
-    if (_bulkBusy) return;
+    if (_bulkBusy || _actionGuard.isAnyBusy) return;
     setState(() {
       if (!_selectedIds.add(id)) {
         _selectedIds.remove(id);
@@ -2606,13 +2608,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
   }
 
-  Future<void> _bulkDelete(List<AdminDoc> targets) async {
-    if (targets.isEmpty || _bulkBusy) return;
+  Future<void> _bulkDelete(List<AdminDoc> targets) {
+    if (targets.isEmpty || _bulkBusy) return Future.value();
     if (def.name == 'categories') {
-      await _bulkDeleteCategories(targets);
-      return;
+      return _bulkDeleteCategories(targets);
     }
-    await _actionGuard.runExclusive(() async {
+    return _actionGuard.runExclusive(() async {
       final repo = widget.repo;
       final epoch = _screenEpoch;
       setState(() => _bulkBusy = true);
@@ -2697,66 +2698,62 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
   }
 
-  Future<void> _bulkDeleteCategories(List<AdminDoc> targets) async {
-    if (targets.isEmpty || _bulkBusy) return;
-    await _actionGuard.runExclusive(() async {
-      final repo = widget.repo;
-      final epoch = _screenEpoch;
-      final messenger = _messenger;
-      final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
-      final actionLabel = context.tr('delete');
-      final isAr = context.isAr;
-      setState(() => _bulkBusy = true);
-      try {
-        late final List<AdminDoc> entries;
-        late final List<AdminDoc> pages;
+  Future<void> _bulkDeleteCategories(List<AdminDoc> targets) => _actionGuard.runExclusive(() async {
+        final repo = widget.repo;
+        final epoch = _screenEpoch;
+        final messenger = _messenger;
+        final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
+        final actionLabel = context.tr('delete');
+        final isAr = context.isAr;
+        setState(() => _bulkBusy = true);
         try {
-          final results = await Future.wait([
-            repo.getActiveOnce('entries').timeout(const Duration(seconds: 15)),
-            repo.getActiveOnce('pages').timeout(const Duration(seconds: 15)),
-          ]);
-          entries = results[0];
-          pages = results[1];
-        } catch (e) {
+          late final List<AdminDoc> entries;
+          late final List<AdminDoc> pages;
+          try {
+            final results = await Future.wait([
+              repo.getActiveOnce('entries').timeout(const Duration(seconds: 15)),
+              repo.getActiveOnce('pages').timeout(const Duration(seconds: 15)),
+            ]);
+            entries = results[0];
+            pages = results[1];
+          } catch (e) {
+            if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+            _undo.showSnack(messenger, SnackBar(content: Text(failedMsg.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
+            return;
+          }
           if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-          _undo.showSnack(
-              messenger, SnackBar(content: Text(failedMsg.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
-          return;
+          final catIds = {for (final c in targets) c.id};
+          final inCats = entries.where((e) => !isSoftDeleted(e.data) && catIds.contains(e.data['categoryId'])).length;
+          final linkedPages = [
+            for (final p in pages)
+              if (!isSoftDeleted(p.data) &&
+                  p.data['placement'] == PagePlacements.section &&
+                  catIds.contains(p.data['categoryId']))
+                p,
+          ];
+          final summary = [
+            context.tr('deleteSelectedCatsConfirm', {'n': '${targets.length}', 'c': '$inCats'}),
+            if (linkedPages.isNotEmpty) context.tr('catDeletePagesWarn', {'p': '${linkedPages.length}'}),
+          ].join('\n\n');
+          final ok = await confirmNamedAction(
+            context,
+            summary: summary,
+            actionLabel: actionLabel,
+            destructive: true,
+          );
+          if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          await _softDeleteCategories(targets, entries: entries, pages: pages);
+          if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          setState(() {
+            _selectionMode = false;
+            _selectedIds.clear();
+          });
+        } finally {
+          if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+            setState(() => _bulkBusy = false);
+          }
         }
-        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-        final catIds = {for (final c in targets) c.id};
-        final inCats = entries.where((e) => !isSoftDeleted(e.data) && catIds.contains(e.data['categoryId'])).length;
-        final linkedPages = [
-          for (final p in pages)
-            if (!isSoftDeleted(p.data) &&
-                p.data['placement'] == PagePlacements.section &&
-                catIds.contains(p.data['categoryId']))
-              p,
-        ];
-        final summary = [
-          context.tr('deleteSelectedCatsConfirm', {'n': '${targets.length}', 'c': '$inCats'}),
-          if (linkedPages.isNotEmpty) context.tr('catDeletePagesWarn', {'p': '${linkedPages.length}'}),
-        ].join('\n\n');
-        final ok = await confirmNamedAction(
-          context,
-          summary: summary,
-          actionLabel: actionLabel,
-          destructive: true,
-        );
-        if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-        await _softDeleteCategories(targets, entries: entries, pages: pages);
-        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-        setState(() {
-          _selectionMode = false;
-          _selectedIds.clear();
-        });
-      } finally {
-        if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
-          setState(() => _bulkBusy = false);
-        }
-      }
-    });
-  }
+      });
 
   Future<void> _setVisible(BuildContext context, AdminDoc d, bool visible, {CollectionDef? targetDef}) async {
     final activeDef = targetDef ?? def;
@@ -2868,24 +2865,24 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
   }
 
-  Future<void> _confirmDelete(AdminDoc d, {CollectionDef? targetDef}) async {
+  Future<void> _confirmDelete(AdminDoc d, {CollectionDef? targetDef}) {
     final activeDef = targetDef ?? widget.def;
     if (targetDef == null && activeDef.name == 'categories') {
-      await _deleteCategory(d);
-      return;
+      return _deleteCategory(d);
     }
-    await _actionGuard.runExclusive(() async {
+    final lockKey = _visKey(activeDef.name, d.id);
+    return _actionGuard.runForKey(lockKey, () async {
       final repo = widget.repo;
       final epoch = _screenEpoch;
       final title = _title(d, activeDef);
-      final ok = await confirmNamedAction(
-        context,
-        title: title,
-        summary: context.tr('deleteItemConfirm', {'n': title}),
-        actionLabel: context.tr('delete'),
-        destructive: true,
-      );
-      if (ok && mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+      final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+            context,
+            title: title,
+            summary: context.tr('deleteItemConfirm', {'n': title}),
+            actionLabel: context.tr('delete'),
+            destructive: true,
+          ));
+      if (ok == true && mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
         await _deleteItem(d, targetDef: activeDef);
       }
     });
@@ -2908,75 +2905,76 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   /// Deleting a custom category hides its items (visible: false), detaches
   /// section-placed pages back to `'link'`, and deletes the category in one
   /// atomic WriteBatch (ADR-027); items and pages are never deleted.
-  Future<void> _deleteCategory(AdminDoc d) => _actionGuard.runExclusive(() async {
-        final repo = widget.repo;
-        final epoch = _screenEpoch;
-        final messenger = _messenger;
-        final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
-        final isAr = context.isAr;
-        late final List<AdminDoc> entries;
-        late final List<AdminDoc> pages;
-        try {
-          final results = await Future.wait([
-            repo.getActiveOnce('entries').timeout(const Duration(seconds: 15)),
-            repo.getActiveOnce('pages').timeout(const Duration(seconds: 15)),
-          ]);
-          entries = results[0];
-          pages = results[1];
-        } catch (e) {
-          if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-          _undo.showSnack(
-              messenger, SnackBar(content: Text(failedMsg.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
-          return;
-        }
-        final inCat = entries.where((e) => !isSoftDeleted(e.data) && e.data['categoryId'] == d.id).length;
-        final linkedPages = [
-          for (final p in pages)
-            if (!isSoftDeleted(p.data) && p.data['placement'] == PagePlacements.section && p.data['categoryId'] == d.id)
-              p,
-        ];
-        final pagesDef = collectionById('pages') ?? def;
+  Future<void> _deleteCategory(AdminDoc d) {
+    final lockKey = _visKey(def.name, d.id);
+    return _actionGuard.runForKey(lockKey, () async {
+      final repo = widget.repo;
+      final epoch = _screenEpoch;
+      final messenger = _messenger;
+      final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
+      final isAr = context.isAr;
+      late final List<AdminDoc> entries;
+      late final List<AdminDoc> pages;
+      try {
+        final results = await Future.wait([
+          repo.getActiveOnce('entries').timeout(const Duration(seconds: 15)),
+          repo.getActiveOnce('pages').timeout(const Duration(seconds: 15)),
+        ]);
+        entries = results[0];
+        pages = results[1];
+      } catch (e) {
         if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-        final ok = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            key: const Key('deleteCategoryDialog'),
-            title: Text(_title(d)),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(context.tr('catDeleteConfirm', {'n': _title(d), 'c': '$inCat'})),
-                  if (linkedPages.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Text(context.tr('catDeletePagesWarn', {'p': '${linkedPages.length}'})),
-                    const SizedBox(height: 6),
-                    for (final p in linkedPages)
-                      Padding(
-                        padding: const EdgeInsetsDirectional.only(start: 8, bottom: 2),
-                        child: Text('• ${_title(p, pagesDef)}', key: ValueKey('deleteCatPage-${p.id}')),
-                      ),
+        _undo.showSnack(messenger, SnackBar(content: Text(failedMsg.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
+        return;
+      }
+      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+      final inCat = entries.where((e) => !isSoftDeleted(e.data) && e.data['categoryId'] == d.id).length;
+      final linkedPages = [
+        for (final p in pages)
+          if (!isSoftDeleted(p.data) && p.data['placement'] == PagePlacements.section && p.data['categoryId'] == d.id) p,
+      ];
+      final pagesDef = collectionById('pages') ?? def;
+      final ok = await _actionGuard.runDialog(() => showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              key: const Key('deleteCategoryDialog'),
+              title: Text(_title(d)),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(context.tr('catDeleteConfirm', {'n': _title(d), 'c': '$inCat'})),
+                    if (linkedPages.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(context.tr('catDeletePagesWarn', {'p': '${linkedPages.length}'})),
+                      const SizedBox(height: 6),
+                      for (final p in linkedPages)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 8, bottom: 2),
+                          child: Text('• ${_title(p, pagesDef)}', key: ValueKey('deleteCatPage-${p.id}')),
+                        ),
+                    ],
                   ],
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.tr('cancel'))),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: context.pal.alert,
-                  foregroundColor: context.pal.onAlert,
                 ),
-                onPressed: () => Navigator.pop(ctx, true),
-                child: Text(context.tr('delete')),
               ),
-            ],
-          ),
-        );
-        if (ok != true || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-        await _softDeleteCategories([d], entries: entries, pages: pages);
-      });
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.tr('cancel'))),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: context.pal.alert,
+                    foregroundColor: context.pal.onAlert,
+                  ),
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(context.tr('delete')),
+                ),
+              ],
+            ),
+          ));
+      if (ok != true || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+      await _softDeleteCategories([d], entries: entries, pages: pages);
+    });
+  }
 
   /// Categories and custom pages for the editor's run-time choices and link
   /// picker (best effort: an unreadable list just offers fewer choices).
@@ -3448,7 +3446,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         ? context.tr('trashDaysLeft', {'n': '$daysLeft'})
         : context.tr('trashDueSoon');
     final sub = _subtitle(context, d, activeDef);
-    final restoring = _restoringTrashKeys.contains(_visKey(activeDef.name, d.id));
+    final lockKey = _visKey(activeDef.name, d.id);
+    final restoring = _restoringTrashKeys.contains(lockKey);
+    final deleteDisabled = restoring || _isDeleteDisabled(activeDef.name, d.id);
+    final restoreDisabled = restoring || _actionGuard.isKeyBusy(lockKey) || _actionGuard.isDialogOpen;
+    final deleteColor = deleteDisabled ? Theme.of(context).disabledColor : context.pal.alert;
     return Card(
       key: ValueKey('trash-${activeDef.name}-${d.id}'),
       margin: const EdgeInsets.only(bottom: 8),
@@ -3499,19 +3501,17 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 children: [
                   TextButton.icon(
                     key: ValueKey('restore-${activeDef.name}-${d.id}'),
-                    onPressed: restoring ? null : () => _restoreFromTrash(d, targetDef: activeDef),
+                    onPressed: restoreDisabled ? null : () => _restoreFromTrash(d, targetDef: activeDef),
                     icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
                     label: Text(context.tr('restore')),
                   ),
                   TextButton.icon(
                     key: ValueKey('permDelete-${activeDef.name}-${d.id}'),
-                    onPressed: restoring || _actionGuard.isAnyBusy
-                        ? null
-                        : () => _permanentDelete(d, targetDef: activeDef),
-                    icon: Icon(Icons.delete_forever_outlined, color: context.pal.alert, size: 18),
+                    onPressed: deleteDisabled ? null : () => _permanentDelete(d, targetDef: activeDef),
+                    icon: Icon(Icons.delete_forever_outlined, color: deleteColor, size: 18),
                     label: Text(
                       context.tr('permanentDelete'),
-                      style: TextStyle(color: context.pal.alert),
+                      style: TextStyle(color: deleteColor),
                     ),
                   ),
                 ],
@@ -3576,7 +3576,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   Future<void> _restoreFromTrash(AdminDoc d, {CollectionDef? targetDef}) async {
     final activeDef = targetDef ?? def;
     final lockKey = _visKey(activeDef.name, d.id);
-    if (_restoringTrashKeys.contains(lockKey)) return;
+    if (_restoringTrashKeys.contains(lockKey) || _actionGuard.isKeyBusy(lockKey)) return;
     final repo = widget.repo;
     final epoch = _screenEpoch;
     final messenger = _messenger;
@@ -3612,17 +3612,17 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             break;
           }
           final proposed = resolution.proposedSlug;
-          final ok = await confirmNamedAction(
-            context,
-            title: context.tr('restoreSlugCollisionTitle'),
-            summary: context.tr('restoreSlugCollisionBody', {
-              'old': resolution.originalSlug,
-              'title': title,
-              'newSlug': proposed,
-            }),
-            actionLabel: context.tr('restore'),
-          );
-          if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+                context,
+                title: context.tr('restoreSlugCollisionTitle'),
+                summary: context.tr('restoreSlugCollisionBody', {
+                  'old': resolution.originalSlug,
+                  'title': title,
+                  'newSlug': proposed,
+                }),
+                actionLabel: context.tr('restore'),
+              ));
+          if (ok != true || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
           // Re-check against live docs after confirmation in case another doc
           // claimed the proposed slug while the dialog was open.
           final latestTaken = collectTakenSlugs(
@@ -3698,53 +3698,57 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
   }
 
-  Future<void> _permanentDelete(AdminDoc d, {CollectionDef? targetDef}) => _actionGuard.runExclusive(() async {
-        final activeDef = targetDef ?? def;
-        final repo = widget.repo;
-        final epoch = _screenEpoch;
-        final messenger = _messenger;
-        final title = _title(d, activeDef);
-        final isAr = context.isAr;
-        final deletedMsg = context.tr('permanentlyDeleted');
-        final failedTpl = context.tr('deleteFailed', {'e': '{e}'});
-        final undoLabel = context.tr('undo');
-        final undoAllLabel = context.tr('undoAll');
+  Future<void> _permanentDelete(AdminDoc d, {CollectionDef? targetDef}) {
+    final activeDef = targetDef ?? def;
+    final lockKey = _visKey(activeDef.name, d.id);
+    if (_restoringTrashKeys.contains(lockKey)) return Future.value();
+    return _actionGuard.runForKey(lockKey, () async {
+      final repo = widget.repo;
+      final epoch = _screenEpoch;
+      final messenger = _messenger;
+      final title = _title(d, activeDef);
+      final isAr = context.isAr;
+      final deletedMsg = context.tr('permanentlyDeleted');
+      final failedTpl = context.tr('deleteFailed', {'e': '{e}'});
+      final undoLabel = context.tr('undo');
+      final undoAllLabel = context.tr('undoAll');
 
-        final ok = await confirmNamedAction(
-          context,
-          title: title,
-          summary: context.tr('permanentDeleteConfirm', {'n': title}),
-          actionLabel: context.tr('permanentDelete'),
-          destructive: true,
+      final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+            context,
+            title: title,
+            summary: context.tr('permanentDeleteConfirm', {'n': title}),
+            actionLabel: context.tr('permanentDelete'),
+            destructive: true,
+          ));
+      if (ok != true || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+
+      try {
+        await _undo.permanentDeleteFromTrash(
+          repo: repo,
+          collection: activeDef.name,
+          id: d.id,
+          docData: d.data,
+          messenger: messenger,
+          undoFailedMsg: failedTpl,
+          undoLabel: undoLabel,
+          undoAllLabel: undoAllLabel,
         );
-        if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-
-        try {
-          await _undo.permanentDeleteFromTrash(
-            repo: repo,
-            collection: activeDef.name,
-            id: d.id,
-            docData: d.data,
-            messenger: messenger,
-            undoFailedMsg: failedTpl,
-            undoLabel: undoLabel,
-            undoAllLabel: undoAllLabel,
-          );
-          if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-          _undo.showSnack(
-            messenger,
-            SnackBar(content: Text(deletedMsg), duration: const Duration(seconds: 2)),
-            deferWhileUndo: true,
-          );
-        } catch (e) {
-          if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-          _undo.showSnack(
-            messenger,
-            SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
-            deferWhileUndo: true,
-          );
-        }
-      });
+        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        _undo.showSnack(
+          messenger,
+          SnackBar(content: Text(deletedMsg), duration: const Duration(seconds: 2)),
+          deferWhileUndo: true,
+        );
+      } catch (e) {
+        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        _undo.showSnack(
+          messenger,
+          SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+          deferWhileUndo: true,
+        );
+      }
+    });
+  }
 
   DateTime _now() => widget.now == null ? CairoTime.now() : CairoTime.fromInstant(widget.now!());
 
