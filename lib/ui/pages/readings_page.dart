@@ -90,6 +90,8 @@ const Map<String, List<String>> readingsPageStrings = {
     'No verse available for this day',
   ],
   'readingsShareVerse': ['مشاركة الآية', 'Share verse'],
+  'readingsShareReading': ['مشاركة القراءة', 'Share reading'],
+  'readingsBackToTop': ['العودة للأعلى', 'Back to top'],
   'readingsJumpBarLabel': ['الانتقال السريع للقراءات', 'Jump to reading section'],
   'readingsDarkMode': ['الوضع الليلي للقراءة', 'Dark reading mode'],
   'readingsLightMode': ['الوضع النهاري للقراءة', 'Light reading mode'],
@@ -195,6 +197,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   List<ReadingsOutlineEntry> _currentOutline = const [];
   double _currentJumpBarExtent = 58.0;
   final ValueNotifier<String?> _activeOutlineId = ValueNotifier<String?>(null);
+  final ValueNotifier<double> _scrollProgress = ValueNotifier<double>(0.0);
   int _jumpGeneration = 0;
   bool _isProgrammaticJump = false;
   bool _outlineSyncScheduled = false;
@@ -266,6 +269,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     _datePickerHandle.dispose();
     _store.cacheRevision.removeListener(_onStoreCacheChanged);
     _activeOutlineId.dispose();
+    _scrollProgress.dispose();
     _scrollController.dispose();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       try {
@@ -305,6 +309,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     _isProgrammaticJump = false;
     _outlineSyncScheduled = false;
     _activeOutlineId.value = null;
+    _scrollProgress.value = 0.0;
     _anchorKeys.clear();
     if (_collapsedSections.isNotEmpty) {
       _collapsedSections.clear();
@@ -470,8 +475,17 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     }
   }
 
+  void _updateScrollProgress(ScrollMetrics metrics) {
+    final max = metrics.maxScrollExtent;
+    final next = max <= 0.0 ? 0.0 : (metrics.pixels / max).clamp(0.0, 1.0);
+    if ((next - _scrollProgress.value).abs() >= 0.002 || next == 0.0 || next == 1.0) {
+      _scrollProgress.value = next;
+    }
+  }
+
   bool _onScrollNotification(ScrollUpdateNotification n) {
     if (_selectedTab != 0 || n.metrics.axis != Axis.vertical) return false;
+    _updateScrollProgress(n.metrics);
     if (_isProgrammaticJump) return false;
     _scheduleOutlineSync();
     final offset = n.metrics.pixels;
@@ -662,31 +676,79 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     if (tab == 1) {
       ref.read(readerFocusModeProvider.notifier).setFocus(false);
     }
+    _scrollProgress.value = 0.0;
     setState(() => _selectedTab = tab);
     _syncRoute(tab: tab);
   }
 
   void _shiftDay(int deltaDays) => _navigateToDate(_currentDate.add(Duration(days: deltaDays)));
 
+  void _scrollToTop() {
+    _scrollAccumulator = 0.0;
+    ref.read(readerFocusModeProvider.notifier).setFocus(false);
+    if (!_scrollController.hasClients) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(0.0);
+      _scrollProgress.value = 0.0;
+    } else {
+      _scrollController.animateTo(
+        0.0,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  String _formatVersePayload(Verse verse, {required bool english}) {
+    final disp = verse.display(english: english);
+    return formatVerseShareText(
+      verse: disp.text,
+      ref: disp.ref,
+      path: '/readings/$_currentIso?tab=verse',
+      english: english,
+    );
+  }
+
+  void _shareVerse(Verse verse) {
+    final text = _formatVersePayload(verse, english: !context.isAr);
+    shareOrCopy(
+      context,
+      title: context.tr('readingsVerseOfDay'),
+      shareText: text,
+      copyText: text,
+      copiedMessage: context.tr('copied'),
+      copyFailedMessage: context.tr('passageCopyFailed'),
+    );
+  }
+
+  void _shareVerseWhatsapp(Verse verse) {
+    final english = !context.isAr;
+    final text = _formatVersePayload(verse, english: english);
+    openUrl(
+      whatsappShareUri(
+        title: '',
+        text: text,
+        path: '/readings/$_currentIso?tab=verse',
+        english: english,
+      ).toString(),
+    );
+  }
+
+  void _copyVerse(Verse verse) {
+    final text = _formatVersePayload(verse, english: !context.isAr);
+    copyTextWithFeedback(
+      context,
+      text: text,
+      copiedMessage: context.tr('copied'),
+      copyFailedMessage: context.tr('passageCopyFailed'),
+    );
+  }
+
   void _shareReading(Verse? verse) {
     final isAr = context.isAr;
     final english = !isAr;
     if (_selectedTab == 1 && verse != null) {
-      final disp = verse.display(english: english);
-      final text = formatVerseShareText(
-        verse: disp.text,
-        ref: disp.ref,
-        path: '/readings/$_currentIso?tab=verse',
-        english: english,
-      );
-      shareOrCopy(
-        context,
-        title: context.tr('readingsVerseOfDay'),
-        shareText: text,
-        copyText: text,
-        copiedMessage: context.tr('copied'),
-        copyFailedMessage: context.tr('passageCopyFailed'),
-      );
+      _shareVerse(verse);
       return;
     }
 
@@ -713,21 +775,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final isAr = context.isAr;
     final english = !isAr;
     if (_selectedTab == 1 && verse != null) {
-      final disp = verse.display(english: english);
-      final text = formatVerseShareText(
-        verse: disp.text,
-        ref: disp.ref,
-        path: '/readings/$_currentIso?tab=verse',
-        english: english,
-      );
-      openUrl(
-        whatsappShareUri(
-          title: '',
-          text: text,
-          path: '/readings/$_currentIso?tab=verse',
-          english: english,
-        ).toString(),
-      );
+      _shareVerseWhatsapp(verse);
       return;
     }
 
@@ -774,7 +822,10 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
           _scrollController.position.pixels <= 24.0;
       if (nonScrollable) {
         _scrollAccumulator = 0.0;
+        _scrollProgress.value = 0.0;
         ref.read(readerFocusModeProvider.notifier).setFocus(false);
+      } else if (_scrollController.hasClients) {
+        _updateScrollProgress(_scrollController.position);
       }
       _syncActiveOutlineFromScroll();
     });
@@ -1004,6 +1055,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                           isAr,
                           (body: effectiveBodyScale, header: headerScale),
                           todayIso,
+                          verse: verse,
                           showOfflineCacheChip: isOffline && _fromCache,
                         )
                       : _buildVerseTab(verse, pal, isAr, effectiveBodyScale, versesLoading: versesLoading),
@@ -1698,19 +1750,36 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   Widget _buildErrorActions(bool isNotAvailable, String todayIso) {
     final isOtherDay = _currentIso != todayIso;
+    final pillStyle = FilledButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      shape: const StadiumBorder(),
+      tapTargetSize: MaterialTapTargetSize.padded,
+    );
+    final outlinedStyle = OutlinedButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      shape: const StadiumBorder(),
+      tapTargetSize: MaterialTapTargetSize.padded,
+    );
     if (isNotAvailable && isOtherDay) {
-      return FilledButton(
-        key: const Key('readingsGoToTodayButton'),
-        onPressed: _goToToday,
-        child: _buttonLabel(Icons.today_rounded, context.tr('readingsGoToToday')),
+      return SizedBox(
+        width: double.infinity,
+        child: FilledButton(
+          key: const Key('readingsGoToTodayButton'),
+          style: pillStyle,
+          onPressed: _goToToday,
+          child: _buttonLabel(Icons.today_rounded, context.tr('readingsGoToToday')),
+        ),
       );
     }
     final retryButton = FilledButton(
       key: const Key('readingsRetryButton'),
+      style: pillStyle,
       onPressed: () => _loadReadings(forceFetch: true),
       child: _buttonLabel(Icons.refresh_rounded, context.tr('readingsRetry')),
     );
-    if (isNotAvailable || !isOtherDay) return retryButton;
+    if (isNotAvailable || !isOtherDay) {
+      return SizedBox(width: double.infinity, child: retryButton);
+    }
     return Wrap(
       alignment: WrapAlignment.center,
       spacing: 12,
@@ -1719,6 +1788,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         retryButton,
         OutlinedButton(
           key: const Key('readingsGoToTodayButton'),
+          style: outlinedStyle,
           onPressed: _goToToday,
           child: _buttonLabel(Icons.today_rounded, context.tr('readingsGoToToday')),
         ),
@@ -1770,6 +1840,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     bool isAr,
     ({double body, double header}) scales,
     String todayIso, {
+    Verse? verse,
     bool showOfflineCacheChip = false,
   }) {
     if (!_dateValid) {
@@ -1803,30 +1874,36 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         controller: _scrollController,
         scrollCacheExtent: ScrollCacheExtent.pixels(500),
         slivers: [
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
+            sliver: SliverToBoxAdapter(
+              child: _centeredColumn(
+                Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Icon(
-                      isNotAvailable ? Icons.event_busy_rounded : Icons.wifi_off_rounded,
-                      size: 48,
-                      color: pal.muted,
+                    ReadingsErrorStatusCard(
+                      pal: pal,
+                      icon: isNotAvailable ? Icons.event_busy_rounded : Icons.wifi_off_rounded,
+                      message: context.tr(isNotAvailable ? 'readingsNotAvailable' : 'readingsNetworkError'),
+                      actions: _buildErrorActions(isNotAvailable, todayIso),
                     ),
-                    const SizedBox(height: 12),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        context.tr(isNotAvailable ? 'readingsNotAvailable' : 'readingsNetworkError'),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
+                    if (verse != null) ...[
+                      const SizedBox(height: 16),
+                      MediaQuery(
+                        data: MediaQuery.of(context).copyWith(
+                          textScaler: TextScaler.linear(scales.body),
+                        ),
+                        child: _buildVerseCard(
+                          verse,
+                          pal,
+                          isAr,
+                          cardKey: const Key('offlineDailyVerseCard'),
+                          heading: context.tr('readingsVerseOfDay'),
+                          isOfflineFallback: true,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 16),
-                    _buildErrorActions(isNotAvailable, todayIso),
+                    ],
                   ],
                 ),
               ),
@@ -1845,6 +1922,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final bodyMediaQuery = MediaQuery.of(context).copyWith(
       textScaler: TextScaler.linear(scales.body),
     );
+    final isToday = _currentIso == todayIso;
 
     return NotificationListener<ScrollUpdateNotification>(
       onNotification: _onScrollNotification,
@@ -1859,6 +1937,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               delegate: ReadingsSectionJumpBarDelegate(
                 entries: outline,
                 activeIdListenable: _activeOutlineId,
+                scrollProgressListenable: _scrollProgress,
                 pal: pal,
                 isAr: isAr,
                 semanticsLabel: context.tr('readingsJumpBarLabel'),
@@ -1896,7 +1975,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                   final anchorId = item.anchorId;
                   final isFirst = index == 0;
                   final isLast = index == items.length - 1;
-                  Widget child = _buildKatamerosItemWidget(item, pal, isAr);
+                  Widget child = _buildKatamerosItemWidget(
+                    item,
+                    pal,
+                    isAr,
+                    verse: verse,
+                    isToday: isToday,
+                  );
                   if (anchorId != null && outlineIds.contains(anchorId)) {
                     child = KeyedSubtree(
                       key: _anchorKeyFor(anchorId),
@@ -1994,7 +2079,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
-  Widget _buildKatamerosItemWidget(_KatamerosItem item, OccasionColors pal, bool isAr) {
+  Widget _buildKatamerosItemWidget(
+    _KatamerosItem item,
+    OccasionColors pal,
+    bool isAr, {
+    Verse? verse,
+    bool isToday = false,
+  }) {
     return KeyedSubtree(
       key: item.key,
       child: switch (item) {
@@ -2037,13 +2128,32 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                   : 'readingPassage_${sectionKey}_${sectionOrdinal}_$readingIndex',
             ),
           ),
-        _AttributionItem() => Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Text(
-              context.tr('katamerosCredit'),
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: pal.muted),
-            ),
+        _AttributionItem() => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ReadingsEndFooter(
+                pal: pal,
+                config: ReadingsEndFooterConfig(
+                  backToTopLabel: context.tr('readingsBackToTop'),
+                  shareLabel: context.tr('readingsShareReading'),
+                  dailyVerseLabel: context.tr('readingsTabVerse'),
+                  nextDayLabel: context.tr(isToday ? 'tomorrowReadings' : 'readingsNextDay'),
+                  onBackToTop: _scrollToTop,
+                  onShare: () => _shareReading(verse),
+                  onDailyVerse: () => _selectTab(1),
+                  onNextDay: () => _shiftDay(1),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Text(
+                  context.tr('katamerosCredit'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: pal.muted),
+                ),
+              ),
+            ],
           ),
       },
     );
@@ -2137,6 +2247,40 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
+  Widget _buildVerseCard(
+    Verse verse,
+    OccasionColors pal,
+    bool isAr, {
+    required Key cardKey,
+    String? heading,
+    required bool isOfflineFallback,
+  }) {
+    final disp = verse.display(english: !isAr);
+    final verseDir = disp.rtl ? TextDirection.rtl : TextDirection.ltr;
+    final localizedRef = isAr && disp.rtl ? localProseDigits(context, disp.ref) : disp.ref;
+    final formattedRef = disp.ref.isNotEmpty ? formatBidiScriptureRef(localizedRef, isRtl: disp.rtl) : '';
+    final prefix = isOfflineFallback ? 'offlineVerse' : 'dailyVerse';
+    return ReadingsVerseCard(
+      key: cardKey,
+      pal: pal,
+      verseText: disp.text,
+      formattedRef: formattedRef,
+      textDirection: verseDir,
+      heading: heading,
+      actions: ReadingsVerseActionConfig(
+        shareKey: Key('${prefix}ShareButton'),
+        whatsappKey: Key('${prefix}WhatsappButton'),
+        copyKey: Key('${prefix}CopyButton'),
+        shareLabel: context.tr('readingsShareVerse'),
+        whatsappLabel: context.tr('whatsapp'),
+        copyLabel: context.tr('copy'),
+        onShare: () => _shareVerse(verse),
+        onWhatsapp: () => _shareVerseWhatsapp(verse),
+        onCopy: () => _copyVerse(verse),
+      ),
+    );
+  }
+
   Widget _buildVerseTab(
     Verse? verse,
     OccasionColors pal,
@@ -2176,9 +2320,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       );
     }
 
-    final disp = verse.display(english: !isAr);
-    final verseDir = disp.rtl ? TextDirection.rtl : TextDirection.ltr;
-
     return CustomScrollView(
       controller: _scrollController,
       scrollCacheExtent: ScrollCacheExtent.pixels(500),
@@ -2193,46 +2334,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 600),
-                  child: Container(
-                    key: const Key('dailyVerseCard'),
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-                    decoration: BoxDecoration(
-                      color: pal.surface,
-                      borderRadius: BorderRadius.circular(kPanelRadius),
-                      border: Border.all(color: pal.ornamentLine),
-                    ),
-                    child: SelectionArea(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Icon(Icons.format_quote_rounded, size: 36, color: pal.primary),
-                          const SizedBox(height: 12),
-                          Text(
-                            disp.text,
-                            textAlign: TextAlign.center,
-                            textDirection: verseDir,
-                            style: TextStyle(
-                              fontSize: 19,
-                              height: 1.9,
-                              fontWeight: FontWeight.bold,
-                              color: pal.primary,
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          Text(
-                            formatBidiScriptureRef(disp.ref, isRtl: disp.rtl),
-                            textDirection: verseDir,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: pal.goldText,
-                              height: 1.45,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                  child: _buildVerseCard(
+                    verse,
+                    pal,
+                    isAr,
+                    cardKey: const Key('dailyVerseCard'),
+                    isOfflineFallback: false,
                   ),
                 ),
               ),
