@@ -367,6 +367,7 @@ class NotifyPlanner {
   bool? _lastNotificationsEnabled;
   bool _checkingResumeCapabilities = false;
   bool _hasScheduledOnce = false;
+  bool _pendingPlanPersistence = false;
   bool _isPlanning = false;
   bool _needsAnotherReplan = false;
   bool _disposed = false;
@@ -559,6 +560,7 @@ class NotifyPlanner {
         _lastExactAlarmsAllowed = null;
         _lastNotificationsEnabled = null;
         _hasScheduledOnce = false;
+        _pendingPlanPersistence = false;
         return const [];
       }
 
@@ -609,12 +611,12 @@ class NotifyPlanner {
           ? capPlanForPlatform(rawPlan, now: effectiveNow, maxPending: iosPendingNotificationCap)
           : rawPlan;
 
-      String? writtenPlanJson;
-      final prevPlanRaw = sp.getString(notifyPlanStorageKey);
+      final encodedPlanJson = jsonEncode(plan.map((n) => n.toJson()).toList());
+      var osUpdated = false;
       if (!_hasScheduledOnce) {
         await notifier.schedulePlan(plan, lang: pushPrefs.lang);
         _hasScheduledOnce = true;
-        writtenPlanJson = jsonEncode(plan.map((n) => n.toJson()).toList());
+        osUpdated = true;
       } else {
         final diff = diffNotificationPlans(
           _currentPlan,
@@ -624,60 +626,45 @@ class NotifyPlanner {
         );
         if (!diff.isEmpty) {
           await notifier.applyPlanDiff(diff, lang: pushPrefs.lang);
-          writtenPlanJson = jsonEncode(plan.map((n) => n.toJson()).toList());
+          osUpdated = true;
         }
       }
 
-      if (writtenPlanJson != null) {
-        var planSaved = false;
-        try {
-          planSaved = await sp.setString(notifyPlanStorageKey, writtenPlanJson);
-        } catch (_) {
-          planSaved = false;
-        }
-        if (planSaved) {
-          var snapshotSaved = false;
-          try {
-            snapshotSaved = await savePlannerSnapshot(
-              prefs: sp,
-              now: effectiveNow,
-              pushPrefs: pushPrefs,
-              features: features,
-              reminders: reminders,
-              verseConfig: verseConfig,
-              verses: verses,
-              liturgies: liturgies,
-              liturgiesLoaded: liturgiesAsync.hasValue,
-              meetings: meetings,
-              seasons: seasons,
-            );
-          } catch (_) {
-            snapshotSaved = false;
-          }
-          if (!snapshotSaved) {
-            try {
-              if (prevPlanRaw == null) {
-                await sp.remove(notifyPlanStorageKey);
-              } else {
-                await sp.setString(notifyPlanStorageKey, prevPlanRaw);
-              }
-            } catch (_) {}
-          }
-        }
-      } else {
-        await savePlannerSnapshot(
+      final prevPlanRaw = sp.getString(notifyPlanStorageKey);
+      final initialSnapshotRaw = sp.getString(notifySnapshotStorageKey);
+      final mustPersistPlan = osUpdated || _pendingPlanPersistence || prevPlanRaw != encodedPlanJson;
+      Future<bool> writeSnapshot() => savePlannerSnapshot(
+            prefs: sp,
+            now: effectiveNow,
+            pushPrefs: pushPrefs,
+            features: features,
+            reminders: reminders,
+            verseConfig: verseConfig,
+            verses: verses,
+            liturgies: liturgies,
+            liturgiesLoaded: liturgiesAsync.hasValue,
+            meetings: meetings,
+            seasons: seasons,
+          );
+
+      if (mustPersistPlan) {
+        final persisted = await _persistPlanAndSnapshot(
           prefs: sp,
-          now: effectiveNow,
-          pushPrefs: pushPrefs,
-          features: features,
-          reminders: reminders,
-          verseConfig: verseConfig,
-          verses: verses,
-          liturgies: liturgies,
-          liturgiesLoaded: liturgiesAsync.hasValue,
-          meetings: meetings,
-          seasons: seasons,
+          planJson: encodedPlanJson,
+          previousPlanRaw: prevPlanRaw,
+          initialSnapshotRaw: initialSnapshotRaw,
+          saveSnapshot: writeSnapshot,
         );
+        _pendingPlanPersistence = !persisted;
+      } else {
+        ++_notifyPersistSeq;
+        var snapshotSaved = false;
+        try {
+          snapshotSaved = await writeSnapshot();
+        } catch (_) {
+          snapshotSaved = false;
+        }
+        _pendingPlanPersistence = !snapshotSaved;
       }
 
       _currentPlan = plan;
@@ -878,19 +865,12 @@ Future<bool> executeReplenishmentTask({
   }
 
   final planJson = jsonEncode(newPlan.map((n) => n.toJson()).toList());
-  var planSaved = false;
-  try {
-    planSaved = await sp.setString(notifyPlanStorageKey, planJson);
-  } catch (_) {
-    planSaved = false;
-  }
-  if (!planSaved) {
-    return false;
-  }
-
-  var snapshotSaved = false;
-  try {
-    snapshotSaved = await savePlannerSnapshot(
+  return _persistPlanAndSnapshot(
+    prefs: sp,
+    planJson: planJson,
+    previousPlanRaw: previousPlanRaw,
+    initialSnapshotRaw: initialSnapshotRaw,
+    saveSnapshot: () => savePlannerSnapshot(
       prefs: sp,
       now: effectiveNow,
       pushPrefs: snapshot.pushPrefs,
@@ -902,20 +882,53 @@ Future<bool> executeReplenishmentTask({
       liturgiesLoaded: snapshot.liturgiesLoaded,
       meetings: snapshot.meetings,
       seasons: snapshot.seasons,
-    );
+    ),
+  );
+}
+
+int _notifyPersistSeq = 0;
+
+/// Atomically persists [planJson] followed by [saveSnapshot], rolling back
+/// [notifyPlanStorageKey] to [previousPlanRaw] on snapshot failure ONLY when no
+/// other commit modified storage or incremented [_notifyPersistSeq].
+Future<bool> _persistPlanAndSnapshot({
+  required SharedPreferences prefs,
+  required String planJson,
+  required String? previousPlanRaw,
+  required String? initialSnapshotRaw,
+  required Future<bool> Function() saveSnapshot,
+}) async {
+  final mySeq = ++_notifyPersistSeq;
+  var planSaved = false;
+  try {
+    planSaved = await prefs.setString(notifyPlanStorageKey, planJson);
+  } catch (_) {
+    planSaved = false;
+  }
+  if (!planSaved) return false;
+
+  var snapshotSaved = false;
+  try {
+    snapshotSaved = await saveSnapshot();
   } catch (_) {
     snapshotSaved = false;
   }
-  if (!snapshotSaved) {
+  if (snapshotSaved) return true;
+
+  try {
+    await prefs.reload();
+  } catch (_) {}
+  final ownedByThisCommit = _notifyPersistSeq == mySeq &&
+      prefs.getString(notifyPlanStorageKey) == planJson &&
+      prefs.getString(notifySnapshotStorageKey) == initialSnapshotRaw;
+  if (ownedByThisCommit) {
     try {
       if (previousPlanRaw == null) {
-        await sp.remove(notifyPlanStorageKey);
+        await prefs.remove(notifyPlanStorageKey);
       } else {
-        await sp.setString(notifyPlanStorageKey, previousPlanRaw);
+        await prefs.setString(notifyPlanStorageKey, previousPlanRaw);
       }
     } catch (_) {}
-    return false;
   }
-
-  return true;
+  return false;
 }
