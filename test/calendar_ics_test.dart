@@ -76,6 +76,62 @@ void main() {
       expect(ics, contains('END:VALARM\r\n'));
       expect(ics, contains('END:VEVENT\r\n'));
       expect(ics, contains('END:VCALENDAR\r\n'));
+      expect(ics, isNot(contains('BEGIN:VTIMEZONE')));
+    });
+
+    test('buildReminderIcs embeds Africa/Cairo VTIMEZONE (Law 24/2023) on recurring exports with <= 75-octet folding',
+        () {
+      // 2026-11-06 is Friday (weekday 5 -> BYDAY=FR).
+      final startsAtCairo = CairoTime.at(2026, 11, 6, 8 * 60);
+      final endsAtCairo = CairoTime.at(2026, 11, 6, 10 * 60);
+      final ics = buildReminderIcs(
+        uid: 'rem-weekly-fri-vtz',
+        title: 'قداس الجمعة الأسبوعي بكنيسة القديسين مكسيموس ودوماديوس',
+        startsAt: startsAtCairo,
+        endsAt: endsAtCairo,
+        leadMinutes: 60,
+        recurringWeekly: true,
+        location: 'الكنيسة الكبيرة، الدور الثاني; العصافرة قبلي',
+        description: 'تفاصيل القداس\nhttps://maximos-domadios-church.web.app/mass-schedule?highlight=lit-fri',
+        nowUtc: DateTime.utc(2026, 11, 1, 10, 0),
+      );
+
+      // VTIMEZONE precedes VEVENT and encodes Egypt Law No. 24 of 2023 DST rules.
+      final vtzIndex = ics.indexOf('BEGIN:VTIMEZONE\r\n');
+      final veventIndex = ics.indexOf('BEGIN:VEVENT\r\n');
+      expect(vtzIndex, greaterThan(0));
+      expect(veventIndex, greaterThan(vtzIndex));
+      expect(ics, contains('TZID:Africa/Cairo\r\n'));
+      expect(ics, contains('BEGIN:DAYLIGHT\r\n'));
+      expect(ics, contains('TZOFFSETFROM:+0200\r\n'));
+      expect(ics, contains('TZOFFSETTO:+0300\r\n'));
+      expect(ics, contains('TZNAME:EEST\r\n'));
+      expect(ics, contains('RRULE:FREQ=YEARLY;BYMONTH=4;BYDAY=-1FR\r\n'));
+      expect(ics, contains('END:DAYLIGHT\r\n'));
+      expect(ics, contains('BEGIN:STANDARD\r\n'));
+      expect(ics, contains('TZOFFSETFROM:+0300\r\n'));
+      expect(ics, contains('TZOFFSETTO:+0200\r\n'));
+      expect(ics, contains('TZNAME:EET\r\n'));
+      expect(ics, contains('RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1TH\r\n'));
+      expect(ics, contains('END:STANDARD\r\n'));
+      expect(ics, contains('END:VTIMEZONE\r\n'));
+
+      // Custom VALARM lead time and escaped LOCATION/DESCRIPTION (unfolded for content check).
+      final unfolded = ics.replaceAll('\r\n ', '');
+      expect(unfolded, contains('DTSTART;TZID=Africa/Cairo:20261106T080000\r\n'));
+      expect(unfolded, contains('DTEND;TZID=Africa/Cairo:20261106T100000\r\n'));
+      expect(unfolded, contains('RRULE:FREQ=WEEKLY;BYDAY=FR\r\n'));
+      expect(unfolded, contains('TRIGGER:-PT60M\r\n'));
+      expect(unfolded, contains(r'LOCATION:الكنيسة الكبيرة، الدور الثاني\; العصافرة قبلي'));
+      expect(
+        unfolded,
+        contains(r'DESCRIPTION:تفاصيل القداس\nhttps://maximos-domadios-church.web.app/mass-schedule?highlight=lit-fri'),
+      );
+
+      // Every folded physical line must be <= 75 UTF-8 octets.
+      for (final line in ics.split('\r\n')) {
+        expect(utf8.encode(line).length, lessThanOrEqualTo(75), reason: 'Line exceeds 75 octets: $line');
+      }
     });
 
     test('buildReminderIcs uses -PT0S trigger when leadMinutes <= 0', () {
