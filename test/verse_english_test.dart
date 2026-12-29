@@ -15,7 +15,6 @@ import 'package:church_portal/domain/season_verses.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
-import 'package:church_portal/ui/pages/home_page.dart' show HaloText;
 import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -174,8 +173,8 @@ void main() {
       expect(find.text('“${v.textEn}”'), findsOneWidget);
       expect(find.text(v.refEn), findsOneWidget);
       expect(find.text('«${v.textAr}»'), findsNothing);
-      expect(tester.widget<HaloText>(find.byKey(const Key('dailyVerseText'))).textDirection, TextDirection.ltr);
-      expect(tester.widget<HaloText>(find.byKey(const Key('dailyVerseRef'))).textDirection, TextDirection.ltr);
+      expect(tester.widget<Text>(find.byKey(const Key('dailyVerseText'))).textDirection, TextDirection.ltr);
+      expect(tester.widget<Text>(find.byKey(const Key('dailyVerseRef'))).textDirection, TextDirection.ltr);
     });
 
     testWidgets('Arabic site: unchanged Arabic verse and reference', (tester) async {

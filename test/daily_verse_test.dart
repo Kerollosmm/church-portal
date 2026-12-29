@@ -234,12 +234,15 @@ void main() {
       expect(tester.widget(verse), isA<PosterSurfaceCard>());
       expect(find.ancestor(of: verse, matching: find.byType(WarmPanel)), findsNothing);
       expect(find.descendant(of: verse, matching: find.byType(WarmPanel)), findsNothing);
-      final text = tester.widget<HaloText>(find.byKey(const Key('dailyVerseText')));
+      final text = tester.widget<Text>(find.byKey(const Key('dailyVerseText')));
       expect(text.textAlign, TextAlign.center);
-      expect(text.style.fontSize, 24); // Ruqaa 24 / 20 on phones, height 1.8 (pre-PR #17)
-      expect(text.style.height, 1.8);
-      final ref = tester.widget<HaloText>(find.byKey(const Key('dailyVerseRef')));
-      expect([ref.style.fontSize, ref.style.fontWeight], [13, FontWeight.w700]);
+      expect(text.style?.fontSize, 24);
+      expect(text.style?.height, 1.8);
+      final ref = tester.widget<Text>(find.byKey(const Key('dailyVerseRef')));
+      expect([ref.style?.fontSize, ref.style?.fontWeight], [13, FontWeight.w700]);
+      expect(find.descendant(of: verse, matching: find.byType(HaloText)), findsNothing);
+      expect(find.byKey(const Key('heroVerseDivider')), findsOneWidget);
+      expect(find.byKey(const Key('heroVerseReadingsLink')), findsNothing);
     });
 
     testWidgets('no address ribbon in the hero by default; the admin switch brings it back', (tester) async {
