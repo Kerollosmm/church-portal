@@ -199,10 +199,14 @@ void main() {
       expect(unselectedSize.height, greaterThanOrEqualTo(48));
 
       final selectedBox = tester
-          .widget<DecoratedBox>(find.descendant(of: find.byKey(const Key('selectedTab')), matching: find.byType(DecoratedBox)))
+          .widget<DecoratedBox>(
+            find.descendant(of: find.byKey(const Key('selectedTab')), matching: find.byType(DecoratedBox)).first,
+          )
           .decoration as BoxDecoration;
       final unselectedBox = tester
-          .widget<DecoratedBox>(find.descendant(of: find.byKey(const Key('unselectedTab')), matching: find.byType(DecoratedBox)))
+          .widget<DecoratedBox>(
+            find.descendant(of: find.byKey(const Key('unselectedTab')), matching: find.byType(DecoratedBox)).first,
+          )
           .decoration as BoxDecoration;
       expect(selectedBox.color?.toARGB32(), PosterPalette.canonicalEspresso);
       expect(unselectedBox.color?.toARGB32(), PosterPalette.canonicalParchment);
