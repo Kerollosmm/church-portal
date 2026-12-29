@@ -210,7 +210,7 @@ void _registerCollectionTests() {
         AdminDoc('s-del', {
           'nameAr': 'عنصر محذوف',
           'nameEn': 'Trashed Saint',
-          'deletedAt': DateTime.utc(2026, 12, 20),
+          'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 1)),
           'order': 1,
         }),
       ],
