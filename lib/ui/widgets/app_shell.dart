@@ -32,6 +32,7 @@ import 'deferred_install_banner_host.dart';
 import 'golden.dart';
 import 'landmarks.dart';
 import 'offline_banner.dart';
+import 'poster_system.dart' show FocusRingInkWell;
 import 'today_widgets.dart';
 import 'update_banner.dart';
 
@@ -1645,17 +1646,25 @@ class _AppDrawer extends ConsumerWidget {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      GestureDetector(
-                        key: const ValueKey('drawer-seal-open-notifications'),
-                        onLongPress: () => _popAndGo(context, '/notifications'),
-                        child: Container(
-                          padding: const EdgeInsets.all(1.5),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: context.pal.onBarAccent,
-                            boxShadow: [BoxShadow(color: context.pal.shadow(0.45), blurRadius: 8, offset: const Offset(0, 2))],
+                      Semantics(
+                        button: true,
+                        label: context.tr('notifications'),
+                        child: FocusRingInkWell(
+                          inkWellKey: const ValueKey('drawer-seal-open-notifications'),
+                          onTap: () => _popAndGo(context, '/notifications'),
+                          onLongPress: () => _popAndGo(context, '/notifications'),
+                          customBorder: const CircleBorder(),
+                          focusBorderColor: context.pal.onBarAccent,
+                          focusBorderWidth: 2.5,
+                          child: Container(
+                            padding: const EdgeInsets.all(1.5),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: context.pal.onBarAccent,
+                              boxShadow: [BoxShadow(color: context.pal.shadow(0.45), blurRadius: 8, offset: const Offset(0, 2))],
+                            ),
+                            child: const ChurchSeal(size: 52),
                           ),
-                          child: const ChurchSeal(size: 52),
                         ),
                       ),
                       const SizedBox(width: 12),

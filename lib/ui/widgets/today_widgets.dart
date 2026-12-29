@@ -25,7 +25,7 @@ import 'cards.dart'
     show CalendarExportData, CompactShareButton, EventCardLongPress, WhatsAppShareAction, actionSemanticLabel, calendarEndsAt, calendarLocation, liturgyCalendarData, safeIcsFilename, shareCardText, shareParishName, showEventCardMenu, watchCustomLinkSlugs;
 import 'common.dart';
 import 'golden.dart' show heroAmbientLoopAllowed;
-import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
+import 'poster_system.dart' show FocusRingInkWell, PosterSurfaceCard, PosterSurfaceVariant;
 import 'program_details.dart';
 import 'remind_me.dart';
 
@@ -224,9 +224,10 @@ class LiveStreamBanner extends ConsumerWidget {
               container: true,
               button: true,
               label: '$label — ${context.tr('watchLive')}',
-              child: InkWell(
-                key: const Key('liveStreamBanner'),
+              child: FocusRingInkWell(
+                inkWellKey: const Key('liveStreamBanner'),
                 onTap: open,
+                focusBorderColor: onRed,
                 child: ExcludeSemantics(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 48),

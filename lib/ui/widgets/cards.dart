@@ -26,7 +26,7 @@ import 'common.dart';
 import 'deferred_action.dart';
 import 'event_card_menu.dart' deferred as card_menu;
 import 'item_image.dart';
-import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
+import 'poster_system.dart' show FocusRingInkWell, PosterSurfaceCard, PosterSurfaceVariant;
 import 'program_details.dart';
 import 'remind_me.dart';
 import 'share_helpers.dart';
@@ -1624,10 +1624,11 @@ class DetailsLink extends StatelessWidget {
           color: pal.dark ? primary.withValues(alpha: 0.16) : poster.parchmentSurface,
           shape: StadiumBorder(side: BorderSide(color: poster.goldBorder, width: 1.2)),
           clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            key: ValueKey('detailsLink-$id'),
+          child: FocusRingInkWell(
+            inkWellKey: ValueKey('detailsLink-$id'),
             onTap: open,
             borderRadius: BorderRadius.circular(999),
+            focusBorderColor: primary,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               child: Padding(
