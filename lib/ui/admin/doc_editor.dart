@@ -574,12 +574,71 @@ class DocEditorState extends State<DocEditor> {
     if (draft != null) _pendingDraft = draft;
   }
 
+  Map<String, dynamic>? _collectSeasonWorkspaceDraft() {
+    if (!_isSeasonWorkspace) return null;
+    return <String, dynamic>{
+      'programDrafts': [for (final d in _wsProgramDrafts) d.toDraftMap()],
+      'options': _wsOptions.toList(),
+      'customized': _wsCustomized.toList(),
+      'programManualEdit': _wsProgramManualEdit,
+      'liveUrl': _wsLiveUrl?.text ?? '',
+    };
+  }
+
+  void _applyRestoredSeasonWorkspace(Map<String, dynamic>? ws) {
+    if (!_isSeasonWorkspace || ws == null) return;
+    _initializing = true;
+    try {
+      final rawDrafts = ws['programDrafts'];
+      if (rawDrafts is List) {
+        _wsProgramDrafts = [
+          for (final item in rawDrafts)
+            if (item is Map) SeasonPrayerDraft.fromDraftMap(Map<String, dynamic>.from(item)),
+        ];
+        _wsProgramError = null;
+      }
+      final rawOptions = ws['options'];
+      if (rawOptions is List) {
+        _wsOptions = {
+          for (final opt in rawOptions)
+            if (opt is String && PresetOption.all.contains(opt)) opt,
+        };
+        _values['replacesRegular'] = _wsOptions.contains(PresetOption.replaceRegular);
+      }
+      final rawCustomized = ws['customized'];
+      if (rawCustomized is List) {
+        _wsCustomized
+          ..clear()
+          ..addAll(rawCustomized.whereType<String>().where(PresetOption.all.contains));
+      }
+      final manualEdit = ws['programManualEdit'];
+      if (manualEdit is bool) {
+        _wsProgramManualEdit = manualEdit;
+        if (manualEdit) _wsProgramAutoUnrebased = false;
+      }
+      final liveUrl = ws['liveUrl'];
+      if (liveUrl is String) {
+        (_wsLiveUrl ??= _ctrl('')).text = liveUrl;
+        _lastWsLiveUrlText = liveUrl;
+        _wsLiveUrlError = null;
+      }
+    } finally {
+      _initializing = false;
+    }
+  }
+
   void _rekeyDraftToCreatedId(String newId) {
     final uid = _draftUid;
     final col = _draftCollection;
     if (uid == null || uid.isEmpty || col.isEmpty) return;
     _draftStore.clearDraft(uid, col, widget.docId);
-    _draftStore.saveDraft(uid: uid, collection: col, docId: newId, values: collect());
+    _draftStore.saveDraft(
+      uid: uid,
+      collection: col,
+      docId: newId,
+      values: collect(),
+      workspace: _collectSeasonWorkspaceDraft(),
+    );
   }
 
   void _revalidatePendingDraft(Map<String, dynamic> docValues) {
@@ -604,7 +663,13 @@ class DocEditorState extends State<DocEditor> {
       if (_pendingDraft == null) _draftStore.clearDraft(uid, col, docId);
       return;
     }
-    _draftStore.saveDraft(uid: uid, collection: col, docId: docId, values: collect());
+    _draftStore.saveDraft(
+      uid: uid,
+      collection: col,
+      docId: docId,
+      values: collect(),
+      workspace: _collectSeasonWorkspaceDraft(),
+    );
   }
 
   void _clearCurrentDraft() {
@@ -631,6 +696,7 @@ class DocEditorState extends State<DocEditor> {
     final rawTimeBefore = Map<String, String>.of(_rawInitialTimeText);
     final wsInitialOptionsBefore = Set<String>.of(_wsInitialOptions);
     final wsInitialLiveUrlBefore = _wsInitialLiveUrl;
+    final wsProgramInitialBefore = List<SeasonPrayerDraft>.of(_wsProgramInitial);
     final merged = <String, dynamic>{...baseline, ...draft.values};
     _pendingDraft = null;
     _reloadFromData(merged);
@@ -638,6 +704,10 @@ class DocEditorState extends State<DocEditor> {
     if (_isSeasonWorkspace) {
       _wsInitialOptions = wsInitialOptionsBefore;
       _wsInitialLiveUrl = wsInitialLiveUrlBefore;
+      if (draft.workspace?['programDrafts'] is List) {
+        _wsProgramInitial = wsProgramInitialBefore;
+      }
+      _applyRestoredSeasonWorkspace(draft.workspace);
     }
     _rawInitialTimeText
       ..clear()
@@ -2771,10 +2841,7 @@ class DocEditorState extends State<DocEditor> {
         } else {
           skipFreshCheck = true;
         }
-        if (!_persisted) {
-          _createdDocId = targetId;
-          _rekeyDraftToCreatedId(targetId);
-        }
+        final wasNewSeason = !_persisted;
         _persisted = true;
         _initialValues = {..._initialValues, ...payload};
         _wsInitialOptions = Set.of(_wsOptions);
@@ -2787,6 +2854,10 @@ class DocEditorState extends State<DocEditor> {
             _wsCommittedPrograms[committedKey] = List.of(programPlan.committed);
           }
           _wsProgramAutoUnrebased = false;
+        }
+        if (wasNewSeason) {
+          _createdDocId = targetId;
+          _rekeyDraftToCreatedId(targetId);
         }
         await attachCommittedChunkRefs();
         if (result.blockedByOtherPreset && mounted) {

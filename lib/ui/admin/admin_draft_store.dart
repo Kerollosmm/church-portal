@@ -74,6 +74,7 @@ class AdminDraftRecord {
   final String? docId;
   final int savedAtMs;
   final Map<String, dynamic> values;
+  final Map<String, dynamic>? workspace;
 
   const AdminDraftRecord({
     required this.uid,
@@ -81,6 +82,7 @@ class AdminDraftRecord {
     required this.docId,
     required this.savedAtMs,
     required this.values,
+    this.workspace,
   });
 }
 
@@ -95,7 +97,8 @@ class AdminDraftStore {
 
   AdminDraftStore({required this.storage, DateTime Function()? now}) : _now = now ?? DateTime.now;
 
-  /// Persists [values] when eligible and within [kDraftMaxBytes].
+  /// Persists [values] (and optional [workspace] state) when eligible and
+  /// within [kDraftMaxBytes].
   ///
   /// Purges any existing draft immediately if eligibility flipped to `false`
   /// (e.g. a `pages` doc switched to `donations`) or if the payload exceeds
@@ -105,6 +108,7 @@ class AdminDraftStore {
     required String collection,
     required String? docId,
     required Map<String, dynamic> values,
+    Map<String, dynamic>? workspace,
   }) {
     final key = draftStorageKey(uid, collection, docId);
     if (!isDraftEligible(collection: collection, docId: docId, values: values)) {
@@ -114,12 +118,15 @@ class AdminDraftStore {
     try {
       final sanitized = encodeDraftValue(values);
       if (sanitized is! Map<String, dynamic>) return false;
+      final encodedWorkspace = workspace == null ? null : encodeDraftValue(workspace);
+      if (workspace != null && encodedWorkspace is! Map<String, dynamic>) return false;
       final payload = jsonEncode({
         'uid': uid,
         'collection': collection,
         'docId': docId,
         'savedAtMs': _now().toUtc().millisecondsSinceEpoch,
         'values': sanitized,
+        'workspace': ?encodedWorkspace,
       });
       if (utf8.encode(payload).length > kDraftMaxBytes) {
         _safeRemove(key);
@@ -145,16 +152,21 @@ class AdminDraftStore {
   }) {
     final savedAtMs = decoded['savedAtMs'];
     final rawValues = decoded['values'];
+    final rawWorkspace = decoded['workspace'];
     if (savedAtMs is! int || rawValues is! Map) return null;
+    if (rawWorkspace != null && rawWorkspace is! Map) return null;
     if (!_isDraftFresh(savedAtMs)) return null;
     final values = decodeDraftValue(rawValues) as Map<String, dynamic>;
     if (!isDraftEligible(collection: collection, docId: docId, values: values)) return null;
+    final workspace = rawWorkspace == null ? null : decodeDraftValue(rawWorkspace);
+    if (rawWorkspace != null && workspace is! Map<String, dynamic>) return null;
     return AdminDraftRecord(
       uid: uid,
       collection: collection,
       docId: docId,
       savedAtMs: savedAtMs,
       values: values,
+      workspace: workspace as Map<String, dynamic>?,
     );
   }
 

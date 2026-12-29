@@ -55,6 +55,51 @@ class SeasonPrayerDraft {
     return SeasonPrayerDraft(uid: 'doc_$id', docId: id, type: l.type, nameAr: l.nameAr, date: l.date, weekday: l.date == null ? l.weekday : null, start: l.start, end: l.end, placeAr: l.placeAr, speakerAr: l.program.speakerAr, topicAr: l.program.topicAr, order: l.order, visible: l.visible, sample: l.sample);
   }
 
+  /// Serializes this row for `AdminDraftStore` local draft storage.
+  Map<String, dynamic> toDraftMap() => {
+    'uid': uid,
+    if (docId != null) 'docId': docId,
+    'type': type,
+    'nameAr': nameAr,
+    if (date != null) 'date': date,
+    if (weekday != null) 'weekday': weekday,
+    'start': start,
+    'end': end,
+    'placeAr': placeAr,
+    'speakerAr': speakerAr,
+    'topicAr': topicAr,
+    'order': order,
+    'visible': visible,
+    if (sample) 'sample': sample,
+  };
+
+  /// Reconstructs a [SeasonPrayerDraft] decoded from `AdminDraftStore`.
+  factory SeasonPrayerDraft.fromDraftMap(Map<String, dynamic> m) {
+    final rawOrder = m['order'];
+    final order = rawOrder is num && rawOrder.isFinite ? rawOrder.toInt() : 0;
+    final rawUid = m['uid'];
+    final rawDocId = m['docId'];
+    final rawDate = m['date'];
+    final rawWeekday = m['weekday'];
+    final weekday = rawWeekday is num && rawWeekday.isFinite ? rawWeekday.toInt() : null;
+    return SeasonPrayerDraft(
+      uid: rawUid is String && rawUid.isNotEmpty ? rawUid : 'draft_$order',
+      docId: rawDocId is String && rawDocId.isNotEmpty ? rawDocId : null,
+      type: m['type'] is String && (m['type'] as String).isNotEmpty ? m['type'] as String : 'vespers',
+      nameAr: m['nameAr'] is String ? m['nameAr'] as String : '',
+      date: rawDate is DateTime ? rawDate : (rawDate is String ? DateTime.tryParse(rawDate) : null),
+      weekday: weekday,
+      start: m['start'] is String ? m['start'] as String : '18:00',
+      end: m['end'] is String ? m['end'] as String : '',
+      placeAr: m['placeAr'] is String ? m['placeAr'] as String : '',
+      speakerAr: m['speakerAr'] is String ? m['speakerAr'] as String : '',
+      topicAr: m['topicAr'] is String ? m['topicAr'] as String : '',
+      order: order,
+      visible: m['visible'] is bool ? m['visible'] as bool : true,
+      sample: m['sample'] == true,
+    );
+  }
+
   SeasonPrayerDraft withPatch(SeasonPrayerPatch p) => SeasonPrayerDraft(
     uid: uid, docId: p.docId ?? docId, type: p.type ?? type, nameAr: p.nameAr ?? nameAr,
     date: p.date ?? date, weekday: p.clearWeekday ? null : (p.weekday ?? weekday),
