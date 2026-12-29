@@ -410,25 +410,31 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       if (metaChips.isNotEmpty) Wrap(spacing: 10, runSpacing: 4, children: metaChips),
       ProgramDetails(l.program, parallelText: widget.parallelText),
     ]);
-    final actions = Row(mainAxisSize: MainAxisSize.min, children: [
-      if (next != null && !nextState.past)
-        RemindMeButton(
-          eventKey: EventKey.liturgy(l.id),
-          occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
-          title: {'ar': l.nameAr, 'en': l.nameEn},
-          startsAt: next,
-          endsAt: l.startMinutes == null ? null : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
-          recurring: isWeekly,
-          recurUntil: effectiveRecurUntil,
+    final actions = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 2,
+      runSpacing: 4,
+      children: [
+        if (next != null && !nextState.past)
+          RemindMeButton(
+            eventKey: EventKey.liturgy(l.id),
+            occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
+            title: {'ar': l.nameAr, 'en': l.nameEn},
+            startsAt: next,
+            endsAt: l.startMinutes == null ? null : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
+            recurring: isWeekly,
+            recurUntil: effectiveRecurUntil,
+          ),
+        WhatsAppShareAction.icon(
+          key: ValueKey('liturgyWhatsappShare-${l.id}'),
+          title: title,
+          path: _liturgySharePath(l),
+          textBuilder: liturgyShareText,
         ),
-      WhatsAppShareAction.icon(
-        key: ValueKey('liturgyWhatsappShare-${l.id}'),
-        title: title,
-        path: _liturgySharePath(l),
-        textBuilder: liturgyShareText,
-      ),
-      CompactShareButton(key: ValueKey('liturgyShare-${l.id}'), title: title, onTap: shareLiturgy),
-    ]);
+        CompactShareButton(key: ValueKey('liturgyShare-${l.id}'), title: title, onTap: shareLiturgy),
+      ],
+    );
     final timeBadge = timeText.isEmpty ? null : _timeBadge(context, timeText);
     final isDesktop = MediaQuery.sizeOf(context).width >= 720;
     final card = PosterSurfaceCard(

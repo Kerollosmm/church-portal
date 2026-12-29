@@ -126,24 +126,28 @@ String canonicalShareUrl({
 }
 
 /// Builds a WhatsApp share URI (`https://wa.me/?text=...`) containing either
-/// explicit pre-formatted [text] (if non-empty) or [title] + canonical URL,
-/// bounded within [maxUriLength] (default [kMaxWhatsappUriLength]).
+/// explicit pre-formatted [text] (if non-empty) or [title] + canonical URL.
+/// When [maxUriLength] is non-null (default [kMaxWhatsappUriLength]), bounds
+/// the encoded URI within that limit; pass `null` to inspect the raw length.
 Uri whatsappShareUri({
   required String title,
   required String path,
   String? text,
   String origin = kCanonicalOrigin,
   bool english = false,
-  int maxUriLength = kMaxWhatsappUriLength,
+  int? maxUriLength = kMaxWhatsappUriLength,
 }) {
   final custom = text?.trim() ?? '';
+  String payload;
   if (custom.isNotEmpty) {
-    return Uri.https('wa.me', '/', {'text': _boundWhatsappPayload(custom, maxUriLength: maxUriLength)});
+    payload = custom;
+  } else {
+    final canonical = canonicalShareUrl(path: path, origin: origin, english: english);
+    final trimmed = title.trim();
+    payload = trimmed.isEmpty ? canonical : '$trimmed\n$canonical';
   }
-  final canonical = canonicalShareUrl(path: path, origin: origin, english: english);
-  final trimmed = title.trim();
-  final payload = trimmed.isEmpty ? canonical : '$trimmed\n$canonical';
-  return Uri.https('wa.me', '/', {'text': _boundWhatsappPayload(payload, maxUriLength: maxUriLength)});
+  final bounded = maxUriLength == null ? payload : _boundWhatsappPayload(payload, maxUriLength: maxUriLength);
+  return Uri.https('wa.me', '/', {'text': bounded});
 }
 
 String _stripOuterQuotes(String text) {

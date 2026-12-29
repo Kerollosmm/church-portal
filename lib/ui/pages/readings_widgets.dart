@@ -690,7 +690,7 @@ class ReadingPassageCard extends StatelessWidget {
             border: Border(bottom: BorderSide(color: pal.hairline.withValues(alpha: 0.6))),
           );
     return Container(
-      padding: EdgeInsets.fromLTRB(focused ? 8 : 0, 12, focused ? 8 : 0, 16),
+      padding: EdgeInsets.fromLTRB(focused ? 8 : 0, trailingAction != null ? 2 : 12, focused ? 8 : 0, 16),
       decoration: decoration,
       child: content,
     );
@@ -712,7 +712,7 @@ class ReadingPassageCard extends StatelessWidget {
         if (intro.isNotEmpty) _buildItalicNote(intro, isRtl: item.isIntroRtl(isAr)),
         if (text.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.only(top: 10),
+            padding: EdgeInsets.only(top: trailingAction != null ? 2 : 10),
             child: _buildPassageBody(text),
           ),
         if (conclusion.isNotEmpty) _buildItalicNote(conclusion, isRtl: item.isConclusionRtl(isAr)),

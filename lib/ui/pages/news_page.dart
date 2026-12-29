@@ -351,45 +351,47 @@ class _NewsCard extends StatelessWidget {
               ),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    PosterStatusBadge(label: badgeText, tone: badgeTone),
-                    if (date != null)
-                      Text(
-                        posterIsolateBidi(formatDate(date, arabic: context.isAr)),
-                        style: TextStyle(fontSize: 12, color: pal.muted),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                          PosterStatusBadge(label: badgeText, tone: badgeTone),
+                          if (date != null)
+                            Text(
+                              posterIsolateBidi(formatDate(date, arabic: context.isAr)),
+                              style: TextStyle(fontSize: 12, color: pal.muted),
+                            ),
+                        ]),
                       ),
-                  ]),
-                  const SizedBox(height: 6),
+                      WhatsAppShareAction.icon(
+                        key: ValueKey('newsWhatsappShare-${alert.id}'),
+                        title: title,
+                        path: sharePath,
+                        textBuilder: newsShareText,
+                      ),
+                      CompactShareButton(
+                        key: ValueKey('newsShare-${alert.id}'),
+                        title: title,
+                        onTap: () => shareCardText(context, title: title, text: newsShareText()),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
                   Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: isPast ? pal.ink : pal.alert)),
                   if (body.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(body, style: TextStyle(height: 1.5, color: pal.ink))),
-                  const SizedBox(height: 4),
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: Wrap(
-                      spacing: 4,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (link != null)
-                          TextButton(
-                            style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.dark && !isPast ? pal.alert : null),
-                            onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
-                            child: Semantics(label: actionSemanticLabel(context.tr('learnMore'), title), child: ExcludeSemantics(child: Text(context.tr('learnMore')))),
-                          ),
-                        WhatsAppShareAction.icon(
-                          key: ValueKey('newsWhatsappShare-${alert.id}'),
-                          title: title,
-                          path: sharePath,
-                          textBuilder: newsShareText,
+                  if (link != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: TextButton(
+                          style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.dark && !isPast ? pal.alert : null),
+                          onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
+                          child: Semantics(label: actionSemanticLabel(context.tr('learnMore'), title), child: ExcludeSemantics(child: Text(context.tr('learnMore')))),
                         ),
-                        CompactShareButton(
-                          key: ValueKey('newsShare-${alert.id}'),
-                          title: title,
-                          onTap: () => shareCardText(context, title: title, text: newsShareText()),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
                 ]),
               ),
             ]),

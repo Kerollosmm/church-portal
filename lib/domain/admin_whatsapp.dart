@@ -417,7 +417,7 @@ WhatsAppLaunchCheck checkWhatsAppShareUri(
   String text, {
   int maxLength = kWhatsAppSafeUriLength,
 }) {
-  final uri = whatsappShareUri(title: '', path: '/', text: text);
+  final uri = whatsappShareUri(title: '', path: '/', text: text, maxUriLength: null);
   final encoded = uri.toString();
   return WhatsAppLaunchCheck(
     uri: uri,
