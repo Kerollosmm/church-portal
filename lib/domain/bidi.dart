@@ -70,3 +70,21 @@ String isolatePhoneNumbersInText(String text, {required bool isRtl}) {
     return '\u2066${m.group(2)!}\u2069';
   });
 }
+
+final RegExp _embeddedProseNumeralRe = RegExp(
+  r'(\u2066[^\u2069]*\u2069|https?://\S+|www\.\S+|\S+@\S+\.\S+)|([0-9٠-٩۰-۹]+(?:[:/\-–—.,][0-9٠-٩۰-۹]+)*)',
+  caseSensitive: false,
+);
+
+/// Standardizes embedded numerals in RTL prose to Western ASCII digits (`0–9`)
+/// wrapped in Unicode Left-to-Right Isolate (`\u2066`…`\u2069`) marks while
+/// keeping surrounding Arabic prose RTL and leaving URLs, emails, and
+/// already-isolated spans intact.
+String isolateWesternNumeralsInText(String text, {required bool isRtl}) {
+  if (!isRtl || text.isEmpty) return text;
+  return text.replaceAllMapped(_embeddedProseNumeralRe, (m) {
+    final passthrough = m.group(1);
+    if (passthrough != null) return passthrough;
+    return formatWesternBidi(m.group(2)!);
+  });
+}

@@ -9,6 +9,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/bidi.dart';
+import '../../domain/booking_policy.dart';
 import '../../domain/custom_content.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
@@ -17,6 +18,7 @@ import '../../domain/models.dart';
 import '../../domain/reminders.dart' show isoDate;
 import '../../domain/season_verses.dart';
 import '../../domain/share.dart';
+import '../../state/contact_providers.dart' show contactSettingsProvider;
 import '../../state/providers.dart';
 import '../widgets/a11y.dart';
 import '../widgets/cards.dart';
@@ -814,8 +816,10 @@ class _Hero extends ConsumerWidget {
 
     return ConstrainedBox(
       key: const Key('homeHero'),
-      // Room under the content for the church rising from the mist.
-      constraints: BoxConstraints(minHeight: wide ? 780 : (narrow ? 700 : 760)),
+      // Room under the content for the church rising from the mist; compact on
+      // narrow mobile viewports so TopEventCard / NextMassCard surface above
+      // or peeking at the initial fold.
+      constraints: BoxConstraints(minHeight: wide ? 780 : (narrow ? 460 : 760)),
       child: Stack(children: [
         Positioned.fill(
           child: HeroStage(
@@ -844,7 +848,7 @@ class _Hero extends ConsumerWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(pad, wide ? 32 : (narrow ? 20 : 36), pad, wide ? 120 : (narrow ? 76 : 120)),
+              padding: EdgeInsets.fromLTRB(pad, wide ? 32 : (narrow ? 20 : 36), pad, wide ? 120 : (narrow ? 40 : 120)),
               child: SizedBox(width: double.infinity, child: text),
             ),
           ),
@@ -1267,6 +1271,29 @@ class _QuickContacts extends ConsumerWidget {
         final pal = context.pal;
         final poster = pal.poster;
         final narrow = MediaQuery.sizeOf(context).width < 600;
+        final features = ref.watch(featuresProvider);
+        final contactEnabled = features.routeEnabled('/contact');
+        final contactFormEnabled = contactEnabled && features.enabled(Sections.contactForm);
+        final effectiveContact = contactFormEnabled
+            ? effectiveContactSettings(
+                stored: ref.watch(contactSettingsProvider).value,
+                weddingBookingOff: features.weddingBookingOff,
+                seasons: ref.watch(seasonsProvider).value ?? const <Season>[],
+                now: ref.watch(seasonsScheduleNowProvider),
+              )
+            : null;
+        final hallBookingEnabled =
+            effectiveContact != null && effectiveContact.visible.any((c) => c.isBooking);
+        final actionStyle = OutlinedButton.styleFrom(
+          foregroundColor: pal.primary,
+          backgroundColor: pal.dark ? pal.primary.withValues(alpha: 0.14) : poster.parchmentSurface,
+          side: BorderSide(color: poster.goldBorder, width: 1.2),
+          minimumSize: const Size(48, 48),
+          tapTargetSize: MaterialTapTargetSize.padded,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+        );
         return PosterSurfaceCard(
           key: const Key('homeQuickContactsCard'),
           variant: PosterSurfaceVariant.parchment,
@@ -1316,27 +1343,45 @@ class _QuickContacts extends ConsumerWidget {
                   for (final p in s.phones.take(3)) PhoneRow(phone: p),
                 ],
               ),
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: OutlinedButton.icon(
-                    onPressed: () => context.go('/contact'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: pal.primary,
-                      backgroundColor: pal.dark ? pal.primary.withValues(alpha: 0.14) : poster.parchmentSurface,
-                      side: BorderSide(color: poster.goldBorder, width: 1.2),
-                      minimumSize: const Size(48, 48),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                      shape: const StadiumBorder(),
-                      textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+              if (contactEnabled)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (hallBookingEnabled)
+                          FilledButton.icon(
+                            key: const Key('quickBookHallButton'),
+                            onPressed: () => context.go('/contact?category=halls'),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                              tapTargetSize: MaterialTapTargetSize.padded,
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                              shape: const StadiumBorder(),
+                              textStyle: const TextStyle(
+                                fontFamily: AppFonts.body,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            icon: const ExcludeSemantics(child: Icon(Icons.event_available_rounded, size: 17)),
+                            label: Text(context.tr('bookHall')),
+                          ),
+                        OutlinedButton.icon(
+                          onPressed: () => context.go('/contact'),
+                          style: actionStyle,
+                          iconAlignment: IconAlignment.end,
+                          icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
+                          label: Text(context.tr('contact')),
+                        ),
+                      ],
                     ),
-                    iconAlignment: IconAlignment.end,
-                    icon: const ExcludeSemantics(child: Icon(Icons.arrow_forward_rounded, size: 17)),
-                    label: Text(context.tr('contact')),
                   ),
                 ),
-              ),
             ],
           ),
         );
