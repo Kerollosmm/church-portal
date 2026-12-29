@@ -180,19 +180,11 @@ class _NewsPageState extends ConsumerState<NewsPage> {
     if (_loadMoreError) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: Space.m),
-        child: PosterSurfaceCard(
-          variant: PosterSurfaceVariant.parchment,
-          child: Column(children: [
-            Text(context.tr('newsLoadMoreError'), style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w600)),
-            const SizedBox(height: Space.s),
-            OutlinedButton.icon(
-              key: const Key('newsLoadMoreRetry'),
-              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-              onPressed: _loadMore,
-              icon: const Icon(Icons.refresh_rounded),
-              label: Text(context.tr('retry')),
-            ),
-          ]),
+        child: PosterStateCard.error(
+          key: const Key('newsLoadMoreErrorState'),
+          message: context.tr('newsLoadMoreError'),
+          retryLabel: context.tr('retry'),
+          onRetry: _loadMore,
         ),
       );
     }
@@ -347,7 +339,10 @@ class _NewsCard extends StatelessWidget {
                 image: alert.image,
                 size: 48,
                 label: title,
-                placeholder: Icon(Icons.campaign_rounded, color: badgeColor),
+                placeholder: _NewsLeadEmblem(
+                  key: Key('newsLeadPlaceholder-${alert.id}'),
+                  accentColor: badgeColor,
+                ),
               ),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -359,7 +354,7 @@ class _NewsCard extends StatelessWidget {
                           PosterStatusBadge(label: badgeText, tone: badgeTone),
                           if (date != null)
                             Text(
-                              posterIsolateBidi(formatDate(date, arabic: context.isAr)),
+                              formatDate(date, arabic: context.isAr),
                               style: TextStyle(fontSize: 12, color: pal.muted),
                             ),
                         ]),
@@ -382,13 +377,13 @@ class _NewsCard extends StatelessWidget {
                   if (body.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(body, style: TextStyle(height: 1.5, color: pal.ink))),
                   if (link != null)
                     Padding(
-                      padding: const EdgeInsets.only(top: 4),
+                      padding: const EdgeInsets.only(top: Space.s),
                       child: Align(
                         alignment: AlignmentDirectional.centerEnd,
-                        child: TextButton(
-                          style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.dark && !isPast ? pal.alert : null),
-                          onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
-                          child: Semantics(label: actionSemanticLabel(context.tr('learnMore'), title), child: ExcludeSemantics(child: Text(context.tr('learnMore')))),
+                        child: _NewsLearnMoreButton(
+                          key: Key('newsLearnMore-${alert.id}'),
+                          link: link,
+                          title: title,
                         ),
                       ),
                     ),
@@ -397,6 +392,65 @@ class _NewsCard extends StatelessWidget {
             ]),
           ),
         ]),
+      ),
+    );
+  }
+}
+
+class _NewsLeadEmblem extends StatelessWidget {
+  final Color accentColor;
+  const _NewsLeadEmblem({super.key, required this.accentColor});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    final bg = Color.alphaBlend(
+      poster.gold.withValues(alpha: pal.dark ? 0.16 : 0.12),
+      poster.parchmentSurface,
+    );
+    return Container(
+      width: 48,
+      height: 48,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: bg,
+        border: Border.all(color: poster.goldBorder.withValues(alpha: 0.8), width: kPosterBorderWidth),
+      ),
+      child: Icon(Icons.campaign_rounded, size: 22, color: readableOn(accentColor, [bg])),
+    );
+  }
+}
+
+class _NewsLearnMoreButton extends StatelessWidget {
+  final String link;
+  final String title;
+  const _NewsLearnMoreButton({super.key, required this.link, required this.title});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    final label = context.tr('learnMore');
+    final bg = poster.parchmentSurface;
+    final fg = readableOn(pal.primary, [bg]);
+    return OutlinedButton.icon(
+      onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: fg,
+        backgroundColor: bg,
+        side: BorderSide(color: poster.goldBorder.withValues(alpha: 0.85), width: 1.2),
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13.5),
+      ),
+      iconAlignment: IconAlignment.end,
+      icon: const ExcludeSemantics(child: Icon(Icons.chevron_right_rounded, size: 18)),
+      label: Semantics(
+        label: actionSemanticLabel(label, title),
+        child: ExcludeSemantics(child: Text(label)),
       ),
     );
   }
