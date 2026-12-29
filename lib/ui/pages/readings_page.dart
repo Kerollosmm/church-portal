@@ -455,6 +455,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     }
   }
 
+  bool _onScrollMetricsNotification(ScrollMetricsNotification n) {
+    if (_selectedTab != 0 || n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    _updateScrollProgress(n.metrics);
+    return false;
+  }
+
   bool _onScrollNotification(ScrollUpdateNotification n) {
     if (_selectedTab != 0 || n.metrics.axis != Axis.vertical) return false;
     _updateScrollProgress(n.metrics);
@@ -1831,9 +1837,11 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
     final isToday = _currentIso == todayIso;
 
-    return NotificationListener<ScrollUpdateNotification>(
-      onNotification: _onScrollNotification,
-      child: CustomScrollView(
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: _onScrollMetricsNotification,
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: _onScrollNotification,
+        child: CustomScrollView(
         key: _scrollViewKey,
         controller: _scrollController,
         scrollCacheExtent: ScrollCacheExtent.pixels(500),
@@ -1922,6 +1930,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

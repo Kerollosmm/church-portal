@@ -371,6 +371,41 @@ void _registerScrollProgressTests() {
     expect(fillRect.left, closeTo(trackRect.left, 1.0));
     expect(fillRect.right, lessThan(trackRect.right));
   });
+
+  _registerScrollMetricsRefreshTest();
+}
+
+void _registerScrollMetricsRefreshTest() {
+  testWidgets('scroll-progress hairline refreshes when font size increases without scrolling', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'church_portal_readings_2026-12-23': jsonEncode(_longMultiSectionFixture('2026-12-23')),
+    });
+
+    await _pumpPage(tester);
+
+    final scrollView = find.byType(CustomScrollView);
+    final fill = find.byKey(const Key('readingsScrollProgressFill'));
+    await tester.drag(scrollView, const Offset(0, -600));
+    await tester.pumpAndSettle();
+
+    final before = tester.widget<FractionallySizedBox>(fill).widthFactor ?? 0.0;
+    expect(before, greaterThan(0.0));
+    expect(before, lessThan(1.0));
+
+    await tester.tap(find.byKey(const Key('fontSizePlus')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('fontSizePlus')));
+    await tester.pumpAndSettle();
+
+    final after = tester.widget<FractionallySizedBox>(fill).widthFactor ?? 0.0;
+    final position = Scrollable.of(tester.element(find.byKey(const Key('readingsJumpBar')))).position;
+    final expected = position.maxScrollExtent <= 0.0
+        ? 0.0
+        : (position.pixels / position.maxScrollExtent).clamp(0.0, 1.0);
+    expect(after, lessThan(before));
+    expect(after, closeTo(expected, 0.005));
+    expect(tester.takeException(), isNull);
+  });
 }
 
 void _registerFooterTests() {
