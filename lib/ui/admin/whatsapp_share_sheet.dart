@@ -16,33 +16,43 @@ import 'admin_strings.dart';
 @visibleForTesting
 Future<bool> Function(String url)? debugLaunchAdminWhatsAppUrl;
 
+/// Inputs describing an admin document checked for pre-share warnings.
+typedef AdminDocShareWarningInput = ({
+  String collection,
+  Map<String, dynamic> data,
+  FeatureSettings features,
+  DateTime nowCairo,
+  bool unsaved,
+  bool? isHiddenOverride,
+});
+
 /// Builds non-blocking pre-share warning messages for an admin document in
 /// Document Editor or Collection List.
 List<String> adminDocShareWarnings(
-  BuildContext context, {
-  required String collection,
-  required Map<String, dynamic> data,
-  required FeatureSettings features,
-  required DateTime nowCairo,
-  bool unsaved = false,
-  bool? isHiddenOverride,
-}) {
+  BuildContext context,
+  AdminDocShareWarningInput input,
+) {
   final warnings = <String>[];
-  if (unsaved) {
+  if (input.unsaved) {
     warnings.add(context.tr('waWarnUnsaved'));
   }
   final hiddenOrInactive =
-      (isHiddenOverride ?? (data['visible'] == false)) || data['active'] == false;
+      (input.isHiddenOverride ?? (input.data['visible'] == false)) ||
+      input.data['active'] == false;
   if (hiddenOrInactive) {
     warnings.add(context.tr('waWarnHiddenOrInactive'));
   }
-  if (isExpiredAdminDoc(collection, data, CairoTime.fromInstant(nowCairo))) {
+  if (isExpiredAdminDoc(
+    input.collection,
+    input.data,
+    CairoTime.fromInstant(input.nowCairo),
+  )) {
     warnings.add(context.tr('waWarnExpired'));
   }
-  if (collection == 'alerts') {
-    final rawLink = '${data['link'] ?? ''}'.trim();
+  if (input.collection == 'alerts') {
+    final rawLink = '${input.data['link'] ?? ''}'.trim();
     final canon = canonicalRoute(rawLink);
-    if (canon != null && !features.routeEnabled(canon)) {
+    if (canon != null && !input.features.routeEnabled(canon)) {
       warnings.add(context.tr('waWarnDisabledRoute'));
     }
   }

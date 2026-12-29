@@ -359,11 +359,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _actionGuard.runDialog(() async {
         final warnings = adminDocShareWarnings(
           context,
-          collection: def.name,
-          data: d.data,
-          features: _features,
-          nowCairo: _now(),
-          isHiddenOverride: hidden,
+          (
+            collection: def.name,
+            data: d.data,
+            features: _features,
+            nowCairo: _now(),
+            unsaved: false,
+            isHiddenOverride: hidden,
+          ),
         );
         await showAdminWhatsAppShareSheet(
           context,

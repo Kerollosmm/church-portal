@@ -1185,11 +1185,14 @@ class DocEditorState extends State<DocEditor> {
         final latestDraft = _draftSeason(latest);
         final warnings = adminDocShareWarnings(
           context,
-          collection: 'seasons',
-          data: latest,
-          features: _liveFeatures,
-          nowCairo: now,
-          unsaved: _dirty,
+          (
+            collection: 'seasons',
+            data: latest,
+            features: _liveFeatures,
+            nowCairo: now,
+            unsaved: _dirty,
+            isHiddenOverride: null,
+          ),
         );
         await showAdminWhatsAppShareSheet(
           context,
@@ -5414,11 +5417,14 @@ class DocEditorState extends State<DocEditor> {
         final collected = collect();
         final warnings = adminDocShareWarnings(
           context,
-          collection: def.name,
-          data: collected,
-          features: _liveFeatures,
-          nowCairo: _wsNow(),
-          unsaved: _dirty,
+          (
+            collection: def.name,
+            data: collected,
+            features: _liveFeatures,
+            nowCairo: _wsNow(),
+            unsaved: _dirty,
+            isHiddenOverride: null,
+          ),
         );
         await showAdminWhatsAppShareSheet(
           context,
