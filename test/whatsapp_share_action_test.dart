@@ -471,8 +471,12 @@ void main() {
         _rtlTestApp(const ReadingsPage(dateIso: '2026-11-08', initialTab: 'verse'), overrides: overrides, textScale: 1.3),
       );
       await tester.pumpAndSettle();
-      final verseWa = find.byKey(const Key('verseWhatsappShare'));
-      _expectTouchTargetAndArabicSemantics(tester, verseWa);
+      final verseWa = find.byKey(const Key('dailyVerseWhatsappButton'));
+      expect(verseWa, findsOneWidget);
+      final verseWaSize = tester.getSize(verseWa);
+      expect(verseWaSize.width, greaterThanOrEqualTo(48));
+      expect(verseWaSize.height, greaterThanOrEqualTo(48));
+      expect(tester.getSemantics(verseWa).label, contains('واتساب'));
       await tester.tap(verseWa);
       await tester.pump();
       expect(launched, hasLength(4));

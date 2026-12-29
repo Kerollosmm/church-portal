@@ -193,17 +193,20 @@ void main() {
     expect(prevIconLtr.textDirection, TextDirection.ltr);
   });
 
-  testWidgets('Daily Verse tab exposes direct 1-tap WhatsApp share alongside overflow menu actions', (tester) async {
+  testWidgets('Daily Verse tab exposes direct Share/WhatsApp/Copy on card while keeping overflow menu actions',
+      (tester) async {
     await tester.pumpWidget(_buildReadingsApp(locale: const Locale('ar'), initialTab: 'verse'));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('dailyVerseCard')), findsOneWidget);
-    expect(find.byKey(const Key('verseWhatsappShare')), findsOneWidget);
-    expect(find.byKey(const Key('verseCardShareButton')), findsOneWidget);
+    expect(find.byKey(const Key('dailyVerseShareButton')), findsOneWidget);
+    expect(find.byKey(const Key('dailyVerseWhatsappButton')), findsOneWidget);
+    expect(find.byKey(const Key('dailyVerseCopyButton')), findsOneWidget);
     await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('readingsWhatsappShare')), findsOneWidget);
-    expect(find.byKey(const Key('shareReadingButton')), findsOneWidget);
+    final menu = find.byKey(const Key('readingsMoreMenu'));
+    expect(find.descendant(of: menu, matching: find.byIcon(Icons.chat_rounded)), findsOneWidget);
+    expect(find.descendant(of: menu, matching: find.byIcon(Icons.share_rounded)), findsOneWidget);
   });
 
   testWidgets('jump bar chips are >= 44dp tall, show end-edge fade on overflow, and clear jumped headings',
