@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:church_portal/core/install_env.dart';
@@ -173,6 +174,48 @@ void main() {
       expect(payload, contains('مز \u206627: 1\u2069'));
       expect(payload, contains(parish));
       expect(payload, endsWith('$kCanonicalOrigin/readings/2026-11-08?tab=verse'));
+    });
+
+    test('truncates long two-paragraph verse while preserving ref, parishName, URL, and body blank lines', () {
+      const parish = 'كنيسة مكسيموس ودوماديوس';
+      final longFirstPara = List.filled(35, 'الرب نوري وخلاصي ممن أخاف الرب حصن حياتي ممن أرتعب').join(' ');
+      final secondPara = List.filled(10, 'وإن نزل عليّ جيش لا يخاف قلبي').join(' ');
+      final twoParaOverBudgetFirst = formatVerseShareText(
+        verse: '$longFirstPara\n\n$secondPara',
+        ref: 'مز ٢٧: ١-٣',
+        parishName: parish,
+        path: '/readings/2026-11-08?tab=verse',
+      );
+      final uri1 = whatsappShareUri(
+        title: '',
+        text: twoParaOverBudgetFirst,
+        parishName: parish,
+        path: '/readings/2026-11-08?tab=verse',
+      );
+      expect(uri1.toString().length, lessThanOrEqualTo(kWhatsAppSafeUriLength));
+      final payload1 = uri1.queryParameters['text']!;
+      expect(payload1, startsWith('«'));
+      expect(payload1, contains('…»\nمز \u206627: 1-3\u2069\n$parish\n$kCanonicalOrigin/readings/2026-11-08?tab=verse'));
+
+      // When the first paragraph fits and truncation lands inside the second paragraph,
+      // the blank line between paragraphs must be preserved.
+      const shortFirstPara = 'الرب نوري وخلاصي ممن أخاف.';
+      final twoParaCutInSecond = formatVerseShareText(
+        verse: '$shortFirstPara\n\n$longFirstPara',
+        ref: 'مز ٢٧: ١-٣',
+        parishName: parish,
+        path: '/readings/2026-11-08?tab=verse',
+      );
+      final uri2 = whatsappShareUri(
+        title: '',
+        text: twoParaCutInSecond,
+        parishName: parish,
+        path: '/readings/2026-11-08?tab=verse',
+      );
+      expect(uri2.toString().length, lessThanOrEqualTo(kWhatsAppSafeUriLength));
+      final payload2 = uri2.queryParameters['text']!;
+      expect(payload2, startsWith('«$shortFirstPara\n\n'));
+      expect(payload2, contains('…»\nمز \u206627: 1-3\u2069\n$parish\n$kCanonicalOrigin/readings/2026-11-08?tab=verse'));
     });
   });
 
@@ -777,6 +820,104 @@ void main() {
         webSharePayload(title: 'آية اليوم', text: '«كُنْ أَمِينًا»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings'),
         {'title': 'آية اليوم', 'text': '«كُنْ أَمِينًا»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings'},
       );
+    });
+
+    testWidgets('shareParishName applies bilingual fallback in Arabic and English before appShort', (tester) async {
+      late String arFallback;
+      late String arEmpty;
+      late String enFallback;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Builder(
+            builder: (context) {
+              arFallback = shareParishName(
+                context,
+                const ChurchSettings(nameAr: '   ', nameEn: 'St. Maximus Parish', addressAr: '', addressEn: ''),
+              );
+              arEmpty = shareParishName(
+                context,
+                const ChurchSettings(nameAr: '  ', nameEn: '', addressAr: '', addressEn: ''),
+              );
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(arFallback, 'St. Maximus Parish');
+      expect(arEmpty, 'كنيسة مكسيموس ودوماديوس');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Builder(
+            builder: (context) {
+              enFallback = shareParishName(
+                context,
+                const ChurchSettings(nameAr: 'كنيسة مكسيموس', nameEn: '  ', addressAr: '', addressEn: ''),
+              );
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(enFallback, 'كنيسة مكسيموس');
+    });
+
+    testWidgets('ReadingsPage passage copy/share updates parish name when settingsProvider emits later', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings),
+      });
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      final settingsCtrl = StreamController<ChurchSettings>.broadcast();
+      addTearDown(settingsCtrl.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            installEnvProvider.overrideWithValue(_FakeEnv()),
+            settingsProvider.overrideWith(
+              () => HydratedStreamNotifier<ChurchSettings>.fromStream((_) => settingsCtrl.stream),
+            ),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const Scaffold(body: ReadingsPage(dateIso: '2026-11-08')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Settings emit after initial build -> ReadingsPage must rebuild and refresh passage payload.
+      const updatedParish = 'كنيسة القديسين مكسيموس ودوماديوس بالعصافرة';
+      settingsCtrl.add(const ChurchSettings(nameAr: updatedParish, nameEn: 'St. Maximus', addressAr: '', addressEn: ''));
+      await tester.pumpAndSettle();
+
+      final passage = find.textContaining('أنا الكرمة الحقيقية وأبي الكرام.');
+      expect(passage, findsOneWidget);
+      await tester.ensureVisible(passage);
+      await tester.longPress(passage);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('نسخ'));
+      await tester.pumpAndSettle();
+
+      expect(copied, hasLength(1));
+      expect(copied.single, contains(updatedParish));
+      expect(tester.takeException(), isNull);
     });
   });
 }

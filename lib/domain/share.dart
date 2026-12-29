@@ -139,41 +139,75 @@ String _fitBodyToUriBudget(
   return '$clean…$closingQuote';
 }
 
-bool _isParishOrSignature(String tail, String cleanParish) =>
-    (cleanParish.isNotEmpty && tail == cleanParish) ||
-    (tail.length <= 120 && !tail.contains('\n'));
-
-bool _isCompactTrailingRef(List<String> segments, String sep) =>
-    sep == '\n' &&
-    segments.length >= 2 &&
-    segments.first.length > segments.last.length &&
-    segments.last.length <= 80 &&
-    !segments.last.contains('\n');
-
-List<String> _extractShareFooter(
-  List<String> segments, {
-  required String sep,
-  required String cleanParish,
-}) {
-  if (segments.isEmpty || !_isHttpUrl(segments.last)) return <String>[];
-  final footer = <String>[segments.removeLast()];
-  if (segments.length >= 2 && _isParishOrSignature(segments.last, cleanParish)) {
-    footer.insert(0, segments.removeLast());
+int _trimTrailingBlankLines(List<String> lines) {
+  var count = 0;
+  while (lines.isNotEmpty && lines.last.trim().isEmpty) {
+    lines.removeLast();
+    count++;
   }
-  if (_isCompactTrailingRef(segments, sep)) {
-    footer.insert(0, segments.removeLast());
-  }
-  return footer;
+  return count;
 }
 
-String _extractShareHeader(List<String> segments) {
-  if (segments.length < 2) return '';
-  final first = segments.first;
-  final looksLikeHeader = first.length <= 160 &&
+bool _hasEarlierNonEmptyLine(List<String> lines) =>
+    lines.length >= 2 && lines.take(lines.length - 1).any((l) => l.trim().isNotEmpty);
+
+String _lastNonEmptyLineBeforeTail(List<String> lines) =>
+    lines.take(lines.length - 1).lastWhere((l) => l.trim().isNotEmpty, orElse: () => '').trim();
+
+bool _isQuotedLine(String line) =>
+    line.startsWith('«') ||
+    line.endsWith('»') ||
+    line.startsWith('"') ||
+    line.endsWith('"');
+
+bool _isParishOrSignature(String tail, String cleanParish) =>
+    (cleanParish.isNotEmpty && tail == cleanParish) ||
+    (tail.length <= 120 && !tail.contains('\n') && !_isQuotedLine(tail));
+
+bool _isCompactTrailingRef(List<String> lines, String footerSep) {
+  if (footerSep != '\n' || !_hasEarlierNonEmptyLine(lines)) return false;
+  final tail = lines.last.trim();
+  if (tail.isEmpty || tail.length > 80 || _isQuotedLine(tail)) return false;
+  final prev = _lastNonEmptyLineBeforeTail(lines);
+  return prev.endsWith('»') || prev.endsWith('"') || lines.first.trim().length > tail.length;
+}
+
+({String remaining, List<String> footer, String footerSep}) _extractShareFooter(
+  String trimmed, {
+  required String cleanParish,
+}) {
+  final lines = trimmed.split('\n');
+  if (lines.isEmpty || !_isHttpUrl(lines.last.trim())) {
+    return (remaining: trimmed, footer: const <String>[], footerSep: '');
+  }
+  final footer = <String>[lines.removeLast().trim()];
+  final footerSep = _trimTrailingBlankLines(lines) > 0 ? '\n\n' : '\n';
+  if (_hasEarlierNonEmptyLine(lines) && _isParishOrSignature(lines.last.trim(), cleanParish)) {
+    footer.insert(0, lines.removeLast().trim());
+    _trimTrailingBlankLines(lines);
+  }
+  if (_isCompactTrailingRef(lines, footerSep)) {
+    footer.insert(0, lines.removeLast().trim());
+    _trimTrailingBlankLines(lines);
+  }
+  return (remaining: lines.join('\n').trim(), footer: footer, footerSep: footerSep);
+}
+
+({String header, String body, String headerSep}) _splitShareHeader(String remaining) {
+  if (remaining.isEmpty) return (header: '', body: '', headerSep: '');
+  final sep = remaining.contains('\n\n') ? '\n\n' : '\n';
+  final idx = remaining.indexOf(sep);
+  if (idx < 0) return (header: '', body: remaining, headerSep: '');
+  final first = remaining.substring(0, idx).trim();
+  final rest = remaining.substring(idx + sep.length).trim();
+  final looksLikeHeader = rest.isNotEmpty &&
+      first.length <= 160 &&
       !first.contains('\n') &&
       !first.startsWith('«') &&
       !first.startsWith('"');
-  return looksLikeHeader ? segments.removeAt(0) : '';
+  return looksLikeHeader
+      ? (header: first, body: rest, headerSep: sep)
+      : (header: '', body: remaining, headerSep: '');
 }
 
 (String, String) _stripClosingBodyQuote(String body) {
@@ -248,22 +282,14 @@ String truncateWhatsAppShareText(
     return trimmed;
   }
 
-  final sep = trimmed.contains('\n\n') ? '\n\n' : '\n';
-  final segments = trimmed
-      .split(sep)
-      .map((s) => s.trim())
-      .where((s) => s.isNotEmpty)
-      .toList();
-
-  final footer = _extractShareFooter(
-    segments,
-    sep: sep,
+  final (:remaining, :footer, :footerSep) = _extractShareFooter(
+    trimmed,
     cleanParish: parishName?.trim() ?? '',
   );
-  final header = _extractShareHeader(segments);
-  final (body, closingQuote) = _stripClosingBodyQuote(segments.join(sep));
-  final suffix = footer.isEmpty ? '' : '$sep${footer.join(sep)}';
-  final prefix = header.isEmpty ? '' : '$header$sep';
+  final (:header, body: rawBody, :headerSep) = _splitShareHeader(remaining);
+  final (body, closingQuote) = _stripClosingBodyQuote(rawBody);
+  final suffix = footer.isEmpty ? '' : '$footerSep${footer.join(footerSep)}';
+  final prefix = header.isEmpty ? '' : '$header$headerSep';
 
   final fitted = _fitShareBody(
     body: body,
@@ -274,11 +300,12 @@ String truncateWhatsAppShareText(
   );
   if (fitted.isNotEmpty) return fitted;
 
+  final fallbackSep = footerSep.isNotEmpty ? footerSep : (headerSep.isNotEmpty ? headerSep : '\n');
   return _fallbackTruncatedShare(
     trimmed: trimmed,
     header: header,
     footer: footer,
-    sep: sep,
+    sep: fallbackSep,
     maxUriLength: maxUriLength,
   );
 }
