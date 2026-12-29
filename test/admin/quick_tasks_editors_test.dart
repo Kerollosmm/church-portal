@@ -118,16 +118,19 @@ Future<void> _testBannerEditorPreviewAndWhatsApp(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   await _tapKey(tester, const Key('banner-copy-whatsapp'));
+  final copiedOnOpen = copied;
+  await _tapKey(tester, const Key('wa-sheet-copy-btn'));
   expect(
     {
       'previewText': find.descendant(
         of: find.byKey(const ValueKey('banner-mobile-preview')),
         matching: find.text('قداس العيد غدًا السابعة صباحًا'),
       ).evaluate().length,
+      'copiedOnOpen': copiedOnOpen,
       'copiedHasText': copied?.contains('قداس العيد غدًا السابعة صباحًا') == true,
       'copiedHasWaLink': copied?.contains('/mass-schedule?src=wa') == true,
     },
-    {'previewText': 1, 'copiedHasText': true, 'copiedHasWaLink': true},
+    {'previewText': 1, 'copiedOnOpen': null, 'copiedHasText': true, 'copiedHasWaLink': true},
   );
 }
 
