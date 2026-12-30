@@ -521,48 +521,50 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     required List<int> leads,
     required int availMask,
   }) {
-    return Column(
-      children: [
-        for (final (i, lead) in leads.indexed)
-          Builder(builder: (context) {
-            final availability = _availabilityAt(availMask, i);
-            final unavailable = availability != _LeadAvailability.available;
-            // ignore: deprecated_member_use
-            return RadioListTile<int>(
-              value: lead,
-              // ignore: deprecated_member_use
-              groupValue: _selectedLead,
-              title: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      leadLabel(lead, context.isAr ? 'ar' : 'en'),
-                      style: TextStyle(color: unavailable ? pal.muted : pal.ink),
-                    ),
-                  ),
-                  if (availability == _LeadAvailability.past) ...[
-                    const SizedBox(width: 8),
+    return RadioGroup<int>(
+      groupValue: _selectedLead,
+      onChanged: (v) {
+        if (!_enabling) setState(() => _selectedLead = v);
+      },
+      child: Column(
+        children: [
+          for (final (i, lead) in leads.indexed)
+            Builder(builder: (context) {
+              final availability = _availabilityAt(availMask, i);
+              final unavailable = availability != _LeadAvailability.available;
+              return RadioListTile<int>(
+                value: lead,
+                enabled: !_enabling && !unavailable,
+                title: Row(
+                  children: [
                     Flexible(
                       child: Text(
-                        context.tr('remindLeadPast'),
-                        style: TextStyle(fontSize: 12, color: pal.muted),
+                        leadLabel(lead, context.isAr ? 'ar' : 'en'),
+                        style: TextStyle(color: unavailable ? pal.muted : pal.ink),
                       ),
                     ),
+                    if (availability == _LeadAvailability.past) ...[
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          context.tr('remindLeadPast'),
+                          style: TextStyle(fontSize: 12, color: pal.muted),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-              ),
-              subtitle: availability == _LeadAvailability.webTooSoon
-                  ? Text(
-                      context.tr('remindLeadWebTooSoon'),
-                      style: TextStyle(fontSize: 12, color: pal.muted, height: 1.4),
-                    )
-                  : null,
-              activeColor: pal.primary,
-              // ignore: deprecated_member_use
-              onChanged: (_enabling || unavailable) ? null : (v) => setState(() => _selectedLead = v),
-            );
-          }),
-      ],
+                ),
+                subtitle: availability == _LeadAvailability.webTooSoon
+                    ? Text(
+                        context.tr('remindLeadWebTooSoon'),
+                        style: TextStyle(fontSize: 12, color: pal.muted, height: 1.4),
+                      )
+                    : null,
+                activeColor: pal.primary,
+              );
+            }),
+        ],
+      ),
     );
   }
 

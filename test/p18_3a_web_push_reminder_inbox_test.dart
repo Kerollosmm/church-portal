@@ -778,8 +778,7 @@ void main() {
       final radios = tester.widgetList<RadioListTile<int>>(find.byType(RadioListTile<int>));
       expect(radios, isNotEmpty);
       for (final r in radios) {
-        // ignore: deprecated_member_use
-        expect(r.onChanged, isNull);
+        expect(r.enabled, isFalse);
       }
 
       // Dismiss sheet before permission resolves -> must not throw, save, or show failure snackbar
