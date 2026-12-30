@@ -4,6 +4,7 @@ import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
+import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/revisions.dart' show revisionDeleteField;
@@ -649,13 +650,14 @@ Future<void> showSeasonWorkspacePreview(
   required DateTime now,
   DateTime? liveEnd,
 }) {
+  final cairoNow = CairoTime.fromInstant(now);
   final previewSeason = _activePreviewSeason(draftSeason);
   final liturgies = [for (final d in linkedServices) if (!isSoftDeleted(d.data)) Liturgy.fromMap(d.id, d.data)].where((l) => l.visible).toList();
   final seasons = [previewSeason, for (final d in existingSeasons) if (!isSoftDeleted(d.data) && d.id != previewSeason.id) Season.fromMap(d.id, d.data)];
   final plan = planWorkspaceSave(
     previewSeason,
     request,
-    WorkspaceSaveContext(seasonPayload: const {}, now: now, seasonTheme: features.occasions.themeForSeason(previewSeason.key), liveEnd: liveEnd),
+    WorkspaceSaveContext(seasonPayload: const {}, now: cairoNow, seasonTheme: features.occasions.themeForSeason(previewSeason.key), liveEnd: liveEnd),
   );
   final staged = SeasonPreset.fromMap(plan.docs['settings/features']?['seasonPreset']);
   final previewFeatures = staged == null ? features : features.withSeasonPreset(staged);
@@ -664,7 +666,7 @@ Future<void> showSeasonWorkspacePreview(
     isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => DeferredDateLocalizationsScope(
-      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: previewFeatures, initialDate: previewSeason.startsAt, now: now),
+      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: previewFeatures, initialDate: previewSeason.startsAt, now: cairoNow),
     ),
   );
 }

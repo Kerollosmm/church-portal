@@ -105,6 +105,8 @@ void _registerSimulatedTimeGroup() {
   testWidgets('the unannounced badge is judged at the simulated moment, not at real now', _testUnannouncedAtSimInstant);
   testWidgets('effective feature pills follow a staged preset inside its window', _testStagedFeaturePills);
   testWidgets('a next service on a future Cairo day shows its formatted date (#289)', _testFutureDayNextDate);
+  testWidgets('normalizes EET (UTC+2) and EEST (UTC+3) UTC midnight-start initialDate and now to Cairo time', _testUtcMidnightStartCairoTime);
+  testWidgets('preserves local date-only initialDate while converting UTC now to Cairo time', _testLocalDateOnlyPreserved);
   testWidgets('lays out without overflow at 320/400/1400 px RTL & LTR, including 200% text', _testResponsiveWidths);
 }
 
@@ -469,6 +471,7 @@ void _registerVisualSummaryGroup() {
   testWidgets('renders /media/... and https:// PDF buttons >= 48x48 and hides malformed or empty links', _testProgramPdfLinks);
   testWidgets('reflects active and expired/off live-stream banner state including staged preset live URL', _testLiveStreamSummary);
   testWidgets('preserves PR #438 unsaved-draft live preview through showSeasonWorkspacePreview', _testWorkspaceDraftPreview);
+  testWidgets('showSeasonWorkspacePreview normalizes UTC draft startsAt and UTC now across EEST midnight', _testWorkspaceUtcMidnightPreview);
 }
 
 void _expectSwatchesMatch(WidgetTester tester, ThemePalette expected) {
@@ -888,4 +891,158 @@ Future<void> _testWorkspaceDraftPreview(WidgetTester tester) async {
   expect(find.byKey(const Key('preview-summary-live-active')), findsOneWidget);
   expect(find.byKey(const ValueKey('preview-pdf-draft-kiahk')), findsOneWidget);
   expect(find.textContaining('تسبحة كيهك'), findsWidgets);
+}
+
+class _MidnightStartCase {
+  final Season season;
+  final DateTime initialDate;
+  final DateTime nowUtc;
+  final DateTime expectedCairoDay;
+  final String expectedCairoHm;
+  final String rejectedUtcHm;
+
+  const _MidnightStartCase({
+    required this.season,
+    required this.initialDate,
+    required this.nowUtc,
+    required this.expectedCairoDay,
+    required this.expectedCairoHm,
+    required this.rejectedUtcHm,
+  });
+}
+
+Future<void> _expectMidnightStartPreview(WidgetTester tester, _MidnightStartCase c) async {
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      key: ValueKey('preview-midnight-${c.season.id}'),
+      liturgies: const [_regular],
+      seasons: [c.season],
+      initialDate: c.initialDate,
+      now: c.nowUtc,
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  final expectedDate = formatDate(
+    cairo(c.expectedCairoDay.year, c.expectedCairoDay.month, c.expectedCairoDay.day),
+    arabic: false,
+  );
+  final dateBtn = find.byKey(const Key('preview-pick-date'));
+  final timeBtn = find.byKey(const Key('preview-pick-time'));
+
+  expect(find.descendant(of: dateBtn, matching: find.textContaining(expectedDate)), findsOneWidget);
+  expect(find.byKey(ValueKey('preview-season-${c.season.id}')), findsOneWidget);
+  expect(find.descendant(of: timeBtn, matching: find.textContaining(formatTimeLatin(c.expectedCairoHm))), findsOneWidget);
+  expect(find.descendant(of: timeBtn, matching: find.textContaining(formatTimeLatin(c.rejectedUtcHm))), findsNothing);
+}
+
+Future<void> _testUtcMidnightStartCairoTime(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  // Winter EET (UTC+2): 2026-04-05 00:00 Cairo is stored as 2026-04-04T22:00:00Z.
+  final eetCase = _MidnightStartCase(
+    season: Season(
+      id: 'eet-midnight',
+      key: 'holy_week',
+      nameAr: 'أسبوع الآلام',
+      nameEn: 'Holy Week',
+      startsAt: DateTime.utc(2026, 4, 4, 22, 0),
+      endsAt: DateTime.utc(2026, 4, 12, 21, 59),
+    ),
+    initialDate: DateTime.utc(2026, 4, 4, 22, 0),
+    nowUtc: DateTime.utc(2026, 4, 4, 22, 15),
+    expectedCairoDay: DateTime(2026, 4, 5),
+    expectedCairoHm: '00:15',
+    rejectedUtcHm: '22:15',
+  );
+  await _expectMidnightStartPreview(tester, eetCase);
+
+  // Summer EEST (UTC+3): 2026-06-25 00:00 Cairo is stored as 2026-06-24T21:00:00Z.
+  final eestCase = _MidnightStartCase(
+    season: Season(
+      id: 'eest-midnight',
+      key: 'revival_maximus',
+      nameAr: 'نهضة الصيف',
+      nameEn: 'Summer Revival',
+      startsAt: DateTime.utc(2026, 6, 24, 21, 0),
+      endsAt: DateTime.utc(2026, 7, 5, 20, 59),
+    ),
+    initialDate: DateTime.utc(2026, 6, 24, 21, 0),
+    nowUtc: DateTime.utc(2026, 6, 24, 21, 30),
+    expectedCairoDay: DateTime(2026, 6, 25),
+    expectedCairoHm: '00:30',
+    rejectedUtcHm: '21:30',
+  );
+  await _expectMidnightStartPreview(tester, eestCase);
+}
+
+Future<void> _testLocalDateOnlyPreserved(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final localCase = _MidnightStartCase(
+    season: Season(
+      id: 'local-date-only',
+      key: 'kiahk',
+      nameAr: 'موسم الخريف',
+      nameEn: 'Autumn Season',
+      startsAt: DateTime.utc(2026, 11, 5, 22, 0),
+      endsAt: DateTime.utc(2026, 11, 10, 21, 59),
+    ),
+    initialDate: DateTime(2026, 11, 6),
+    nowUtc: DateTime.utc(2026, 11, 5, 22, 45),
+    expectedCairoDay: DateTime(2026, 11, 6),
+    expectedCairoHm: '00:45',
+    rejectedUtcHm: '22:45',
+  );
+  await _expectMidnightStartPreview(tester, localCase);
+}
+
+Future<void> _testWorkspaceUtcMidnightPreview(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final draft = Season(
+    id: 'draft-eest',
+    key: 'revival_maximus',
+    nameAr: 'نهضة مسودة',
+    nameEn: 'Draft Summer Revival',
+    startsAt: DateTime.utc(2026, 6, 24, 21, 0),
+    endsAt: DateTime.utc(2026, 7, 5, 20, 59),
+    active: false,
+  );
+  await tester.pumpWidget(_wrap(
+    Builder(
+      builder: (ctx) => Center(
+        child: ElevatedButton(
+          key: const Key('open-eest-draft-preview'),
+          onPressed: () => showSeasonWorkspacePreview(
+            ctx,
+            draftSeason: draft,
+            existingSeasons: const [],
+            linkedServices: const [],
+            features: const FeatureSettings(),
+            request: const PresetRequest(options: {}),
+            now: DateTime.utc(2026, 6, 24, 21, 30),
+          ),
+          child: const Text('Open'),
+        ),
+      ),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.tap(find.byKey(const Key('open-eest-draft-preview')));
+  await tester.pumpAndSettle();
+
+  final dateBtn = find.byKey(const Key('preview-pick-date'));
+  final timeBtn = find.byKey(const Key('preview-pick-time'));
+  expect(find.descendant(of: dateBtn, matching: find.textContaining(formatDate(cairo(2026, 6, 25), arabic: false))), findsOneWidget);
+  expect(find.byKey(const ValueKey('preview-season-draft-eest')), findsOneWidget);
+  expect(find.descendant(of: timeBtn, matching: find.textContaining(formatTimeLatin('00:30'))), findsOneWidget);
+  expect(find.descendant(of: timeBtn, matching: find.textContaining(formatTimeLatin('21:30'))), findsNothing);
 }

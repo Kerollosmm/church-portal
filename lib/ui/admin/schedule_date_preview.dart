@@ -113,12 +113,13 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
   void initState() {
     super.initState();
     registerAdminStrings();
-    final now = widget.now ?? CairoTime.now();
-    final seed = widget.initialDate ?? DateTime(now.year, now.month, now.day);
-    _day = DateTime(seed.year, seed.month, seed.day);
+    final cairoNow = widget.now != null ? CairoTime.fromInstant(widget.now!) : CairoTime.now();
+    _day = widget.initialDate != null
+        ? CairoTime.calendarDate(widget.initialDate!)
+        : DateTime(cairoNow.year, cairoNow.month, cairoNow.day);
     // The simulated clock starts at the caller's moment (tests) or Cairo now,
     // so «يُقام الآن» is right on the first frame.
-    _time = TimeOfDay(hour: now.hour, minute: now.minute);
+    _time = TimeOfDay(hour: cairoNow.hour, minute: cairoNow.minute);
   }
 
   ScheduleIndex _ensureScheduleIndex() {
