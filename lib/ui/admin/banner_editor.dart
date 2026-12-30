@@ -5,6 +5,7 @@ import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/admin_serialization.dart';
 import '../../domain/admin_whatsapp.dart';
+import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart' show isSoftDeleted;
@@ -29,12 +30,14 @@ class BannerScreen extends StatefulWidget {
   final AdminBackend repo;
   final bool isOwner;
   final void Function(String sectionId)? onOpen;
+  final DateTime Function()? now;
 
   const BannerScreen({
     super.key,
     required this.repo,
     this.isOwner = true,
     this.onOpen,
+    this.now,
   });
 
   @override
@@ -43,6 +46,8 @@ class BannerScreen extends StatefulWidget {
 
 class _BannerScreenState extends State<BannerScreen> {
   List<LinkTarget> _targets = builtInLinkTargets;
+  Set<String>? _pageSlugs;
+  Set<String>? _categorySlugs;
   int _targetLoadGen = 0;
 
   @override
@@ -56,6 +61,8 @@ class _BannerScreenState extends State<BannerScreen> {
     super.didUpdateWidget(oldWidget);
     if (widget.repo != oldWidget.repo) {
       _targets = builtInLinkTargets;
+      _pageSlugs = null;
+      _categorySlugs = null;
       _loadTargets();
     }
   }
@@ -64,35 +71,57 @@ class _BannerScreenState extends State<BannerScreen> {
     final repo = widget.repo;
     final gen = ++_targetLoadGen;
     try {
+      var pagesOk = true;
+      var catsOk = true;
+      var entriesOk = true;
       final results = await Future.wait([
-        repo.getActiveOnce('pages').catchError((_) => const <AdminDoc>[]),
-        repo.getActiveOnce('categories').catchError((_) => const <AdminDoc>[]),
+        repo.getActiveOnce('pages').catchError((_) {
+          pagesOk = false;
+          return const <AdminDoc>[];
+        }),
+        repo.getActiveOnce('categories').catchError((_) {
+          catsOk = false;
+          return const <AdminDoc>[];
+        }),
+        repo.getActiveOnce('entries').catchError((_) {
+          entriesOk = false;
+          return const <AdminDoc>[];
+        }),
       ]);
       if (!mounted || gen != _targetLoadGen || widget.repo != repo) return;
-      final next = linkTargets(
-        pages: _activeTargets(results[0], 'titleAr', 'titleEn'),
-        categories: _activeTargets(results[1], 'nameAr', 'nameEn'),
+      final nowUtc = (widget.now?.call() ?? CairoTime.now()).toUtc();
+      final index = CustomContentIndex.build(
+        pages: [
+          for (final d in results[0])
+            if (!isSoftDeleted(d.data)) CustomPage.fromMap(d.id, d.data),
+        ],
+        categories: [
+          for (final d in results[1])
+            if (!isSoftDeleted(d.data)) CustomCategory.fromMap(d.id, d.data),
+        ],
+        entries: [
+          for (final d in results[2])
+            if (!isSoftDeleted(d.data)) CategoryEntry.fromMap(d.id, d.data),
+        ],
+        now: nowUtc,
       );
-      setState(() => _targets = next);
+      final next = linkTargets(
+        pages: [
+          for (final p in index.pages) (slug: p.slug, titleAr: p.titleAr, titleEn: p.titleEn),
+        ],
+        categories: [
+          for (final c in index.nonEmptyCategories) (slug: c.slug, titleAr: c.nameAr, titleEn: c.nameEn),
+        ],
+      );
+      setState(() {
+        _targets = next;
+        _pageSlugs = pagesOk ? index.publicPageSlugs : null;
+        _categorySlugs = (catsOk && entriesOk && pagesOk) ? index.publicCategorySlugs : null;
+      });
     } catch (_) {
-      // Best-effort: keep built-in link targets if pages/categories fail.
+      // Best-effort: keep built-in link targets if pages/categories/entries fail.
     }
   }
-
-  Iterable<({String slug, String titleAr, String titleEn})> _activeTargets(
-    List<AdminDoc> docs,
-    String arKey,
-    String enKey,
-  ) =>
-      [
-        for (final d in docs)
-          if (!isSoftDeleted(d.data) && d.data['visible'] != false)
-            (
-              slug: '${d.data['slug'] ?? ''}',
-              titleAr: '${d.data[arKey] ?? ''}',
-              titleEn: '${d.data[enKey] ?? ''}',
-            ),
-      ];
 
   @override
   Widget build(BuildContext context) {
@@ -126,6 +155,8 @@ class _BannerScreenState extends State<BannerScreen> {
         onClean: onClean,
         onOpen: widget.onOpen,
         targets: _targets,
+        pageSlugs: _pageSlugs,
+        categorySlugs: _categorySlugs,
         actionGuard: AdminActionGuardScope.maybeOf(context),
       ),
     );
@@ -145,6 +176,8 @@ class BannerEditor extends StatefulWidget {
   final VoidCallback? onClean;
   final void Function(String sectionId)? onOpen;
   final List<LinkTarget>? targets;
+  final Set<String>? pageSlugs;
+  final Set<String>? categorySlugs;
   final AdminActionGuard? actionGuard;
   final AdminDraftStore? draftStore;
   final String? draftUid;
@@ -162,6 +195,8 @@ class BannerEditor extends StatefulWidget {
     this.onClean,
     this.onOpen,
     this.targets,
+    this.pageSlugs,
+    this.categorySlugs,
     this.actionGuard,
     this.draftStore,
     this.draftUid,
@@ -722,9 +757,29 @@ class BannerEditorState extends State<BannerEditor>
   }
 
   Widget? _disabledLinkNotice(BuildContext context) {
-    final canon = canonicalRoute(_bannerLink.text);
-    if (canon == null || _f.routeEnabled(canon)) return null;
-    return _inlineNotice(context, key: const ValueKey('banner-link-disabled-route'), message: context.tr('bannerLinkDisabledRoute'));
+    final raw = _bannerLink.text;
+    final canon = canonicalRoute(raw);
+    if (canon == null) return null;
+    if (!_f.routeEnabled(canon)) {
+      return _inlineNotice(
+        context,
+        key: const ValueKey('banner-link-disabled-route'),
+        message: context.tr('bannerLinkDisabledRoute'),
+      );
+    }
+    final resolved = resolvePublicLink(
+      raw,
+      features: _f,
+      pageSlugs: widget.pageSlugs,
+      categorySlugs: widget.categorySlugs,
+    );
+    if (resolved != null) return null;
+    final key = canon.startsWith('/section/') ? 'bannerLinkUnavailableSection' : 'bannerLinkUnavailablePage';
+    return _inlineNotice(
+      context,
+      key: const ValueKey('banner-link-unavailable-target'),
+      message: context.tr(key),
+    );
   }
 
   Widget _inlineNotice(BuildContext context, {required Key key, required String message, Widget? action}) => Container(

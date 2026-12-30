@@ -3503,6 +3503,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final pages = needsLinks || (editDef.name == 'pages' && editDef.name != def.name)
         ? (cachedPages ?? await _read('pages'))
         : const <AdminDoc>[];
+    final entries = editDef.name == 'pages' ? await _read('entries') : const <AdminDoc>[];
     final seasonDocs = editDef.name == 'liturgies' ? await _read('seasons') : const <AdminDoc>[];
     final liturgyDocs = editDef.name == 'seasons' ? await _read('liturgies') : const <AdminDoc>[];
     // Venues / audiences (ADR-041): wait for the initial settings/features
@@ -3543,20 +3544,25 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         if (!isSoftDeleted(c.data) || c.id == currentCatId)
           (c.id, name(c, 'nameAr', 'nameEn')),
     ];
-    final previewPageSlugs = editDef.name == 'pages'
-        ? {
-            for (final p in pages)
-              if (!isSoftDeleted(p.data) && p.data['visible'] != false && '${p.data['slug'] ?? ''}'.isNotEmpty)
-                '${p.data['slug']}',
-          }
+    final previewContent = editDef.name == 'pages'
+        ? CustomContentIndex.build(
+            categories: [
+              for (final c in cats)
+                if (!isSoftDeleted(c.data)) CustomCategory.fromMap(c.id, c.data),
+            ],
+            entries: [
+              for (final e in entries)
+                if (!isSoftDeleted(e.data)) CategoryEntry.fromMap(e.id, e.data),
+            ],
+            pages: [
+              for (final p in pages)
+                if (!isSoftDeleted(p.data)) CustomPage.fromMap(p.id, p.data),
+            ],
+            now: _now().toUtc(),
+          )
         : null;
-    final previewCategorySlugs = editDef.name == 'pages'
-        ? {
-            for (final c in cats)
-              if (!isSoftDeleted(c.data) && c.data['visible'] != false && '${c.data['slug'] ?? ''}'.isNotEmpty)
-                '${c.data['slug']}',
-          }
-        : null;
+    final previewPageSlugs = previewContent?.publicPageSlugs;
+    final previewCategorySlugs = previewContent?.publicCategorySlugs;
     final targets = [
       for (final t in linkTargets(
         pages: [

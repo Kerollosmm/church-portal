@@ -99,8 +99,9 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
     final p = widget.page;
     final previewDir = _previewLocale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr;
     final nowUtc = (widget.now?.call() ?? CairoTime.now()).toUtc();
-    final isExpired = p.endsAt != null && !nowUtc.isBefore(p.endsAt!.toUtc());
-    final isScheduled = !isExpired && p.startsAt != null && nowUtc.isBefore(p.startsAt!.toUtc());
+    final outsideSchedule = !isWithinSchedule(p.startsAt?.toUtc(), p.endsAt?.toUtc(), nowUtc);
+    final isExpired = outsideSchedule && p.endsAt != null && nowUtc.isAfter(p.endsAt!.toUtc());
+    final isScheduled = outsideSchedule && !isExpired && p.startsAt != null && nowUtc.isBefore(p.startsAt!.toUtc());
     final nonEmptyBlocks = [for (final b in parseCustomPageBlocks(p)) if (!b.isEmpty) b];
     final visibleBlocks = [
       for (final b in nonEmptyBlocks)
