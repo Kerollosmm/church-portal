@@ -287,6 +287,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   Stream<List<AdminDoc>>? _deletedPagesStream;
   StreamSubscription<AdminDoc?>? _featuresSub;
   Completer<void> _featuresReady = Completer<void>();
+  bool _featuresLoaded = false;
   bool _englishEnabled = true;
   FeatureSettings _features = const FeatureSettings();
   bool _openingEditor = false;
@@ -459,9 +460,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     _bindFeatures();
   }
 
+  bool get _canAddFullPage => _featuresLoaded && _features.enabled(Sections.customPages);
+
   void _bindFeatures() {
     _featuresSub?.cancel();
     _englishEnabled = true;
+    _featuresLoaded = false;
     _features = const FeatureSettings();
     final ready = Completer<void>();
     _featuresReady = ready;
@@ -471,11 +475,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           if (!ready.isCompleted) ready.complete();
           return;
         }
+        final firstSnapshot = !_featuresLoaded;
         final next = FeatureSettings.fromMap(d?.data);
-        final uiChanged = next.englishEnabled != _englishEnabled ||
+        final uiChanged = firstSnapshot ||
+            next.englishEnabled != _englishEnabled ||
             !sameValue(_features.toMap(), next.toMap()) ||
             !sameValue(_features.seasonPreset?.toMap(), next.seasonPreset?.toMap());
         _features = next;
+        _featuresLoaded = true;
         if (!ready.isCompleted) ready.complete();
         if (uiChanged) {
           setState(() {
@@ -2059,7 +2066,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     required CollectionDef entriesDef,
     required CollectionDef pagesDef,
   }) async {
-    final customPagesEnabled = _features.enabled(Sections.customPages);
+    final customPagesEnabled = _canAddFullPage;
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
@@ -2106,7 +2113,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
     if (!context.mounted || choice == null) return;
     if (choice == 'page') {
-      if (!customPagesEnabled) return;
+      if (!_canAddFullPage) return;
       await _openEditor(
         context,
         null,
@@ -2131,7 +2138,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     bool hasAnyPages = false,
     bool hasFilter = false,
   }) {
-    final showAddPage = _features.enabled(Sections.customPages) && !_selectionMode;
+    final showAddPage = _canAddFullPage && !_selectionMode;
     return Card(
       key: ValueKey(b.id),
       margin: const EdgeInsets.only(bottom: 10),

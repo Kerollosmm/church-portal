@@ -6679,6 +6679,133 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('_chooseAddInSection blocks opening editor if Sections.customPages is disabled while dialog is open',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final b = _LiveFeaturesBackend(
+        initialFeaturesDoc: {
+          'sections': {Sections.customPages: true},
+        },
+        lists: {
+          'categories': [
+            AdminDoc('cat-1', {
+              'nameAr': 'قسم الشباب',
+              'nameEn': 'Youth section',
+              'slug': 'youth-section',
+              'order': 1,
+              'visible': true,
+            }),
+          ],
+          'entries': const [],
+          'pages': const [],
+        },
+      );
+      addTearDown(b.dispose);
+
+      await tester.pumpWidget(
+        _admin(CollectionListScreen(repo: b, def: collectionById('categories')!), locale: const Locale('en')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('addEntryIn-cat-1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('addSectionChoiceDialog-cat-1')), findsOneWidget);
+      final opt = tester.widget<SimpleDialogOption>(find.byKey(const ValueKey('addFullPage-cat-1')));
+      expect(opt.onPressed, isNotNull);
+
+      // Disable customPages while the dialog is open.
+      b.emitFeatures({
+        'sections': {Sections.customPages: false},
+      });
+      await tester.pump();
+
+      // Selecting the existing full-page option closes the dialog without opening the editor.
+      await tester.tap(find.byKey(const ValueKey('addFullPage-cat-1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('addSectionChoiceDialog-cat-1')), findsNothing);
+      expect(find.byType(DocEditor), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('full-page creation stays disabled until first settings/features snapshot arrives and on stream error',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final b = _LiveFeaturesBackend(
+        emitInitial: false,
+        lists: {
+          'categories': [
+            AdminDoc('cat-1', {
+              'nameAr': 'قسم الشباب',
+              'nameEn': 'Youth section',
+              'slug': 'youth-section',
+              'order': 1,
+              'visible': true,
+            }),
+          ],
+          'entries': const [],
+          'pages': [
+            AdminDoc('p-builtin', {
+              'categoryId': BuiltInSections.activities,
+              'titleAr': 'صفحة نشاط',
+              'titleEn': 'Activity page',
+              'slug': 'activity-page',
+              'placement': PagePlacements.section,
+              'visible': true,
+            }),
+          ],
+        },
+      );
+      addTearDown(b.dispose);
+
+      await tester.pumpWidget(
+        _admin(CollectionListScreen(repo: b, def: collectionById('categories')!), locale: const Locale('en')),
+      );
+      await tester.pumpAndSettle();
+
+      // Before first snapshot: built-in tile is rendered, addPageIn is hidden, and dialog's addFullPage is disabled.
+      expect(find.byKey(const ValueKey(BuiltInSections.activities)), findsOneWidget);
+      expect(find.byKey(const ValueKey('addPageIn-${BuiltInSections.activities}')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('addEntryIn-cat-1')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SimpleDialogOption>(find.byKey(const ValueKey('addFullPage-cat-1'))).onPressed,
+        isNull,
+      );
+      Navigator.of(tester.element(find.byKey(const ValueKey('addSectionChoiceDialog-cat-1')))).pop();
+      await tester.pumpAndSettle();
+
+      // Stream error keeps full-page creation safely disabled.
+      b.emitFeaturesError(StateError('features unavailable'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('addPageIn-${BuiltInSections.activities}')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('addEntryIn-cat-1')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SimpleDialogOption>(find.byKey(const ValueKey('addFullPage-cat-1'))).onPressed,
+        isNull,
+      );
+      Navigator.of(tester.element(find.byKey(const ValueKey('addSectionChoiceDialog-cat-1')))).pop();
+      await tester.pumpAndSettle();
+
+      // First real snapshot (even null/default where customPages defaults to true) enables both controls.
+      b.emitFeatures(null);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('addPageIn-${BuiltInSections.activities}')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('addEntryIn-cat-1')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SimpleDialogOption>(find.byKey(const ValueKey('addFullPage-cat-1'))).onPressed,
+        isNotNull,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets(
         'emptyHiddenFromVisitors, _sectionPageRow customPagesOffTag, and _builtInCategoryTile addPageIn react live to Sections.customPages',
         (tester) async {
@@ -7160,14 +7287,16 @@ class _ReactivePagesBackend extends _Backend {
 class _LiveFeaturesBackend extends _Backend {
   final _featuresCtrl = StreamController<AdminDoc?>.broadcast();
   Map<String, dynamic>? _currentFeatures;
+  final bool emitInitial;
 
-  _LiveFeaturesBackend({super.lists, Map<String, dynamic>? initialFeaturesDoc})
+  _LiveFeaturesBackend({super.lists, Map<String, dynamic>? initialFeaturesDoc, this.emitInitial = true})
       : _currentFeatures = initialFeaturesDoc;
 
   @override
   Stream<AdminDoc?> watchDoc(String path) {
     if (path == 'settings/features') {
       watchedDocs.add(path);
+      if (!emitInitial) return _featuresCtrl.stream;
       return (() async* {
         yield _currentFeatures == null ? null : AdminDoc('features', _currentFeatures!);
         yield* _featuresCtrl.stream;
@@ -7179,6 +7308,10 @@ class _LiveFeaturesBackend extends _Backend {
   void emitFeatures(Map<String, dynamic>? data) {
     _currentFeatures = data;
     _featuresCtrl.add(data == null ? null : AdminDoc('features', data));
+  }
+
+  void emitFeaturesError(Object error) {
+    _featuresCtrl.addError(error);
   }
 
   Future<void> dispose() => _featuresCtrl.close();
