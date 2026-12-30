@@ -1257,7 +1257,12 @@ class DocEditorState extends State<DocEditor> {
       key: ValueKey('ws-program-panel-$_resetEpoch'),
       seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
       items: _wsProgramDrafts, busy: _saving || _reverting || _actionGuard.isBusy, errorText: _wsProgramError,
-      onChanged: (next) => setState(() { _wsProgramManualEdit = true; _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
+      onChanged: (next) => setState(() {
+        _wsProgramManualEdit = true;
+        _wsProgramDrafts = next;
+        _wsProgramError = null;
+        _markFieldEdited();
+      }),
       onShareWhatsApp: _openSeasonProgramWhatsAppShare,
     );
   }
@@ -1286,7 +1291,7 @@ class DocEditorState extends State<DocEditor> {
           _wsOptions.remove(opt);
         }
         if (opt == PresetOption.replaceRegular) _values['replacesRegular'] = val;
-        _dirty = _computeDirty;
+        _markFieldEdited();
       }),
       onRestorePreset: _restoreSeasonPreset,
       onManageSchedule: () => openSeasonWorkspaceSchedule(context, widget.repo!),
@@ -1482,6 +1487,12 @@ class DocEditorState extends State<DocEditor> {
       }
     }
     _scheduleDraftSave();
+  }
+
+  void _markFieldEdited({bool syncErrorSummary = false}) {
+    _dirty = _computeDirty;
+    _saveError = null;
+    if (syncErrorSummary) _syncErrorSummaryAfterChange();
   }
 
   void _syncErrorSummaryAfterChange() {
@@ -2287,8 +2298,7 @@ class DocEditorState extends State<DocEditor> {
       _wsProgramManualEdit = true;
       _wsProgramDrafts = applyScheduleDrafts(_wsProgramDrafts, generated, ScheduleApplyMode.append);
       _wsProgramError = null;
-      _saveError = null;
-      _dirty = _computeDirty;
+      _markFieldEdited();
     });
     _scrollToSeasonProgramPanel();
   }
@@ -2355,8 +2365,7 @@ class DocEditorState extends State<DocEditor> {
             d.visible ? d : d.withPatch(const SeasonPrayerPatch(visible: true)),
         ];
         _wsProgramError = null;
-        _saveError = null;
-        _dirty = _computeDirty;
+        _markFieldEdited();
       });
       _scrollToSeasonProgramPanel();
     } else if (action == 'template' && primary != null) {
@@ -3861,8 +3870,7 @@ class DocEditorState extends State<DocEditor> {
           offLabel: offLabel,
           onChanged: (v) => setState(() {
             _values[f.key] = v;
-            _dirty = _computeDirty;
-            _saveError = null;
+            _markFieldEdited();
           }),
         );
         if (f.key == 'replacesDay' && _values['replacesDay'] == true) {
@@ -3894,8 +3902,7 @@ class DocEditorState extends State<DocEditor> {
           ],
           onChanged: (v) => setState(() {
             _values[f.key] = v;
-            _dirty = _computeDirty;
-            _saveError = null;
+            _markFieldEdited();
           }),
         );
       case FieldType.weekdays:
@@ -3912,8 +3919,7 @@ class DocEditorState extends State<DocEditor> {
               ),
               onSelected: (sel) => setState(() {
                 sel ? set.add(d) : set.remove(d);
-                _dirty = _computeDirty;
-                _saveError = null;
+                _markFieldEdited();
               }),
             ),
         ]));
@@ -3939,7 +3945,7 @@ class DocEditorState extends State<DocEditor> {
                 ),
                 onSelected: (sel) => setState(() {
                   sel ? set.add(o) : set.remove(o);
-                  _dirty = _computeDirty;
+                  _markFieldEdited();
                 }),
               ),
           ]),
@@ -3968,8 +3974,7 @@ class DocEditorState extends State<DocEditor> {
             if (widget.def?.name == 'liturgies' && f.key == 'seasonKey' && v != null && v.isNotEmpty) {
               _clearLiturgyValidityFields();
             }
-            _dirty = _computeDirty;
-            _syncErrorSummaryAfterChange();
+            _markFieldEdited(syncErrorSummary: true);
           }),
         );
       case FieldType.choice:
@@ -4021,8 +4026,7 @@ class DocEditorState extends State<DocEditor> {
             if (_isSeasonWorkspace && f.key == 'key' && v != null && v.isNotEmpty) {
               _applySeasonWorkspaceDefaults(v);
             }
-            _dirty = _computeDirty;
-            _syncErrorSummaryAfterChange();
+            _markFieldEdited(syncErrorSummary: true);
           }),
         );
       case FieldType.objectList:
@@ -4041,10 +4045,7 @@ class DocEditorState extends State<DocEditor> {
                 controller: _text[f.key]!,
                 onSelect: (v) {
                   _text[f.key]!.text = '$v';
-                  setState(() {
-                    _dirty = _computeDirty;
-                    _saveError = null;
-                  });
+                  setState(_markFieldEdited);
                 },
               ),
               input,
@@ -4060,10 +4061,7 @@ class DocEditorState extends State<DocEditor> {
                 now: _wsNow,
                 onSelect: (formatted) {
                   _text[f.key]!.text = formatted;
-                  setState(() {
-                    _dirty = _computeDirty;
-                    _saveError = null;
-                  });
+                  setState(_markFieldEdited);
                 },
               ),
               input,
@@ -4099,7 +4097,7 @@ class DocEditorState extends State<DocEditor> {
           label: Text(_dateChipLabel(d)),
           onDeleted: () => setState(() {
             set.remove(d);
-            _dirty = _computeDirty;
+            _markFieldEdited();
           }),
           deleteButtonTooltipMessage: context.tr('delete'),
         ),
@@ -4122,7 +4120,7 @@ class DocEditorState extends State<DocEditor> {
             if (picked == null || !mounted || epoch != _resetEpoch) return;
             setState(() {
               set.add(formatPickedDate(picked.year, picked.month, picked.day));
-              _dirty = _computeDirty;
+              _markFieldEdited();
             });
           },
         ),
@@ -4180,7 +4178,7 @@ class DocEditorState extends State<DocEditor> {
     setState(() {
       _pending.remove(f.key);
       _values[f.key] = MediaImage.inline(item.id, w: item.w, h: item.h).toMap();
-      _dirty = _computeDirty;
+      _markFieldEdited();
     });
   }
 
@@ -4202,7 +4200,7 @@ class DocEditorState extends State<DocEditor> {
     if (list == null || list.length >= f.maxRows) return;
     setState(() {
       list.add(_GalleryEntry(MediaImage.inline(item.id, w: item.w, h: item.h), null, _ctrl('')));
-      _dirty = _computeDirty;
+      _markFieldEdited();
     });
   }
 
@@ -4212,7 +4210,7 @@ class DocEditorState extends State<DocEditor> {
     if (url == null || !mounted || epoch != _resetEpoch) return;
     setState(() {
       _gallery[f.key]!.add(_GalleryEntry(MediaImage.url(normalizeMediaUrlForStorage(url)), null, _ctrl('')));
-      _dirty = _computeDirty;
+      _markFieldEdited();
     });
   }
 
@@ -4247,7 +4245,7 @@ class DocEditorState extends State<DocEditor> {
       if (!mounted || epoch != _resetEpoch) return;
       setState(() {
         onReady(enc);
-        _dirty = _computeDirty;
+        _markFieldEdited();
       });
     } on ImageTooLargeException {
       if (mounted && epoch == _resetEpoch) {
@@ -4276,14 +4274,14 @@ class DocEditorState extends State<DocEditor> {
     setState(() {
       _pending.remove(f.key);
       _values[f.key] = MediaImage.url(normalizeMediaUrlForStorage(url)).toMap();
-      _dirty = _computeDirty;
+      _markFieldEdited();
     });
   }
 
   void _removeImage(FieldDef f) => setState(() {
         _pending.remove(f.key);
         _values[f.key] = null;
-        _dirty = _computeDirty;
+        _markFieldEdited();
       });
 
   Widget _imageEditor(FieldDef f) {
@@ -4506,8 +4504,7 @@ class DocEditorState extends State<DocEditor> {
                       selected: current == preset.instructions,
                       onSelected: (selected) {
                         ctrl.text = selected ? preset.instructions : '';
-                        _dirty = _computeDirty;
-                        setState(() {});
+                        setState(_markFieldEdited);
                       },
                     ),
                 ],
@@ -4653,7 +4650,7 @@ class DocEditorState extends State<DocEditor> {
     );
     void move(int to) => setState(() {
           list.insert(to, list.removeAt(i));
-          _dirty = _computeDirty;
+          _markFieldEdited();
         });
     final locked = _saving || _processing != null;
     final controls = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -4684,7 +4681,7 @@ class DocEditorState extends State<DocEditor> {
               ? null
               : () => setState(() {
                     list.removeAt(i).alt.dispose();
-                    _dirty = _computeDirty;
+                    _markFieldEdited();
                   }),
           icon: Icon(Icons.delete_outline, color: context.pal.alert),
           label: Text(context.tr('galleryRemove'), style: TextStyle(color: context.pal.alert)),
@@ -4826,7 +4823,7 @@ class DocEditorState extends State<DocEditor> {
           _expandedRow[f.key] = index;
         }
       }
-      _dirty = _computeDirty;
+      _markFieldEdited();
     });
   }
 
@@ -4903,8 +4900,7 @@ class DocEditorState extends State<DocEditor> {
           _expandedRow[f.key] = expanded - 1;
         }
       }
-      _dirty = _computeDirty;
-      _syncErrorSummaryAfterChange();
+      _markFieldEdited(syncErrorSummary: true);
     });
     if (f.key == 'blocks' || f.key == 'methods') {
       final restoreIdx = index;
@@ -4916,8 +4912,7 @@ class DocEditorState extends State<DocEditor> {
           final idx = restoreIdx.clamp(0, current.length);
           current.insert(idx, removed);
           if (f.collapsibleRows) _expandedRow[f.key] = idx;
-          _dirty = _computeDirty;
-          _syncErrorSummaryAfterChange();
+          _markFieldEdited(syncErrorSummary: true);
         }),
         onDispose: removed.dispose,
       );
@@ -4964,7 +4959,7 @@ class DocEditorState extends State<DocEditor> {
               label: Text(context.tr('assistantAddFaqRow')),
               onPressed: () => setState(() {
                 rows.add(_Row.from(f.subFields, const {}, _markDirty));
-                _dirty = _computeDirty;
+                _markFieldEdited();
               }),
             ),
           ),
@@ -5008,8 +5003,7 @@ class DocEditorState extends State<DocEditor> {
       icon: Icon(Icons.delete_outline, color: context.pal.muted, size: 20),
       onPressed: () => setState(() {
         rows.removeAt(i).dispose();
-        _dirty = _computeDirty;
-        _syncErrorSummaryAfterChange();
+        _markFieldEdited(syncErrorSummary: true);
       }),
     );
     if (wide) {
@@ -5222,7 +5216,7 @@ class DocEditorState extends State<DocEditor> {
                               offLabel: _switchLabels(context, sf).$2,
                               onChanged: (v) => setState(() {
                                 rows[i].values[sf.key] = v;
-                                _dirty = _computeDirty;
+                                _markFieldEdited();
                               }),
                             ),
                           FieldType.choice => Builder(builder: (context) {
@@ -5266,8 +5260,7 @@ class DocEditorState extends State<DocEditor> {
                                               rows[i].detailsDraft ??= DetailsDraft.from();
                                             }
                                           }
-                                          _dirty = _computeDirty;
-                                          _syncErrorSummaryAfterChange();
+                                          _markFieldEdited(syncErrorSummary: true);
                                         }),
                               );
                             }),
@@ -5324,8 +5317,7 @@ class DocEditorState extends State<DocEditor> {
                           englishEnabled: widget.englishEnabled,
                           onStyleChanged: (style) => setState(() {
                             rows[i].listStyle = style;
-                            _dirty = _computeDirty;
-                            _syncErrorSummaryAfterChange();
+                            _markFieldEdited(syncErrorSummary: true);
                           }),
                           onChanged: _markDirty,
                           onAddItem: () {
@@ -5334,8 +5326,7 @@ class DocEditorState extends State<DocEditor> {
                             final draft = ListItemDraft.from();
                             setState(() {
                               rows[i].listItems.add(draft);
-                              _dirty = _computeDirty;
-                              _syncErrorSummaryAfterChange();
+                              _markFieldEdited(syncErrorSummary: true);
                             });
                             WidgetsBinding.instance.addPostFrameCallback((_) {
                               if (mounted && draft.arFocus.canRequestFocus) {
@@ -5353,8 +5344,7 @@ class DocEditorState extends State<DocEditor> {
                                       identical(removed.enFocus, _pendingErrorFocus!.focusNode))) {
                                 _clearPendingErrorFocus();
                               }
-                              _dirty = _computeDirty;
-                              _syncErrorSummaryAfterChange();
+                              _markFieldEdited(syncErrorSummary: true);
                             });
                             _showRemovalUndoSnack(
                               message: context.tr('listItemRemovedUndo'),
@@ -5367,8 +5357,7 @@ class DocEditorState extends State<DocEditor> {
                                 }
                                 final idx = itemIdx.clamp(0, row.listItems.length);
                                 row.listItems.insert(idx, removed);
-                                _dirty = _computeDirty;
-                                _syncErrorSummaryAfterChange();
+                                _markFieldEdited(syncErrorSummary: true);
                               }),
                               onDispose: removed.dispose,
                             );
@@ -5376,8 +5365,7 @@ class DocEditorState extends State<DocEditor> {
                           onMoveItem: (from, to) => setState(() {
                             final moved = rows[i].listItems.removeAt(from);
                             rows[i].listItems.insert(to, moved);
-                            _dirty = _computeDirty;
-                            _syncErrorSummaryAfterChange();
+                            _markFieldEdited(syncErrorSummary: true);
                           }),
                           itemErrorText: _showErrorSummary
                               ? (itemIdx, isEn) {
@@ -5459,7 +5447,7 @@ class DocEditorState extends State<DocEditor> {
                       if (f.collapsibleRows) {
                         _expandedRow[f.key] = rows.length - 1;
                       }
-                      _dirty = _computeDirty;
+                      _markFieldEdited();
                     });
                   },
             icon: const Icon(Icons.add),
