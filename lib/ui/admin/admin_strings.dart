@@ -110,6 +110,11 @@ const Map<String, List<String>> adminStrings = {
   'addQuickCardHint': ['عنصر مختصر يظهر كبطاقة داخل هذا القسم', 'A short item shown as a card inside this section'],
   'addFullPage': ['صفحة كاملة', 'Full page'],
   'addFullPageHint': ['صفحة كاملة بالفقرات والصور مرتبطة بهذا القسم', 'A full page with blocks and images linked to this section'],
+  'addFullPageDisabledHint': [
+    'قسم الصفحات المخصصة مقفول حاليًا — فعّله من إعدادات الأقسام لإضافة صفحات كاملة',
+    'Custom pages are currently off — enable them in Section settings to add full pages',
+  ],
+  'customPagesOffTag': ['الصفحات المخصصة مقفولة', 'Custom pages off'],
   'dateTimeFormatHint': ['سنة-شهر-يوم ساعة:دقيقة', 'YYYY-MM-DD HH:MM'],
   'suggestInTwoHours': ['بعد ساعتين', 'In 2 hours'],
   'sectionEmptyItems': ['مفيش عناصر في القسم ده لسه', 'No items in this section yet'],

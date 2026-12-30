@@ -1019,10 +1019,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                       ),
                       nowUtc,
                     );
+                    final customPagesEnabled = _features.enabled(Sections.customPages);
                     final emptyCatIds = <String>{
                       for (final c in visible)
                         if (!isCategoryNonEmpty(
-                            CustomCategory.fromMap(c.id, c.data), domainEntries, domainPages, now: nowCairo))
+                            CustomCategory.fromMap(c.id, c.data),
+                            domainEntries,
+                            customPagesEnabled ? domainPages : const <CustomPage>[],
+                            now: nowCairo))
                           c.id,
                     };
                     final shownCats = hasFilter
@@ -2055,6 +2059,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     required CollectionDef entriesDef,
     required CollectionDef pagesDef,
   }) async {
+    final customPagesEnabled = _features.enabled(Sections.customPages);
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
@@ -2074,13 +2079,26 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           ),
           SimpleDialogOption(
             key: ValueKey('addFullPage-${category.id}'),
-            onPressed: () => Navigator.pop(ctx, 'page'),
+            onPressed: customPagesEnabled ? () => Navigator.pop(ctx, 'page') : null,
             child: ListTile(
+              enabled: customPagesEnabled,
               contentPadding: EdgeInsets.zero,
               minTileHeight: 48,
-              leading: Icon(Icons.article_outlined, color: ctx.pal.primary),
-              title: Text(ctx.tr('addFullPage'), style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(ctx.tr('addFullPageHint')),
+              leading: Icon(
+                Icons.article_outlined,
+                color: customPagesEnabled ? ctx.pal.primary : ctx.pal.muted,
+              ),
+              title: Text(
+                ctx.tr('addFullPage'),
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: customPagesEnabled ? null : ctx.pal.muted,
+                ),
+              ),
+              subtitle: Text(
+                ctx.tr(customPagesEnabled ? 'addFullPageHint' : 'addFullPageDisabledHint'),
+                style: customPagesEnabled ? null : TextStyle(color: ctx.pal.muted),
+              ),
             ),
           ),
         ],
@@ -2088,6 +2106,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
     if (!context.mounted || choice == null) return;
     if (choice == 'page') {
+      if (!customPagesEnabled) return;
       await _openEditor(
         context,
         null,
@@ -2112,6 +2131,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     bool hasAnyPages = false,
     bool hasFilter = false,
   }) {
+    final showAddPage = _features.enabled(Sections.customPages) && !_selectionMode;
     return Card(
       key: ValueKey(b.id),
       margin: const EdgeInsets.only(bottom: 10),
@@ -2149,13 +2169,37 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-          child: Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: _openOnSiteButton(
-              context,
-              AdminDoc(b.id, const {}),
-              !context.isAr ? '/${b.slug}?lang=en' : '/${b.slug}',
-            ),
+          child: Wrap(
+            alignment: showAddPage ? WrapAlignment.spaceBetween : WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              if (showAddPage)
+                OutlinedButton.icon(
+                  key: ValueKey('addPageIn-${b.id}'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                  ),
+                  onPressed: () => _openEditor(
+                    context,
+                    null,
+                    targetDef: pagesDef,
+                    extraDefaults: {
+                      'placement': PagePlacements.section,
+                      'categoryId': b.id,
+                    },
+                  ),
+                  icon: const Icon(Icons.add),
+                  label: Text(context.tr('addFullPage')),
+                ),
+              _openOnSiteButton(
+                context,
+                AdminDoc(b.id, const {}),
+                !context.isAr ? '/${b.slug}?lang=en' : '/${b.slug}',
+              ),
+            ],
           ),
         ),
       ]),
@@ -2205,6 +2249,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     List<AdminDoc>? siblings,
     bool parentHidden = false,
   }) {
+    final customPagesOff = !_features.enabled(Sections.customPages);
     final hidden = _effectiveHidden(p, targetDef: pagesDef);
     final vis = evaluateAdminVisibility(
       AdminVisibilityInput(
@@ -2217,7 +2262,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       ),
     );
     final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
-    final muted = !vis.isLive;
+    final muted = !vis.isLive || customPagesOff;
     final sub = _subtitle(context, p, pagesDef);
     final moves = _sectionMoveButtons(
       context,
@@ -2241,7 +2286,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             Text(_title(p, pagesDef),
                 style: TextStyle(fontWeight: FontWeight.w600, color: muted ? context.pal.muted : context.pal.ink)),
             _Tag(context.tr('pageTag'), context.pal.primary),
-            _Tag(context.tr(badge.labelKey), badge.color),
+            if (customPagesOff) ...[
+              if (vis.state != AdminEffectiveVisibility.hiddenBySection)
+                _Tag(context.tr(badge.labelKey), badge.color),
+              _Tag(context.tr('customPagesOffTag'), context.pal.muted),
+            ] else
+              _Tag(context.tr(badge.labelKey), badge.color),
           ],
         ),
         subtitle: sub.isEmpty ? null : Text(sub),

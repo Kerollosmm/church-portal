@@ -6594,6 +6594,349 @@ void main() {
       }
     });
   });
+
+  group('Admin CollectionListScreen(categories) customPages gating', () {
+    testWidgets('_chooseAddInSection disables addFullPage when Sections.customPages is off and enables it when on',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final cats = [
+        AdminDoc('cat-1', {
+          'nameAr': 'قسم الشباب',
+          'nameEn': 'Youth section',
+          'slug': 'youth-section',
+          'order': 1,
+          'visible': true,
+        }),
+      ];
+
+      // 1) customPages OFF (Arabic)
+      final offBackend = _Backend(
+        lists: {'categories': cats, 'entries': const [], 'pages': const []},
+        docs: {
+          'settings/features': {
+            'sections': {Sections.customPages: false},
+          },
+        },
+      );
+      await tester.pumpWidget(
+        _admin(CollectionListScreen(repo: offBackend, def: collectionById('categories')!), locale: const Locale('ar')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('addEntryIn-cat-1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('addSectionChoiceDialog-cat-1')), findsOneWidget);
+
+      final addPageOpt = tester.widget<SimpleDialogOption>(find.byKey(const ValueKey('addFullPage-cat-1')));
+      expect(addPageOpt.onPressed, isNull);
+      expect(find.text('قسم الصفحات المخصصة مقفول حاليًا — فعّله من إعدادات الأقسام لإضافة صفحات كاملة'), findsOneWidget);
+
+      // Tapping disabled addFullPage does not close dialog or open editor.
+      await tester.tap(find.byKey(const ValueKey('addFullPage-cat-1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('addSectionChoiceDialog-cat-1')), findsOneWidget);
+      expect(find.byType(DocEditor), findsNothing);
+
+      // addQuickCard remains active and opens entries editor with categoryId.
+      await tester.tap(find.byKey(const ValueKey('addQuickCard-cat-1')));
+      await tester.pumpAndSettle();
+      expect(find.byType(DocEditor), findsOneWidget);
+      expect(tester.state<DocEditorState>(find.byType(DocEditor)).collect()['categoryId'], 'cat-1');
+
+      // 2) customPages ON (English)
+      final onBackend = _Backend(
+        lists: {'categories': cats, 'entries': const [], 'pages': const []},
+        docs: {
+          'settings/features': {
+            'sections': {Sections.customPages: true},
+          },
+        },
+      );
+      await tester.pumpWidget(
+        KeyedSubtree(
+          key: const ValueKey('custom-pages-on-dialog'),
+          child: _admin(
+            CollectionListScreen(repo: onBackend, def: collectionById('categories')!),
+            locale: const Locale('en'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('addEntryIn-cat-1')));
+      await tester.pumpAndSettle();
+      final enabledOpt = tester.widget<SimpleDialogOption>(find.byKey(const ValueKey('addFullPage-cat-1')));
+      expect(enabledOpt.onPressed, isNotNull);
+      await tester.tap(find.byKey(const ValueKey('addFullPage-cat-1')));
+      await tester.pumpAndSettle();
+      expect(find.byType(DocEditor), findsOneWidget);
+      final pageCollect = tester.state<DocEditorState>(find.byType(DocEditor)).collect();
+      expect(pageCollect['placement'], PagePlacements.section);
+      expect(pageCollect['categoryId'], 'cat-1');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'emptyHiddenFromVisitors, _sectionPageRow customPagesOffTag, and _builtInCategoryTile addPageIn react live to Sections.customPages',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final b = _LiveFeaturesBackend(
+        initialFeaturesDoc: {
+          'sections': {Sections.customPages: false},
+        },
+        lists: {
+          'categories': [
+            AdminDoc('cat-page-only', {
+              'nameAr': 'قسم صفحات فقط',
+              'nameEn': 'Page-only section',
+              'slug': 'page-only',
+              'order': 1,
+              'visible': true,
+            }),
+            AdminDoc('cat-mixed', {
+              'nameAr': 'قسم مختلط',
+              'nameEn': 'Mixed section',
+              'slug': 'mixed-section',
+              'order': 2,
+              'visible': true,
+            }),
+          ],
+          'entries': [
+            AdminDoc('e-mixed', {
+              'categoryId': 'cat-mixed',
+              'titleAr': 'بطاقة سريعة',
+              'titleEn': 'Quick card',
+              'visible': true,
+            }),
+          ],
+          'pages': [
+            AdminDoc('p-live', {
+              'categoryId': 'cat-page-only',
+              'titleAr': 'صفحة ظاهرة',
+              'titleEn': 'Visible page',
+              'slug': 'visible-page',
+              'placement': PagePlacements.section,
+              'visible': true,
+            }),
+            AdminDoc('p-hidden', {
+              'categoryId': 'cat-page-only',
+              'titleAr': 'صفحة مخفية',
+              'titleEn': 'Hidden page',
+              'slug': 'hidden-page',
+              'placement': PagePlacements.section,
+              'visible': false,
+            }),
+            AdminDoc('p-mixed', {
+              'categoryId': 'cat-mixed',
+              'titleAr': 'صفحة مختلطة',
+              'titleEn': 'Mixed page',
+              'slug': 'mixed-page',
+              'placement': PagePlacements.section,
+              'visible': true,
+            }),
+            AdminDoc('p-builtin', {
+              'categoryId': BuiltInSections.activities,
+              'titleAr': 'صفحة نشاط',
+              'titleEn': 'Activity page',
+              'slug': 'activity-page',
+              'placement': PagePlacements.section,
+              'visible': true,
+            }),
+          ],
+        },
+      );
+      addTearDown(b.dispose);
+
+      await tester.pumpWidget(
+        _admin(CollectionListScreen(repo: b, def: collectionById('categories')!), locale: const Locale('ar')),
+      );
+      await tester.pumpAndSettle();
+
+      // Page-only category is empty/hidden from visitors when customPages is off.
+      final pageOnlyCard = find.byKey(const ValueKey('cat-page-only'));
+      expect(find.descendant(of: pageOnlyCard, matching: find.text('فاضي، مش ظاهر للزوار')), findsOneWidget);
+
+      // Mixed category (has a visible quick-card entry) stays non-empty.
+      final mixedCard = find.byKey(const ValueKey('cat-mixed'));
+      expect(find.descendant(of: mixedCard, matching: find.text('فاضي، مش ظاهر للزوار')), findsNothing);
+
+      // Visible section page row shows customPagesOffTag (not visibleTag) and muted title color.
+      final liveRow = find.byKey(const Key('sectionPageRow-p-live'));
+      expect(find.descendant(of: liveRow, matching: find.text('الصفحات المخصصة مقفولة')), findsOneWidget);
+      expect(find.descendant(of: liveRow, matching: find.text('ظاهر')), findsNothing);
+
+      // Individually hidden section page shows hidden + customPagesOffTag (not visibleTag) and keeps toggle.
+      final hiddenRow = find.byKey(const Key('sectionPageRow-p-hidden'));
+      expect(find.descendant(of: hiddenRow, matching: find.text('مخفي')), findsOneWidget);
+      expect(find.descendant(of: hiddenRow, matching: find.text('الصفحات المخصصة مقفولة')), findsOneWidget);
+      expect(find.descendant(of: hiddenRow, matching: find.text('ظاهر')), findsNothing);
+      expect(find.byKey(const ValueKey('visibilitySectionPage-p-hidden')), findsOneWidget);
+
+      // Built-in section omits addPageIn and addEntryIn when customPages is off.
+      expect(find.byKey(const ValueKey('addPageIn-${BuiltInSections.activities}')), findsNothing);
+      expect(find.byKey(const ValueKey('addEntryIn-${BuiltInSections.activities}')), findsNothing);
+
+      // Per-page visibility toggle still works while customPages is off.
+      await tester.tap(find.byKey(const ValueKey('visibilitySectionPage-p-hidden')));
+      await tester.pumpAndSettle();
+      expect(b.updates.last.$1, 'pages');
+      expect(b.updates.last.$2, 'p-hidden');
+      expect(b.updates.last.$3, {'visible': true});
+
+      // Tapping section page row still opens DocEditor while customPages is off.
+      await tester.tap(liveRow);
+      await tester.pumpAndSettle();
+      expect(find.byType(DocEditor), findsOneWidget);
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+
+      // Live update: enable Sections.customPages -> badges, emptyCatIds, and addPageIn flip immediately.
+      b.emitFeatures({
+        'sections': {Sections.customPages: true},
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.descendant(of: pageOnlyCard, matching: find.text('فاضي، مش ظاهر للزوار')), findsNothing);
+      expect(find.descendant(of: liveRow, matching: find.text('ظاهر')), findsOneWidget);
+      expect(find.descendant(of: liveRow, matching: find.text('الصفحات المخصصة مقفولة')), findsNothing);
+
+      final addPageBtn = find.byKey(const ValueKey('addPageIn-${BuiltInSections.activities}'));
+      expect(addPageBtn, findsOneWidget);
+      expect(find.byKey(const ValueKey('addEntryIn-${BuiltInSections.activities}')), findsNothing);
+
+      await tester.ensureVisible(addPageBtn);
+      await tester.tap(addPageBtn);
+      await tester.pumpAndSettle();
+      expect(find.byType(DocEditor), findsOneWidget);
+      final builtInPageCollect = tester.state<DocEditorState>(find.byType(DocEditor)).collect();
+      expect(builtInPageCollect['placement'], PagePlacements.section);
+      expect(builtInPageCollect['categoryId'], BuiltInSections.activities);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'customPages gating UI fits 320/400/1400 px in RTL (ar) and LTR (en) at 200% text scale with >=48x48 tap targets',
+        (tester) async {
+      addTearDown(tester.view.reset);
+
+      final lists = {
+        'categories': [
+          AdminDoc('cat-1', {
+            'nameAr': 'قسم الأنشطة الخاصة',
+            'nameEn': 'Special activities',
+            'slug': 'special-activities',
+            'order': 1,
+            'visible': true,
+          }),
+        ],
+        'entries': const <AdminDoc>[],
+        'pages': [
+          AdminDoc('p-cat', {
+            'categoryId': 'cat-1',
+            'titleAr': 'صفحة القسم',
+            'titleEn': 'Section page',
+            'slug': 'section-page',
+            'placement': PagePlacements.section,
+            'visible': true,
+          }),
+          AdminDoc('p-builtin', {
+            'categoryId': BuiltInSections.activities,
+            'titleAr': 'دليل الكورال',
+            'titleEn': 'Choir guide',
+            'slug': 'choir-guide',
+            'placement': PagePlacements.section,
+            'visible': true,
+          }),
+        ],
+      };
+
+      for (final locale in [const Locale('ar'), const Locale('en')]) {
+        for (final size in [const Size(320, 800), const Size(400, 900), const Size(1400, 900)]) {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1;
+
+          // 1) customPages ON: verify addPageIn-<id> tap target >= 48x48 and no overflow at 200% scale.
+          final onBackend = _Backend(
+            lists: lists,
+            docs: {
+              'settings/features': {
+                'sections': {Sections.customPages: true},
+              },
+            },
+          );
+          await tester.pumpWidget(
+            KeyedSubtree(
+              key: ValueKey('cp-on-${locale.languageCode}-${size.width}'),
+              child: MediaQuery(
+                data: MediaQueryData(size: size, textScaler: const TextScaler.linear(2.0)),
+                child: _admin(
+                  CollectionListScreen(repo: onBackend, def: collectionById('categories')!),
+                  locale: locale,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final onScroll = find
+              .descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable))
+              .first;
+          final addPageFinder = find.byKey(const ValueKey('addPageIn-${BuiltInSections.activities}'));
+          await tester.scrollUntilVisible(addPageFinder, 300, scrollable: onScroll);
+          await tester.pumpAndSettle();
+          final btnSize = tester.getSize(addPageFinder);
+          expect(btnSize.width, greaterThanOrEqualTo(48), reason: 'addPageIn width ${locale.languageCode} $size');
+          expect(btnSize.height, greaterThanOrEqualTo(48), reason: 'addPageIn height ${locale.languageCode} $size');
+          expect(tester.takeException(), isNull, reason: 'customPages on ${locale.languageCode} $size');
+
+          // 2) customPages OFF: verify badges + disabled dialog option >= 48 height and no overflow at 200% scale.
+          final offBackend = _Backend(
+            lists: lists,
+            docs: {
+              'settings/features': {
+                'sections': {Sections.customPages: false},
+              },
+            },
+          );
+          await tester.pumpWidget(
+            KeyedSubtree(
+              key: ValueKey('cp-off-${locale.languageCode}-${size.width}'),
+              child: MediaQuery(
+                data: MediaQueryData(size: size, textScaler: const TextScaler.linear(2.0)),
+                child: _admin(
+                  CollectionListScreen(repo: offBackend, def: collectionById('categories')!),
+                  locale: locale,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final offScroll = find
+              .descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable))
+              .first;
+          final addEntryFinder = find.byKey(const ValueKey('addEntryIn-cat-1'));
+          await tester.scrollUntilVisible(addEntryFinder, 300, scrollable: offScroll);
+          await tester.pumpAndSettle();
+          await tester.tap(addEntryFinder);
+          await tester.pumpAndSettle();
+
+          final disabledOptFinder = find.byKey(const ValueKey('addFullPage-cat-1'));
+          expect(disabledOptFinder, findsOneWidget);
+          final optSize = tester.getSize(disabledOptFinder);
+          expect(optSize.height, greaterThanOrEqualTo(48),
+              reason: 'addFullPage option height ${locale.languageCode} $size');
+          expect(tester.takeException(), isNull, reason: 'customPages off dialog ${locale.languageCode} $size');
+        }
+      }
+    });
+  });
 }
 
 final _asyncSectionTestProvider = StreamProvider<List<String>>((_) => const Stream.empty());
@@ -6812,5 +7155,32 @@ class _ReactivePagesBackend extends _Backend {
   }
 
   Future<void> dispose() => _pagesCtrl.close();
+}
+
+class _LiveFeaturesBackend extends _Backend {
+  final _featuresCtrl = StreamController<AdminDoc?>.broadcast();
+  Map<String, dynamic>? _currentFeatures;
+
+  _LiveFeaturesBackend({super.lists, Map<String, dynamic>? initialFeaturesDoc})
+      : _currentFeatures = initialFeaturesDoc;
+
+  @override
+  Stream<AdminDoc?> watchDoc(String path) {
+    if (path == 'settings/features') {
+      watchedDocs.add(path);
+      return (() async* {
+        yield _currentFeatures == null ? null : AdminDoc('features', _currentFeatures!);
+        yield* _featuresCtrl.stream;
+      })();
+    }
+    return super.watchDoc(path);
+  }
+
+  void emitFeatures(Map<String, dynamic>? data) {
+    _currentFeatures = data;
+    _featuresCtrl.add(data == null ? null : AdminDoc('features', data));
+  }
+
+  Future<void> dispose() => _featuresCtrl.close();
 }
 
