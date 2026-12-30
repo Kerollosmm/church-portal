@@ -385,7 +385,7 @@ class DocEditorState extends State<DocEditor> {
   final GlobalKey _wsBehaviorPanelKey = GlobalKey();
 
   bool get _isSeasonWorkspace => widget.def?.name == 'seasons' && widget.repo != null;
-  DateTime _wsNow() => (widget.now ?? DateTime.now)();
+  DateTime _wsNow() => widget.now != null ? CairoTime.fromInstant(widget.now!()) : CairoTime.now();
 
   bool get isNew => widget.data == null;
 
