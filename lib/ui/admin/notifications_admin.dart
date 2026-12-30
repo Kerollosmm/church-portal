@@ -35,6 +35,7 @@ import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'freshness_stamp.dart';
+import 'responsive_layout.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
 import 'unsaved_bar.dart';
@@ -2709,16 +2710,17 @@ class _LinkPickerDialogState extends State<_LinkPickerDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: Text(context.tr('nm_pickLinkTitle')),
       contentPadding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
-      content: SizedBox(
-        width: 480,
+      content: AdminResponsiveDialog(
+        maxWidth: 480,
         child: FutureBuilder<List<_LinkChoice>>(
           future: _future,
           builder: (context, snap) {
             if (!snap.hasData) return const SizedBox(height: 120, child: Center(child: CircularProgressIndicator()));
             final all = snap.data!;
-            return ListView(shrinkWrap: true, children: [
+            return ListView(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), children: [
               for (final g in _groups)
                 if (all.any((c) => c.group == g.$1)) ...[
                   Padding(
@@ -2746,6 +2748,7 @@ class _LinkPickerDialogState extends State<_LinkPickerDialog> {
                     hintText: '/page/donations',
                     errorText: _customErr,
                     suffixIcon: IconButton(
+                      style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
                       icon: const Icon(Icons.check),
                       onPressed: () {
                         final v = _custom.text.trim();

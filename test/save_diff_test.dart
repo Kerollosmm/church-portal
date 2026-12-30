@@ -339,6 +339,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const ValueKey('features-heroMotion')));
       await tester.tap(find.byKey(const ValueKey('features-heroMotion')));
       await tester.pump();

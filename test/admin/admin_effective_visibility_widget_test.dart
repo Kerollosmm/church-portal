@@ -273,8 +273,10 @@ void _testFeaturesEditorOverride() {
 
     // Toggle an unrelated section and save.
     final activitiesSwitch = find.byKey(const ValueKey('section-activities'));
-    await tester.ensureVisible(activitiesSwitch);
-    await tester.pumpAndSettle();
+    for (var i = 0; i < 6 && activitiesSwitch.hitTestable().evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(TabBarView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+    }
     await tester.tap(activitiesSwitch);
     await tester.pumpAndSettle();
 

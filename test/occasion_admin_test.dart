@@ -235,6 +235,8 @@ void main() {
       expect(find.byKey(const ValueKey('heroVideo-builtin')), findsNothing);
       expect(find.byKey(const ValueKey('heroVideo-add')), findsNothing);
       // The hero motion switch (bundled clip on / off) stays; theme moved to AppearanceScreen.
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('features-heroMotion')), findsOneWidget);
       expect(find.text('Site theme & occasions'), findsNothing);
     });

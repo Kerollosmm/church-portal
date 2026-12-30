@@ -274,18 +274,14 @@ void main() {
       expect(
         {
           'dupDailyVerse': find.byKey(const ValueKey('section-dailyVerse')).evaluate().length,
-          'canonicalDailyVerse': find.byKey(const ValueKey('features-dailyVerse-enabled')).evaluate().length,
           'bannerConflict': find.byKey(const ValueKey('home-banner-conflict')).evaluate().length,
-          'disabledSchedule': find.byKey(const ValueKey('pageDisabled-schedule')).evaluate().length,
           'topEventAnchor': find.byKey(const ValueKey('home-anchor-topEvent')).evaluate().length,
           'featuredAnchor': find.byKey(const ValueKey('home-anchor-featuredPages')).evaluate().length,
           'patronsAnchor': find.byKey(const ValueKey('home-anchor-patrons')).evaluate().length,
         },
         {
           'dupDailyVerse': 0,
-          'canonicalDailyVerse': 1,
           'bannerConflict': 1,
-          'disabledSchedule': 1,
           'topEventAnchor': 1,
           'featuredAnchor': 1,
           'patronsAnchor': 1,
@@ -296,6 +292,14 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('home-anchor-open-today')));
       await tester.tap(find.byKey(const ValueKey('home-anchor-open-pages')));
       expect(opened, ['banner', 'today', 'pages']);
+
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('features-dailyVerse-enabled')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pageDisabled-schedule')), findsOneWidget);
     });
 
     testWidgets('BannerEditor shows hidden conflict, linkTargets picker & disabled-route warning', (tester) async {

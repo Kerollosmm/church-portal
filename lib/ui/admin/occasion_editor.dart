@@ -10,6 +10,7 @@ import '../../domain/reminders.dart' show isoDate;
 import '../../domain/season_preset.dart' show PresetOption, SeasonPresetPhase;
 import '../../state/providers.dart' show liturgicalDayProvider, nowProvider;
 import 'admin_strings.dart';
+import 'responsive_layout.dart';
 import 'state_switch.dart';
 
 /// Admin → Settings → "Site theme & occasions" (ADR-025): the selected
@@ -377,14 +378,16 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
     return Padding(
       key: ValueKey('occasions-season-$key'),
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(children: [
-        Expanded(child: Text(context.tr('opt_$key'))),
-        const SizedBox(width: 8),
-        Flexible(
-          child: DropdownButton<String>(
+      child: AdminResponsiveRow(
+        horizontalSpacing: 8,
+        verticalSpacing: 4,
+        children: [
+          Text(context.tr('opt_$key')),
+          DropdownButton<String>(
             key: ValueKey('occasions-season-$key-theme'),
             value: current,
             isExpanded: true,
+            itemHeight: null,
             items: [
               DropdownMenuItem(value: SeasonThemes.none, child: Text(context.tr('themeSeasonNone'))),
               if (showDefaultOption) DropdownMenuItem(value: defaultTheme, child: Text(_label(defaultTheme))),
@@ -405,8 +408,8 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
               });
             },
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 
