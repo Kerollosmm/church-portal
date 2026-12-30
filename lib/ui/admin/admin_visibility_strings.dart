@@ -61,4 +61,17 @@ const Map<String, List<String>> adminVisibilityStrings = {
     'تجهيز الموسم الجاري يُخفي هذا القسم مؤقتًا عن الزوار. المفتاح أعلاه يعرض الإعداد الأساسي المحفوظ ولن يتغير عند حفظ إعدادات أخرى.',
     'The active season preset is temporarily hiding this section from visitors. The switch above reflects your saved baseline setting and is preserved when saving other settings.',
   ],
+  // Non-owner guards on custom pages containing donation blocks
+  'donationPageOwnerLockBanner': [
+    'تحتوي هذه الصفحة على فقرة تبرعات؛ تعديل محتوى الصفحة أو رابطها أو إظهارها أو حذفها متاح لمالك البوابة فقط.',
+    'This page contains a donation block. Only the portal owner can edit its content, slug, visibility, or delete it.',
+  ],
+  'donationPageOwnerOnlyTooltip': [
+    'تغيير ظهور أو حذف صفحة تحتوي على فقرة تبرعات متاح لمالك البوابة فقط',
+    'Only the portal owner can change visibility or delete a page with a donation block',
+  ],
+  'duplicateDroppedDonationBlocks': [
+    'تم استبعاد فقرات التبرعات من النسخة المكررة لأن إنشاء صفحات بفقرات تبرعات متاح لمالك البوابة فقط.',
+    'Donation blocks were omitted from the duplicate because only the portal owner can create pages with donation blocks.',
+  ],
 };

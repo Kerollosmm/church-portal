@@ -26,7 +26,15 @@ import '../../domain/assistant_settings.dart'
 import '../../domain/bidi.dart' show formatWesternBidi, ltrIsolate, stripBidiMarks;
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
-    show BlockTypes, CustomPage, ListStyles, PageBlock, PageDonationData, PagePlacements, listBlockMaxItems;
+    show
+        BlockTypes,
+        CustomPage,
+        ListStyles,
+        PageBlock,
+        PageDonationData,
+        PagePlacements,
+        listBlockMaxItems,
+        pageDataHasDonationBlock;
 import '../../domain/donations.dart'
     show
         DonationMethod,
@@ -443,6 +451,7 @@ class DocEditorState extends State<DocEditor> {
     final rev = _revision;
     if (rev == null || rev.isEmpty || widget.repo == null) return false;
     if (rev.ownerOnly && !widget.isOwner) return false;
+    if (_hasLockedDonationBlock) return false;
     if (rev.docPath == 'settings/features') {
       final allowed = {
         for (final f in widget.fields) f.key,
@@ -2180,6 +2189,44 @@ class DocEditorState extends State<DocEditor> {
     });
   }
 
+  bool get _pageHasDonationBlock =>
+      widget.def?.name == 'pages' && pageDataHasDonationBlock(_shown?.data ?? widget.data);
+
+  bool get _hasLockedDonationBlock => !widget.isOwner && _pageHasDonationBlock;
+
+  bool _isLockedByDonationBlock(FieldDef f) => _hasLockedDonationBlock && f.key != 'order';
+
+  Widget _donationLockBanner(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: Card(
+        key: const Key('donation-block-owner-lock-banner'),
+        color: context.pal.goldText.withValues(alpha: 0.1),
+        margin: const EdgeInsets.only(bottom: 14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: context.pal.goldText.withValues(alpha: 0.4)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.lock_outline, color: context.pal.goldText, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  context.tr('donationPageOwnerLockBanner'),
+                  style: TextStyle(color: context.pal.ink, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _noticeBanner(BuildContext context, String notice) {
     return Semantics(
       liveRegion: true,
@@ -2688,6 +2735,9 @@ class DocEditorState extends State<DocEditor> {
       final ownerKeys = {for (final f in widget.fields) if (f.ownerOnly) f.key};
       if (ownerKeys.isNotEmpty) {
         payload = {for (final e in payload.entries) if (!ownerKeys.contains(e.key)) e.key: e.value};
+      }
+      if (_hasLockedDonationBlock) {
+        payload = {for (final e in payload.entries) if (e.key == 'order') e.key: e.value};
       }
     }
     // A new document does not write an unset image style (ADR-023): missing
@@ -3579,15 +3629,21 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
-  Widget _textField(FieldDef f, TextEditingController c, {String? Function()? rowError, FocusNode? focusNode}) {
+  Widget _textField(
+    FieldDef f,
+    TextEditingController c, {
+    String? Function()? rowError,
+    FocusNode? focusNode,
+    bool readOnly = false,
+  }) {
     if (f.maxLines > 0) {
       // Rebuilds with the value so the live line counter follows edits.
       return ValueListenableBuilder<TextEditingValue>(
         valueListenable: c,
-        builder: (context, v, _) => _textFieldBody(f, c, rowError, null, focusNode),
+        builder: (context, v, _) => _textFieldBody(f, c, rowError, null, focusNode, readOnly: readOnly),
       );
     }
-    final field = _textFieldBody(f, c, rowError, null, focusNode);
+    final field = _textFieldBody(f, c, rowError, null, focusNode, readOnly: readOnly);
     if (f.type != FieldType.time && f.type != FieldType.dateTime) return field;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3617,7 +3673,13 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Widget _textFieldBody(
-      FieldDef f, TextEditingController c, String? Function()? rowError, String? reading, FocusNode? focusNode) {
+    FieldDef f,
+    TextEditingController c,
+    String? Function()? rowError,
+    String? reading,
+    FocusNode? focusNode, {
+    bool readOnly = false,
+  }) {
     final ltr = f.ltr ||
         f.lang == 'en' ||
         f.slug ||
@@ -3634,7 +3696,8 @@ class DocEditorState extends State<DocEditor> {
       key: ValueKey('field-${f.key}'),
       controller: c,
       focusNode: focusNode,
-      readOnly: false,
+      readOnly: readOnly,
+      enabled: !readOnly,
       onTap: null,
       onChanged: f.key == 'perDay' && _text.containsKey('perDaySeason') ? (_) => _revalidateAssistantQuota() : null,
       minLines: f.type == FieldType.multiline ? 3 : 1,
@@ -3668,14 +3731,17 @@ class DocEditorState extends State<DocEditor> {
                 color: overLines ? context.pal.alert : context.pal.muted,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
-        suffixIcon: _pickerSuffix(f, c) ?? (f.linkPicker && widget.linkTargets.isNotEmpty
-            ? IconButton(
-                key: ValueKey('linkPick-${f.key}'),
-                tooltip: context.tr('linkPick'),
-                icon: const Icon(Icons.link_rounded),
-                onPressed: () => _pickLink(c),
-              )
-            : null),
+        suffixIcon: readOnly
+            ? null
+            : (_pickerSuffix(f, c) ??
+                (f.linkPicker && widget.linkTargets.isNotEmpty
+                    ? IconButton(
+                        key: ValueKey('linkPick-${f.key}'),
+                        tooltip: context.tr('linkPick'),
+                        icon: const Icon(Icons.link_rounded),
+                        onPressed: () => _pickLink(c),
+                      )
+                    : null)),
         hintText: switch (f.type) {
           FieldType.time => '06:30',
           FieldType.dateTime => context.tr('dateTimeFormatHint'),
@@ -3896,6 +3962,7 @@ class DocEditorState extends State<DocEditor> {
         // The field's hint under the switch (e.g. `replacesDay`, ADR-050).
         final hint = context.pick(f.hintAr, f.hintEn);
         final (onLabel, offLabel) = _switchLabels(context, f);
+        final locked = _isLockedByDonationBlock(f);
         final sw = AdminStateSwitch(
           key: ValueKey('field-${f.key}'),
           contentPadding: const EdgeInsetsDirectional.only(start: 4),
@@ -3904,10 +3971,12 @@ class DocEditorState extends State<DocEditor> {
           value: _values[f.key] as bool,
           onLabel: onLabel,
           offLabel: offLabel,
-          onChanged: (v) => setState(() {
-            _values[f.key] = v;
-            _markFieldEdited();
-          }),
+          onChanged: locked
+              ? null
+              : (v) => setState(() {
+                    _values[f.key] = v;
+                    _markFieldEdited();
+                  }),
         );
         if (f.key == 'replacesDay' && _values['replacesDay'] == true) {
           return Column(
@@ -4005,13 +4074,15 @@ class DocEditorState extends State<DocEditor> {
             if (cur != null && !opts.any((o) => o.$1 == cur))
               DropdownMenuItem<String?>(value: cur, child: Text(context.tr('noCategory'))),
           ],
-          onChanged: (v) => setState(() {
-            _values[f.key] = v;
-            if (widget.def?.name == 'liturgies' && f.key == 'seasonKey' && v != null && v.isNotEmpty) {
-              _clearLiturgyValidityFields();
-            }
-            _markFieldEdited(syncErrorSummary: true);
-          }),
+          onChanged: _isLockedByDonationBlock(f)
+              ? null
+              : (v) => setState(() {
+                    _values[f.key] = v;
+                    if (widget.def?.name == 'liturgies' && f.key == 'seasonKey' && v != null && v.isNotEmpty) {
+                      _clearLiturgyValidityFields();
+                    }
+                    _markFieldEdited(syncErrorSummary: true);
+                  }),
         );
       case FieldType.choice:
         // The closed button is 24 px tall (`DropdownButtonFormField`
@@ -4054,16 +4125,18 @@ class DocEditorState extends State<DocEditor> {
                           : Text(fieldChoiceLabel(context, f, item.value!)),
                   ]
               : null,
-          onChanged: (v) => setState(() {
-            _values[f.key] = v;
-            if (widget.def?.name == 'liturgies' && f.key == 'seasonKey' && v != null && v.isNotEmpty) {
-              _clearLiturgyValidityFields();
-            }
-            if (_isSeasonWorkspace && f.key == 'key' && v != null && v.isNotEmpty) {
-              _applySeasonWorkspaceDefaults(v);
-            }
-            _markFieldEdited(syncErrorSummary: true);
-          }),
+          onChanged: _isLockedByDonationBlock(f)
+              ? null
+              : (v) => setState(() {
+                    _values[f.key] = v;
+                    if (widget.def?.name == 'liturgies' && f.key == 'seasonKey' && v != null && v.isNotEmpty) {
+                      _clearLiturgyValidityFields();
+                    }
+                    if (_isSeasonWorkspace && f.key == 'key' && v != null && v.isNotEmpty) {
+                      _applySeasonWorkspaceDefaults(v);
+                    }
+                    _markFieldEdited(syncErrorSummary: true);
+                  }),
         );
       case FieldType.objectList:
         return _objectList(f);
@@ -4072,7 +4145,12 @@ class DocEditorState extends State<DocEditor> {
       case FieldType.imageList:
         return _galleryEditor(f);
       default:
-        final input = _textField(f, _text[f.key]!, focusNode: _focusNode(f.key));
+        final input = _textField(
+          f,
+          _text[f.key]!,
+          focusNode: _focusNode(f.key),
+          readOnly: _isLockedByDonationBlock(f),
+        );
         if (widget.def?.name == 'alerts' && f.key == 'priority') {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4362,6 +4440,7 @@ class DocEditorState extends State<DocEditor> {
     // or removing the image.
     final invalidUrl = current == null ? invalidImageUrl(_values[f.key]) : null;
     final busy = _processing == f.key;
+    final imgLocked = busy || _saving || _isLockedByDonationBlock(f);
     final hasImage = pending != null || current != null || invalidUrl != null;
     final placeholder = Icon(Icons.image_outlined, size: 40, color: context.pal.muted);
     final Widget preview = pending != null
@@ -4405,26 +4484,26 @@ class DocEditorState extends State<DocEditor> {
       Wrap(spacing: 8, runSpacing: 8, children: [
         OutlinedButton.icon(
           key: const Key('imageUploadBtn'),
-          onPressed: widget.media == null || busy || _saving ? null : () => _pickImage(f),
+          onPressed: widget.media == null || imgLocked ? null : () => _pickImage(f),
           icon: const Icon(Icons.upload_rounded),
           label: Text(context.tr('imageUpload')),
         ),
         OutlinedButton.icon(
           key: const Key('imageLibraryBtn'),
-          onPressed: widget.media == null || busy || _saving ? null : () => _pickFromLibrary(f),
+          onPressed: widget.media == null || imgLocked ? null : () => _pickFromLibrary(f),
           icon: const Icon(Icons.photo_library_outlined),
           label: Text(context.tr('imageLibrary')),
         ),
         OutlinedButton.icon(
           key: const Key('imageUrlBtn'),
-          onPressed: busy || _saving ? null : () => _askImageUrl(f),
+          onPressed: imgLocked ? null : () => _askImageUrl(f),
           icon: const Icon(Icons.link_rounded),
           label: Text(context.tr('imageUseUrl')),
         ),
         if (hasImage)
           TextButton.icon(
             key: const Key('imageRemoveBtn'),
-            onPressed: busy || _saving ? null : () => _removeImage(f),
+            onPressed: imgLocked ? null : () => _removeImage(f),
             icon: Icon(Icons.delete_outline, color: context.pal.alert),
             label: Text(context.tr('imageRemove'), style: TextStyle(color: context.pal.alert)),
           ),
@@ -4458,6 +4537,7 @@ class DocEditorState extends State<DocEditor> {
           TextField(
             key: const Key('imageAltInput'),
             controller: _text[f.key],
+            enabled: !imgLocked,
             maxLength: MediaLimits.maxAltLength,
             decoration: InputDecoration(labelText: context.tr('imageAlt')),
           ),
@@ -5378,6 +5458,7 @@ class DocEditorState extends State<DocEditor> {
   Widget _objectList(FieldDef f) {
     if (f.key == 'faqs') return _faqListEditor(f);
     final rows = _rows[f.key]!;
+    final lockBlocks = _hasLockedDonationBlock && f.key == 'blocks';
     return InputDecorator(
       decoration: InputDecoration(labelText: _label(f)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -5465,23 +5546,24 @@ class DocEditorState extends State<DocEditor> {
                                 IconButton(
                                   tooltip: context.tr('moveUp'),
                                   icon: const Icon(Icons.arrow_upward, size: 20),
-                                  onPressed: i == 0 ? null : () => _moveObjectRow(f, i, -1),
+                                  onPressed: lockBlocks || i == 0 ? null : () => _moveObjectRow(f, i, -1),
                                 ),
                                 IconButton(
                                   tooltip: context.tr('moveDown'),
                                   icon: const Icon(Icons.arrow_downward, size: 20),
-                                  onPressed: i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
+                                  onPressed: lockBlocks || i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
                                 ),
                               ],
                             ),
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                IconButton(
-                                  tooltip: context.tr('remove'),
-                                  icon: Icon(Icons.delete_outline, color: context.pal.alert, size: 20),
-                                  onPressed: () => _removeObjectRow(f, i),
-                                ),
+                                if (!lockBlocks)
+                                  IconButton(
+                                    tooltip: context.tr('remove'),
+                                    icon: Icon(Icons.delete_outline, color: context.pal.alert, size: 20),
+                                    onPressed: () => _removeObjectRow(f, i),
+                                  ),
                                 IconButton(
                                   tooltip: context.tr(f.key == 'methods' ? 'expandMethod' : 'expandBlock'),
                                   icon: const Icon(Icons.expand_more, size: 20),
@@ -5557,17 +5639,20 @@ class DocEditorState extends State<DocEditor> {
                               value: rows[i].values[sf.key] as bool,
                               onLabel: _switchLabels(context, sf).$1,
                               offLabel: _switchLabels(context, sf).$2,
-                              onChanged: (v) => setState(() {
-                                rows[i].values[sf.key] = v;
-                                _markFieldEdited();
-                              }),
+                              onChanged: lockBlocks
+                                  ? null
+                                  : (v) => setState(() {
+                                        rows[i].values[sf.key] = v;
+                                        _markFieldEdited();
+                                      }),
                             ),
                           FieldType.choice => Builder(builder: (context) {
                               final currentChoice = rows[i].values[sf.key] as String?;
-                              final lockEditorDonation = !widget.isOwner &&
-                                  widget.def?.name == 'pages' &&
-                                  sf.key == 'type' &&
-                                  currentChoice == BlockTypes.donation;
+                              final lockEditorDonation = lockBlocks ||
+                                  (!widget.isOwner &&
+                                      widget.def?.name == 'pages' &&
+                                      sf.key == 'type' &&
+                                      currentChoice == BlockTypes.donation);
                               return DropdownButtonFormField<String>(
                                 focusNode: rows[i].focusFor(sf.key),
                                 isExpanded: true,
@@ -5608,11 +5693,18 @@ class DocEditorState extends State<DocEditor> {
                               );
                             }),
                           _ => IgnorePointer(
-                              ignoring: !widget.isOwner &&
-                                  widget.def?.name == 'pages' &&
-                                  rows[i].values['type'] == BlockTypes.donation,
-                              child: _textField(sf, rows[i].text[sf.key]!,
-                              focusNode: rows[i].focusFor(sf.key),
+                              ignoring: lockBlocks ||
+                                  (!widget.isOwner &&
+                                      widget.def?.name == 'pages' &&
+                                      rows[i].values['type'] == BlockTypes.donation),
+                              child: _textField(
+                                sf,
+                                rows[i].text[sf.key]!,
+                                focusNode: rows[i].focusFor(sf.key),
+                                readOnly: lockBlocks ||
+                                    (!widget.isOwner &&
+                                        widget.def?.name == 'pages' &&
+                                        rows[i].values['type'] == BlockTypes.donation),
                               rowError: f.rowRequireAnyOf.isNotEmpty && f.rowRequireAnyOf.first == sf.key
                                   ? () {
                                       final err = validateRowAnyOf(f, {
@@ -5658,6 +5750,7 @@ class DocEditorState extends State<DocEditor> {
                           style: rows[i].listStyle,
                           items: rows[i].listItems,
                           englishEnabled: widget.englishEnabled,
+                          readOnly: lockBlocks,
                           onStyleChanged: (style) => setState(() {
                             rows[i].listStyle = style;
                             _markFieldEdited(syncErrorSummary: true);
@@ -5735,6 +5828,7 @@ class DocEditorState extends State<DocEditor> {
                           blockIndex: i,
                           draft: rows[i].detailsDraft!,
                           englishEnabled: widget.englishEnabled,
+                          readOnly: lockBlocks,
                           onChanged: _markDirty,
                           fieldErrorText: _showErrorSummary
                               ? (field, isEn) {
@@ -5757,18 +5851,19 @@ class DocEditorState extends State<DocEditor> {
                     Row(mainAxisSize: MainAxisSize.min, children: [
                     IconButton(
                       tooltip: context.tr('moveUp'),
-                      onPressed: i == 0 ? null : () => _moveObjectRow(f, i, -1),
+                      onPressed: lockBlocks || i == 0 ? null : () => _moveObjectRow(f, i, -1),
                       icon: const Icon(Icons.arrow_upward),
                     ),
                     IconButton(
                       tooltip: context.tr('moveDown'),
-                      onPressed: i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
+                      onPressed: lockBlocks || i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
                       icon: const Icon(Icons.arrow_downward),
                     ),
                     ]),
-                    if (widget.isOwner ||
-                        widget.def?.name != 'pages' ||
-                        rows[i].values['type'] != BlockTypes.donation)
+                    if (!lockBlocks &&
+                        (widget.isOwner ||
+                            widget.def?.name != 'pages' ||
+                            rows[i].values['type'] != BlockTypes.donation))
                       TextButton.icon(
                         onPressed: () => _removeObjectRow(f, i),
                         icon: Icon(Icons.delete_outline, color: context.pal.alert),
@@ -5780,21 +5875,24 @@ class DocEditorState extends State<DocEditor> {
             ),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: OutlinedButton.icon(
-            onPressed: rows.length >= f.maxRows
-                ? null
-                : () {
-                    if (f.key == 'blocks' || f.key == 'methods') _flushPendingUndoDispose(hideSnack: true);
-                    setState(() {
-                      rows.add(_Row.from(f.subFields, const {}, _markDirty, isNew: true));
-                      if (f.collapsibleRows) {
-                        _expandedRow[f.key] = rows.length - 1;
-                      }
-                      _markFieldEdited();
-                    });
-                  },
-            icon: const Icon(Icons.add),
-            label: Text(_addObjectRowLabel(f, rows.length)),
+          child: Tooltip(
+            message: lockBlocks ? context.tr('donationPageOwnerOnlyTooltip') : '',
+            child: OutlinedButton.icon(
+              onPressed: lockBlocks || rows.length >= f.maxRows
+                  ? null
+                  : () {
+                      if (f.key == 'blocks' || f.key == 'methods') _flushPendingUndoDispose(hideSnack: true);
+                      setState(() {
+                        rows.add(_Row.from(f.subFields, const {}, _markDirty, isNew: true));
+                        if (f.collapsibleRows) {
+                          _expandedRow[f.key] = rows.length - 1;
+                        }
+                        _markFieldEdited();
+                      });
+                    },
+              icon: const Icon(Icons.add),
+              label: Text(_addObjectRowLabel(f, rows.length)),
+            ),
           ),
         ),
       ]),
@@ -6031,6 +6129,7 @@ class DocEditorState extends State<DocEditor> {
                           ),
                         ),
                       if (_pendingDraft != null) _draftRestoreBanner(context),
+                      if (_hasLockedDonationBlock) _donationLockBanner(context),
                       if (_parentVisibilityBlocker() case final blocker?)
                         AdminParentVisibilityBanner(blocker: blocker),
                       if (_notice != null && _notice!.isNotEmpty) _noticeBanner(context, _notice!),

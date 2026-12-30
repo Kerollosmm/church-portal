@@ -50,6 +50,7 @@ class ListBlockEditor extends StatelessWidget {
   final void Function(int from, int to) onMoveItem;
   final String? Function(int itemIndex, bool isEn)? itemErrorText;
   final String? blockErrorText;
+  final bool readOnly;
 
   const ListBlockEditor({
     super.key,
@@ -64,6 +65,7 @@ class ListBlockEditor extends StatelessWidget {
     required this.onMoveItem,
     this.itemErrorText,
     this.blockErrorText,
+    this.readOnly = false,
   });
 
   @override
@@ -89,13 +91,13 @@ class ListBlockEditor extends StatelessWidget {
               key: Key('listStyle-$blockIndex-bullet'),
               label: Text(context.tr('opt_listStyle_bullet')),
               selected: style != ListStyles.numbered,
-              onSelected: (_) => onStyleChanged(ListStyles.bullet),
+              onSelected: readOnly ? null : (_) => onStyleChanged(ListStyles.bullet),
             ),
             ChoiceChip(
               key: Key('listStyle-$blockIndex-numbered'),
               label: Text(context.tr('opt_listStyle_numbered')),
               selected: style == ListStyles.numbered,
-              onSelected: (_) => onStyleChanged(ListStyles.numbered),
+              onSelected: readOnly ? null : (_) => onStyleChanged(ListStyles.numbered),
             ),
           ],
         ),
@@ -123,7 +125,7 @@ class ListBlockEditor extends StatelessWidget {
             ),
             OutlinedButton.icon(
               key: Key('addListItem-$blockIndex'),
-              onPressed: items.length >= listBlockMaxItems ? null : onAddItem,
+              onPressed: readOnly || items.length >= listBlockMaxItems ? null : onAddItem,
               icon: const Icon(Icons.add),
               label: Text(context.tr('addListItem')),
             ),
@@ -153,6 +155,8 @@ class ListBlockEditor extends StatelessWidget {
                       key: Key('listItemAr-$blockIndex-$i'),
                       controller: items[i].arCtrl,
                       focusNode: items[i].arFocus,
+                      enabled: !readOnly,
+                      readOnly: readOnly,
                       maxLength: listItemMax,
                       maxLines: null,
                       textDirection: TextDirection.rtl,
@@ -160,7 +164,7 @@ class ListBlockEditor extends StatelessWidget {
                         labelText: '${context.tr('listItemArLabel')} ${i + 1}',
                         errorText: itemErrorText?.call(i, false),
                       ),
-                      onChanged: (_) => onChanged(),
+                      onChanged: readOnly ? null : (_) => onChanged(),
                     ),
                   ),
                   if (englishEnabled) ...[
@@ -171,6 +175,8 @@ class ListBlockEditor extends StatelessWidget {
                         key: Key('listItemEn-$blockIndex-$i'),
                         controller: items[i].enCtrl,
                         focusNode: items[i].enFocus,
+                        enabled: !readOnly,
+                        readOnly: readOnly,
                         maxLength: listItemMax,
                         maxLines: null,
                         textDirection: TextDirection.ltr,
@@ -178,7 +184,7 @@ class ListBlockEditor extends StatelessWidget {
                           labelText: '${context.tr('listItemEnLabel')} ${i + 1}',
                           errorText: itemErrorText?.call(i, true),
                         ),
-                        onChanged: (_) => onChanged(),
+                        onChanged: readOnly ? null : (_) => onChanged(),
                       ),
                     ),
                   ],
@@ -194,21 +200,21 @@ class ListBlockEditor extends StatelessWidget {
                             key: Key('listItemUp-$blockIndex-$i'),
                             tooltip: context.tr('moveUp'),
                             icon: const Icon(Icons.arrow_upward, size: 20),
-                            onPressed: i == 0 ? null : () => onMoveItem(i, i - 1),
+                            onPressed: readOnly || i == 0 ? null : () => onMoveItem(i, i - 1),
                           ),
                           IconButton(
                             key: Key('listItemDown-$blockIndex-$i'),
                             tooltip: context.tr('moveDown'),
                             icon: const Icon(Icons.arrow_downward, size: 20),
-                            onPressed: i == items.length - 1 ? null : () => onMoveItem(i, i + 1),
+                            onPressed: readOnly || i == items.length - 1 ? null : () => onMoveItem(i, i + 1),
                           ),
                         ],
                       ),
                       TextButton.icon(
                         key: Key('listItemRemove-$blockIndex-$i'),
-                        onPressed: () => onRemoveItem(i),
-                        icon: Icon(Icons.delete_outline, color: context.pal.alert, size: 20),
-                        label: Text(context.tr('remove'), style: TextStyle(color: context.pal.alert)),
+                        onPressed: readOnly ? null : () => onRemoveItem(i),
+                        icon: Icon(Icons.delete_outline, color: readOnly ? null : context.pal.alert, size: 20),
+                        label: Text(context.tr('remove'), style: TextStyle(color: readOnly ? null : context.pal.alert)),
                       ),
                     ],
                   ),
@@ -297,6 +303,7 @@ class DetailsBlockEditor extends StatelessWidget {
   final bool englishEnabled;
   final VoidCallback onChanged;
   final String? Function(String field, bool isEn)? fieldErrorText;
+  final bool readOnly;
 
   const DetailsBlockEditor({
     super.key,
@@ -305,6 +312,7 @@ class DetailsBlockEditor extends StatelessWidget {
     required this.englishEnabled,
     required this.onChanged,
     this.fieldErrorText,
+    this.readOnly = false,
   });
 
   @override
@@ -323,6 +331,8 @@ class DetailsBlockEditor extends StatelessWidget {
             key: Key('detailsSummaryAr-$blockIndex'),
             controller: draft.summaryArCtrl,
             focusNode: draft.summaryArFocus,
+            enabled: !readOnly,
+            readOnly: readOnly,
             maxLength: detailsSummaryMax,
             minLines: 1,
             maxLines: 2,
@@ -331,7 +341,7 @@ class DetailsBlockEditor extends StatelessWidget {
               labelText: context.tr('detailsSummaryArLabel'),
               errorText: fieldErrorText?.call('summary', false),
             ),
-            onChanged: (_) => onChanged(),
+            onChanged: readOnly ? null : (_) => onChanged(),
           ),
         ),
         if (englishEnabled) ...[
@@ -342,6 +352,8 @@ class DetailsBlockEditor extends StatelessWidget {
               key: Key('detailsSummaryEn-$blockIndex'),
               controller: draft.summaryEnCtrl,
               focusNode: draft.summaryEnFocus,
+              enabled: !readOnly,
+              readOnly: readOnly,
               maxLength: detailsSummaryMax,
               minLines: 1,
               maxLines: 2,
@@ -350,7 +362,7 @@ class DetailsBlockEditor extends StatelessWidget {
                 labelText: context.tr('detailsSummaryEnLabel'),
                 errorText: fieldErrorText?.call('summary', true),
               ),
-              onChanged: (_) => onChanged(),
+              onChanged: readOnly ? null : (_) => onChanged(),
             ),
           ),
         ],
@@ -361,6 +373,8 @@ class DetailsBlockEditor extends StatelessWidget {
             key: Key('detailsBodyAr-$blockIndex'),
             controller: draft.bodyArCtrl,
             focusNode: draft.bodyArFocus,
+            enabled: !readOnly,
+            readOnly: readOnly,
             maxLength: detailsBodyMax,
             minLines: 3,
             maxLines: null,
@@ -369,7 +383,7 @@ class DetailsBlockEditor extends StatelessWidget {
               labelText: context.tr('detailsBodyArLabel'),
               errorText: fieldErrorText?.call('body', false),
             ),
-            onChanged: (_) => onChanged(),
+            onChanged: readOnly ? null : (_) => onChanged(),
           ),
         ),
         if (englishEnabled) ...[
@@ -380,6 +394,8 @@ class DetailsBlockEditor extends StatelessWidget {
               key: Key('detailsBodyEn-$blockIndex'),
               controller: draft.bodyEnCtrl,
               focusNode: draft.bodyEnFocus,
+              enabled: !readOnly,
+              readOnly: readOnly,
               maxLength: detailsBodyMax,
               minLines: 3,
               maxLines: null,
@@ -388,7 +404,7 @@ class DetailsBlockEditor extends StatelessWidget {
                 labelText: context.tr('detailsBodyEnLabel'),
                 errorText: fieldErrorText?.call('body', true),
               ),
-              onChanged: (_) => onChanged(),
+              onChanged: readOnly ? null : (_) => onChanged(),
             ),
           ),
         ],
