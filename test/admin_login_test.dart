@@ -6,6 +6,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/ui/admin/admin_access.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
+import 'package:church_portal/ui/widgets/coptic_cross.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -297,6 +298,76 @@ Future<void> _testResetPasswordTimeoutRecovery(WidgetTester tester) async {
   }
 }
 
+Future<void> _testLoginCraftFramingAndToggle(WidgetTester tester) async {
+  for (final locale in const [Locale('ar'), Locale('en')]) {
+    final isAr = locale.languageCode == 'ar';
+    var signInCalls = 0;
+    await _pumpLoginForm(
+      tester,
+      locale: locale,
+      onSignIn: (e, p, {rememberMe = false}) async {
+        signInCalls++;
+        throw FirebaseAuthException(code: 'wrong-password');
+      },
+    );
+
+    // 1. ChurchSeal(size: 48) and localized servant orientation subtitle
+    final seal = tester.widget<ChurchSeal>(find.byType(ChurchSeal));
+    expect(seal.size, 48);
+    expect(find.text(adminStrings['adminSignInSubtitle']![isAr ? 0 : 1]), findsOneWidget);
+
+    // 2. Keyboard TextInputAction values
+    final emailField = tester.widget<TextField>(find.byKey(const ValueKey('login-email')));
+    final passFieldBefore = tester.widget<TextField>(find.byKey(const ValueKey('login-password')));
+    expect(emailField.textInputAction, TextInputAction.next);
+    expect(passFieldBefore.textInputAction, TextInputAction.done);
+    expect(passFieldBefore.obscureText, isTrue);
+
+    // 3. Password visibility toggle (>= 48x48dp, toggles obscureText, icon, and tooltip)
+    final toggleFinder = find.byKey(const ValueKey('login-password-toggle'));
+    expect(toggleFinder, findsOneWidget);
+    final toggleSize = tester.getSize(toggleFinder);
+    expect(toggleSize.width, greaterThanOrEqualTo(48));
+    expect(toggleSize.height, greaterThanOrEqualTo(48));
+    expect(find.descendant(of: toggleFinder, matching: find.byIcon(Icons.visibility_outlined)), findsOneWidget);
+    expect(
+      tester.widget<IconButton>(toggleFinder).tooltip,
+      adminStrings['adminShowPassword']![isAr ? 0 : 1],
+    );
+
+    await tester.tap(toggleFinder);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('login-password'))).obscureText, isFalse);
+    expect(find.descendant(of: toggleFinder, matching: find.byIcon(Icons.visibility_off_outlined)), findsOneWidget);
+    expect(
+      tester.widget<IconButton>(toggleFinder).tooltip,
+      adminStrings['adminHidePassword']![isAr ? 0 : 1],
+    );
+
+    await tester.tap(toggleFinder);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('login-password'))).obscureText, isTrue);
+
+    // 4. Keyboard Done submission triggers sign-in and renders icon-led liveRegion error callout
+    await tester.enterText(find.byKey(const ValueKey('login-email')), 'servant@church.org');
+    await tester.enterText(find.byKey(const ValueKey('login-password')), 'wrongpass');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(signInCalls, 1);
+    final calloutFinder = find.byKey(const ValueKey('login-error-callout'));
+    expect(calloutFinder, findsOneWidget);
+    expect(find.descendant(of: calloutFinder, matching: find.byIcon(Icons.error_outline)), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: calloutFinder,
+        matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.liveRegion == true),
+      ),
+      findsOneWidget,
+    );
+  }
+}
+
 void main() {
   setUpAll(() {
     CairoTime.ensureInitialized();
@@ -315,5 +386,10 @@ void main() {
     testWidgets('hung signIn times out, unlocks controls, shows AR/EN network error, and allows retry', _testSignInTimeoutRecovery);
     testWidgets('hung setSafeAuthPersistence times out, unlocks controls, and shows network error', _testPersistenceTimeoutUnlocksForm);
     testWidgets('hung password reset times out, unlocks controls, and shows AR/EN network error', _testResetPasswordTimeoutRecovery);
+  });
+
+  group('AdminLoginForm craft: seal, subtitle, password toggle, keyboard actions, and error callout', () {
+    testWidgets('renders ChurchSeal, orientation copy, password toggle, keyboard flow, and liveRegion error callout (AR/EN)',
+        _testLoginCraftFramingAndToggle);
   });
 }

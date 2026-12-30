@@ -692,7 +692,11 @@ class _OverviewScreenState extends State<OverviewScreen> {
       backgroundColor: context.pal.background,
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        child: Center(
+          child: ConstrainedBox(
+            key: const ValueKey('overview-content-max-width'),
+            constraints: const BoxConstraints(maxWidth: 1040),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         AdminScreenHeader(
           title: context.tr('overviewTitle'),
           help: context.tr('help_overview'),
@@ -884,7 +888,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
         const SizedBox(height: 8),
         _buildRecentEdits(context, edited, collectionsReady: collectionsReady, hasError: hasError),
         ],
-        ]),
+            ]),
+          ),
+        ),
       ),
     );
   }
@@ -972,6 +978,20 @@ class _OverviewScreenState extends State<OverviewScreen> {
     );
   }
 
+  String? _sectionIdForRecentEdit(String col, AdminDoc doc) {
+    for (final c in adminCollections) {
+      if (c.name == col && c.matches(doc.data)) {
+        return c.id == 'entries' ? 'categories' : c.id;
+      }
+    }
+    if (col == donationsCollectionDef.name &&
+        donationsCollectionDef.matches(doc.data) &&
+        widget.role == AdminRoles.owner) {
+      return donationsCollectionDef.id;
+    }
+    return null;
+  }
+
   Widget _buildRecentEdits(
     BuildContext context,
     List<(String, AdminDoc)> edited, {
@@ -979,17 +999,30 @@ class _OverviewScreenState extends State<OverviewScreen> {
     required bool hasError,
   }) {
     if (edited.isNotEmpty) {
+      final items = edited.take(8).toList(growable: false);
       return Card(
+        margin: EdgeInsets.zero,
         child: Column(children: [
-          for (final e in edited.take(8))
-            ListTile(
-              dense: true,
-              leading: Icon(adminIcon(_iconFor(e.$1)), color: context.pal.primary),
-              title: Text(_titleOf(e.$2), overflow: TextOverflow.ellipsis),
-              subtitle: Text(
-                context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(e.$2.updatedAt!)), 'u': ltrIsolate(e.$2.updatedBy)}),
-              ),
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const Divider(height: 1),
+            Builder(
+              builder: (context) {
+                final e = items[i];
+                final targetId = _sectionIdForRecentEdit(e.$1, e.$2);
+                return ListTile(
+                  key: ValueKey('recent-edit-${e.$1}-${e.$2.id}'),
+                  minTileHeight: 48,
+                  leading: Icon(adminIcon(_iconFor(e.$1)), color: context.pal.primary),
+                  title: Text(_titleOf(e.$2), overflow: TextOverflow.ellipsis),
+                  subtitle: Text(
+                    context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(e.$2.updatedAt!)), 'u': ltrIsolate(e.$2.updatedBy)}),
+                  ),
+                  trailing: targetId == null ? null : const Icon(Icons.chevron_right),
+                  onTap: targetId == null ? null : () => widget.onOpen(targetId),
+                );
+              },
             ),
+          ],
         ]),
       );
     }
@@ -1116,35 +1149,111 @@ class _OverviewScreenState extends State<OverviewScreen> {
         _OverviewTaskSpec(const ValueKey('task-donations'), Icons.card_giftcard_outlined, context.tr('task_donations'), () => onOpen('donations')),
     ];
 
-    return Wrap(
+    return LayoutBuilder(
       key: const ValueKey('quick-tasks'),
-      spacing: 8,
-      runSpacing: 8,
-      children: [for (final spec in tasks) _taskButton(context, spec)],
+      builder: (context, constraints) {
+        final cols = constraints.maxWidth >= 760
+            ? 3
+            : (constraints.maxWidth >= 420 ? 2 : 1);
+        final rows = <Widget>[];
+        for (var i = 0; i < tasks.length; i += cols) {
+          if (rows.isNotEmpty) rows.add(const SizedBox(height: 10));
+          final rowChildren = <Widget>[];
+          for (var j = 0; j < cols; j++) {
+            if (j > 0) rowChildren.add(const SizedBox(width: 10));
+            final idx = i + j;
+            if (idx < tasks.length) {
+              rowChildren.add(Expanded(child: _taskCard(context, tasks[idx])));
+            } else {
+              rowChildren.add(const Expanded(child: SizedBox.shrink()));
+            }
+          }
+          rows.add(
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: rowChildren,
+              ),
+            ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: rows,
+        );
+      },
     );
   }
 
-  Widget _taskButton(BuildContext context, _OverviewTaskSpec spec) => FilledButton.tonalIcon(
-        key: spec.key,
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          tapTargetSize: MaterialTapTargetSize.padded,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        ),
-        onPressed: spec.onTap,
-        icon: Icon(spec.icon, size: 18),
-        label: spec.badge == null
-            ? Text(spec.label)
-            : Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
+  Widget _taskCard(BuildContext context, _OverviewTaskSpec spec) {
+    final pal = context.pal;
+    final borderRadius = BorderRadius.circular(14);
+    return Material(
+      color: pal.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: borderRadius,
+        side: BorderSide(color: pal.hairline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Semantics(
+        button: true,
+        enabled: true,
+        child: InkWell(
+          key: spec.key,
+          borderRadius: borderRadius,
+          onTap: spec.onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 56),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
                 children: [
-                  Text(spec.label),
-                  _taskBadge(spec.badge!),
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: pal.primary.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(spec.icon, size: 20, color: pal.primary),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: spec.badge == null
+                        ? Text(
+                            spec.label,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: pal.ink,
+                              fontSize: 14,
+                            ),
+                          )
+                        : Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            alignment: WrapAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                spec.label,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: pal.ink,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              _taskBadge(spec.badge!),
+                            ],
+                          ),
+                  ),
                 ],
               ),
-      );
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _taskBadge(_TaskBadge badge) => Container(
         key: badge.key,
