@@ -110,4 +110,29 @@ const Map<String, List<String>> adminSettingsStrings = {
     'حدث خطأ غير متوقع — حاول مرة أخرى بعد قليل',
     'An unexpected error occurred — please try again shortly',
   ],
+  // Targeted undo, admin expiry confirmation, and category trash restore notices
+  'imageRemovedUndo': ['تمت إزالة الصورة', 'Image removed'],
+  'galleryPhotoRemovedUndo': ['تمت إزالة الصورة من المعرض', 'Photo removed from gallery'],
+  'faqRemovedUndo': ['تم حذف السؤال', 'Question removed'],
+  'spPrayerRemovedUndo': ['تم حذف الصلاة من البرنامج', 'Prayer removed from schedule'],
+  'confirmClearAdminExpiry': [
+    'إزالة تاريخ انتهاء صلاحية هذا المشرف؟ ستصبح صلاحيته دائمة حتى يتم إيقافها أو إزالتها يدويًا.',
+    'Clear this admin\'s expiry date? Their access will remain permanent until manually paused or removed.',
+  ],
+  'catRestoredPagesNotice': [
+    'تمت استعادة القسم. أي صفحات قسم فُصلت عند الحذف لا يُعاد ربطها تلقائيًا ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
+    'Section restored. Any section pages detached during deletion are not re-attached automatically and can be re-attached manually if needed.',
+  ],
+  'catRestoredWithDetachedPages': [
+    'تمت استعادة القسم. تم فصل {p} صفحة قسم عند الحذف ولا يُعاد ربطها تلقائيًا، ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
+    'Section restored. {p} section page(s) were detached during deletion and are not re-attached automatically; you can re-attach them manually if needed.',
+  ],
+  'catRestoredWithItemsAndPagesNotice': [
+    'تمت استعادة القسم وإظهار {n} عنصر. أي صفحات قسم فُصلت عند الحذف لا يُعاد ربطها تلقائيًا ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
+    'Restored section and showed {n} item(s). Any section pages detached during deletion are not re-attached automatically and can be re-attached manually if needed.',
+  ],
+  'catRestoredWithItemsAndDetachedPages': [
+    'تمت استعادة القسم وإظهار {n} عنصر. تم فصل {p} صفحة قسم عند الحذف ولا يُعاد ربطها تلقائيًا، ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
+    'Restored section and showed {n} item(s). {p} section page(s) were detached during deletion and are not re-attached automatically; you can re-attach them manually if needed.',
+  ],
 };

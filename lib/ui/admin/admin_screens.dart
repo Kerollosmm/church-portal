@@ -3214,13 +3214,7 @@ class _AdminsScreenState extends State<AdminsScreen> {
                 key: ValueKey('admin-clear-expiry-${a.id}'),
                 tooltip: context.tr('clearEndDate'),
                 icon: const Icon(Icons.close, size: 18),
-                onPressed: (rowBusy || dialogBusy)
-                    ? null
-                    : () => _guard(
-                          context,
-                          a.id,
-                          () => widget.repo.setAdminStatus(a.id, clearExpiresAt: true),
-                        ),
+                onPressed: (rowBusy || dialogBusy) ? null : () => _clearExpiry(context, a),
               ),
             IconButton(
               tooltip: context.tr('removeAdmin'),
@@ -3305,8 +3299,21 @@ class _AdminsScreenState extends State<AdminsScreen> {
         );
       });
 
-  Future<void> _guard(BuildContext context, Object key, Future<void> Function() op) =>
-      _actionGuard.runForKey(key, () => _performGuard(context, op));
+  Future<void> _clearExpiry(BuildContext context, AdminDoc a) => _actionGuard.runForKey(a.id, () async {
+        final rawEmail = '${a.data['email'] ?? ''}'.trim();
+        final who = rawEmail.isNotEmpty ? rawEmail : a.id;
+        final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+              context,
+              summary: '$who\n\n${context.tr('confirmClearAdminExpiry')}',
+              actionLabel: context.tr('clearEndDate'),
+            ));
+        if (ok == true && context.mounted) {
+          await _performGuard(
+            context,
+            () => widget.repo.setAdminStatus(a.id, clearExpiresAt: true),
+          );
+        }
+      });
 
   Future<void> _performGuard(BuildContext context, Future<void> Function() op) async {
     final messenger = ScaffoldMessenger.of(context);

@@ -1262,6 +1262,30 @@ class DocEditorState extends State<DocEditor> {
         );
       });
 
+  void _removeSeasonPrayerRow(int index) {
+    if (index < 0 || index >= _wsProgramDrafts.length) return;
+    final prevDrafts = List<SeasonPrayerDraft>.of(_wsProgramDrafts);
+    final prevManualEdit = _wsProgramManualEdit;
+    final prevError = _wsProgramError;
+    final nextDrafts = reindexSeasonDrafts(List<SeasonPrayerDraft>.of(_wsProgramDrafts)..removeAt(index));
+    setState(() {
+      _wsProgramManualEdit = true;
+      _wsProgramDrafts = nextDrafts;
+      _wsProgramError = null;
+      _markFieldEdited(syncErrorSummary: true);
+    });
+    _showRemovalUndoSnack(
+      message: context.tr('spPrayerRemovedUndo'),
+      onUndo: () => setState(() {
+        _wsProgramManualEdit = prevManualEdit;
+        _wsProgramDrafts = prevDrafts;
+        _wsProgramError = prevError;
+        _markFieldEdited(syncErrorSummary: true);
+      }),
+      onDispose: () {},
+    );
+  }
+
   Widget _buildSeasonProgramPanel(BuildContext context) {
     final collected = collect();
     final draft = _draftSeason(collected);
@@ -1269,12 +1293,16 @@ class DocEditorState extends State<DocEditor> {
       key: ValueKey('ws-program-panel-$_resetEpoch'),
       seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
       items: _wsProgramDrafts, busy: _saving || _reverting || _actionGuard.isBusy, errorText: _wsProgramError,
-      onChanged: (next) => setState(() {
-        _wsProgramManualEdit = true;
-        _wsProgramDrafts = next;
-        _wsProgramError = null;
-        _markFieldEdited();
-      }),
+      onChanged: (next) {
+        _flushPendingUndoDispose(hideSnack: true);
+        setState(() {
+          _wsProgramManualEdit = true;
+          _wsProgramDrafts = next;
+          _wsProgramError = null;
+          _markFieldEdited();
+        });
+      },
+      onRemoveRow: _removeSeasonPrayerRow,
       onShareWhatsApp: _openSeasonProgramWhatsAppShare,
     );
   }
@@ -1882,10 +1910,11 @@ class DocEditorState extends State<DocEditor> {
         margin: EdgeInsets.fromLTRB(16, 0, 16, _dirty ? 80 : 16),
         content: Text(message),
         duration: const Duration(seconds: 6),
+        persist: false,
         action: SnackBarAction(
           label: context.tr('undo'),
           onPressed: () {
-            if (disposed || !mounted) return;
+            if (disposed || !mounted || _saving || _reverting) return;
             restored = true;
             if (identical(_pendingUndoDispose, disposeOnce)) _pendingUndoDispose = null;
             onUndo();
@@ -2601,6 +2630,7 @@ class DocEditorState extends State<DocEditor> {
       }
       return false;
     }
+    _flushPendingUndoDispose(hideSnack: true);
     var data = collect();
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (_hasAssistantFaqs && '${data['instructions'] ?? ''}'.length > AssistantLimits.instructionsMax) {
@@ -4196,6 +4226,7 @@ class DocEditorState extends State<DocEditor> {
       currentDocPath: _effectiveDocPath,
     );
     if (item == null || !mounted || epoch != _resetEpoch) return;
+    _flushPendingUndoDispose(hideSnack: true);
     setState(() {
       _pending.remove(f.key);
       _values[f.key] = MediaImage.inline(item.id, w: item.w, h: item.h).toMap();
@@ -4264,6 +4295,7 @@ class DocEditorState extends State<DocEditor> {
       final err = validateMediaBytes(enc.length);
       if (err != null) throw const ImageTooLargeException();
       if (!mounted || epoch != _resetEpoch) return;
+      _flushPendingUndoDispose(hideSnack: true);
       setState(() {
         onReady(enc);
         _markFieldEdited();
@@ -4292,6 +4324,7 @@ class DocEditorState extends State<DocEditor> {
       builder: (_) => _ImageUrlDialog(initial: initial),
     );
     if (url == null || !mounted || epoch != _resetEpoch) return;
+    _flushPendingUndoDispose(hideSnack: true);
     setState(() {
       _pending.remove(f.key);
       _values[f.key] = MediaImage.url(normalizeMediaUrlForStorage(url)).toMap();
@@ -4299,11 +4332,33 @@ class DocEditorState extends State<DocEditor> {
     });
   }
 
-  void _removeImage(FieldDef f) => setState(() {
-        _pending.remove(f.key);
-        _values[f.key] = null;
-        _markFieldEdited();
-      });
+  void _removeImage(FieldDef f) {
+    final rawValue = _values[f.key];
+    final prevValue = rawValue is Map ? Map<String, dynamic>.from(rawValue) : rawValue;
+    final prevPending = _pending[f.key];
+    if (prevValue == null && prevPending == null) return;
+    setState(() {
+      _pending.remove(f.key);
+      _values[f.key] = null;
+      _markFieldEdited(syncErrorSummary: true);
+    });
+    _showRemovalUndoSnack(
+      message: context.tr('imageRemovedUndo'),
+      onUndo: () {
+        if (_values[f.key] != null || _pending[f.key] != null) return;
+        setState(() {
+          _values[f.key] = prevValue;
+          if (prevPending != null) {
+            _pending[f.key] = prevPending;
+          } else {
+            _pending.remove(f.key);
+          }
+          _markFieldEdited(syncErrorSummary: true);
+        });
+      },
+      onDispose: () {},
+    );
+  }
 
   String _currentImageStatus(MediaImage current) {
     if (current.isRemote) return ltrIsolate(current.url);
@@ -4630,7 +4685,7 @@ class DocEditorState extends State<DocEditor> {
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(context.tr('galleryEmpty'), style: TextStyle(color: context.pal.muted, fontSize: 12)),
           ),
-        for (var i = 0; i < list.length; i++) _galleryItem(list, i, stack),
+        for (var i = 0; i < list.length; i++) _galleryItem(f, list, i, stack),
         Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           OutlinedButton.icon(
             key: const Key('galleryUploadBtn'),
@@ -4664,7 +4719,31 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
-  Widget _galleryItem(List<_GalleryEntry> list, int i, bool stack) {
+  void _removeGalleryItem(FieldDef f, int index) {
+    final list = _gallery[f.key];
+    if (list == null || index < 0 || index >= list.length) return;
+    late final _GalleryEntry removed;
+    setState(() {
+      removed = list.removeAt(index);
+      _markFieldEdited();
+    });
+    _showRemovalUndoSnack(
+      message: context.tr('galleryPhotoRemovedUndo'),
+      onUndo: () => setState(() {
+        final current = _gallery[f.key];
+        if (current == null || current.length >= f.maxRows) {
+          removed.alt.dispose();
+          return;
+        }
+        final idx = index.clamp(0, current.length);
+        current.insert(idx, removed);
+        _markFieldEdited();
+      }),
+      onDispose: removed.alt.dispose,
+    );
+  }
+
+  Widget _galleryItem(FieldDef f, List<_GalleryEntry> list, int i, bool stack) {
     final g = list[i];
     final placeholder = Center(child: Icon(Icons.image_outlined, size: 32, color: context.pal.muted));
     final preview = ClipRRect(
@@ -4707,12 +4786,7 @@ class DocEditorState extends State<DocEditor> {
         ),
         TextButton.icon(
           key: ValueKey('galleryRemove-$i'),
-          onPressed: locked
-              ? null
-              : () => setState(() {
-                    list.removeAt(i).alt.dispose();
-                    _markFieldEdited();
-                  }),
+          onPressed: locked ? null : () => _removeGalleryItem(f, i),
           icon: Icon(Icons.delete_outline, color: context.pal.alert),
           label: Text(context.tr('galleryRemove'), style: TextStyle(color: context.pal.alert)),
         ),
@@ -4951,10 +5025,32 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
+  void _removeFaqRow(FieldDef f, int index) {
+    final rows = _rows[f.key];
+    if (rows == null || index < 0 || index >= rows.length) return;
+    late final _Row removed;
+    setState(() {
+      removed = rows.removeAt(index);
+      _markFieldEdited(syncErrorSummary: true);
+    });
+    _showRemovalUndoSnack(
+      message: context.tr('faqRemovedUndo'),
+      onUndo: () => setState(() {
+        final current = _rows[f.key];
+        if (current == null || current.length >= f.maxRows) {
+          removed.dispose();
+          return;
+        }
+        final idx = index.clamp(0, current.length);
+        current.insert(idx, removed);
+        _markFieldEdited(syncErrorSummary: true);
+      }),
+      onDispose: removed.dispose,
+    );
+  }
+
   Widget _faqListEditor(FieldDef f) {
     final rows = _rows[f.key]!;
-    final qDef = f.subFields.first;
-    final aDef = f.subFields[1];
     final hint = context.pick(f.hintAr, f.hintEn);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4974,7 +5070,7 @@ class DocEditorState extends State<DocEditor> {
                   Padding(
                     key: ObjectKey(rows[i]),
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: _faqRow(rows, i, qDef, aDef, wide: wide),
+                    child: _faqRow(f, rows, i, wide: wide),
                   ),
               ],
             );
@@ -4987,10 +5083,13 @@ class DocEditorState extends State<DocEditor> {
               key: const Key('faq-add-row'),
               icon: const Icon(Icons.add, size: 18),
               label: Text(context.tr('assistantAddFaqRow')),
-              onPressed: () => setState(() {
-                rows.add(_Row.from(f.subFields, const {}, _markDirty));
-                _markFieldEdited();
-              }),
+              onPressed: () {
+                _flushPendingUndoDispose(hideSnack: true);
+                setState(() {
+                  rows.add(_Row.from(f.subFields, const {}, _markDirty));
+                  _markFieldEdited();
+                });
+              },
             ),
           ),
       ],
@@ -4998,12 +5097,13 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Widget _faqRow(
+    FieldDef f,
     List<_Row> rows,
-    int i,
-    FieldDef qDef,
-    FieldDef aDef, {
+    int i, {
     required bool wide,
   }) {
+    final qDef = f.subFields.first;
+    final aDef = f.subFields[1];
     final row = rows[i];
     final qField = TextFormField(
       key: Key('faq-q-$i'),
@@ -5031,10 +5131,7 @@ class DocEditorState extends State<DocEditor> {
       key: Key('faq-remove-$i'),
       tooltip: context.tr('assistantRemoveFaqRow'),
       icon: Icon(Icons.delete_outline, color: context.pal.muted, size: 20),
-      onPressed: () => setState(() {
-        rows.removeAt(i).dispose();
-        _markFieldEdited(syncErrorSummary: true);
-      }),
+      onPressed: () => _removeFaqRow(f, i),
     );
     if (wide) {
       return Row(

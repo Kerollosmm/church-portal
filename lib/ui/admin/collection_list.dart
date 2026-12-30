@@ -340,6 +340,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   /// Entries hidden by a custom-category deletion in this session, so
   /// restoring the category from Trash only re-shows entries deletion hid.
   final Map<String, Set<String>> _hiddenEntriesByCategory = {};
+  final Map<String, int> _detachedPagesByCategory = {};
 
   void _onActionGuardChanged() {
     if (mounted) setState(() {});
@@ -549,6 +550,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
     if (old.repo != widget.repo) {
       _hiddenEntriesByCategory.clear();
+      _detachedPagesByCategory.clear();
       _bindFeatures();
     }
     if (old.def.id != widget.def.id || old.def.name != widget.def.name) {
@@ -2793,6 +2795,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       final unlinkedPages = pageIdsToUnlink(c.id, pageData);
       final wasVisible = c.data['visible'] != false;
       _hiddenEntriesByCategory[c.id] = hiddenEntries.toSet();
+      if (unlinkedPages.isNotEmpty) {
+        _detachedPagesByCategory[c.id] = unlinkedPages.length;
+      } else {
+        _detachedPagesByCategory.remove(c.id);
+      }
       for (final id in hiddenEntries) {
         extraUpdates[('entries', id)] = {'visible': false};
       }
@@ -3659,6 +3666,22 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     return _hasOtherActiveDonation(def, id) ? context.tr('restoreDonationsConflict') : null;
   }
 
+  String _categoryRestoreMessage(int restoredEntries, int detachedPages) {
+    if (restoredEntries > 0 && detachedPages > 0) {
+      return context.tr('catRestoredWithItemsAndDetachedPages', {
+        'n': '$restoredEntries',
+        'p': '$detachedPages',
+      });
+    }
+    if (restoredEntries > 0) {
+      return context.tr('catRestoredWithItemsAndPagesNotice', {'n': '$restoredEntries'});
+    }
+    if (detachedPages > 0) {
+      return context.tr('catRestoredWithDetachedPages', {'p': '$detachedPages'});
+    }
+    return context.tr('catRestoredPagesNotice');
+  }
+
   Future<void> _restoreFromTrash(AdminDoc d, {CollectionDef? targetDef}) async {
     final activeDef = targetDef ?? def;
     final lockKey = _visKey(activeDef.name, d.id);
@@ -3762,12 +3785,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         if (count == null || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
         restoredEntries = count;
       }
-      final msg = restoredEntries > 0
-          ? context.tr('catRestoredWithItems', {'n': '$restoredEntries'})
-          : restoredMsg;
+      final isCategory = activeDef.name == 'categories';
+      final detachedPages = isCategory ? (_detachedPagesByCategory.remove(d.id) ?? 0) : 0;
+      final msg = isCategory ? _categoryRestoreMessage(restoredEntries, detachedPages) : restoredMsg;
       _undo.showSnack(
         messenger,
-        SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+        SnackBar(content: Text(msg), duration: Duration(seconds: isCategory ? 6 : 2)),
         deferWhileUndo: true,
       );
     } catch (e) {
