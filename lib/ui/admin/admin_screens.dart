@@ -15,6 +15,7 @@ import '../../domain/models.dart';
 import '../../domain/rules.dart' show isAlertVisible, normalizeDigits, normalizeEgyptianPhone, usableWhatsappLink;
 import '../../domain/season_preset.dart';
 import '../../domain/time_format.dart';
+import '../../domain/today.dart';
 import '../widgets/cards.dart' show whatsappGreen;
 import '../widgets/poster_system.dart';
 import 'admin_access.dart';
@@ -1237,9 +1238,53 @@ class ChurchInfoScreen extends StatefulWidget {
 }
 
 class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
+  static const _maxPhaseDelay = Duration(days: 1);
   late Stream<AdminDoc?> _stream = widget.repo.watchDoc(widget.doc.path);
   StreamSubscription<AdminDoc?>? _featuresSub;
+  Timer? _phaseTimer;
+  DateTime? _phaseTarget;
   bool _englishEnabled = true;
+
+  void _cancelPhaseTimer() {
+    _phaseTimer?.cancel();
+    _phaseTimer = null;
+    _phaseTarget = null;
+  }
+
+  DateTime? _nextBannerBoundary(SeasonPreset? stagedLive, TodaySettings effectiveToday, DateTime now) {
+    if (stagedLive == null) return null;
+    DateTime? earliest;
+    void consider(DateTime? target) {
+      if (target == null || !now.isBefore(target)) return;
+      final utc = target.toUtc();
+      if (earliest == null || utc.isBefore(earliest!)) earliest = utc;
+    }
+
+    final phase = stagedLive.phaseAt(now);
+    if (phase == SeasonPresetPhase.beforeStart) {
+      consider(stagedLive.startsAt);
+      consider(stagedLive.endsAt);
+    } else if (phase == SeasonPresetPhase.running) {
+      consider(stagedLive.endsAt);
+      if (effectiveToday.liveEnabled) consider(effectiveToday.liveEndsAt);
+    }
+    return earliest;
+  }
+
+  void _schedulePhaseRebuild(SeasonPreset? stagedLive, TodaySettings effectiveToday, DateTime now) {
+    final next = _nextBannerBoundary(stagedLive, effectiveToday, now);
+    if (next == _phaseTarget) return;
+    _cancelPhaseTimer();
+    if (next == null) return;
+    _phaseTarget = next;
+    final rawDelay = next.difference(now) + const Duration(milliseconds: 50);
+    final delay = rawDelay > _maxPhaseDelay ? _maxPhaseDelay : rawDelay;
+    _phaseTimer = Timer(delay, () {
+      if (!mounted) return;
+      _phaseTarget = null;
+      setState(() {});
+    });
+  }
 
   @override
   void initState() {
@@ -1272,6 +1317,7 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
     if (widget.repo != oldWidget.repo ||
         widget.doc.path != oldWidget.doc.path ||
         !identical(widget.doc, oldWidget.doc)) {
+      _cancelPhaseTimer();
       _stream = widget.repo.watchDoc(widget.doc.path);
       _shown = null;
       _loaded = false;
@@ -1282,6 +1328,7 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
 
   @override
   void dispose() {
+    _cancelPhaseTimer();
     _featuresSub?.cancel();
     super.dispose();
   }
@@ -1291,6 +1338,7 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
   bool _loaded = false;
 
   void _retry() {
+    _cancelPhaseTimer();
     setState(() {
       _stream = widget.repo.watchDoc(widget.doc.path);
       _shown = null;
@@ -1376,7 +1424,13 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
                 (stagedPreset.stagedLiveUrl.isNotEmpty || stagedPreset.stagedLiveEndsAt != null)
             ? stagedPreset
             : null;
-        final stagedPhase = stagedLive?.phaseAt(widget.now?.call() ?? DateTime.now());
+        final nowInstant = widget.now?.call() ?? DateTime.now();
+        final stagedPhase = stagedLive?.phaseAt(nowInstant);
+        final effectiveToday = stagedLive == null
+            ? const TodaySettings()
+            : FeatureSettings.fromMap(doc?.data).effectiveAt(nowInstant).today;
+        final broadcastActive = effectiveToday.liveOn(nowInstant);
+        _schedulePhaseRebuild(stagedLive, effectiveToday, nowInstant);
         final headerItems = <Widget>[
           if (widget.header != null) widget.header!,
           if (stale)
@@ -1409,7 +1463,7 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
               ),
             ),
           if (stagedLive != null && stagedPhase != null && stagedPhase != SeasonPresetPhase.expired)
-            _buildStagedLiveBanner(context, stagedLive, stagedPhase),
+            _buildStagedLiveBanner(context, stagedLive, stagedPhase, broadcastActive: broadcastActive),
         ];
         return DocEditor(
           key: _editorKey,
@@ -1463,9 +1517,14 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
     );
   }
 
-  Widget _buildStagedLiveBanner(BuildContext context, SeasonPreset preset, SeasonPresetPhase phase) {
+  Widget _buildStagedLiveBanner(
+    BuildContext context,
+    SeasonPreset preset,
+    SeasonPresetPhase phase, {
+    required bool broadcastActive,
+  }) {
     if (phase == SeasonPresetPhase.running) {
-      return _buildRunningStagedLiveBanner(context, preset);
+      return _buildRunningStagedLiveBanner(context, preset, broadcastActive: broadcastActive);
     }
     return Container(
       key: const Key('today-staged-live-banner'),
@@ -1492,12 +1551,12 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
     );
   }
 
-  Widget _buildRunningStagedLiveBanner(BuildContext context, SeasonPreset preset) {
+  Widget _buildRunningStagedLiveBanner(BuildContext context, SeasonPreset preset, {required bool broadcastActive}) {
     final pal = context.pal;
     final seasonLabel = preset.seasonKey.isEmpty ? null : context.trOrNull('opt_${preset.seasonKey}');
-    final heading = seasonLabel == null
-        ? context.tr('todayStagedLiveRunningTitle')
-        : '${context.tr('todayStagedLiveRunningTitle')} · $seasonLabel';
+    final titleKey = broadcastActive ? 'todayStagedLiveRunningTitle' : 'todayStagedLiveConfiguredTitle';
+    final warnKey = broadcastActive ? 'todayStagedLiveRunningWarn' : 'todayStagedLiveConfiguredWarn';
+    final heading = seasonLabel == null ? context.tr(titleKey) : '${context.tr(titleKey)} · $seasonLabel';
     return Container(
       key: const Key('today-staged-live-banner'),
       width: double.infinity,
@@ -1522,10 +1581,10 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
                   border: Border.all(color: pal.hairline),
                 ),
                 alignment: Alignment.center,
-                child: Icon(Icons.sensors, color: pal.primary, size: 20),
+                child: Icon(broadcastActive ? Icons.sensors : Icons.live_tv_outlined, color: pal.primary, size: 20),
               ),
               const SizedBox(width: 10),
-              Expanded(child: _buildRunningStagedLiveMeta(context, heading, preset)),
+              Expanded(child: _buildRunningStagedLiveMeta(context, heading, preset, broadcastActive: broadcastActive)),
             ],
           ),
           Padding(
@@ -1533,7 +1592,7 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
             child: Divider(height: 1, color: pal.ornament.withValues(alpha: 0.35)),
           ),
           Text(
-            context.tr('todayStagedLiveRunningWarn'),
+            context.tr(warnKey),
             style: TextStyle(color: pal.primary, fontSize: 12.5, height: 1.45),
           ),
         ],
@@ -1541,10 +1600,16 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
     );
   }
 
-  Widget _buildRunningStagedLiveMeta(BuildContext context, String heading, SeasonPreset preset) {
+  Widget _buildRunningStagedLiveMeta(
+    BuildContext context,
+    String heading,
+    SeasonPreset preset, {
+    required bool broadcastActive,
+  }) {
     final pal = context.pal;
     final hasUrl = preset.stagedLiveUrl.isNotEmpty;
     final endInstant = preset.stagedLiveEndsAt;
+    final urlFallbackKey = broadcastActive ? 'todayStagedLiveRunningUrlSet' : 'todayStagedLiveConfiguredUrlSet';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1556,7 +1621,7 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                hasUrl ? ltrIsolate(preset.stagedLiveUrl) : context.tr('todayStagedLiveRunningUrlSet'),
+                hasUrl ? ltrIsolate(preset.stagedLiveUrl) : context.tr(urlFallbackKey),
                 textDirection: hasUrl ? TextDirection.ltr : null,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,

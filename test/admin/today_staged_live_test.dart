@@ -15,6 +15,7 @@ import 'admin_test_helpers.dart';
 
 final _start = DateTime.utc(2027, 4, 25, 4);
 final _end = DateTime.utc(2027, 5, 1, 22);
+final _beforeStart = _start.subtract(const Duration(days: 1));
 
 Map<String, dynamic> _storedDoc() => {
   'liveUrl': 'https://youtube.com/old',
@@ -90,7 +91,10 @@ Future<_TodayBackend> _pumpToday(
   addTearDown(tester.view.reset);
   final repo = _TodayBackend(doc ?? _storedDoc());
   await tester.pumpWidget(
-    adminTestApp(ChurchInfoScreen(repo: repo, doc: todaySettingsDoc, now: now), locale: locale),
+    adminTestApp(
+      ChurchInfoScreen(repo: repo, doc: todaySettingsDoc, now: now ?? () => _beforeStart),
+      locale: locale,
+    ),
   );
   await tester.pumpAndSettle();
   return repo;
@@ -191,7 +195,11 @@ void main() {
     test('captures previous live fields and seasonPreset; the patch restores both', () {
       final stored = _storedDoc();
       final later = _end.add(const Duration(days: 1));
-      final transformed = todaySaveWithStagedLiveCleared({'liveUrl': 'https://youtube.com/new', 'liveEndsAt': later}, stored);
+      final transformed = todaySaveWithStagedLiveCleared(
+        {'liveUrl': 'https://youtube.com/new', 'liveEndsAt': later},
+        stored,
+        now: _beforeStart,
+      );
       final after = {...stored, ...transformed};
 
       final afterPreset = SeasonPreset.fromMap(after['seasonPreset'])!;
@@ -280,7 +288,12 @@ void main() {
         final repo = _TodayBackend(_storedDoc());
         await tester.pumpWidget(
           adminTestApp(
-            ChurchInfoScreen(key: ValueKey('today-$width'), repo: repo, doc: todaySettingsDoc),
+            ChurchInfoScreen(
+              key: ValueKey('today-$width'),
+              repo: repo,
+              doc: todaySettingsDoc,
+              now: () => _beforeStart,
+            ),
           ),
         );
         await tester.pumpAndSettle();
@@ -314,10 +327,12 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('phase-aware banner: running shows active URL, end time, and override warning in AR RTL 390x844', (tester) async {
+    testWidgets('phase-aware banner: running with liveEnabled shows active URL, end time, and override warning in AR RTL 390x844', (tester) async {
       final runningNow = _start.add(const Duration(hours: 4));
+      final doc = {..._storedDoc(), 'liveEnabled': true};
       await _pumpToday(
         tester,
+        doc: doc,
         locale: const Locale('ar'),
         size: const Size(390, 844),
         now: () => runningNow,
@@ -331,9 +346,53 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('phase-aware banner: running with live off or stopped shows configuration notice instead of active broadcast', (tester) async {
+      final runningNow = _start.add(const Duration(hours: 4));
+      // liveEnabled omitted (off): preset is running, broadcast is off.
+      await _pumpToday(tester, locale: const Locale('en'), size: const Size(390, 844), now: () => runningNow);
+      final offBanner = find.byKey(const Key('today-staged-live-banner'));
+      expect(offBanner, findsOneWidget);
+      expect(
+        find.descendant(of: offBanner, matching: find.textContaining('Seasonal stream settings applied (broadcast off)')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: offBanner, matching: find.textContaining('Seasonal live stream is active now')),
+        findsNothing,
+      );
+      expect(find.descendant(of: offBanner, matching: find.textContaining('https://youtu.be/staged')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // liveEnabled true, but stagedLiveEndsAt already passed while preset is still running.
+      final pastEndDoc = {..._storedDoc(), 'liveEnabled': true};
+      pastEndDoc['seasonPreset'] = {
+        ...pastEndDoc['seasonPreset'] as Map<String, dynamic>,
+        'staged': {'liveUrl': 'https://youtu.be/staged', 'liveEndsAt': _start.add(const Duration(hours: 2))},
+      };
+      await _pumpToday(
+        tester,
+        doc: pastEndDoc,
+        locale: const Locale('ar'),
+        size: const Size(390, 844),
+        now: () => runningNow,
+      );
+      final stoppedBanner = find.byKey(const Key('today-staged-live-banner'));
+      expect(stoppedBanner, findsOneWidget);
+      expect(
+        find.descendant(of: stoppedBanner, matching: find.textContaining('إعدادات البث الموسمي مُطبَّقة (البث متوقف)')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: stoppedBanner, matching: find.textContaining('البث الموسمي مُفعَّل الآن')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('phase-aware banner: running renders cleanly in English LTR and expired omits banner', (tester) async {
       final runningNow = _start.add(const Duration(hours: 4));
-      await _pumpToday(tester, locale: const Locale('en'), size: const Size(390, 844), now: () => runningNow);
+      final doc = {..._storedDoc(), 'liveEnabled': true};
+      await _pumpToday(tester, doc: doc, locale: const Locale('en'), size: const Size(390, 844), now: () => runningNow);
       final banner = find.byKey(const Key('today-staged-live-banner'));
       expect(banner, findsOneWidget);
       expect(find.descendant(of: banner, matching: find.textContaining('Seasonal live stream is active now')), findsOneWidget);
@@ -342,7 +401,43 @@ void main() {
       expect(tester.takeException(), isNull);
 
       final expiredNow = _end.add(const Duration(minutes: 5));
-      await _pumpToday(tester, locale: const Locale('ar'), size: const Size(390, 844), now: () => expiredNow);
+      await _pumpToday(tester, doc: doc, locale: const Locale('ar'), size: const Size(390, 844), now: () => expiredNow);
+      expect(find.byKey(const Key('today-staged-live-banner')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('phase timer rebuilds banner automatically across startsAt, liveEndsAt, and endsAt', (tester) async {
+      final start = DateTime.utc(2027, 4, 25, 4, 0, 10);
+      final liveEnd = DateTime.utc(2027, 4, 25, 4, 0, 20);
+      final end = DateTime.utc(2027, 4, 25, 4, 0, 30);
+      var clock = DateTime.utc(2027, 4, 25, 4, 0, 0);
+      final doc = {
+        'liveEnabled': true,
+        'liveUrl': 'https://youtube.com/old',
+        'seasonPreset': {
+          'seasonId': 'hw',
+          'seasonKey': 'holy_week',
+          'appliedAt': start.subtract(const Duration(days: 1)),
+          'startsAt': start,
+          'endsAt': end,
+          'options': ['live'],
+          'previous': {'seasonActive': false},
+          'staged': {'liveUrl': 'https://youtu.be/staged', 'liveEndsAt': liveEnd},
+        },
+      };
+      await _pumpToday(tester, doc: doc, locale: const Locale('en'), now: () => clock);
+      expect(find.textContaining('staged'), findsOneWidget);
+
+      clock = start.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 11));
+      expect(find.textContaining('Seasonal live stream is active now'), findsOneWidget);
+
+      clock = liveEnd.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 11));
+      expect(find.textContaining('Seasonal stream settings applied (broadcast off)'), findsOneWidget);
+
+      clock = end.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 11));
       expect(find.byKey(const Key('today-staged-live-banner')), findsNothing);
       expect(tester.takeException(), isNull);
     });
