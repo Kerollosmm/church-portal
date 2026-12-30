@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../data/error_reporting.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
@@ -13,6 +14,7 @@ import '../../domain/time_format.dart';
 import '../../domain/today.dart';
 import '../widgets/deferred_date_localizations.dart';
 import 'admin_strings.dart';
+import 'admin_validators.dart' show formatAdminError;
 import 'state_switch.dart';
 import 'visitor_visual_summary_card.dart';
 
@@ -24,13 +26,26 @@ const _quickTimes = [6 * 60, 8 * 60, 18 * 60, 23 * 60 + 30];
 Future<void> showScheduleDatePreview(BuildContext context, {required AdminBackend repo}) async {
   registerAdminStrings();
   final messenger = ScaffoldMessenger.maybeOf(context);
+  final isAr = context.isAr;
+  final retryLabel = context.tr('retry');
   late final List<Liturgy> liturgies;
   late final List<Season> seasons;
   try {
     liturgies = await _loadLiturgies(repo);
     seasons = await _loadSeasons(repo);
-  } catch (e) {
-    messenger?.showSnackBar(SnackBar(content: Text('$e')));
+  } catch (e, st) {
+    ErrorReporting.capture(e, st, section: 'admin_schedule_preview', source: 'load');
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(formatAdminError(e, isAr: isAr)),
+        action: SnackBarAction(
+          label: retryLabel,
+          onPressed: () {
+            if (context.mounted) showScheduleDatePreview(context, repo: repo);
+          },
+        ),
+      ),
+    );
     return;
   }
   final features = await _loadFeatures(repo);

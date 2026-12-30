@@ -80,6 +80,36 @@ const Map<String, List<String>> adminSettingsStrings = {
   'labelEn': ['الاسم (إنجليزي)', 'Name (English)'],
   'imageTooLarge': ['الصورة كبيرة جدًا حتى بعد الضغط (الحد 700 ك.ب)', 'Image too large even after compression (limit 700 KB)'],
   'imageEmpty': ['ملف فارغ', 'Empty file'],
+  'imageUploaded': ['صورة مرفوعة', 'Uploaded image'],
+  // Plain localized admin error guidance (no bracketed English codes or raw exception leaks)
+  'adminErrDeadlineExceeded': [
+    'انتهت مهلة الاتصال بالخادم — تأكد من الإنترنت وحاول مرة أخرى',
+    'The request timed out — check your internet connection and try again',
+  ],
+  'adminErrNotFound': [
+    'العنصر المطلوب غير موجود أو تم حذفه',
+    'The requested item was not found or was deleted',
+  ],
+  'adminErrResourceExhausted': [
+    'تم الوصول للحد المسموح مؤقتًا — حاول مرة أخرى بعد قليل',
+    'Temporarily reached the usage limit — please try again shortly',
+  ],
+  'adminErrFailedPrecondition': [
+    'لا يمكن إتمام العملية في الحالة الحالية — حدّث الصفحة وحاول مرة أخرى',
+    'This action cannot be completed right now — refresh and try again',
+  ],
+  'adminErrAborted': [
+    'تعارض في التعديل — حدّث الصفحة وحاول مرة أخرى',
+    'Save conflict — please refresh and try again',
+  ],
+  'adminErrCancelled': [
+    'تم إلغاء العملية',
+    'The action was cancelled',
+  ],
+  'adminErrGeneric': [
+    'حدث خطأ غير متوقع — حاول مرة أخرى بعد قليل',
+    'An unexpected error occurred — please try again shortly',
+  ],
   // Targeted undo, admin expiry confirmation, and category trash restore notices
   'imageRemovedUndo': ['تمت إزالة الصورة', 'Image removed'],
   'galleryPhotoRemovedUndo': ['تمت إزالة الصورة من المعرض', 'Photo removed from gallery'],

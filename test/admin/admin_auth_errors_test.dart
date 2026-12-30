@@ -124,11 +124,11 @@ void _testFormatAdminErrorScrub() {
     message: 'failed for admin@church.org Bearer secret.jwt.token +201234567890',
   );
   final fbFormatted = formatAdminError(firebaseErr, isAr: false);
-  expect(fbFormatted, startsWith('[internal] '));
+  expect(fbFormatted, adminStrings['adminErrGeneric']![1]);
   _expectScrubbed(
     fbFormatted,
-    forbidden: const ['admin@church.org', 'secret.jwt.token', '201234567890'],
-    required: const ['[email]', 'Bearer [token]', '[number]'],
+    forbidden: const ['[internal]', 'admin@church.org', 'secret.jwt.token', '201234567890'],
+    required: const [],
   );
 }
 
@@ -136,10 +136,12 @@ void _testFallbackErrorScrub() {
   final err = StateError(
     'oops user@example.com token=abcdefghijklmnopqrstuvwxyz012345 https://example.com/a?secret=xyz',
   );
+  final formatted = formatAdminError(err, isAr: true);
+  expect(formatted, adminStrings['adminErrGeneric']![0]);
   _expectScrubbed(
-    formatAdminError(err, isAr: true),
-    forbidden: const ['user@example.com', 'abcdefghijklmnopqrstuvwxyz012345', 'secret=xyz'],
-    required: const ['[email]', '[token]'],
+    formatted,
+    forbidden: const ['user@example.com', 'abcdefghijklmnopqrstuvwxyz012345', 'secret=xyz', 'StateError'],
+    required: const [],
   );
 }
 
@@ -283,10 +285,11 @@ Future<void> _testGateStreamErrorAndDedupe(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   final detail = formatAdminError(err, isAr: false);
+  expect(detail, adminStrings['adminErrGeneric']![1]);
   _expectScrubbed(
     detail,
-    forbidden: const ['admin@church.org', 'secret123456789012345678901234'],
-    required: const ['[internal]'],
+    forbidden: const ['[internal]', 'admin@church.org', 'secret123456789012345678901234'],
+    required: const [],
   );
   expect([find.textContaining('Could not verify permissions').evaluate().length, find.text(detail).evaluate().length], [1, 1]);
   expect(_liveRegionAncestor(detail), findsOneWidget);

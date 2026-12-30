@@ -631,22 +631,27 @@ void _registerEditorAndNotifyTests() {
     final cases = [
       (formatAdminError(const StaleDocumentException('p/1'), isAr: true), adminStrings['staleDocError']![0]),
       (formatAdminError(const StaleDocumentException('p/1'), isAr: false), adminStrings['staleDocError']![1]),
-      (formatAdminError(TimeoutException('t'), isAr: false), '[timeout] ${adminStrings['adminTimeoutError']![1]}'),
+      (formatAdminError(TimeoutException('t'), isAr: true), adminStrings['adminTimeoutError']![0]),
+      (formatAdminError(TimeoutException('t'), isAr: false), adminStrings['adminTimeoutError']![1]),
       (
         formatAdminError(FirebaseException(plugin: 'cf', code: 'permission-denied', message: 'no')),
-        '[permission-denied] ${adminStrings['adminErrPermissionDenied']![0]}',
+        adminStrings['adminErrPermissionDenied']![0],
       ),
       (
         formatAdminError(FirebaseException(plugin: 'cf', code: 'permission-denied', message: 'no'), isAr: false),
-        '[permission-denied] ${adminStrings['adminErrPermissionDenied']![1]}',
+        adminStrings['adminErrPermissionDenied']![1],
       ),
       (
         formatAdminError(FirebaseException(plugin: 'cf', code: 'unauthenticated', message: 'expired')),
-        '[unauthenticated] ${adminStrings['adminErrUnauthenticated']![0]}',
+        adminStrings['adminErrUnauthenticated']![0],
       ),
       (
         formatAdminError(FirebaseException(plugin: 'cf', code: 'resource-exhausted', message: 'quota')),
-        '[resource-exhausted] quota',
+        adminStrings['adminErrResourceExhausted']![0],
+      ),
+      (
+        formatAdminError(FirebaseException(plugin: 'cf', code: 'deadline-exceeded', message: 'slow'), isAr: false),
+        adminStrings['adminErrDeadlineExceeded']![1],
       ),
     ];
     for (final (actual, expected) in cases) {
@@ -654,17 +659,17 @@ void _registerEditorAndNotifyTests() {
     }
   });
 
-  test('formatAdminError covers partial FirebaseException fields and arbitrary errors', () {
+  test('formatAdminError covers mapped and unmapped FirebaseException fields and arbitrary errors', () {
     final cases = [
-      (
-        FirebaseException(plugin: 'cf', code: 'unavailable'),
-        '[unavailable] ${adminStrings['adminErrUnavailable']![0]}',
-      ),
-      (FirebaseException(plugin: 'cf', code: 'aborted'), '[aborted]'),
-      (FirebaseException(plugin: 'cf', code: '', message: 'msg only'), 'msg only'),
-      (FirebaseException(plugin: 'firestore', code: ''), '[firestore]'),
-      (FirebaseException(plugin: '', code: ''), '[firebase_error]'),
-      (StateError('oops'), 'Bad state: oops'),
+      (FirebaseException(plugin: 'cf', code: 'unavailable'), adminStrings['adminErrUnavailable']![0]),
+      (FirebaseException(plugin: 'cf', code: 'aborted'), adminStrings['adminErrAborted']![0]),
+      (FirebaseException(plugin: 'cf', code: 'not-found'), adminStrings['adminErrNotFound']![0]),
+      (FirebaseException(plugin: 'cf', code: 'failed-precondition'), adminStrings['adminErrFailedPrecondition']![0]),
+      (FirebaseException(plugin: 'cf', code: 'cancelled'), adminStrings['adminErrCancelled']![0]),
+      (FirebaseException(plugin: 'cf', code: '', message: 'msg only'), adminStrings['adminErrGeneric']![0]),
+      (FirebaseException(plugin: 'firestore', code: ''), adminStrings['adminErrGeneric']![0]),
+      (FirebaseException(plugin: '', code: ''), adminStrings['adminErrGeneric']![0]),
+      (StateError('oops'), adminStrings['adminErrGeneric']![0]),
     ];
     for (final (err, expected) in cases) {
       expect(formatAdminError(err), expected);

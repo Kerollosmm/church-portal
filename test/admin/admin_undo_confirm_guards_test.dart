@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/media_repository.dart';
+import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -100,7 +101,7 @@ Future<void> _testCoverImageRemoveUndo(WidgetTester tester) async {
   await tester.tap(find.text('Undo'));
   await tester.pumpAndSettle();
   expect(find.byKey(const Key('imageRemoveBtn')), findsOneWidget);
-  expect(find.text('https://example.org/cover.jpg'), findsOneWidget);
+  expect(find.text(ltrIsolate('https://example.org/cover.jpg')), findsOneWidget);
   expect(editorKey.currentState!.dirty, isFalse);
 
   // 2) Stage pending upload bytes -> remove -> Undo restores pending bytes preview & dirty state.
@@ -172,9 +173,9 @@ Future<void> _testCoverReplaceInvalidatesUndo(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('imageUrlOk')));
   await tester.pumpAndSettle();
   expect(find.text('Image removed'), findsNothing);
-  expect(find.text('https://example.org/c.jpg'), findsOneWidget);
+  expect(find.text(ltrIsolate('https://example.org/c.jpg')), findsOneWidget);
 
-  // 3) Remove C, replace via media library -> Undo snackbar is dismissed and media/lib-1 remains.
+  // 3) Remove C, replace via media library -> Undo snackbar is dismissed and uploaded image status remains.
   await tester.tap(find.byKey(const Key('imageRemoveBtn')));
   await tester.pumpAndSettle();
   expect(find.text('Image removed'), findsOneWidget);
@@ -183,7 +184,8 @@ Future<void> _testCoverReplaceInvalidatesUndo(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('mediaPickerItem-lib-1')));
   await tester.pumpAndSettle();
   expect(find.text('Image removed'), findsNothing);
-  expect(find.text('media/lib-1'), findsOneWidget);
+  expect(find.text('Uploaded image • ${ltrIsolate('1×1')}'), findsOneWidget);
+  expect(find.text('media/lib-1'), findsNothing);
 }
 
 Future<void> _testSaveFlushesPendingUndo(WidgetTester tester) async {

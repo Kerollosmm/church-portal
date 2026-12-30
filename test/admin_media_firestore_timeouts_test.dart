@@ -770,8 +770,10 @@ void main() {
     test('formatAdminError maps TimeoutException without leaking raw details', () {
       final ar = formatAdminError(TimeoutException('RAW_INTERNAL_DETAIL'));
       final en = formatAdminError(TimeoutException('RAW_INTERNAL_DETAIL'), isAr: false);
-      expect(ar, '[timeout] ${adminStrings['adminTimeoutError']![0]}');
-      expect(en, '[timeout] ${adminStrings['adminTimeoutError']![1]}');
+      expect(ar, adminStrings['adminTimeoutError']![0]);
+      expect(en, adminStrings['adminTimeoutError']![1]);
+      expect(ar, isNot(contains('[timeout]')));
+      expect(en, isNot(contains('[timeout]')));
       expect(ar, isNot(contains('RAW_INTERNAL_DETAIL')));
       expect(en, isNot(contains('RAW_INTERNAL_DETAIL')));
       expect(ar, isNot(contains('تعذّر الحفظ')));

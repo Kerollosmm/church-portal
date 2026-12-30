@@ -21,7 +21,7 @@ import '../../domain/assistant_settings.dart'
         countNonEmptyLines,
         formatAssistantInstructions,
         parseAssistantInstructions;
-import '../../domain/bidi.dart' show stripBidiMarks;
+import '../../domain/bidi.dart' show ltrIsolate, stripBidiMarks;
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
     show BlockTypes, CustomPage, ListStyles, PageBlock, PageDonationData, PagePlacements, listBlockMaxItems;
@@ -4360,6 +4360,15 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  String _currentImageStatus(MediaImage current) {
+    if (current.isRemote) return ltrIsolate(current.url);
+    final label = context.tr('imageUploaded');
+    if (current.w != null && current.h != null && current.w! > 0 && current.h! > 0) {
+      return '$label • ${ltrIsolate('${current.w}×${current.h}')}';
+    }
+    return label;
+  }
+
   Widget _imageEditor(FieldDef f) {
     final pending = _pending[f.key];
     final current = MediaImage.fromMap(_values[f.key]);
@@ -4388,7 +4397,7 @@ class DocEditorState extends State<DocEditor> {
                 ? context.tr('invalidCoverImage')
                 : current == null
                     ? context.tr('imageNone')
-                    : (current.isRemote ? current.url : 'media/${current.mediaId}');
+                    : _currentImageStatus(current);
     // Narrow screens or large text: preview above the status and buttons.
     final stack = MediaQuery.sizeOf(context).width < 420 || MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.5;    final previewBox = ClipRRect(
       borderRadius: BorderRadius.circular(12),

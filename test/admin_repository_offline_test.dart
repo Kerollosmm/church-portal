@@ -265,8 +265,8 @@ void main() {
 
     test('formatAdminError maps TimeoutException to friendly localized adminTimeoutError copy', () {
       final err = TimeoutException('Server ack timed out');
-      expect(formatAdminError(err), '[timeout] ${adminStrings['adminTimeoutError']![0]}');
-      expect(formatAdminError(err, isAr: false), '[timeout] ${adminStrings['adminTimeoutError']![1]}');
+      expect(formatAdminError(err), adminStrings['adminTimeoutError']![0]);
+      expect(formatAdminError(err, isAr: false), adminStrings['adminTimeoutError']![1]);
     });
 
     testWidgets('AdminDashboard shows OfflineBanner as a hint when offline', (tester) async {
@@ -332,7 +332,7 @@ void main() {
 
       expect(saveCalls, 1);
       expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
-      expect(find.textContaining('[timeout]'), findsWidgets);
+      expect(find.textContaining('[timeout]'), findsNothing);
       expect(find.textContaining(adminStrings['adminTimeoutError']![0]), findsWidgets);
       expect(
         find.descendant(of: find.byKey(const ValueKey('field-titleAr')), matching: find.text('تنويه أثناء ضعف النت')),
