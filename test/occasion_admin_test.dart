@@ -231,12 +231,17 @@ void main() {
         home: Scaffold(body: FeaturesEditor(initial: FeatureSettings.fromMap(stored), onSave: (f) async {})),
       ));
       await tester.pumpAndSettle();
-      expect(find.text('Hero video library (YouTube)'), findsNothing);
-      expect(find.byKey(const ValueKey('heroVideo-builtin')), findsNothing);
-      expect(find.byKey(const ValueKey('heroVideo-add')), findsNothing);
+      void expectNoHeroVideoLibrary() {
+        expect(find.text('Hero video library (YouTube)'), findsNothing);
+        expect(find.byKey(const ValueKey('heroVideo-builtin')), findsNothing);
+        expect(find.byKey(const ValueKey('heroVideo-add')), findsNothing);
+      }
+
+      expectNoHeroVideoLibrary();
       // The hero motion switch (bundled clip on / off) stays; theme moved to AppearanceScreen.
       await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
       await tester.pumpAndSettle();
+      expectNoHeroVideoLibrary();
       expect(find.byKey(const ValueKey('features-heroMotion')), findsOneWidget);
       expect(find.text('Site theme & occasions'), findsNothing);
     });

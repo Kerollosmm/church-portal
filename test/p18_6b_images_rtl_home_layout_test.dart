@@ -295,11 +295,23 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('features-dailyVerse-enabled')), findsOneWidget);
+      expect(
+        {
+          'canonicalDailyVerse': find.byKey(const ValueKey('features-dailyVerse-enabled')).evaluate().length,
+          'dupDailyVerse': find.byKey(const ValueKey('section-dailyVerse')).evaluate().length,
+        },
+        {'canonicalDailyVerse': 1, 'dupDailyVerse': 0},
+      );
 
       await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('pageDisabled-schedule')), findsOneWidget);
+      expect(
+        {
+          'pageDisabled': find.byKey(const ValueKey('pageDisabled-schedule')).evaluate().length,
+          'dupDailyVerse': find.byKey(const ValueKey('section-dailyVerse')).evaluate().length,
+        },
+        {'pageDisabled': 1, 'dupDailyVerse': 0},
+      );
     });
 
     testWidgets('BannerEditor shows hidden conflict, linkTargets picker & disabled-route warning', (tester) async {
