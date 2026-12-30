@@ -40,22 +40,6 @@ ScheduledNotification _notifyText({
       bodyEn: bodyEn,
     );
 
-ScheduledNotification _notifyMeta({
-  String link = '/',
-  String eventKey = '',
-  String targets = 'all',
-  String id = 'n1',
-}) =>
-    ScheduledNotification(
-      id: id,
-      atUtc: DateTime.utc(2026, 6, 1, 10, 0),
-      targets: targets,
-      titleAr: 'عنوان',
-      bodyAr: 'نص الإشعار',
-      link: link,
-      eventKey: eventKey,
-    );
-
 void _registerSlugAndRestoreTests() {
   test('slugFromTitle transliterates Arabic, strips diacritics, and normalizes digits', () {
     final cases = [
@@ -591,9 +575,7 @@ void _registerEditorAndNotifyTests() {
     expect(splitSavePayload({'gallery': ['g']}), [{'gallery': ['g']}]);
   });
 
-  test('validateNotifyTemplate, validNotificationLink, eventKey, Hm, and VAPID key', () {
-    expect((validateNotifyTemplate('announcements', '   '), validateNotifyTemplate('announcements', 'a' * 301), validateNotifyTemplate('announcements', '{verse}')),
-        (null, 'err_max_length', 'err_unknown_placeholder'));
+  test('validNotificationLink, eventKey, Hm, and VAPID key', () {
     expect((validNotificationLink('/'), validNotificationLink('/a b'), isValidPushEventKey('lit-morning-1')), (true, false, true));
     expect(validNotificationLink('/mass-schedule'), isTrue);
     expect(validNotificationLink('/church-education/id?ref=1&q=%20#hash'), isTrue);
@@ -607,24 +589,10 @@ void _registerEditorAndNotifyTests() {
     );
   });
 
-  test('validateScheduledNotificationFields and validateScheduledNotification report exact keys & precedence', () {
-    expect(validateScheduledNotification(_notifyText()), isNull);
+  test('validateScheduledNotificationFields reports valid empty map and invalid error keys', () {
+    expect(validateScheduledNotificationFields(_notifyText()), isEmpty);
     final many = ScheduledNotification(id: 'BAD ID', atUtc: DateTime.utc(2026, 6, 1), targets: 'sms', titleAr: ' ', bodyAr: ' ', link: 'bad');
     expect(validateScheduledNotificationFields(many).keys, {'titleAr', 'bodyAr', 'link', 'targets', 'id'});
-    expect((validateScheduledNotification(many), validateScheduledNotification(_notifyText(bodyAr: ''))), ('err_title_required', 'err_body_required'));
-  });
-
-  test('validateScheduledNotification preserves length, separator, link, targets, and id precedence', () {
-    final cases = [
-      (_notifyText(titleAr: 'a' * 121, bodyAr: 'b' * 301), 'err_title_length'),
-      (_notifyText(bodyEn: 'b' * 301, titleEn: 'a\u001fb'), 'err_body_length'),
-      (_notifyText(bodyAr: 'نص\u001fسيء'), 'err_bad_char'),
-      (_notifyText(bodyEn: 'ok\u001f'), 'err_bad_char'),
-      (_notifyMeta(link: '/ok', eventKey: 'bad_key'), 'err_invalid_event_key'),
-    ];
-    for (final (n, expected) in cases) {
-      expect(validateScheduledNotification(n), expected);
-    }
   });
 
   test('formatAdminError formats stale, timeout, FirebaseException, and fallback errors', () {

@@ -204,21 +204,6 @@ class _PendingCommit {
   }
 }
 
-/// Releases `media/{id}.refs` entries for inline media referenced in [data]
-/// (`image` and `gallery`) under [docPath] (`<collection>/<docId>`), deleting
-/// `media/{id}` only when its explicit `refs` list becomes empty and is not
-/// kept alive by `admin_revisions`.
-Future<void> releaseOrphanedDocMedia(
-  MediaRepository? media,
-  String docPath,
-  Map<String, dynamic>? data,
-) async {
-  if (media == null || data == null || docPath.isEmpty) return;
-  final orphaned = orphanedDocMediaIds(data, null);
-  if (orphaned.isEmpty) return;
-  await media.releaseDocMediaRefs(orphaned, docPath).catchError((Object _) => <String>{});
-}
-
 /// Deletes a document's `admin_revisions` snapshot (#160) and returns the
 /// inline media IDs (`docData` + deleted revision) that should be released.
 Future<Set<String>> _deleteDocRevisionAndCollectMedia(

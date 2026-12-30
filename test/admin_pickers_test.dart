@@ -45,9 +45,10 @@ void main() {
       expect(formatPickedTime(6, 5), '06:05');
       expect(formatPickedTime(9, 0), '09:00');
       expect(formatPickedTime(24, 60), '23:59');
+      final hhmmRe = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
       for (var h = 0; h < 24; h++) {
         for (final m in const [0, 1, 30, 59]) {
-          expect(timeRe.hasMatch(formatPickedTime(h, m)), isTrue, reason: '$h:$m');
+          expect(hhmmRe.hasMatch(formatPickedTime(h, m)), isTrue, reason: '$h:$m');
         }
       }
     });

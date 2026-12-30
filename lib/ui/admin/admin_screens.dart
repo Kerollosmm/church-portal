@@ -142,7 +142,6 @@ class MessagesFeed extends ChangeNotifier {
   }
 
   int get limit => _limit;
-  int get openLimit => _openLimit;
   bool get isLatestSubscribed => _latestSubscribed;
   List<AdminDoc>? get docs => _docs;
   List<AdminDoc>? get openDocs => _openDocs;

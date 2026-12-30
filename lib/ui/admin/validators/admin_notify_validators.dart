@@ -9,15 +9,6 @@ final _pushEventKeyRe = RegExp(r'^(lit|meeting|day|season)-[a-z0-9-]{1,40}$');
 final _hmRe = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
 final _vapidKeyRe = RegExp(r'^[A-Za-z0-9_-]{80,100}$');
 
-/// Validates a notification template string against placeholder rules and character limits.
-String? validateNotifyTemplate(String typeId, String? text, {int maxLength = 300}) {
-  if (text == null || text.trim().isEmpty) return null;
-  if (text.length > maxLength) return 'err_max_length';
-  final unknown = unknownPlaceholders(typeId, text);
-  if (unknown.isNotEmpty) return 'err_unknown_placeholder';
-  return null;
-}
-
 typedef _NotifyTextCheck = ({
   String key,
   String value,
@@ -63,26 +54,6 @@ Map<String, String> validateScheduledNotificationFields(ScheduledNotification n)
     errors['id'] = 'err_invalid_id';
   }
   return errors;
-}
-
-/// Validates a scheduled notification draft before saving: the same limits
-/// as `validNotifyRow` in firestore.rules and `parseScheduleRow` in
-/// tool/push_sender.js (Arabic title AND body are required by both).
-/// Returns an l10n key, or null.
-String? validateScheduledNotification(ScheduledNotification n) {
-  final errors = validateScheduledNotificationFields(n);
-  if (errors.isEmpty) return null;
-  // Preserve legacy single-key precedence across callers.
-  for (final key in const [
-    'err_title_required',
-    'err_body_required',
-    'err_title_length',
-    'err_body_length',
-    'err_bad_char',
-  ]) {
-    if (errors.values.contains(key)) return key;
-  }
-  return errors['link'] ?? errors['targets'] ?? errors['id'];
 }
 
 /// An in-app path the rules accept for a scheduled push: `/` or `/…` with no

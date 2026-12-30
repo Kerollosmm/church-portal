@@ -56,7 +56,7 @@ The `admin` package implements the authenticated back-office management console 
   - `searchableText(Map<String, dynamic> data)`: Generates lower-case normalized search text for collection filtering.
   - `separatelySavedKeys`: Constant list of heavy fields (`['gallery', 'extraFields', 'blocks', 'dayEvents']`) separated during saves.
   - `splitSavePayload(Map<String, dynamic> payload)`: Splits document update payloads into sequential batches to comply with Firestore's 1,000 expression limit.
-  - `timeRe`, `dateTimeRe`, `dateRe`: Regular expressions for datetime pattern matching.
+  - `dateRe`: Regular expression for `YYYY-MM-DD` date pattern matching.
 - `assistant_admin.dart`:
   - `AssistantAdminScreen`: Administration interface for AI assistant settings, prompt templates, and system switches.
   - `AssistantSwitches`: Switch matrix controlling AI model enablement, context injection, and rate limiting.

@@ -50,32 +50,29 @@ ScheduledNotification _notifWith(Map<String, String> overrides) => ScheduledNoti
     );
 
 void _testScheduledNotificationFieldValidation() {
-  final cases = <(ScheduledNotification, Map<String, String>, String?)>[
-    // Simultaneous empty Arabic title and body -> both mapped, wrapper returns title required
-    (_notifWith({'titleAr': '   ', 'bodyAr': ''}), {'titleAr': 'err_title_required', 'bodyAr': 'err_body_required'}, 'err_title_required'),
+  final cases = <(ScheduledNotification, Map<String, String>)>[
+    // Simultaneous empty Arabic title and body -> both mapped
+    (_notifWith({'titleAr': '   ', 'bodyAr': ''}), {'titleAr': 'err_title_required', 'bodyAr': 'err_body_required'}),
     // Surrogate-pair emoji / UTF-16 > 120 in titleEn maps ONLY to titleEn (never titleAr)
-    (_notifWith({'titleEn': '🙏' * 61}), {'titleEn': 'err_title_length'}, 'err_title_length'),
+    (_notifWith({'titleEn': '🙏' * 61}), {'titleEn': 'err_title_length'}),
     // bodyEn > 300 maps ONLY to bodyEn (never bodyAr)
-    (_notifWith({'bodyEn': 'a' * 301}), {'bodyEn': 'err_body_length'}, 'err_body_length'),
+    (_notifWith({'bodyEn': 'a' * 301}), {'bodyEn': 'err_body_length'}),
     // Separator \u001f in bodyEn and titleAr maps to each offending field
-    (_notifWith({'titleAr': 'أ\u001fب', 'bodyEn': 'x\u001fy'}), {'titleAr': 'err_bad_char', 'bodyEn': 'err_bad_char'}, 'err_bad_char'),
-    (_notifWith({'bodyEn': 'x\u001fy'}), {'bodyEn': 'err_bad_char'}, 'err_bad_char'),
+    (_notifWith({'titleAr': 'أ\u001fب', 'bodyEn': 'x\u001fy'}), {'titleAr': 'err_bad_char', 'bodyEn': 'err_bad_char'}),
+    (_notifWith({'bodyEn': 'x\u001fy'}), {'bodyEn': 'err_bad_char'}),
     // Link & eventKey
-    (_notifWith({'link': 'https://evil.com'}), {'link': 'err_bad_link'}, 'err_bad_link'),
-    (_notifWith({'eventKey': 'bad-key'}), {'link': 'err_invalid_event_key'}, 'err_invalid_event_key'),
+    (_notifWith({'link': 'https://evil.com'}), {'link': 'err_bad_link'}),
+    (_notifWith({'eventKey': 'bad-key'}), {'link': 'err_invalid_event_key'}),
     // Targets & ID
-    (_notifWith({'targets': 'sms'}), {'targets': 'err_invalid_targets'}, 'err_invalid_targets'),
-    (_notifWith({'id': 'BAD ID!'}), {'id': 'err_invalid_id'}, 'err_invalid_id'),
-    // Valid row -> empty map and null wrapper
-    (_notifWith(const {}), const {}, null),
+    (_notifWith({'targets': 'sms'}), {'targets': 'err_invalid_targets'}),
+    (_notifWith({'id': 'BAD ID!'}), {'id': 'err_invalid_id'}),
+    // Valid row -> empty map
+    (_notifWith(const {}), const {}),
   ];
 
-  for (final (doc, expectedFields, expectedSingle) in cases) {
+  for (final (doc, expectedFields) in cases) {
     expect(validateScheduledNotificationFields(doc), expectedFields);
-    expect(validateScheduledNotification(doc), expectedSingle);
   }
-  // Precedence when length error in EN co-occurs with bad char in AR
-  expect(validateScheduledNotification(_notifWith({'titleAr': 'أ\u001fب', 'titleEn': 'e' * 121})), 'err_title_length');
 }
 
 void _testHeadingBlockValidation() {

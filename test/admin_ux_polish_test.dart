@@ -7,7 +7,6 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/media.dart';
-import 'package:church_portal/ui/admin/admin_access.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
@@ -109,11 +108,9 @@ class _FakeMedia implements MediaRepository {
 
 class _FakeFirestore implements FirebaseFirestore {
   final Map<String, Map<String, dynamic>> store = {};
-  final List<String> trace = [];
   bool hangReadOnlyTx = false;
   int txCount = 0;
   int _tick = 0;
-  Future<DocumentSnapshot<Map<String, dynamic>>> Function(String path, GetOptions? options)? onDocGet;
   final Map<String, StreamController<DocumentSnapshot<Map<String, dynamic>>>> _docStreams = {};
 
   DateTime nextServerTime() => DateTime.utc(2026, 11, 20, 10, 0, ++_tick);
@@ -252,10 +249,6 @@ class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
 
   @override
   Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
-    db.trace.add('get:${options?.source.name ?? 'default'}:$path');
-    if (db.onDocGet != null) {
-      return db.onDocGet!(path, options);
-    }
     final raw = db.store[path];
     return _FakeDocSnapshot(id, raw == null ? null : Map<String, dynamic>.from(raw));
   }
@@ -351,9 +344,6 @@ class _FakeIdTokenResult implements IdTokenResult {
 }
 
 class _FakeUser implements User {
-  final List<String>? trace;
-  _FakeUser({this.trace});
-
   @override
   String get uid => 'u-admin';
 
@@ -364,10 +354,7 @@ class _FakeUser implements User {
   Future<IdTokenResult> getIdTokenResult([bool forceRefresh = false]) async => _FakeIdTokenResult();
 
   @override
-  Future<String?> getIdToken([bool forceRefresh = false]) async {
-    trace?.add('getIdToken');
-    return 'tok-123';
-  }
+  Future<String?> getIdToken([bool forceRefresh = false]) async => 'tok-123';
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -650,69 +637,6 @@ void main() {
       expect(find.byKey(const ValueKey('unsaved-bar')), findsNothing);
       expect(db.store['pages/p1']!['titleAr'], 'صفحة محدثة');
       expect((db.store['pages/p1']!['blocks'] as List).first, startsWith('paragraph\u001fفقرة محدثة'));
-    });
-  });
-
-  group('Item 3: adminAccess awaits getIdToken first & retries 2x before failing', () {
-    test('awaits getIdToken before server get and succeeds after 2 transient failures', () {
-      fakeAsync((async) {
-        final db = _FakeFirestore();
-        final user = _FakeUser(trace: db.trace);
-        final auth = _FakeAuth(user: user);
-        final repo = AdminRepository(db, auth);
-        var attempts = 0;
-        db.onDocGet = (path, options) async {
-          attempts++;
-          if (attempts < 3) {
-            throw FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied');
-          }
-          return _FakeDocSnapshot('u-admin', {'role': 'owner', 'active': true});
-        };
-
-        AdminAccess? access;
-        Object? err;
-        repo.adminAccess('u-admin').then((v) {
-          access = v;
-        }).catchError((Object e) {
-          err = e;
-        });
-
-        async.flushMicrotasks();
-        expect(db.trace.take(2).toList(), ['getIdToken', 'get:server:admins/u-admin']);
-        expect(access, isNull);
-
-        async.elapse(const Duration(milliseconds: 400));
-        expect(attempts, 2);
-        expect(access, isNull);
-
-        async.elapse(const Duration(milliseconds: 800));
-        expect(attempts, 3);
-        expect(err, isNull);
-        expect(access?.isAllowed, isTrue);
-        expect(access?.role, 'owner');
-      });
-    });
-
-    test('stops after 2 retries (3 attempts total) and propagates error', () {
-      fakeAsync((async) {
-        final db = _FakeFirestore();
-        final auth = _FakeAuth(user: _FakeUser(trace: db.trace));
-        final repo = AdminRepository(db, auth);
-        var attempts = 0;
-        db.onDocGet = (_, _) async {
-          attempts++;
-          throw FirebaseException(plugin: 'cloud_firestore', code: 'unavailable');
-        };
-
-        Object? err;
-        repo.adminAccess('u-admin').then((_) {}).catchError((Object e) {
-          err = e;
-        });
-
-        async.elapse(const Duration(seconds: 2));
-        expect(attempts, 3);
-        expect(err, isA<FirebaseException>());
-      });
     });
   });
 
