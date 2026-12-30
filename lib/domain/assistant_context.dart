@@ -64,17 +64,17 @@ class AssistantPromptData {
 
 typedef _PublicSlugs = ({Set<String> pages, Set<String> categories});
 
-_PublicSlugs _publicSlugs(List<CustomPage> pages, List<CustomCategory> categories, DateTime? now) => (
+_PublicSlugs _publicSlugs(List<CustomPage> pages, List<CustomCategory> categories, DateTime now) => (
       pages: {for (final p in publicPages(pages, now: now)) p.slug},
       categories: {for (final c in publicCategories(categories)) c.slug},
     );
 
-String _allowedLink(String raw, FeatureSettings f, _PublicSlugs? slugs) =>
+String _allowedLink(String raw, FeatureSettings f, _PublicSlugs slugs) =>
     resolvePublicLink(
       raw,
       features: f,
-      pageSlugs: slugs?.pages,
-      categorySlugs: slugs?.categories,
+      pageSlugs: slugs.pages,
+      categorySlugs: slugs.categories,
     ) ??
     '';
 
@@ -725,51 +725,28 @@ void _appendMilestones(StringBuffer b, AssistantPromptData d) {
   }
 }
 
-/// What the instruction grounds from the contact form types and the custom
-/// sections / pages (ADR-029). The assistant page clears its replayed history
-/// when this changes too, so an answer quoting a type, item or page an admin
-/// has since edited or removed is not sent again (Codex review, PR #19).
-String assistantCustomSignature({
-  required FeatureSettings features,
-  ContactSettings contact = ContactSettings.defaults,
-  List<CustomCategory> categories = const [],
-  List<CategoryEntry> entries = const [],
-  List<CustomPage> pages = const [],
-  List<Season> seasons = const [],
-  DateTime? now,
-}) {
-  final b = StringBuffer();
-  _contactForm(b, features, contact, seasons: seasons, now: now);
-  _customContent(b, features, categories, entries, pages, now);
-  return b.toString();
-}
-
 /// Contact form types (ADR-028): hall bookings, complaints, suggestions…
 /// sent from the /contact page, while the contact form section is on.
 void _contactForm(
   StringBuffer b,
   FeatureSettings f,
   ContactSettings contact, {
-  List<Season> seasons = const [],
-  DateTime? now,
-  SeasonPresetNotice? presetNotice,
+  required List<Season> seasons,
+  required DateTime now,
+  required SeasonPresetNotice? presetNotice,
 }) {
   if (!f.enabled(Sections.contactForm)) return;
-  final effectiveOff = now == null
-      ? f.weddingBookingOff
-      : isWeddingBookingEffectivelyOff(
-          weddingBookingOff: f.weddingBookingOff,
-          seasons: seasons,
-          now: now,
-        );
-  final safeContact = now == null
-      ? (effectiveOff ? contact.withCondolenceSafety().withoutWedding() : contact.withCondolenceSafety())
-      : effectiveContactSettings(
-          stored: contact,
-          weddingBookingOff: f.weddingBookingOff,
-          seasons: seasons,
-          now: now,
-        );
+  final effectiveOff = isWeddingBookingEffectivelyOff(
+    weddingBookingOff: f.weddingBookingOff,
+    seasons: seasons,
+    now: now,
+  );
+  final safeContact = effectiveContactSettings(
+    stored: contact,
+    weddingBookingOff: f.weddingBookingOff,
+    seasons: seasons,
+    now: now,
+  );
   final cats = safeContact.visible;
   // Paused weddings are announced even when no booking choice is left
   // (`withoutWedding` drops a booking category whose only subtype was the
@@ -832,35 +809,10 @@ void _liveStream(StringBuffer b, FeatureSettings f, DateTime now) {
     ..writeln('- ${label.isNotEmpty ? label : 'Live now from the church (بث مباشر الآن من الكنيسة)'}: ${f.today.liveUrl}');
 }
 
-/// What the instruction grounds from the live stream, the church events and
-/// the services' programmes (speaker, topic, choir, PDF; ADR-045). The
-/// assistant page clears its replayed history when this changes, so an
-/// answer quoting a withdrawn link or an old speaker is not sent again
-/// (CodeRabbit review on PR #38).
-String assistantProgrammeSignature({
-  required FeatureSettings features,
-  required DateTime now,
-  List<Liturgy> liturgies = const [],
-  List<Season> seasons = const [],
-}) {
-  final b = StringBuffer();
-  _liveStream(b, features, now);
-  _dayEvents(b, features, now);
-  for (final l in liturgies) {
-    if (!l.program.isEmpty) b.writeln('${l.id} ${_liturgyLine(l, features.programOptions)}');
-  }
-  for (final s in announcedSeasonsAt(seasons, now)) {
-    if (!s.program.isEmpty) {
-      b.writeln('season:${s.id} ${_formatProgramDetails(s.program, features.programOptions)}');
-    }
-  }
-  return b.toString();
-}
-
 /// Church events of the day (`settings/features.dayEvents`, ADR-040), today
 /// and the next 7 days, while the home «حدث اليوم» card is on (ADR-045,
 /// revival sim B3: speaker, topic and links of tonight's event).
-void _dayEvents(StringBuffer b, FeatureSettings f, DateTime now, {_PublicSlugs? slugs}) {
+void _dayEvents(StringBuffer b, FeatureSettings f, DateTime now, {required _PublicSlugs slugs}) {
   if (!f.today.topEvent) return;
   final c = CairoTime.fromInstant(now);
   final today = DateTime.utc(c.year, c.month, c.day);
@@ -902,20 +854,19 @@ void _customContent(
   List<CustomCategory> categories,
   List<CategoryEntry> entries,
   List<CustomPage> pages,
-  DateTime? now, {
-  bool mentionUnconfirmed = true,
-  _PublicSlugs? slugs,
+  DateTime now, {
+  required bool mentionUnconfirmed,
+  required _PublicSlugs slugs,
 }) {
-  final resolvedSlugs = slugs ?? _publicSlugs(pages, categories, now);
   if (f.enabled(Sections.customSections)) {
-    final ctx = (f: f, slugs: resolvedSlugs, mentionUnconfirmed: mentionUnconfirmed);
+    final ctx = (f: f, slugs: slugs, mentionUnconfirmed: mentionUnconfirmed);
     for (final c in publicCategories(categories).take(_maxCustomCategories)) {
       _appendCustomCategory(b, c, entriesOf(c.id, entries, now: now), ctx);
     }
   }
   if (f.enabled(Sections.customPages)) {
     for (final p in publicPages(pages, now: now).take(_maxCustomPages)) {
-      _appendCustomPage(b, p, f, resolvedSlugs);
+      _appendCustomPage(b, p, f, slugs);
     }
   }
 }
@@ -1090,32 +1041,6 @@ const _maxCustomCategories = 20;
 const _maxCustomPages = 20;
 const _pageTextBudget = 2500;
 const _minClipChars = 20;
-
-/// What the instruction grounds from the items' detail pages and their
-/// contact / link toggles. The assistant page clears its replayed chat history
-/// when this changes, so answers quoting details, phones or links an admin has
-/// since withdrawn (e.g. `detailsEnabled` switched off) are not sent again.
-String assistantDetailSignature({
-  required FeatureSettings features,
-  List<Meeting> meetings = const [],
-  List<Activity> activities = const [],
-  List<Facility> facilities = const [],
-  List<Priest> priests = const [],
-  List<Saint> saints = const [],
-  List<Milestone> milestones = const [],
-}) {
-  final all = [
-    for (final x in meetings) x.details,
-    for (final x in activities) x.details,
-    for (final x in facilities) x.details,
-    for (final x in priests) x.details,
-    for (final x in saints) x.details,
-    for (final x in milestones) x.details,
-  ];
-  return [
-    for (final d in all) '${d.showContacts ? 1 : 0}${_showLinks(d, features) ? 1 : 0}${_itemDetails(d, features)}',
-  ].join('\u0000');
-}
 
 /// Item links (existing or detail-page) are grounded only when the item shows
 /// its social links and the socials section is on.

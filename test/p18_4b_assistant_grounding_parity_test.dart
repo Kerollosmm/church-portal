@@ -393,31 +393,5 @@ void main() {
         'withinBudget': _totalLineChars(lines) <= 2500,
       });
     });
-
-    test('assistantCustomSignature updates when link visibility or clipped page content changes', () {
-      final target = CustomPage(id: 'p-t', slug: 'target', titleAr: 'هدف', titleEn: 'Target');
-      final targetHidden = CustomPage(id: 'p-t', slug: 'target', titleAr: 'هدف', titleEn: 'Target', visible: false);
-      final host = CustomPage(
-        id: 'p-h',
-        slug: 'host',
-        titleAr: 'رئيسية',
-        titleEn: 'Host',
-        blocks: const [
-          PageBlock(type: BlockTypes.button, textEn: 'Go Target', url: '/page/target'),
-          PageBlock(type: BlockTypes.link, textEn: 'Activities', url: '/activities'),
-        ],
-      );
-      final sigVisible = assistantCustomSignature(features: FeatureSettings.defaults, pages: [host, target]);
-      final sigHidden = assistantCustomSignature(features: FeatureSettings.defaults, pages: [host, targetHidden]);
-      final sigOffActivities = assistantCustomSignature(
-        features: FeatureSettings.fromMap({'sections': {'activities': false}}),
-        pages: [host, target],
-      );
-      _expectAllTrue({
-        'changesOnHiddenTarget': sigVisible != sigHidden,
-        'changesOnSectionToggle': sigVisible != sigOffActivities,
-        'canonicalInVisibleSig': sigVisible.contains('/church-activities') && sigVisible.contains('/page/target'),
-      });
-    });
   });
 }

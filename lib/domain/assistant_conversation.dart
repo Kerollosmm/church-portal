@@ -585,9 +585,6 @@ class AssistantConversation {
   /// Latest non-PII server quota snapshot observed from the backend (null on web).
   ServerQuotaSnapshot? get lastServerQuota => _lastServerQuota ?? _backendQuota;
 
-  /// Cairo calendar day (`yyyymmdd`) when [lastServerQuota] was observed, if known.
-  String? get lastServerQuotaDay => _lastServerQuotaDay;
-
   /// Returns [lastServerQuota] only if it was observed on [cairoDay] (or has no
   /// recorded day yet, e.g. an injected initial quota in tests).
   ServerQuotaSnapshot? serverQuotaForDay(String cairoDay) {
@@ -611,7 +608,7 @@ class AssistantConversation {
   }
 
   /// Asks [question] under the grounding [instruction]. [historyKey]
-  /// (enabled sections + detail signature) clears the replayed history when
+  /// (enabled sections + grounding instruction) clears the replayed history when
   /// it changes, so answers about content an admin withdrew are not sent
   /// again. [stamp] prefixes the question (current Cairo time).
   Future<AssistantReply> ask(

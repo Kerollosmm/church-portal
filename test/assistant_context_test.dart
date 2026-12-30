@@ -177,22 +177,6 @@ void main() {
       expect(t, isNot(contains('V' * 301)));
       expect(t, isNot(contains('ق' * 301)));
     });
-
-    test('detail signature changes when details, contacts or links are withdrawn', () {
-      String sig(Map<String, dynamic> d, [FeatureSettings f = FeatureSettings.defaults]) => assistantDetailSignature(
-            features: f,
-            meetings: [Meeting.fromMap('m', {'stage': 'youth', 'nameAr': 'اجتماع', ...d})],
-          );
-      final on = sig(_details());
-      expect(sig(_details()), on);
-      expect(sig(_details(enabled: false)), isNot(on));
-      expect(sig(_details(contacts: false)), isNot(on));
-      expect(sig(_details(socials: false)), isNot(on));
-      expect(sig(_details(), FeatureSettings.fromMap({'sections': {'socials': false}})), isNot(on));
-      expect(sig({..._details(), 'detailsEn': 'edited'}), isNot(on));
-      // A disabled page still tracks the contact / link toggles of the item's own fields.
-      expect(sig(_details(enabled: false, contacts: false)), isNot(sig(_details(enabled: false))));
-    });
   });
 
   group('custom section and page topics (P2-29)', () {
@@ -422,7 +406,7 @@ void main() {
       expect({for (final e in expanded.entries) e.key: sha(e.value)}, expected);
     });
 
-    test('applies effectiveContactSettings and active fasting season parity in prompt and custom signature', () {
+    test('applies effectiveContactSettings and active fasting season parity in prompt', () {
       const legacyHidden = ContactSettings([
         ContactCategory(
           slot: 'c2',
@@ -460,16 +444,6 @@ void main() {
       expect(prompt, contains('occasions: Condolence (عزاء)'));
       expect(prompt, isNot(contains('occasions: Wedding (فرح)')));
       expect(prompt, contains('Wedding (فرح) hall bookings are NOT accepted'));
-
-      final sigOff = assistantCustomSignature(
-        features: FeatureSettings.defaults,
-        contact: legacyHidden,
-        seasons: [marian],
-        now: duringMarian,
-      );
-      expect(sigOff, contains('Wedding (فرح) hall bookings are NOT accepted'));
-      expect(sigOff, contains('occasions: Condolence (عزاء)'));
-      expect(sigOff, isNot(contains('occasions: Wedding (فرح)')));
     });
 
     test('admin-authored literal [UNCONFIRMED] text is preserved when mentionUnconfirmed is false', () {
