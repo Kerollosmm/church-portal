@@ -95,7 +95,7 @@ The `lib/data` layer manages all local persistence, remote networking, platform 
 - `[app_updater_io.dart:PlatformAppUpdater.downloadUpdate]`: Verifies both file byte length and SHA-256 checksum against `UpdateManifest`; mismatches delete partial downloads and throw `UpdateIntegrityException`.
 - `[app_updater_io.dart:PlatformAppUpdater.installDownloadedUpdate]`: Fails closed: signature certificate must match the installed app's certificate via native package manager checks, otherwise throws `UpdateSignatureException`.
 - `[local_notifications_io.dart:LocalNotifierImpl.schedulePlan]`: Schedules notifications in `Africa/Cairo` wall-clock time; cancels previous pending requests before re-applying plan; falls back to `inexactAllowWhileIdle` if exact alarm permissions are denied.
-- `[readings_store.dart:ReadingsStore.getReadings]`: Memory cache is checked before SharedPreferences, followed by HTTP fetch from Hosting; prunes cached dates strictly older than yesterday.
+- `[readings_store.dart:ReadingsStore.fetchReadings]`: Memory cache is checked before SharedPreferences, followed by HTTP fetch from Hosting; prunes cached dates strictly older than yesterday.
 - `[synaxarium_source.dart:SynaxariumSource.load]`: Limits remote HTTP requests to at most one GET per day by caching `/data/today.json` in local preferences.
 
 ## Side Effects

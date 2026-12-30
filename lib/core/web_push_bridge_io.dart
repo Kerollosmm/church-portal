@@ -19,8 +19,6 @@ Future<String?> enableAndGetToken(WebPushTokenRequest request) => Future.value(n
 
 Future<String?> getWebToken(WebPushTokenRequest request) => Future.value(null);
 
-Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) => Future.value(false);
-
 Future<bool> showSwTestNotification([
   WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
 ]) =>

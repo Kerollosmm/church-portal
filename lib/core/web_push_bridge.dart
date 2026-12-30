@@ -28,7 +28,6 @@ abstract class WebPushBridge {
   Future<bool> showLocalNotification(WebPushNotificationPayload payload);
   Future<String?> enableAndGetToken(WebPushTokenRequest request);
   Future<String?> getWebToken(WebPushTokenRequest request);
-  Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig});
   Future<bool> showSwTestNotification([
     WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
   ]);
@@ -53,9 +52,6 @@ class PlatformWebPushBridge extends WebPushBridge {
   @override
   Future<String?> getWebToken(WebPushTokenRequest request) =>
       impl.getWebToken(request);
-  @override
-  Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) =>
-      impl.deleteWebToken(firebaseConfig: firebaseConfig);
   @override
   Future<bool> showSwTestNotification([
     WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
