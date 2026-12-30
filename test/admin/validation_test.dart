@@ -180,38 +180,58 @@ void _testFormatAdminError() {
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'Missing or insufficient permissions.'),
       true,
-      '[permission-denied] صلاحيات غير كافية لتنفيذ هذه العملية',
+      'صلاحيات غير كافية لتنفيذ هذه العملية',
     ),
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: null),
       false,
-      '[permission-denied] Insufficient permissions for this action',
+      'Insufficient permissions for this action',
     ),
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'unavailable', message: 'Backend offline'),
       true,
-      '[unavailable] تعذّر الاتصال بالخادم مؤقتًا',
+      'تعذّر الاتصال بالخادم مؤقتًا',
     ),
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'unavailable', message: 'Backend offline'),
       false,
-      '[unavailable] Service is temporarily unavailable',
+      'Service is temporarily unavailable',
     ),
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'unauthenticated', message: 'Auth expired'),
       true,
-      '[unauthenticated] انتهت جلسة تسجيل الدخول — أعد تسجيل الدخول',
+      'انتهت جلسة تسجيل الدخول — أعد تسجيل الدخول',
     ),
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'unauthenticated', message: 'Auth expired'),
       false,
-      '[unauthenticated] Sign-in session expired — please sign in again',
+      'Sign-in session expired — please sign in again',
     ),
-    (FirebaseException(plugin: 'cloud_firestore', code: 'not-found', message: 'Doc missing'), true, '[not-found] Doc missing'),
-    (FirebaseException(plugin: 'cloud_firestore', code: 'not-found', message: null), true, '[not-found]'),
-    (FirebaseException(plugin: 'cloud_firestore', code: '', message: 'Something went wrong'), true, 'Something went wrong'),
-    (FirebaseException(plugin: 'cloud_firestore', code: '', message: ''), true, '[cloud_firestore]'),
-    (Exception('custom error'), true, 'Exception: custom error'),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: 'not-found', message: 'Doc missing'),
+      true,
+      'العنصر المطلوب غير موجود أو تم حذفه',
+    ),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: 'not-found', message: null),
+      false,
+      'The requested item was not found or was deleted',
+    ),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: '', message: 'Something went wrong'),
+      true,
+      'حدث خطأ غير متوقع — حاول مرة أخرى بعد قليل',
+    ),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: '', message: ''),
+      false,
+      'An unexpected error occurred — please try again shortly',
+    ),
+    (
+      Exception('custom error'),
+      true,
+      'حدث خطأ غير متوقع — حاول مرة أخرى بعد قليل',
+    ),
   ];
   for (final (error, isAr, expected) in cases) {
     expect(formatAdminError(error, isAr: isAr), expected);

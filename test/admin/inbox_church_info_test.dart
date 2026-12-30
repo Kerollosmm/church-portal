@@ -437,9 +437,16 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('editor-save-error')),
-            matching: find.textContaining('Firestore write error'),
+            matching: find.textContaining('حدث خطأ غير متوقع — حاول مرة أخرى بعد قليل'),
           ),
           findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('editor-save-error')),
+            matching: find.textContaining('Firestore write error'),
+          ),
+          findsNothing,
         );
 
         // Editing a field clears the error banner
