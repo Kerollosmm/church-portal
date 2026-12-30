@@ -42,6 +42,7 @@ bool _sameMap(Map<Object?, Object?> a, Map<Object?, Object?> b) {
 
 /// Deep equality for collected form values (lists, maps, DateTime, scalars).
 bool sameValue(Object? a, Object? b) {
+  if (a is DateTime && b is DateTime) return a.isAtSameMomentAs(b);
   if (a is List && b is List) return _sameList(a, b);
   if (a is Map && b is Map) return _sameMap(a, b);
   return a == b;

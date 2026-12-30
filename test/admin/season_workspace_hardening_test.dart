@@ -270,6 +270,63 @@ void main() {
       expect(editorKey.currentState!.dirty, isFalse);
       expect(tester.widget<TextField>(find.byKey(const ValueKey('ws-live-url'))).controller?.text, isEmpty);
     });
+
+    testWidgets('ws-restore-preset uses staged-aware clearing copy for staged presets and legacy copy for legacy presets in EN & AR', (tester) async {
+      Future<void> pumpPreset({required bool isStaged, required Locale locale}) async {
+        final preset = SeasonPreset(
+          seasonId: 'hw27',
+          seasonKey: 'holy_week',
+          startsAt: _start,
+          endsAt: _end,
+          options: const [PresetOption.hideMeetings],
+          previous: const {PresetPrev.seasonActive: false},
+          isStaged: isStaged,
+        );
+        final seasonData = <String, dynamic>{
+          'key': 'holy_week',
+          'nameAr': 'أسبوع الآلام',
+          'startsAt': _start,
+          'endsAt': _end,
+          'active': true,
+          'replacesRegular': false,
+        };
+        final repo = TestAdminBackend(
+          initialCollections: {
+            'seasons': [AdminDoc('hw27', seasonData)],
+          },
+          initialDocs: {
+            'settings/features': {'seasonPreset': preset.toMap()},
+            'seasons/hw27': seasonData,
+          },
+        );
+        await _pumpSeasonEditor(tester, repo: repo, data: Map<String, dynamic>.from(seasonData), locale: locale);
+      }
+
+      // Staged preset in English.
+      await pumpPreset(isStaged: true, locale: const Locale('en'));
+      final enBtn = find.byKey(const Key('ws-restore-preset'));
+      expect(find.descendant(of: enBtn, matching: find.text('Clear staged season behavior')), findsOneWidget);
+      expect(find.descendant(of: enBtn, matching: find.text('Restore previous settings')), findsNothing);
+      await _tapKey(tester, const Key('ws-restore-preset'));
+      expect(find.text('Clear staged season behavior?'), findsOneWidget);
+      await _tapKey(tester, const Key('ws-restore-preset-cancel'));
+
+      // Staged preset in Arabic.
+      await pumpPreset(isStaged: true, locale: const Locale('ar'));
+      final arBtn = find.byKey(const Key('ws-restore-preset'));
+      expect(find.descendant(of: arBtn, matching: find.text('مسح تجهيز الموسم المجدول')), findsOneWidget);
+      expect(find.descendant(of: arBtn, matching: find.text('استرجاع الإعدادات السابقة')), findsNothing);
+      await _tapKey(tester, const Key('ws-restore-preset'));
+      expect(find.text('مسح تجهيز الموسم المجدول؟'), findsOneWidget);
+      await _tapKey(tester, const Key('ws-restore-preset-cancel'));
+
+      // Legacy preset keeps restore wording in English & Arabic.
+      await pumpPreset(isStaged: false, locale: const Locale('en'));
+      expect(find.descendant(of: find.byKey(const Key('ws-restore-preset')), matching: find.text('Restore previous settings')), findsOneWidget);
+      await pumpPreset(isStaged: false, locale: const Locale('ar'));
+      expect(find.descendant(of: find.byKey(const Key('ws-restore-preset')), matching: find.text('استرجاع الإعدادات السابقة')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('Req 3: Complete discard & reload reset', () {

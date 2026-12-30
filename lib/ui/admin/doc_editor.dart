@@ -130,6 +130,15 @@ class DocEditor extends StatefulWidget {
   /// and revision capture, so side-effect keys travel with the save itself.
   final Map<String, dynamic> Function(Map<String, dynamic> data, Map<String, dynamic>? stored)? transformSaveData;
 
+  /// Optional callback producing additional [SaveDiffRow] entries for
+  /// side-effect mutations (such as keys added by [transformSaveData]) shown
+  /// in the save-confirmation dialog before writing.
+  final List<SaveDiffRow> Function(
+    BuildContext context,
+    Map<String, dynamic>? stored,
+    Map<String, dynamic> transformedData,
+  )? extraSaveDiffRows;
+
   /// Optional live stream of this existing document so edits made elsewhere
   /// surface the "updated elsewhere" banner with a reload action.
   final Stream<AdminDoc?> Function()? watchDoc;
@@ -240,6 +249,7 @@ class DocEditor extends StatefulWidget {
     this.onSaveFresh,
     this.onSaveFreshBatch,
     this.transformSaveData,
+    this.extraSaveDiffRows,
     this.watchDoc,
     this.data,
     this.docId,
@@ -808,7 +818,7 @@ class DocEditorState extends State<DocEditor> {
     final changed = !sameTimestamp(latest.updatedAt, _shown?.updatedAt) ||
         (latest.updatedAt == null && _shown?.updatedAt == null && !sameValue(latest.data, _shown?.data));
     if (!changed) return;
-    final echo = _shown != null && isEchoOfEditor(_shown!.data, latest.data, collect());
+    final echo = _shown != null && isEchoOfEditor(_shown!.data, latest.data, collectForEcho(stored: _shown!.data));
     if (!_dirty && !_saving || echo) {
       _shown = latest;
       if (!_saving) _loadedUpdatedAt = latest.updatedAt;
@@ -1123,12 +1133,14 @@ class DocEditorState extends State<DocEditor> {
   Future<void> _restoreSeasonPreset() => _actionGuard.runExclusive(() async {
         final id = _effectiveDocId;
         if (id == null || widget.repo == null || _saving) return;
+        final preset = _liveFeatures.seasonPreset;
+        final isStaged = preset != null && preset.seasonId == id && preset.isStaged;
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
             key: const Key('ws-restore-preset-dialog'),
-            title: Text(ctx.tr('presetRestoreConfirmTitle')),
-            content: Text(ctx.tr('wsRestoreConfirmBody')),
+            title: Text(ctx.tr(isStaged ? 'wsClearStagedPresetConfirmTitle' : 'presetRestoreConfirmTitle')),
+            content: Text(ctx.tr(isStaged ? 'wsClearStagedPresetConfirmBody' : 'wsRestoreConfirmBody')),
             actions: [
               TextButton(
                 key: const Key('ws-restore-preset-cancel'),
@@ -1138,7 +1150,7 @@ class DocEditorState extends State<DocEditor> {
               FilledButton(
                 key: const Key('ws-restore-preset-confirm'),
                 onPressed: () => Navigator.pop(ctx, true),
-                child: Text(ctx.tr('presetRestore')),
+                child: Text(ctx.tr(isStaged ? 'wsClearStagedPreset' : 'presetRestore')),
               ),
             ],
           ),
@@ -1561,6 +1573,14 @@ class DocEditorState extends State<DocEditor> {
       return err == 'tooManyLines' ? context.tr(err, {'m': '${f.maxLines}'}) : context.tr(err);
     }
     return _assistantQuotaError(f, raw);
+  }
+
+  /// Collected document with [DocEditor.transformSaveData] applied against
+  /// [stored] (defaults to `_shown?.data ?? widget.data`), so echo detection
+  /// matches side-effect keys written by a save transform.
+  Map<String, dynamic> collectForEcho({Map<String, dynamic>? stored}) {
+    final data = collect();
+    return widget.transformSaveData?.call(data, stored ?? _shown?.data ?? widget.data) ?? data;
   }
 
   /// Collected document (visible for tests).
@@ -2727,6 +2747,7 @@ class DocEditorState extends State<DocEditor> {
         isAr: context.isAr,
         tr: context.tr,
         dynamicChoices: widget.dynamicChoices,
+        extraRows: widget.extraSaveDiffRows?.call(context, storedBeforeSave, data) ?? const [],
       );
       if (diff.isNotEmpty) {
         final confirmed = await confirmSaveDiff(context, diff);

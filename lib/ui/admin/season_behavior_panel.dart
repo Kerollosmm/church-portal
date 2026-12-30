@@ -246,7 +246,7 @@ class SeasonBehaviorPanel extends StatelessWidget {
               key: const Key('ws-restore-preset'),
               style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
               icon: const Icon(Icons.restore_rounded, size: 18),
-              label: Text(context.tr('presetRestore')),
+              label: Text(context.tr(ownPreset.isStaged ? 'wsClearStagedPreset' : 'presetRestore')),
               onPressed: config.busy ? null : onRestorePreset,
             ),
         ],

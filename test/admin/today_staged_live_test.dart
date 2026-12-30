@@ -2,12 +2,17 @@
 // Clearing routes through DocEditor (`transformSaveData`) before the diff,
 // confirmation and revision capture, so consecutive saves never resurrect a
 // cleared staged live copy and Revert restores `seasonPreset` too.
+import 'dart:async';
+
+import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
+import 'package:church_portal/ui/admin/admin_strings.dart';
+import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -77,6 +82,52 @@ class _TodayBackend extends TestAdminBackend {
     storedRevision = saved;
     return saved;
   }
+}
+
+/// Streaming variant of [_TodayBackend] that mirrors Firestore's live
+/// `watchDoc('settings/features')` emissions so tests can deliver snapshots
+/// during an in-flight save, after save completes, or from another admin.
+class _StreamingTodayBackend extends _TodayBackend {
+  _StreamingTodayBackend(super.doc);
+
+  final _controller = StreamController<AdminDoc?>.broadcast();
+  Completer<void>? holdSave;
+  bool emitDuringSave = false;
+
+  AdminDoc _snapshotOf(String path) => AdminDoc('features', Map<String, dynamic>.from(docs[path]!));
+
+  @override
+  Stream<AdminDoc?> watchDoc(String path) async* {
+    if (path != 'settings/features') {
+      yield null;
+      return;
+    }
+    yield _snapshotOf(path);
+    yield* _controller.stream;
+  }
+
+  void emitCurrent() {
+    if (!_controller.isClosed) _controller.add(_snapshotOf('settings/features'));
+  }
+
+  void emitExternal(Map<String, dynamic> patch) {
+    docs['settings/features'] = {
+      ...?docs['settings/features'],
+      ...patch,
+      'updatedAt': _stamp(),
+      'updatedBy': 'other@church.org',
+    };
+    emitCurrent();
+  }
+
+  @override
+  Future<void> saveDoc(String path, Map<String, dynamic> data) async {
+    await super.saveDoc(path, data);
+    if (emitDuringSave && path == 'settings/features') emitCurrent();
+    if (holdSave != null) await holdSave!.future;
+  }
+
+  Future<void> dispose() => _controller.close();
 }
 
 Future<_TodayBackend> _pumpToday(
@@ -300,7 +351,17 @@ void main() {
         final banner = find.byKey(const Key('today-staged-live-banner'));
         expect(banner, findsOneWidget, reason: 'width $width');
         expect(
-          find.descendant(of: banner, matching: find.textContaining('staged')),
+          find.descendant(of: banner, matching: find.textContaining('A staged live stream')),
+          findsOneWidget,
+          reason: 'width $width',
+        );
+        expect(
+          find.descendant(of: banner, matching: find.textContaining('https://youtu.be/staged')),
+          findsOneWidget,
+          reason: 'width $width',
+        );
+        expect(
+          find.descendant(of: banner, matching: find.textContaining('Ends automatically:')),
           findsOneWidget,
           reason: 'width $width',
         );
@@ -313,6 +374,8 @@ void main() {
       final banner = find.byKey(const Key('today-staged-live-banner'));
       expect(banner, findsOneWidget);
       expect(find.descendant(of: banner, matching: find.textContaining('مُعلَّق')), findsOneWidget);
+      expect(find.descendant(of: banner, matching: find.textContaining('https://youtu.be/staged')), findsOneWidget);
+      expect(find.descendant(of: banner, matching: find.textContaining('ينتهي تلقائيًا:')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -426,7 +489,8 @@ void main() {
         },
       };
       await _pumpToday(tester, doc: doc, locale: const Locale('en'), now: () => clock);
-      expect(find.textContaining('staged'), findsOneWidget);
+      expect(find.textContaining('A staged live stream'), findsOneWidget);
+      expect(find.textContaining('https://youtu.be/staged'), findsOneWidget);
 
       clock = start.add(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 11));
@@ -439,6 +503,203 @@ void main() {
       clock = end.add(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 11));
       expect(find.byKey(const Key('today-staged-live-banner')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('todayStagedLiveClearDiffRows', () {
+    setUp(registerAdminStrings);
+
+    test('names cleared staged URL, end time, or both in AR and EN and omits when unchanged', () {
+      final stored = _storedDoc();
+      final urlOnlyData = todaySaveWithStagedLiveCleared(
+        {'liveUrl': 'https://youtube.com/new', 'liveEndsAt': _end},
+        stored,
+        now: _beforeStart,
+      );
+      final enUrl = todayStagedLiveClearDiffRows(stored, urlOnlyData, isAr: false);
+      expect(enUrl, hasLength(1));
+      expect(enUrl.single.label, 'Staged seasonal live stream');
+      expect(enUrl.single.oldValue, 'Staged live-stream link');
+      expect(enUrl.single.newValue, 'Cleared');
+
+      final arUrl = todayStagedLiveClearDiffRows(stored, urlOnlyData, isAr: true);
+      expect(arUrl, hasLength(1));
+      expect(arUrl.single.label, 'البث الموسمي المُعلَّق');
+      expect(arUrl.single.oldValue, 'رابط البث الموسمي');
+      expect(arUrl.single.newValue, 'سيُمسح');
+
+      final endOnlyData = todaySaveWithStagedLiveCleared(
+        {'liveUrl': 'https://youtube.com/old', 'liveEndsAt': _end.add(const Duration(hours: 2))},
+        stored,
+        now: _beforeStart,
+      );
+      final enEnd = todayStagedLiveClearDiffRows(stored, endOnlyData, isAr: false);
+      expect(enEnd.single.oldValue, 'Staged live-stream stop time');
+      final arEnd = todayStagedLiveClearDiffRows(stored, endOnlyData, isAr: true);
+      expect(arEnd.single.oldValue, 'وقت إيقاف البث الموسمي');
+
+      final bothData = todaySaveWithStagedLiveCleared(
+        {'liveUrl': 'https://youtube.com/new', 'liveEndsAt': _end.add(const Duration(hours: 2))},
+        stored,
+        now: _beforeStart,
+      );
+      final enBoth = todayStagedLiveClearDiffRows(stored, bothData, isAr: false);
+      expect(enBoth.single.oldValue, 'Staged live-stream link and stop time');
+      final arBoth = todayStagedLiveClearDiffRows(stored, bothData, isAr: true);
+      expect(arBoth.single.oldValue, 'رابط البث الموسمي ووقت إيقافه');
+
+      // No staged live field cleared (unrelated field or expired preset): empty.
+      final unrelated = todaySaveWithStagedLiveCleared({'liveEnabled': true}, stored, now: _beforeStart);
+      expect(todayStagedLiveClearDiffRows(stored, unrelated, isAr: false), isEmpty);
+      final expired = todaySaveWithStagedLiveCleared(
+        {'liveUrl': 'https://youtube.com/new'},
+        stored,
+        now: _end.add(const Duration(minutes: 1)),
+      );
+      expect(todayStagedLiveClearDiffRows(stored, expired, isAr: false), isEmpty);
+    });
+  });
+
+  group('Transform-aware echo, concurrent edits, and save-diff side-effect rows', () {
+    Future<_StreamingTodayBackend> pumpStreamingToday(
+      WidgetTester tester, {
+      Map<String, dynamic>? doc,
+      Locale locale = const Locale('en'),
+    }) async {
+      tester.view.physicalSize = const Size(1000, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final repo = _StreamingTodayBackend(doc ?? _storedDoc());
+      addTearDown(repo.dispose);
+      await tester.pumpWidget(
+        adminTestApp(
+          ChurchInfoScreen(repo: repo, doc: todaySettingsDoc, now: () => _beforeStart),
+          locale: locale,
+        ),
+      );
+      await tester.pumpAndSettle();
+      return repo;
+    }
+
+    testWidgets('own-save echo arriving DURING save flashes no banner and keeps DocEditor mounted', (tester) async {
+      final repo = await pumpStreamingToday(tester);
+      final initialEditor = tester.state<DocEditorState>(find.byType(DocEditor));
+
+      final field = find.byKey(const ValueKey('field-liveUrl'));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, 'https://youtube.com/during');
+      await tester.pump();
+
+      repo.emitDuringSave = true;
+      repo.holdSave = Completer<void>();
+
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pump();
+      await tester.pump();
+
+      // Snapshot arrived while _saving == true: must match echo without flashing banner.
+      expect(find.byType(MaterialBanner), findsNothing);
+      expect(identical(tester.state<DocEditorState>(find.byType(DocEditor)), initialEditor), isTrue);
+
+      repo.holdSave!.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(MaterialBanner), findsNothing);
+      expect(identical(tester.state<DocEditorState>(find.byType(DocEditor)), initialEditor), isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('own-save echo arriving AFTER save finishes flashes no banner and keeps DocEditor mounted', (tester) async {
+      final repo = await pumpStreamingToday(tester);
+      final initialEditor = tester.state<DocEditorState>(find.byType(DocEditor));
+
+      await _saveLiveUrl(tester, 'https://youtube.com/after');
+      expect(find.byType(MaterialBanner), findsNothing);
+
+      // Stream emits post-save snapshot after DocEditor._save has finished and cleared _dirty/_saving.
+      repo.emitCurrent();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(MaterialBanner), findsNothing);
+      expect(
+        identical(tester.state<DocEditorState>(find.byType(DocEditor)), initialEditor),
+        isTrue,
+        reason: 'echo must match transformed seasonPreset so DocEditor is not remounted',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('concurrent external seasonPreset edit while Today is dirty shows updatedElsewhere banner', (tester) async {
+      final repo = await pumpStreamingToday(tester);
+      final field = find.byKey(const ValueKey('field-liveUrl'));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, 'https://youtube.com/local-draft');
+      await tester.pump();
+
+      // Another admin applies a different season preset concurrently.
+      repo.emitExternal({
+        'seasonPreset': {
+          'seasonId': 'other_season',
+          'seasonKey': 'nativity',
+          'appliedAt': _start.subtract(const Duration(days: 2)),
+          'startsAt': _start,
+          'endsAt': _end,
+          'options': ['live'],
+          'previous': {'seasonActive': false},
+          'staged': {'liveUrl': 'https://youtu.be/other-admin', 'liveEndsAt': _end},
+        },
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.byType(MaterialBanner), findsOneWidget);
+      expect(find.textContaining('Another admin changed this'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('save confirmation dialog shows localized staged-live side-effect row and omits it when not cleared', (tester) async {
+      // EN: editing liveUrl when staged live exists shows the side-effect row before confirm.
+      await pumpStreamingToday(tester, locale: const Locale('en'));
+      await tester.enterText(find.byKey(const ValueKey('field-liveUrl')), 'https://youtube.com/confirm-en');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.pumpAndSettle();
+
+      final diffList = find.byKey(const ValueKey('save-diff-list'));
+      expect(diffList, findsOneWidget);
+      expect(find.descendant(of: diffList, matching: find.text('Staged seasonal live stream')), findsOneWidget);
+      expect(find.descendant(of: diffList, matching: find.textContaining('Staged live-stream link')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
+      await tester.pumpAndSettle();
+
+      // AR: localized Arabic side-effect row.
+      await pumpStreamingToday(tester, locale: const Locale('ar'));
+      await tester.enterText(find.byKey(const ValueKey('field-liveUrl')), 'https://youtube.com/confirm-ar');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.pumpAndSettle();
+
+      final arDiffList = find.byKey(const ValueKey('save-diff-list'));
+      expect(find.descendant(of: arDiffList, matching: find.text('البث الموسمي المُعلَّق')), findsOneWidget);
+      expect(find.descendant(of: arDiffList, matching: find.textContaining('رابط البث الموسمي')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
+      await tester.pumpAndSettle();
+
+      // No staged live stream present: side-effect row is omitted.
+      final noStaged = _storedDoc()..remove('seasonPreset');
+      await pumpStreamingToday(tester, doc: noStaged, locale: const Locale('en'));
+      await tester.enterText(find.byKey(const ValueKey('field-liveUrl')), 'https://youtube.com/no-staged');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.pumpAndSettle();
+
+      final cleanDiffList = find.byKey(const ValueKey('save-diff-list'));
+      expect(cleanDiffList, findsOneWidget);
+      expect(find.descendant(of: cleanDiffList, matching: find.text('Staged seasonal live stream')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
   });

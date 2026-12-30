@@ -182,13 +182,24 @@ SaveDiffRow _buildFieldDiffRow(
   return _rowFromFormatted(label, _formatShortScalar(oldVal), _formatShortScalar(newVal));
 }
 
-SaveDiffSummary _capRows(List<SaveDiffRow> all, int maxRows) {
-  if (all.length <= maxRows) {
-    return SaveDiffSummary(rows: all);
+SaveDiffSummary _capRows(
+  List<SaveDiffRow> fields,
+  int maxRows, {
+  List<SaveDiffRow> extraRows = const [],
+}) {
+  final total = fields.length + extraRows.length;
+  if (total <= maxRows) {
+    return SaveDiffSummary(rows: extraRows.isEmpty ? fields : [...fields, ...extraRows]);
   }
+  if (maxRows <= 0) {
+    return SaveDiffSummary(rows: const [], overflowCount: total);
+  }
+  final keptExtras = extraRows.length <= maxRows ? extraRows : extraRows.sublist(0, maxRows);
+  final fieldSlots = maxRows - keptExtras.length;
+  final keptFields = fieldSlots > 0 ? fields.sublist(0, fieldSlots) : const <SaveDiffRow>[];
   return SaveDiffSummary(
-    rows: all.sublist(0, maxRows),
-    overflowCount: all.length - maxRows,
+    rows: [...keptFields, ...keptExtras],
+    overflowCount: total - maxRows,
   );
 }
 
@@ -268,6 +279,7 @@ SaveDiffSummary buildSaveDiffRows(
   String Function(String key)? tr,
   Map<String, List<(String, String)>> dynamicChoices = const {},
   int maxRows = maxSaveDiffRows,
+  List<SaveDiffRow> extraRows = const [],
 }) {
   final all = <SaveDiffRow>[];
   for (final f in fields) {
@@ -277,7 +289,7 @@ SaveDiffSummary buildSaveDiffRows(
     if (sameValue(oldVal, newVal)) continue;
     all.add(_buildFieldDiffRow(f, oldVal, newVal, isAr: isAr, tr: tr, dynamicChoices: dynamicChoices));
   }
-  return _capRows(all, maxRows);
+  return _capRows(all, maxRows, extraRows: extraRows);
 }
 
 /// Builds human-readable changed-field rows for [FeaturesEditor] comparing

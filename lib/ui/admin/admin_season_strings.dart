@@ -54,6 +54,18 @@ const Map<String, List<String>> adminSeasonStrings = {
     'سيتم إلغاء التجهيز المرتبط بهذا الموسم واسترجاع إعدادات الموقع وحقول الموسم السابقة كما كانت قبل تطبيقه.',
     'This will clear the preset owned by this season and restore the previous site-wide and preset-managed season fields.',
   ],
+  'wsClearStagedPreset': [
+    'مسح تجهيز الموسم المجدول',
+    'Clear staged season behavior',
+  ],
+  'wsClearStagedPresetConfirmTitle': [
+    'مسح تجهيز الموسم المجدول؟',
+    'Clear staged season behavior?',
+  ],
+  'wsClearStagedPresetConfirmBody': [
+    'سيتم مسح التجهيز المجدول المرتبط بهذا الموسم دون تعديل إعدادات الموقع الحالية، مع إرجاع حقول الموسم التي ضبطها التجهيز.',
+    'This will clear the staged behavior for this season without changing current site-wide settings, and reset the season fields managed by the preset.',
+  ],
   'wsOtherPresetWarn': [
     'يوجد تجهيز نشط لموسم آخر حاليًا؛ سيُحفظ هذا الموسم دون تغيير التجهيز النشط.',
     'Another season already has an active preset; this season will be saved without overwriting it.',
