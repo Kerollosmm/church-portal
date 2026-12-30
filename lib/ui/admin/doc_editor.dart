@@ -2357,6 +2357,22 @@ class DocEditorState extends State<DocEditor> {
         message: context.tr('liturgyOverlapWarning', {'names': _joinOverlapDocNames(context, overlapping)}),
       );
 
+  Widget _liturgyOverlapBannerSection(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([
+          for (final k in const ['start', 'end', 'date', 'validFrom', 'validUntil'])
+            if (_text[k] != null) _text[k]!,
+        ]),
+        builder: (context, _) {
+          final overlapping = overlappingLiturgies(
+            collect(),
+            existingDocs: widget.existingDocs,
+            docId: widget.docId,
+          );
+          if (overlapping.isEmpty) return const SizedBox.shrink();
+          return _liturgyOverlapWarningBanner(context, overlapping);
+        },
+      );
+
   static const _facilityContentTextKeys = [
     'descAr',
     'descEn',
@@ -5665,15 +5681,8 @@ class DocEditorState extends State<DocEditor> {
                             return _seasonOverlapWarningBanner(context, overlapping);
                           },
                         ),
-                      if (widget.def?.name == 'liturgies' && _hasInitialValues) ...[
-                        if (overlappingLiturgies(
-                              collect(),
-                              existingDocs: widget.existingDocs,
-                              docId: widget.docId,
-                            )
-                            case final overlapping when overlapping.isNotEmpty)
-                          _liturgyOverlapWarningBanner(context, overlapping),
-                      ],
+                      if (widget.def?.name == 'liturgies' && _hasInitialValues)
+                        _liturgyOverlapBannerSection(context),
                       const SizedBox(height: 8),
                       if (_persisted && widget.def != null)
                         Padding(
