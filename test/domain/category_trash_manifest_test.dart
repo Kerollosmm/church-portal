@@ -260,5 +260,74 @@ void main() {
       expect(store2.pendingRecoveryCategoryIds(), isEmpty);
       expect((await store2.loadPendingRecovery('c1')).pendingRecovery, isFalse);
     });
+
+    test('concurrent tabs do not overwrite other categories or ignore cross-tab updates/removals', () async {
+      final backing = <String, Object>{};
+      final tabA = _TabSharedPreferences(backing);
+      final tabB = _TabSharedPreferences(backing);
+      final now = DateTime.utc(2026, 12, 20, 12, 0, 0);
+      final t2 = DateTime.utc(2026, 12, 20, 12, 10, 0);
+
+      final storeA = CategoryTrashManifestStore(loadPrefs: () async => tabA, now: () => now);
+      final storeB = CategoryTrashManifestStore(loadPrefs: () async => tabB, now: () => now);
+
+      // Both tabs initialize/preload before either writes (stale initial caches).
+      await Future.wait([storeA.preload(), storeB.preload()]);
+
+      await storeA.save('cA', hiddenEntryIds: const ['eA'], unlinkedPageIds: const ['pA'], deletedAt: now);
+      await storeB.save('cB', hiddenEntryIds: const ['eB'], unlinkedPageIds: const ['pB'], deletedAt: now);
+
+      // Neither tab clobbered the other's manifest.
+      final freshA = await storeB.load('cA', expectedDeletedAt: now);
+      final freshB = await storeA.load('cB', expectedDeletedAt: now);
+      expect(freshA.hiddenEntryIds, {'eA'});
+      expect(freshB.hiddenEntryIds, {'eB'});
+
+      // Cross-tab updateDeletedAt updates cA without needing Tab B's stale cache.
+      await storeB.updateDeletedAt({'cA': t2});
+      expect((await storeA.load('cA', expectedDeletedAt: t2)).hiddenEntryIds, {'eA'});
+      expect((await storeA.load('cB', expectedDeletedAt: now)).hiddenEntryIds, {'eB'});
+
+      // Cross-tab removeAll removes cA without touching cB.
+      await storeA.removeAll(['cA']);
+      expect((await storeB.load('cA')).hiddenEntryIds, isNull);
+      expect((await storeB.load('cB', expectedDeletedAt: now)).hiddenEntryIds, {'eB'});
+    });
   });
+}
+
+/// Models `shared_preferences 2.5.6` on Web: each tab maintains a local map
+/// synced from shared [backing] only when constructed or when [reload] runs.
+class _TabSharedPreferences extends Fake implements SharedPreferences {
+  final Map<String, Object> backing;
+  final Map<String, Object> _cache;
+
+  _TabSharedPreferences(this.backing) : _cache = Map<String, Object>.from(backing);
+
+  @override
+  String? getString(String key) => _cache[key] as String?;
+
+  @override
+  Set<String> getKeys() => _cache.keys.toSet();
+
+  @override
+  Future<void> reload() async {
+    _cache
+      ..clear()
+      ..addAll(backing);
+  }
+
+  @override
+  Future<bool> setString(String key, String value) async {
+    _cache[key] = value;
+    backing[key] = value;
+    return true;
+  }
+
+  @override
+  Future<bool> remove(String key) async {
+    _cache.remove(key);
+    backing.remove(key);
+    return true;
+  }
 }

@@ -343,6 +343,8 @@ class SoftDeleteUndo {
   /// Optional hook invoked when soft-delete `deletedAt` timestamps are
   /// assigned (or renewed while queued/batched) for pending items.
   final void Function(String collection, Map<String, DateTime> deletedAtById)? onDeletedAtAssigned;
+  /// Optional UTC/local clock override for deterministic tests.
+  final DateTime Function()? clock;
 
   final Map<String, _UndoEntry> _entries = {};
   final Map<String, DateTime> _pendingDeletedAt = {};
@@ -369,8 +371,11 @@ class SoftDeleteUndo {
     this.undoConflict,
     this.onUndoSuccess,
     this.onDeletedAtAssigned,
+    this.clock,
     Duration window = const Duration(seconds: 10),
   }) : _pending = PendingDelete(window: window);
+
+  DateTime _nowUtc() => (clock?.call() ?? DateTime.now()).toUtc();
 
   bool get hasPending => _pending.hasPending;
   bool get hasActiveBar => _controller != null;
@@ -405,7 +410,7 @@ class SoftDeleteUndo {
     CollectionDef def,
     List<AdminDoc> docs,
   ) {
-    final now = DateTime.now().toUtc();
+    final now = _nowUtc();
     if (docs.any((d) => isExpiredSoftDelete(d.data, now) && !isProtectedFromPurge(d.id, d.data))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (isMounted()) {
@@ -413,6 +418,7 @@ class SoftDeleteUndo {
             repo,
             def,
             docs,
+            clock: clock,
             shouldSkip: (d) => isProtectedFromPurge(d.id, d.data),
             purging: _purging,
             removeMedia: removeMedia,
@@ -602,7 +608,7 @@ class SoftDeleteUndo {
     if (_pending.isPending(id)) return;
     final docData = doc.data;
     final prevCutoff = _undoneCutoffs[id];
-    var deleteNow = DateTime.now().toUtc();
+    var deleteNow = _nowUtc();
     if (prevCutoff != null && !deleteNow.isAfter(prevCutoff)) {
       deleteNow = prevCutoff.add(const Duration(milliseconds: 1));
     }
@@ -720,6 +726,8 @@ class SoftDeleteUndo {
     Map<(String, String), Map<String, dynamic>> extraUpdates = const {},
     Map<String, Map<(String, String), Map<String, dynamic>>> rollbackById = const {},
     Map<String, dynamic> Function(String id, DateTime deleteNow)? docPatch,
+    VoidCallback? onBatchCommitted,
+    VoidCallback? onBatchRollback,
   }) async {
     final batchItems = [
       for (final item in items)
@@ -727,7 +735,7 @@ class SoftDeleteUndo {
     ];
     if (batchItems.isEmpty) return;
 
-    var deleteNow = DateTime.now().toUtc();
+    var deleteNow = _nowUtc();
     for (final item in batchItems) {
       final prevCutoff = _undoneCutoffs[item.doc.id];
       if (prevCutoff != null && !deleteNow.isAfter(prevCutoff)) {
@@ -736,7 +744,6 @@ class SoftDeleteUndo {
     }
 
     final batchIds = [for (final item in batchItems) item.doc.id];
-    onDeletedAtAssigned?.call(collection, {for (final id in batchIds) id: deleteNow});
     final batchIdSet = batchIds.toSet();
     final priorPending = [
       for (final entry in _entries.entries.toList())
@@ -822,8 +829,11 @@ class SoftDeleteUndo {
           }
         } else {
           written = true;
+          onDeletedAtAssigned?.call(collection, {for (final id in batchIds) id: deleteNow});
+          onBatchCommitted?.call();
         }
       } catch (e) {
+        onBatchRollback?.call();
         if (isMounted()) {
           var anyRolledBack = false;
           for (final id in batchIds) {
@@ -1020,7 +1030,7 @@ class SoftDeleteUndo {
     if (_queuedBarHolds.isEmpty) return;
     final holds = Map<String, Object>.from(_queuedBarHolds);
     _queuedBarHolds.clear();
-    final mountNow = DateTime.now().toUtc();
+    final mountNow = _nowUtc();
     final delayedIds = delayed
         ? [
             for (final pid in holds.keys)

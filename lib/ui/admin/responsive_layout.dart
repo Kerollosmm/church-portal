@@ -165,7 +165,8 @@ SliverPersistentHeader adminPinnedTabBarHeader(
 }) {
   final textScale = MediaQuery.textScalerOf(context).scale(1);
   final height = math.max(48.0, 24.0 * textScale + 20.0);
-  final scrollable = MediaQuery.sizeOf(context).width < 360 || textScale > kAdminStackedTextScale;
+  final scrollable =
+      MediaQuery.sizeOf(context).width < 360 * math.max(1.0, textScale) || textScale > kAdminStackedTextScale;
   return SliverPersistentHeader(
     pinned: true,
     delegate: AdminPinnedTabBarDelegate(

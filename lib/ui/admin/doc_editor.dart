@@ -58,6 +58,7 @@ import '../widgets/common.dart' show localDigits;
 import '../widgets/item_image.dart';
 import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
+import 'admin_form_draft.dart' show AdminDraftRestoreBanner;
 import 'admin_schedule_boundaries.dart'
     show SeasonPresetBoundaryTimer, nextPageScheduleBoundaryUtc;
 import 'admin_schema.dart';
@@ -693,12 +694,13 @@ class DocEditorState extends State<DocEditor> {
 
   void _flushDraftNow() {
     if (!mounted || !_hasInitialValues || _saving) return;
+    if (_pendingDraft != null) return;
     final uid = _draftUid;
     final col = _draftCollection;
     if (uid == null || uid.isEmpty || col.isEmpty) return;
     final docId = _draftDocId;
     if (!_dirty) {
-      if (_pendingDraft == null) _draftStore.clearDraft(uid, col, docId);
+      _draftStore.clearDraft(uid, col, docId);
       return;
     }
     _draftStore.saveDraft(
@@ -763,11 +765,13 @@ class DocEditorState extends State<DocEditor> {
     }
     setState(() => _dirty = _computeDirty);
     _syncPageScheduleBoundaryTimer();
+    if (_dirty) _scheduleDraftSave();
   }
 
   void _discardPendingDraft() {
     _clearCurrentDraft();
     setState(() {});
+    if (_dirty) _flushDraftNow();
   }
 
   void _bindFeaturesWatch() {
@@ -1137,10 +1141,25 @@ class DocEditorState extends State<DocEditor> {
     if (trimmed.isEmpty) {
       return [for (final d in widget.linkedServices) if (!isSoftDeleted(d.data)) d];
     }
+    final keyChanged = !isNew && _persisted && trimmed != '${_initialValues['key'] ?? ''}'.trim();
+    final programIds = {for (final p in [..._wsProgramInitial, ..._wsProgramDrafts]) if (p.docId != null) p.docId!};
+    bool replacedByDraft(AdminDoc d) => d.data['seasonKey'] == trimmed && (!keyChanged || programIds.contains(d.id));
     return [
-      for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] != trimmed) d,
+      for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && !replacedByDraft(d)) d,
       for (var i = 0; i < _wsProgramDrafts.length; i++) AdminDoc(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, _wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: trimmed, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null))),
     ];
+  }
+
+  /// Services already filed under [key] (committed cache or linked docs) that
+  /// are not part of [moved], so a key move never hides them.
+  List<SeasonPrayerDraft> _destinationProgramsExcluding(String key, List<SeasonPrayerDraft> moved) {
+    final movedIds = {for (final p in moved) if (p.docId != null) p.docId!};
+    final existing = _wsCommittedPrograms[key] ??
+        [
+          for (final d in widget.linkedServices)
+            if (!isSoftDeleted(d.data) && d.data['seasonKey'] == key) SeasonPrayerDraft.fromDoc(d.id, d.data),
+        ];
+    return [for (final p in existing) if (p.docId == null || !movedIds.contains(p.docId)) p];
   }
 
   void _applySeasonWorkspaceDefaults(String key) {
@@ -1238,7 +1257,8 @@ class DocEditorState extends State<DocEditor> {
           _saveError = null;
         });
         try {
-          final restored = await restoreSeasonWorkspacePreset(widget.repo!, id);
+          final res = await restoreSeasonWorkspacePresetFresh(widget.repo!, id, previousUpdatedAt: _loadedUpdatedAt);
+          final restored = res.restoredSeason;
           if (!mounted) return;
           _initializing = true;
           try {
@@ -1265,9 +1285,14 @@ class DocEditorState extends State<DocEditor> {
                 for (final e in restored.entries) e.key: e.value,
               };
               if (_shown != null) {
-                _shown = AdminDoc(_shown!.id, {..._shown!.data, ...restored});
+                _shown = AdminDoc(_shown!.id, {
+                  ..._shown!.data,
+                  ...restored,
+                  if (!res.mismatched && res.updatedAt != null) 'updatedAt': res.updatedAt,
+                });
               }
             }
+            if (!res.mismatched && res.updatedAt != null) _loadedUpdatedAt = res.updatedAt;
             _wsOptions = {
               if (_values['replacesRegular'] == true) PresetOption.replaceRegular,
             };
@@ -1280,6 +1305,7 @@ class DocEditorState extends State<DocEditor> {
             _initializing = false;
           }
           setState(() => _dirty = _computeDirty);
+          if (!_dirty) widget.onClean?.call();
           messenger?.showSnackBar(SnackBar(content: Text(context.tr('saved'))));
         } catch (e) {
           if (!mounted) return;
@@ -2227,12 +2253,17 @@ class DocEditorState extends State<DocEditor> {
     });
   }
 
+  bool get _pageIsDonationsSlug =>
+      widget.def?.name == 'pages' &&
+      '${(_shown?.data ?? widget.data)?['slug'] ?? ''}'.trim() == 'donations';
+
   bool get _pageHasDonationBlock =>
       widget.def?.name == 'pages' && pageDataHasDonationBlock(_shown?.data ?? widget.data);
 
-  bool get _hasLockedDonationBlock => !widget.isOwner && _pageHasDonationBlock;
+  bool get _hasLockedDonationBlock => !widget.isOwner && (_pageHasDonationBlock || _pageIsDonationsSlug);
 
-  bool _isLockedByDonationBlock(FieldDef f) => _hasLockedDonationBlock && f.key != 'order';
+  bool _isLockedByDonationBlock(FieldDef f) =>
+      _hasLockedDonationBlock && (f.key != 'order' || _pageIsDonationsSlug);
 
   Widget _donationLockBanner(BuildContext context) {
     return Semantics(
@@ -2302,42 +2333,10 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Widget _draftRestoreBanner(BuildContext context) {
-    return Semantics(
-      liveRegion: true,
-      child: Card(
-        key: const ValueKey('draft-restore-banner'),
-        color: context.pal.goldText.withValues(alpha: 0.1),
-        margin: const EdgeInsets.only(bottom: 14),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: context.pal.goldText.withValues(alpha: 0.45)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Icon(Icons.restore_outlined, color: context.pal.goldText, size: 20),
-              Text(
-                context.tr('draftFoundNotice'),
-                style: TextStyle(color: context.pal.ink, fontWeight: FontWeight.w600),
-              ),
-              FilledButton(
-                key: const ValueKey('draft-restore-btn'),
-                onPressed: _restorePendingDraft,
-                child: Text(context.tr('draftRestore')),
-              ),
-              TextButton(
-                key: const ValueKey('draft-discard-btn'),
-                onPressed: _discardPendingDraft,
-                child: Text(context.tr('draftDiscard')),
-              ),
-            ],
-          ),
-        ),
-      ),
+    return AdminDraftRestoreBanner(
+      enabled: !_saving && !_reverting && !_actionGuard.isBusy,
+      onRestore: _restorePendingDraft,
+      onDiscard: _discardPendingDraft,
     );
   }
 
@@ -2728,34 +2727,7 @@ class DocEditorState extends State<DocEditor> {
       });
       return false;
     }
-    if (_isSeasonWorkspace) {
-      final live = _wsLiveUrl?.text.trim() ?? '';
-      if (data['active'] == true &&
-          live.isNotEmpty &&
-          presetProblem(PresetRequest(options: const {PresetOption.live}, liveUrl: live), _draftSeason(data)) == 'liveUrl') {
-        final msg = context.tr('invalidUrl');
-        messenger?.showSnackBar(SnackBar(content: Text(msg)));
-        setState(() {
-          _wsLiveUrlError = msg;
-          _saveError = msg;
-        });
-        _scrollToSeasonBehaviorPanel();
-        return false;
-      }
-      if (_wsLiveUrlError != null) setState(() => _wsLiveUrlError = null);
-      final progErr = validateSeasonProgram(_wsProgramDrafts);
-      if (progErr != null) {
-        final msg = context.tr(progErr.errorKey, {'row': '${progErr.rowIndex + 1}'});
-        messenger?.showSnackBar(SnackBar(content: Text(msg)));
-        setState(() {
-          _wsProgramError = msg;
-          _saveError = msg;
-        });
-        _scrollToSeasonProgramPanel();
-        return false;
-      }
-      if (_wsProgramError != null) setState(() => _wsProgramError = null);
-    }
+    if (!_validateSeasonWorkspaceForSave(data, messenger)) return false;
     // Payload-aware transform (e.g. Today clearing a staged live copy): run
     // it before the payload diff, the confirmation and revision capture
     // below, so the editor itself carries the transformed data from now on.
@@ -2767,17 +2739,7 @@ class DocEditorState extends State<DocEditor> {
     bool willPop() => widget.popOnSave && (route?.isCurrent ?? false);
     ScaffoldMessengerState? targetMessenger() =>
         (willPop() && (widget.popMessenger?.mounted ?? false)) ? widget.popMessenger : messenger;
-    // Existing docs: write only what changed (merge), never stale values.
-    var payload = _persisted ? changedFields(_initialValues, data) : data;
-    if (!widget.isOwner) {
-      final ownerKeys = {for (final f in widget.fields) if (f.ownerOnly) f.key};
-      if (ownerKeys.isNotEmpty) {
-        payload = {for (final e in payload.entries) if (!ownerKeys.contains(e.key)) e.key: e.value};
-      }
-      if (_hasLockedDonationBlock) {
-        payload = {for (final e in payload.entries) if (e.key == 'order') e.key: e.value};
-      }
-    }
+    var payload = _prepareFilteredSavePayload(data);
     // A new document does not write an unset image style (ADR-023): missing
     // already means "section default", and rules that predate the field
     // keep accepting the save.
@@ -2789,6 +2751,182 @@ class DocEditorState extends State<DocEditor> {
       if (willPop()) nav.pop();
       return true;
     }
+
+    final moveChoice = await _resolveSeasonKeyMoveChoice(data, isNew: isNew);
+    if (moveChoice == null || !mounted) return false;
+    if (!await _confirmStandardSaveDiff(storedBeforeSave: storedBeforeSave, data: data) || !mounted) {
+      return false;
+    }
+    if (!await _confirmSeasonPauseAndGuardrails(data, keptOldServices: moveChoice.keptOldServices) || !mounted) {
+      return false;
+    }
+
+    setState(() => _saving = true);
+    final pendingBefore = Map<String, EncodedImage>.of(_pending);
+    final valuesBefore = {for (final f in _imageFields) f.key: _values[f.key]};
+    final galleryUploads = <_GalleryEntry, EncodedImage>{};
+    final uploaded = <String>[];
+    final uploadedWithoutInitialRef = <String>[];
+    final initialRefPath = _effectiveDocPath;
+    final initialBefore = _initialValues;
+    final baseline = _saveBaseline ??= _initialValues;
+    final baselineIds = extractDocMediaIds(baseline);
+    final preAttachedRefs = <String>{};
+    final attachedInSave = <String>{};
+    final wasPersisted = _persisted && widget.docExists;
+    final priorRev = _revision;
+    try {
+      await _uploadPendingSaveMedia(
+        data: data,
+        pendingBefore: pendingBefore,
+        baselineIds: baselineIds,
+        initialCommittedIds: extractDocMediaIds(initialBefore),
+        initialRefPath: initialRefPath,
+        preAttachedRefs: preAttachedRefs,
+        attachedInSave: attachedInSave,
+        uploaded: uploaded,
+        uploadedWithoutInitialRef: uploadedWithoutInitialRef,
+        galleryUploads: galleryUploads,
+      );
+      if (uploaded.isNotEmpty) {
+        data = collect();
+        data = widget.transformSaveData?.call(data, _shown?.data ?? widget.data) ?? data;
+        payload = _persisted ? changedFields(_initialValues, data) : data;
+      }
+
+      Future<void> attachRefs() => _attachCommittedMediaRefs(
+            uploaded: uploaded,
+            uploadedWithoutInitialRef: uploadedWithoutInitialRef,
+            baselineIds: baselineIds,
+            attachedInSave: attachedInSave,
+          );
+
+      final candidateRev = wasPersisted ? _buildCandidateRevision(baseline, data, storedBeforeSave) : null;
+      // Accepted 1-snapshot-per-doc residual (#160): non-owners cannot
+      // overwrite an existing ownerOnly revision so the owner's rollback stays intact.
+      final canWriteRev = candidateRev != null &&
+          (widget.isOwner || (!candidateRev.ownerOnly && priorRev?.ownerOnly != true));
+
+      final commitOutcome = await _commitDocOrWorkspaceSave(
+        data: data,
+        payload: payload,
+        moveChoice: moveChoice,
+        canWriteRev: canWriteRev,
+        candidateRev: candidateRev,
+        priorRev: priorRev,
+        attachCommittedChunkRefs: attachRefs,
+        targetMessenger: targetMessenger,
+      );
+
+      if (_isSeasonWorkspace && moveChoice.keptOldServices && !widget.popOnSave) {
+        _loadSeasonProgramDrafts(moveChoice.newSeasonKey);
+      }
+      _initialValues = data;
+      // Advance the shown snapshot to what was actually saved (including any
+      // transform side-effect keys), so echo detection and the next save's
+      // transform see the new values instead of resurrecting the old ones.
+      _shown = AdminDoc(
+        _shown?.id ?? _effectiveDocId ?? '',
+        {...?_shown?.data, ...data, if (_loadedUpdatedAt != null) 'updatedAt': _loadedUpdatedAt},
+      );
+      _remoteStale = commitOutcome.remoteMismatched;
+      for (final f in widget.fields) {
+        if (f.type == FieldType.time && data[f.key] is String) {
+          _rawInitialTimeText[f.key] = (data[f.key] as String).trim();
+        }
+      }
+      final activeRevAfterSave = await _syncRevisionAfterSave(
+        revSavedInBatch: commitOutcome.revSavedInBatch,
+        remoteMismatched: commitOutcome.remoteMismatched,
+        skipFreshCheck: commitOutcome.skipFreshCheck,
+        canWriteRev: canWriteRev,
+        candidateRev: candidateRev,
+        initialRev: commitOutcome.activeRevAfterSave,
+      );
+      await _finalizeSavedMediaRefs(
+        data: data,
+        baseline: baseline,
+        initialBefore: initialBefore,
+        priorRev: priorRev,
+        activeRevAfterSave: activeRevAfterSave,
+        attachCommittedChunkRefs: attachRefs,
+      );
+      _saveBaseline = null;
+      _clearCurrentDraft();
+      targetMessenger()?.showSnackBar(SnackBar(content: Text(savedMsg)));
+      if (!mounted) return true;
+      _completeSuccessfulSaveState();
+      if (willPop()) nav.pop();
+      return true;
+    } catch (e) {
+      _rollbackFailedSaveMedia(
+        e,
+        pendingBefore: pendingBefore,
+        valuesBefore: valuesBefore,
+        galleryUploads: galleryUploads,
+        uploaded: uploaded,
+        preAttachedRefs: preAttachedRefs,
+        baselineIds: baselineIds,
+        initialRefPath: initialRefPath,
+        messenger: messenger,
+      );
+      return false;
+    }
+  }
+
+  bool _validateSeasonWorkspaceForSave(Map<String, dynamic> data, ScaffoldMessengerState? messenger) {
+    if (!_isSeasonWorkspace) return true;
+    final live = _wsLiveUrl?.text.trim() ?? '';
+    if (data['active'] == true &&
+        live.isNotEmpty &&
+        presetProblem(PresetRequest(options: const {PresetOption.live}, liveUrl: live), _draftSeason(data)) == 'liveUrl') {
+      final msg = context.tr('invalidUrl');
+      messenger?.showSnackBar(SnackBar(content: Text(msg)));
+      setState(() {
+        _wsLiveUrlError = msg;
+        _saveError = msg;
+      });
+      _scrollToSeasonBehaviorPanel();
+      return false;
+    }
+    if (_wsLiveUrlError != null) setState(() => _wsLiveUrlError = null);
+    final progErr = validateSeasonProgram(_wsProgramDrafts);
+    if (progErr != null) {
+      final msg = context.tr(progErr.errorKey, {'row': '${progErr.rowIndex + 1}'});
+      messenger?.showSnackBar(SnackBar(content: Text(msg)));
+      setState(() {
+        _wsProgramError = msg;
+        _saveError = msg;
+      });
+      _scrollToSeasonProgramPanel();
+      return false;
+    }
+    if (_wsProgramError != null) setState(() => _wsProgramError = null);
+    return true;
+  }
+
+  Map<String, dynamic> _prepareFilteredSavePayload(Map<String, dynamic> data) {
+    // Existing docs: write only what changed (merge), never stale values.
+    var payload = _persisted ? changedFields(_initialValues, data) : data;
+    if (!widget.isOwner) {
+      final ownerKeys = {for (final f in widget.fields) if (f.ownerOnly) f.key};
+      if (ownerKeys.isNotEmpty) {
+        payload = {for (final e in payload.entries) if (!ownerKeys.contains(e.key)) e.key: e.value};
+      }
+      if (_hasLockedDonationBlock) {
+        payload = _pageIsDonationsSlug
+            ? <String, dynamic>{}
+            : {for (final e in payload.entries) if (e.key == 'order') e.key: e.value};
+      }
+    }
+    return payload;
+  }
+
+  Future<({bool moveServices, bool keptOldServices, String oldSeasonKey, String newSeasonKey, List<String> affectedServiceIds})?>
+      _resolveSeasonKeyMoveChoice(
+    Map<String, dynamic> data, {
+    required bool isNew,
+  }) async {
     var moveServices = false;
     var oldSeasonKey = '';
     var newSeasonKey = '';
@@ -2833,462 +2971,530 @@ class DocEditorState extends State<DocEditor> {
               ],
             ),
           );
-          if (choice == null || !mounted) return false;
+          if (choice == null || !mounted) return null;
           moveServices = choice && canMoveServices;
         }
       }
     }
-    final keptOldServices = !moveServices && affectedServiceIds.isNotEmpty;
+    return (
+      moveServices: moveServices,
+      keptOldServices: !moveServices && affectedServiceIds.isNotEmpty,
+      oldSeasonKey: oldSeasonKey,
+      newSeasonKey: newSeasonKey,
+      affectedServiceIds: affectedServiceIds,
+    );
+  }
+
+  Future<bool> _confirmStandardSaveDiff({
+    required Map<String, dynamic>? storedBeforeSave,
+    required Map<String, dynamic> data,
+  }) async {
     final needsConfirm = widget.confirmSave ||
         identical(widget.fields, churchInfoDoc.fields) ||
         identical(widget.fields, todaySettingsDoc.fields);
-    if (needsConfirm) {
-      final diff = buildSaveDiffRows(
-        widget.fields,
-        _initialValues,
-        data,
-        isAr: context.isAr,
-        tr: context.tr,
-        dynamicChoices: widget.dynamicChoices,
-        extraRows: widget.extraSaveDiffRows?.call(context, storedBeforeSave, data) ?? const [],
-      );
-      if (diff.isNotEmpty) {
-        final confirmed = await confirmSaveDiff(context, diff);
-        if (!confirmed || !mounted) return false;
+    if (!needsConfirm) return true;
+    final diff = buildSaveDiffRows(
+      widget.fields,
+      _initialValues,
+      data,
+      isAr: context.isAr,
+      tr: context.tr,
+      dynamicChoices: widget.dynamicChoices,
+      extraRows: widget.extraSaveDiffRows?.call(context, storedBeforeSave, data) ?? const [],
+    );
+    if (diff.isEmpty) return true;
+    final confirmed = await confirmSaveDiff(context, diff);
+    return confirmed && mounted;
+  }
+
+  Future<bool> _confirmSeasonPauseAndGuardrails(
+    Map<String, dynamic> data, {
+    required bool keptOldServices,
+  }) async {
+    if (widget.def?.name != 'seasons') return true;
+    final draft = _draftSeason(data);
+    if (_isSeasonWorkspace && _initialValues['active'] == true && !draft.active) {
+      final ownsPreset = _effectiveDocId != null && _liveFeatures.seasonPreset?.seasonId == _effectiveDocId;
+      final hasLiveUrl = (_wsLiveUrl?.text.trim() ?? '').isNotEmpty || _wsInitialLiveUrl.isNotEmpty;
+      if (ownsPreset || hasLiveUrl) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            key: const Key('ws-pause-confirm-dialog'),
+            title: Text(context.tr('wsPauseConfirmTitle')),
+            content: Text(context.tr('wsPauseConfirmBody')),
+            actions: [
+              TextButton(
+                key: const Key('ws-pause-confirm-cancel'),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(context.tr('cancel')),
+              ),
+              FilledButton(
+                key: const Key('ws-pause-confirm-ok'),
+                style: FilledButton.styleFrom(backgroundColor: context.pal.alert),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(context.tr('wsPauseConfirmBtn')),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return false;
       }
     }
-    if (widget.def?.name == 'seasons') {
-      final draft = _draftSeason(data);
-      if (_isSeasonWorkspace && _initialValues['active'] == true && !draft.active) {
-        final ownsPreset = _effectiveDocId != null && _liveFeatures.seasonPreset?.seasonId == _effectiveDocId;
-        final hasLiveUrl = (_wsLiveUrl?.text.trim() ?? '').isNotEmpty || _wsInitialLiveUrl.isNotEmpty;
-        if (ownsPreset || hasLiveUrl) {
-          final confirmed = await showDialog<bool>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              key: const Key('ws-pause-confirm-dialog'),
-              title: Text(ctx.tr('wsPauseConfirmTitle')),
-              content: Text(ctx.tr('wsPauseConfirmBody')),
-              actions: [
-                TextButton(
-                  key: const Key('ws-pause-confirm-cancel'),
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: Text(ctx.tr('cancel')),
-                ),
-                FilledButton(
-                  key: const Key('ws-pause-confirm-ok'),
-                  style: FilledButton.styleFrom(backgroundColor: context.pal.alert),
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: Text(ctx.tr('wsPauseConfirmBtn')),
-                ),
-              ],
-            ),
-          );
-          if (confirmed != true || !mounted) return false;
-        }
-      }
-      if (draft.active) {
-        final prayerCount = countEffectiveSeasonPrayers(
-          draft,
-          _effectivePrayerCandidates(draft.key.trim(), useStagedProgram: !keptOldServices),
-        );
-        final guard = evaluateSeasonReplaceGuardrails(
-          season: draft,
-          replacesRegular: data['replacesRegular'] == true,
-          linkedPrayerCount: prayerCount,
-          now: _wsNow(),
-        );
-        if (guard.zeroPrayersBlocked) {
-          await _showZeroPrayersBlockedDialog(context, draft);
-          return false;
-        }
-        if (guard.hasConfirmableWarning) {
-          final confirmed = await _confirmSeasonReplaceGuardrails(context, guard);
-          if (!confirmed || !mounted) return false;
+    if (!draft.active) return true;
+    final prayerCount = countEffectiveSeasonPrayers(
+      draft,
+      _effectivePrayerCandidates(draft.key.trim(), useStagedProgram: !keptOldServices),
+    );
+    final guard = evaluateSeasonReplaceGuardrails(
+      season: draft,
+      replacesRegular: data['replacesRegular'] == true,
+      linkedPrayerCount: prayerCount,
+      now: _wsNow(),
+    );
+    if (guard.zeroPrayersBlocked) {
+      await _showZeroPrayersBlockedDialog(context, draft);
+      return false;
+    }
+    if (guard.hasConfirmableWarning) {
+      final confirmed = await _confirmSeasonReplaceGuardrails(context, guard);
+      if (!confirmed || !mounted) return false;
+    }
+    return true;
+  }
+
+  Future<void> _uploadPendingSaveMedia({
+    required Map<String, dynamic> data,
+    required Map<String, EncodedImage> pendingBefore,
+    required Set<String> baselineIds,
+    required Set<String> initialCommittedIds,
+    required String? initialRefPath,
+    required Set<String> preAttachedRefs,
+    required Set<String> attachedInSave,
+    required List<String> uploaded,
+    required List<String> uploadedWithoutInitialRef,
+    required Map<_GalleryEntry, EncodedImage> galleryUploads,
+  }) async {
+    // Enforce the 20-ref capacity limit (and pre-attach refs for existing
+    // docs) BEFORE uploading or writing document content so a 21st reuse
+    // is rejected cleanly and existing-doc saves have zero ref gap.
+    if (widget.media != null) {
+      final reusedIds = extractDocMediaIds(data).difference(baselineIds).difference(initialCommittedIds);
+      for (final mid in reusedIds) {
+        if (initialRefPath != null) {
+          await widget.media!.addRef(mid, initialRefPath);
+          preAttachedRefs.add(mid);
+          attachedInSave.add(mid);
+        } else {
+          final allowed = await widget.media!.canAddRef(mid, null);
+          if (!allowed) throw MediaRefLimitException(mid);
         }
       }
     }
-    setState(() => _saving = true);
-    // Upload picked images first so the document references real media docs.
-    final pendingBefore = Map<String, EncodedImage>.of(_pending);
-    final valuesBefore = {for (final f in _imageFields) f.key: _values[f.key]};
-    final galleryUploads = <_GalleryEntry, EncodedImage>{};
-    final uploaded = <String>[];
-    final uploadedWithoutInitialRef = <String>[];
-    final initialRefPath = _effectiveDocPath;
-    final initialBefore = _initialValues;
-    final baseline = _saveBaseline ??= _initialValues;
-    final baselineIds = extractDocMediaIds(baseline);
-    final initialCommittedIds = extractDocMediaIds(initialBefore);
-    final preAttachedRefs = <String>{};
-    final attachedInSave = <String>{};
-    final wasPersisted = _persisted && widget.docExists;
-    final priorRev = _revision;
-    try {
-      // Enforce the 20-ref capacity limit (and pre-attach refs for existing
-      // docs) BEFORE uploading or writing document content so a 21st reuse
-      // is rejected cleanly and existing-doc saves have zero ref gap.
-      if (widget.media != null) {
-        final reusedIds = extractDocMediaIds(data)
-            .difference(baselineIds)
-            .difference(initialCommittedIds);
-        for (final mid in reusedIds) {
-          if (initialRefPath != null) {
-            await widget.media!.addRef(mid, initialRefPath);
-            preAttachedRefs.add(mid);
-            attachedInSave.add(mid);
-          } else {
-            final allowed = await widget.media!.canAddRef(mid, null);
-            if (!allowed) throw MediaRefLimitException(mid);
-          }
-        }
-      }
-      for (final e in pendingBefore.entries) {
-        final img = await widget.media!.upload(
-          e.value,
-          alt: _text[e.key]!.text.trim(),
-          initialRef: initialRefPath,
-        );
+    for (final e in pendingBefore.entries) {
+      final img = await widget.media!.upload(e.value, alt: _text[e.key]!.text.trim(), initialRef: initialRefPath);
+      uploaded.add(img.mediaId);
+      if (initialRefPath == null) uploadedWithoutInitialRef.add(img.mediaId);
+      _values[e.key] = img.toMap();
+      _pending.remove(e.key);
+    }
+    for (final list in _gallery.values) {
+      for (final g in list) {
+        final enc = g.pending;
+        if (enc == null) continue;
+        final img = await widget.media!.upload(enc, alt: g.alt.text.trim(), initialRef: initialRefPath);
         uploaded.add(img.mediaId);
         if (initialRefPath == null) uploadedWithoutInitialRef.add(img.mediaId);
-        _values[e.key] = img.toMap();
-        _pending.remove(e.key);
+        galleryUploads[g] = enc;
+        g
+          ..image = img
+          ..pending = null;
       }
-      for (final list in _gallery.values) {
-        for (final g in list) {
-          final enc = g.pending;
-          if (enc == null) continue;
-          final img = await widget.media!.upload(
-            enc,
-            alt: g.alt.text.trim(),
-            initialRef: initialRefPath,
-          );
-          uploaded.add(img.mediaId);
-          if (initialRefPath == null) uploadedWithoutInitialRef.add(img.mediaId);
-          galleryUploads[g] = enc;
-          g
-            ..image = img
-            ..pending = null;
-        }
-      }
-      if (uploaded.isNotEmpty) {
-        data = collect();
-        data = widget.transformSaveData?.call(data, _shown?.data ?? widget.data) ?? data;
-        payload = _persisted ? changedFields(_initialValues, data) : data;
-      }
-      Future<void> attachCommittedChunkRefs() async {
-        final savedDocPath = _effectiveDocPath;
-        if (savedDocPath == null || widget.media == null) return;
-        final committedIds = extractDocMediaIds(_initialValues);
-        final uploadedSet = uploaded.toSet();
-        final toAttach = <String>[];
-        for (final mid in committedIds) {
-          if (attachedInSave.contains(mid)) continue;
-          if (uploadedSet.contains(mid) && !uploadedWithoutInitialRef.contains(mid)) {
-            attachedInSave.add(mid);
-            continue;
-          }
-          if (!baselineIds.contains(mid) || uploadedWithoutInitialRef.contains(mid)) {
-            toAttach.add(mid);
-          }
-        }
-        if (toAttach.isEmpty) return;
-        await Future.wait([
-          for (final mid in toAttach)
-            widget.media!.addRef(mid, savedDocPath).then((_) {
-              attachedInSave.add(mid);
-            }).catchError((Object err, StackTrace st) {
-              if (err is MediaRefLimitException) throw err;
-              ErrorReporting.capture(err, st, section: 'admin.media');
-            }),
-        ]);
-      }
+    }
+  }
 
-      var skipFreshCheck = false;
-      var remoteMismatched = false;
-      var revSavedInBatch = false;
-      AdminRevision? activeRevAfterSave = priorRev;
-      final candidateRev = wasPersisted
-          ? _buildCandidateRevision(baseline, data, storedBeforeSave)
-          : null;
-      // Accepted 1-snapshot-per-doc residual (#160): non-owners cannot
-      // overwrite an existing ownerOnly revision so the owner's rollback stays intact.
-      final canWriteRev = candidateRev != null && (widget.isOwner || priorRev?.ownerOnly != true);
+  Future<void> _attachCommittedMediaRefs({
+    required List<String> uploaded,
+    required List<String> uploadedWithoutInitialRef,
+    required Set<String> baselineIds,
+    required Set<String> attachedInSave,
+  }) async {
+    final savedDocPath = _effectiveDocPath;
+    if (savedDocPath == null || widget.media == null) return;
+    final committedIds = extractDocMediaIds(_initialValues);
+    final uploadedSet = uploaded.toSet();
+    final toAttach = <String>[];
+    for (final mid in committedIds) {
+      if (attachedInSave.contains(mid)) continue;
+      if (uploadedSet.contains(mid) && !uploadedWithoutInitialRef.contains(mid)) {
+        attachedInSave.add(mid);
+        continue;
+      }
+      if (!baselineIds.contains(mid) || uploadedWithoutInitialRef.contains(mid)) {
+        toAttach.add(mid);
+      }
+    }
+    if (toAttach.isEmpty) return;
+    await Future.wait([
+      for (final mid in toAttach)
+        widget.media!.addRef(mid, savedDocPath).then((_) {
+          attachedInSave.add(mid);
+        }).catchError((Object err, StackTrace st) {
+          if (err is MediaRefLimitException) throw err;
+          ErrorReporting.capture(err, st, section: 'admin.media');
+        }),
+    ]);
+  }
 
-      if (_shouldCommitSeasonWorkspace(payload, moveServices: moveServices)) {
-        final targetId = _effectiveDocId ?? 'season_${_wsNow().millisecondsSinceEpoch}';
-        final draft = _draftSeason(data, id: targetId);
-        final programSeasonKey = keptOldServices ? oldSeasonKey : draft.key;
-        final previousProgramSeasonKey = oldSeasonKey.isNotEmpty ? oldSeasonKey : draft.key;
-        final programPlan = (_seasonProgramDirty || moveServices)
-            ? buildSeasonProgramBatch(
-                SeasonProgramBatchRequest(
-                  initial: _wsProgramInitial,
-                  current: _wsProgramDrafts,
-                  seasonKey: programSeasonKey,
-                  previousSeasonKey: previousProgramSeasonKey,
-                  idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}',
-                  deletedAt: _wsNow().toUtc(),
-                ),
-              )
-            : null;
-        final includeExistingDestination =
-            moveServices || (oldSeasonKey.isNotEmpty && newSeasonKey.isNotEmpty && newSeasonKey != oldSeasonKey && !keptOldServices);
-        final result = await commitSeasonWorkspaceSave(
-          widget.repo!,
-          draft,
-          _workspaceRequest(data),
-          seasonPayload: !_persisted ? withPresenceKeys('seasons', payload) : payload,
-          liveEnd: _workspaceLiveEnd(
-            draft,
-            useStagedProgram: !keptOldServices,
-            includeExistingDestinationServices: includeExistingDestination,
-          ),
-          now: _wsNow(),
-          expectedExists: _persisted,
-          expectedUpdatedAt: _persisted ? _loadedUpdatedAt : null,
-          liturgyUpdates: programPlan?.updates ?? const {},
-          liturgyDeletes: programPlan?.deletes ?? const [],
-          liturgyRollbackUpdates: programPlan?.rollbackUpdates ?? const {},
-        );
-        if (result.updatedAt != null) {
-          _loadedUpdatedAt = result.updatedAt;
-        } else if (result.mismatched) {
-          skipFreshCheck = true;
-          remoteMismatched = true;
-        } else {
-          skipFreshCheck = true;
-        }
-        final wasNewSeason = !_persisted;
-        _persisted = true;
-        _initialValues = {..._initialValues, ...payload};
-        _wsInitialOptions = Set.of(_wsOptions);
-        _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
-        if (programPlan != null) {
-          _wsProgramInitial = programPlan.committed;
-          _wsProgramDrafts = List.of(programPlan.committed);
-          final committedKey = programSeasonKey.trim();
-          if (committedKey.isNotEmpty) {
-            _wsCommittedPrograms[committedKey] = List.of(programPlan.committed);
-          }
-          final trimmedOldKey = oldSeasonKey.trim();
-          if (moveServices && trimmedOldKey.isNotEmpty && trimmedOldKey != committedKey) {
-            _wsCommittedPrograms[trimmedOldKey] = const [];
-          }
-          _wsProgramAutoUnrebased = false;
-        }
-        if (wasNewSeason) {
-          _createdDocId = targetId;
-          _rekeyDraftToCreatedId(targetId);
-        }
-        await attachCommittedChunkRefs();
-        if (result.blockedByOtherPreset && mounted) {
-          targetMessenger()?.showSnackBar(SnackBar(content: Text(context.tr('wsOtherPresetWarn'))));
-        }
-      } else if (moveServices && widget.onSaveWithMovedServices != null) {
-        final nextUpdatedAt = await widget.onSaveWithMovedServices!(
-          payload,
-          oldSeasonKey,
-          newSeasonKey,
-          affectedServiceIds,
-          expectedUpdatedAt: _loadedUpdatedAt,
-        );
+  Future<({bool skipFreshCheck, bool remoteMismatched, bool revSavedInBatch, AdminRevision? activeRevAfterSave})>
+      _commitDocOrWorkspaceSave({
+    required Map<String, dynamic> data,
+    required Map<String, dynamic> payload,
+    required ({
+      bool moveServices,
+      bool keptOldServices,
+      String oldSeasonKey,
+      String newSeasonKey,
+      List<String> affectedServiceIds,
+    }) moveChoice,
+    required bool canWriteRev,
+    required AdminRevision? candidateRev,
+    required AdminRevision? priorRev,
+    required Future<void> Function() attachCommittedChunkRefs,
+    required ScaffoldMessengerState? Function() targetMessenger,
+  }) async {
+    var skipFreshCheck = false;
+    var remoteMismatched = false;
+    var revSavedInBatch = false;
+    AdminRevision? activeRevAfterSave = priorRev;
+
+    if (_shouldCommitSeasonWorkspace(payload, moveServices: moveChoice.moveServices)) {
+      final wsOutcome = await _commitSeasonWorkspacePayload(
+        data: data,
+        payload: payload,
+        moveChoice: moveChoice,
+        attachCommittedChunkRefs: attachCommittedChunkRefs,
+        targetMessenger: targetMessenger,
+      );
+      skipFreshCheck = wsOutcome.skipFreshCheck;
+      remoteMismatched = wsOutcome.remoteMismatched;
+    } else if (moveChoice.moveServices && widget.onSaveWithMovedServices != null) {
+      final nextUpdatedAt = await widget.onSaveWithMovedServices!(
+        payload,
+        moveChoice.oldSeasonKey,
+        moveChoice.newSeasonKey,
+        moveChoice.affectedServiceIds,
+        expectedUpdatedAt: _loadedUpdatedAt,
+      );
+      if (nextUpdatedAt != null) {
+        _loadedUpdatedAt = nextUpdatedAt;
+      } else {
+        skipFreshCheck = true;
+      }
+      _persisted = true;
+      _initialValues = {..._initialValues, ...payload};
+      await attachCommittedChunkRefs();
+    } else if (_persisted && widget.onSaveFreshBatch != null) {
+      final res = await widget.onSaveFreshBatch!(
+        splitSavePayload(payload),
+        _loadedUpdatedAt,
+        canWriteRev ? candidateRev : null,
+      );
+      if (res.updatedAt != null) {
+        _loadedUpdatedAt = res.updatedAt;
+      } else {
+        skipFreshCheck = true;
+      }
+      if (res.savedRevision != null) {
+        _revision = res.savedRevision;
+        activeRevAfterSave = res.savedRevision;
+      }
+      revSavedInBatch = true;
+      _persisted = true;
+      _initialValues = {..._initialValues, ...payload};
+      await attachCommittedChunkRefs();
+    } else {
+      skipFreshCheck = await _saveStandardDocChunks(payload, attachCommittedChunkRefs);
+    }
+
+    return (
+      skipFreshCheck: skipFreshCheck,
+      remoteMismatched: remoteMismatched,
+      revSavedInBatch: revSavedInBatch,
+      activeRevAfterSave: activeRevAfterSave,
+    );
+  }
+
+  Future<({bool skipFreshCheck, bool remoteMismatched})> _commitSeasonWorkspacePayload({
+    required Map<String, dynamic> data,
+    required Map<String, dynamic> payload,
+    required ({
+      bool moveServices,
+      bool keptOldServices,
+      String oldSeasonKey,
+      String newSeasonKey,
+      List<String> affectedServiceIds,
+    }) moveChoice,
+    required Future<void> Function() attachCommittedChunkRefs,
+    required ScaffoldMessengerState? Function() targetMessenger,
+  }) async {
+    var skipFreshCheck = false;
+    var remoteMismatched = false;
+    final targetId = _effectiveDocId ?? 'season_${_wsNow().millisecondsSinceEpoch}';
+    final draft = _draftSeason(data, id: targetId);
+    final programSeasonKey = moveChoice.keptOldServices ? moveChoice.oldSeasonKey : draft.key;
+    final previousProgramSeasonKey = moveChoice.oldSeasonKey.isNotEmpty ? moveChoice.oldSeasonKey : draft.key;
+    final programPlan = (_seasonProgramDirty || moveChoice.moveServices)
+        ? buildSeasonProgramBatch(
+            SeasonProgramBatchRequest(
+              initial: _wsProgramInitial,
+              current: _wsProgramDrafts,
+              seasonKey: programSeasonKey,
+              previousSeasonKey: previousProgramSeasonKey,
+              idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}',
+              deletedAt: _wsNow().toUtc(),
+            ),
+          )
+        : null;
+    final includeExistingDestination = moveChoice.moveServices ||
+        (moveChoice.oldSeasonKey.isNotEmpty &&
+            moveChoice.newSeasonKey.isNotEmpty &&
+            moveChoice.newSeasonKey != moveChoice.oldSeasonKey &&
+            !moveChoice.keptOldServices);
+    final result = await commitSeasonWorkspaceSave(
+      widget.repo!,
+      draft,
+      _workspaceRequest(data),
+      seasonPayload: !_persisted ? withPresenceKeys('seasons', payload) : payload,
+      liveEnd: _workspaceLiveEnd(
+        draft,
+        useStagedProgram: !moveChoice.keptOldServices,
+        includeExistingDestinationServices: includeExistingDestination,
+      ),
+      now: _wsNow(),
+      expectedExists: _persisted,
+      expectedUpdatedAt: _persisted ? _loadedUpdatedAt : null,
+      liturgyUpdates: programPlan?.updates ?? const {},
+      liturgyDeletes: programPlan?.deletes ?? const [],
+      liturgyRollbackUpdates: programPlan?.rollbackUpdates ?? const {},
+    );
+    if (result.updatedAt != null) {
+      _loadedUpdatedAt = result.updatedAt;
+    } else if (result.mismatched) {
+      skipFreshCheck = true;
+      remoteMismatched = true;
+    } else {
+      skipFreshCheck = true;
+    }
+    final wasNewSeason = !_persisted;
+    _persisted = true;
+    _initialValues = {..._initialValues, ...payload};
+    _wsInitialOptions = Set.of(_wsOptions);
+    _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
+    if (programPlan != null) {
+      final committedKey = programSeasonKey.trim();
+      final trimmedOldKey = moveChoice.oldSeasonKey.trim();
+      final movedKey = moveChoice.moveServices && trimmedOldKey.isNotEmpty && trimmedOldKey != committedKey;
+      final merged = [
+        if (movedKey && committedKey.isNotEmpty) ..._destinationProgramsExcluding(committedKey, programPlan.committed),
+        ...programPlan.committed,
+      ];
+      _wsProgramInitial = merged;
+      _wsProgramDrafts = List.of(merged);
+      if (committedKey.isNotEmpty) _wsCommittedPrograms[committedKey] = List.of(merged);
+      if (movedKey) _wsCommittedPrograms[trimmedOldKey] = const [];
+      _wsProgramAutoUnrebased = false;
+    }
+    if (wasNewSeason) {
+      _createdDocId = targetId;
+      _rekeyDraftToCreatedId(targetId);
+    }
+    await attachCommittedChunkRefs();
+    if (result.blockedByOtherPreset && mounted) {
+      targetMessenger()?.showSnackBar(SnackBar(content: Text(context.tr('wsOtherPresetWarn'))));
+    }
+    return (skipFreshCheck: skipFreshCheck, remoteMismatched: remoteMismatched);
+  }
+
+  Future<bool> _saveStandardDocChunks(
+    Map<String, dynamic> payload,
+    Future<void> Function() attachCommittedChunkRefs,
+  ) async {
+    var skipFreshCheck = false;
+    for (final chunk in splitSavePayload(payload)) {
+      if (_persisted && widget.onSaveFresh != null && !skipFreshCheck) {
+        final nextUpdatedAt = await widget.onSaveFresh!(chunk, _loadedUpdatedAt);
         if (nextUpdatedAt != null) {
           _loadedUpdatedAt = nextUpdatedAt;
         } else {
+          // Post-commit readback timed out (write itself succeeded): keep
+          // _loadedUpdatedAt intact and finish remaining chunks of this
+          // save without the stale-stamp check.
           skipFreshCheck = true;
         }
-        _persisted = true;
-        _initialValues = {..._initialValues, ...payload};
-        await attachCommittedChunkRefs();
-      } else if (_persisted && widget.onSaveFreshBatch != null) {
-        final res = await widget.onSaveFreshBatch!(
-          splitSavePayload(payload),
-          _loadedUpdatedAt,
-          canWriteRev ? candidateRev : null,
-        );
-        if (res.updatedAt != null) {
-          _loadedUpdatedAt = res.updatedAt;
-        } else {
-          skipFreshCheck = true;
+      } else if (widget.onSaveWithId != null) {
+        final savedId = await widget.onSaveWithId!(chunk);
+        if (savedId != null && savedId.isNotEmpty) {
+          _createdDocId = savedId;
+          _rekeyDraftToCreatedId(savedId);
         }
-        if (res.savedRevision != null) {
-          _revision = res.savedRevision;
-          activeRevAfterSave = res.savedRevision;
-        }
-        revSavedInBatch = true;
-        _persisted = true;
-        _initialValues = {..._initialValues, ...payload};
-        await attachCommittedChunkRefs();
       } else {
-        for (final chunk in splitSavePayload(payload)) {
-          if (_persisted && widget.onSaveFresh != null && !skipFreshCheck) {
-            final nextUpdatedAt = await widget.onSaveFresh!(chunk, _loadedUpdatedAt);
-            if (nextUpdatedAt != null) {
-              _loadedUpdatedAt = nextUpdatedAt;
-            } else {
-              // Post-commit readback timed out (write itself succeeded): keep
-              // _loadedUpdatedAt intact and finish remaining chunks of this
-              // save without the stale-stamp check.
-              skipFreshCheck = true;
-            }
-          } else if (widget.onSaveWithId != null) {
-            final savedId = await widget.onSaveWithId!(chunk);
-            if (savedId != null && savedId.isNotEmpty) {
-              _createdDocId = savedId;
-              _rekeyDraftToCreatedId(savedId);
-            }
-          } else {
-            await widget.onSave(chunk);
-          }
-          _persisted = true;
-          _initialValues = {..._initialValues, ...chunk};
-          // Attach refs immediately as each chunk commits so a later chunk
-          // failure keeps refs attached for already-committed media.
-          await attachCommittedChunkRefs();
-        }
+        await widget.onSave(chunk);
       }
-      if (_isSeasonWorkspace && keptOldServices && !widget.popOnSave) {
-        _loadSeasonProgramDrafts(newSeasonKey);
-      }
-      _initialValues = data;
-      // Advance the shown snapshot to what was actually saved (including any
-      // transform side-effect keys), so echo detection and the next save's
-      // transform see the new values instead of resurrecting the old ones.
-      _shown = AdminDoc(
-        _shown?.id ?? _effectiveDocId ?? '',
-        {...?_shown?.data, ...data, if (_loadedUpdatedAt != null) 'updatedAt': _loadedUpdatedAt},
-      );
-      _remoteStale = remoteMismatched;
-      for (final f in widget.fields) {
-        if (f.type == FieldType.time && data[f.key] is String) {
-          _rawInitialTimeText[f.key] = (data[f.key] as String).trim();
-        }
-      }
-      // Record the previous snapshot in `admin_revisions/{col}__{docId}` (#160),
-      // best effort so revision tracking never fails a successful save.
-      if (!revSavedInBatch && !remoteMismatched && canWriteRev && widget.repo != null) {
-        try {
-          final savedRev = await widget.repo!.saveRevision(
-            candidateRev,
-            expectedDocUpdatedAt: skipFreshCheck ? null : _loadedUpdatedAt,
-          );
-          if (savedRev != null) {
-            _revision = savedRev;
-            activeRevAfterSave = savedRev;
-          }
-        } catch (e, st) {
-          if (e is! StaleDocumentException) {
-            ErrorReporting.capture(e, st, section: 'admin.revisions');
-          }
-        }
-      }
-      // Best effort: attach any remaining `refs` (e.g. if moveServices or
-      // fallback paths didn't attach earlier) and ref-safely release inline
-      // images this edit replaced or removed.
-      final savedDocPath = _effectiveDocPath;
-      final currentMediaIds = extractDocMediaIds(data);
+      _persisted = true;
+      _initialValues = {..._initialValues, ...chunk};
+      // Attach refs immediately as each chunk commits so a later chunk
+      // failure keeps refs attached for already-committed media.
       await attachCommittedChunkRefs();
-      final stillReferenced = <String>{
-        ...currentMediaIds,
-        ...extractRevisionMediaIds(activeRevAfterSave),
-      };
-      final candidateOrphans = <String>{
-        ...extractDocMediaIds(baseline),
-        ...extractDocMediaIds(initialBefore),
-        ...extractRevisionMediaIds(priorRev),
-      };
-      final toRelease = candidateOrphans.difference(stillReferenced).toList();
-      if (toRelease.isNotEmpty && savedDocPath != null && widget.media != null) {
-        try {
-          await widget.media!.releaseDocMediaRefs(toRelease, savedDocPath);
-        } catch (e, st) {
-          ErrorReporting.capture(e, st, section: 'admin.media');
+    }
+    return skipFreshCheck;
+  }
+
+  Future<AdminRevision?> _syncRevisionAfterSave({
+    required bool revSavedInBatch,
+    required bool remoteMismatched,
+    required bool skipFreshCheck,
+    required bool canWriteRev,
+    required AdminRevision? candidateRev,
+    required AdminRevision? initialRev,
+  }) async {
+    var activeRevAfterSave = initialRev;
+    // Record the previous snapshot in `admin_revisions/{col}__{docId}` (#160),
+    // best effort so revision tracking never fails a successful save.
+    if (!revSavedInBatch && !remoteMismatched && canWriteRev && widget.repo != null && candidateRev != null) {
+      try {
+        final savedRev = await widget.repo!.saveRevision(
+          candidateRev,
+          expectedDocUpdatedAt: skipFreshCheck ? null : _loadedUpdatedAt,
+        );
+        if (savedRev != null) {
+          _revision = savedRev;
+          activeRevAfterSave = savedRev;
+        }
+      } catch (e, st) {
+        if (e is! StaleDocumentException) {
+          ErrorReporting.capture(e, st, section: 'admin.revisions');
         }
       }
-      _saveBaseline = null;
-      _clearCurrentDraft();
-      targetMessenger()?.showSnackBar(SnackBar(content: Text(savedMsg)));
-      if (!mounted) return true;
+    }
+    return activeRevAfterSave;
+  }
+
+  Future<void> _finalizeSavedMediaRefs({
+    required Map<String, dynamic> data,
+    required Map<String, dynamic> baseline,
+    required Map<String, dynamic> initialBefore,
+    required AdminRevision? priorRev,
+    required AdminRevision? activeRevAfterSave,
+    required Future<void> Function() attachCommittedChunkRefs,
+  }) async {
+    final savedDocPath = _effectiveDocPath;
+    final currentMediaIds = extractDocMediaIds(data);
+    await attachCommittedChunkRefs();
+    final stillReferenced = <String>{
+      ...currentMediaIds,
+      ...extractRevisionMediaIds(activeRevAfterSave),
+    };
+    final candidateOrphans = <String>{
+      ...extractDocMediaIds(baseline),
+      ...extractDocMediaIds(initialBefore),
+      ...extractRevisionMediaIds(priorRev),
+    };
+    final toRelease = candidateOrphans.difference(stillReferenced).toList();
+    if (toRelease.isNotEmpty && savedDocPath != null && widget.media != null) {
+      try {
+        await widget.media!.releaseDocMediaRefs(toRelease, savedDocPath);
+      } catch (e, st) {
+        ErrorReporting.capture(e, st, section: 'admin.media');
+      }
+    }
+  }
+
+  void _completeSuccessfulSaveState() {
+    setState(() {
+      _saving = false;
+      _dirty = false;
+      _showErrorSummary = false;
+      _saveError = null;
+    });
+    if (_pendingReset) {
+      _pendingReset = false;
+      _resetToInitial();
+    } else if (!_dirty) {
+      widget.onClean?.call();
+    }
+  }
+
+  void _rollbackFailedSaveMedia(
+    Object e, {
+    required Map<String, EncodedImage> pendingBefore,
+    required Map<String, dynamic> valuesBefore,
+    required Map<_GalleryEntry, EncodedImage> galleryUploads,
+    required List<String> uploaded,
+    required Set<String> preAttachedRefs,
+    required Set<String> baselineIds,
+    required String? initialRefPath,
+    required ScaffoldMessengerState? messenger,
+  }) {
+    final recoveredSeasonAt = e is SeasonWorkspaceRollbackException ? e.recoveredUpdatedAt : null;
+    if (recoveredSeasonAt != null) {
+      _loadedUpdatedAt = recoveredSeasonAt;
+      if (_shown != null) {
+        _shown = AdminDoc(_shown!.id, {..._shown!.data, 'updatedAt': recoveredSeasonAt});
+      }
+    }
+    final cause = e is SeasonWorkspaceRollbackException ? e.cause : e;
+    // The failed write (and those after it) did not save: remove the images
+    // uploaded for them and keep the picked files so the admin can retry.
+    // Images an earlier write of this save already stored stay. A timeout or
+    // stale-doc readback error is different: the write may have committed
+    // (or stay queued offline) pointing at those images, so keep them (BUG-13).
+    final stored = extractDocMediaIds(_initialValues);
+    if (cause is! TimeoutException && cause is! StaleDocumentException) {
+      _deleteMedia(
+        [for (final id in uploaded) if (!stored.contains(id)) id],
+        releaseDocPath: initialRefPath,
+      );
+      if (initialRefPath != null && widget.media != null) {
+        final rollbackIds = [
+          for (final mid in preAttachedRefs)
+            if (!stored.contains(mid) && !baselineIds.contains(mid)) mid,
+        ];
+        if (rollbackIds.isNotEmpty) {
+          unawaited(widget.media!.releaseDocMediaRefs(rollbackIds, initialRefPath).catchError((Object _) => <String>{}));
+        }
+      }
+    }
+    for (final p in pendingBefore.entries) {
+      final id = MediaImage.fromMap(_values[p.key])?.ownedMediaId;
+      if (id != null && uploaded.contains(id) && stored.contains(id)) continue;
+      _pending[p.key] = p.value;
+      _values[p.key] = valuesBefore[p.key];
+    }
+    for (final u in galleryUploads.entries) {
+      if (stored.contains(u.key.image?.mediaId)) continue;
+      u.key
+        ..pending = u.value
+        ..image = null;
+    }
+    if (mounted) {
+      final errText = cause is MediaRefLimitException
+          ? context.tr('mediaRefLimitReached')
+          : context.tr('saveFailed', {'e': formatAdminError(cause, isAr: context.isAr)});
+      messenger?.showSnackBar(SnackBar(content: Text(errText)));
       setState(() {
         _saving = false;
-        _dirty = false;
-        _showErrorSummary = false;
-        _saveError = null;
+        _saveError = errText;
       });
       if (_pendingReset) {
         _pendingReset = false;
         _resetToInitial();
-      } else if (!_dirty) {
-        widget.onClean?.call();
       }
-      // The admin may have closed the editor while the write was pending:
-      // only pop if this editor is still the top route.
-      if (willPop()) nav.pop();
-      return true;
-    } catch (e) {
-      final recoveredSeasonAt =
-          e is SeasonWorkspaceRollbackException ? e.recoveredUpdatedAt : null;
-      if (recoveredSeasonAt != null) {
-        _loadedUpdatedAt = recoveredSeasonAt;
-        if (_shown != null) {
-          _shown = AdminDoc(_shown!.id, {..._shown!.data, 'updatedAt': recoveredSeasonAt});
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients) {
+          _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
         }
-      }
-      final cause = e is SeasonWorkspaceRollbackException ? e.cause : e;
-      // The failed write (and those after it) did not save: remove the images
-      // uploaded for them and keep the picked files so the admin can retry.
-      // Images an earlier write of this save already stored stay. A timeout or
-      // stale-doc readback error is different: the write may have committed
-      // (or stay queued offline) pointing at those images, so keep them (BUG-13).
-      final stored = extractDocMediaIds(_initialValues);
-      if (cause is! TimeoutException && cause is! StaleDocumentException) {
-        _deleteMedia(
-          [for (final id in uploaded) if (!stored.contains(id)) id],
-          releaseDocPath: initialRefPath,
-        );
-        if (initialRefPath != null && widget.media != null) {
-          final rollbackIds = [
-            for (final mid in preAttachedRefs)
-              if (!stored.contains(mid) && !baselineIds.contains(mid)) mid,
-          ];
-          if (rollbackIds.isNotEmpty) {
-            unawaited(widget.media!.releaseDocMediaRefs(rollbackIds, initialRefPath).catchError((Object _) => <String>{}));
-          }
-        }
-      }
-      for (final p in pendingBefore.entries) {
-        final id = MediaImage.fromMap(_values[p.key])?.ownedMediaId;
-        if (id != null && uploaded.contains(id) && stored.contains(id)) continue;
-        _pending[p.key] = p.value;
-        _values[p.key] = valuesBefore[p.key];
-      }
-      for (final u in galleryUploads.entries) {
-        if (stored.contains(u.key.image?.mediaId)) continue;
-        u.key
-          ..pending = u.value
-          ..image = null;
-      }
-      if (mounted) {
-        final errText = cause is MediaRefLimitException
-            ? context.tr('mediaRefLimitReached')
-            : context.tr('saveFailed', {'e': formatAdminError(cause, isAr: context.isAr)});
-        messenger?.showSnackBar(SnackBar(content: Text(errText)));
-        setState(() {
-          _saving = false;
-          _saveError = errText;
-        });
-        if (_pendingReset) {
-          _pendingReset = false;
-          _resetToInitial();
-        }
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _scroll.hasClients) {
-            _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
-          }
-        });
-      }
-      return false;
+      });
     }
   }
 
@@ -3337,71 +3543,6 @@ class DocEditorState extends State<DocEditor> {
     );
     if (!confirmed || !mounted) return;
 
-    final docErr = validateDocument(
-      widget.def,
-      revertedDoc,
-      existingDocs: widget.existingDocs,
-      docId: widget.docId,
-      seasons: widget.seasons,
-      checkOwnerQuotas: widget.isOwner,
-    );
-    if (docErr != null) {
-      final msg = context.tr(docErr);
-      messenger?.showSnackBar(SnackBar(content: Text(msg)));
-      setState(() => _saveError = msg);
-      return;
-    }
-
-    if (widget.fields.any((f) => f.slug)) {
-      final slug = '${revertedDoc['slug'] ?? ''}'.trim();
-      var slugCollision = slug.isNotEmpty && widget.takenSlugs.contains(slug);
-      if (!slugCollision && slug.isNotEmpty && widget.def != null) {
-        try {
-          final liveDocs = await repo.getActiveOnce(widget.def!.name).timeout(const Duration(seconds: 2));
-          final liveTaken = collectTakenSlugs(liveDocs, excludeId: widget.docId);
-          slugCollision = liveTaken.contains(slug);
-        } catch (_) {}
-      }
-      if (!mounted) return;
-      if (slugCollision) {
-        final msg = context.tr('slugTaken');
-        messenger?.showSnackBar(SnackBar(content: Text(msg)));
-        setState(() => _saveError = msg);
-        return;
-      }
-    }
-
-    if (widget.def?.name == 'seasons') {
-      final curKey = '${currentDoc['key'] ?? ''}'.trim();
-      final restoredKey = '${revertedDoc['key'] ?? ''}'.trim();
-      if (curKey.isNotEmpty && restoredKey.isNotEmpty && restoredKey != curKey) {
-        var linkedCount = widget.linkedServices
-            .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
-            .length;
-        if (linkedCount == 0) {
-          try {
-            final liveLiturgies = await repo.getActiveOnce('liturgies').timeout(const Duration(seconds: 2));
-            linkedCount = liveLiturgies
-                .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
-                .length;
-          } catch (_) {}
-        }
-        if (!mounted) return;
-        if (linkedCount > 0) {
-          final msg = context.tr('revertSeasonKeyBlocked', {
-            'k': choiceLabel(context, curKey),
-            'c': '$linkedCount',
-          });
-          messenger?.showSnackBar(SnackBar(content: Text(msg)));
-          setState(() => _saveError = msg);
-          return;
-        }
-      }
-    }
-
-    final chunks = splitSavePayload(buildRevertWriteFields(rev));
-    if (chunks.isEmpty) return;
-
     final revertedMsg = context.tr('reverted');
     final failedTpl = context.tr('revertFailed', {'e': '{e}'});
     setState(() {
@@ -3409,6 +3550,71 @@ class DocEditorState extends State<DocEditor> {
       _saveError = null;
     });
     try {
+      final docErr = validateDocument(
+        widget.def,
+        revertedDoc,
+        existingDocs: widget.existingDocs,
+        docId: widget.docId,
+        seasons: widget.seasons,
+        checkOwnerQuotas: widget.isOwner,
+      );
+      if (docErr != null) {
+        final msg = context.tr(docErr);
+        messenger?.showSnackBar(SnackBar(content: Text(msg)));
+        setState(() => _saveError = msg);
+        return;
+      }
+
+      if (widget.fields.any((f) => f.slug)) {
+        final slug = '${revertedDoc['slug'] ?? ''}'.trim();
+        var slugCollision = slug.isNotEmpty && widget.takenSlugs.contains(slug);
+        if (!slugCollision && slug.isNotEmpty && widget.def != null) {
+          try {
+            final liveDocs = await repo.getActiveOnce(widget.def!.name).timeout(const Duration(seconds: 2));
+            final liveTaken = collectTakenSlugs(liveDocs, excludeId: widget.docId);
+            slugCollision = liveTaken.contains(slug);
+          } catch (_) {}
+        }
+        if (!mounted) return;
+        if (slugCollision) {
+          final msg = context.tr('slugTaken');
+          messenger?.showSnackBar(SnackBar(content: Text(msg)));
+          setState(() => _saveError = msg);
+          return;
+        }
+      }
+
+      if (widget.def?.name == 'seasons') {
+        final curKey = '${currentDoc['key'] ?? ''}'.trim();
+        final restoredKey = '${revertedDoc['key'] ?? ''}'.trim();
+        if (curKey.isNotEmpty && restoredKey.isNotEmpty && restoredKey != curKey) {
+          var linkedCount = widget.linkedServices
+              .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
+              .length;
+          if (linkedCount == 0) {
+            try {
+              final liveLiturgies = await repo.getActiveOnce('liturgies').timeout(const Duration(seconds: 2));
+              linkedCount = liveLiturgies
+                  .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
+                  .length;
+            } catch (_) {}
+          }
+          if (!mounted) return;
+          if (linkedCount > 0) {
+            final msg = context.tr('revertSeasonKeyBlocked', {
+              'k': choiceLabel(context, curKey),
+              'c': '$linkedCount',
+            });
+            messenger?.showSnackBar(SnackBar(content: Text(msg)));
+            setState(() => _saveError = msg);
+            return;
+          }
+        }
+      }
+
+      final chunks = splitSavePayload(buildRevertWriteFields(rev));
+      if (chunks.isEmpty) return;
+
       final result = await repo.revertWithRevision(
         revision: rev,
         docWriteChunks: chunks,
@@ -3432,6 +3638,7 @@ class DocEditorState extends State<DocEditor> {
       _shown = AdminDoc(widget.docId ?? rev.docId, result.docData);
       _clearCurrentDraft();
       _reloadFromData(result.docData);
+      widget.onClean?.call();
       messenger?.showSnackBar(SnackBar(content: Text(revertedMsg)));
     } catch (e) {
       if (mounted) {
@@ -3519,6 +3726,7 @@ class DocEditorState extends State<DocEditor> {
       _initializing = false;
     }
     setState(() => _dirty = false);
+    _syncPageScheduleBoundaryTimer();
     widget.onClean?.call();
   }
 
@@ -5242,14 +5450,19 @@ class DocEditorState extends State<DocEditor> {
       final restoreIdx = index;
       _showRemovalUndoSnack(
         message: context.tr(f.key == 'methods' ? 'methodRemovedUndo' : 'blockRemovedUndo'),
-        onUndo: () => setState(() {
+        onUndo: () {
           final current = _rows[f.key];
-          if (current == null || current.length >= f.maxRows) return;
-          final idx = restoreIdx.clamp(0, current.length);
-          current.insert(idx, removed);
-          if (f.collapsibleRows) _expandedRow[f.key] = idx;
-          _markFieldEdited(syncErrorSummary: true);
-        }),
+          if (current == null || current.length >= f.maxRows) {
+            removed.dispose();
+            return;
+          }
+          setState(() {
+            final idx = restoreIdx.clamp(0, current.length);
+            current.insert(idx, removed);
+            if (f.collapsibleRows) _expandedRow[f.key] = idx;
+            _markFieldEdited(syncErrorSummary: true);
+          });
+        },
         onDispose: removed.dispose,
       );
     } else {
@@ -5466,18 +5679,39 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  bool _isMissingRequiredBlockError(_Row r, String? err) {
+    if (err == null) return false;
+    if (err == 'required' || err == 'blockParagraphRequired' || err == 'blockDonationRequired') {
+      return true;
+    }
+    if (err == 'blockImageUrl') {
+      return (r.text['imageUrl']?.text ?? '').trim().isEmpty;
+    }
+    return false;
+  }
+
   bool _collapsibleRowHasError(FieldDef f, _Row r, int i, List<_Row> rows) {
     final rowMap = {for (final e in r.text.entries) e.key: e.value.text};
     for (final sf in f.subFields) {
       if (!_isShown(sf, r.values)) continue;
       if (sf.type == FieldType.choice) {
-        if (sf.required && (r.values[sf.key] == null || '${r.values[sf.key]}'.isEmpty)) return true;
+        if (_showErrorSummary && sf.required && (r.values[sf.key] == null || '${r.values[sf.key]}'.isEmpty)) {
+          return true;
+        }
       } else if (sf.type == FieldType.image) {
-        if (_blockSubFieldError(f, sf, r) != null) return true;
+        final blockErr = _blockSubFieldError(f, sf, r);
+        if (blockErr != null && (_showErrorSummary || !_isMissingRequiredBlockError(r, blockErr))) {
+          return true;
+        }
       } else if (sf.type != FieldType.boolean && sf.type != FieldType.imageList) {
         final rc = r.text[sf.key];
-        if (rc != null && validateFieldValue(sf, rc.text) != null) return true;
-        if (f.rowRequireAnyOf.isNotEmpty && f.rowRequireAnyOf.first == sf.key && validateRowAnyOf(f, rowMap) != null) {
+        if (rc != null && (_showErrorSummary || rc.text.trim().isNotEmpty) && validateFieldValue(sf, rc.text) != null) {
+          return true;
+        }
+        if (_showErrorSummary &&
+            f.rowRequireAnyOf.isNotEmpty &&
+            f.rowRequireAnyOf.first == sf.key &&
+            validateRowAnyOf(f, rowMap) != null) {
           return true;
         }
         if (f.rowNotBefore?.key == sf.key && validateRowOrder(f, rowMap) != null) return true;
@@ -5485,11 +5719,30 @@ class DocEditorState extends State<DocEditor> {
             validateRowUnique(f, [for (final x in rows) x.text[sf.key]?.text ?? ''], i) != null) {
           return true;
         }
-        if (_blockSubFieldError(f, sf, r) != null || _methodSubFieldError(f, sf, r) != null) return true;
+        final blockErr = _blockSubFieldError(f, sf, r);
+        if (blockErr != null && (_showErrorSummary || !_isMissingRequiredBlockError(r, blockErr))) {
+          return true;
+        }
+        final methodErr = _methodSubFieldError(f, sf, r);
+        if (methodErr != null && (_showErrorSummary || (r.text[sf.key]?.text.trim().isNotEmpty ?? false))) {
+          return true;
+        }
       }
     }
-    if (f.key == 'blocks' && r.values['type'] == BlockTypes.list && _listIssuesForRow(r).isNotEmpty) return true;
-    if (f.key == 'blocks' && r.values['type'] == BlockTypes.details && _detailsIssuesForRow(r).isNotEmpty) return true;
+    if (f.key == 'blocks' && r.values['type'] == BlockTypes.list) {
+      final issues = _listIssuesForRow(r);
+      final hasVisible = _showErrorSummary
+          ? issues.isNotEmpty
+          : issues.any((it) => it.code != 'blockListEmpty' && it.code != 'blockListItemRequired');
+      if (hasVisible) return true;
+    }
+    if (f.key == 'blocks' && r.values['type'] == BlockTypes.details) {
+      final issues = _detailsIssuesForRow(r);
+      final hasVisible = _showErrorSummary
+          ? issues.isNotEmpty
+          : issues.any((it) => it.code != 'blockDetailsSummaryRequired' && it.code != 'blockDetailsBodyRequired');
+      if (hasVisible) return true;
+    }
     return false;
   }
 
@@ -5822,17 +6075,20 @@ class DocEditorState extends State<DocEditor> {
                             });
                             _showRemovalUndoSnack(
                               message: context.tr('listItemRemovedUndo'),
-                              onUndo: () => setState(() {
+                              onUndo: () {
                                 final currentRows = _rows[f.key];
                                 if (currentRows == null ||
                                     !currentRows.contains(row) ||
                                     row.listItems.length >= listBlockMaxItems) {
+                                  removed.dispose();
                                   return;
                                 }
-                                final idx = itemIdx.clamp(0, row.listItems.length);
-                                row.listItems.insert(idx, removed);
-                                _markFieldEdited(syncErrorSummary: true);
-                              }),
+                                setState(() {
+                                  final idx = itemIdx.clamp(0, row.listItems.length);
+                                  row.listItems.insert(idx, removed);
+                                  _markFieldEdited(syncErrorSummary: true);
+                                });
+                              },
                               onDispose: removed.dispose,
                             );
                           },

@@ -384,114 +384,14 @@ class AppearanceEditorState extends State<AppearanceEditor>
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                  AdminScreenHeader(
-                    title: context.tr('appearanceTitle'),
-                    help: context.tr('help_appearance'),
-                    padding: const EdgeInsets.only(bottom: 12),
-                  ),
-                  if (widget.updatedAt != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Text(
-                        context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(widget.updatedAt!)), 'u': ltrIsolate(widget.updatedBy)}),
-                        style: TextStyle(color: context.pal.muted, fontSize: 12),
+                      AdminScreenHeader(
+                        title: context.tr('appearanceTitle'),
+                        help: context.tr('help_appearance'),
+                        padding: const EdgeInsets.only(bottom: 12),
                       ),
-                    ),
-                  if (widget.canRevert && widget.onRevert != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          OutlinedButton.icon(
-                            key: const Key('editor-revert-last-save'),
-                            onPressed: (_saving || widget.reverting || _guard.isBusy) ? null : widget.onRevert,
-                            icon: widget.reverting
-                                ? const SizedBox.square(
-                                    dimension: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.settings_backup_restore_rounded),
-                            label: Text(context.tr(widget.reverting ? 'reverting' : 'revertLastSave')),
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (_draftHelper.hasPendingDraft)
-                    AdminDraftRestoreBanner(
-                      enabled: !_saving,
-                      onRestore: _draftHelper.restorePending,
-                      onDiscard: _draftHelper.discardPending,
-                    ),
-                  if (summaryErrors.isNotEmpty)
-                    AdminErrorSummaryBanner(
-                      errors: summaryErrors,
-                      onSelect: _jumpToError,
-                    ),
-                  _card(
-                    context.tr('themeColor'),
-                    Icons.palette_outlined,
-                    [
-                      KeyedSubtree(
-                        key: ValueKey('theme-editor-$_resetGen'),
-                        child: OccasionThemeEditor(
-                          key: _occasionKey,
-                          value: _f,
-                          onChanged: (edit) => _set(edit(_f)),
-                          activeSeasonKeys: widget.activeSeasonKeys,
-                          onValidationChanged: _onOccasionValidationChanged,
-                        ),
-                      ),
-                      AdminStateSwitch(
-                        key: const ValueKey('features-heroSeasonTint'),
-                        contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                        title: Text(context.tr('heroSeasonTint')),
-                        subtitle: Text(context.tr('heroSeasonTintHint')),
-                        value: _f.heroSeasonTint,
-                        onLabel: context.tr('switch_enabled'),
-                        offLabel: context.tr('switch_disabled'),
-                        onChanged: (v) => _set(_f.copyWith(heroSeasonTint: v)),
-                      ),
-                    ],
-                    hint: context.tr('themeHint'),
-                  ),
-                  _card(
-                    context.tr('imageDisplay'),
-                    Icons.photo_size_select_large_rounded,
-                    [
-                      for (final c in ImageStyles.collections)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: DropdownButtonFormField<String>(
-                            key: ValueKey('imageStyle-$c'),
-                            isExpanded: true,
-                            initialValue: _f.imageStyleFor(c, ''),
-                            decoration: InputDecoration(
-                              labelText: context.pick(
-                                ImageStyles.collectionLabels[c]![0],
-                                ImageStyles.collectionLabels[c]![1],
-                              ),
-                            ),
-                            items: [
-                              for (final v in ImageStyles.all)
-                                DropdownMenuItem(
-                                  value: v,
-                                  child: Text(
-                                    context.pick(ImageStyles.labels[v]![0], ImageStyles.labels[v]![1]),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                            ],
-                            onChanged: (v) {
-                              if (v == null) return;
-                              _set(_f.copyWith(imageStyles: {..._f.imageStyles, c: v}));
-                            },
-                          ),
-                        ),
-                    ],
-                    hint: context.tr('imageDisplayHint'),
-                  ),
+                      ..._buildMetaBanners(context, summaryErrors),
+                      _buildThemeCard(context),
+                      _buildImageStylesCard(context),
                     ],
                   ),
                 ],
@@ -502,4 +402,112 @@ class AppearanceEditorState extends State<AppearanceEditor>
       ),
     );
   }
+
+  List<Widget> _buildMetaBanners(BuildContext context, List<AdminFormErrorItem> summaryErrors) => [
+        if (widget.updatedAt != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(widget.updatedAt!)), 'u': ltrIsolate(widget.updatedBy)}),
+              style: TextStyle(color: context.pal.muted, fontSize: 12),
+            ),
+          ),
+        if (widget.canRevert && widget.onRevert != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('editor-revert-last-save'),
+                  onPressed: (_saving || widget.reverting || _guard.isBusy) ? null : widget.onRevert,
+                  icon: widget.reverting
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.settings_backup_restore_rounded),
+                  label: Text(context.tr(widget.reverting ? 'reverting' : 'revertLastSave')),
+                ),
+              ],
+            ),
+          ),
+        if (_draftHelper.hasPendingDraft)
+          AdminDraftRestoreBanner(
+            enabled: !_saving && !_guard.isBusy,
+            onRestore: _draftHelper.restorePending,
+            onDiscard: _draftHelper.discardPending,
+          ),
+        if (summaryErrors.isNotEmpty)
+          AdminErrorSummaryBanner(
+            errors: summaryErrors,
+            onSelect: _jumpToError,
+          ),
+      ];
+
+  Widget _buildThemeCard(BuildContext context) => _card(
+        context.tr('themeColor'),
+        Icons.palette_outlined,
+        [
+          KeyedSubtree(
+            key: ValueKey('theme-editor-$_resetGen'),
+            child: OccasionThemeEditor(
+              key: _occasionKey,
+              value: _f,
+              onChanged: (edit) => _set(edit(_f)),
+              activeSeasonKeys: widget.activeSeasonKeys,
+              onValidationChanged: _onOccasionValidationChanged,
+            ),
+          ),
+          AdminStateSwitch(
+            key: const ValueKey('features-heroSeasonTint'),
+            contentPadding: const EdgeInsetsDirectional.only(start: 4),
+            title: Text(context.tr('heroSeasonTint')),
+            subtitle: Text(context.tr('heroSeasonTintHint')),
+            value: _f.heroSeasonTint,
+            onLabel: context.tr('switch_enabled'),
+            offLabel: context.tr('switch_disabled'),
+            onChanged: (v) => _set(_f.copyWith(heroSeasonTint: v)),
+          ),
+        ],
+        hint: context.tr('themeHint'),
+      );
+
+  Widget _buildImageStylesCard(BuildContext context) => _card(
+        context.tr('imageDisplay'),
+        Icons.photo_size_select_large_rounded,
+        [
+          for (final c in ImageStyles.collections)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: DropdownButtonFormField<String>(
+                key: ValueKey('imageStyle-$c'),
+                isExpanded: true,
+                initialValue: _f.imageStyleFor(c, ''),
+                decoration: InputDecoration(
+                  labelText: context.pick(
+                    ImageStyles.collectionLabels[c]![0],
+                    ImageStyles.collectionLabels[c]![1],
+                  ),
+                ),
+                items: [
+                  for (final v in ImageStyles.all)
+                    DropdownMenuItem(
+                      value: v,
+                      child: Text(
+                        context.pick(ImageStyles.labels[v]![0], ImageStyles.labels[v]![1]),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v == null) return;
+                  _set(_f.copyWith(imageStyles: {..._f.imageStyles, c: v}));
+                },
+              ),
+            ),
+        ],
+        hint: context.tr('imageDisplayHint'),
+      );
 }

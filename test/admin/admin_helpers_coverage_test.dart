@@ -37,8 +37,8 @@ void _testValidatorsAndDeepCopy() {
     expect(validateLinkBlockUrl('   '), 'required');
     expect(validateLinkBlockUrl('/news'), isNull);
     expect(validateLinkBlockUrl('https://church.example.org/events'), isNull);
-    expect(validateLinkBlockUrl('/admin'), 'invalidUrl');
-    expect(validateLinkBlockUrl('javascript:alert(1)'), 'invalidUrl');
+    expect(validateLinkBlockUrl('/admin'), 'invalidPublicUrl');
+    expect(validateLinkBlockUrl('javascript:alert(1)'), 'invalidPublicUrl');
   });
 
   test('validateParagraphBlock requires at least one non-empty language for paragraph blocks only', () {

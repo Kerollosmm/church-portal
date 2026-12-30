@@ -590,15 +590,10 @@ Map<String, dynamic>? _rowWritePayload(
   final initById = _indexByDocId(req.initial);
   final deletedAt = (req.deletedAt ?? DateTime.now()).toUtc();
   final seasonKeyChanged = req.previousSeasonKey != null && req.previousSeasonKey != req.seasonKey;
+  final restoreKey = seasonKeyChanged ? req.previousSeasonKey! : req.seasonKey;
   final updates = <(String, String), Map<String, dynamic>>{};
   final rollbackUpdates = <(String, String), Map<String, dynamic>>{};
-  _appendSoftDeletes(
-    updates,
-    initById,
-    req.current,
-    deletedAt,
-    rollbackUpdates: seasonKeyChanged ? rollbackUpdates : null,
-  );
+  _appendSoftDeletes(updates, initById, req.current, deletedAt, rollbackUpdates: rollbackUpdates);
   final committed = <SeasonPrayerDraft>[];
   for (var i = 0; i < req.current.length; i++) {
     final item = req.current[i], order = (i + 1) * 10, id = item.docId ?? '${req.idPrefix}_$i';
@@ -607,13 +602,27 @@ Map<String, dynamic>? _rowWritePayload(
     final write = _rowWritePayload(next, orig, seasonKey: req.seasonKey, order: order, seasonKeyChanged: seasonKeyChanged);
     if (write != null) {
       updates[('liturgies', id)] = write;
-      if (seasonKeyChanged) {
-        rollbackUpdates[('liturgies', id)] = orig == null ? {'deletedAt': deletedAt} : {'seasonKey': req.previousSeasonKey!};
-      }
+      rollbackUpdates[('liturgies', id)] = _rowRollbackPayload(orig, write, restoreKey: restoreKey, deletedAt: deletedAt);
     }
     committed.add(next);
   }
   return (updates: updates, deletes: const [], committed: committed, rollbackUpdates: rollbackUpdates);
+}
+
+/// Compensating write for one committed row: soft-deletes new rows, restores
+/// only the moved key/order for minimal patches, and the original content for
+/// edited rows.
+Map<String, dynamic> _rowRollbackPayload(
+  SeasonPrayerDraft? orig,
+  Map<String, dynamic> write, {
+  required String restoreKey,
+  required DateTime deletedAt,
+}) {
+  if (orig == null) return {'deletedAt': deletedAt};
+  if (write.keys.every((k) => k == 'seasonKey' || k == 'order')) {
+    return {for (final k in write.keys) k: k == 'seasonKey' ? restoreKey : orig.order};
+  }
+  return orig.toFirestoreMap(SeasonWriteContext(seasonKey: restoreKey, order: orig.order, isCreate: false));
 }
 
 bool hasSeasonProgramChanges(List<SeasonPrayerDraft> initial, List<SeasonPrayerDraft> current) {

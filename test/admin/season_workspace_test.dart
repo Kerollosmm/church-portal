@@ -1,4 +1,5 @@
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
@@ -67,6 +68,8 @@ class _AtomicBackend extends TestAdminBackend {
     return out;
   }
 
+  DateTime? batchStamp;
+
   @override
   Future<void> batchWrite({
     Map<(String, String), Map<String, dynamic>> updates = const {},
@@ -78,6 +81,15 @@ class _AtomicBackend extends TestAdminBackend {
       throw StateError('chunk write failed');
     }
     await super.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
+    if (batchStamp != null) {
+      for (final e in updates.entries) {
+        final path = '${e.key.$1}/${e.key.$2}';
+        docs[path] = _mergeFirestoreDoc(docs[path], e.value, batchStamp);
+      }
+      for (final d in deletes) {
+        docs.remove('${d.$1}/${d.$2}');
+      }
+    }
   }
 
   @override
@@ -639,6 +651,8 @@ void _registerWorkspaceWidgetTests() {
     testWidgets('rekeying an existing season with Move computes liveEnd from both moved drafts and existing destination services', _testRekeyMoveLiveEndIncludesExistingDestinationServices);
 
     test('chunked season-key move failure rolls back both season doc and committed liturgy chunks to one key', _testChunkedMoveRollbackRestoresCommittedLiturgyKeys);
+
+    test('chunked liturgy rollback checks committed versions transactionally and preserves concurrent edits', _testChunkedLiturgyRollbackSkipsConcurrentEditsAndReports);
 
     testWidgets('rekeying an existing season with Keep saves workspace under new key without splitting program rows and reloads on popOnSave=false', _testRekeyKeepPreservesOldProgramGroupingAndReloads);
 
@@ -1604,9 +1618,11 @@ Future<void> _testChunkedMoveRollbackRestoresCommittedLiturgyKeys() async {
     initialDocs: {
       'seasons/s1': {'key': 'fast', 'nameAr': 'صوم الرسل', 'updatedAt': t1},
       'settings/features': {'theme': 'goldenHour', 'updatedAt': t1},
+      for (var i = 0; i < 405; i++) 'liturgies/l$i': {'seasonKey': 'fast', 'updatedAt': t1},
     },
   )
     ..stampSequence = [t2, t3]
+    ..batchStamp = t2
     ..failBatchAtCall = 2;
 
   SeasonWorkspaceRollbackException? rbErr;
@@ -1629,13 +1645,89 @@ Future<void> _testChunkedMoveRollbackRestoresCommittedLiturgyKeys() async {
   expect(rbErr, isNotNull);
   expect(rbErr!.recoveredUpdatedAt, t3);
   // Season doc rolled back to 'fast'.
-  expect(repo.atomicBatches.last['seasons/s1']?['key'], 'fast');
-  // Batch calls: chunk 1 (400 writes to 'apostles') succeeded, chunk 2 threw before recording,
-  // and rollback batch call reverted the 400 committed liturgies back to 'fast'.
-  expect(repo.batchCalls, hasLength(2));
-  final revertCall = repo.batchCalls.last;
-  expect(revertCall.updates, hasLength(400));
-  expect(revertCall.updates.keys.first, ('liturgies', 'l0'));
-  expect(revertCall.updates.keys.last, ('liturgies', 'l399'));
-  expect(revertCall.updates.values.every((m) => m['seasonKey'] == 'fast' && m.length == 1), isTrue);
+  expect(repo.atomicBatches[1]['seasons/s1']?['key'], 'fast');
+  // Forward batch call: chunk 1 (400 writes to 'apostles') succeeded, chunk 2 threw before recording.
+  expect(repo.batchCalls, hasLength(1));
+  // Compensation ran transactionally in 200-doc chunks across the 400 committed liturgies.
+  expect(repo.atomicBatches.length, 4);
+  final revertedKeys = {
+    ...repo.atomicBatches[2].keys,
+    ...repo.atomicBatches[3].keys,
+  };
+  expect(revertedKeys, {for (var i = 0; i < 400; i++) 'liturgies/l$i'});
+  expect(
+    [for (var i = 0; i < 405; i++) repo.docs['liturgies/l$i']?['seasonKey']].every((k) => k == 'fast'),
+    isTrue,
+  );
+}
+
+Future<void> _testChunkedLiturgyRollbackSkipsConcurrentEditsAndReports() async {
+  final t1 = DateTime.utc(2027, 4, 1, 9);
+  final t2 = DateTime.utc(2027, 4, 1, 10);
+  final tOther = DateTime.utc(2027, 4, 1, 10, 30);
+  final t3 = DateTime.utc(2027, 4, 1, 11);
+  final season = Season(
+    id: 's1',
+    key: 'apostles',
+    nameAr: 'صوم الرسل',
+    nameEn: "Apostles' Fast",
+    startsAt: _start,
+    endsAt: _end,
+    active: true,
+    replacesRegular: false,
+  );
+  const req = PresetRequest(options: {PresetOption.weddingOff});
+  final liturgyUpdates = <(String, String), Map<String, dynamic>>{
+    for (var i = 0; i < 405; i++) ('liturgies', 'l$i'): {'seasonKey': 'apostles'},
+  };
+  final liturgyRollbackUpdates = <(String, String), Map<String, dynamic>>{
+    for (var i = 0; i < 405; i++) ('liturgies', 'l$i'): {'seasonKey': 'fast'},
+  };
+  final repo = _AtomicBackend(
+    initialDocs: {
+      'seasons/s1': {'key': 'fast', 'nameAr': 'صوم الرسل', 'updatedAt': t1},
+      'settings/features': {'theme': 'goldenHour', 'updatedAt': t1},
+      for (var i = 0; i < 405; i++) 'liturgies/l$i': {'seasonKey': 'fast', 'updatedAt': t1},
+    },
+  )
+    ..stampSequence = [t2, t3]
+    ..batchStamp = t2
+    ..failBatchAtCall = 2;
+  repo.onBeforeFailBatch = () {
+    // Another admin edits l42 after chunk 1 committed and before chunk 2 fails.
+    repo.docs['liturgies/l42'] = {
+      'seasonKey': 'kiahk',
+      'updatedAt': tOther,
+      'updatedBy': 'other@church.org',
+    };
+  };
+
+  final reported = <Object>[];
+  ErrorReporting.debugSink = (error, _, _) => reported.add(error);
+  addTearDown(() => ErrorReporting.debugSink = null);
+
+  await expectLater(
+    commitSeasonWorkspaceSave(
+      repo,
+      season,
+      req,
+      seasonPayload: const {'key': 'apostles'},
+      now: _before,
+      expectedExists: true,
+      expectedUpdatedAt: t1,
+      liturgyUpdates: liturgyUpdates,
+      liturgyRollbackUpdates: liturgyRollbackUpdates,
+    ),
+    throwsA(isA<SeasonWorkspaceRollbackException>()),
+  );
+
+  // Concurrent edit on l42 is preserved; untouched committed liturgies roll back to 'fast'.
+  expect(repo.docs['liturgies/l42']?['seasonKey'], 'kiahk');
+  expect(repo.docs['liturgies/l42']?['updatedBy'], 'other@church.org');
+  expect(repo.docs['liturgies/l0']?['seasonKey'], 'fast');
+  expect(repo.docs['liturgies/l399']?['seasonKey'], 'fast');
+  expect(
+    reported.any((e) => e.toString().contains('liturgies/l42')),
+    isTrue,
+  );
 }

@@ -7,6 +7,7 @@ import '../../../domain/rules.dart' show normalizeDigits;
 
 final _urlBadCharRe = RegExp(r'[\s\\]');
 final _urlSchemePrefixRe = RegExp(r'^[^/?#]*:');
+final _urlHostPortPrefixRe = RegExp(r'^[^/:?#]+\.[A-Za-z0-9-]+:\d+(?:[/?#]|$)');
 
 final timeRe = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
 final dateTimeRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$');
@@ -30,7 +31,9 @@ String normalizeDecimalInput(String raw) =>
 /// before the first `/`, `?`, or `#`).
 String normalizeUrlInput(String raw) {
   final cleaned = stripBidiMarks(raw).trim();
-  if (cleaned.isEmpty || cleaned.startsWith('/') || _urlSchemePrefixRe.hasMatch(cleaned)) {
+  if (cleaned.isEmpty ||
+      cleaned.startsWith('/') ||
+      (_urlSchemePrefixRe.hasMatch(cleaned) && !_urlHostPortPrefixRe.hasMatch(cleaned))) {
     return cleaned;
   }
   return 'https://$cleaned';
@@ -155,7 +158,13 @@ bool isValidUrl(
     return !publicRouteOnly || canonicalRoute(norm) != null;
   }
   final u = Uri.tryParse(norm);
-  if (u == null || !u.host.contains('.')) return false;
+  if (u == null ||
+      !u.host.contains('.') ||
+      u.host.startsWith('.') ||
+      u.host.endsWith('.') ||
+      u.host.contains('..')) {
+    return false;
+  }
   return httpsOnly ? u.scheme == 'https' : (u.scheme == 'https' || u.scheme == 'http');
 }
 

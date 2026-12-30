@@ -49,7 +49,7 @@ void main() {
       };
       expect(results, {
         'btnEmpty': 'required',
-        'btnBadUrl': 'invalidUrl',
+        'btnBadUrl': 'invalidPublicUrl',
         'btnValidPath': null,
         'linkEmpty': 'required',
         'linkValidHttps': null,

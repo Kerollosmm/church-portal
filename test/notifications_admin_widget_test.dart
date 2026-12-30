@@ -10,6 +10,7 @@ import 'package:church_portal/core/web_push_bridge.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/push.dart';
+import 'package:church_portal/ui/admin/admin_draft_store.dart';
 import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/ui/admin/notifications_admin.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -872,4 +873,188 @@ void main() {
     expect(envDenied.refreshCalls, 1);
     expect(find.textContaining('الإشعارات مرفوضة'), findsOneWidget);
   });
+
+  testWidgets('scheduled push WhatsApp warnings handle BiDi-wrapped disabled routes and invalid internal paths',
+      (tester) async {
+    final s = seed(
+      schedule: [
+        ['r_bidi', _iso(now.add(const Duration(days: 2))), 'all', 'تنبيه', '', 'نص', '', '\u200E/news\u200F', '']
+            .join(_s),
+        ['r_bad', _iso(now.add(const Duration(days: 3))), 'all', 'تنبيه آخر', '', 'نص', '', '/unknown-path', '']
+            .join(_s),
+      ],
+    );
+    s['settings/features']!['sections'] = {'alerts': false};
+    repo = _FakeAdminRepo(s);
+    await pump(tester, size: const Size(1200, 4000));
+
+    await tapKey(tester, 'copy-wa-r_bidi');
+    expect(find.textContaining('يشير إلى قسم مقفول'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('wa-sheet-close-btn')));
+    await tester.pumpAndSettle();
+
+    await tapKey(tester, 'copy-wa-r_bad');
+    expect(find.textContaining('يشير إلى قسم مقفول'), findsOneWidget);
+  });
+
+  testWidgets('restored draft with committed id recognizes existing schedule row and rejects duplicate new ids',
+      (tester) async {
+    Future<void> pumpWithDraft(
+      AdminDraftStore store,
+      String uid, {
+      Size size = const Size(1200, 4000),
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(_app(
+        NotificationsAdminSection(repo: repo, role: 'owner', draftStore: store, draftUid: uid),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    final store = AdminDraftStore(storage: _TestMemDraftStorage());
+    final futureDay = now.add(const Duration(days: 4));
+    final futureIso = _iso(futureDay);
+    final row1Str = ['committed_1', futureIso, 'all', 'إعلان محفوظ', '', 'تفاصيل قديمة', '', '/', ''].join(_s);
+    repo = _FakeAdminRepo(seed(schedule: [row1Str]));
+    store.saveFormDraft(
+      uid: 'u-notif',
+      formId: 'notifications_composer',
+      values: {
+        'id': 'committed_1',
+        'editingExisting': false,
+        'soon': false,
+        'day': DateTime(futureDay.year, futureDay.month, futureDay.day),
+        'minutes': 12 * 60,
+        'targets': 'all',
+        'link': '/',
+        'linkLabelAr': 'الرئيسية',
+        'linkLabelEn': 'Home',
+        'eventKey': '',
+        'titleAr': 'إعلان محفوظ معدل',
+        'titleEn': '',
+        'bodyAr': 'تفاصيل محدثة',
+        'bodyEn': '',
+      },
+    );
+
+    await pumpWithDraft(store, 'u-notif');
+    await tapKey(tester, 'draft-restore-btn');
+    await tapKey(tester, 'save-push');
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+
+    final savedList = (repo.docs['settings/notifications']?['schedule'] as List?) ?? const [];
+    final matching = [
+      for (final raw in savedList)
+        if (raw is String && raw.startsWith('committed_1$_s')) raw,
+    ];
+    expect(matching, hasLength(1));
+
+    // Also: if a restored new draft's ID arrives in Firestore *after* restore (so _editingExisting is false
+    // when save starts), saveDocsFresh rejects duplicate insertion cleanly instead of appending twice.
+    final raceDay = now.add(const Duration(days: 5));
+    final raceDraft = {
+      'id': 'raced_1',
+      'editingExisting': false,
+      'soon': false,
+      'day': DateTime(raceDay.year, raceDay.month, raceDay.day),
+      'minutes': 10 * 60,
+      'targets': 'all',
+      'link': '/',
+      'linkLabelAr': 'الرئيسية',
+      'linkLabelEn': 'Home',
+      'eventKey': '',
+      'titleAr': 'إعلان متزامن',
+      'titleEn': '',
+      'bodyAr': 'تفاصيل',
+      'bodyEn': '',
+    };
+    repo = _FakeAdminRepo(seed(schedule: []));
+    store.saveFormDraft(
+      uid: 'u-notif2',
+      formId: 'notifications_composer',
+      values: raceDraft,
+    );
+    await pumpWithDraft(store, 'u-notif2');
+    await tapKey(tester, 'draft-restore-btn');
+
+    // Simulate concurrent commit of raced_1 from another device right before saving.
+    repo.docs['settings/notifications']!['schedule'] = [
+      ['raced_1', futureIso, 'all', 'إعلان متزامن', '', 'تفاصيل', '', '/', ''].join(_s),
+    ];
+    await tapKey(tester, 'save-push');
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+
+    final afterRace = (repo.docs['settings/notifications']?['schedule'] as List?) ?? const [];
+    expect(
+      [for (final r in afterRace) if (r is String && r.startsWith('raced_1$_s')) r],
+      hasLength(1),
+    );
+    expect(find.byKey(const ValueKey('draft-error')), findsOneWidget);
+  });
+
+  testWidgets('settings save skips announcements template check, _deleteRow clears draft, and bad_char reveals EN',
+      (tester) async {
+    final store = AdminDraftStore(storage: _TestMemDraftStorage());
+    final futureIso = _iso(now.add(const Duration(days: 2)));
+    final rowDel = ['del_1', futureIso, 'all', 'للحذف', '', 'نص', '', '/', ''].join(_s);
+    final s = seed(
+      schedule: [rowDel],
+      englishEnabled: false,
+      notifyTypes: [
+        ['announcements', '', '0', 'باد\u001eتخريب', '', 'ok', ''].join(_s),
+        ['feasts', '08:00', '0', '', 'bad\u001echar', '', ''].join(_s),
+      ],
+    );
+    repo = _FakeAdminRepo(s);
+    tester.view.physicalSize = const Size(1200, 6000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_app(
+      NotificationsAdminSection(repo: repo, role: 'owner', draftStore: store, draftUid: 'u-notif3'),
+    ));
+    await tester.pumpAndSettle();
+
+    // Expanding feasts tile when englishEnabled is off reveals EN field with err_bad_char inline error.
+    final customizeFeasts = find.byKey(const ValueKey('customize-feasts'));
+    await tester.ensureVisible(customizeFeasts);
+    await tester.tap(customizeFeasts);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('النص يحتوي على رمز غير مسموح به'), findsWidgets);
+
+    // Fix feasts EN bad char, save settings -> announcements corrupted template data must NOT block save!
+    final badEnField = find.widgetWithText(TextField, 'bad\u001echar');
+    await tester.ensureVisible(badEnField);
+    await tester.enterText(badEnField, 'Clean Title');
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'save-settings');
+    expect(find.byKey(const ValueKey('settings-error-summary')), findsNothing);
+    expect(repo.saves.keys, contains('settings/features'));
+
+    // Edit del_1 to populate draft storage, then delete del_1: draft storage must be cleared!
+    await tapKey(tester, 'edit-del_1');
+    await tester.enterText(find.byKey(const ValueKey('draft-titleAr')), 'عنوان مسودة');
+    await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+    expect(store.loadFormDraft(uid: 'u-notif3', formId: 'notifications_composer'), isNotNull);
+    await tapKey(tester, 'delete-del_1');
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+    expect(store.loadFormDraft(uid: 'u-notif3', formId: 'notifications_composer'), isNull);
+  });
+}
+
+class _TestMemDraftStorage implements DraftKeyValueStorage {
+  final Map<String, String> _m = {};
+  @override
+  String? getItem(String key) => _m[key];
+  @override
+  void setItem(String key, String value) => _m[key] = value;
+  @override
+  void removeItem(String key) => _m.remove(key);
+  @override
+  List<String> keys() => _m.keys.toList();
 }

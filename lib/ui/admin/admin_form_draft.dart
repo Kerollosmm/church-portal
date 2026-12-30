@@ -107,14 +107,15 @@ class AdminFormDraftHelper {
   }
 
   /// Synchronously flushes the current form values to `sessionStorage` when dirty.
+  /// Leaves any unresolved recovered draft intact until the admin clicks Restore
+  /// or Discard.
   void flushNow() {
     if (!_canMutate) return;
     final uid = _activeDraftUid;
     if (uid == null) return;
+    if (_pendingDraft != null) return;
     if (!isDirty()) {
-      if (_pendingDraft == null) {
-        _store.clearFormDraft(uid, formId);
-      }
+      _store.clearFormDraft(uid, formId);
       return;
     }
     _store.saveFormDraft(uid: uid, formId: formId, values: collect());
@@ -129,12 +130,15 @@ class AdminFormDraftHelper {
     _pendingDraft = null;
     onRestore(draft.values);
     onChanged?.call();
+    if (isDirty()) scheduleSave();
   }
 
-  /// Discards [pendingDraft] and removes it from `sessionStorage`.
+  /// Discards [pendingDraft], removes it from `sessionStorage`, and persists
+  /// any current in-form dirty edits now that the banner is resolved.
   void discardPending() {
     if (!_canMutate || isSaving()) return;
     clear();
+    if (isDirty()) flushNow();
     onChanged?.call();
   }
 

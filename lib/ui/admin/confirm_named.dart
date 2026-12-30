@@ -73,28 +73,30 @@ Widget _diffRowWidget(BuildContext context, SaveDiffRow row, String changedLabel
   return Semantics(
     container: true,
     label: semanticsLabel,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: context.pal.surfaceAlt,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: context.pal.hairline),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              row.label,
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: context.pal.ink),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              valueText,
-              style: TextStyle(fontSize: 12.5, color: context.pal.muted),
-            ),
-          ],
+    child: ExcludeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: context.pal.surfaceAlt,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: context.pal.hairline),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                row.label,
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: context.pal.ink),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                valueText,
+                style: TextStyle(fontSize: 12.5, color: context.pal.muted),
+              ),
+            ],
+          ),
         ),
       ),
     ),

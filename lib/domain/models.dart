@@ -93,8 +93,8 @@ bool isExpiredAdminDoc(
   }
 
   final appliesValidity = (collectionName == 'liturgies' &&
-          data['date'] == null &&
-          _ns(data['seasonKey']) == null) ||
+          parseDate(data['date']) == null &&
+          '${data['seasonKey'] ?? ''}'.trim().isEmpty) ||
       (collectionName == 'meetings' && _ni(data['weekday']) != null);
   if (appliesValidity && data['validUntil'] != null) {
     final until = parseDate(data['validUntil']);
@@ -125,8 +125,8 @@ bool isScheduledAdminDoc(
     return start != null && now.isBefore(start);
   }
   final appliesValidity = (collectionName == 'liturgies' &&
-          data['date'] == null &&
-          _ns(data['seasonKey']) == null) ||
+          parseDate(data['date']) == null &&
+          '${data['seasonKey'] ?? ''}'.trim().isEmpty) ||
       (collectionName == 'meetings' && _ni(data['weekday']) != null);
   if (appliesValidity && data['validFrom'] != null) {
     final from = parseDate(data['validFrom']);

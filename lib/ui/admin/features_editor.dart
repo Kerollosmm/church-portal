@@ -120,7 +120,7 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
   }
 
   Future<void> _saveHeroImageUrl(String heroImageUrl) async {
-    final normalizedHero = normalizeMediaUrlForStorage(heroImageUrl);
+    final normalizedHero = normalizeImageUrlInput(heroImageUrl);
     final preChurch = _churchDoc;
     AdminRevision? nextRev;
     if (preChurch != null) {
@@ -442,7 +442,32 @@ class FeaturesEditorState extends State<FeaturesEditor>
 
   void _applyRestoredDraft(Map<String, dynamic> values) {
     final merged = <String, dynamic>{..._savedBaseline.toMap(), ...values};
-    final restored = FeatureSettings.fromMap(merged);
+    final parsed = FeatureSettings.fromMap(merged);
+    final restored = _savedBaseline.copyWith(
+      sections: parsed.sections,
+      homeOrder: parsed.homeOrder,
+      homeHidden: parsed.homeHidden,
+      heroTitleAr: parsed.heroTitleAr,
+      heroTitleEn: parsed.heroTitleEn,
+      heroSubtitleAr: parsed.heroSubtitleAr,
+      heroSubtitleEn: parsed.heroSubtitleEn,
+      bannerEnabled: parsed.bannerEnabled,
+      bannerAr: parsed.bannerAr,
+      bannerEn: parsed.bannerEn,
+      bannerLink: parsed.bannerLink,
+      theme: parsed.theme,
+      pageHeaders: parsed.pageHeaders,
+      footer: parsed.footer,
+      heroMotion: parsed.heroMotion,
+      heroSeasonTint: parsed.heroSeasonTint,
+      heroShowAddress: parsed.heroShowAddress,
+      aboutMilestones: parsed.aboutMilestones,
+      imageStyles: parsed.imageStyles,
+      dailyVerse: parsed.dailyVerse,
+      occasions: parsed.occasions,
+      errorReporting: parsed.errorReporting,
+      englishEnabled: parsed.englishEnabled,
+    );
     f = restored;
     _t['heroTitleAr']!.text = restored.heroTitleAr;
     _t['heroTitleEn']!.text = restored.heroTitleEn;
@@ -495,7 +520,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
   @override
   void clearDraft() => _draftHelper.clear();
 
-  String get _currentHeroImageUrl => normalizeMediaUrlForStorage(_t['heroImageUrl']!.text);
+  String get _currentHeroImageUrl => normalizeImageUrlInput(_t['heroImageUrl']!.text);
 
   void _reconcilePendingHeroImageUrl() {
     final pending = _pendingHeroImageUrl;
@@ -571,7 +596,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
     if (f.englishEnabled) _addTextError(out, 'heroTitleEn', context.tr('heroTitleEn'), 200);
     _addTextError(out, 'heroSubtitleAr', context.tr('heroSubtitleAr'), 300);
     if (f.englishEnabled) _addTextError(out, 'heroSubtitleEn', context.tr('heroSubtitleEn'), 300);
-    final heroImg = normalizeMediaUrlForStorage(_t['heroImageUrl']!.text);
+    final heroImg = normalizeImageUrlInput(_t['heroImageUrl']!.text);
     if (heroImg.length > 500 ||
         (heroImg.isNotEmpty && !isValidUrl(heroImg, allowPath: false) && !isRelativeMediaPath(heroImg))) {
       out.add(AdminFormErrorItem(
@@ -913,7 +938,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
             textDirection: (url || ltr || key.endsWith('En')) ? TextDirection.ltr : null,
             autovalidateMode: AutovalidateMode.onUserInteraction,
             validator: (v) {
-              final s = (v ?? '').trim();
+              final s = url ? normalizeUrlInput(v ?? '') : (v ?? '').trim();
               if (required && s.isEmpty) return context.tr('required');
               if (s.length > maxLength) return context.tr('tooLong');
               if (url && s.isNotEmpty && !isValidUrl(s, allowPath: allowPath)) return context.tr('invalidUrl');
@@ -935,7 +960,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
       listenable: ctrl,
       builder: (context, _) {
         final url = ctrl.text.trim();
-        final normalized = normalizeMediaUrlForStorage(url);
+        final normalized = normalizeImageUrlInput(url);
         final showPreview =
             normalized.isNotEmpty && (isValidUrl(normalized, allowPath: false) || isRelativeMediaPath(normalized));
         return KeyedSubtree(
@@ -954,7 +979,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
                   textDirection: TextDirection.ltr,
                   autovalidateMode: AutovalidateMode.onUserInteraction,
                   validator: (v) {
-                    final s = normalizeMediaUrlForStorage(v ?? '');
+                    final s = normalizeImageUrlInput(v ?? '');
                     if (s.length > 500) return context.tr('tooLong');
                     if (s.isNotEmpty && !isValidUrl(s, allowPath: false) && !isRelativeMediaPath(s)) {
                       return context.tr('invalidUrl');
@@ -1376,6 +1401,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
                     if (wasDirty && !_dirty && !_saving) {
                       widget.onClean?.call();
                     }
+                    _draftHelper.scheduleSave();
                   },
                   icon: const Icon(Icons.restart_alt_rounded),
                   label: Text(context.tr('pageReset')),

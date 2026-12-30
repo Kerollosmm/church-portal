@@ -557,6 +557,126 @@ void main() {
       expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
       expect(find.text(adminStrings['bannerLinkUnavailablePage']![1]), findsOneWidget);
     });
+
+    testWidgets(
+      'BannerEditor normalizes bare host/BiDi bannerLink, rejects >500 normalized URL, warns on hidden/empty WA targets, and uses l10n learnMore',
+      (tester) async {
+        registerAdminStrings();
+        tester.view.physicalSize = const Size(1200, 3000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        FeatureSettings? saved;
+        await tester.pumpWidget(adminTestApp(
+          locale: const Locale('ar'),
+          Scaffold(
+            body: BannerEditor(
+              initial: FeatureSettings.defaults.copyWith(
+                bannerEnabled: true,
+                bannerAr: 'إعلان',
+                bannerEn: 'Announcement',
+                bannerLink: '/news',
+              ),
+              pageSlugs: const {'live-page'},
+              categorySlugs: const {'live-sec'},
+              onSave: (f) async => saved = f,
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        // Arabic/English preview "Learn more" comes from localized strings even under opposite app locale.
+        expect(
+          find.descendant(of: find.byKey(const ValueKey('banner-mobile-preview')), matching: find.text('اعرف المزيد')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('banner-preview-lang-en')));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: find.byKey(const ValueKey('banner-mobile-preview')), matching: find.text('Learn more')),
+          findsOneWidget,
+        );
+
+        // Overlong bare-host URL (497 raw -> 505 normalized > 500) must fail validation and block Save.
+        final linkField = find.byKey(const ValueKey('features-bannerLink'));
+        final overlongBare = 'example.com/${'a' * 485}';
+        expect(overlongBare.length, 497);
+        await tester.enterText(linkField, overlongBare);
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('features-save')));
+        await tester.pumpAndSettle();
+        expect(saved, isNull);
+
+        // BiDi-wrapped hidden custom page triggers both inline unavailable warning and WhatsApp pre-share warning.
+        await tester.enterText(linkField, '\u200E/page/hidden-page\u200F');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('banner-copy-whatsapp')));
+        await tester.pumpAndSettle();
+        expect(find.text(adminStrings['bannerWaWarnDisabledRoute']![0]), findsOneWidget);
+        await tester.tap(find.byKey(const Key('wa-sheet-close-btn')));
+        await tester.pumpAndSettle();
+
+        // Bare host with BiDi marks normalizes cleanly on save.
+        await tester.enterText(linkField, '\u200Eexample.com/events\u200F');
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('features-save')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(saved?.bannerLink, 'https://example.com/events');
+      },
+    );
+
+    testWidgets(
+      'FeaturesEditor normalizes bare host/BiDi heroImageUrl, preserves media/ path, and rejects >500 normalized URL',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 9000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        String? savedHero;
+        await tester.pumpWidget(adminTestApp(
+          FeaturesEditor(
+            initial: FeatureSettings.defaults,
+            initialHeroImageUrl: '',
+            onSave: (_) async {},
+            onSaveHeroImage: (url) async => savedHero = url,
+          ),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+        await tester.pumpAndSettle();
+
+        final heroField = find.byKey(const ValueKey('features-heroImageUrl'));
+        final overlongBare = 'example.com/${'a' * 485}';
+        expect(overlongBare.length, 497);
+        await tester.ensureVisible(heroField);
+        await tester.enterText(heroField, overlongBare);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('features-save')));
+        await tester.pumpAndSettle();
+        expect(savedHero, isNull);
+
+        await tester.ensureVisible(heroField);
+        await tester.enterText(heroField, '\u200Eexample.com/hero.jpg\u200F');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('features-save')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(savedHero, 'https://example.com/hero.jpg');
+
+        await tester.ensureVisible(heroField);
+        await tester.enterText(heroField, '\u200Emedia/hero-1\u200F');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('features-save')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(savedHero, '/media/hero-1');
+      },
+    );
   });
 }
 

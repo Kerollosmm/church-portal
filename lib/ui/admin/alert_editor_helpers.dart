@@ -12,7 +12,7 @@ import '../../domain/media.dart' show MediaImage, MediaSource, isRelativeMediaPa
 import '../../domain/rules.dart' show normalizeDigits;
 import '../../domain/time_format.dart' show formatDateTime;
 import '../widgets/item_image.dart' show MediaImageView, MediaLoader;
-import 'validators/admin_input_parsers.dart' show formatPickedDateTime, isValidUrl;
+import 'validators/admin_input_parsers.dart' show formatPickedDateTime, isValidUrl, normalizeUrlInput;
 
 export '../../domain/alert_schedule.dart'
     show
@@ -87,13 +87,13 @@ AlertPreviewLinkStatus evaluateAlertPreviewLink(
   Set<String>? pageSlugs,
   Set<String>? categorySlugs,
 }) {
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty) return AlertPreviewLinkStatus.none;
-  if (!isValidUrl(trimmed, allowPath: true, publicRouteOnly: true)) return AlertPreviewLinkStatus.invalid;
-  if (!isInternalAppLink(trimmed)) return AlertPreviewLinkStatus.valid;
-  if (canonicalRoute(trimmed) == null) return AlertPreviewLinkStatus.invalid;
+  final norm = normalizeUrlInput(raw);
+  if (norm.isEmpty) return AlertPreviewLinkStatus.none;
+  if (!isValidUrl(norm, allowPath: true, publicRouteOnly: true)) return AlertPreviewLinkStatus.invalid;
+  if (!isInternalAppLink(norm)) return AlertPreviewLinkStatus.valid;
+  if (canonicalRoute(norm) == null) return AlertPreviewLinkStatus.invalid;
   final resolved = resolvePublicLink(
-    trimmed,
+    norm,
     features: features,
     pageSlugs: pageSlugs,
     categorySlugs: categorySlugs,

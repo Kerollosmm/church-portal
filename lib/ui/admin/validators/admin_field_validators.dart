@@ -170,3 +170,13 @@ String? invalidImageUrl(Object? image) {
   if (url is! String || url.trim().isEmpty) return null;
   return isValidImageUrl(url) ? null : url.trim();
 }
+
+/// Normalizes an admin image URL input by stripping BiDi marks, converting
+/// `media/...` or first-party `/media/...` URLs to `/media/...`, and adding
+/// `https://` to bare hostnames so validator length checks and storage match.
+String normalizeImageUrlInput(String raw) {
+  final cleaned = stripBidiMarks(raw).trim();
+  if (cleaned.isEmpty) return '';
+  final mediaFirst = normalizeMediaUrlForStorage(cleaned);
+  return normalizeMediaUrlForStorage(normalizeUrlInput(mediaFirst));
+}

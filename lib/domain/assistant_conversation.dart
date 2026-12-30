@@ -841,12 +841,20 @@ const List<List<String>> _followUpTopicBuckets = [
 
 final _followUpWordRe = RegExp(r'[\p{L}\p{N}]{4,}', unicode: true);
 final _asciiTopicTokenRe = RegExp(r'^[a-z]+$');
+String _englishTopicRegexPattern(String token) {
+  if (token.length >= 2 && token.endsWith('y') && !const {'a', 'e', 'i', 'o', 'u'}.contains(token[token.length - 2])) {
+    final stem = RegExp.escape(token.substring(0, token.length - 1));
+    return '(?:^|[^a-z])$stem(?:ies|y)(?:[^a-z]|\$)';
+  }
+  return '(?:^|[^a-z])${RegExp.escape(token)}(?:es|s)?(?:[^a-z]|\$)';
+}
+
 final List<List<bool Function(String)>> _followUpTopicMatchers = [
   for (final bucket in _followUpTopicBuckets)
     [
       for (final token in bucket)
         if (_asciiTopicTokenRe.hasMatch(token))
-          RegExp('(?:^|[^a-z])${RegExp.escape(token)}s?(?:[^a-z]|\$)').hasMatch
+          RegExp(_englishTopicRegexPattern(token)).hasMatch
         else
           (String s) => s.contains(token),
     ],

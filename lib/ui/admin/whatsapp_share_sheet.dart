@@ -7,11 +7,12 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/cairo_time.dart';
-import '../../domain/custom_content.dart' show canonicalRoute, isValidSlug;
+import '../../domain/custom_content.dart' show canonicalRoute, isInternalAppLink, isValidSlug;
 import '../../domain/features.dart';
 import '../../domain/models.dart' show isExpiredAdminDoc, parseDate;
 import '../../domain/season_schedule_templates.dart';
 import 'admin_strings.dart';
+import 'validators/admin_input_parsers.dart' show normalizeUrlInput;
 
 /// Optional test hook overriding external `wa.me` URL launch in widget tests.
 @visibleForTesting
@@ -66,9 +67,9 @@ List<String> adminDocShareWarnings(
     warnings.add(context.tr('waWarnExpired'));
   }
   if (input.collection == 'alerts') {
-    final rawLink = '${input.data['link'] ?? ''}'.trim();
-    final canon = canonicalRoute(rawLink);
-    if (canon != null && !input.features.routeEnabled(canon)) {
+    final normLink = normalizeUrlInput('${input.data['link'] ?? ''}');
+    final canon = canonicalRoute(normLink);
+    if (isInternalAppLink(normLink) && (canon == null || !input.features.routeEnabled(canon))) {
       warnings.add(context.tr('waWarnDisabledRoute'));
     }
   }

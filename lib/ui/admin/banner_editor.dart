@@ -325,7 +325,7 @@ class BannerEditorState extends State<BannerEditor>
     return base.copyWith(
       bannerAr: _bannerAr.text.trim(),
       bannerEn: baseEn != null ? baseEn.bannerEn : _bannerEn.text.trim(),
-      bannerLink: _bannerLink.text.trim(),
+      bannerLink: normalizeUrlInput(_bannerLink.text),
     );
   }
 
@@ -353,7 +353,7 @@ class BannerEditorState extends State<BannerEditor>
         focusNode: _bannerEnFocus,
       ));
     }
-    final link = _bannerLink.text.trim();
+    final link = normalizeUrlInput(_bannerLink.text);
     if (link.length > 500 || (link.isNotEmpty && !isValidUrl(link, allowPath: true, publicRouteOnly: true))) {
       errors.add(AdminFormErrorItem(
         id: 'bannerLink',
@@ -529,155 +529,13 @@ class BannerEditorState extends State<BannerEditor>
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                  AdminScreenHeader(
-                    title: context.tr('topBannerTitle'),
-                    help: context.tr('help_banner'),
-                    padding: const EdgeInsets.only(bottom: 12),
-                  ),
-                  if (widget.updatedAt != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Text(
-                        context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(widget.updatedAt!)), 'u': ltrIsolate(widget.updatedBy)}),
-                        style: TextStyle(color: context.pal.muted, fontSize: 12),
+                      AdminScreenHeader(
+                        title: context.tr('topBannerTitle'),
+                        help: context.tr('help_banner'),
+                        padding: const EdgeInsets.only(bottom: 12),
                       ),
-                    ),
-                  if (widget.canRevert && widget.onRevert != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          OutlinedButton.icon(
-                            key: const Key('editor-revert-last-save'),
-                            onPressed: (_saving || widget.reverting || _guard.isBusy) ? null : widget.onRevert,
-                            icon: widget.reverting
-                                ? const SizedBox.square(
-                                    dimension: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.settings_backup_restore_rounded),
-                            label: Text(context.tr(widget.reverting ? 'reverting' : 'revertLastSave')),
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (_draftHelper.hasPendingDraft)
-                    AdminDraftRestoreBanner(
-                      enabled: !_saving,
-                      onRestore: _draftHelper.restorePending,
-                      onDiscard: _draftHelper.discardPending,
-                    ),
-                  if (summaryErrors.isNotEmpty)
-                    AdminErrorSummaryBanner(
-                      errors: summaryErrors,
-                      onSelect: _jumpToError,
-                    ),
-                  Card(
-                    margin: const EdgeInsets.only(bottom: 14),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(children: [
-                            Icon(Icons.announcement_outlined, color: context.pal.primary),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                context.tr('announcementBanner'),
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 16,
-                                  color: context.pal.primary,
-                                ),
-                              ),
-                            ),
-                          ]),
-                          const SizedBox(height: 8),
-                          AdminStateSwitch(
-                            key: const ValueKey('features-bannerEnabled'),
-                            contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                            title: Text(context.tr('showBanner')),
-                            value: _f.bannerEnabled,
-                            onLabel: context.tr('switch_visible'),
-                            offLabel: context.tr('switch_hidden'),
-                            onChanged: (v) => _set(_f.copyWith(bannerEnabled: v)),
-                          ),
-                          ?_bannerConflictNotice(context),
-                          KeyedSubtree(
-                            key: _bannerArKey,
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: TextFormField(
-                                key: const ValueKey('features-bannerAr'),
-                                controller: _bannerAr,
-                                focusNode: _bannerArFocus,
-                                onChanged: _onTextChanged,
-                                autovalidateMode: AutovalidateMode.onUserInteraction,
-                                validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
-                                decoration: InputDecoration(labelText: context.tr('bannerAr')),
-                              ),
-                            ),
-                          ),
-                          if (_f.englishEnabled)
-                            KeyedSubtree(
-                              key: _bannerEnKey,
-                              child: Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: TextFormField(
-                                  key: const ValueKey('features-bannerEn'),
-                                  controller: _bannerEn,
-                                  focusNode: _bannerEnFocus,
-                                  onChanged: _onTextChanged,
-                                  textDirection: TextDirection.ltr,
-                                  autovalidateMode: AutovalidateMode.onUserInteraction,
-                                  validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
-                                  decoration: InputDecoration(labelText: context.tr('bannerEn')),
-                                ),
-                              ),
-                            ),
-                          KeyedSubtree(
-                            key: _bannerLinkKey,
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: TextFormField(
-                                key: const ValueKey('features-bannerLink'),
-                                controller: _bannerLink,
-                                focusNode: _bannerLinkFocus,
-                                onChanged: _onTextChanged,
-                                textDirection: TextDirection.ltr,
-                                autovalidateMode: AutovalidateMode.onUserInteraction,
-                                validator: (v) {
-                                  final s = (v ?? '').trim();
-                                  if (s.length > 500) return context.tr('tooLong');
-                                  if (s.isNotEmpty && !isValidUrl(s, allowPath: true, publicRouteOnly: true)) {
-                                    return context.tr('invalidUrl');
-                                  }
-                                  return null;
-                                },
-                                decoration: InputDecoration(
-                                  labelText: context.tr('bannerLink'),
-                                  hintText: '/mass-schedule  /  https://…',
-                                  suffixIcon: _linkTargets.isEmpty
-                                      ? null
-                                      : IconButton(
-                                          key: const ValueKey('linkPick-bannerLink'),
-                                          tooltip: context.tr('linkPick'),
-                                          icon: const Icon(Icons.link_rounded),
-                                          onPressed: _pickLink,
-                                        ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          ?_disabledLinkNotice(context),
-                          _buildMobilePreview(context),
-                        ],
-                      ),
-                    ),
-                  ),
+                      ..._buildMetaBanners(context, summaryErrors),
+                      _buildBannerCard(context),
                     ],
                   ),
                 ],
@@ -689,14 +547,174 @@ class BannerEditorState extends State<BannerEditor>
     );
   }
 
+  List<Widget> _buildMetaBanners(BuildContext context, List<AdminFormErrorItem> summaryErrors) => [
+        if (widget.updatedAt != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(widget.updatedAt!)), 'u': ltrIsolate(widget.updatedBy)}),
+              style: TextStyle(color: context.pal.muted, fontSize: 12),
+            ),
+          ),
+        if (widget.canRevert && widget.onRevert != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('editor-revert-last-save'),
+                  onPressed: (_saving || widget.reverting || _guard.isBusy) ? null : widget.onRevert,
+                  icon: widget.reverting
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.settings_backup_restore_rounded),
+                  label: Text(context.tr(widget.reverting ? 'reverting' : 'revertLastSave')),
+                ),
+              ],
+            ),
+          ),
+        if (_draftHelper.hasPendingDraft)
+          AdminDraftRestoreBanner(
+            enabled: !_saving && !_guard.isBusy,
+            onRestore: _draftHelper.restorePending,
+            onDiscard: _draftHelper.discardPending,
+          ),
+        if (summaryErrors.isNotEmpty)
+          AdminErrorSummaryBanner(
+            errors: summaryErrors,
+            onSelect: _jumpToError,
+          ),
+      ];
+
+  Widget _buildBannerCard(BuildContext context) => Card(
+        margin: const EdgeInsets.only(bottom: 14),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                Icon(Icons.announcement_outlined, color: context.pal.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    context.tr('announcementBanner'),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                      color: context.pal.primary,
+                    ),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              AdminStateSwitch(
+                key: const ValueKey('features-bannerEnabled'),
+                contentPadding: const EdgeInsetsDirectional.only(start: 4),
+                title: Text(context.tr('showBanner')),
+                value: _f.bannerEnabled,
+                onLabel: context.tr('switch_visible'),
+                offLabel: context.tr('switch_hidden'),
+                onChanged: (v) => _set(_f.copyWith(bannerEnabled: v)),
+              ),
+              ?_bannerConflictNotice(context),
+              KeyedSubtree(
+                key: _bannerArKey,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TextFormField(
+                    key: const ValueKey('features-bannerAr'),
+                    controller: _bannerAr,
+                    focusNode: _bannerArFocus,
+                    onChanged: _onTextChanged,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
+                    decoration: InputDecoration(labelText: context.tr('bannerAr')),
+                  ),
+                ),
+              ),
+              if (_f.englishEnabled)
+                KeyedSubtree(
+                  key: _bannerEnKey,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: TextFormField(
+                      key: const ValueKey('features-bannerEn'),
+                      controller: _bannerEn,
+                      focusNode: _bannerEnFocus,
+                      onChanged: _onTextChanged,
+                      textDirection: TextDirection.ltr,
+                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                      validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
+                      decoration: InputDecoration(labelText: context.tr('bannerEn')),
+                    ),
+                  ),
+                ),
+              _buildBannerLinkField(context),
+              ?_disabledLinkNotice(context),
+              _buildMobilePreview(context),
+            ],
+          ),
+        ),
+      );
+
+  Widget _buildBannerLinkField(BuildContext context) => KeyedSubtree(
+        key: _bannerLinkKey,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: TextFormField(
+            key: const ValueKey('features-bannerLink'),
+            controller: _bannerLink,
+            focusNode: _bannerLinkFocus,
+            onChanged: _onTextChanged,
+            textDirection: TextDirection.ltr,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            validator: (v) {
+              final s = normalizeUrlInput(v ?? '');
+              if (s.length > 500) return context.tr('tooLong');
+              if (s.isNotEmpty && !isValidUrl(s, allowPath: true, publicRouteOnly: true)) {
+                return context.tr('invalidPublicUrl');
+              }
+              return null;
+            },
+            decoration: InputDecoration(
+              labelText: context.tr('bannerLink'),
+              hintText: '/mass-schedule  /  https://…',
+              suffixIcon: _linkTargets.isEmpty
+                  ? null
+                  : IconButton(
+                      key: const ValueKey('linkPick-bannerLink'),
+                      tooltip: context.tr('linkPick'),
+                      icon: const Icon(Icons.link_rounded),
+                      onPressed: _pickLink,
+                    ),
+            ),
+          ),
+        ),
+      );
+
   bool _effectivePreviewArabic(BuildContext context) {
     if (!_f.englishEnabled) return true;
     return _previewArabic ?? context.isAr;
   }
 
   bool _hasDisabledBannerRoute(FeatureSettings collected) {
-    final canon = canonicalRoute(collected.bannerLink);
-    return canon != null && !collected.routeEnabled(canon);
+    final norm = normalizeUrlInput(collected.bannerLink);
+    if (norm.isEmpty || !isInternalAppLink(norm)) return false;
+    final canon = canonicalRoute(norm);
+    if (canon == null) return true;
+    return !collected.routeEnabled(canon) ||
+        resolvePublicLink(
+              norm,
+              features: collected,
+              pageSlugs: widget.pageSlugs,
+              categorySlugs: widget.categorySlugs,
+            ) ==
+            null;
   }
 
   List<String> _bannerShareWarnings(BuildContext context, FeatureSettings collected) => [
@@ -757,8 +775,8 @@ class BannerEditorState extends State<BannerEditor>
   }
 
   Widget? _disabledLinkNotice(BuildContext context) {
-    final raw = _bannerLink.text;
-    final canon = canonicalRoute(raw);
+    final norm = normalizeUrlInput(_bannerLink.text);
+    final canon = canonicalRoute(norm);
     if (canon == null) return null;
     if (!_f.routeEnabled(canon)) {
       return _inlineNotice(
@@ -768,7 +786,7 @@ class BannerEditorState extends State<BannerEditor>
       );
     }
     final resolved = resolvePublicLink(
-      raw,
+      norm,
       features: _f,
       pageSlugs: widget.pageSlugs,
       categorySlugs: widget.categorySlugs,
@@ -912,9 +930,15 @@ class _BannerMobilePreview extends StatelessWidget {
                     alignment: AlignmentDirectional.centerEnd,
                     child: Padding(
                       padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        previewArabic ? 'اعرف المزيد' : 'Learn more',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.primary),
+                      child: Localizations.override(
+                        context: context,
+                        locale: Locale(previewArabic ? 'ar' : 'en'),
+                        child: Builder(
+                          builder: (previewCtx) => Text(
+                            previewCtx.tr('learnMore'),
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.primary),
+                          ),
+                        ),
                       ),
                     ),
                   ),

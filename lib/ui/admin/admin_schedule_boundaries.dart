@@ -50,7 +50,7 @@ const _scheduleBoundaryFields = <String, _BoundaryFields>{
 };
 
 bool _isRegularLiturgy(Map<String, dynamic> data) =>
-    data['date'] == null && '${data['seasonKey'] ?? ''}'.isEmpty;
+    parseDate(data['date']) == null && '${data['seasonKey'] ?? ''}'.trim().isEmpty;
 
 class _NearestFutureBoundary {
   _NearestFutureBoundary(this.collectionName, this.nowUtc);

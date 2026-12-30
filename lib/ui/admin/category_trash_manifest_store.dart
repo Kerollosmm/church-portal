@@ -14,6 +14,11 @@ import '../../domain/models.dart';
 /// adding extra fields to Firestore `categories/{id}` documents.
 class CategoryTrashManifestStore {
   static const storageKey = 'church_portal_cat_trash_manifests_v1';
+  static const keyPrefix = 'church_portal_cat_trash_manifest_v1_';
+
+  /// Storage key holding the independent manifest for [categoryId].
+  static String keyForCategory(String categoryId) => '$keyPrefix$categoryId';
+
   static const CategoryTrashManifest empty = (
     hiddenEntryIds: null,
     unlinkedPageIds: null,
@@ -49,32 +54,89 @@ class CategoryTrashManifestStore {
     }
   }
 
+  Future<void> _reload(SharedPreferences sp) async {
+    try {
+      await sp.reload();
+    } catch (_) {
+      // Test mocks or platforms without reload fall back cleanly to getString.
+    }
+  }
+
   Future<T> _serialized<T>(Future<T> Function() action) {
     final run = _queue.then((_) => action());
     _queue = run.then<void>((_) {}, onError: (_) {});
     return run;
   }
 
-  Map<String, Map<String, dynamic>> _decodeAndPrune(String? raw, DateTime nowUtc) {
+  bool _isExpired(Map<String, dynamic> map, DateTime nowUtc) {
+    final cutoffMs = nowUtc.subtract(retention).millisecondsSinceEpoch;
+    final savedAtMs = map[CategoryTrashManifestFields.savedAtMs];
+    return savedAtMs is num && savedAtMs.toInt() < cutoffMs;
+  }
+
+  Map<String, dynamic>? _decodeSingle(String? raw, DateTime nowUtc) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final map = Map<String, dynamic>.from(decoded);
+      if (_isExpired(map, nowUtc)) return null;
+      return map;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Map<String, Map<String, dynamic>> _decodeAndPruneLegacy(String? raw, DateTime nowUtc) {
     if (raw == null || raw.isEmpty) return {};
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return {};
-      final cutoffMs = nowUtc.subtract(retention).millisecondsSinceEpoch;
       final out = <String, Map<String, dynamic>>{};
       for (final entry in decoded.entries) {
         final key = entry.key;
         final value = entry.value;
         if (key is! String || key.isEmpty || value is! Map) continue;
         final map = Map<String, dynamic>.from(value);
-        final savedAtMs = map[CategoryTrashManifestFields.savedAtMs];
-        if (savedAtMs is num && savedAtMs.toInt() < cutoffMs) continue;
+        if (_isExpired(map, nowUtc)) continue;
         out[key] = map;
       }
       return out;
     } catch (_) {
       return {};
     }
+  }
+
+  Future<Map<String, Map<String, dynamic>>> _readAllEntries(SharedPreferences sp, DateTime nowUtc) async {
+    final out = _decodeAndPruneLegacy(sp.getString(storageKey), nowUtc);
+    for (final k in sp.getKeys()) {
+      if (!k.startsWith(keyPrefix)) continue;
+      final id = k.substring(keyPrefix.length);
+      if (id.isEmpty) continue;
+      final entry = _decodeSingle(sp.getString(k), nowUtc);
+      if (entry == null) {
+        out.remove(id);
+        continue;
+      }
+      out[id] = entry;
+    }
+    return out;
+  }
+
+  Future<Map<String, dynamic>?> _readOneEntry(
+    SharedPreferences sp,
+    String categoryId,
+    DateTime nowUtc,
+  ) async {
+    final key = keyForCategory(categoryId);
+    final raw = sp.getString(key);
+    if (raw != null) {
+      final single = _decodeSingle(raw, nowUtc);
+      if (single != null) return single;
+      await sp.remove(key);
+    }
+    final legacy = _decodeAndPruneLegacy(sp.getString(storageKey), nowUtc);
+    return legacy[categoryId];
   }
 
   bool _matchesExpectedDeletion(CategoryTrashManifest manifest, DateTime? expectedDeletedAt) {
@@ -89,7 +151,8 @@ class CategoryTrashManifestStore {
   Future<void> preload() => _serialized(() async {
         try {
           final sp = await _prefs();
-          _cache = _decodeAndPrune(sp.getString(storageKey), _now().toUtc());
+          await _reload(sp);
+          _cache = await _readAllEntries(sp, _now().toUtc());
         } catch (_) {}
       });
 
@@ -130,20 +193,28 @@ class CategoryTrashManifestStore {
   /// Loads the persisted manifest for [categoryId], returning [empty] if
   /// absent, expired, storage is unavailable, or (when [expectedDeletedAt] is
   /// supplied) the manifest was written for a different deletion.
-  Future<CategoryTrashManifest> load(String categoryId, {DateTime? expectedDeletedAt}) => _serialized(() async {
-        try {
-          final sp = await _prefs();
-          final all = _decodeAndPrune(sp.getString(storageKey), _now().toUtc());
-          _cache = all;
-          final entry = all[categoryId];
-          if (entry == null) return empty;
-          final parsed = parseCategoryTrashManifest(entry);
-          if (!_matchesExpectedDeletion(parsed, expectedDeletedAt)) return empty;
-          return parsed;
-        } catch (_) {
+  Future<CategoryTrashManifest> load(String categoryId, {DateTime? expectedDeletedAt}) {
+    if (categoryId.isEmpty) return Future<CategoryTrashManifest>.value(empty);
+    return _serialized(() async {
+      try {
+        final sp = await _prefs();
+        await _reload(sp);
+        final nowUtc = _now().toUtc();
+        final entry = await _readOneEntry(sp, categoryId, nowUtc);
+        final cache = _cache ??= {};
+        if (entry == null) {
+          cache.remove(categoryId);
           return empty;
         }
-      });
+        cache[categoryId] = entry;
+        final parsed = parseCategoryTrashManifest(entry);
+        if (!_matchesExpectedDeletion(parsed, expectedDeletedAt)) return empty;
+        return parsed;
+      } catch (_) {
+        return empty;
+      }
+    });
+  }
 
   /// Loads the persisted pending-recovery manifest for an active [categoryId],
   /// returning [empty] if no unfinished child recovery is recorded.
@@ -169,7 +240,8 @@ class CategoryTrashManifestStore {
         ),
       });
 
-  /// Persists cascade manifests for multiple categories in one atomic storage write.
+  /// Persists cascade manifests for multiple categories, each under its own
+  /// independent key so concurrent browser tabs never overwrite other categories.
   Future<void> saveAll(
     Map<
             String,
@@ -195,15 +267,13 @@ class CategoryTrashManifestStore {
           ),
     };
     if (encodedEntries.isEmpty) return Future<void>.value();
-    final cache = _cache;
-    if (cache != null) cache.addAll(encodedEntries);
+    (_cache ??= {}).addAll(encodedEntries);
     return _serialized(() async {
       try {
         final sp = await _prefs();
-        final all = _decodeAndPrune(sp.getString(storageKey), nowUtc);
-        all.addAll(encodedEntries);
-        _cache = all;
-        await sp.setString(storageKey, jsonEncode(all));
+        for (final entry in encodedEntries.entries) {
+          await sp.setString(keyForCategory(entry.key), jsonEncode(entry.value));
+        }
       } catch (_) {}
     });
   }
@@ -229,18 +299,17 @@ class CategoryTrashManifestStore {
     return _serialized(() async {
       try {
         final sp = await _prefs();
-        final all = _decodeAndPrune(sp.getString(storageKey), _now().toUtc());
-        var changed = false;
+        await _reload(sp);
+        final nowUtc = _now().toUtc();
         for (final entry in msById.entries) {
-          final existing = all[entry.key];
-          if (existing != null && existing[CategoryTrashManifestFields.deletedAtMs] != entry.value) {
+          final existing = await _readOneEntry(sp, entry.key, nowUtc);
+          if (existing == null) continue;
+          if (existing[CategoryTrashManifestFields.deletedAtMs] != entry.value ||
+              sp.getString(keyForCategory(entry.key)) == null) {
             existing[CategoryTrashManifestFields.deletedAtMs] = entry.value;
-            changed = true;
+            (_cache ??= {})[entry.key] = existing;
+            await sp.setString(keyForCategory(entry.key), jsonEncode(existing));
           }
-        }
-        _cache = all;
-        if (changed) {
-          await sp.setString(storageKey, jsonEncode(all));
         }
       } catch (_) {}
     });
@@ -262,17 +331,24 @@ class CategoryTrashManifestStore {
     return _serialized(() async {
       try {
         final sp = await _prefs();
-        final all = _decodeAndPrune(sp.getString(storageKey), _now().toUtc());
-        var changed = false;
+        await _reload(sp);
         for (final id in targets) {
-          if (all.remove(id) != null) changed = true;
+          await sp.remove(keyForCategory(id));
         }
-        _cache = all;
-        if (!changed) return;
-        if (all.isEmpty) {
-          await sp.remove(storageKey);
-        } else {
-          await sp.setString(storageKey, jsonEncode(all));
+        final legacyRaw = sp.getString(storageKey);
+        if (legacyRaw != null && legacyRaw.isNotEmpty) {
+          final all = _decodeAndPruneLegacy(legacyRaw, _now().toUtc());
+          var changed = false;
+          for (final id in targets) {
+            if (all.remove(id) != null) changed = true;
+          }
+          if (changed) {
+            if (all.isEmpty) {
+              await sp.remove(storageKey);
+            } else {
+              await sp.setString(storageKey, jsonEncode(all));
+            }
+          }
         }
       } catch (_) {}
     });

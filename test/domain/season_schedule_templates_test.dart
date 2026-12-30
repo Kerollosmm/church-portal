@@ -494,13 +494,15 @@ void _registerBatchAndValidationTests() {
       expect(rekeyPlan.updates[('liturgies', 'sp_s1_3')]!['replacesDay'], isFalse);
 
       // Rollback updates restore moved rows to previousSeasonKey, un-delete soft-deleted rows, and soft-delete new rows.
+      // Edited rows restore their original content (not just the key); order-only moves restore order.
       expect(rekeyPlan.rollbackUpdates, {
         ('liturgies', 'l1'): {'seasonKey': 'fast'},
-        ('liturgies', 'l2'): {'seasonKey': 'fast'},
+        ('liturgies', 'l2'): d2.toFirestoreMap(const SeasonWriteContext(seasonKey: 'fast', order: 20, isCreate: false)),
         ('liturgies', 'l3'): {'deletedAt': null},
-        ('liturgies', 'l5'): {'seasonKey': 'fast'},
+        ('liturgies', 'l5'): {'seasonKey': 'fast', 'order': 99},
         ('liturgies', 'sp_s1_3'): {'deletedAt': deletedAt},
       });
+      expect(rekeyPlan.rollbackUpdates[('liturgies', 'l2')]!['nameAr'], 'صلاة ٢');
 
       final sameKeyPlan = buildSeasonProgramBatch(SeasonProgramBatchRequest(
         initial: [d1, d2],
@@ -512,7 +514,22 @@ void _registerBatchAndValidationTests() {
       ));
       expect(sameKeyPlan.updates.keys.toSet(), {('liturgies', 'l2')});
       expect(sameKeyPlan.updates[('liturgies', 'l2')]!['seasonKey'], 'fast');
-      expect(sameKeyPlan.rollbackUpdates, isEmpty);
+      // Same-key saves still get a compensating rollback for partially committed chunks.
+      expect(sameKeyPlan.rollbackUpdates, {
+        ('liturgies', 'l2'): d2.toFirestoreMap(const SeasonWriteContext(seasonKey: 'fast', order: 20, isCreate: false)),
+      });
+
+      final sameKeyCreateDelete = buildSeasonProgramBatch(SeasonProgramBatchRequest(
+        initial: [d1, d2],
+        current: [d1, d4],
+        seasonKey: 'fast',
+        idPrefix: 'sp_s1',
+        deletedAt: deletedAt,
+      ));
+      expect(sameKeyCreateDelete.rollbackUpdates, {
+        ('liturgies', 'l2'): {'deletedAt': null},
+        ('liturgies', 'sp_s1_1'): {'deletedAt': deletedAt},
+      });
     });
 
     test('detachSeasonDrafts clears docId, preserves sample provenance, and prefixes uid without double-prefixing', () {

@@ -16,7 +16,8 @@ import '../../data/error_reporting.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/bidi.dart' show stripBidiMarks;
 import '../../domain/cairo_time.dart';
-import '../../domain/custom_content.dart' show builtInLinkTargets, canonicalRoute, customPagePath, categoryPath, isValidSlug;
+import '../../domain/custom_content.dart'
+    show builtInLinkTargets, canonicalRoute, customPagePath, categoryPath, isInternalAppLink, isValidSlug;
 import '../../domain/error_privacy.dart' show redact, scrubText;
 import '../../domain/features.dart' show FeatureSettings;
 import '../../domain/item_detail.dart' show DetailKind, detailPathFor;
@@ -116,6 +117,10 @@ const Map<String, List<String>> _notificationsAdminStrings = {
   'nm_errSeasonsQuietTime': [
     'لا يمكن اختيار وقت بين 10:00 م و05:59 ص (ساعات الهدوء). اختر وقتًا بين 06:00 ص و09:59 م بتوقيت القاهرة.',
     'Cannot choose a time between 10:00 PM and 05:59 AM (quiet hours). Pick a time between 06:00 AM and 09:59 PM Cairo time.',
+  ],
+  'nm_errDuplicateId': [
+    'تم حفظ هذا الإعلان بالفعل من جلسة أو جهاز آخر. حدّث القائمة لتعديله.',
+    'This announcement was already saved from another session or device. Refresh the list to edit it.',
   ],
 };
 
@@ -320,19 +325,30 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         'bodyEn': _draftBodyEn.text,
       };
 
-  void _applyRestoredComposerDraft(Map<String, dynamic> values) {
-    final rawId = values['id'] is String ? (values['id'] as String).trim() : '';
-    final rawEditingExisting = values['editingExisting'] == true;
-    ScheduledNotification? existingRow;
-    if (rawEditingExisting && rawId.isNotEmpty) {
-      for (final r in _schedule.schedule) {
-        if (r.id == rawId) {
-          existingRow = r;
-          break;
-        }
-      }
+  ScheduledNotification? _findScheduledRowById(String rawId) {
+    if (rawId.isEmpty) return null;
+    for (final r in _schedule.schedule) {
+      if (r.id == rawId) return r;
     }
+    return null;
+  }
 
+  ({
+    String rawId,
+    bool rawEditingExisting,
+    bool soon,
+    DateTime day,
+    int minutes,
+    String targets,
+    String link,
+    String labelAr,
+    String labelEn,
+    String eventKey,
+    String titleAr,
+    String titleEn,
+    String bodyAr,
+    String bodyEn,
+  }) _parseComposerDraftValues(Map<String, dynamic> values) {
     final now = CairoTime.now();
     final defaultDay = DateTime(now.year, now.month, now.day + 1);
     final rawDay = values['day'];
@@ -345,18 +361,62 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     final restoredLink = values['link'] is String && (values['link'] as String).trim().isNotEmpty
         ? (values['link'] as String).trim()
         : '/';
-    final restoredEventKey = values['eventKey'] is String ? values['eventKey'] as String : '';
     final fallbackLabel = _linkName(restoredLink);
-    final restoredLabelAr = values['linkLabelAr'] is String && (values['linkLabelAr'] as String).isNotEmpty
-        ? values['linkLabelAr'] as String
-        : fallbackLabel;
-    final restoredLabelEn = values['linkLabelEn'] is String && (values['linkLabelEn'] as String).isNotEmpty
-        ? values['linkLabelEn'] as String
-        : fallbackLabel;
-    final titleAr = values['titleAr'] is String ? values['titleAr'] as String : '';
-    final titleEn = values['titleEn'] is String ? values['titleEn'] as String : '';
-    final bodyAr = values['bodyAr'] is String ? values['bodyAr'] as String : '';
-    final bodyEn = values['bodyEn'] is String ? values['bodyEn'] as String : '';
+    return (
+      rawId: values['id'] is String ? (values['id'] as String).trim() : '',
+      rawEditingExisting: values['editingExisting'] == true,
+      soon: values['soon'] == true,
+      day: restoredDay,
+      minutes: restoredMinutes,
+      targets: restoredTargets,
+      link: restoredLink,
+      labelAr: values['linkLabelAr'] is String && (values['linkLabelAr'] as String).isNotEmpty
+          ? values['linkLabelAr'] as String
+          : fallbackLabel,
+      labelEn: values['linkLabelEn'] is String && (values['linkLabelEn'] as String).isNotEmpty
+          ? values['linkLabelEn'] as String
+          : fallbackLabel,
+      eventKey: values['eventKey'] is String ? values['eventKey'] as String : '',
+      titleAr: values['titleAr'] is String ? values['titleAr'] as String : '',
+      titleEn: values['titleEn'] is String ? values['titleEn'] as String : '',
+      bodyAr: values['bodyAr'] is String ? values['bodyAr'] as String : '',
+      bodyEn: values['bodyEn'] is String ? values['bodyEn'] as String : '',
+    );
+  }
+
+  void _resetComposerBaseline(ScheduledNotification? existingRow) {
+    if (existingRow == null) {
+      _editingExisting = false;
+      _initialDraft = _Draft.initial();
+      _initialDraftTitleAr = '';
+      _initialDraftTitleEn = '';
+      _initialDraftBodyAr = '';
+      _initialDraftBodyEn = '';
+      return;
+    }
+    _editingExisting = true;
+    final c = CairoTime.fromInstant(existingRow.atUtc);
+    final baseLabel = _linkName(existingRow.link);
+    _initialDraft = _Draft(
+      id: existingRow.id,
+      soon: false,
+      day: DateTime(c.year, c.month, c.day),
+      minutes: c.hour * 60 + c.minute,
+      targets: existingRow.targets,
+      link: existingRow.link,
+      linkLabelAr: baseLabel,
+      linkLabelEn: baseLabel,
+      eventKey: existingRow.eventKey,
+    );
+    _initialDraftTitleAr = existingRow.titleAr;
+    _initialDraftTitleEn = existingRow.titleEn;
+    _initialDraftBodyAr = existingRow.bodyAr;
+    _initialDraftBodyEn = existingRow.bodyEn;
+  }
+
+  void _applyRestoredComposerDraft(Map<String, dynamic> values) {
+    final parsed = _parseComposerDraftValues(values);
+    final existingRow = _findScheduledRowById(parsed.rawId);
 
     _editorOpen = true;
     _draftFieldErrors = const {};
@@ -365,59 +425,34 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     _englishRevealedForError = false;
     _previewEnglish = false;
 
-    if (existingRow != null) {
-      _editingExisting = true;
-      final c = CairoTime.fromInstant(existingRow.atUtc);
-      final baseLabel = _linkName(existingRow.link);
-      _initialDraft = _Draft(
-        id: existingRow.id,
-        soon: false,
-        day: DateTime(c.year, c.month, c.day),
-        minutes: c.hour * 60 + c.minute,
-        targets: existingRow.targets,
-        link: existingRow.link,
-        linkLabelAr: baseLabel,
-        linkLabelEn: baseLabel,
-        eventKey: existingRow.eventKey,
-      );
-      _initialDraftTitleAr = existingRow.titleAr;
-      _initialDraftTitleEn = existingRow.titleEn;
-      _initialDraftBodyAr = existingRow.bodyAr;
-      _initialDraftBodyEn = existingRow.bodyEn;
-    } else {
-      _editingExisting = false;
-      _initialDraft = _Draft.initial();
-      _initialDraftTitleAr = '';
-      _initialDraftTitleEn = '';
-      _initialDraftBodyAr = '';
-      _initialDraftBodyEn = '';
-    }
+    _resetComposerBaseline(existingRow);
 
-    _lastDraftText['titleAr'] = titleAr;
-    _lastDraftText['titleEn'] = titleEn;
-    _lastDraftText['bodyAr'] = bodyAr;
-    _lastDraftText['bodyEn'] = bodyEn;
-    _draftTitleAr.text = titleAr;
-    _draftTitleEn.text = titleEn;
-    _draftBodyAr.text = bodyAr;
-    _draftBodyEn.text = bodyEn;
-    if (titleEn.trim().isNotEmpty || bodyEn.trim().isNotEmpty) {
+    _lastDraftText['titleAr'] = parsed.titleAr;
+    _lastDraftText['titleEn'] = parsed.titleEn;
+    _lastDraftText['bodyAr'] = parsed.bodyAr;
+    _lastDraftText['bodyEn'] = parsed.bodyEn;
+    _draftTitleAr.text = parsed.titleAr;
+    _draftTitleEn.text = parsed.titleEn;
+    _draftBodyAr.text = parsed.bodyAr;
+    _draftBodyEn.text = parsed.bodyEn;
+    if (parsed.titleEn.trim().isNotEmpty || parsed.bodyEn.trim().isNotEmpty) {
       _englishTileCtrl.expand();
     } else {
       _englishTileCtrl.collapse();
     }
 
-    final restoredId = existingRow?.id ?? (!rawEditingExisting && rawId.isNotEmpty ? rawId : DayEvent.generateRandomId());
+    final restoredId =
+        existingRow?.id ?? (!parsed.rawEditingExisting && parsed.rawId.isNotEmpty ? parsed.rawId : DayEvent.generateRandomId());
     _draft = _Draft(
       id: restoredId,
-      soon: values['soon'] == true,
-      day: restoredDay,
-      minutes: restoredMinutes,
-      targets: restoredTargets,
-      link: restoredLink,
-      linkLabelAr: restoredLabelAr,
-      linkLabelEn: restoredLabelEn,
-      eventKey: restoredEventKey,
+      soon: parsed.soon,
+      day: parsed.day,
+      minutes: parsed.minutes,
+      targets: parsed.targets,
+      link: parsed.link,
+      linkLabelAr: parsed.labelAr,
+      linkLabelEn: parsed.labelEn,
+      eventKey: parsed.eventKey,
     );
   }
 
@@ -640,6 +675,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   }
 
   bool _typeHasError(NotifyType type) {
+    if (!_hasTemplate(type)) return false;
     final c = _typeCtrls[type];
     if (c == null) return false;
     final timeText = _normNumText(c['time']!.text);
@@ -665,6 +701,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   List<AdminFormErrorItem> _collectSettingsErrors(BuildContext context) {
     final out = <AdminFormErrorItem>[];
     for (final type in NotifyType.values) {
+      if (!_hasTemplate(type)) continue;
       final c = _typeCtrls[type];
       if (c == null) continue;
       final typeLabel = context.pick(type.labelAr, type.labelEn);
@@ -725,6 +762,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   String? _settingsProblem() {
     if (widget.showTechnical && !isValidVapidKey(_vapidCtrl.text.trim())) return 'nm_errVapid';
     for (final type in NotifyType.values) {
+      if (!_hasTemplate(type)) continue;
       final c = _typeCtrls[type]!;
       final timeText = _normNumText(c['time']!.text);
       if (!isValidHm(timeText)) return 'nm_errTime';
@@ -1037,6 +1075,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             if (!fresh.canEditRow(row.id)) throw _UserFacing('nm_errAlreadySending');
             list[idx] = row;
           } else {
+            if (idx >= 0) throw _UserFacing('nm_errDuplicateId');
             if (list.length >= 20) throw _UserFacing('nm_errFull');
             list.add(row);
           }
@@ -1112,7 +1151,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           };
         });
         if (!mounted) return;
-        if (_editorOpen && _draft.id == row.id) setState(_closeEditorState);
+        if (_editorOpen && _draft.id == row.id) {
+          _draftHelper.clear();
+          setState(_closeEditorState);
+        }
         _snack(context.tr('nm_deleted'));
       } on _UserFacing catch (e) {
         if (mounted) _snack(context.tr(e.key), error: true);
@@ -1396,6 +1438,157 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   // Build
   // ---------------------------------------------------------------------------
 
+  bool _syncFeaturesSnapshot(AsyncSnapshot<AdminDoc?> featSnap) {
+    final ready = featSnap.connectionState != ConnectionState.waiting || featSnap.hasData;
+    final latest = featSnap.data;
+    var changed = false;
+    var echo = false;
+    if (ready) {
+      _latestFeatures = FeatureSettings.fromMap(latest?.data);
+      changed = !_featuresLoaded ||
+          !sameTimestamp(latest?.updatedAt, _shownFeatures?.updatedAt) ||
+          (latest == null) != (_shownFeatures == null) ||
+          (latest?.updatedAt == null &&
+              _shownFeatures?.updatedAt == null &&
+              !sameValue(latest?.data, _shownFeatures?.data));
+      echo = _featuresLoaded && isEchoOfEditor(_shownFeatures?.data ?? const {}, latest?.data, _collectPushMap());
+      if (changed && (!_dirty && !_saving || echo)) {
+        _shownFeatures = latest;
+        _featuresLoaded = true;
+        _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
+        if (!_showDraftEnglish) _previewEnglish = false;
+        if (!_dirty && !_saving) {
+          _populateFeatures(latest, force: true);
+        } else {
+          _lastFeatures = latest;
+          _featuresData = latest?.data ?? const <String, dynamic>{};
+        }
+      }
+    }
+    return _featuresLoaded && changed && (_dirty || _saving) && !echo;
+  }
+
+  Widget _buildStreamErrorScaffold(
+    BuildContext context,
+    AsyncSnapshot<AdminDoc?> snap,
+    String source,
+  ) =>
+      Scaffold(
+        backgroundColor: context.pal.background,
+        body: AdminStreamErrorView(
+          error: snap.error!,
+          stackTrace: snap.stackTrace,
+          section: 'admin_notifications',
+          source: source,
+          onRetry: _retry,
+        ),
+      );
+
+  Widget _buildStaleFeaturesBanner(BuildContext context, AdminDoc? latest) => MaterialBanner(
+        content: Text(context.tr('updatedElsewhere')),
+        actions: [
+          TextButton(
+            onPressed: () => setState(() {
+              _dirty = false;
+              _showErrors = false;
+              _leadsNote = null;
+              _shownFeatures = latest;
+              _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
+              if (!_showDraftEnglish) _previewEnglish = false;
+              _populateFeatures(latest, force: true);
+            }),
+            child: Text(context.tr('reload')),
+          ),
+        ],
+      );
+
+  Widget _buildSettingsList(
+    BuildContext context, {
+    required List<AdminFormErrorItem> summaryErrors,
+    required bool notifLoading,
+  }) =>
+      Expanded(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: SingleChildScrollView(
+              key: const ValueKey('notifications-admin-list'),
+              controller: _scroll,
+              padding: const EdgeInsets.fromLTRB(12, 16, 12, 40),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!isProdAdminEnvironment()) ...[
+                    const NonProdAdminBanner(scopedToNotifications: true),
+                    const SizedBox(height: 12),
+                  ],
+                  if (summaryErrors.isNotEmpty)
+                    AdminErrorSummaryBanner(
+                      errors: summaryErrors,
+                      onSelect: _jumpToSettingsError,
+                    ),
+                  _statusCard(context, loading: notifLoading),
+                  const SizedBox(height: 16),
+                  _scheduledSection(context, loading: notifLoading),
+                  const SizedBox(height: 16),
+                  _typesSection(context),
+                  const SizedBox(height: 16),
+                  _remindSection(context),
+                  const SizedBox(height: 16),
+                  _sentLogSection(context),
+                  if (widget.showTechnical) ...[
+                    const SizedBox(height: 16),
+                    _advancedSection(context),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+  Widget _buildNotificationsBody(
+    BuildContext context,
+    AsyncSnapshot<AdminDoc?> featSnap,
+    AsyncSnapshot<AdminDoc?> notifSnap,
+  ) {
+    if (notifSnap.hasError) {
+      return _buildStreamErrorScaffold(context, notifSnap, 'notifications_stream');
+    }
+    final stale = _syncFeaturesSnapshot(featSnap);
+    final notifLoading = notifSnap.connectionState == ConnectionState.waiting && !notifSnap.hasData;
+    if (!notifLoading && !_saving) _shownNotifications = notifSnap.data;
+    _schedule = NotifySchedule.fromDoc(notifSnap.data?.data);
+    final summaryErrors = _showErrors ? _collectSettingsErrors(context) : const <AdminFormErrorItem>[];
+    return UnsavedGuard(
+      dirty: _dirty || _isDraftDirty,
+      handlePop: false,
+      onBrowserBackDiscard: _discardAllOnBrowserBack,
+      child: Scaffold(
+        backgroundColor: context.pal.background,
+        body: Column(
+          children: [
+            if (stale) _buildStaleFeaturesBanner(context, featSnap.data),
+            _buildSettingsList(context, summaryErrors: summaryErrors, notifLoading: notifLoading),
+          ],
+        ),
+        bottomNavigationBar: UnsavedBar(
+          dirty: _dirty,
+          saving: _saving,
+          disabled: _actionGuard.isBusy,
+          saveDisabled: !isProdAdminEnvironment(),
+          onSave: _saveSettings,
+          onCancel: _discardSettings,
+          saveKey: const ValueKey('save-settings'),
+          cancelKey: const ValueKey('discard-settings'),
+          message: context.tr('nm_unsaved'),
+          saveLabel: context.tr('nm_saveSettings'),
+          cancelLabel: context.tr('nm_discard'),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -1406,148 +1599,12 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       stream: _featuresStream,
       builder: (context, featSnap) {
         if (featSnap.hasError) {
-          return Scaffold(
-            backgroundColor: context.pal.background,
-            body: AdminStreamErrorView(
-              error: featSnap.error!,
-              stackTrace: featSnap.stackTrace,
-              section: 'admin_notifications',
-              source: 'features_stream',
-              onRetry: _retry,
-            ),
-          );
+          return _buildStreamErrorScaffold(context, featSnap, 'features_stream');
         }
         return StreamBuilder<AdminDoc?>(
           key: ObjectKey(_notificationsStream),
           stream: _notificationsStream,
-          builder: (context, notifSnap) {
-            if (notifSnap.hasError) {
-              return Scaffold(
-                backgroundColor: context.pal.background,
-                body: AdminStreamErrorView(
-                  error: notifSnap.error!,
-                  stackTrace: notifSnap.stackTrace,
-                  section: 'admin_notifications',
-                  source: 'notifications_stream',
-                  onRetry: _retry,
-                ),
-              );
-            }
-            final ready = featSnap.connectionState != ConnectionState.waiting || featSnap.hasData;
-            final latest = featSnap.data;
-            var changed = false;
-            var echo = false;
-            if (ready) {
-              _latestFeatures = FeatureSettings.fromMap(latest?.data);
-              changed = !_featuresLoaded ||
-                  !sameTimestamp(latest?.updatedAt, _shownFeatures?.updatedAt) ||
-                  (latest == null) != (_shownFeatures == null) ||
-                  (latest?.updatedAt == null &&
-                      _shownFeatures?.updatedAt == null &&
-                      !sameValue(latest?.data, _shownFeatures?.data));
-              echo =
-                  _featuresLoaded && isEchoOfEditor(_shownFeatures?.data ?? const {}, latest?.data, _collectPushMap());
-              if (changed && (!_dirty && !_saving || echo)) {
-                _shownFeatures = latest;
-                _featuresLoaded = true;
-                _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
-                if (!_showDraftEnglish) _previewEnglish = false;
-                if (!_dirty && !_saving) {
-                  _populateFeatures(latest, force: true);
-                } else {
-                  _lastFeatures = latest;
-                  _featuresData = latest?.data ?? const <String, dynamic>{};
-                }
-              }
-            }
-            final stale = _featuresLoaded && changed && (_dirty || _saving) && !echo;
-            final notifLoading = notifSnap.connectionState == ConnectionState.waiting && !notifSnap.hasData;
-            if (!notifLoading && !_saving) _shownNotifications = notifSnap.data;
-            _schedule = NotifySchedule.fromDoc(notifSnap.data?.data);
-            final summaryErrors = _showErrors ? _collectSettingsErrors(context) : const <AdminFormErrorItem>[];
-            return UnsavedGuard(
-              dirty: _dirty || _isDraftDirty,
-              handlePop: false,
-              onBrowserBackDiscard: _discardAllOnBrowserBack,
-              child: Scaffold(
-                backgroundColor: context.pal.background,
-                body: Column(
-                  children: [
-                    if (stale)
-                      MaterialBanner(
-                        content: Text(context.tr('updatedElsewhere')),
-                        actions: [
-                          TextButton(
-                            onPressed: () => setState(() {
-                              _dirty = false;
-                              _showErrors = false;
-                              _leadsNote = null;
-                              _shownFeatures = latest;
-                              _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
-                              if (!_showDraftEnglish) _previewEnglish = false;
-                              _populateFeatures(latest, force: true);
-                            }),
-                            child: Text(context.tr('reload')),
-                          ),
-                        ],
-                      ),
-                    Expanded(
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 760),
-                          child: SingleChildScrollView(
-                            key: const ValueKey('notifications-admin-list'),
-                            controller: _scroll,
-                            padding: const EdgeInsets.fromLTRB(12, 16, 12, 40),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (!isProdAdminEnvironment()) ...[
-                                  const NonProdAdminBanner(scopedToNotifications: true),
-                                  const SizedBox(height: 12),
-                                ],
-                                if (summaryErrors.isNotEmpty)
-                                  AdminErrorSummaryBanner(
-                                    errors: summaryErrors,
-                                    onSelect: _jumpToSettingsError,
-                                  ),
-                                _statusCard(context, loading: notifLoading),
-                                const SizedBox(height: 16),
-                                _scheduledSection(context, loading: notifLoading),
-                                const SizedBox(height: 16),
-                                _typesSection(context),
-                                const SizedBox(height: 16),
-                                _remindSection(context),
-                                const SizedBox(height: 16),
-                                _sentLogSection(context),
-                                if (widget.showTechnical) ...[
-                                  const SizedBox(height: 16),
-                                  _advancedSection(context),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                bottomNavigationBar: UnsavedBar(
-                  dirty: _dirty,
-                  saving: _saving,
-                  disabled: _actionGuard.isBusy,
-                  saveDisabled: !isProdAdminEnvironment(),
-                  onSave: _saveSettings,
-                  onCancel: _discardSettings,
-                  saveKey: const ValueKey('save-settings'),
-                  cancelKey: const ValueKey('discard-settings'),
-                  message: context.tr('nm_unsaved'),
-                  saveLabel: context.tr('nm_saveSettings'),
-                  cancelLabel: context.tr('nm_discard'),
-                ),
-              ),
-            );
-          },
+          builder: (context, notifSnap) => _buildNotificationsBody(context, featSnap, notifSnap),
         );
       },
     );
@@ -1807,9 +1864,11 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     if (const {'cancelled', 'error', 'partial', 'unconfirmed', 'expired'}.contains(phase)) {
       warnings.add(context.tr('waWarnPushNotSent'));
     }
-    final targetPath = row.link.trim().isEmpty ? '/' : row.link.trim();
+    final rawTarget = normalizeUrlInput(row.link);
+    final targetPath = rawTarget.isEmpty ? '/' : rawTarget;
     final canon = canonicalRoute(targetPath);
-    final routeDisabled = (canon != null && !_latestFeatures.routeEnabled(canon)) ||
+    final routeDisabled = (isInternalAppLink(targetPath) && canon == null) ||
+        (canon != null && !_latestFeatures.routeEnabled(canon)) ||
         adminSectionShareUrl(_latestFeatures, AdminShareItem(collection: targetPath)) == null;
     if (routeDisabled) {
       warnings.add(context.tr('waWarnDisabledRoute'));
@@ -2389,11 +2448,17 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     final timeBad = !isValidHm(time);
     final seasonsQuietBad = type == NotifyType.seasons && !timeBad && isWorkerQuietHours(time);
     final days = int.tryParse(_normNumText(ctrls['daysBefore']!.text)) ?? def.daysBefore;
-    // Latch once an unknown placeholder is on screen. Clearing the text must
-    // not unmount the fields mid-edit; a doc reload clears the set.
-    final hasUnknown = unknownPlaceholders(type.name, ctrls['titleEn']!.text).isNotEmpty ||
-        unknownPlaceholders(type.name, ctrls['bodyEn']!.text).isNotEmpty;
-    if (hasUnknown) _englishTemplatesRevealed.add(type);
+    // Latch once an unknown placeholder or forbidden char is on screen. Clearing
+    // the text must not unmount the fields mid-edit; a doc reload clears the set.
+    final titleEn = ctrls['titleEn']!.text;
+    final bodyEn = ctrls['bodyEn']!.text;
+    final hasBadEn = unknownPlaceholders(type.name, titleEn).isNotEmpty ||
+        unknownPlaceholders(type.name, bodyEn).isNotEmpty ||
+        titleEn.contains('\u001f') ||
+        titleEn.contains('\u001e') ||
+        bodyEn.contains('\u001f') ||
+        bodyEn.contains('\u001e');
+    if (hasBadEn) _englishTemplatesRevealed.add(type);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (_timedTypes.contains(type)) ...[
         Wrap(
@@ -2414,10 +2479,9 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                 context: context,
                 initialTime: TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1])),
               );
-              if (picked != null) {
-                ctrls['time']!.text = '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-                setState(() {});
-              }
+              if (!mounted || picked == null) return;
+              ctrls['time']!.text = '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+              setState(() {});
             },
           ),
           if (type == NotifyType.seasons)
@@ -2471,7 +2535,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
               body: context.tr('nm_resetBody', {'type': context.pick(type.labelAr, type.labelEn)}),
               action: context.tr('resetToDefault'),
             );
-            if (!ok) return;
+            if (!ok || !mounted) return;
             ctrls['time']!.text = def.time;
             ctrls['daysBefore']!.text = '${def.daysBefore}';
             ctrls['titleAr']!.text = def.titleAr;
@@ -2490,7 +2554,11 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       {bool multiline = false, bool ltr = false}) {
     final placeholders = NotifyTypeSpec.builtInDefaults[type]!.allowedPlaceholders;
     final unknown = unknownPlaceholders(type.name, c.text);
+    final hasBadChar = c.text.contains('\u001f') || c.text.contains('\u001e');
     final errorId = 'notify-${type.name}-$fieldKey';
+    final errorText = hasBadChar
+        ? context.tr('err_bad_char')
+        : (unknown.isEmpty ? null : context.tr('nm_errUnknownPh', {'ph': unknown.join('، ')}));
     return KeyedSubtree(
       key: _settingsFieldKey(errorId),
       child: Padding(
@@ -2507,7 +2575,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             decoration: InputDecoration(
               labelText: label,
               helperText: context.tr('nm_tplEmptyHint'),
-              errorText: unknown.isEmpty ? null : context.tr('nm_errUnknownPh', {'ph': unknown.join('، ')}),
+              errorText: errorText,
               errorMaxLines: 3,
             ),
           ),

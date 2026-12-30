@@ -380,6 +380,7 @@ Future<void> _testNotificationsComposerDraftRecovery(WidgetTester tester) async 
 
 void _registerHelperGuardTests() {
   test('flushNow persists dirty draft while saving and blocks restore/discard during save', _testHelperSaveActiveGuards);
+  test('flushNow does not overwrite pending recovered draft when dirty until restored or discarded', _testPendingDraftNotOverwrittenBeforeResolve);
   test('disposed helper clear() does not delete a newer editor draft', _testDisposedHelperClear);
   testWidgets('AdminDraftRestoreBanner disables buttons when enabled is false', _testDisabledRestoreBanner);
 }
@@ -415,6 +416,70 @@ void _testHelperSaveActiveGuards() {
   saving = false;
   helper.restorePending();
   expect(restored, 1);
+}
+
+void _testPendingDraftNotOverwrittenBeforeResolve() {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage);
+  const key = 'banner_editor';
+  store.saveFormDraft(uid: 'u-pend', formId: key, values: {'bannerAr': 'المسودة المستردة'});
+
+  var dirty = false;
+  var currentBanner = '';
+  Map<String, dynamic>? restoredValues;
+  final helper = AdminFormDraftHelper(
+    formId: key,
+    store: store,
+    draftUid: 'u-pend',
+    isMounted: () => true,
+    isDirty: () => dirty,
+    isSaving: () => false,
+    collect: () => {'bannerAr': currentBanner},
+    onRestore: (v) {
+      restoredValues = v;
+      currentBanner = '${v['bannerAr'] ?? ''}';
+    },
+  )..init();
+  addTearDown(helper.dispose);
+
+  expect(helper.hasPendingDraft, isTrue);
+
+  // Admin edits a field while banner is unresolved; autosave must NOT clobber stored draft.
+  dirty = true;
+  currentBanner = 'تعديل مؤقت قبل القرار';
+  helper.flushNow();
+  final stillStored = store.loadFormDraft(uid: 'u-pend', formId: key);
+  expect(stillStored?.values['bannerAr'], 'المسودة المستردة');
+  expect(helper.hasPendingDraft, isTrue);
+
+  // Clicking Restore recovers the original stored draft.
+  helper.restorePending();
+  expect(helper.hasPendingDraft, isFalse);
+  expect(restoredValues?['bannerAr'], 'المسودة المستردة');
+
+  // Subsequent edit after banner resolution resumes autosave.
+  currentBanner = 'تعديل بعد الاسترداد';
+  helper.flushNow();
+  expect(store.loadFormDraft(uid: 'u-pend', formId: key)?.values['bannerAr'], 'تعديل بعد الاسترداد');
+
+  // Also test Discard while dirty: discards old recovered draft and saves current dirty edits.
+  store.saveFormDraft(uid: 'u-pend2', formId: key, values: {'bannerAr': 'مسودة قديمة'});
+  var dirty2 = true;
+  final helper2 = AdminFormDraftHelper(
+    formId: key,
+    store: store,
+    draftUid: 'u-pend2',
+    isMounted: () => true,
+    isDirty: () => dirty2,
+    isSaving: () => false,
+    collect: () => {'bannerAr': 'تعديل جديد يُحفظ بعد التجاهل'},
+    onRestore: (_) {},
+  )..init();
+  addTearDown(helper2.dispose);
+  expect(helper2.hasPendingDraft, isTrue);
+  helper2.discardPending();
+  expect(helper2.hasPendingDraft, isFalse);
+  expect(store.loadFormDraft(uid: 'u-pend2', formId: key)?.values['bannerAr'], 'تعديل جديد يُحفظ بعد التجاهل');
 }
 
 void _testDisposedHelperClear() {

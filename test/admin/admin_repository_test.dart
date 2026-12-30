@@ -311,6 +311,15 @@ void _testAuthActorAndReset() {
       expect(signOutErr, isA<TimeoutException>());
       expect(resetEmailErr, isA<TimeoutException>());
       expect(resetResult, isFalse);
+
+      // Recovery after timeout must call Firebase cleanly once network recovers,
+      // even though the timed-out request never settles.
+      auth.hangSignIn = false;
+      var recovered = false;
+      repo.signIn('admin@church.org', 'pw').then((_) => recovered = true);
+      async.flushMicrotasks();
+      expect(auth.signInCalls, ['admin@church.org', 'admin@church.org']);
+      expect(recovered, isTrue);
       auth.authController.close();
     });
   });
@@ -500,23 +509,26 @@ void _testTimedOutSignInCannotReplaceLaterSession() {
       expect(errA, isA<TimeoutException>());
       expect(auth.signInCalls, ['a@church.org']);
 
+      // Recovery attempt B starts immediately without waiting forever on hung A.
       var doneB = false;
       repo.signIn('b@church.org', 'pwB').then((_) => doneB = true);
       async.flushMicrotasks();
-      // Account B waits until Account A settles rather than racing with it.
-      expect(auth.signInCalls, ['a@church.org']);
+      expect(auth.signInCalls, ['a@church.org', 'b@church.org']);
       expect(doneB, isFalse);
 
-      // Account A's late response arrives: stale session is signed out, then B runs.
-      completers['a@church.org']!.complete(_FakeUserCredential());
-      async.flushMicrotasks();
-      expect(auth.signOutCalls, 1);
-      expect(auth.signInCalls, ['a@church.org', 'b@church.org']);
-
+      // Account B succeeds first and accepts the session.
       completers['b@church.org']!.complete(_FakeUserCredential());
       async.flushMicrotasks();
       expect(doneB, isTrue);
       expect(auth.currentUser?.email, 'b@church.org');
+
+      // Account A's late stale response arrives later: stale session is rejected and cleaned up,
+      // never leaving Account A authenticated.
+      completers['a@church.org']!.complete(_FakeUserCredential());
+      async.flushMicrotasks();
+      expect(auth.signOutCalls, 1);
+      expect(auth.currentUser?.email, isNot('a@church.org'));
+      expect(auth.currentUser, isNull);
       auth.authController.close();
     });
   });
@@ -550,13 +562,20 @@ void _testTimedOutSignInCleansUpWithoutRetry() {
 }
 
 void _testQueuedTimedOutSignInDoesNotStartLater() {
-  test('queued sign-in that times out waiting does not start a ghost attempt later', () {
+  test('retries after hung sign-in call Firebase cleanly and do not stay blocked', () {
     fakeAsync((async) {
       final auth = _FakeAuth();
       final pendingA = Completer<UserCredential>();
+      final pendingB = Completer<UserCredential>();
       auth.onSignIn = (email, _) {
         if (email == 'a@church.org') {
           return pendingA.future.then((cred) {
+            auth.user = _FakeUser(uid: email, email: email);
+            return cred;
+          });
+        }
+        if (email == 'b@church.org') {
+          return pendingB.future.then((cred) {
             auth.user = _FakeUser(uid: email, email: email);
             return cred;
           });
@@ -574,23 +593,27 @@ void _testQueuedTimedOutSignInDoesNotStartLater() {
       async.elapse(const Duration(seconds: 15));
       expect(errA, isA<TimeoutException>());
 
+      // Retry B is called while A is still pending; B calls Firebase too and times out on slow network.
       repo.signIn('b@church.org', 'pwB').then((_) {}, onError: (Object e) {
         errB = e;
       });
+      async.flushMicrotasks();
+      expect(auth.signInCalls, ['a@church.org', 'b@church.org']);
       async.elapse(const Duration(seconds: 15));
       expect(errB, isA<TimeoutException>());
 
-      // A eventually fails late: B was already timed out and must not start.
-      pendingA.completeError(FirebaseAuthException(code: 'network-request-failed'));
-      async.flushMicrotasks();
-      expect(auth.signInCalls, ['a@church.org']);
-      expect(auth.signOutCalls, 0);
-
-      // A fresh sign-in C after A settled succeeds normally.
+      // Fresh sign-in C after B timed out succeeds even before pendingA/pendingB settle!
       var doneC = false;
       repo.signIn('c@church.org', 'pwC').then((_) => doneC = true);
       async.flushMicrotasks();
       expect(doneC, isTrue);
+      expect(auth.currentUser?.email, 'c@church.org');
+
+      // Stale A/B errors arriving later leave C's session untouched.
+      pendingA.completeError(FirebaseAuthException(code: 'network-request-failed'));
+      pendingB.completeError(FirebaseAuthException(code: 'network-request-failed'));
+      async.flushMicrotasks();
+      expect(auth.signOutCalls, 0);
       expect(auth.currentUser?.email, 'c@church.org');
       auth.authController.close();
     });
