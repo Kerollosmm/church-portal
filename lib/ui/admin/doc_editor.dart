@@ -18,11 +18,12 @@ import '../../domain/assistant_settings.dart'
     show
         AssistantFaq,
         AssistantLimits,
+        assistantStarterFaqTemplates,
         assistantTonePresets,
         countNonEmptyLines,
         formatAssistantInstructions,
         parseAssistantInstructions;
-import '../../domain/bidi.dart' show ltrIsolate, stripBidiMarks;
+import '../../domain/bidi.dart' show formatWesternBidi, ltrIsolate, stripBidiMarks;
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
     show BlockTypes, CustomPage, ListStyles, PageBlock, PageDonationData, PagePlacements, listBlockMaxItems;
@@ -4539,8 +4540,137 @@ class DocEditorState extends State<DocEditor> {
         childrenPadding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_hasAssistantFaqs && (g == FieldGroup.assistantFaqs || g == FieldGroup.assistantStyle))
+            _assistantBudgetMeter(context, group: g),
           if (g == FieldGroup.assistantStyle && _text.containsKey('instructions')) _tonePresetPicker(context),
           for (final f in fields) Padding(padding: const EdgeInsets.only(bottom: 12), child: _field(f)),
+        ],
+      ),
+    );
+  }
+
+  int _assistantPackedLength() {
+    final persona = _text['instructions']?.text ?? '';
+    final rows = _rows['faqs'] ?? const <_Row>[];
+    final faqs = [
+      for (final r in rows)
+        AssistantFaq(
+          question: r.text['q']?.text ?? '',
+          answer: r.text['a']?.text ?? '',
+        ),
+    ];
+    return formatAssistantInstructions(persona: persona, faqs: faqs).length;
+  }
+
+  Widget _assistantBudgetMeter(BuildContext context, {required FieldGroup group}) {
+    final listenables = <Listenable>[
+      ?_text['instructions'],
+      for (final r in _rows['faqs'] ?? const <_Row>[]) ...[?r.text['q'], ?r.text['a']],
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: ListenableBuilder(
+        listenable: Listenable.merge(listenables),
+        builder: (context, _) => _buildAssistantBudgetCard(context, group: group, used: _assistantPackedLength()),
+      ),
+    );
+  }
+
+  ({Color accent, Color bg, Color border, IconData icon}) _budgetStyle(
+    OccasionColors pal, {
+    required bool overLimit,
+    required bool approaching,
+  }) {
+    if (overLimit) {
+      return (
+        accent: pal.alert,
+        bg: pal.alert.withValues(alpha: 0.08),
+        border: pal.alert.withValues(alpha: 0.55),
+        icon: Icons.error_outline_rounded,
+      );
+    }
+    if (approaching) {
+      return (
+        accent: pal.goldText,
+        bg: pal.goldText.withValues(alpha: 0.1),
+        border: pal.goldText.withValues(alpha: 0.45),
+        icon: Icons.warning_amber_rounded,
+      );
+    }
+    return (
+      accent: pal.primary,
+      bg: pal.surfaceAlt,
+      border: pal.muted.withValues(alpha: 0.25),
+      icon: Icons.text_fields_rounded,
+    );
+  }
+
+  Widget _buildAssistantBudgetCard(BuildContext context, {required FieldGroup group, required int used}) {
+    const max = AssistantLimits.instructionsMax;
+    const warnAt = (max * 85) ~/ 100;
+    final overLimit = used > max;
+    final approaching = !overLimit && used >= warnAt;
+    final pal = context.pal;
+    final st = _budgetStyle(pal, overLimit: overLimit, approaching: approaching);
+    final countText = context.tr('assistantBudgetCount', {'count': formatWesternBidi('$used / $max')});
+    final warningText = overLimit
+        ? context.tr('assistantBudgetOver', {'n': formatWesternBidi('${used - max}')})
+        : (approaching ? context.tr('assistantBudgetApproaching') : null);
+    return Container(
+      key: Key('assistant-budget-${group.name}'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(color: st.bg, borderRadius: BorderRadius.circular(10), border: Border.all(color: st.border)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(st.icon, size: 16, color: st.accent),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      context.tr('assistantBudgetLabel'),
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: pal.ink),
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                countText,
+                key: Key('assistant-budget-count-${group.name}'),
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: st.accent),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: (used / max).clamp(0.0, 1.0),
+              minHeight: 6,
+              backgroundColor: pal.muted.withValues(alpha: 0.16),
+              valueColor: AlwaysStoppedAnimation<Color>(st.accent),
+            ),
+          ),
+          if (warningText != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              warningText,
+              key: Key('assistant-budget-warning-${group.name}'),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: overLimit ? FontWeight.w700 : FontWeight.w600,
+                color: st.accent,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -5044,6 +5174,7 @@ class DocEditorState extends State<DocEditor> {
             padding: const EdgeInsets.only(bottom: 10),
             child: Text(hint, style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
           ),
+        if (rows.isEmpty) _faqEmptyState(f, rows),
         LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 560;
@@ -5104,6 +5235,9 @@ class DocEditorState extends State<DocEditor> {
       key: Key('faq-a-$i'),
       controller: row.text['a'],
       focusNode: row.focusFor('a'),
+      minLines: 2,
+      maxLines: 5,
+      keyboardType: TextInputType.multiline,
       maxLength: aDef.effectiveMaxLength,
       decoration: InputDecoration(
         labelText: _label(aDef),
@@ -5148,6 +5282,67 @@ class DocEditorState extends State<DocEditor> {
           ),
           const SizedBox(height: 8),
           KeyedSubtree(key: row.keyFor('a'), child: aField),
+        ],
+      ),
+    );
+  }
+
+  void _addStarterFaq(FieldDef f, List<_Row> rows, AssistantFaq template) {
+    if (rows.length >= f.maxRows) return;
+    _flushPendingUndoDispose(hideSnack: true);
+    setState(() {
+      rows.add(_Row.from(f.subFields, {'q': template.question, 'a': template.answer}, _markDirty));
+      _markFieldEdited();
+    });
+  }
+
+  Widget _faqEmptyState(FieldDef f, List<_Row> rows) {
+    final pal = context.pal;
+    return Container(
+      key: const Key('faq-empty-state'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: pal.muted.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            context.tr('assistantFaqEmptyTitle'),
+            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: pal.ink),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            context.tr('assistantFaqEmptyHint'),
+            style: TextStyle(fontSize: 12.5, color: pal.muted),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            context.tr('assistantFaqStartersLabel'),
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pal.primary),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var i = 0; i < assistantStarterFaqTemplates.length; i++)
+                OutlinedButton.icon(
+                  key: Key('faq-starter-$i'),
+                  style: OutlinedButton.styleFrom(
+                    alignment: AlignmentDirectional.centerStart,
+                    minimumSize: const Size(48, 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
+                  icon: const Icon(Icons.add_circle_outline, size: 18),
+                  label: Text(assistantStarterFaqTemplates[i].question),
+                  onPressed: () => _addStarterFaq(f, rows, assistantStarterFaqTemplates[i]),
+                ),
+            ],
+          ),
         ],
       ),
     );

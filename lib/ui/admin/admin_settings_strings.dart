@@ -135,4 +135,30 @@ const Map<String, List<String>> adminSettingsStrings = {
     'تمت استعادة القسم وإظهار {n} عنصر. تم فصل {p} صفحة قسم عند الحذف ولا يُعاد ربطها تلقائيًا، ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
     'Restored section and showed {n} item(s). {p} section page(s) were detached during deletion and are not re-attached automatically; you can re-attach them manually if needed.',
   ],
+  // Assistant FAQ live combined budget meter & 1-tap Arabic starter templates
+  'assistantBudgetLabel': [
+    'المساحة المشتركة للأسئلة وأسلوب الرد',
+    'Shared FAQ & response style budget',
+  ],
+  'assistantBudgetCount': ['{count} حرف', '{count} chars'],
+  'assistantBudgetApproaching': [
+    'اقتربت من الحد الأقصى — اختصر الإجابات قليلًا لتجنب تعذّر الحفظ.',
+    'Approaching the limit — keep answers concise to avoid save errors.',
+  ],
+  'assistantBudgetOver': [
+    'تجاوزت الحد المسموح بـ {n} حرف — اختصر بعض الإجابات أو تعليمات أسلوب الرد قبل الحفظ.',
+    'Over the limit by {n} characters — trim some answers or style instructions before saving.',
+  ],
+  'assistantFaqEmptyTitle': [
+    'لا توجد أسئلة شائعة بعد',
+    'No FAQs added yet',
+  ],
+  'assistantFaqEmptyHint': [
+    'أضف أسئلة يكررها الزوار مع إجابات مختصرة، أو ابدأ بقالب جاهز وعدّله حسب كنيستك.',
+    'Add common visitor questions with concise answers, or start from a template and tailor it to your parish.',
+  ],
+  'assistantFaqStartersLabel': [
+    'قوالب جاهزة للإضافة بضغطة واحدة:',
+    'One-tap starter templates:',
+  ],
 };
