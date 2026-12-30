@@ -16,19 +16,17 @@ import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
 import 'admin_form_draft.dart';
 import 'admin_schedule_boundaries.dart' show SeasonPresetBoundaryTimer;
+import 'admin_section_card.dart';
 import 'admin_strings.dart';
 import 'admin_validation_feedback.dart';
 import 'admin_validators.dart';
 import 'admin_visibility_ui.dart';
-import 'confirm_named.dart';
 import 'features_doc_shell.dart';
+import 'features_editor_shared.dart';
 import 'features_home_anchors.dart';
 import 'responsive_layout.dart';
 import 'save_diff.dart';
-import 'screen_header.dart';
 import 'state_switch.dart';
-import 'unsaved_bar.dart';
-import 'unsaved_guard.dart';
 
 /// Section on/off switches, home layout, unified Hero (including `heroImageUrl`
 /// from `settings/church`), daily verse, page headers, and footer.
@@ -351,8 +349,7 @@ class FeaturesEditor extends StatefulWidget {
 }
 
 class FeaturesEditorState extends State<FeaturesEditor>
-    with SingleTickerProviderStateMixin
-    implements FeaturesDomainEditorState, AdminFormDraftClearable {
+    with SingleTickerProviderStateMixin, FeaturesEditorMixin<FeaturesEditor> {
   late final TabController _tabs = TabController(length: 3, vsync: this);
   int? _pendingValidationTab;
   late FeatureSettings f = widget.initial;
@@ -391,18 +388,10 @@ class FeaturesEditorState extends State<FeaturesEditor>
   final Map<String, ExpansibleController> _pageCtl = {
     for (final p in CustomizablePages.all) p: ExpansibleController(),
   };
-  final _formKey = GlobalKey<FormState>();
-  final _scroll = ScrollController();
   final Map<String, GlobalKey> _fieldKeys = {};
   final Map<String, FocusNode> _focusNodes = {};
   late FeatureSettings _savedBaseline = widget.initial;
   String? _pendingHeroImageUrl;
-  bool _dirty = false;
-  bool _saving = false;
-  bool _pendingReset = false;
-  bool _showErrorSummary = false;
-  AdminActionGuard? _ownedGuard;
-  AdminActionGuard? _listenedGuard;
   late final AdminFormDraftHelper _draftHelper;
   late final SeasonPresetBoundaryTimer _presetBoundaryTimer = SeasonPresetBoundaryTimer(
     onBoundary: () {
@@ -412,24 +401,16 @@ class FeaturesEditorState extends State<FeaturesEditor>
     },
   );
 
+  @override
+  AdminActionGuard? get externalActionGuard => widget.actionGuard;
+
+  @override
+  VoidCallback? get onEditorClean => widget.onClean;
+
   DateTime _nowCairo() => widget.now == null ? CairoTime.now() : CairoTime.fromInstant(widget.now!());
 
   void _syncPresetBoundaryTimer() {
     _presetBoundaryTimer.sync(f.seasonPreset, _nowCairo().toUtc());
-  }
-
-  AdminActionGuard get _guard => widget.actionGuard ?? (_ownedGuard ??= AdminActionGuard());
-
-  void _onGuardChanged() {
-    if (mounted) setState(() {});
-  }
-
-  void _bindGuard() {
-    final next = _guard;
-    if (identical(next, _listenedGuard)) return;
-    _listenedGuard?.removeListener(_onGuardChanged);
-    _listenedGuard = next;
-    next.addListener(_onGuardChanged);
   }
 
   Map<String, dynamic> _collectDraftValues() {
@@ -485,22 +466,21 @@ class FeaturesEditorState extends State<FeaturesEditor>
         e.value.text = (header[e.key] as String?) ?? '';
       }
     }
-    _showErrorSummary = false;
-    _dirty = _computeDirty(f);
+    showErrorSummary = false;
+    dirty = _computeDirty(f);
   }
 
   @override
   void initState() {
     super.initState();
     _tabs.addListener(_onTabChanged);
-    _bindGuard();
     _draftHelper = AdminFormDraftHelper(
       formId: 'features_editor',
       store: widget.draftStore,
       draftUid: widget.draftUid,
       isMounted: () => mounted,
-      isDirty: () => _dirty,
-      isSaving: () => _saving,
+      isDirty: () => dirty,
+      isSaving: () => saving,
       collect: _collectDraftValues,
       onRestore: _applyRestoredDraft,
       onChanged: () {
@@ -509,13 +489,6 @@ class FeaturesEditorState extends State<FeaturesEditor>
     )..init();
     _syncPresetBoundaryTimer();
   }
-
-  /// Unsaved local edits.
-  @override
-  bool get dirty => _dirty;
-
-  @override
-  bool get saving => _saving;
 
   @override
   void clearDraft() => _draftHelper.clear();
@@ -535,13 +508,10 @@ class FeaturesEditorState extends State<FeaturesEditor>
   @override
   void didUpdateWidget(covariant FeaturesEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.actionGuard != oldWidget.actionGuard) {
-      _bindGuard();
-    }
     final nextHero = widget.initialHeroImageUrl.trim();
     final prevHero = oldWidget.initialHeroImageUrl.trim();
     if (nextHero != prevHero || _pendingHeroImageUrl != null) {
-      if (!_dirty && !_saving) {
+      if (!dirty && !saving) {
         _pendingHeroImageUrl = null;
         if (nextHero != _savedHeroImageUrl) {
           _savedHeroImageUrl = nextHero;
@@ -558,11 +528,8 @@ class FeaturesEditorState extends State<FeaturesEditor>
   void dispose() {
     _tabs.removeListener(_onTabChanged);
     _tabs.dispose();
-    _scroll.dispose();
     _presetBoundaryTimer.cancel();
     _draftHelper.dispose();
-    _listenedGuard?.removeListener(_onGuardChanged);
-    _ownedGuard?.dispose();
     for (final c in [..._t.values, for (final m in _pages.values) ...m.values, ..._pageCtl.values, ..._focusNodes.values]) {
       c.dispose();
     }
@@ -646,46 +613,38 @@ class FeaturesEditorState extends State<FeaturesEditor>
       _tabs.index = targetTab;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        jumpToAdminFormError(
-          item,
-          isMounted: () => mounted,
-          onAfterReveal: () => _formKey.currentState?.validate(),
-        );
+        jumpToFormError(item);
       });
       return;
     }
-    jumpToAdminFormError(
-      item,
-      isMounted: () => mounted,
-      onAfterReveal: () => _formKey.currentState?.validate(),
-    );
+    jumpToFormError(item);
   }
 
   void _set(FeatureSettings next) {
-    final wasDirty = _dirty;
+    final wasDirty = dirty;
     setState(() {
       f = next;
-      _dirty = _computeDirty(next);
-      if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
-      if (_showErrorSummary && _collectErrors(context).isEmpty) _showErrorSummary = false;
+      dirty = _computeDirty(next);
+      if (!dirty && !saving) _reconcilePendingHeroImageUrl();
+      if (showErrorSummary && _collectErrors(context).isEmpty) showErrorSummary = false;
     });
     _draftHelper.scheduleSave();
-    if (wasDirty && !_dirty && !_saving) {
+    if (wasDirty && !dirty && !saving) {
       widget.onClean?.call();
     }
   }
 
   void _onFieldChanged(String _) {
     final nextDirty = _computeDirty(f);
-    final clearSummary = _showErrorSummary && _collectErrors(context).isEmpty;
-    if (nextDirty != _dirty || clearSummary || _showErrorSummary) {
-      final becameClean = _dirty && !nextDirty;
+    final clearSummary = showErrorSummary && _collectErrors(context).isEmpty;
+    if (nextDirty != dirty || clearSummary || showErrorSummary) {
+      final becameClean = dirty && !nextDirty;
       setState(() {
-        _dirty = nextDirty;
-        if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
-        if (clearSummary) _showErrorSummary = false;
+        dirty = nextDirty;
+        if (!dirty && !saving) _reconcilePendingHeroImageUrl();
+        if (clearSummary) showErrorSummary = false;
       });
-      if (becameClean && !_saving) {
+      if (becameClean && !saving) {
         widget.onClean?.call();
       }
     }
@@ -763,7 +722,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
     _pendingValidationTab = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _formKey.currentState?.validate();
+      formKey.currentState?.validate();
       if (target == 2) _openInvalidPages();
     });
   }
@@ -771,46 +730,31 @@ class FeaturesEditorState extends State<FeaturesEditor>
   int? _firstInvalidTab(List<AdminFormErrorItem> errors) =>
       errors.isEmpty ? null : _tabForErrorId(errors.first.id);
 
-  Future<void> _save() => _guard.runExclusive(() async {
-        if (_saving) return;
-        final errors = _collectErrors(context);
-        final formValid = _formKey.currentState?.validate() ?? true;
-        final invalidTab = _firstInvalidTab(errors);
-        if (!formValid || errors.isNotEmpty || invalidTab != null) {
-          final targetTab = invalidTab ?? _tabs.index;
+  Future<void> _save() {
+    final nextHeroImageUrl = _currentHeroImageUrl;
+    return saveEdits(
+      FeaturesEditorSaveConfig(
+        collectErrors: _collectErrors,
+        onValidationFailed: (errors) {
+          final targetTab = _firstInvalidTab(errors) ?? _tabs.index;
           if (_tabs.index != targetTab) {
             _pendingValidationTab = targetTab;
             _tabs.animateTo(targetTab);
           } else if (targetTab == 2) {
             _openInvalidPages();
           }
-          setState(() => _showErrorSummary = true);
-          scrollAdminFormToTop(_scroll);
-          return;
-        }
-        if (_showErrorSummary) setState(() => _showErrorSummary = false);
-        final collected = collect();
-        final nextHeroImageUrl = _currentHeroImageUrl;
-        final diff = buildFeaturesSaveDiffRows(
+        },
+        buildDiff: (context, collected) => buildFeaturesSaveDiffRows(
           _savedBaseline,
           collected,
           isAr: context.isAr,
           tr: context.tr,
           beforeHeroImageUrl: _savedHeroImageUrl,
           afterHeroImageUrl: nextHeroImageUrl,
-        );
-        if (diff.isNotEmpty) {
-          final confirmed = await confirmSaveDiff(context, diff);
-          if (!confirmed || !mounted) return;
-        }
-        final messenger = ScaffoldMessenger.of(context);
-        final ok = context.tr('saved');
-        final failed = context.tr('saveFailed', {'e': '{e}'});
-        final isAr = context.isAr;
-        final featuresChanged = !sameValue(collected.toMap(), _savedBaseline.toMap());
-        final heroImageChanged = nextHeroImageUrl != _savedHeroImageUrl;
-        setState(() => _saving = true);
-        try {
+        ),
+        performSave: (collected) async {
+          final featuresChanged = !sameValue(collected.toMap(), _savedBaseline.toMap());
+          final heroImageChanged = nextHeroImageUrl != _savedHeroImageUrl;
           if (featuresChanged || widget.onSaveHeroImage == null) {
             await widget.onSave(collected);
             _savedBaseline = collected;
@@ -821,98 +765,36 @@ class FeaturesEditorState extends State<FeaturesEditor>
             _savedHeroImageUrl = nextHeroImageUrl;
             _pendingHeroImageUrl = null;
           }
-          if (mounted) _draftHelper.clear();
-          messenger.showSnackBar(SnackBar(content: Text(ok)));
-          if (mounted) {
-            setState(() {
-              _dirty = _computeDirty(f);
-            });
-          }
-        } catch (e) {
-          messenger.showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
-          if (mounted) {
-            setState(() {
-              _dirty = _computeDirty(f);
-            });
-          }
-        } finally {
-          if (mounted) {
-            final shouldReconcile = !_pendingReset && !_dirty;
-            setState(() {
-              _saving = false;
-              if (shouldReconcile) _reconcilePendingHeroImageUrl();
-            });
-            if (_pendingReset) {
-              _pendingReset = false;
-              _resetForm();
-            } else if (!_dirty) {
-              widget.onClean?.call();
-            }
-          }
-        }
-      });
-
-  void _resetForm() {
-    if (_saving) {
-      _pendingReset = true;
-      return;
-    }
-    _draftHelper.clear();
-    setState(() {
-      f = _savedBaseline;
-      _reconcilePendingHeroImageUrl();
-      _t['heroTitleAr']!.text = _savedBaseline.heroTitleAr;
-      _t['heroTitleEn']!.text = _savedBaseline.heroTitleEn;
-      _t['heroSubtitleAr']!.text = _savedBaseline.heroSubtitleAr;
-      _t['heroSubtitleEn']!.text = _savedBaseline.heroSubtitleEn;
-      _t['heroImageUrl']!.text = _savedHeroImageUrl;
-      _t['footerNoteAr']!.text = _savedBaseline.footer.noteAr;
-      _t['footerNoteEn']!.text = _savedBaseline.footer.noteEn;
-      _t['verseTextAr']!.text = _savedBaseline.dailyVerse.textAr;
-      _t['verseRefAr']!.text = _savedBaseline.dailyVerse.refAr;
-      _t['verseTextEn']!.text = _savedBaseline.dailyVerse.textEn;
-      _t['verseRefEn']!.text = _savedBaseline.dailyVerse.refEn;
-      for (final p in CustomizablePages.all) {
-        final header = _savedBaseline.pageHeader(p).toMap();
-        for (final e in _pages[p]!.entries) {
-          e.value.text = (header[e.key] as String?) ?? '';
-        }
-      }
-      _showErrorSummary = false;
-      _dirty = false;
-    });
-    widget.onClean?.call();
+        },
+        onSaveSuccess: (_) => dirty = _computeDirty(f),
+        onSaveError: () => dirty = _computeDirty(f),
+        onCleanAfterSave: _reconcilePendingHeroImageUrl,
+      ),
+    );
   }
 
-  Future<void> _cancelEdits() => _guard.runExclusive(() async {
-        final discard = await confirmDiscardChanges(context);
-        if (!discard || !mounted) return;
-        _resetForm();
-      });
-
-  Widget _card(String title, IconData icon, List<Widget> children, {String? hint}) => Card(
-        margin: const EdgeInsets.only(bottom: 14),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Icon(icon, color: context.pal.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(title,
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: context.pal.primary)),
-              ),
-            ]),
-            if (hint != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(hint, style: TextStyle(color: context.pal.muted, fontSize: 12.5)),
-              ),
-            const SizedBox(height: 8),
-            ...children,
-          ]),
-        ),
-      );
+  @override
+  void applyFormReset() {
+    f = _savedBaseline;
+    _reconcilePendingHeroImageUrl();
+    _t['heroTitleAr']!.text = _savedBaseline.heroTitleAr;
+    _t['heroTitleEn']!.text = _savedBaseline.heroTitleEn;
+    _t['heroSubtitleAr']!.text = _savedBaseline.heroSubtitleAr;
+    _t['heroSubtitleEn']!.text = _savedBaseline.heroSubtitleEn;
+    _t['heroImageUrl']!.text = _savedHeroImageUrl;
+    _t['footerNoteAr']!.text = _savedBaseline.footer.noteAr;
+    _t['footerNoteEn']!.text = _savedBaseline.footer.noteEn;
+    _t['verseTextAr']!.text = _savedBaseline.dailyVerse.textAr;
+    _t['verseRefAr']!.text = _savedBaseline.dailyVerse.refAr;
+    _t['verseTextEn']!.text = _savedBaseline.dailyVerse.textEn;
+    _t['verseRefEn']!.text = _savedBaseline.dailyVerse.refEn;
+    for (final p in CustomizablePages.all) {
+      final header = _savedBaseline.pageHeader(p).toMap();
+      for (final e in _pages[p]!.entries) {
+        e.value.text = (header[e.key] as String?) ?? '';
+      }
+    }
+  }
 
   Widget _text(String key, String label,
           {int maxLength = 300,
@@ -1026,73 +908,11 @@ class FeaturesEditorState extends State<FeaturesEditor>
     );
   }
 
-  Widget _buildHeader(BuildContext context, List<AdminFormErrorItem> summaryErrors) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            AdminScreenHeader(
-              title: context.tr('featuresAndHome'),
-              help: context.tr('help_features'),
-              padding: const EdgeInsets.only(bottom: 12),
-            ),
-            if (!widget.exists)
-              Card(
-                color: context.pal.surfaceAlt,
-                margin: const EdgeInsets.only(bottom: 14),
-                child: ListTile(
-                  leading: Icon(Icons.info_outline, color: context.pal.primary),
-                  title: Text(context.tr('featuresDefaultsNote')),
-                ),
-              ),
-            if (widget.updatedAt != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Text(
-                  context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(widget.updatedAt!)), 'u': ltrIsolate(widget.updatedBy)}),
-                  style: TextStyle(color: context.pal.muted, fontSize: 12),
-                ),
-              ),
-            if (widget.canRevert && widget.onRevert != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      key: const Key('editor-revert-last-save'),
-                      onPressed: (_saving || widget.reverting || _guard.isBusy) ? null : widget.onRevert,
-                      icon: widget.reverting
-                          ? const SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.settings_backup_restore_rounded),
-                      label: Text(context.tr(widget.reverting ? 'reverting' : 'revertLastSave')),
-                    ),
-                  ],
-                ),
-              ),
-            if (_draftHelper.hasPendingDraft)
-              AdminDraftRestoreBanner(
-                enabled: !_saving,
-                onRestore: _draftHelper.restorePending,
-                onDiscard: _draftHelper.discardPending,
-              ),
-            if (summaryErrors.isNotEmpty)
-              AdminErrorSummaryBanner(
-                errors: summaryErrors,
-                onSelect: _jumpToError,
-              ),
-          ],
-        ),
-      );
-
-  Widget _sectionsCard(BuildContext context, FeatureSettings effective, DateTime nowCairo) => _card(
-        context.tr('sectionsTitle'),
-        Icons.toggle_on_outlined,
-        [
+  Widget _sectionsCard(BuildContext context, FeatureSettings effective, DateTime nowCairo) => AdminSectionCard(
+        title: context.tr('sectionsTitle'),
+        icon: Icons.toggle_on_outlined,
+        hint: context.tr('sectionsHint'),
+        children: [
           Wrap(spacing: 8, children: [
             TextButton(
               onPressed: () => _set(f.copyWith(
@@ -1143,13 +963,13 @@ class FeaturesEditorState extends State<FeaturesEditor>
               onChanged: (v) => _set(f.copyWith(englishEnabled: v)),
             ),
         ],
-        hint: context.tr('sectionsHint'),
       );
 
-  Widget _homeLayoutCard(BuildContext context, List<String> order) => _card(
-        context.tr('homeLayout'),
-        Icons.dashboard_customize_outlined,
-        [
+  Widget _homeLayoutCard(BuildContext context, List<String> order) => AdminSectionCard(
+        title: context.tr('homeLayout'),
+        icon: Icons.dashboard_customize_outlined,
+        hint: context.tr('homeLayoutHint'),
+        children: [
           HomeAnchorTile(
             onOpen: widget.onOpen,
             spec: HomeAnchorSpec(
@@ -1175,13 +995,13 @@ class FeaturesEditorState extends State<FeaturesEditor>
           Divider(height: 16, color: context.pal.hairline),
           HomeDiscoveryAnchors(settings: f, onOpen: widget.onOpen),
         ],
-        hint: context.tr('homeLayoutHint'),
       );
 
-  Widget _heroCard(BuildContext context) => _card(
-        context.tr('heroCardTitle'),
-        Icons.title_rounded,
-        [
+  Widget _heroCard(BuildContext context) => AdminSectionCard(
+        title: context.tr('heroCardTitle'),
+        icon: Icons.title_rounded,
+        hint: context.tr('heroTextsHint'),
+        children: [
           _text('heroTitleAr', context.tr('heroTitleAr'), maxLength: 200),
           if (f.englishEnabled) _text('heroTitleEn', context.tr('heroTitleEn'), maxLength: 200),
           _text('heroSubtitleAr', context.tr('heroSubtitleAr'), maxLength: 300),
@@ -1208,13 +1028,13 @@ class FeaturesEditorState extends State<FeaturesEditor>
             onChanged: (v) => _set(f.copyWith(heroShowAddress: v)),
           ),
         ],
-        hint: context.tr('heroTextsHint'),
       );
 
-  Widget _dailyVerseCard(BuildContext context) => _card(
-        context.tr('dailyVerseTitle'),
-        Icons.menu_book_rounded,
-        [
+  Widget _dailyVerseCard(BuildContext context) => AdminSectionCard(
+        title: context.tr('dailyVerseTitle'),
+        icon: Icons.menu_book_rounded,
+        hint: context.tr('dailyVerseHint'),
+        children: [
           AdminStateSwitch(
             key: const ValueKey('features-dailyVerse-enabled'),
             contentPadding: const EdgeInsetsDirectional.only(start: 4),
@@ -1246,20 +1066,20 @@ class FeaturesEditorState extends State<FeaturesEditor>
             ],
           ],
         ],
-        hint: context.tr('dailyVerseHint'),
       );
 
-  Widget _pageHeadersCard(BuildContext context) => _card(
-        context.tr('pageHeadersTitle'),
-        Icons.view_headline_rounded,
-        [for (final p in CustomizablePages.all) _pageTile(context, p)],
+  Widget _pageHeadersCard(BuildContext context) => AdminSectionCard(
+        title: context.tr('pageHeadersTitle'),
+        icon: Icons.view_headline_rounded,
         hint: context.tr('pageHeadersHint'),
+        children: [for (final p in CustomizablePages.all) _pageTile(context, p)],
       );
 
-  Widget _footerCard(BuildContext context) => _card(
-        context.tr('footerTitle'),
-        Icons.call_to_action_outlined,
-        [
+  Widget _footerCard(BuildContext context) => AdminSectionCard(
+        title: context.tr('footerTitle'),
+        icon: Icons.call_to_action_outlined,
+        hint: context.tr('footerHint'),
+        children: [
           for (final (k, label, v, set) in [
             ('showPhones', 'footerShowPhones', f.footer.showPhones, (bool v) => _setFooter(showPhones: v)),
             ('showSocials', 'footerShowSocials', f.footer.showSocials, (bool v) => _setFooter(showSocials: v)),
@@ -1285,7 +1105,6 @@ class FeaturesEditorState extends State<FeaturesEditor>
             _text('footerNoteEn', context.tr('footerNoteEn'),
                 maxLength: footerNoteMax, fieldKey: const ValueKey('footer-noteEn'), lines: 2),
         ],
-        hint: context.tr('footerHint'),
       );
 
   Widget _tabList(List<Widget> children) => AdminKeepAliveTab(
@@ -1301,56 +1120,56 @@ class FeaturesEditorState extends State<FeaturesEditor>
     final nowCairo = _nowCairo();
     final effective = f.effectiveAt(nowCairo);
     final order = f.homeOrder;
-    final summaryErrors = _showErrorSummary ? _collectErrors(context) : const <AdminFormErrorItem>[];
-    return UnsavedGuard(
-      dirty: _dirty,
-      handlePop: false,
-      onBrowserBackDiscard: _resetForm,
-      child: Scaffold(
-        backgroundColor: context.pal.background,
-        bottomNavigationBar: UnsavedBar(
-          dirty: _dirty,
-          saving: _saving || widget.reverting,
-          disabled: _guard.isBusy,
-          saveKey: const Key('features-save'),
-          onSave: _save,
-          onCancel: _cancelEdits,
-        ),
-        body: Form(
-          key: _formKey,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 820),
-              child: NestedScrollView(
-                controller: _scroll,
-                headerSliverBuilder: (context, _) => [
-                  SliverToBoxAdapter(child: _buildHeader(context, summaryErrors)),
-                  adminPinnedTabBarHeader(
-                    context,
-                    controller: _tabs,
-                    backgroundColor: context.pal.surface,
-                    labelColor: context.pal.primary,
-                    unselectedLabelColor: context.pal.muted,
-                    indicatorColor: context.pal.goldText,
-                    tabs: [
-                      AdminTabSpec(const ValueKey('features-tab-sections'), context.tr('featuresTabSections')),
-                      AdminTabSpec(const ValueKey('features-tab-hero'), context.tr('featuresTabHeroVerse')),
-                      AdminTabSpec(const ValueKey('features-tab-pages'), context.tr('featuresTabPagesFooter')),
-                    ],
-                  ),
-                ],
-                body: TabBarView(
-                  controller: _tabs,
-                  children: [
-                    _tabList([_sectionsCard(context, effective, nowCairo), _homeLayoutCard(context, order)]),
-                    _tabList([_heroCard(context), _dailyVerseCard(context)]),
-                    _tabList([_pageHeadersCard(context), _footerCard(context)]),
-                  ],
-                ),
+    final summaryErrors = showErrorSummary ? _collectErrors(context) : const <AdminFormErrorItem>[];
+    return FeaturesEditorScaffold(
+      dirty: dirty,
+      saving: saving,
+      busy: actionGuard.isBusy,
+      formKey: formKey,
+      scrollController: scrollController,
+      title: context.tr('featuresAndHome'),
+      help: context.tr('help_features'),
+      updatedAt: widget.updatedAt,
+      updatedBy: widget.updatedBy,
+      canRevert: widget.canRevert,
+      reverting: widget.reverting,
+      onRevert: widget.onRevert,
+      leadingBanner: !widget.exists
+          ? Card(
+              color: context.pal.surfaceAlt,
+              margin: const EdgeInsets.only(bottom: 14),
+              child: ListTile(
+                leading: Icon(Icons.info_outline, color: context.pal.primary),
+                title: Text(context.tr('featuresDefaultsNote')),
               ),
-            ),
-          ),
-        ),
+            )
+          : null,
+      draftHelper: _draftHelper,
+      summaryErrors: summaryErrors,
+      onSelectError: _jumpToError,
+      onSave: _save,
+      onCancel: cancelEdits,
+      onBrowserBackDiscard: resetForm,
+      pinnedHeaderSliver: adminPinnedTabBarHeader(
+        context,
+        controller: _tabs,
+        backgroundColor: context.pal.surface,
+        labelColor: context.pal.primary,
+        unselectedLabelColor: context.pal.muted,
+        indicatorColor: context.pal.goldText,
+        tabs: [
+          AdminTabSpec(const ValueKey('features-tab-sections'), context.tr('featuresTabSections')),
+          AdminTabSpec(const ValueKey('features-tab-hero'), context.tr('featuresTabHeroVerse')),
+          AdminTabSpec(const ValueKey('features-tab-pages'), context.tr('featuresTabPagesFooter')),
+        ],
+      ),
+      tabBody: TabBarView(
+        controller: _tabs,
+        children: [
+          _tabList([_sectionsCard(context, effective, nowCairo), _homeLayoutCard(context, order)]),
+          _tabList([_heroCard(context), _dailyVerseCard(context)]),
+          _tabList([_pageHeadersCard(context), _footerCard(context)]),
+        ],
       ),
     );
   }
@@ -1387,18 +1206,18 @@ class FeaturesEditorState extends State<FeaturesEditor>
                 child: TextButton.icon(
                   key: ValueKey('pageReset-$p'),
                   onPressed: () {
-                    final wasDirty = _dirty;
+                    final wasDirty = dirty;
                     setState(() {
                       for (final e in ctrls.entries) {
                         if (f.englishEnabled || !e.key.endsWith('En')) {
                           e.value.clear();
                         }
                       }
-                      _dirty = _computeDirty(f);
-                      if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
-                      if (_showErrorSummary && _collectErrors(context).isEmpty) _showErrorSummary = false;
+                      dirty = _computeDirty(f);
+                      if (!dirty && !saving) _reconcilePendingHeroImageUrl();
+                      if (showErrorSummary && _collectErrors(context).isEmpty) showErrorSummary = false;
                     });
-                    if (wasDirty && !_dirty && !_saving) {
+                    if (wasDirty && !dirty && !saving) {
                       widget.onClean?.call();
                     }
                     _draftHelper.scheduleSave();
