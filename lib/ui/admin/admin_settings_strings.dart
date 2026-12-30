@@ -80,4 +80,29 @@ const Map<String, List<String>> adminSettingsStrings = {
   'labelEn': ['الاسم (إنجليزي)', 'Name (English)'],
   'imageTooLarge': ['الصورة كبيرة جدًا حتى بعد الضغط (الحد 700 ك.ب)', 'Image too large even after compression (limit 700 KB)'],
   'imageEmpty': ['ملف فارغ', 'Empty file'],
+  // Targeted undo, admin expiry confirmation, and category trash restore notices
+  'imageRemovedUndo': ['تمت إزالة الصورة', 'Image removed'],
+  'galleryPhotoRemovedUndo': ['تمت إزالة الصورة من المعرض', 'Photo removed from gallery'],
+  'faqRemovedUndo': ['تم حذف السؤال', 'Question removed'],
+  'spPrayerRemovedUndo': ['تم حذف الصلاة من البرنامج', 'Prayer removed from schedule'],
+  'confirmClearAdminExpiry': [
+    'إزالة تاريخ انتهاء صلاحية هذا المشرف؟ ستصبح صلاحيته دائمة حتى يتم إيقافها أو إزالتها يدويًا.',
+    'Clear this admin\'s expiry date? Their access will remain permanent until manually paused or removed.',
+  ],
+  'catRestoredPagesNotice': [
+    'تمت استعادة القسم. أي صفحات قسم كانت مرتبطة به تبقى كروابط مستقلة ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
+    'Section restored. Any previously linked section pages remain standalone link pages and can be re-attached manually if needed.',
+  ],
+  'catRestoredWithDetachedPages': [
+    'تمت استعادة القسم. تبقى {p} صفحة قسم مرتبطة سابقًا كروابط مستقلة ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
+    'Section restored. {p} previously linked section page(s) remain standalone link pages and can be re-attached manually if needed.',
+  ],
+  'catRestoredWithItemsAndPagesNotice': [
+    'تمت استعادة القسم وإظهار {n} عنصر. أي صفحات قسم كانت مرتبطة به تبقى كروابط مستقلة ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
+    'Restored section and showed {n} item(s). Any previously linked section pages remain standalone link pages and can be re-attached manually if needed.',
+  ],
+  'catRestoredWithItemsAndDetachedPages': [
+    'تمت استعادة القسم وإظهار {n} عنصر. تبقى {p} صفحة قسم مرتبطة سابقًا كروابط مستقلة ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
+    'Restored section and showed {n} item(s). {p} previously linked section page(s) remain standalone link pages and can be re-attached manually if needed.',
+  ],
 };
