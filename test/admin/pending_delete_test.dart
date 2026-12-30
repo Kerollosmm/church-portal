@@ -17,10 +17,12 @@ import 'package:church_portal/ui/admin/pending_delete.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'admin_test_helpers.dart';
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
+  setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('PendingDelete', () {
     test('schedule, undo within window, expiry and dispose', () async {

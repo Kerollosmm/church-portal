@@ -131,6 +131,10 @@ const Map<String, List<String>> adminSettingsStrings = {
     'تمت استعادة القسم، لكن تعذّر استعادة بعض العناصر أو الصفحات: {e}',
     'Section restored, but some items or pages could not be restored: {e}',
   ],
+  'catRetryRecovery': [
+    'استكمال الاستعادة',
+    'Retry recovery',
+  ],
   'catRestoredPagesNotice': [
     'تمت استعادة القسم. أي صفحات قسم فُصلت عند الحذف لا يُعاد ربطها تلقائيًا ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
     'Section restored. Any section pages detached during deletion are not re-attached automatically and can be re-attached manually if needed.',

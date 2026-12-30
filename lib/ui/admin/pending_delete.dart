@@ -340,6 +340,9 @@ class SoftDeleteUndo {
   /// Optional hook invoked after one or more pending soft-deletes are
   /// successfully rolled back by the 10-second Undo action.
   final void Function(String collection, List<String> ids)? onUndoSuccess;
+  /// Optional hook invoked when soft-delete `deletedAt` timestamps are
+  /// assigned (or renewed while queued/batched) for pending items.
+  final void Function(String collection, Map<String, DateTime> deletedAtById)? onDeletedAtAssigned;
 
   final Map<String, _UndoEntry> _entries = {};
   final Map<String, DateTime> _pendingDeletedAt = {};
@@ -365,6 +368,7 @@ class SoftDeleteUndo {
     this.removeMedia = true,
     this.undoConflict,
     this.onUndoSuccess,
+    this.onDeletedAtAssigned,
     Duration window = const Duration(seconds: 10),
   }) : _pending = PendingDelete(window: window);
 
@@ -732,6 +736,7 @@ class SoftDeleteUndo {
     }
 
     final batchIds = [for (final item in batchItems) item.doc.id];
+    onDeletedAtAssigned?.call(collection, {for (final id in batchIds) id: deleteNow});
     final batchIdSet = batchIds.toSet();
     final priorPending = [
       for (final entry in _entries.entries.toList())
@@ -936,6 +941,7 @@ class SoftDeleteUndo {
         try {
           await p.info.repo.update(p.info.collection, p.id, {'deletedAt': deleteNow});
           renewed = true;
+          onDeletedAtAssigned?.call(p.info.collection, {p.id: deleteNow});
         } catch (_) {}
         if (!isMounted()) return priorWritten || renewed;
         if (_gen[p.id] == priorGen) {
@@ -1063,6 +1069,7 @@ class SoftDeleteUndo {
         try {
           await info.repo.update(info.collection, pid, {'deletedAt': renewedAt});
           renewed = true;
+          onDeletedAtAssigned?.call(info.collection, {pid: renewedAt});
         } catch (_) {}
         if (!isMounted()) return priorWritten || renewed;
         if (_gen[pid] == gen) {

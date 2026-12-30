@@ -14,6 +14,12 @@ import '../../domain/models.dart';
 /// adding extra fields to Firestore `categories/{id}` documents.
 class CategoryTrashManifestStore {
   static const storageKey = 'church_portal_cat_trash_manifests_v1';
+  static const CategoryTrashManifest empty = (
+    hiddenEntryIds: null,
+    unlinkedPageIds: null,
+    deletedAtMs: null,
+    pendingRecovery: false,
+  );
 
   final Future<SharedPreferences> Function() _loadPrefs;
   final DateTime Function() _now;
@@ -71,8 +77,15 @@ class CategoryTrashManifestStore {
     }
   }
 
-  /// Eagerly loads persisted manifests into the in-memory cache so subsequent
-  /// [readCached] calls during Trash restore complete synchronously.
+  bool _matchesExpectedDeletion(CategoryTrashManifest manifest, DateTime? expectedDeletedAt) {
+    if (expectedDeletedAt == null) return true;
+    final recordedMs = manifest.deletedAtMs;
+    if (recordedMs == null) return false;
+    return recordedMs == expectedDeletedAt.toUtc().millisecondsSinceEpoch;
+  }
+
+  /// Eagerly loads persisted manifests into the in-memory cache so UI helpers
+  /// such as [pendingRecoveryCategoryIds] reflect persisted state after reload.
   Future<void> preload() => _serialized(() async {
         try {
           final sp = await _prefs();
@@ -80,48 +93,93 @@ class CategoryTrashManifestStore {
         } catch (_) {}
       });
 
+  /// Returns category IDs in the preloaded cache that have unfinished child
+  /// recovery after a failed restore batch.
+  Set<String> pendingRecoveryCategoryIds() {
+    final cache = _cache;
+    if (cache == null || cache.isEmpty) return const {};
+    final cutoffMs = _now().toUtc().subtract(retention).millisecondsSinceEpoch;
+    final out = <String>{};
+    for (final entry in cache.entries) {
+      final savedAtMs = entry.value[CategoryTrashManifestFields.savedAtMs];
+      if (savedAtMs is num && savedAtMs.toInt() < cutoffMs) continue;
+      if (entry.value[CategoryTrashManifestFields.pendingRecovery] == true) {
+        out.add(entry.key);
+      }
+    }
+    return out;
+  }
+
   /// Synchronously reads the manifest for [categoryId] from the preloaded
-  /// cache, returning `null` sets if absent, expired, or not yet preloaded.
-  CategoryTrashManifest readCached(String categoryId) {
+  /// cache, returning [empty] if absent, expired, not yet preloaded, or (when
+  /// [expectedDeletedAt] is supplied) recorded for a different deletion.
+  CategoryTrashManifest readCached(String categoryId, {DateTime? expectedDeletedAt}) {
     final entry = _cache?[categoryId];
-    if (entry == null) return (hiddenEntryIds: null, unlinkedPageIds: null);
+    if (entry == null) return empty;
     final savedAtMs = entry[CategoryTrashManifestFields.savedAtMs];
     final cutoffMs = _now().toUtc().subtract(retention).millisecondsSinceEpoch;
     if (savedAtMs is num && savedAtMs.toInt() < cutoffMs) {
       _cache?.remove(categoryId);
-      return (hiddenEntryIds: null, unlinkedPageIds: null);
+      return empty;
     }
-    return parseCategoryTrashManifest(entry);
+    final parsed = parseCategoryTrashManifest(entry);
+    if (!_matchesExpectedDeletion(parsed, expectedDeletedAt)) return empty;
+    return parsed;
   }
 
-  /// Loads the persisted manifest for [categoryId], or a `null`-field manifest
-  /// if absent, expired, or storage is unavailable.
-  Future<CategoryTrashManifest> load(String categoryId) => _serialized(() async {
+  /// Loads the persisted manifest for [categoryId], returning [empty] if
+  /// absent, expired, storage is unavailable, or (when [expectedDeletedAt] is
+  /// supplied) the manifest was written for a different deletion.
+  Future<CategoryTrashManifest> load(String categoryId, {DateTime? expectedDeletedAt}) => _serialized(() async {
         try {
           final sp = await _prefs();
           final all = _decodeAndPrune(sp.getString(storageKey), _now().toUtc());
           _cache = all;
           final entry = all[categoryId];
-          if (entry == null) return (hiddenEntryIds: null, unlinkedPageIds: null);
-          return parseCategoryTrashManifest(entry);
+          if (entry == null) return empty;
+          final parsed = parseCategoryTrashManifest(entry);
+          if (!_matchesExpectedDeletion(parsed, expectedDeletedAt)) return empty;
+          return parsed;
         } catch (_) {
-          return (hiddenEntryIds: null, unlinkedPageIds: null);
+          return empty;
         }
       });
+
+  /// Loads the persisted pending-recovery manifest for an active [categoryId],
+  /// returning [empty] if no unfinished child recovery is recorded.
+  Future<CategoryTrashManifest> loadPendingRecovery(String categoryId) async {
+    final manifest = await load(categoryId);
+    return manifest.pendingRecovery ? manifest : empty;
+  }
 
   /// Persists the cascade manifest for a single [categoryId].
   Future<void> save(
     String categoryId, {
     required Iterable<String> hiddenEntryIds,
     required Iterable<String> unlinkedPageIds,
+    DateTime? deletedAt,
+    bool pendingRecovery = false,
   }) =>
       saveAll({
-        categoryId: (hiddenEntryIds: hiddenEntryIds, unlinkedPageIds: unlinkedPageIds),
+        categoryId: (
+          hiddenEntryIds: hiddenEntryIds,
+          unlinkedPageIds: unlinkedPageIds,
+          deletedAt: deletedAt,
+          pendingRecovery: pendingRecovery,
+        ),
       });
 
   /// Persists cascade manifests for multiple categories in one atomic storage write.
   Future<void> saveAll(
-    Map<String, ({Iterable<String> hiddenEntryIds, Iterable<String> unlinkedPageIds})> manifests,
+    Map<
+            String,
+            ({
+              Iterable<String> hiddenEntryIds,
+              Iterable<String> unlinkedPageIds,
+              DateTime? deletedAt,
+              bool pendingRecovery,
+            })>
+        manifests,
   ) {
     if (manifests.isEmpty) return Future<void>.value();
     final nowUtc = _now().toUtc();
@@ -132,6 +190,8 @@ class CategoryTrashManifestStore {
             hiddenEntryIds: entry.value.hiddenEntryIds,
             unlinkedPageIds: entry.value.unlinkedPageIds,
             savedAt: nowUtc,
+            deletedAt: entry.value.deletedAt,
+            pendingRecovery: entry.value.pendingRecovery,
           ),
     };
     if (encodedEntries.isEmpty) return Future<void>.value();
@@ -144,6 +204,44 @@ class CategoryTrashManifestStore {
         all.addAll(encodedEntries);
         _cache = all;
         await sp.setString(storageKey, jsonEncode(all));
+      } catch (_) {}
+    });
+  }
+
+  /// Updates the recorded `deletedAtMs` on existing manifests when a pending
+  /// soft-delete's `deletedAt` timestamp is assigned or renewed.
+  Future<void> updateDeletedAt(Map<String, DateTime> deletedAtById) {
+    if (deletedAtById.isEmpty) return Future<void>.value();
+    final msById = <String, int>{
+      for (final entry in deletedAtById.entries)
+        if (entry.key.isNotEmpty) entry.key: entry.value.toUtc().millisecondsSinceEpoch,
+    };
+    if (msById.isEmpty) return Future<void>.value();
+    final cache = _cache;
+    if (cache != null) {
+      for (final entry in msById.entries) {
+        final existing = cache[entry.key];
+        if (existing != null) {
+          existing[CategoryTrashManifestFields.deletedAtMs] = entry.value;
+        }
+      }
+    }
+    return _serialized(() async {
+      try {
+        final sp = await _prefs();
+        final all = _decodeAndPrune(sp.getString(storageKey), _now().toUtc());
+        var changed = false;
+        for (final entry in msById.entries) {
+          final existing = all[entry.key];
+          if (existing != null && existing[CategoryTrashManifestFields.deletedAtMs] != entry.value) {
+            existing[CategoryTrashManifestFields.deletedAtMs] = entry.value;
+            changed = true;
+          }
+        }
+        _cache = all;
+        if (changed) {
+          await sp.setString(storageKey, jsonEncode(all));
+        }
       } catch (_) {}
     });
   }

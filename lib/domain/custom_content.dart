@@ -428,7 +428,8 @@ class CategoryTrashManifestFields {
   static const hiddenEntryIds = 'trashedHiddenEntryIds';
   static const unlinkedPageIds = 'trashedUnlinkedPageIds';
   static const savedAtMs = 'savedAtMs';
-  static const maxIds = 500;
+  static const deletedAtMs = 'deletedAtMs';
+  static const pendingRecovery = 'pendingRecovery';
 }
 
 /// Persisted cascade manifest for a soft-deleted `categories/{id}` doc.
@@ -439,6 +440,8 @@ class CategoryTrashManifestFields {
 typedef CategoryTrashManifest = ({
   Set<String>? hiddenEntryIds,
   Set<String>? unlinkedPageIds,
+  int? deletedAtMs,
+  bool pendingRecovery,
 });
 
 /// Parses [CategoryTrashManifestFields] from a JSON map.
@@ -452,34 +455,40 @@ CategoryTrashManifest parseCategoryTrashManifest(Map<String, dynamic> data) {
     };
   }
 
+  final rawDeletedAtMs = data[CategoryTrashManifestFields.deletedAtMs];
   return (
     hiddenEntryIds: parseList(CategoryTrashManifestFields.hiddenEntryIds),
     unlinkedPageIds: parseList(CategoryTrashManifestFields.unlinkedPageIds),
+    deletedAtMs: rawDeletedAtMs is num ? rawDeletedAtMs.toInt() : null,
+    pendingRecovery: data[CategoryTrashManifestFields.pendingRecovery] == true,
   );
 }
 
-/// Builds a bounded, deduplicated JSON-encodable manifest entry to persist
-/// client-side when soft-deleting a custom category.
+/// Builds a deduplicated JSON-encodable manifest entry to persist client-side
+/// when soft-deleting a custom category or retaining unfinished child recovery.
 Map<String, dynamic> categoryTrashManifestEntry({
   required Iterable<String> hiddenEntryIds,
   required Iterable<String> unlinkedPageIds,
   DateTime? savedAt,
+  DateTime? deletedAt,
+  bool pendingRecovery = false,
 }) {
-  List<String> bound(Iterable<String> ids) {
+  List<String> dedupe(Iterable<String> ids) {
     final out = <String>[];
     final seen = <String>{};
     for (final id in ids) {
       if (id.isEmpty || !seen.add(id)) continue;
       out.add(id);
-      if (out.length >= CategoryTrashManifestFields.maxIds) break;
     }
     return out;
   }
 
   return {
-    CategoryTrashManifestFields.hiddenEntryIds: bound(hiddenEntryIds),
-    CategoryTrashManifestFields.unlinkedPageIds: bound(unlinkedPageIds),
+    CategoryTrashManifestFields.hiddenEntryIds: dedupe(hiddenEntryIds),
+    CategoryTrashManifestFields.unlinkedPageIds: dedupe(unlinkedPageIds),
     if (savedAt != null) CategoryTrashManifestFields.savedAtMs: savedAt.toUtc().millisecondsSinceEpoch,
+    if (deletedAt != null) CategoryTrashManifestFields.deletedAtMs: deletedAt.toUtc().millisecondsSinceEpoch,
+    if (pendingRecovery) CategoryTrashManifestFields.pendingRecovery: true,
   };
 }
 

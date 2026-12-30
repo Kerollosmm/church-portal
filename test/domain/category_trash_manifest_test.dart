@@ -5,22 +5,33 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('CategoryTrashManifest helpers', () {
-    test('categoryTrashManifestEntry deduplicates, skips empties, stamps savedAtMs, and caps at maxIds', () {
-      final overLimit = [for (var i = 0; i < CategoryTrashManifestFields.maxIds + 25; i++) 'e$i'];
+    test('categoryTrashManifestEntry deduplicates, skips empties, stamps savedAtMs/deletedAtMs/pendingRecovery, and preserves >500 IDs', () {
+      final largeList = [for (var i = 0; i < 650; i++) 'e$i'];
       final savedAt = DateTime.utc(2026, 12, 20, 12, 0, 0);
+      final deletedAt = DateTime.utc(2026, 12, 20, 11, 59, 58);
       final entry = categoryTrashManifestEntry(
-        hiddenEntryIds: ['', 'e0', ...overLimit],
+        hiddenEntryIds: ['', 'e0', ...largeList],
         unlinkedPageIds: const ['p1', 'p1', '', 'p2'],
         savedAt: savedAt,
+        deletedAt: deletedAt,
+        pendingRecovery: true,
       );
 
       final hidden = entry[CategoryTrashManifestFields.hiddenEntryIds] as List<String>;
       final unlinked = entry[CategoryTrashManifestFields.unlinkedPageIds] as List<String>;
-      expect(hidden.length, CategoryTrashManifestFields.maxIds);
+      expect(hidden.length, 650);
       expect(hidden.first, 'e0');
-      expect(hidden.toSet().length, CategoryTrashManifestFields.maxIds);
+      expect(hidden.last, 'e649');
+      expect(hidden.toSet().length, 650);
       expect(unlinked, ['p1', 'p2']);
       expect(entry[CategoryTrashManifestFields.savedAtMs], savedAt.millisecondsSinceEpoch);
+      expect(entry[CategoryTrashManifestFields.deletedAtMs], deletedAt.millisecondsSinceEpoch);
+      expect(entry[CategoryTrashManifestFields.pendingRecovery], isTrue);
+
+      final parsed = parseCategoryTrashManifest(entry);
+      expect(parsed.hiddenEntryIds?.length, 650);
+      expect(parsed.deletedAtMs, deletedAt.millisecondsSinceEpoch);
+      expect(parsed.pendingRecovery, isTrue);
     });
 
     test('parseCategoryTrashManifest distinguishes absent/null (legacy) from explicit empty list', () {
@@ -137,8 +148,18 @@ void main() {
       var now = DateTime.utc(2026, 12, 20, 12, 0, 0);
       final store1 = CategoryTrashManifestStore(now: () => now);
       await store1.saveAll({
-        'c1': (hiddenEntryIds: const ['e1', 'e2'], unlinkedPageIds: const ['p1']),
-        'c2': (hiddenEntryIds: const [], unlinkedPageIds: const []),
+        'c1': (
+          hiddenEntryIds: const ['e1', 'e2'],
+          unlinkedPageIds: const ['p1'],
+          deletedAt: now,
+          pendingRecovery: false,
+        ),
+        'c2': (
+          hiddenEntryIds: const [],
+          unlinkedPageIds: const [],
+          deletedAt: now,
+          pendingRecovery: false,
+        ),
       });
 
       // Fresh instance simulates a full browser reload.
@@ -191,6 +212,53 @@ void main() {
       expect(failedLoad.hiddenEntryIds, isNull);
       expect(failedLoad.unlinkedPageIds, isNull);
       await failingStore.remove('c1');
+    });
+
+    test('matches expectedDeletedAt and ignores stale manifests from an earlier deletion', () async {
+      final t1 = DateTime.utc(2026, 12, 20, 12, 0, 0);
+      final t2 = DateTime.utc(2026, 12, 20, 12, 5, 0);
+      final store = CategoryTrashManifestStore(now: () => t1);
+      await store.save('c1', hiddenEntryIds: const ['e1'], unlinkedPageIds: const ['p1'], deletedAt: t1);
+
+      // Matching deletion returns the saved manifest.
+      final matched = await store.load('c1', expectedDeletedAt: t1);
+      expect(matched.hiddenEntryIds, {'e1'});
+      expect(matched.unlinkedPageIds, {'p1'});
+
+      // Different deletion timestamp returns empty so restore falls back to timestamp heuristic.
+      final stale = await store.load('c1', expectedDeletedAt: t2);
+      expect(stale.hiddenEntryIds, isNull);
+      expect(stale.unlinkedPageIds, isNull);
+      expect(store.readCached('c1', expectedDeletedAt: t2).hiddenEntryIds, isNull);
+
+      // Updating deletedAt binds the manifest to the renewed timestamp.
+      await store.updateDeletedAt({'c1': t2});
+      final afterUpdate = await store.load('c1', expectedDeletedAt: t2);
+      expect(afterUpdate.hiddenEntryIds, {'e1'});
+      expect(afterUpdate.unlinkedPageIds, {'p1'});
+    });
+
+    test('persists pendingRecovery manifests across reloads for retry recovery', () async {
+      final now = DateTime.utc(2026, 12, 20, 12, 0, 0);
+      final store1 = CategoryTrashManifestStore(now: () => now);
+      await store1.save(
+        'c1',
+        hiddenEntryIds: const ['e2'],
+        unlinkedPageIds: const ['p1'],
+        pendingRecovery: true,
+      );
+
+      final store2 = CategoryTrashManifestStore(now: () => now);
+      await store2.preload();
+      expect(store2.pendingRecoveryCategoryIds(), {'c1'});
+      final pending = await store2.loadPendingRecovery('c1');
+      expect(pending.pendingRecovery, isTrue);
+      expect(pending.hiddenEntryIds, {'e2'});
+      expect(pending.unlinkedPageIds, {'p1'});
+
+      await store2.remove('c1');
+      expect(store2.pendingRecoveryCategoryIds(), isEmpty);
+      expect((await store2.loadPendingRecovery('c1')).pendingRecovery, isFalse);
     });
   });
 }

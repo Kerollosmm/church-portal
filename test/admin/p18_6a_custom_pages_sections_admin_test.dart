@@ -1176,6 +1176,226 @@ void main() {
         });
       });
     }
+    testWidgets(
+      'failed child recovery stays reachable via persistent Retry button after reload and succeeds on retry',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final deletedAt = DateTime.utc(2026, 12, 20, 12, 0, 0);
+        await CategoryTrashManifestStore(now: () => deletedAt).save(
+          'c1',
+          hiddenEntryIds: const ['e1'],
+          unlinkedPageIds: const ['p1'],
+          deletedAt: deletedAt,
+        );
+
+        final repo = _FailPageSaveDocsFreshOnceBackend(initialCollections: {
+          'categories': [
+            AdminDoc('c1', {
+              'nameAr': 'قسم الرحلات',
+              'slug': 'trips',
+              'visible': false,
+              'order': 0,
+              'deletedAt': deletedAt,
+            }),
+          ],
+          'entries': [
+            AdminDoc('e1', {'titleAr': 'رحلة ١', 'categoryId': 'c1', 'visible': false, 'order': 0}),
+          ],
+          'pages': [
+            AdminDoc('p1', {
+              'titleAr': 'صفحة ١',
+              'slug': 'p1',
+              'placement': PagePlacements.link,
+              'categoryId': '',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+        });
+
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(key: const ValueKey('retry-first'), def: _col('categories'), repo: repo),
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('restore-categories-c1')));
+        await tester.pumpAndSettle();
+
+        // Parent restored & entry restored, page transaction failed -> Retry action shown & manifest retained.
+        expect(isSoftDeleted(repo.collections['categories']!.first.data), isFalse);
+        expect(repo.collections['entries']!.first.data['visible'], isTrue);
+        expect(repo.collections['pages']!.first.data['placement'], PagePlacements.link);
+        expect(find.text('Retry'), findsOneWidget);
+
+        // Simulate full reload: active category card still exposes the persistent Retry recovery button.
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(key: const ValueKey('retry-after-reload'), def: _col('categories'), repo: repo),
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        final retryBtn = find.byKey(const ValueKey('retryCategoryRestore-c1'));
+        expect(retryBtn, findsOneWidget);
+        await tester.tap(retryBtn);
+        await tester.pumpAndSettle();
+
+        expect(repo.collections['pages']!.first.data['placement'], PagePlacements.section);
+        expect(repo.collections['pages']!.first.data['categoryId'], 'c1');
+        expect(find.byKey(const ValueKey('retryCategoryRestore-c1')), findsNothing);
+        final afterRetry = await CategoryTrashManifestStore(now: () => deletedAt).load('c1');
+        expect(afterRetry.hiddenEntryIds, isNull);
+        expect(afterRetry.unlinkedPageIds, isNull);
+      },
+    );
+
+    testWidgets(
+      'stale local manifest from an earlier deletion is ignored on restore and falls back to timestamp heuristic',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final firstDeleteAt = DateTime.utc(2026, 12, 20, 10, 0, 0);
+        final secondDeleteAt = DateTime.utc(2026, 12, 20, 12, 0, 0);
+        // Browser A still holds an old manifest from the first deletion listing e-manual.
+        await CategoryTrashManifestStore(now: () => firstDeleteAt).save(
+          'c1',
+          hiddenEntryIds: const ['e-manual'],
+          unlinkedPageIds: const ['p-old'],
+          deletedAt: firstDeleteAt,
+        );
+
+        final repo = TestAdminBackend(initialCollections: {
+          'categories': [
+            AdminDoc(
+              'c1',
+              {
+                'nameAr': 'قسم الرحلات',
+                'slug': 'trips',
+                'visible': false,
+                'order': 0,
+                'deletedAt': secondDeleteAt,
+                'updatedAt': secondDeleteAt,
+              },
+            ),
+          ],
+          'entries': [
+            // Manually hidden 10 minutes before the second deletion -> must stay hidden!
+            AdminDoc(
+              'e-manual',
+              {
+                'titleAr': 'مخفي يدويًا',
+                'categoryId': 'c1',
+                'visible': false,
+                'order': 0,
+                'updatedAt': secondDeleteAt.subtract(const Duration(minutes: 10)),
+              },
+            ),
+            // Hidden by Browser B's second deletion -> restored via ±5s fallback!
+            AdminDoc(
+              'e-second',
+              {
+                'titleAr': 'مخفي بالحذف الثاني',
+                'categoryId': 'c1',
+                'visible': false,
+                'order': 1,
+                'updatedAt': secondDeleteAt,
+              },
+            ),
+          ],
+          'pages': [
+            AdminDoc('p-old', {
+              'titleAr': 'صفحة قديمة',
+              'slug': 'p-old',
+              'placement': PagePlacements.link,
+              'categoryId': '',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+        });
+
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(def: _col('categories'), repo: repo),
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('restore-categories-c1')));
+        await tester.pumpAndSettle();
+
+        final entriesById = {for (final e in repo.collections['entries']!) e.id: e.data};
+        expect(entriesById['e-manual']!['visible'], isFalse);
+        expect(entriesById['e-second']!['visible'], isTrue);
+        expect(repo.collections['pages']!.first.data['placement'], PagePlacements.link);
+      },
+    );
+
+    testWidgets(
+      'page reassigned concurrently during parent category restore is not overwritten by atomic saveDocsFresh',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final deletedAt = DateTime.utc(2026, 12, 20, 12, 0, 0);
+        await CategoryTrashManifestStore(now: () => deletedAt).save(
+          'c1',
+          hiddenEntryIds: const [],
+          unlinkedPageIds: const ['p-raced'],
+          deletedAt: deletedAt,
+        );
+
+        final repo = _ReassignPageDuringParentRestoreBackend(initialCollections: {
+          'categories': [
+            AdminDoc('c1', {
+              'nameAr': 'قسم الرحلات',
+              'slug': 'trips',
+              'visible': false,
+              'order': 0,
+              'deletedAt': deletedAt,
+            }),
+          ],
+          'entries': const [],
+          'pages': [
+            AdminDoc('p-raced', {
+              'titleAr': 'صفحة متنافسة',
+              'slug': 'p-raced',
+              'placement': PagePlacements.link,
+              'categoryId': '',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+        });
+
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(def: _col('categories'), repo: repo),
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('restore-categories-c1')));
+        await tester.pumpAndSettle();
+
+        // Concurrent reassignment to c-other during parent restore must win.
+        expect(repo.collections['pages']!.first.data['placement'], PagePlacements.section);
+        expect(repo.collections['pages']!.first.data['categoryId'], 'c-other');
+      },
+    );
   });
 }
 
@@ -1191,5 +1411,36 @@ class _FailOnSecondBatchBackend extends TestAdminBackend {
   }) async {
     if (++_batchCalls == 2) throw StateError('chunk 2 failed');
     return super.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
+  }
+}
+
+class _FailPageSaveDocsFreshOnceBackend extends TestAdminBackend {
+  _FailPageSaveDocsFreshOnceBackend({super.initialCollections});
+  bool _failedOnce = false;
+
+  @override
+  Future<void> saveDocsFresh(
+    List<String> paths,
+    Map<String, Map<String, dynamic>> Function(Map<String, Map<String, dynamic>?> current) plan,
+  ) async {
+    if (!_failedOnce && paths.any((p) => p.startsWith('pages/'))) {
+      _failedOnce = true;
+      throw StateError('page transaction failed');
+    }
+    return super.saveDocsFresh(paths, plan);
+  }
+}
+
+class _ReassignPageDuringParentRestoreBackend extends TestAdminBackend {
+  _ReassignPageDuringParentRestoreBackend({super.initialCollections});
+
+  @override
+  Future<void> update(String collection, String id, Map<String, dynamic> data) async {
+    await super.update(collection, id, data);
+    if (collection == 'categories' && id == 'c1' && data['deletedAt'] == null) {
+      // Simulate another admin assigning p-raced to c-other while parent restore commits.
+      collections['pages']!.first.data['placement'] = PagePlacements.section;
+      collections['pages']!.first.data['categoryId'] = 'c-other';
+    }
   }
 }
