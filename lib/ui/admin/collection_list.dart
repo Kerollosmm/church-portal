@@ -3335,10 +3335,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   /// Categories and custom pages for the editor's run-time choices and link
   /// picker (best effort: an unreadable list just offers fewer choices).
-  Future<List<AdminDoc>> _read(String collection) async {
+  Future<List<AdminDoc>> _read(String collection, {void Function()? onError}) async {
     try {
       return await widget.repo.getActiveOnce(collection).timeout(const Duration(seconds: 10));
     } catch (_) {
+      onError?.call();
       return const [];
     }
   }
@@ -3498,12 +3499,16 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final needsCats = editDef.fields.any((f) => f.dynamicOptions == 'categories');
     final needsProgram = editDef.fields.any((f) => f.dynamicOptions == 'venues' || f.dynamicOptions == 'audiences');
     final needsLinks = usesLinks(editDef.fields);
-    final cats = needsCats || needsLinks ? await _read('categories') : const <AdminDoc>[];
+    var catsOk = needsCats || needsLinks;
+    final cats = catsOk ? await _read('categories', onError: () => catsOk = false) : const <AdminDoc>[];
     final cachedPages = def.name == 'categories' ? _lastPages : null;
-    final pages = needsLinks || (editDef.name == 'pages' && editDef.name != def.name)
-        ? (cachedPages ?? await _read('pages'))
+    final needsPages = needsLinks || (editDef.name == 'pages' && editDef.name != def.name);
+    var pagesOk = needsPages;
+    final pages = needsPages
+        ? (cachedPages ?? await _read('pages', onError: () => pagesOk = false))
         : const <AdminDoc>[];
-    final entries = editDef.name == 'pages' ? await _read('entries') : const <AdminDoc>[];
+    var entriesOk = editDef.name == 'pages';
+    final entries = entriesOk ? await _read('entries', onError: () => entriesOk = false) : const <AdminDoc>[];
     final seasonDocs = editDef.name == 'liturgies' ? await _read('seasons') : const <AdminDoc>[];
     final liturgyDocs = editDef.name == 'seasons' ? await _read('liturgies') : const <AdminDoc>[];
     // Venues / audiences (ADR-041): wait for the initial settings/features
@@ -3561,8 +3566,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             now: _now().toUtc(),
           )
         : null;
-    final previewPageSlugs = previewContent?.publicPageSlugs;
-    final previewCategorySlugs = previewContent?.publicCategorySlugs;
+    final previewPageSlugs = pagesOk ? previewContent?.publicPageSlugs : null;
+    final previewCategorySlugs = (catsOk && entriesOk && pagesOk) ? previewContent?.publicCategorySlugs : null;
     final targets = [
       for (final t in linkTargets(
         pages: [

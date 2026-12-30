@@ -922,6 +922,60 @@ void main() {
       expect(editor.previewCategorySlugs, {'cat-entry', 'cat-page'});
       expect(editor.previewCategorySlugs, isNot(contains('empty-cat')));
     });
+
+    testWidgets('CollectionListScreen leaves previewCategorySlugs null when reading entries fails', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = _FailGetActiveOnceBackend(
+        failCollections: const {'entries'},
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-host', {
+              'slug': 'host-page',
+              'titleAr': 'صفحة رئيسية للمعاينة',
+              'visible': true,
+              'order': 0,
+              'blocks': [
+                const PageBlock(type: BlockTypes.link, textAr: 'قسم بعنصر', url: '/section/cat-entry').encode(),
+              ],
+            }),
+            AdminDoc('p-live', {
+              'slug': 'live-page',
+              'titleAr': 'صفحة نشطة',
+              'visible': true,
+              'order': 1,
+            }),
+          ],
+          'categories': const [
+            AdminDoc('c-entry', {'slug': 'cat-entry', 'nameAr': 'قسم بعنصر', 'visible': true, 'order': 0}),
+          ],
+          'entries': [
+            AdminDoc('e-live', {
+              'titleAr': 'عنصر نشط',
+              'categoryId': 'c-entry',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('pages'), repo: repo, now: () => now),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('صفحة رئيسية للمعاينة'));
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<DocEditor>(find.byType(DocEditor));
+      expect(editor.previewPageSlugs, containsAll(['host-page', 'live-page']));
+      expect(editor.previewCategorySlugs, isNull);
+    });
   });
 
   group('P18-6a review hardening — cascade rollback, selective restore, undo capacity & paragraph save', () {
@@ -1579,5 +1633,22 @@ class _ReassignPageDuringParentRestoreBackend extends TestAdminBackend {
       collections['pages']!.first.data['placement'] = PagePlacements.section;
       collections['pages']!.first.data['categoryId'] = 'c-other';
     }
+  }
+}
+
+class _FailGetActiveOnceBackend extends TestAdminBackend {
+  _FailGetActiveOnceBackend({
+    super.initialCollections,
+    required this.failCollections,
+  });
+
+  final Set<String> failCollections;
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) async {
+    if (failCollections.contains(collection)) {
+      throw StateError('$collection read failed');
+    }
+    return super.getActiveOnce(collection);
   }
 }
