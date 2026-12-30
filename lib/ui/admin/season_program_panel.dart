@@ -12,6 +12,8 @@ import 'whatsapp_share_sheet.dart';
 
 /// Inline Seasonal Program Manager ("برنامج صلوات الموسم") inside the Season Workspace.
 class SeasonProgramPanel extends StatelessWidget {
+  static const _serviceTypes = ['mass', 'vespers', 'praise', 'other'];
+
   final String seasonKey;
   final DateTime? startsAt, endsAt;
   final DateTime now;
@@ -282,7 +284,7 @@ class SeasonProgramPanel extends StatelessWidget {
           const SizedBox(height: 8),
           TextFormField(key: const Key('sp-rev-place'), initialValue: place, decoration: InputDecoration(labelText: ctx.tr('spPlace')), onChanged: (v) => place = v),
           const SizedBox(height: 8),
-          DropdownButtonFormField<String>(key: const Key('sp-rev-type'), initialValue: serviceType, decoration: InputDecoration(labelText: ctx.tr('spServiceType')), items: [for (final t in const ['vespers', 'praise', 'mass', 'other']) DropdownMenuItem(value: t, child: Text(ctx.tr('spType_$t')))], onChanged: (v) => setS(() => serviceType = v ?? serviceType)),
+          DropdownButtonFormField<String>(key: const Key('sp-rev-type'), initialValue: serviceType, decoration: InputDecoration(labelText: ctx.tr('spServiceType')), items: [for (final t in _serviceTypes) DropdownMenuItem(value: t, child: Text(ctx.tr('spType_$t')))], onChanged: (v) => setS(() => serviceType = v ?? serviceType)),
         ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ctx.tr('cancel'))),
@@ -362,6 +364,16 @@ class SeasonProgramPanel extends StatelessWidget {
       IconButton(key: Key('sp-del-$i'), tooltip: context.tr('delete'), icon: Icon(Icons.delete_outline_rounded, size: 18, color: context.pal.alert), onPressed: busy ? null : () => onChanged(reindexSeasonDrafts(List.of(items)..removeAt(i)))),
     ]);
     final nameF = _input('sp-name-${d.uid}', d.nameAr, context.tr('spPrayerName'), (v) => _updateRow(i, d.withPatch(SeasonPrayerPatch(nameAr: v))));
+    final typeValue = _serviceTypes.contains(d.type) ? d.type : 'other';
+    final typeF = DropdownButtonFormField<String>(
+      key: Key('sp-type-${d.uid}'),
+      initialValue: typeValue,
+      isExpanded: true,
+      isDense: true,
+      decoration: InputDecoration(labelText: context.tr('spServiceType'), isDense: true),
+      items: [for (final t in _serviceTypes) DropdownMenuItem(value: t, child: Text(context.tr('spType_$t'), overflow: TextOverflow.ellipsis))],
+      onChanged: busy ? null : (v) { if (v != null) _updateRow(i, d.withPatch(SeasonPrayerPatch(type: v))); },
+    );
     final startF = _input('sp-start-${d.uid}', d.start, context.tr('spStart'), (v) => _updateRow(i, d.withPatch(SeasonPrayerPatch(start: v))), ltr: true, hint: '18:30');
     final endF = _input('sp-end-${d.uid}', d.end, context.tr('spEnd'), (v) => _updateRow(i, d.withPatch(SeasonPrayerPatch(end: v))), ltr: true, hint: '21:00');
     final placeF = _input('sp-place-${d.uid}', d.placeAr, context.tr('spPlace'), (v) => _updateRow(i, d.withPatch(SeasonPrayerPatch(placeAr: v))));
@@ -378,12 +390,14 @@ class SeasonProgramPanel extends StatelessWidget {
           ? Column(children: [
               Row(children: [dateBtn, const SizedBox(width: 8), Expanded(flex: 3, child: nameF), const SizedBox(width: 8), SizedBox(width: 96, child: startF), const SizedBox(width: 8), SizedBox(width: 96, child: endF), const SizedBox(width: 8), Expanded(flex: 2, child: placeF), controls]),
               const SizedBox(height: 8),
-              Row(children: [visBtn, const SizedBox(width: 8), Expanded(child: speakerF), const SizedBox(width: 8), Expanded(child: topicF)]),
+              Row(children: [visBtn, const SizedBox(width: 8), Expanded(flex: 2, child: typeF), const SizedBox(width: 8), Expanded(flex: 3, child: speakerF), const SizedBox(width: 8), Expanded(flex: 3, child: topicF)]),
             ])
           : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [dateBtn, visBtn, controls]),
               const SizedBox(height: 8),
               nameF,
+              const SizedBox(height: 8),
+              typeF,
               const SizedBox(height: 8),
               Row(children: [Expanded(child: startF), const SizedBox(width: 8), Expanded(child: endF)]),
               const SizedBox(height: 8),
