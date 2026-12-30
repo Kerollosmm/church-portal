@@ -211,7 +211,8 @@ class TestAdminBackend extends AdminBackend {
     final existing = _findInCollections(path);
     if (existing != null) {
       existing.data.addAll(data);
-    } else {
+    }
+    if (existing == null || docs.containsKey(path)) {
       docs[path] = data;
     }
   }
