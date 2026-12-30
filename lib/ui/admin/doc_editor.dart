@@ -451,6 +451,7 @@ class DocEditorState extends State<DocEditor> {
     final rev = _revision;
     if (rev == null || rev.isEmpty || widget.repo == null) return false;
     if (rev.ownerOnly && !widget.isOwner) return false;
+    if (_hasLockedDonationBlock) return false;
     if (rev.docPath == 'settings/features') {
       final allowed = {
         for (final f in widget.fields) f.key,
@@ -2734,6 +2735,9 @@ class DocEditorState extends State<DocEditor> {
       final ownerKeys = {for (final f in widget.fields) if (f.ownerOnly) f.key};
       if (ownerKeys.isNotEmpty) {
         payload = {for (final e in payload.entries) if (!ownerKeys.contains(e.key)) e.key: e.value};
+      }
+      if (_hasLockedDonationBlock) {
+        payload = {for (final e in payload.entries) if (e.key == 'order') e.key: e.value};
       }
     }
     // A new document does not write an unset image style (ADR-023): missing
@@ -5741,9 +5745,11 @@ class DocEditorState extends State<DocEditor> {
                       key: rows[i].keyFor('list'),
                       child: Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: IgnorePointer(
-                          ignoring: lockBlocks,
-                          child: ListBlockEditor(
+                        child: ExcludeFocus(
+                          excluding: lockBlocks,
+                          child: IgnorePointer(
+                            ignoring: lockBlocks,
+                            child: ListBlockEditor(
                           blockIndex: i,
                           style: rows[i].listStyle,
                           items: rows[i].listItems,
@@ -5812,6 +5818,7 @@ class DocEditorState extends State<DocEditor> {
                               : null,
                           blockErrorText: _showErrorSummary ? _listBlockErrorText(rows[i]) : null,
                         ),
+                          ),
                         ),
                       ),
                     ),
@@ -5822,9 +5829,11 @@ class DocEditorState extends State<DocEditor> {
                       key: rows[i].keyFor('details'),
                       child: Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: IgnorePointer(
-                          ignoring: lockBlocks,
-                          child: DetailsBlockEditor(
+                        child: ExcludeFocus(
+                          excluding: lockBlocks,
+                          child: IgnorePointer(
+                            ignoring: lockBlocks,
+                            child: DetailsBlockEditor(
                           blockIndex: i,
                           draft: rows[i].detailsDraft!,
                           englishEnabled: widget.englishEnabled,
@@ -5840,6 +5849,7 @@ class DocEditorState extends State<DocEditor> {
                                 }
                               : null,
                         ),
+                          ),
                         ),
                       ),
                     ),

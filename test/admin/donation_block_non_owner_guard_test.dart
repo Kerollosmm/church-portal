@@ -324,6 +324,55 @@ Future<void> _testDuplicateDonationPage(WidgetTester tester) async {
   );
 }
 
+Future<void> _testTrashedDonationPageActions(WidgetTester tester) async {
+  _setViewport(tester);
+  final deletedAt = DateTime.utc(2026, 12, 20);
+  final repo = TestAdminBackend(
+    initialCollections: {
+      'pages': [
+        AdminDoc('p-don-trash', {..._multiBlockDonationPageData(), 'deletedAt': deletedAt}),
+        AdminDoc('p-norm-trash', {..._normalPageData(), 'deletedAt': deletedAt}),
+      ],
+    },
+  );
+
+  await _pumpAdmin(tester, CollectionListScreen(repo: repo, def: _pagesDef, isOwner: false));
+  await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+  await tester.pumpAndSettle();
+
+  final donRestore = tester.widget<TextButton>(find.byKey(const ValueKey('restore-pages-p-don-trash')));
+  final donPurge = tester.widget<TextButton>(find.byKey(const ValueKey('permDelete-pages-p-don-trash')));
+  final normRestore = tester.widget<TextButton>(find.byKey(const ValueKey('restore-pages-p-norm-trash')));
+  final normPurge = tester.widget<TextButton>(find.byKey(const ValueKey('permDelete-pages-p-norm-trash')));
+
+  expect(
+    (
+      donRestoreDisabled: donRestore.onPressed == null,
+      donPurgeDisabled: donPurge.onPressed == null,
+      normRestoreEnabled: normRestore.onPressed != null,
+      normPurgeEnabled: normPurge.onPressed != null,
+    ),
+    (
+      donRestoreDisabled: true,
+      donPurgeDisabled: true,
+      normRestoreEnabled: true,
+      normPurgeEnabled: true,
+    ),
+  );
+
+  await _pumpAdmin(tester, CollectionListScreen(repo: repo, def: _pagesDef, isOwner: true));
+  await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+  await tester.pumpAndSettle();
+
+  expect(
+    (
+      ownerRestoreEnabled: tester.widget<TextButton>(find.byKey(const ValueKey('restore-pages-p-don-trash'))).onPressed != null,
+      ownerPurgeEnabled: tester.widget<TextButton>(find.byKey(const ValueKey('permDelete-pages-p-don-trash'))).onPressed != null,
+    ),
+    (ownerRestoreEnabled: true, ownerPurgeEnabled: true),
+  );
+}
+
 void main() {
   setUpAll(registerAdminStrings);
 
@@ -350,6 +399,10 @@ void main() {
     testWidgets(
       'Duplicate strips donation blocks and informs non-owner while preserving them for owner',
       _testDuplicateDonationPage,
+    );
+    testWidgets(
+      'disables Restore and Permanent Delete in Trash for non-owners on donation-block pages',
+      _testTrashedDonationPageActions,
     );
   });
 }

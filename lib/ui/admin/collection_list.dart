@@ -3660,11 +3660,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         ? context.tr('trashDaysLeft', {'n': '$daysLeft'})
         : context.tr('trashDueSoon');
     final sub = _subtitle(context, d, activeDef);
+    final ownerLocked = _isOwnerLockedDonationPage(activeDef, d);
     final lockKey = _visKey(activeDef.name, d.id);
     final restoring = _restoringTrashKeys.contains(lockKey);
-    final deleteDisabled = restoring || _isDeleteDisabled(activeDef.name, d.id);
-    final restoreDisabled = restoring || _actionGuard.isKeyBusy(lockKey) || _actionGuard.isDialogOpen;
+    final deleteDisabled = ownerLocked || restoring || _isDeleteDisabled(activeDef.name, d.id);
+    final restoreDisabled = ownerLocked || restoring || _actionGuard.isKeyBusy(lockKey) || _actionGuard.isDialogOpen;
     final deleteColor = deleteDisabled ? Theme.of(context).disabledColor : context.pal.alert;
+    final ownerLockTip = ownerLocked ? context.tr('donationPageOwnerOnlyTooltip') : '';
     return Card(
       key: ValueKey('trash-${activeDef.name}-${d.id}'),
       margin: const EdgeInsets.only(bottom: 8),
@@ -3713,19 +3715,25 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 spacing: 8,
                 runSpacing: 4,
                 children: [
-                  TextButton.icon(
-                    key: ValueKey('restore-${activeDef.name}-${d.id}'),
-                    onPressed: restoreDisabled ? null : () => _restoreFromTrash(d, targetDef: activeDef),
-                    icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
-                    label: Text(context.tr('restore')),
+                  Tooltip(
+                    message: ownerLockTip,
+                    child: TextButton.icon(
+                      key: ValueKey('restore-${activeDef.name}-${d.id}'),
+                      onPressed: restoreDisabled ? null : () => _restoreFromTrash(d, targetDef: activeDef),
+                      icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
+                      label: Text(context.tr('restore')),
+                    ),
                   ),
-                  TextButton.icon(
-                    key: ValueKey('permDelete-${activeDef.name}-${d.id}'),
-                    onPressed: deleteDisabled ? null : () => _permanentDelete(d, targetDef: activeDef),
-                    icon: Icon(Icons.delete_forever_outlined, color: deleteColor, size: 18),
-                    label: Text(
-                      context.tr('permanentDelete'),
-                      style: TextStyle(color: deleteColor),
+                  Tooltip(
+                    message: ownerLockTip,
+                    child: TextButton.icon(
+                      key: ValueKey('permDelete-${activeDef.name}-${d.id}'),
+                      onPressed: deleteDisabled ? null : () => _permanentDelete(d, targetDef: activeDef),
+                      icon: Icon(Icons.delete_forever_outlined, color: deleteColor, size: 18),
+                      label: Text(
+                        context.tr('permanentDelete'),
+                        style: TextStyle(color: deleteColor),
+                      ),
                     ),
                   ),
                 ],
