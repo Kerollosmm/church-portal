@@ -1397,6 +1397,410 @@ void main() {
       },
     );
   });
+
+  group('Gate admin Open on site on schedule, non-empty section, and feature toggles', () {
+    test('itemPublicPathFor gates pages on schedule and customPages toggle, and categories on non-empty and customSections toggle', () {
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      final pagesDef = _col('pages');
+      final catsDef = _col('categories');
+      final meetingsDef = _col('meetings');
+      final facilitiesDef = _col('facilities');
+      const allOn = FeatureSettings();
+      const pagesOff = FeatureSettings(sections: {Sections.customPages: false});
+      const sectionsOff = FeatureSettings(sections: {Sections.customSections: false});
+
+      final results = {
+        'pageFuture': itemPublicPathFor(
+          pagesDef,
+          'p-future',
+          {'slug': 'future-page', 'visible': true, 'startsAt': now.add(const Duration(hours: 2))},
+          english: false,
+          features: allOn,
+          nowUtc: now,
+        ),
+        'pageExpired': itemPublicPathFor(
+          pagesDef,
+          'p-expired',
+          {'slug': 'expired-page', 'visible': true, 'endsAt': now.subtract(const Duration(minutes: 1))},
+          english: false,
+          features: allOn,
+          nowUtc: now,
+        ),
+        'pageActiveAr': itemPublicPathFor(
+          pagesDef,
+          'p-active',
+          {
+            'slug': 'active-page',
+            'visible': true,
+            'startsAt': now.subtract(const Duration(hours: 1)),
+            'endsAt': now.add(const Duration(hours: 1)),
+          },
+          english: false,
+          features: allOn,
+          nowUtc: now,
+        ),
+        'pageActiveEn': itemPublicPathFor(
+          pagesDef,
+          'p-active',
+          {
+            'slug': 'active-page',
+            'visible': true,
+            'startsAt': now.subtract(const Duration(hours: 1)),
+            'endsAt': now.add(const Duration(hours: 1)),
+          },
+          english: true,
+          features: allOn,
+          nowUtc: now,
+        ),
+        'pageToggleOff': itemPublicPathFor(
+          pagesDef,
+          'p-active',
+          {'slug': 'active-page', 'visible': true},
+          english: false,
+          features: pagesOff,
+          nowUtc: now,
+        ),
+        'catEmpty': itemPublicPathFor(
+          catsDef,
+          'c-empty',
+          {'slug': 'empty-sec', 'visible': true},
+          english: false,
+          features: allOn,
+          isEmptyCategory: true,
+          nowUtc: now,
+        ),
+        'catNonEmptyAr': itemPublicPathFor(
+          catsDef,
+          'c-live',
+          {'slug': 'live-sec', 'visible': true},
+          english: false,
+          features: allOn,
+          isEmptyCategory: false,
+          nowUtc: now,
+        ),
+        'catNonEmptyEn': itemPublicPathFor(
+          catsDef,
+          'c-live',
+          {'slug': 'live-sec', 'visible': true},
+          english: true,
+          features: allOn,
+          isEmptyCategory: false,
+          nowUtc: now,
+        ),
+        'catToggleOff': itemPublicPathFor(
+          catsDef,
+          'c-live',
+          {'slug': 'live-sec', 'visible': true},
+          english: false,
+          features: sectionsOff,
+          isEmptyCategory: false,
+          nowUtc: now,
+        ),
+        'builtInMeeting': itemPublicPathFor(
+          meetingsDef,
+          'm1',
+          const {'detailsEnabled': true},
+          english: true,
+          features: pagesOff,
+          isEmptyCategory: true,
+          nowUtc: now,
+        ),
+        'builtInFacility': itemPublicPathFor(
+          facilitiesDef,
+          'f1',
+          const {'detailsEnabled': true, 'descAr': 'وصف'},
+          english: false,
+          features: sectionsOff,
+          nowUtc: now,
+        ),
+      };
+
+      expect(results, {
+        'pageFuture': null,
+        'pageExpired': null,
+        'pageActiveAr': '/page/active-page',
+        'pageActiveEn': '/page/active-page?lang=en',
+        'pageToggleOff': null,
+        'catEmpty': null,
+        'catNonEmptyAr': '/section/live-sec',
+        'catNonEmptyEn': '/section/live-sec?lang=en',
+        'catToggleOff': null,
+        'builtInMeeting': '/church-education/m1?lang=en',
+        'builtInFacility': '/public-services/f1',
+      });
+    });
+
+    testWidgets('pages list hides Open on site for scheduled/expired pages while keeping in-editor Preview accessible',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      final repo = TestAdminBackend(initialCollections: {
+        'pages': [
+          AdminDoc('p-active', {
+            'titleAr': 'صفحة نشطة',
+            'slug': 'active-page',
+            'visible': true,
+            'startsAt': now.subtract(const Duration(hours: 1)),
+            'endsAt': now.add(const Duration(hours: 1)),
+            'order': 0,
+          }),
+          AdminDoc('p-future', {
+            'titleAr': 'صفحة مجدولة',
+            'slug': 'future-page',
+            'visible': true,
+            'startsAt': now.add(const Duration(days: 2)),
+            'blocks': [const PageBlock(type: BlockTypes.paragraph, textAr: 'محتوى مجدول').encode()],
+            'order': 1,
+          }),
+          AdminDoc('p-expired', {
+            'titleAr': 'صفحة منتهية',
+            'slug': 'expired-page',
+            'visible': true,
+            'endsAt': now.subtract(const Duration(hours: 2)),
+            'order': 2,
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('pages'), repo: repo, now: () => now),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect({
+        'activeHasOpen': find.byKey(const ValueKey('openItem-p-active')).evaluate().isNotEmpty,
+        'futureHasOpen': find.byKey(const ValueKey('openItem-p-future')).evaluate().isNotEmpty,
+        'expiredHasOpen': find.byKey(const ValueKey('openItem-p-expired')).evaluate().isNotEmpty,
+      }, {
+        'activeHasOpen': true,
+        'futureHasOpen': false,
+        'expiredHasOpen': false,
+      });
+
+      // Tapping the future-scheduled page still opens DocEditor and exposes in-editor Preview.
+      await tester.tap(find.text('صفحة مجدولة'));
+      await tester.pumpAndSettle();
+
+      final previewBtn = find.text(adminStrings['previewPage']![1]);
+      expect(previewBtn, findsAtLeastNWidgets(1));
+      await tester.ensureVisible(previewBtn.first);
+      await tester.tap(previewBtn.first);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PagePreviewScreen), findsOneWidget);
+      expect(find.byKey(const Key('preview-scheduled-badge')), findsOneWidget);
+    });
+
+    testWidgets('pages list hides Open on site when customPages section toggle is disabled', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      final repo = TestAdminBackend(
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-live', {
+              'titleAr': 'صفحة متاحة',
+              'slug': 'live-page',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+        },
+        initialDocs: {
+          'settings/features': {
+            'sections': {Sections.customPages: false},
+          },
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('pages'), repo: repo, now: () => now),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('openItem-p-live')), findsNothing);
+    });
+
+    testWidgets('categories list hides Open on site for empty sections and when customSections toggle is disabled',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': const [
+          AdminDoc('c-nonempty', {'nameAr': 'قسم به عناصر', 'slug': 'has-items', 'visible': true, 'order': 0}),
+          AdminDoc('c-empty', {'nameAr': 'قسم فارغ', 'slug': 'empty-sec', 'visible': true, 'order': 1}),
+        ],
+        'entries': const [
+          AdminDoc('e1', {'titleAr': 'عنصر ظاهر', 'categoryId': 'c-nonempty', 'visible': true, 'order': 0}),
+        ],
+        'pages': const [],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('categories'), repo: repo, now: () => now),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect({
+        'nonEmptyHasOpen': find.byKey(const ValueKey('openItem-c-nonempty')).evaluate().isNotEmpty,
+        'emptyHasOpen': find.byKey(const ValueKey('openItem-c-empty')).evaluate().isNotEmpty,
+      }, {
+        'nonEmptyHasOpen': true,
+        'emptyHasOpen': false,
+      });
+
+      // Now disable Sections.customSections -> even the non-empty section hides Open on site.
+      final repoDisabled = TestAdminBackend(
+        initialCollections: repo.collections,
+        initialDocs: {
+          'settings/features': {
+            'sections': {Sections.customSections: false},
+          },
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(
+          key: const ValueKey('cats-disabled'),
+          def: _col('categories'),
+          repo: repoDisabled,
+          now: () => now,
+        ),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('openItem-c-nonempty')), findsNothing);
+      expect(find.byKey(const ValueKey('openItem-c-empty')), findsNothing);
+    });
+
+    testWidgets(
+        'categories list does not hide Open on site when entries snapshot is truncated, and hides empty sections after loading all items',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      // 200 entries fill the initial _activeLimit for c-first; c-late's only live
+      // entry is the 201st doc and falls outside the initial snapshot.
+      final entries = [
+        for (var i = 0; i < 200; i++)
+          AdminDoc('e-$i', {'titleAr': 'عنصر $i', 'categoryId': 'c-first', 'visible': true, 'order': i}),
+        const AdminDoc('e-200', {'titleAr': 'عنصر متأخر', 'categoryId': 'c-late', 'visible': true, 'order': 200}),
+      ];
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': const [
+          AdminDoc('c-first', {'nameAr': 'قسم أول', 'slug': 'first-sec', 'visible': true, 'order': 0}),
+          AdminDoc('c-late', {'nameAr': 'قسم لاحق', 'slug': 'late-sec', 'visible': true, 'order': 1}),
+          AdminDoc('c-empty', {'nameAr': 'قسم فارغ', 'slug': 'empty-sec', 'visible': true, 'order': 2}),
+        ],
+        'entries': entries,
+        'pages': const [],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('categories'), repo: repo, now: () => now),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // While entries are truncated at 200, c-late must NOT lose Open on site.
+      expect(find.byKey(const ValueKey('openItem-c-late'), skipOffstage: false), findsOneWidget);
+      expect(find.byKey(const Key('collection-load-more'), skipOffstage: false), findsOneWidget);
+
+      // Load more -> _activeLimit becomes 400, so all 201 entries are loaded.
+      final loadMore = find.byKey(const Key('collection-load-more'));
+      await tester.dragUntilVisible(loadMore, find.byType(CustomScrollView).first, const Offset(0, -1200));
+      await tester.tap(loadMore);
+      await tester.pumpAndSettle();
+
+      // Now child snapshots are complete: c-late keeps Open on site, c-empty hides it.
+      expect(find.byKey(const ValueKey('openItem-c-late'), skipOffstage: false), findsOneWidget);
+      expect(find.byKey(const ValueKey('openItem-c-empty'), skipOffstage: false), findsNothing);
+    });
+
+    testWidgets(
+        'categories list does not hide Open on site when pages snapshot is truncated and customPages is enabled, but still hides empty categories when customPages is disabled',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      final pages = [
+        for (var i = 0; i < 200; i++)
+          AdminDoc('p-$i', {
+            'titleAr': 'صفحة $i',
+            'slug': 'page-$i',
+            'placement': PagePlacements.section,
+            'categoryId': 'c-first',
+            'visible': true,
+            'order': i,
+          }),
+        const AdminDoc('p-200', {
+          'titleAr': 'صفحة لاحقة',
+          'slug': 'late-page',
+          'placement': PagePlacements.section,
+          'categoryId': 'c-late',
+          'visible': true,
+          'order': 200,
+        }),
+      ];
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': const [
+          AdminDoc('c-first', {'nameAr': 'قسم أول', 'slug': 'first-sec', 'visible': true, 'order': 0}),
+          AdminDoc('c-late', {'nameAr': 'قسم لاحق', 'slug': 'late-sec', 'visible': true, 'order': 1}),
+          AdminDoc('c-empty', {'nameAr': 'قسم فارغ', 'slug': 'empty-sec', 'visible': true, 'order': 2}),
+        ],
+        'entries': const [],
+        'pages': pages,
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('categories'), repo: repo, now: () => now),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Pages snapshot is truncated at 200 while customPages is enabled -> keep Open on site for c-late.
+      expect(find.byKey(const ValueKey('openItem-c-late'), skipOffstage: false), findsOneWidget);
+
+      // With customPages disabled, pages cannot populate a category and entries (0 < 200)
+      // are complete, so c-empty is definitively empty and hides Open on site.
+      final repoPagesOff = TestAdminBackend(
+        initialCollections: repo.collections,
+        initialDocs: {
+          'settings/features': {
+            'sections': {Sections.customPages: false},
+          },
+        },
+      );
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(
+          key: const ValueKey('cats-pages-off-truncated'),
+          def: _col('categories'),
+          repo: repoPagesOff,
+          now: () => now,
+        ),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('openItem-c-empty'), skipOffstage: false), findsNothing);
+    });
+  });
 }
 
 class _FailOnSecondBatchBackend extends TestAdminBackend {
