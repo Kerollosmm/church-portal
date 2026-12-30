@@ -1888,6 +1888,17 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     bool isEmptyHidden = false,
   }) {
     final hidden = _effectiveHidden(d);
+    final vis = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: def.name,
+        data: d.data,
+        features: _features,
+        now: _now(),
+        itemVisibleOverride: !hidden,
+      ),
+    );
+    final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
+    final muted = !vis.isLive;
     final updated = d.updatedAt;
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final itemPath = itemPublicPathFor(def, d.id, d.data, english: !context.isAr);
@@ -1912,7 +1923,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     return Card(
       key: ValueKey(d.id),
       margin: const EdgeInsets.only(bottom: 10),
-      color: hidden ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
+      color: muted ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _splitActionRow(
           leading: _selectionMode
@@ -1932,9 +1943,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             children: [
               Text(_title(d),
                   style: TextStyle(
-                      fontWeight: FontWeight.w800, color: hidden ? context.pal.muted : context.pal.ink)),
-              _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
-                  hidden ? context.pal.muted : context.pal.success),
+                      fontWeight: FontWeight.w800, color: muted ? context.pal.muted : context.pal.ink)),
+              _Tag(context.tr(badge.labelKey), badge.color),
               if (isEmptyHidden)
                 _Tag(context.tr('emptyHiddenFromVisitors'), context.pal.muted),
             ],

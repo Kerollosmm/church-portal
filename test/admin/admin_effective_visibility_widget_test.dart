@@ -281,9 +281,41 @@ void _testFeaturesEditorOverride() {
   });
 }
 
+void _testCustomSectionsOffCategoryHeader() {
+  testWidgets('disabled customSections marks category card header as Section off', (tester) async {
+    _setPhoneViewport(tester);
+    final repo = TestAdminBackend(
+      initialDocs: {
+        'settings/features': {
+          'sections': {Sections.customSections: false},
+        },
+      },
+      initialCollections: {
+        'categories': [
+          AdminDoc('cat1', {'nameAr': 'قسم مخصص', 'slug': 'custom-cat', 'visible': true}),
+        ],
+        'entries': [
+          AdminDoc('e1', {'titleAr': 'عنصر مخصص', 'categoryId': 'cat1', 'visible': true}),
+        ],
+      },
+    );
+
+    await tester.pumpWidget(adminTestApp(
+      CollectionListScreen(repo: repo, def: _def('categories'), now: () => _duringPreset),
+      locale: const Locale('ar'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('القسم متوقف'), findsNWidgets(2));
+    expect(find.text('ظاهر'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}
+
 void main() {
   _testMeetingsPresetListBadge();
   _testHiddenCustomCategoryNestedList();
+  _testCustomSectionsOffCategoryHeader();
   _testLiturgyValidFromMidnightRefresh();
   _testAlertSectionOffEditorNotice();
   _testHiddenCategoryEditorWarning();
