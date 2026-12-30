@@ -1308,6 +1308,8 @@ void main() {
         expect(find.byKey(const Key('unsaved-bar')), findsNothing);
 
         // Removing a type opens a confirmation naming it; cancelling preserves it cleanly.
+        await tester.ensureVisible(find.byKey(const ValueKey('removeCat-c4')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('removeCat-c4')));
         await tester.pumpAndSettle();
         expect(find.byType(AlertDialog), findsOneWidget);

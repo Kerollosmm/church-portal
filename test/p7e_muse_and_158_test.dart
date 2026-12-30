@@ -199,7 +199,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 50));
-      await tester.drag(find.byType(CustomScrollView).first, const Offset(0, -150));
+      await tester.drag(find.byType(CustomScrollView).first, const Offset(0, -250));
+      await tester.pump();
+      await tester.ensureVisible(find.byKey(const ValueKey('deleteEntry-e1')));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('deleteEntry-e1')));
       await tester.pump();

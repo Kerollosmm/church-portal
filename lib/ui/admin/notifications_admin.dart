@@ -2720,7 +2720,7 @@ class _LinkPickerDialogState extends State<_LinkPickerDialog> {
           builder: (context, snap) {
             if (!snap.hasData) return const SizedBox(height: 120, child: Center(child: CircularProgressIndicator()));
             final all = snap.data!;
-            return ListView(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), children: [
+            return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               for (final g in _groups)
                 if (all.any((c) => c.group == g.$1)) ...[
                   Padding(
