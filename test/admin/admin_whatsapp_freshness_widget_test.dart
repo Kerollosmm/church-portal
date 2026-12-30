@@ -157,23 +157,71 @@ void main() {
 
   testWidgets('CollectionListScreen shows WhatsApp share for seasons when schedule enabled and hides when disabled',
       (tester) async {
+    final nowUtc = CairoTime.at(2027, 8, 7, 10 * 60).toUtc();
     final seasonsDef = adminCollections.firstWhere((c) => c.name == 'seasons');
     final seasonDoc = AdminDoc('s1', {
       'key': 'st_mary_fast',
       'nameAr': 'نهضة السيدة العذراء',
       'nameEn': "St. Mary's Revival",
+      'summaryAr': 'برنامج النهضة السنوية',
       'startsAt': CairoTime.at(2027, 8, 7).toUtc(),
       'endsAt': CairoTime.at(2027, 8, 21).toUtc(),
       'speakerAr': 'القمص بولا',
       'topicAr': 'حياة الصلاة',
       'active': true,
     });
+    final emptySeasonDoc = AdminDoc('s_empty', {
+      'key': 'apostles_fast',
+      'nameAr': 'صوم الرسل',
+      'startsAt': CairoTime.at(2027, 6, 1).toUtc(),
+      'endsAt': CairoTime.at(2027, 7, 12).toUtc(),
+      'active': true,
+    });
+    final linkedLiturgies = [
+      AdminDoc('l_today', {
+        'seasonKey': 'st_mary_fast',
+        'nameAr': 'قداس اليوم الأول',
+        'date': CairoTime.at(2027, 8, 7).toUtc(),
+        'start': '07:00',
+        'end': '09:00',
+        'placeAr': 'الكنيسة الكبرى',
+        'order': 10,
+      }),
+      AdminDoc('l_later', {
+        'seasonKey': 'st_mary_fast',
+        'nameAr': 'عشية اليوم الرابع',
+        'date': CairoTime.at(2027, 8, 10).toUtc(),
+        'start': '18:30',
+        'end': '20:30',
+        'order': 20,
+      }),
+      AdminDoc('l_deleted', {
+        'seasonKey': 'st_mary_fast',
+        'nameAr': 'قداس محذوف',
+        'date': CairoTime.at(2027, 8, 7).toUtc(),
+        'start': '08:00',
+        'deletedAt': CairoTime.at(2027, 8, 1).toUtc(),
+        'order': 5,
+      }),
+      AdminDoc('l_other', {
+        'seasonKey': 'other_season',
+        'nameAr': 'قداس موسم آخر',
+        'date': CairoTime.at(2027, 8, 7).toUtc(),
+        'start': '08:00',
+        'order': 1,
+      }),
+    ];
 
-    final enabledRepo = TestAdminBackend(initialCollections: {'seasons': [seasonDoc]});
+    final enabledRepo = TestAdminBackend(
+      initialCollections: {
+        'seasons': [seasonDoc, emptySeasonDoc],
+        'liturgies': linkedLiturgies,
+      },
+    );
     await tester.pumpWidget(
       adminTestApp(
         locale: const Locale('ar'),
-        CollectionListScreen(repo: enabledRepo, def: seasonsDef),
+        CollectionListScreen(repo: enabledRepo, def: seasonsDef, now: () => nowUtc),
       ),
     );
     await tester.pumpAndSettle();
@@ -185,11 +233,46 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('admin-wa-share-sheet')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-scope-all')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-scope-1')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-scope-3')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-scope-7')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-empty-window')), findsNothing);
+
     final preview = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
     expect(preview, contains('نهضة السيدة العذراء'));
+    expect(preview, contains('برنامج النهضة السنوية'));
     expect(preview, contains('المتكلم: القمص بولا'));
     expect(preview, contains('الموضوع: حياة الصلاة'));
+    expect(preview, contains('قداس اليوم الأول'));
+    expect(preview, contains('عشية اليوم الرابع'));
+    expect(preview, isNot(contains('قداس محذوف')));
+    expect(preview, isNot(contains('قداس موسم آخر')));
     expect(preview, contains('/mass-schedule?src=wa'));
+
+    await tester.tap(find.byKey(const Key('wa-sheet-scope-1')));
+    await tester.pumpAndSettle();
+    final todayPreview = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
+    expect(todayPreview, contains('قداس اليوم الأول'));
+    expect(todayPreview, isNot(contains('عشية اليوم الرابع')));
+
+    await tester.tap(find.byKey(const Key('wa-sheet-close-btn')));
+    await tester.pumpAndSettle();
+
+    // Season with no linked prayers opens gracefully with header, link, and empty-window notice
+    final emptyShareBtn = find.byKey(const ValueKey('copy-wa-s_empty'));
+    await tester.ensureVisible(emptyShareBtn);
+    await tester.tap(emptyShareBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('admin-wa-share-sheet')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-empty-window')), findsOneWidget);
+    final emptyPreview = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
+    expect(emptyPreview, contains('صوم الرسل'));
+    expect(emptyPreview, contains('/mass-schedule?src=wa'));
+
+    await tester.tap(find.byKey(const Key('wa-sheet-close-btn')));
+    await tester.pumpAndSettle();
 
     final disabledRepo = TestAdminBackend(
       initialCollections: {'seasons': [seasonDoc]},
@@ -202,7 +285,7 @@ void main() {
     await tester.pumpWidget(
       adminTestApp(
         locale: const Locale('ar'),
-        CollectionListScreen(repo: disabledRepo, def: seasonsDef),
+        CollectionListScreen(repo: disabledRepo, def: seasonsDef, now: () => nowUtc),
       ),
     );
     await tester.pumpAndSettle();
@@ -263,6 +346,34 @@ void main() {
     expect(find.byKey(const ValueKey('editor-freshness-stamp')), findsOneWidget);
     expect(find.byKey(const ValueKey('editor-copy-whatsapp')), findsOneWidget);
 
+    final nowUtc = CairoTime.at(2027, 8, 7, 10 * 60).toUtc();
+    final linkedServices = [
+      AdminDoc('l_today', {
+        'seasonKey': 'st_mary_fast',
+        'nameAr': 'قداس اليوم الأول',
+        'date': CairoTime.at(2027, 8, 7).toUtc(),
+        'start': '07:00',
+        'end': '09:00',
+        'order': 10,
+      }),
+      AdminDoc('l_later', {
+        'seasonKey': 'st_mary_fast',
+        'nameAr': 'عشية اليوم الرابع',
+        'date': CairoTime.at(2027, 8, 10).toUtc(),
+        'start': '18:30',
+        'end': '20:30',
+        'order': 20,
+      }),
+      AdminDoc('l_deleted', {
+        'seasonKey': 'st_mary_fast',
+        'nameAr': 'قداس محذوف',
+        'date': CairoTime.at(2027, 8, 7).toUtc(),
+        'start': '08:00',
+        'deletedAt': CairoTime.at(2027, 8, 1).toUtc(),
+        'order': 5,
+      }),
+    ];
+
     final seasonsDef = adminCollections.firstWhere((c) => c.name == 'seasons');
     await tester.pumpWidget(
       adminTestApp(
@@ -273,6 +384,8 @@ void main() {
           fields: seasonsDef.fields,
           def: seasonsDef,
           docId: 's1',
+          now: () => nowUtc,
+          linkedServices: linkedServices,
           data: {
             'key': 'st_mary_fast',
             'nameAr': 'نهضة العذراء',
@@ -294,10 +407,29 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('admin-wa-share-sheet')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-scope-all')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-scope-1')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-scope-3')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-scope-7')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-empty-window')), findsNothing);
+
+    final arPreview = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
+    expect(arPreview, contains('نهضة العذراء'));
+    expect(arPreview, contains('قداس اليوم الأول'));
+    expect(arPreview, contains('عشية اليوم الرابع'));
+    expect(arPreview, isNot(contains('قداس محذوف')));
+
+    await tester.tap(find.byKey(const Key('wa-sheet-scope-1')));
+    await tester.pumpAndSettle();
+    final todayPreview = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
+    expect(todayPreview, contains('قداس اليوم الأول'));
+    expect(todayPreview, isNot(contains('عشية اليوم الرابع')));
+
     await tester.tap(find.byKey(const Key('wa-sheet-lang-en')));
     await tester.pumpAndSettle();
     final enPreview = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
     expect(enPreview, contains("St. Mary's Revival"));
+    expect(enPreview, contains('قداس اليوم الأول'));
     expect(enPreview, contains('/mass-schedule?lang=en&src=wa'));
 
     await tester.tap(find.byKey(const Key('wa-sheet-open-btn')));
@@ -305,6 +437,44 @@ void main() {
     expect(launchedUrls, hasLength(1));
     expect(launchedUrls.single, startsWith('https://wa.me/?text='));
     expect(Uri.parse(launchedUrls.single).queryParameters['text'], contains("St. Mary's Revival"));
+
+    await tester.tap(find.byKey(const Key('wa-sheet-close-btn')));
+    await tester.pumpAndSettle();
+
+    // Season with no linked prayers falls back gracefully with header, link, and empty-window notice
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        DocEditor(
+          key: const ValueKey('doc-editor-season-empty'),
+          title: 'موسم',
+          fields: seasonsDef.fields,
+          def: seasonsDef,
+          docId: 's_empty',
+          now: () => nowUtc,
+          data: {
+            'key': 'apostles_fast',
+            'nameAr': 'صوم الرسل',
+            'startsAt': CairoTime.at(2027, 6, 1).toUtc(),
+            'endsAt': CairoTime.at(2027, 7, 12).toUtc(),
+            'active': true,
+          },
+          onSave: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final emptyWaBtn = find.byKey(const ValueKey('editor-copy-whatsapp'));
+    await tester.ensureVisible(emptyWaBtn);
+    await tester.tap(emptyWaBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('admin-wa-share-sheet')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-empty-window')), findsOneWidget);
+    final emptyPreview = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
+    expect(emptyPreview, contains('صوم الرسل'));
+    expect(emptyPreview, contains('/mass-schedule?src=wa'));
 
     // Disabled schedule section hides the WhatsApp control in DocEditor for seasons
     await tester.pumpWidget(
