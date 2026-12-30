@@ -1964,7 +1964,15 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final muted = !vis.isLive;
     final updated = d.updatedAt;
     final narrow = MediaQuery.sizeOf(context).width < 600;
-    final itemPath = itemPublicPathFor(def, d.id, d.data, english: !context.isAr);
+    final itemPath = itemPublicPathFor(
+      def,
+      d.id,
+      d.data,
+      english: !context.isAr,
+      features: vis.effectiveFeatures,
+      isEmptyCategory: isEmptyHidden,
+      nowUtc: _now().toUtc(),
+    );
     final moves = <Widget>[
       if (dragIndex != null && docs != null) ...[
         IconButton(
@@ -2546,7 +2554,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final narrow = MediaQuery.sizeOf(context).width < 600;
     // Missing = on (PR #14), but only collections with detail routes have pages.
     final details = detailKindForCollection(def.name) != null && d.data['detailsEnabled'] != false;
-    final itemPath = itemPublicPathFor(def, d.id, d.data, english: !context.isAr);
+    final itemPath = itemPublicPathFor(
+      def,
+      d.id,
+      d.data,
+      english: !context.isAr,
+      features: vis.effectiveFeatures,
+      nowUtc: _now().toUtc(),
+    );
     final sameGroupUp = dragIndex != null &&
         docs != null &&
         dragIndex > 0 &&
@@ -4356,11 +4371,27 @@ String publicPathFor(CollectionDef def, {required bool english}) {
 /// none: its collection has no detail pages, `detailsEnabled` is explicitly
 /// false (missing = on, PR #14), or the item is hidden.
 /// (not listed publicly, so its page shows "not available"). `?lang=en` when the dashboard is in English.
-String? itemPublicPathFor(CollectionDef def, String id, Map<String, dynamic> data, {required bool english}) {
+String? itemPublicPathFor(
+  CollectionDef def,
+  String id,
+  Map<String, dynamic> data, {
+  required bool english,
+  FeatureSettings? features,
+  bool isEmptyCategory = false,
+  DateTime? nowUtc,
+}) {
   // Custom categories / pages (ADR-027): their own page by slug.
   if (def.name == 'categories' || def.name == 'pages') {
     final slug = '${data['slug'] ?? ''}';
     if (!isValidSlug(slug) || data['visible'] == false) return null;
+    if (def.name == 'pages') {
+      if (features != null && !features.enabled(Sections.customPages)) return null;
+      final page = CustomPage.fromMap(id, data);
+      if (!isWithinSchedule(page.startsAt, page.endsAt, nowUtc)) return null;
+    } else {
+      if (features != null && !features.enabled(Sections.customSections)) return null;
+      if (isEmptyCategory) return null;
+    }
     final path = def.name == 'pages' ? customPagePath(slug) : categoryPath(slug);
     return english ? '$path?lang=en' : path;
   }
