@@ -7,7 +7,8 @@ import '../../domain/admin_serialization.dart';
 import '../../domain/features.dart';
 import '../../domain/occasion_theme.dart';
 import '../../domain/reminders.dart' show isoDate;
-import '../../state/providers.dart' show liturgicalDayProvider;
+import '../../domain/season_preset.dart' show PresetOption, SeasonPresetPhase;
+import '../../state/providers.dart' show liturgicalDayProvider, nowProvider;
 import 'admin_strings.dart';
 import 'state_switch.dart';
 
@@ -28,8 +29,18 @@ class OccasionThemeEditor extends StatefulWidget {
 
   /// Keys of the church seasons active now (ADR-043), for "in force today".
   final List<String> activeSeasonKeys;
-  const OccasionThemeEditor(
-      {super.key, required this.value, required this.onChanged, this.today, this.activeSeasonKeys = const []});
+
+  /// Optional clock override for deterministic effective-state evaluation in tests.
+  final DateTime Function()? now;
+
+  const OccasionThemeEditor({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.today,
+    this.activeSeasonKeys = const [],
+    this.now,
+  });
 
   @override
   State<OccasionThemeEditor> createState() => _OccasionThemeEditorState();
@@ -43,13 +54,42 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
   FeatureSettings get f => widget.value;
   OccasionConfig get o => f.occasions;
 
-  Widget _withLiturgicalDay(BuildContext context, Widget Function(DateTime today) builder) {
-    final pinned = widget.today;
-    if (pinned != null) return builder(DateTime.utc(pinned.year, pinned.month, pinned.day));
-    if (context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() != null) {
-      return Consumer(builder: (context, ref, _) => builder(ref.watch(liturgicalDayProvider.select((d) => d.date))));
+  Widget _withTime(BuildContext context, Widget Function(DateTime today, DateTime nowInstant) builder) {
+    final pinnedNow = widget.now?.call();
+    final pinnedToday = widget.today;
+    if (pinnedToday != null) {
+      final day = DateTime.utc(pinnedToday.year, pinnedToday.month, pinnedToday.day);
+      final instant = pinnedNow ??
+          (pinnedToday.hour == 0 && pinnedToday.minute == 0 && pinnedToday.second == 0
+              ? DateTime.utc(pinnedToday.year, pinnedToday.month, pinnedToday.day, 12)
+              : pinnedToday);
+      return builder(day, instant);
     }
-    return builder(f.today.liturgicalDay(DateTime.now()).date);
+    if (pinnedNow != null) {
+      return builder(f.today.liturgicalDay(pinnedNow).date, pinnedNow);
+    }
+    if (context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() != null) {
+      return Consumer(builder: (context, ref, _) {
+        final day = ref.watch(liturgicalDayProvider.select((d) => d.date));
+        final p = f.seasonPreset;
+        if (p != null) {
+          ref.watch(nowProvider.select((n) => p.phaseAt(n.value ?? DateTime.now())));
+        }
+        final instant = ref.read(nowProvider).value ?? DateTime.now();
+        return builder(day, instant);
+      });
+    }
+    final instant = DateTime.now();
+    return builder(f.today.liturgicalDay(instant).date, instant);
+  }
+
+  bool _isFromRunningStagedPreset(DateTime nowInstant, ThemeResolution resolved) {
+    final preset = f.seasonPreset;
+    if (preset == null || !preset.isStaged) return false;
+    if (preset.phaseAt(nowInstant) != SeasonPresetPhase.running) return false;
+    if (!preset.has(PresetOption.theme)) return false;
+    if (f.occasions.themeForSeason(preset.seasonKey) == null) return false;
+    return resolved.source == ThemeSource.manual || resolved.source == ThemeSource.fallback;
   }
 
   @override
@@ -135,11 +175,14 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
-    return _withLiturgicalDay(context, (today) => _buildContent(context, today));
+    return _withTime(context, (today, nowInstant) => _buildContent(context, today, nowInstant));
   }
 
-  Widget _buildContent(BuildContext context, DateTime today) {
-    final now = f.themeOn(today, activeSeasonKeys: widget.activeSeasonKeys);
+  Widget _buildContent(BuildContext context, DateTime today, DateTime nowInstant) {
+    final now = f.effectiveAt(nowInstant).themeOn(today, activeSeasonKeys: widget.activeSeasonKeys);
+    final sourceLabel = _isFromRunningStagedPreset(nowInstant, now)
+        ? context.tr('themeSrc_stagedPreset')
+        : context.tr('themeSrc_${now.source.name}');
     final easter = o.easterRanges(today.year);
     final arrow = context.isAr ? '←' : '→';
     String span(ThemeRange r) => '${ltrIsolate(r.start)} $arrow ${ltrIsolate(r.end)}';
@@ -174,7 +217,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              '${context.tr('themeInForce', {'t': _label(now.theme)})} — ${context.tr('themeSrc_${now.source.name}')}',
+              '${context.tr('themeInForce', {'t': _label(now.theme)})} — $sourceLabel',
               style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.ink),
             ),
           ),

@@ -6,6 +6,26 @@ const Map<String, List<String>> adminSettingsStrings = {
     'يوجد بث مُعلَّق من تجهيز الموسم سيُفعَّل عند بداية الموسم دون تغيير الإعدادات الحالية الآن. تعديل رابط البث أو وقت إيقافه هنا يُلغي الجزء المُعلَّق المقابل.',
     'A staged live stream from the season preparation will activate when the season starts, without changing the current settings now. Editing the stream link or its end time here cancels the matching staged part.',
   ],
+  'todayStagedLiveRunningTitle': [
+    'البث الموسمي مُفعَّل الآن',
+    'Seasonal live stream is active now',
+  ],
+  'todayStagedLiveRunningUrlSet': [
+    'رابط بث موسمي مُفعَّل',
+    'Seasonal stream link active',
+  ],
+  'todayStagedLiveRunningEnds': [
+    'ينتهي تلقائيًا: {t}',
+    'Ends automatically: {t}',
+  ],
+  'todayStagedLiveRunningWarn': [
+    'تعديل رابط البث أو وقت إيقافه هنا يُلغي البث الموسمي الجاري ويستبدله بإعداد يدوي.',
+    'Editing the stream link or stop time here overrides the active seasonal broadcast with a manual setting.',
+  ],
+  'themeSrc_stagedPreset': [
+    'من تجهيز الموسم الجاري',
+    'from the running season preset',
+  ],
   'role': ['الصلاحية', 'Role'],
   'password': ['كلمة المرور', 'Password'],
   'updatedBy': ['آخر تعديل {t} — {u}', 'Updated {t} — {u}'],

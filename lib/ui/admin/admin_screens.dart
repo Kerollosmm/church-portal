@@ -37,9 +37,14 @@ import 'state_switch.dart';
 /// or `{}` when both are gone). [stored] is the loaded document the save's
 /// freshness check is anchored to.
 @visibleForTesting
-Map<String, dynamic> todaySaveWithStagedLiveCleared(Map<String, dynamic> data, Map<String, dynamic>? stored) {
+Map<String, dynamic> todaySaveWithStagedLiveCleared(
+  Map<String, dynamic> data,
+  Map<String, dynamic>? stored, {
+  DateTime? now,
+}) {
   final preset = SeasonPreset.fromMap(stored?['seasonPreset']);
   if (preset == null) return data;
+  if (preset.phaseAt(now ?? DateTime.now()) == SeasonPresetPhase.expired) return data;
   final storedToday = FeatureSettings.fromMap(stored).today;
   final nextToday = FeatureSettings.fromMap({...?stored, ...data}).today;
   final cleared = planClearStagedLive(
@@ -536,7 +541,13 @@ class _OverviewScreenState extends State<OverviewScreen> {
         consider(ends.add(const Duration(milliseconds: 1)));
       }
     }
-    final liveEnds = FeatureSettings.fromMap(_features?.data).today.liveEndsAt?.toUtc();
+    final features = FeatureSettings.fromMap(_features?.data);
+    final preset = features.seasonPreset;
+    if (preset != null) {
+      consider(preset.startsAt?.toUtc());
+      consider(preset.endsAt?.toUtc());
+    }
+    final liveEnds = features.effectiveAt(nowUtc).today.liveEndsAt?.toUtc();
     if (liveEnds != null) {
       consider(liveEnds.add(const Duration(milliseconds: 1)));
     }
@@ -600,13 +611,14 @@ class _OverviewScreenState extends State<OverviewScreen> {
       unconfirmedSubtitle = context.tr('att_unconfirmedBreakdown', {'c': '${top.count}', 'sec': top.label});
     }
     final currentNow = widget.now?.call() ?? DateTime.now();
+    final effective = f.effectiveAt(currentNow);
     final attention = withCappedNewMessages(
       attentionItems(
         newMessages: newMessages,
         alerts: alertsList,
         unconfirmed: unconfirmed,
-        streamOn: f.today.liveEnabled,
-        streamUrl: f.today.liveUrl,
+        streamOn: effective.today.liveEnabled,
+        streamUrl: effective.today.liveUrl,
         englishOn: f.englishEnabled,
         missingEnglish: missingEnglish,
         now: currentNow,
@@ -761,7 +773,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
         _buildQuickTasks(
           context,
           _OverviewTaskState(
-            features: f,
+            features: effective,
             alerts: alertsList,
             newMessages: newMessages,
             newMessagesCapped: newMessagesCapped,
@@ -790,7 +802,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
                       featuresFailed
                           ? '—'
                           : (_featuresLoaded
-                              ? '${context.tr('sectionsOn')}: ${Sections.all.length - f.disabledCount}/${Sections.all.length}'
+                              ? '${context.tr('sectionsOn')}: ${Sections.all.length - effective.disabledCount}/${Sections.all.length}'
                               : '…'),
                     ),
                     trailing: narrow ? null : openSiteBtn,
@@ -1207,6 +1219,9 @@ class ChurchInfoScreen extends StatefulWidget {
   /// Whether the signed-in admin holds the `owner` role (#160).
   final bool isOwner;
 
+  /// Optional clock override for deterministic phase evaluation in tests.
+  final DateTime Function()? now;
+
   const ChurchInfoScreen({
     super.key,
     required this.repo,
@@ -1214,6 +1229,7 @@ class ChurchInfoScreen extends StatefulWidget {
     this.header,
     this.showHeader = true,
     this.isOwner = true,
+    this.now,
   });
 
   @override
@@ -1360,6 +1376,7 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
                 (stagedPreset.stagedLiveUrl.isNotEmpty || stagedPreset.stagedLiveEndsAt != null)
             ? stagedPreset
             : null;
+        final stagedPhase = stagedLive?.phaseAt(widget.now?.call() ?? DateTime.now());
         final headerItems = <Widget>[
           if (widget.header != null) widget.header!,
           if (stale)
@@ -1391,30 +1408,8 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
                 fontSize: 12,
               ),
             ),
-          if (stagedLive != null)
-            Container(
-              key: const Key('today-staged-live-banner'),
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: context.pal.ornament.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: context.pal.ornament.withValues(alpha: 0.35)),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.live_tv_outlined, color: context.pal.primary, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      context.tr('todayStagedLiveBanner'),
-                      style: TextStyle(color: context.pal.ink, fontSize: 13),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          if (stagedLive != null && stagedPhase != null && stagedPhase != SeasonPresetPhase.expired)
+            _buildStagedLiveBanner(context, stagedLive, stagedPhase),
         ];
         return DocEditor(
           key: _editorKey,
@@ -1443,7 +1438,9 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
           isOwner: widget.isOwner,
           // ADR-141 Night-2: manual live edits clear the staged copy
           // inside DocEditor, before its diff, confirmation and revision.
-          transformSaveData: identical(widget.doc, todaySettingsDoc) ? todaySaveWithStagedLiveCleared : null,
+          transformSaveData: identical(widget.doc, todaySettingsDoc)
+              ? (data, stored) => todaySaveWithStagedLiveCleared(data, stored, now: widget.now?.call())
+              : null,
           onSave: (data) => widget.repo.saveDoc(widget.doc.path, data),
           onSaveFresh: (data, expectedUpdatedAt) => widget.repo.saveDocFresh(
             widget.doc.path,
@@ -1463,6 +1460,134 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
           },
         );
       },
+    );
+  }
+
+  Widget _buildStagedLiveBanner(BuildContext context, SeasonPreset preset, SeasonPresetPhase phase) {
+    if (phase == SeasonPresetPhase.running) {
+      return _buildRunningStagedLiveBanner(context, preset);
+    }
+    return Container(
+      key: const Key('today-staged-live-banner'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: context.pal.ornament.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: context.pal.ornament.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.live_tv_outlined, color: context.pal.primary, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              context.tr('todayStagedLiveBanner'),
+              style: TextStyle(color: context.pal.ink, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRunningStagedLiveBanner(BuildContext context, SeasonPreset preset) {
+    final pal = context.pal;
+    final seasonLabel = preset.seasonKey.isEmpty ? null : context.trOrNull('opt_${preset.seasonKey}');
+    final heading = seasonLabel == null
+        ? context.tr('todayStagedLiveRunningTitle')
+        : '${context.tr('todayStagedLiveRunningTitle')} · $seasonLabel';
+    return Container(
+      key: const Key('today-staged-live-banner'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: pal.ornament.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: pal.ornament.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: pal.surface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: pal.hairline),
+                ),
+                alignment: Alignment.center,
+                child: Icon(Icons.sensors, color: pal.primary, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: _buildRunningStagedLiveMeta(context, heading, preset)),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Divider(height: 1, color: pal.ornament.withValues(alpha: 0.35)),
+          ),
+          Text(
+            context.tr('todayStagedLiveRunningWarn'),
+            style: TextStyle(color: pal.primary, fontSize: 12.5, height: 1.45),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRunningStagedLiveMeta(BuildContext context, String heading, SeasonPreset preset) {
+    final pal = context.pal;
+    final hasUrl = preset.stagedLiveUrl.isNotEmpty;
+    final endInstant = preset.stagedLiveEndsAt;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(heading, style: TextStyle(color: pal.primary, fontSize: 15, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Icon(Icons.link, size: 16, color: pal.muted),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                hasUrl ? ltrIsolate(preset.stagedLiveUrl) : context.tr('todayStagedLiveRunningUrlSet'),
+                textDirection: hasUrl ? TextDirection.ltr : null,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: pal.ink, fontSize: 13.5, fontWeight: FontWeight.w500),
+              ),
+            ),
+          ],
+        ),
+        if (endInstant != null) ...[
+          const SizedBox(height: 3),
+          Row(
+            children: [
+              Icon(Icons.timer_outlined, size: 16, color: pal.muted),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  context.tr(
+                    'todayStagedLiveRunningEnds',
+                    {
+                      't': context.isAr
+                          ? formatDateTime(endInstant, arabic: true)
+                          : ltrIsolate(formatDateTime(endInstant, arabic: false)),
+                    },
+                  ),
+                  style: TextStyle(color: pal.ink, fontSize: 13.5),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }

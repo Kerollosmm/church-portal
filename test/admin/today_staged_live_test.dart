@@ -83,13 +83,14 @@ Future<_TodayBackend> _pumpToday(
   Map<String, dynamic>? doc,
   Locale locale = const Locale('en'),
   Size size = const Size(1000, 2400),
+  DateTime Function()? now,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final repo = _TodayBackend(doc ?? _storedDoc());
   await tester.pumpWidget(
-    adminTestApp(ChurchInfoScreen(repo: repo, doc: todaySettingsDoc), locale: locale),
+    adminTestApp(ChurchInfoScreen(repo: repo, doc: todaySettingsDoc, now: now), locale: locale),
   );
   await tester.pumpAndSettle();
   return repo;
@@ -158,14 +159,31 @@ void main() {
 
     test('an untouched collected end (TZDateTime, same instant) is not an edit', () {
       final stored = _storedDoc();
-      final saved = todaySaveWithStagedLiveCleared({
-        'liveUrl': 'https://youtube.com/new',
-        'liveEndsAt': CairoTime.at(2027, 5, 2, 60).toUtc(),
-      }, stored);
+      final saved = todaySaveWithStagedLiveCleared(
+        {'liveUrl': 'https://youtube.com/new', 'liveEndsAt': CairoTime.at(2027, 5, 2, 60).toUtc()},
+        stored,
+        now: _start.subtract(const Duration(hours: 1)),
+      );
       final savedPreset = SeasonPreset.fromMap(saved['seasonPreset'])!;
       expect(savedPreset.stagedLiveUrl, '');
       expect(savedPreset.stagedLiveEndsAt, _end, reason: 'same instant as the stored end: no clearing');
       expect(savedPreset.options, contains('live'));
+    });
+
+    test('phase-aware clearing: beforeStart and running clear, expired leaves seasonPreset untouched', () {
+      final stored = _storedDoc();
+      final beforeStart = _start.subtract(const Duration(hours: 2));
+      final running = _start.add(const Duration(hours: 2));
+      final expired = _end.add(const Duration(minutes: 1));
+
+      final beforeSaved = todaySaveWithStagedLiveCleared({'liveUrl': 'https://youtube.com/b'}, stored, now: beforeStart);
+      expect(SeasonPreset.fromMap(beforeSaved['seasonPreset'])!.stagedLiveUrl, '');
+
+      final runningSaved = todaySaveWithStagedLiveCleared({'liveUrl': 'https://youtube.com/r'}, stored, now: running);
+      expect(SeasonPreset.fromMap(runningSaved['seasonPreset'])!.stagedLiveUrl, '');
+
+      final expiredSaved = todaySaveWithStagedLiveCleared({'liveUrl': 'https://youtube.com/e'}, stored, now: expired);
+      expect(expiredSaved.containsKey('seasonPreset'), isFalse);
     });
   });
 
@@ -292,6 +310,39 @@ void main() {
         'staged': <String, dynamic>{},
       };
       await _pumpToday(tester, doc: doc);
+      expect(find.byKey(const Key('today-staged-live-banner')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('phase-aware banner: running shows active URL, end time, and override warning in AR RTL 390x844', (tester) async {
+      final runningNow = _start.add(const Duration(hours: 4));
+      await _pumpToday(
+        tester,
+        locale: const Locale('ar'),
+        size: const Size(390, 844),
+        now: () => runningNow,
+      );
+      final banner = find.byKey(const Key('today-staged-live-banner'));
+      expect(banner, findsOneWidget);
+      expect(find.descendant(of: banner, matching: find.textContaining('البث الموسمي مُفعَّل الآن')), findsOneWidget);
+      expect(find.descendant(of: banner, matching: find.textContaining('https://youtu.be/staged')), findsOneWidget);
+      expect(find.descendant(of: banner, matching: find.textContaining('ينتهي تلقائيًا:')), findsOneWidget);
+      expect(find.descendant(of: banner, matching: find.textContaining('يُلغي البث الموسمي الجاري')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('phase-aware banner: running renders cleanly in English LTR and expired omits banner', (tester) async {
+      final runningNow = _start.add(const Duration(hours: 4));
+      await _pumpToday(tester, locale: const Locale('en'), size: const Size(390, 844), now: () => runningNow);
+      final banner = find.byKey(const Key('today-staged-live-banner'));
+      expect(banner, findsOneWidget);
+      expect(find.descendant(of: banner, matching: find.textContaining('Seasonal live stream is active now')), findsOneWidget);
+      expect(find.descendant(of: banner, matching: find.textContaining('https://youtu.be/staged')), findsOneWidget);
+      expect(find.descendant(of: banner, matching: find.textContaining('overrides the active seasonal broadcast')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      final expiredNow = _end.add(const Duration(minutes: 5));
+      await _pumpToday(tester, locale: const Locale('ar'), size: const Size(390, 844), now: () => expiredNow);
       expect(find.byKey(const Key('today-staged-live-banner')), findsNothing);
       expect(tester.takeException(), isNull);
     });
