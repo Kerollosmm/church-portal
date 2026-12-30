@@ -3982,6 +3982,67 @@ void main() {
       expect(none.defaults['image'], isNull);
     });
 
+    test('pageDataHasDonationBlock detects encoded and map donation blocks at any position', () {
+      final encodedDonation = const PageBlock(type: BlockTypes.donation, instapay: 'church@ip').encode();
+      final encodedParagraph = const PageBlock(type: BlockTypes.paragraph, textAr: 'فقرة').encode();
+      expect(
+        (
+          nullData: pageDataHasDonationBlock(null),
+          emptyBlocks: pageDataHasDonationBlock(const {'slug': 'normal', 'blocks': []}),
+          noDonation: pageDataHasDonationBlock({'slug': 'normal', 'blocks': [encodedParagraph]}),
+          nestedEncoded: pageDataHasDonationBlock({'slug': 'mixed', 'blocks': [encodedParagraph, encodedDonation]}),
+          mapForm: pageDataHasDonationBlock({
+            'slug': 'map',
+            'blocks': [const PageBlock(type: BlockTypes.donation, wallet: '01012345678').toMap()],
+          }),
+        ),
+        (
+          nullData: false,
+          emptyBlocks: false,
+          noDonation: false,
+          nestedEncoded: true,
+          mapForm: true,
+        ),
+      );
+    });
+
+    test('buildDuplicatePageDefaults strips donation blocks when stripDonationBlocks is true and preserves them for owners',
+        () {
+      final paragraph = const PageBlock(type: BlockTypes.paragraph, textAr: 'مقدمة').encode();
+      final donation = const PageBlock(type: BlockTypes.donation, instapay: 'church@ip').encode();
+      final source = {
+        'titleAr': 'دعم المبنى',
+        'slug': 'building-support',
+        'blocks': [paragraph, donation],
+      };
+
+      final nonOwnerCopy = buildDuplicatePageDefaults(
+        source,
+        takenSlugs: const {'building-support'},
+        stripDonationBlocks: true,
+      );
+      final ownerCopy = buildDuplicatePageDefaults(
+        source,
+        takenSlugs: const {'building-support'},
+        stripDonationBlocks: false,
+      );
+
+      expect(
+        {
+          'nonOwnerDropped': nonOwnerCopy.droppedDonationBlocks,
+          'nonOwnerBlocks': nonOwnerCopy.defaults['blocks'],
+          'ownerDropped': ownerCopy.droppedDonationBlocks,
+          'ownerBlocksCount': (ownerCopy.defaults['blocks'] as List).length,
+        },
+        {
+          'nonOwnerDropped': true,
+          'nonOwnerBlocks': [paragraph],
+          'ownerDropped': false,
+          'ownerBlocksCount': 2,
+        },
+      );
+    });
+
     testWidgets('PageBlockView delegates button and link taps to onLinkTap when provided without navigating', (tester) async {
       final tapped = <String>[];
       await tester.pumpWidget(_admin(

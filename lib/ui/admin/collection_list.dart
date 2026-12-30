@@ -1705,10 +1705,18 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
   }
 
-  Widget _namedDeleteButton(BuildContext context, {required Key key, required VoidCallback? onPressed}) {
+  bool _isOwnerLockedDonationPage(CollectionDef targetDef, AdminDoc d) =>
+      !widget.isOwner && targetDef.name == 'pages' && pageDataHasDonationBlock(d.data);
+
+  Widget _namedDeleteButton(
+    BuildContext context, {
+    required Key key,
+    required VoidCallback? onPressed,
+    String? tooltip,
+  }) {
     final color = onPressed == null ? Theme.of(context).disabledColor : context.pal.alert;
     return Tooltip(
-      message: context.tr('delete'),
+      message: tooltip ?? context.tr('delete'),
       child: TextButton.icon(
         key: key,
         onPressed: onPressed,
@@ -1837,10 +1845,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     bool? parentCategoryVisible,
   }) {
     final activeDef = targetDef ?? def;
+    final ownerLocked = _isOwnerLockedDonationPage(activeDef, d);
     final k = _visKey(activeDef.name, d.id);
     final saving = _togglingVisibility.contains(k);
     final hidden = _effectiveHidden(d, targetDef: activeDef);
-    final label = saving ? context.tr('savingVisibility') : context.tr(hidden ? 'show' : 'hide');
+    final label = ownerLocked
+        ? context.tr('donationPageOwnerOnlyTooltip')
+        : (saving ? context.tr('savingVisibility') : context.tr(hidden ? 'show' : 'hide'));
     // Keep a constant >=48x48 hit target and always-active TapGestureRecognizer
     // so rapid taps (even if a write completes mid-press) never leak to ListTile.onTap.
     return ConstrainedBox(
@@ -1857,7 +1868,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             minimumSize: const Size(48, 48),
             tapTargetSize: MaterialTapTargetSize.padded,
           ),
-          onPressed: saving
+          onPressed: ownerLocked || saving
               ? null
               : () => _setVisible(
                     context,
@@ -1877,7 +1888,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     )
                   : Icon(
                       hidden ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                      color: hidden ? context.pal.muted : context.pal.success,
+                      color: ownerLocked
+                          ? Theme.of(context).disabledColor
+                          : (hidden ? context.pal.muted : context.pal.success),
                     ),
             ),
           ),
@@ -2227,6 +2240,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       siblings: siblings,
       keyPrefix: 'moveSectionPage',
     );
+    final ownerLocked = _isOwnerLockedDonationPage(pagesDef, p);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _splitActionRow(
         tileKey: Key('sectionPageRow-${p.id}'),
@@ -2274,7 +2288,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               _namedDeleteButton(
                 context,
                 key: ValueKey('deleteSectionPage-${p.id}'),
-                onPressed: _isDeleteDisabled(pagesDef.name, p.id) ? null : () => _confirmDelete(p, targetDef: pagesDef),
+                tooltip: ownerLocked ? context.tr('donationPageOwnerOnlyTooltip') : null,
+                onPressed: ownerLocked || _isDeleteDisabled(pagesDef.name, p.id)
+                    ? null
+                    : () => _confirmDelete(p, targetDef: pagesDef),
               ),
             ],
           ),
@@ -2466,7 +2483,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     // The item's own detail page when it has one (else the toolbar's
     // "open on site" shows the collection page).
     final openItem = itemPath == null ? null : _openOnSiteButton(context, d, itemPath);
-    final selected = _selectionMode && _selectedIds.contains(d.id);
+    final ownerLocked = _isOwnerLockedDonationPage(def, d);
+    final selected = _selectionMode && !ownerLocked && _selectedIds.contains(d.id);
     return Card(
       key: ValueKey(d.id),
       margin: inGrid ? EdgeInsets.zero : const EdgeInsets.only(bottom: 8),
@@ -2478,7 +2496,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                   key: ValueKey('select-${d.id}'),
                   value: selected,
                   semanticLabel: context.tr('selectItemLabel', {'n': _title(d)}),
-                  onChanged: _bulkBusy ? null : (_) => _toggleSelected(d.id),
+                  onChanged: _bulkBusy || ownerLocked ? null : (_) => _toggleSelected(d.id),
                 )
               : (dragIndex != null
                   ? ReorderableDragStartListener(index: dragIndex, child: const Icon(Icons.drag_indicator))
@@ -2526,8 +2544,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             // Phones: the move buttons get their own row so the title keeps its width.
             if (!_selectionMode && narrow && moves.isNotEmpty) Wrap(children: moves),
           ]),
-          onTap: _selectionMode ? () => _toggleSelected(d.id) : () => _openEditor(context, d),
-          onLongPress: _selectionMode ? null : () => _enterSelectionMode(initialId: d.id),
+          onTap: _selectionMode
+              ? () {
+                  if (!ownerLocked) _toggleSelected(d.id);
+                }
+              : () => _openEditor(context, d),
+          onLongPress: _selectionMode || ownerLocked ? null : () => _enterSelectionMode(initialId: d.id),
           trailing: _selectionMode
               ? null
               : ((!narrow && moves.isNotEmpty) || def.hasVisible
@@ -2573,7 +2595,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                   _namedDeleteButton(
                     context,
                     key: ValueKey('delete-${d.id}'),
-                    onPressed: _isDeleteDisabled(def.name, d.id) ? null : () => _confirmDelete(d),
+                    tooltip: ownerLocked ? context.tr('donationPageOwnerOnlyTooltip') : null,
+                    onPressed: ownerLocked || _isDeleteDisabled(def.name, d.id) ? null : () => _confirmDelete(d),
                   ),
                 ],
               ),
@@ -2614,7 +2637,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   void _toggleSelectAll(List<AdminDoc> visibleList) {
-    final visibleIds = {for (final d in visibleList) d.id};
+    final visibleIds = {
+      for (final d in visibleList)
+        if (!_isOwnerLockedDonationPage(def, d)) d.id,
+    };
     final allSelected = visibleIds.isNotEmpty && visibleIds.every(_selectedIds.contains);
     setState(() {
       if (allSelected) {
@@ -3438,9 +3464,23 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     var resolvedExtra = extraDefaults;
     var resolvedNotice = initialNotice;
     if (duplicateSource != null) {
-      final dup = buildDuplicateDocDefaults(editDef.name, duplicateSource.data, takenSlugs: taken);
+      final dup = buildDuplicateDocDefaults(
+        editDef.name,
+        duplicateSource.data,
+        takenSlugs: taken,
+        stripDonationBlocks: !widget.isOwner,
+      );
       resolvedExtra = {...extraDefaults, ...dup.defaults};
-      if (dup.droppedOwnedImage) resolvedNotice = context.tr('duplicateDroppedImage');
+      final notices = <String>[
+        if (dup.droppedOwnedImage) context.tr('duplicateDroppedImage'),
+        if (dup.droppedDonationBlocks) context.tr('duplicateDroppedDonationBlocks'),
+      ];
+      if (notices.isNotEmpty) resolvedNotice = notices.join('\n');
+      if (dup.droppedDonationBlocks) {
+        _messenger?.showSnackBar(
+          SnackBar(content: Text(context.tr('duplicateDroppedDonationBlocks'))),
+        );
+      }
     }
     final seasons = [
       for (final s in seasonDocs)

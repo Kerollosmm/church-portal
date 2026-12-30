@@ -1115,3 +1115,13 @@ List<LinkTarget> linkTargets({
         if (isValidSlug(c.slug)) LinkTarget(categoryPath(c.slug), c.titleAr, c.titleEn),
       ...builtInLinkTargets,
     ];
+
+/// Returns `true` when raw page [data] contains at least one stored `donation`
+/// block (encoded string or map form), mirroring `pageHasDonationBlock` in
+/// `firestore.rules`.
+bool pageDataHasDonationBlock(Map<String, dynamic>? data) {
+  if (data == null) return false;
+  final blocks = data['blocks'];
+  return blocks is List && blocks.any((item) => PageBlock.fromStored(item)?.isDonation == true);
+}
+
