@@ -14,7 +14,6 @@ import '../../domain/admin_freshness.dart';
 import '../../domain/admin_serialization.dart';
 import '../../domain/admin_visibility.dart';
 import '../../domain/admin_whatsapp.dart';
-import '../../domain/alert_schedule.dart' show parseAlertScheduleBoundary;
 import '../../domain/item_detail.dart';
 import '../../domain/time_format.dart';
 import '../../domain/cairo_time.dart';
@@ -23,11 +22,12 @@ import '../../domain/donations.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/revisions.dart' show RevisionDeleteField, sameRevisionValue;
-import '../../domain/season_preset.dart' show PresetOption, SeasonPreset, SeasonPresetPhase;
+import '../../domain/season_preset.dart' show SeasonPresetPhase;
 import '../../domain/season_schedule_templates.dart' show SeasonPrayerDraft;
 import '../../domain/schedule.dart' show isSeasonAnnounced;
 import '../../domain/site_search.dart' show normalizeSearchText;
 import 'admin_action_guard.dart';
+import 'admin_schedule_boundaries.dart';
 import 'admin_schema.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
@@ -123,80 +123,6 @@ List<AdminDoc> filterAdminDocs(
   ];
 }
 
-const _scheduleBoundaryFields = <String, ({bool start, bool end, bool announce, bool validity})>{
-  'pages': (start: true, end: true, announce: false, validity: false),
-  'entries': (start: true, end: true, announce: false, validity: false),
-  'seasons': (start: true, end: true, announce: true, validity: false),
-  'alerts': (start: true, end: true, announce: false, validity: false),
-  'liturgies': (start: false, end: false, announce: false, validity: true),
-  'meetings': (start: false, end: false, announce: false, validity: true),
-};
-
-class _NearestFutureBoundary {
-  _NearestFutureBoundary(this.nowUtc);
-
-  final DateTime nowUtc;
-  DateTime? nearest;
-
-  void addInstant(DateTime? dt, {required bool inclusiveAtNow}) {
-    if (dt == null) return;
-    final utc = dt.toUtc();
-    final isFuture = inclusiveAtNow ? !utc.isBefore(nowUtc) : utc.isAfter(nowUtc);
-    if (!isFuture) return;
-    if (nearest == null || utc.isBefore(nearest!)) nearest = utc;
-  }
-
-  void add(Object? raw, {required bool inclusiveAtNow}) =>
-      addInstant(parseDate(raw), inclusiveAtNow: inclusiveAtNow);
-
-  void addValidityDates(String collectionName, Map<String, dynamic> data) {
-    final isRegularLiturgy = collectionName == 'liturgies' &&
-        data['date'] == null &&
-        '${data['seasonKey'] ?? ''}'.isEmpty;
-    final isWeeklyMeeting = collectionName == 'meetings' && data['weekday'] != null;
-    if (!isRegularLiturgy && !isWeeklyMeeting) return;
-    final from = parseDate(data['validFrom']);
-    if (from != null) {
-      final cal = CairoTime.calendarDate(from);
-      addInstant(CairoTime.at(cal.year, cal.month, cal.day), inclusiveAtNow: false);
-    }
-    final until = parseDate(data['validUntil']);
-    if (until != null) {
-      final cal = CairoTime.calendarDate(until);
-      addInstant(CairoTime.at(cal.year, cal.month, cal.day + 1), inclusiveAtNow: false);
-    }
-  }
-
-  void addDoc(
-    String collectionName,
-    AdminDoc doc,
-    ({bool start, bool end, bool announce, bool validity}) fields,
-  ) {
-    if (collectionName == 'alerts') {
-      if (fields.start) {
-        addInstant(parseAlertScheduleBoundary(doc.data['startsAt']).instant, inclusiveAtNow: false);
-      }
-      if (fields.end) {
-        addInstant(parseAlertScheduleBoundary(doc.data['endsAt'], endOfDay: true).instant, inclusiveAtNow: true);
-      }
-      return;
-    }
-    if (fields.start) add(doc.data['startsAt'], inclusiveAtNow: false);
-    if (fields.announce) add(doc.data['announceFrom'], inclusiveAtNow: false);
-    if (fields.end) add(doc.data['endsAt'], inclusiveAtNow: true);
-    if (fields.validity) addValidityDates(collectionName, doc.data);
-  }
-
-  void addSeasonPreset(String collectionName, SeasonPreset? preset) {
-    if (preset == null) return;
-    final relevant = collectionName == 'seasons' ||
-        (collectionName == 'meetings' && preset.has(PresetOption.hideMeetings));
-    if (!relevant) return;
-    addInstant(preset.startsAt, inclusiveAtNow: false);
-    addInstant(preset.endsAt, inclusiveAtNow: false);
-  }
-}
-
 /// Returns the earliest future UTC instant among `startsAt`/`endsAt`,
 /// `validFrom`/`validUntil` (Cairo midnight boundaries for regular liturgies
 /// and weekly meetings), season `announceFrom`, and staged season preset
@@ -208,21 +134,17 @@ DateTime? nearestAdminScheduleBoundaryUtc(
   Iterable<AdminDoc> entries = const [],
   Iterable<AdminDoc> sectionPages = const [],
   FeatureSettings? features,
-}) {
-  final isCategories = collectionName == 'categories';
-  final fields = isCategories
-      ? const (start: true, end: true, announce: false, validity: false)
-      : _scheduleBoundaryFields[collectionName];
-  final boundary = _NearestFutureBoundary(nowUtc);
-  boundary.addSeasonPreset(collectionName, features?.seasonPreset);
-  if (fields == null) return boundary.nearest;
-
-  final Iterable<AdminDoc> scan = isCategories ? entries.followedBy(sectionPages) : docs;
-  for (final d in scan) {
-    boundary.addDoc(collectionName, d, fields);
-  }
-  return boundary.nearest;
-}
+}) =>
+    computeNearestAdminScheduleBoundaryUtc(
+      AdminScheduleBoundaryInput(
+        collectionName: collectionName,
+        docs: docs,
+        nowUtc: nowUtc,
+        entries: entries,
+        sectionPages: sectionPages,
+        features: features,
+      ),
+    );
 
 bool _entryHiddenByCategoryDelete(AdminDoc cat, AdminDoc entry, Set<String>? recordedIds) {
   if (isSoftDeleted(entry.data) || entry.data['categoryId'] != cat.id || entry.data['visible'] != false) {
@@ -2544,9 +2466,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               Text(_title(d),
                   style: TextStyle(
                       fontWeight: FontWeight.w700, color: muted ? context.pal.muted : context.pal.ink)),
-              if (def.hasVisible)
-                _Tag(context.tr(badge.labelKey), badge.color)
-              else if (vis.isParentBlocked)
+              if (def.hasVisible || vis.isParentBlocked)
                 _Tag(context.tr(badge.labelKey), badge.color),
               if (isDepartedPriest)
                 _Tag(context.tr('opt_departed'), context.pal.muted),

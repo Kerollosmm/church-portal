@@ -40,7 +40,7 @@ void _setPhoneViewport(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
-void _testListBadgesAndWhatsApp() {
+void _testMeetingsPresetListBadge() {
   testWidgets('meetings list hides green visible badge and WhatsApp share during staged hideMeetings preset',
       (tester) async {
     _setPhoneViewport(tester);
@@ -69,7 +69,9 @@ void _testListBadgesAndWhatsApp() {
     expect(find.byKey(const ValueKey('copy-wa-m1')), findsNothing);
     expect(tester.takeException(), isNull);
   });
+}
 
+void _testHiddenCustomCategoryNestedList() {
   testWidgets('hidden custom category marks nested entries and section pages as parent-hidden and shows contextual toggle snackbar',
       (tester) async {
     _setPhoneViewport(tester);
@@ -116,7 +118,9 @@ void _testListBadgesAndWhatsApp() {
     );
     expect(tester.takeException(), isNull);
   });
+}
 
+void _testLiturgyValidFromMidnightRefresh() {
   testWidgets('regular liturgy with future validFrom shows scheduled badge and refreshes at Cairo midnight',
       (tester) async {
     _setPhoneViewport(tester);
@@ -154,7 +158,7 @@ void _testListBadgesAndWhatsApp() {
   });
 }
 
-void _testEditorAndAlertNotices() {
+void _testAlertSectionOffEditorNotice() {
   testWidgets('AlertPublishStatusNotice and DocEditor warn when Sections.alerts is disabled', (tester) async {
     _setPhoneViewport(tester);
     final offFeatures = const FeatureSettings(sections: {Sections.alerts: false});
@@ -180,7 +184,9 @@ void _testEditorAndAlertNotices() {
     expect(find.byKey(const ValueKey('alert-publish-status-ready')), findsNothing);
     expect(tester.takeException(), isNull);
   });
+}
 
+void _testHiddenCategoryEditorWarning() {
   testWidgets('DocEditor shows non-blocking hidden-parent warning for hidden custom category and allows save',
       (tester) async {
     _setPhoneViewport(tester);
@@ -213,7 +219,9 @@ void _testEditorAndAlertNotices() {
     expect(saved, isFalse);
     expect(tester.takeException(), isNull);
   });
+}
 
+void _testAlertPublishStatusNoticeEnglish() {
   testWidgets('AlertPublishStatusNotice renders section-off key in English too', (tester) async {
     await tester.pumpWidget(adminTestApp(
       const Scaffold(
@@ -274,7 +282,11 @@ void _testFeaturesEditorOverride() {
 }
 
 void main() {
-  _testListBadgesAndWhatsApp();
-  _testEditorAndAlertNotices();
+  _testMeetingsPresetListBadge();
+  _testHiddenCustomCategoryNestedList();
+  _testLiturgyValidFromMidnightRefresh();
+  _testAlertSectionOffEditorNotice();
+  _testHiddenCategoryEditorWarning();
+  _testAlertPublishStatusNoticeEnglish();
   _testFeaturesEditorOverride();
 }
