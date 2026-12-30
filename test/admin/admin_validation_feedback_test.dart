@@ -261,6 +261,150 @@ Future<void> _pumpDocEditorFlow(WidgetTester tester, Locale locale, double width
   _expectNoOverflow(tester);
 }
 
+void _expectVisibleAndFocused(WidgetTester tester, Finder fieldFinder, double viewportHeight) {
+  expect(fieldFinder, findsOneWidget);
+  final rect = tester.getRect(fieldFinder);
+  expect(rect.top, greaterThanOrEqualTo(0));
+  expect(rect.bottom, lessThanOrEqualTo(viewportHeight));
+  final editable = tester.widget<EditableText>(
+    find.descendant(of: fieldFinder, matching: find.byType(EditableText)),
+  );
+  expect(editable.focusNode.hasFocus, isTrue);
+}
+
+Future<void> _pumpCollapsedLastHexJump(WidgetTester tester) async {
+  const height = 560.0;
+  _setViewport(tester, 400, height);
+  await tester.pumpWidget(adminTestApp(
+    AppearanceEditor(key: UniqueKey(), initial: const FeatureSettings(), onSave: (_) async {}),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+
+  final colorsHeader = find.descendant(
+    of: find.byKey(const ValueKey('occasions-colors')),
+    matching: find.byType(ListTile),
+  ).first;
+  await _tapVisible(tester, colorsHeader);
+
+  final lastKey = ThemePalette.keys.last;
+  final lastField = find.byKey(ValueKey('occasions-hex-$lastKey'));
+  await tester.ensureVisible(lastField);
+  await tester.enterText(lastField, '#12');
+  await tester.pump();
+
+  await tester.tap(find.byKey(const Key('features-save')));
+  await tester.pumpAndSettle();
+
+  // Re-collapse the colors panel after the failed Save, then tap its summary row.
+  await _tapVisible(tester, colorsHeader);
+  final summaryRow = find.byKey(ValueKey('error-summary-occasions-hex-$lastKey'));
+  await _tapVisible(tester, summaryRow);
+  _expectVisibleAndFocused(tester, lastField, height);
+}
+
+Future<void> _pumpTallSummaryRetainsInvalidHex(WidgetTester tester) async {
+  _setViewport(tester, 360, 420);
+  var saved = 0;
+  await tester.pumpWidget(adminTestApp(
+    AppearanceEditor(key: UniqueKey(), initial: const FeatureSettings(), onSave: (_) async => saved++),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+
+  final colorsHeader = find.descendant(
+    of: find.byKey(const ValueKey('occasions-colors')),
+    matching: find.byType(ListTile),
+  ).first;
+  await _tapVisible(tester, colorsHeader);
+
+  for (final k in ThemePalette.keys) {
+    final field = find.byKey(ValueKey('occasions-hex-$k'));
+    await tester.ensureVisible(field);
+    await tester.enterText(field, '#12');
+    await tester.pump();
+  }
+
+  await tester.tap(find.byKey(const Key('features-save')));
+  await tester.pumpAndSettle();
+  expect(saved, 0);
+  expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
+
+  // A second Save must still see all invalid hex inputs and remain blocked.
+  await tester.tap(find.byKey(const Key('features-save')));
+  await tester.pumpAndSettle();
+  expect(saved, 0);
+  expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
+}
+
+Future<void> _pumpContactOffscreenJump(WidgetTester tester) async {
+  const height = 500.0;
+  _setViewport(tester, 400, height);
+  final repo = TestAdminBackend(
+    initialDocs: {
+      'settings/contact': ContactSettings([
+        for (var i = 1; i <= 5; i++) ContactCategory(slot: 'cat$i', labelAr: 'فئة $i', order: i * 10),
+        const ContactCategory(slot: 'cat6', labelAr: '', order: 60),
+      ]).toMap(),
+      'settings/features': const FeatureSettings().toMap(),
+    },
+  );
+  await tester.pumpWidget(adminTestApp(ContactCategoriesScreen(repo: repo), locale: const Locale('ar')));
+  await tester.pumpAndSettle();
+
+  // Trigger dirty state so UnsavedBar save is enabled.
+  final firstLabel = find.descendant(
+    of: find.byKey(const ValueKey('contactCat-cat1')),
+    matching: find.byType(TextFormField),
+  ).first;
+  await tester.enterText(firstLabel, 'فئة ١');
+  await tester.pump();
+  await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+  await tester.pumpAndSettle();
+
+  final summaryRow = find.byKey(const ValueKey('error-summary-catAr-cat6'));
+  expect(summaryRow, findsOneWidget);
+  await _tapVisible(tester, summaryRow);
+  final bottomLabel = find.descendant(
+    of: find.byKey(const ValueKey('contactCat-cat6')),
+    matching: find.byType(TextFormField),
+  ).first;
+  _expectVisibleAndFocused(tester, bottomLabel, height);
+}
+
+Future<void> _pumpFeaturesOffscreenPageJump(WidgetTester tester) async {
+  const height = 500.0;
+  _setViewport(tester, 400, height);
+  await tester.pumpWidget(adminTestApp(
+    FeaturesEditor(initial: const FeatureSettings(), onSave: (_) async {}),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+
+  final pageTile = find.byKey(const ValueKey('page-about'));
+  final pageHeader = find.descendant(of: pageTile, matching: find.byType(ListTile)).first;
+  await _tapVisible(tester, pageHeader);
+  final titleField = find.byKey(const ValueKey('features-page-about-titleAr'));
+  await tester.ensureVisible(titleField);
+  await tester.enterText(titleField, 'أ' * 205);
+  await tester.pump();
+  await _tapVisible(tester, pageHeader);
+
+  // Move focus back near the top hero field before pressing Save.
+  final heroField = find.byKey(const ValueKey('features-heroTitleAr'));
+  await tester.ensureVisible(heroField);
+  await tester.tap(heroField);
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const Key('features-save')));
+  await tester.pumpAndSettle();
+
+  final summaryRow = find.byKey(const ValueKey('error-summary-page-about-titleAr'));
+  expect(summaryRow, findsOneWidget);
+  await _tapVisible(tester, summaryRow);
+  _expectVisibleAndFocused(tester, titleField, height);
+}
+
 void main() {
   testWidgets('AdminErrorSummaryBanner renders Semantics liveRegion and AdminPanelErrorBadge', (tester) async {
     _setViewport(tester, 320);
@@ -302,4 +446,9 @@ void main() {
     await _pumpAppearanceFlow(tester, const Locale('ar'), 400);
     await _pumpAppearanceFlow(tester, const Locale('en'), 1400);
   });
+
+  testWidgets('Collapsed colors panel jump reveals and focuses last invalid hex', _pumpCollapsedLastHexJump);
+  testWidgets('Tall error summary in AppearanceEditor retains invalid hex state', _pumpTallSummaryRetainsInvalidHex);
+  testWidgets('ContactCategoriesScreen jump reaches off-screen bottom category', _pumpContactOffscreenJump);
+  testWidgets('FeaturesEditor jump reaches off-screen collapsed page header', _pumpFeaturesOffscreenPageJump);
 }

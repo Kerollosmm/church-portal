@@ -590,7 +590,12 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final hPad = 12 + adminHorizontalInset(constraints.maxWidth);
-          return ListView(controller: _scroll, padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 96), children: [
+          return SingleChildScrollView(
+            controller: _scroll,
+            padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 96),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
             AdminScreenHeader(
               title: context.tr('contactCatsTitle'),
               help: context.tr('help_contactCats'),
@@ -629,7 +634,9 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                 label: Text(context.tr('addContactCat')),
               ),
             ),
-          ]);
+              ],
+            ),
+          );
         },
       ),
     );

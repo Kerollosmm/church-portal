@@ -983,7 +983,12 @@ class FeaturesEditorState extends State<FeaturesEditor>
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 820),
-              child: ListView(controller: _scroll, padding: const EdgeInsets.fromLTRB(16, 16, 16, 100), children: [
+              child: SingleChildScrollView(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                 AdminScreenHeader(
                   title: context.tr('featuresAndHome'),
                   help: context.tr('help_features'),
@@ -1203,7 +1208,9 @@ class FeaturesEditorState extends State<FeaturesEditor>
                     _text('footerNoteEn', context.tr('footerNoteEn'),
                         maxLength: footerNoteMax, fieldKey: const ValueKey('footer-noteEn'), lines: 2),
                 ], hint: context.tr('footerHint')),
-              ]),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
