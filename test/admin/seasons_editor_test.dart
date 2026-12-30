@@ -179,9 +179,9 @@ Future<void> _testSeasonKeyChange(WidgetTester tester) async {
   expect(savedMap['seasons/s1']!['key'], 'apostles');
   expect((savedMap['settings/features']!['seasonPreset'] as Map)['seasonKey'], 'apostles');
   expect(savedMap['liturgies/l1']!['seasonKey'], 'apostles');
-  expect(savedMap['liturgies/l1']!['nameAr'], 'قداس ١');
+  expect(savedMap['liturgies/l1']!.containsKey('nameAr'), isFalse);
   expect(savedMap['liturgies/l2']!['seasonKey'], 'apostles');
-  expect(savedMap['liturgies/l2']!['nameAr'], 'قداس ٢');
+  expect(savedMap['liturgies/l2']!.containsKey('nameAr'), isFalse);
 }
 
 Future<void> _testSeasonKeyChangeStaleRejected(WidgetTester tester) async {

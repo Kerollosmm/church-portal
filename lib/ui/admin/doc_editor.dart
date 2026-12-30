@@ -1095,11 +1095,28 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
-  DateTime? _workspaceLiveEnd(Season season, {bool useStagedProgram = true}) {
+  List<Liturgy> _moveLiveEndCandidates(String key) {
+    final trimmed = key.trim();
+    final staged = _effectivePrayerCandidates(trimmed, useStagedProgram: true);
+    final stagedIds = {for (final l in staged) l.id};
+    final existingDest = [
+      for (final l in _effectivePrayerCandidates(trimmed, useStagedProgram: false))
+        if (l.seasonKey == trimmed && !stagedIds.contains(l.id)) l,
+    ];
+    return [...existingDest, ...staged];
+  }
+
+  DateTime? _workspaceLiveEnd(
+    Season season, {
+    bool useStagedProgram = true,
+    bool includeExistingDestinationServices = false,
+  }) {
     if ((_wsLiveUrl?.text.trim() ?? '').isEmpty) return null;
-    final liturgies = useStagedProgram
-        ? [for (final d in _stagedSeasonServices(season.key)) Liturgy.fromMap(d.id, d.data)]
-        : _effectivePrayerCandidates(season.key, useStagedProgram: false);
+    final liturgies = !useStagedProgram
+        ? _effectivePrayerCandidates(season.key, useStagedProgram: false)
+        : includeExistingDestinationServices
+            ? _moveLiveEndCandidates(season.key)
+            : [for (final d in _stagedSeasonServices(season.key)) Liturgy.fromMap(d.id, d.data)];
     return presetLiveEnd(season: season, liturgies: liturgies, now: _wsNow());
   }
 
@@ -2851,17 +2868,24 @@ class DocEditorState extends State<DocEditor> {
                 ),
               )
             : null;
+        final includeExistingDestination =
+            moveServices || (oldSeasonKey.isNotEmpty && newSeasonKey.isNotEmpty && newSeasonKey != oldSeasonKey && !keptOldServices);
         final result = await commitSeasonWorkspaceSave(
           widget.repo!,
           draft,
           _workspaceRequest(data),
           seasonPayload: !_persisted ? withPresenceKeys('seasons', payload) : payload,
-          liveEnd: _workspaceLiveEnd(draft, useStagedProgram: !keptOldServices),
+          liveEnd: _workspaceLiveEnd(
+            draft,
+            useStagedProgram: !keptOldServices,
+            includeExistingDestinationServices: includeExistingDestination,
+          ),
           now: _wsNow(),
           expectedExists: _persisted,
           expectedUpdatedAt: _persisted ? _loadedUpdatedAt : null,
           liturgyUpdates: programPlan?.updates ?? const {},
           liturgyDeletes: programPlan?.deletes ?? const [],
+          liturgyRollbackUpdates: programPlan?.rollbackUpdates ?? const {},
         );
         if (result.updatedAt != null) {
           _loadedUpdatedAt = result.updatedAt;
