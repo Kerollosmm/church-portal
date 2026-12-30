@@ -532,8 +532,16 @@ String? _validateDraftRow(SeasonPrayerDraft it) {
 class SeasonProgramBatchRequest {
   final List<SeasonPrayerDraft> initial, current;
   final String seasonKey, idPrefix;
+  final String? previousSeasonKey;
   final DateTime? deletedAt;
-  const SeasonProgramBatchRequest({required this.initial, required this.current, required this.seasonKey, required this.idPrefix, this.deletedAt});
+  const SeasonProgramBatchRequest({
+    required this.initial,
+    required this.current,
+    required this.seasonKey,
+    required this.idPrefix,
+    this.previousSeasonKey,
+    this.deletedAt,
+  });
 }
 
 Map<String, SeasonPrayerDraft> _indexByDocId(List<SeasonPrayerDraft> drafts) => {for (final d in drafts) if (d.docId != null) d.docId!: d};
@@ -552,8 +560,8 @@ void _appendSoftDeletes(
   }
 }
 
-bool _needsWrite(SeasonPrayerDraft next, SeasonPrayerDraft? orig) {
-  if (orig == null) return true;
+bool _needsWrite(SeasonPrayerDraft next, SeasonPrayerDraft? orig, {bool seasonKeyChanged = false}) {
+  if (orig == null || seasonKeyChanged) return true;
   if (orig.order != next.order) return true;
   return !next.sameContentAs(orig);
 }
@@ -562,12 +570,15 @@ bool _needsWrite(SeasonPrayerDraft next, SeasonPrayerDraft? orig) {
   final initById = _indexByDocId(req.initial);
   final updates = <(String, String), Map<String, dynamic>>{};
   _appendSoftDeletes(updates, initById, req.current, (req.deletedAt ?? DateTime.now()).toUtc());
+  final seasonKeyChanged = req.previousSeasonKey != null && req.previousSeasonKey != req.seasonKey;
   final committed = <SeasonPrayerDraft>[];
   for (var i = 0; i < req.current.length; i++) {
     final item = req.current[i], order = (i + 1) * 10, id = item.docId ?? '${req.idPrefix}_$i';
     final orig = item.docId == null ? null : initById[item.docId!];
     final next = item.withPatch(SeasonPrayerPatch(docId: id, order: order));
-    if (_needsWrite(next, orig)) updates[('liturgies', id)] = next.toFirestoreMap(SeasonWriteContext(seasonKey: req.seasonKey, order: order, isCreate: orig == null));
+    if (_needsWrite(next, orig, seasonKeyChanged: seasonKeyChanged)) {
+      updates[('liturgies', id)] = next.toFirestoreMap(SeasonWriteContext(seasonKey: req.seasonKey, order: order, isCreate: orig == null));
+    }
     committed.add(next);
   }
   return (updates: updates, deletes: const [], committed: committed);

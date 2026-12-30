@@ -3378,41 +3378,6 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         existingDocs: existingDocs,
         seasons: seasons,
         linkedServices: linkedServices,
-        onSaveWithMovedServices: editDef.name == 'seasons' && d != null
-            ? (seasonData, fromKey, toKey, serviceIds, {expectedUpdatedAt}) async {
-                final seasonId = id!;
-                final seasonPath = '${editDef.name}/$seasonId';
-                final servicePaths = [for (final sid in serviceIds) 'liturgies/$sid'];
-                await repo.saveDocsFresh(
-                  [seasonPath, ...servicePaths],
-                  (current) {
-                    if (isStaleDoc(
-                      current[seasonPath],
-                      expectedExists: true,
-                      expectedUpdatedAt: expectedUpdatedAt,
-                    )) {
-                      throw StaleDocumentException(seasonPath);
-                    }
-                    return {
-                      seasonPath: seasonData,
-                      for (final p in servicePaths)
-                        if (current[p] != null) p: {'seasonKey': toKey},
-                    };
-                  },
-                );
-                final stamp = await readFreshUpdatedAt(
-                  repo,
-                  seasonPath,
-                  previousUpdatedAt: expectedUpdatedAt,
-                  expectedFields: seasonData,
-                  expectedUpdatedBy: repo.actor,
-                );
-                if (stamp.mismatched) {
-                  throw StaleDocumentException(seasonPath);
-                }
-                return stamp.updatedAt;
-              }
-            : null,
         englishEnabled: englishEnabled,
         initialNotice: initialNotice,
         popMessenger: popMessenger,

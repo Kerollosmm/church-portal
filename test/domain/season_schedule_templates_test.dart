@@ -456,6 +456,49 @@ void _registerBatchAndValidationTests() {
       );
     });
 
+    test('buildSeasonProgramBatch rewrites unchanged rows when previousSeasonKey differs and skips them when keys match', () {
+      final d1 = SeasonPrayerDraft(uid: 'u1', docId: 'l1', nameAr: 'صلاة ١', date: CairoTime.at(2027, 4, 25), start: '09:00', order: 10);
+      final d2 = SeasonPrayerDraft(uid: 'u2', docId: 'l2', nameAr: 'صلاة ٢', date: CairoTime.at(2027, 4, 26), start: '18:00', order: 20);
+      final d3 = SeasonPrayerDraft(uid: 'u3', docId: 'l3', nameAr: 'صلاة ٣', date: CairoTime.at(2027, 4, 27), start: '19:00', order: 30);
+      final d4 = SeasonPrayerDraft(uid: 'u4', nameAr: 'صلاة مضافة', date: CairoTime.at(2027, 4, 28), start: '20:00');
+      final deletedAt = DateTime.utc(2027, 4, 20, 12);
+
+      final rekeyPlan = buildSeasonProgramBatch(SeasonProgramBatchRequest(
+        initial: [d1, d2, d3],
+        current: [d1, d2.withPatch(const SeasonPrayerPatch(nameAr: 'صلاة ٢ معدلة')), d4],
+        seasonKey: 'apostles',
+        previousSeasonKey: 'fast',
+        idPrefix: 'sp_s1',
+        deletedAt: deletedAt,
+      ));
+
+      expect(rekeyPlan.deletes, isEmpty);
+      expect(rekeyPlan.updates.keys.toSet(), {
+        ('liturgies', 'l1'),
+        ('liturgies', 'l2'),
+        ('liturgies', 'l3'),
+        ('liturgies', 'sp_s1_2'),
+      });
+      expect(rekeyPlan.updates[('liturgies', 'l1')]!['seasonKey'], 'apostles');
+      expect(rekeyPlan.updates[('liturgies', 'l1')]!['nameAr'], 'صلاة ١');
+      expect(rekeyPlan.updates[('liturgies', 'l2')]!['seasonKey'], 'apostles');
+      expect(rekeyPlan.updates[('liturgies', 'l2')]!['nameAr'], 'صلاة ٢ معدلة');
+      expect(rekeyPlan.updates[('liturgies', 'l3')], {'deletedAt': deletedAt});
+      expect(rekeyPlan.updates[('liturgies', 'sp_s1_2')]!['seasonKey'], 'apostles');
+      expect(rekeyPlan.updates[('liturgies', 'sp_s1_2')]!['replacesDay'], isFalse);
+
+      final sameKeyPlan = buildSeasonProgramBatch(SeasonProgramBatchRequest(
+        initial: [d1, d2],
+        current: [d1, d2.withPatch(const SeasonPrayerPatch(nameAr: 'صلاة ٢ معدلة'))],
+        seasonKey: 'fast',
+        previousSeasonKey: 'fast',
+        idPrefix: 'sp_s1',
+        deletedAt: deletedAt,
+      ));
+      expect(sameKeyPlan.updates.keys.toSet(), {('liturgies', 'l2')});
+      expect(sameKeyPlan.updates[('liturgies', 'l2')]!['seasonKey'], 'fast');
+    });
+
     test('detachSeasonDrafts clears docId, preserves sample provenance, and prefixes uid without double-prefixing', () {
       final orig = [
         SeasonPrayerDraft(uid: 'doc_l1', docId: 'l1', nameAr: 'بصخة', weekday: 1, start: '18:00', order: 10, sample: true),
