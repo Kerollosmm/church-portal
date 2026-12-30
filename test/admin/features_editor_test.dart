@@ -1,8 +1,11 @@
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
 import 'package:church_portal/ui/admin/appearance_editor.dart';
 import 'package:church_portal/ui/admin/banner_editor.dart';
@@ -313,4 +316,264 @@ void main() {
       expect(find.byKey(const Key('imageUploadBtn')), findsOneWidget);
     });
   });
+
+  group('BannerScreen & BannerEditor live visibility parity', () {
+    testWidgets('BannerScreen picker excludes scheduled/expired pages and empty custom categories', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = TestAdminBackend(
+        initialDocs: const {
+          'settings/features': {'bannerEnabled': true, 'bannerAr': 'إعلان'},
+        },
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-live', {
+              'slug': 'live-page',
+              'titleAr': 'صفحة نشطة',
+              'titleEn': 'Live Page',
+              'visible': true,
+              'startsAt': now.subtract(const Duration(hours: 1)),
+              'endsAt': now.add(const Duration(hours: 1)),
+            }),
+            AdminDoc('p-future', {
+              'slug': 'future-page',
+              'titleAr': 'صفحة مجدولة',
+              'titleEn': 'Future Page',
+              'visible': true,
+              'startsAt': now.add(const Duration(hours: 2)),
+            }),
+            AdminDoc('p-expired', {
+              'slug': 'expired-page',
+              'titleAr': 'صفحة منتهية',
+              'titleEn': 'Expired Page',
+              'visible': true,
+              'endsAt': now.subtract(const Duration(minutes: 1)),
+            }),
+            const AdminDoc('p-hidden', {
+              'slug': 'hidden-page',
+              'titleAr': 'صفحة مخفية',
+              'titleEn': 'Hidden Page',
+              'visible': false,
+            }),
+            const AdminDoc('p-sec-live', {
+              'slug': 'sec-live-page',
+              'titleAr': 'صفحة قسم',
+              'titleEn': 'Section Page',
+              'placement': PagePlacements.section,
+              'categoryId': 'c-with-page',
+              'visible': true,
+            }),
+          ],
+          'categories': const [
+            AdminDoc('c-empty', {'slug': 'empty-cat', 'nameAr': 'قسم فارغ', 'nameEn': 'Empty Cat', 'visible': true}),
+            AdminDoc('c-exp-only', {
+              'slug': 'expired-only-cat',
+              'nameAr': 'قسم بعنصر منتهي',
+              'nameEn': 'Expired Entry Cat',
+              'visible': true,
+            }),
+            AdminDoc('c-with-entry', {
+              'slug': 'cat-with-entry',
+              'nameAr': 'قسم بعنصر نشط',
+              'nameEn': 'Cat With Entry',
+              'visible': true,
+            }),
+            AdminDoc('c-with-page', {
+              'slug': 'cat-with-page',
+              'nameAr': 'قسم بصفحة نشطة',
+              'nameEn': 'Cat With Page',
+              'visible': true,
+            }),
+          ],
+          'entries': [
+            AdminDoc('e-live', {
+              'titleAr': 'عنصر نشط',
+              'categoryId': 'c-with-entry',
+              'visible': true,
+              'startsAt': now.subtract(const Duration(hours: 1)),
+              'endsAt': now.add(const Duration(hours: 1)),
+            }),
+            AdminDoc('e-expired', {
+              'titleAr': 'عنصر منتهي',
+              'categoryId': 'c-exp-only',
+              'visible': true,
+              'endsAt': now.subtract(const Duration(hours: 1)),
+            }),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        Scaffold(body: BannerScreen(repo: repo, now: () => now)),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('linkPick-bannerLink')));
+      await tester.pumpAndSettle();
+
+      expect({
+        'livePage': find.byKey(const ValueKey('linkTarget-/page/live-page')).evaluate().isNotEmpty,
+        'futurePage': find.byKey(const ValueKey('linkTarget-/page/future-page')).evaluate().isNotEmpty,
+        'expiredPage': find.byKey(const ValueKey('linkTarget-/page/expired-page')).evaluate().isNotEmpty,
+        'hiddenPage': find.byKey(const ValueKey('linkTarget-/page/hidden-page')).evaluate().isNotEmpty,
+        'emptyCat': find.byKey(const ValueKey('linkTarget-/section/empty-cat')).evaluate().isNotEmpty,
+        'expiredOnlyCat': find.byKey(const ValueKey('linkTarget-/section/expired-only-cat')).evaluate().isNotEmpty,
+        'catWithEntry': find.byKey(const ValueKey('linkTarget-/section/cat-with-entry')).evaluate().isNotEmpty,
+        'catWithPage': find.byKey(const ValueKey('linkTarget-/section/cat-with-page')).evaluate().isNotEmpty,
+      }, {
+        'livePage': true,
+        'futurePage': false,
+        'expiredPage': false,
+        'hiddenPage': false,
+        'emptyCat': false,
+        'expiredOnlyCat': false,
+        'catWithEntry': true,
+        'catWithPage': true,
+      });
+    });
+
+    testWidgets('BannerScreen warns on hidden/expired page or empty section link while keeping saved link editable',
+        (tester) async {
+      registerAdminStrings();
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = TestAdminBackend(
+        initialDocs: const {
+          'settings/features': {
+            'bannerEnabled': true,
+            'bannerAr': 'إعلان هام',
+            'bannerLink': '/page/expired-page',
+          },
+        },
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-live', {'slug': 'live-page', 'titleAr': 'صفحة نشطة', 'visible': true}),
+            AdminDoc('p-expired', {
+              'slug': 'expired-page',
+              'titleAr': 'صفحة منتهية',
+              'visible': true,
+              'endsAt': now.subtract(const Duration(hours: 1)),
+            }),
+            const AdminDoc('p-hidden', {'slug': 'hidden-page', 'titleAr': 'صفحة مخفية', 'visible': false}),
+          ],
+          'categories': const [
+            AdminDoc('c-empty', {'slug': 'empty-sec', 'nameAr': 'قسم فارغ', 'visible': true}),
+            AdminDoc('c-live', {'slug': 'live-sec', 'nameAr': 'قسم نشط', 'visible': true}),
+          ],
+          'entries': const [
+            AdminDoc('e-live', {'titleAr': 'عنصر', 'categoryId': 'c-live', 'visible': true}),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        Scaffold(body: BannerScreen(repo: repo, now: () => now)),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Saved expired page link remains intact in the field and triggers inline warning.
+      final linkField = find.byKey(const ValueKey('features-bannerLink'));
+      expect(tester.widget<TextFormField>(linkField).controller?.text, '/page/expired-page');
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
+      expect(find.text(adminStrings['bannerLinkUnavailablePage']![1]), findsOneWidget);
+
+      // Hidden page link also triggers the page unavailable warning.
+      await tester.enterText(linkField, '/page/hidden-page');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
+      expect(find.text(adminStrings['bannerLinkUnavailablePage']![1]), findsOneWidget);
+
+      // Empty custom section triggers the section unavailable warning.
+      await tester.enterText(linkField, '/section/empty-sec');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
+      expect(find.text(adminStrings['bannerLinkUnavailableSection']![1]), findsOneWidget);
+
+      // Live custom page and non-empty custom section clear the warning.
+      await tester.enterText(linkField, '/page/live-page');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsNothing);
+
+      await tester.enterText(linkField, '/section/live-sec');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsNothing);
+    });
+
+    testWidgets('BannerScreen avoids false-positive section warning when reading entries fails', (tester) async {
+      registerAdminStrings();
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = _FailGetActiveOnceBackend(
+        failCollections: const {'entries'},
+        initialDocs: const {
+          'settings/features': {
+            'bannerEnabled': true,
+            'bannerAr': 'إعلان هام',
+            'bannerLink': '/section/live-sec',
+          },
+        },
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-expired', {
+              'slug': 'expired-page',
+              'titleAr': 'صفحة منتهية',
+              'visible': true,
+              'endsAt': now.subtract(const Duration(hours: 1)),
+            }),
+          ],
+          'categories': const [
+            AdminDoc('c-live', {'slug': 'live-sec', 'nameAr': 'قسم نشط', 'visible': true}),
+          ],
+          'entries': const [
+            AdminDoc('e-live', {'titleAr': 'عنصر', 'categoryId': 'c-live', 'visible': true}),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        Scaffold(body: BannerScreen(repo: repo, now: () => now)),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Entries read failed -> category availability is unknown, so no false-positive warning.
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsNothing);
+
+      // Pages read still succeeded -> expired page link still warns.
+      final linkField = find.byKey(const ValueKey('features-bannerLink'));
+      await tester.enterText(linkField, '/page/expired-page');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
+      expect(find.text(adminStrings['bannerLinkUnavailablePage']![1]), findsOneWidget);
+    });
+  });
+}
+
+class _FailGetActiveOnceBackend extends TestAdminBackend {
+  _FailGetActiveOnceBackend({
+    super.initialDocs,
+    super.initialCollections,
+    required this.failCollections,
+  });
+
+  final Set<String> failCollections;
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) async {
+    if (failCollections.contains(collection)) {
+      throw StateError('$collection read failed');
+    }
+    return super.getActiveOnce(collection);
+  }
 }

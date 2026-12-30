@@ -785,6 +785,243 @@ void main() {
         'scheduledBadge': false,
       });
     });
+
+    testWidgets('expiry boundary matches isWithinSchedule (inclusive at exact endsAt, expired after)', (tester) async {
+      final endsAt = DateTime.utc(2026, 12, 16, 12, 0, 0);
+      final page = CustomPage(
+        id: 'p-boundary',
+        slug: 'boundary-test',
+        titleAr: 'صفحة حد الانتهاء',
+        visible: true,
+        endsAt: endsAt,
+        blocks: const [PageBlock(type: BlockTypes.paragraph, textAr: 'نص')],
+      );
+
+      // At exact endsAt: isWithinSchedule is true, so preview must NOT show expired.
+      await tester.pumpWidget(adminTestApp(
+        PagePreviewScreen(key: const ValueKey('at-boundary'), page: page, now: () => endsAt),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+      final atBoundaryExpired = find.byKey(const Key('preview-expired-badge')).evaluate().isNotEmpty;
+
+      // 1 second after endsAt: isWithinSchedule is false, so preview shows expired.
+      await tester.pumpWidget(adminTestApp(
+        PagePreviewScreen(
+          key: const ValueKey('after-boundary'),
+          page: page,
+          now: () => endsAt.add(const Duration(seconds: 1)),
+        ),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+      final afterBoundaryExpired = find.byKey(const Key('preview-expired-badge')).evaluate().isNotEmpty;
+
+      expect({
+        'isWithinAtBoundary': isWithinSchedule(page.startsAt, page.endsAt, endsAt),
+        'atBoundaryExpired': atBoundaryExpired,
+        'afterBoundaryExpired': afterBoundaryExpired,
+      }, {
+        'isWithinAtBoundary': true,
+        'atBoundaryExpired': false,
+        'afterBoundaryExpired': true,
+      });
+    });
+
+    testWidgets('CollectionListScreen filters previewPageSlugs and previewCategorySlugs by schedule and non-empty',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = TestAdminBackend(initialCollections: {
+        'pages': [
+          AdminDoc('p-host', {
+            'slug': 'host-page',
+            'titleAr': 'صفحة رئيسية للمعاينة',
+            'visible': true,
+            'order': 0,
+            'blocks': [
+              const PageBlock(type: BlockTypes.link, textAr: 'رابط حي', url: '/page/live-page').encode(),
+              const PageBlock(type: BlockTypes.link, textAr: 'رابط مجدول', url: '/page/future-page').encode(),
+              const PageBlock(type: BlockTypes.link, textAr: 'رابط منتهي', url: '/page/expired-page').encode(),
+              const PageBlock(type: BlockTypes.link, textAr: 'قسم فارغ', url: '/section/empty-cat').encode(),
+              const PageBlock(type: BlockTypes.link, textAr: 'قسم بعنصر', url: '/section/cat-entry').encode(),
+              const PageBlock(type: BlockTypes.link, textAr: 'قسم بصفحة', url: '/section/cat-page').encode(),
+            ],
+          }),
+          AdminDoc('p-live', {
+            'slug': 'live-page',
+            'titleAr': 'صفحة نشطة',
+            'visible': true,
+            'startsAt': now.subtract(const Duration(hours: 1)),
+            'endsAt': now.add(const Duration(hours: 1)),
+            'order': 1,
+          }),
+          AdminDoc('p-future', {
+            'slug': 'future-page',
+            'titleAr': 'صفحة مجدولة',
+            'visible': true,
+            'startsAt': now.add(const Duration(hours: 2)),
+            'order': 2,
+          }),
+          AdminDoc('p-expired', {
+            'slug': 'expired-page',
+            'titleAr': 'صفحة منتهية',
+            'visible': true,
+            'endsAt': now.subtract(const Duration(minutes: 1)),
+            'order': 3,
+          }),
+          AdminDoc('p-sec-live', {
+            'slug': 'sec-live-page',
+            'titleAr': 'صفحة داخل قسم',
+            'placement': PagePlacements.section,
+            'categoryId': 'c-page',
+            'visible': true,
+            'order': 4,
+          }),
+        ],
+        'categories': const [
+          AdminDoc('c-empty', {'slug': 'empty-cat', 'nameAr': 'قسم فارغ', 'visible': true, 'order': 0}),
+          AdminDoc('c-entry', {'slug': 'cat-entry', 'nameAr': 'قسم بعنصر', 'visible': true, 'order': 1}),
+          AdminDoc('c-page', {'slug': 'cat-page', 'nameAr': 'قسم بصفحة', 'visible': true, 'order': 2}),
+        ],
+        'entries': [
+          AdminDoc('e-live', {
+            'titleAr': 'عنصر نشط',
+            'categoryId': 'c-entry',
+            'visible': true,
+            'startsAt': now.subtract(const Duration(hours: 1)),
+            'endsAt': now.add(const Duration(hours: 1)),
+            'order': 0,
+          }),
+          AdminDoc('e-expired', {
+            'titleAr': 'عنصر منتهي',
+            'categoryId': 'c-empty',
+            'visible': true,
+            'endsAt': now.subtract(const Duration(hours: 1)),
+            'order': 0,
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('pages'), repo: repo, now: () => now),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('صفحة رئيسية للمعاينة'));
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<DocEditor>(find.byType(DocEditor));
+      expect(editor.previewPageSlugs, containsAll(['host-page', 'live-page', 'sec-live-page']));
+      expect(editor.previewPageSlugs, isNot(contains('future-page')));
+      expect(editor.previewPageSlugs, isNot(contains('expired-page')));
+      expect(editor.previewCategorySlugs, {'cat-entry', 'cat-page'});
+      expect(editor.previewCategorySlugs, isNot(contains('empty-cat')));
+    });
+
+    testWidgets('CollectionListScreen leaves previewCategorySlugs null when reading entries fails', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = _FailGetActiveOnceBackend(
+        failCollections: const {'entries'},
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-host', {
+              'slug': 'host-page',
+              'titleAr': 'صفحة رئيسية للمعاينة',
+              'visible': true,
+              'order': 0,
+              'blocks': [
+                const PageBlock(type: BlockTypes.link, textAr: 'قسم بعنصر', url: '/section/cat-entry').encode(),
+              ],
+            }),
+            AdminDoc('p-live', {
+              'slug': 'live-page',
+              'titleAr': 'صفحة نشطة',
+              'visible': true,
+              'order': 1,
+            }),
+          ],
+          'categories': const [
+            AdminDoc('c-entry', {'slug': 'cat-entry', 'nameAr': 'قسم بعنصر', 'visible': true, 'order': 0}),
+          ],
+          'entries': [
+            AdminDoc('e-live', {
+              'titleAr': 'عنصر نشط',
+              'categoryId': 'c-entry',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('pages'), repo: repo, now: () => now),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('صفحة رئيسية للمعاينة'));
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<DocEditor>(find.byType(DocEditor));
+      expect(editor.previewPageSlugs, containsAll(['host-page', 'live-page']));
+      expect(editor.previewCategorySlugs, isNull);
+
+      await tester.tap(find.byKey(const Key('editor-preview-top')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PagePreviewScreen), findsOneWidget);
+      expect(find.text('قسم بعنصر'), findsOneWidget);
+    });
+
+    testWidgets('CollectionListScreen leaves both preview slug sets null when reading pages fails', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = _FailGetActiveOnceBackend(
+        failCollections: const {'pages'},
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-host', {
+              'slug': 'host-page',
+              'titleAr': 'صفحة رئيسية للمعاينة',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+          'categories': const [
+            AdminDoc('c-entry', {'slug': 'cat-entry', 'nameAr': 'قسم بعنصر', 'visible': true, 'order': 0}),
+          ],
+          'entries': const [
+            AdminDoc('e-live', {'titleAr': 'عنصر نشط', 'categoryId': 'c-entry', 'visible': true, 'order': 0}),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('pages'), repo: repo, now: () => now),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('صفحة رئيسية للمعاينة'));
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<DocEditor>(find.byType(DocEditor));
+      expect(editor.previewPageSlugs, isNull);
+      expect(editor.previewCategorySlugs, isNull);
+    });
   });
 
   group('P18-6a review hardening — cascade rollback, selective restore, undo capacity & paragraph save', () {
@@ -1846,5 +2083,22 @@ class _ReassignPageDuringParentRestoreBackend extends TestAdminBackend {
       collections['pages']!.first.data['placement'] = PagePlacements.section;
       collections['pages']!.first.data['categoryId'] = 'c-other';
     }
+  }
+}
+
+class _FailGetActiveOnceBackend extends TestAdminBackend {
+  _FailGetActiveOnceBackend({
+    super.initialCollections,
+    required this.failCollections,
+  });
+
+  final Set<String> failCollections;
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) async {
+    if (failCollections.contains(collection)) {
+      throw StateError('$collection read failed');
+    }
+    return super.getActiveOnce(collection);
   }
 }

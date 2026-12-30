@@ -1388,6 +1388,14 @@ const Map<String, List<String>> adminStrings = {
   'bannerHiddenInHomeNotice': ['شريط الإعلان مخفي في ترتيب الصفحة الرئيسية ولن يظهر للزوار.', 'Announcement banner is hidden in Home Layout and will not appear to visitors.'],
   'bannerEmptyTextNotice': ['الشريط مفعّل لكن بدون نص، لذا لن يظهر للزوار.', 'Banner is enabled but has no text, so it will not appear to visitors.'],
   'bannerLinkDisabledRoute': ['الرابط الداخلي يشير إلى صفحة مقفولة حاليًا في الأقسام.', 'This internal link points to a page that is currently disabled in Sections.'],
+  'bannerLinkUnavailablePage': [
+    'الصفحة المخصصة غير متاحة للزوار حاليًا (مخفية أو خارج الموعد المحدد أو محذوفة).',
+    'This custom page is not currently live for visitors (hidden, outside its schedule, or deleted).',
+  ],
+  'bannerLinkUnavailableSection': [
+    'القسم المخصص غير متاح للزوار حاليًا (مخفي أو فارغ بدون عناصر ظاهرة).',
+    'This custom section is not currently live for visitors (hidden or empty with no visible items).',
+  ],
   'openBannerEditor': ['فتح شريط الإعلان', 'Open banner'],
   'openHomeLayout': ['فتح ترتيب الصفحة الرئيسية', 'Open home layout'],
   'homeAnchorTopEvent': ['أهم حدث اليوم', 'Today’s top event'],
