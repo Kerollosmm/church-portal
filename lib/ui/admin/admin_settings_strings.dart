@@ -90,19 +90,19 @@ const Map<String, List<String>> adminSettingsStrings = {
     'Clear this admin\'s expiry date? Their access will remain permanent until manually paused or removed.',
   ],
   'catRestoredPagesNotice': [
-    'تمت استعادة القسم. أي صفحات قسم كانت مرتبطة به تبقى كروابط مستقلة ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
-    'Section restored. Any previously linked section pages remain standalone link pages and can be re-attached manually if needed.',
+    'تمت استعادة القسم. أي صفحات قسم فُصلت عند الحذف لا يُعاد ربطها تلقائيًا ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
+    'Section restored. Any section pages detached during deletion are not re-attached automatically and can be re-attached manually if needed.',
   ],
   'catRestoredWithDetachedPages': [
-    'تمت استعادة القسم. تبقى {p} صفحة قسم مرتبطة سابقًا كروابط مستقلة ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
-    'Section restored. {p} previously linked section page(s) remain standalone link pages and can be re-attached manually if needed.',
+    'تمت استعادة القسم. تم فصل {p} صفحة قسم عند الحذف ولا يُعاد ربطها تلقائيًا، ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
+    'Section restored. {p} section page(s) were detached during deletion and are not re-attached automatically; you can re-attach them manually if needed.',
   ],
   'catRestoredWithItemsAndPagesNotice': [
-    'تمت استعادة القسم وإظهار {n} عنصر. أي صفحات قسم كانت مرتبطة به تبقى كروابط مستقلة ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
-    'Restored section and showed {n} item(s). Any previously linked section pages remain standalone link pages and can be re-attached manually if needed.',
+    'تمت استعادة القسم وإظهار {n} عنصر. أي صفحات قسم فُصلت عند الحذف لا يُعاد ربطها تلقائيًا ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
+    'Restored section and showed {n} item(s). Any section pages detached during deletion are not re-attached automatically and can be re-attached manually if needed.',
   ],
   'catRestoredWithItemsAndDetachedPages': [
-    'تمت استعادة القسم وإظهار {n} عنصر. تبقى {p} صفحة قسم مرتبطة سابقًا كروابط مستقلة ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
-    'Restored section and showed {n} item(s). {p} previously linked section page(s) remain standalone link pages and can be re-attached manually if needed.',
+    'تمت استعادة القسم وإظهار {n} عنصر. تم فصل {p} صفحة قسم عند الحذف ولا يُعاد ربطها تلقائيًا، ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
+    'Restored section and showed {n} item(s). {p} section page(s) were detached during deletion and are not re-attached automatically; you can re-attach them manually if needed.',
   ],
 };

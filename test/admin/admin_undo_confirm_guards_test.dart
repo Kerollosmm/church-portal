@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/domain/custom_content.dart';
+import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
@@ -37,6 +38,10 @@ void main() {
   group('DocEditor removal undo snackbars', () {
     testWidgets('cover image removal restores stored URL, pending upload bytes, and dirty state on Undo',
         _testCoverImageRemoveUndo);
+    testWidgets('cover image replacement via upload, URL, or library invalidates pending Undo',
+        _testCoverReplaceInvalidatesUndo);
+    testWidgets('starting Save flushes pending cover-removal Undo before snapshot and persistence',
+        _testSaveFlushesPendingUndo);
     testWidgets('gallery photo removal restores entry at original index with alt text and disposes on expiry',
         _testGalleryPhotoRemoveUndo);
     testWidgets('AI FAQ row removal restores row at original index, syncs error summary, and disposes on expiry',
@@ -113,6 +118,119 @@ Future<void> _testCoverImageRemoveUndo(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(find.byKey(const Key('imagePreviewPending')), findsOneWidget);
   expect(editorKey.currentState!.dirty, isTrue);
+}
+
+class _LibraryMediaRepo extends TestMediaRepo {
+  @override
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId, bool decodePreviews = true}) async => (
+        items: [MediaListItem(id: 'lib-1', w: 1, h: 1, bytes: _tinyPng.length, previewBytes: _tinyPng)],
+        nextCursor: null,
+        hasMore: false,
+      );
+}
+
+Future<void> _testCoverReplaceInvalidatesUndo(WidgetTester tester) async {
+  _setViewport(tester);
+  const fields = [
+    FieldDef('title', 'العنوان', 'Title', FieldType.text),
+    FieldDef('image', 'صورة الغلاف', 'Cover image', FieldType.image),
+  ];
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: 'Cover Replace',
+      fields: fields,
+      data: const {
+        'title': 'Event',
+        'image': {'source': 'url', 'url': 'https://example.org/a.jpg'},
+      },
+      media: _LibraryMediaRepo(),
+      pickImage: () async => Uint8List.fromList([1, 2, 3, 4]),
+      prepareImage: (_) async => EncodedImage(_tinyPng, 'image/png', 1, 1),
+      popOnSave: false,
+      onSave: (_) async {},
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  // 1) Remove A, replace via device upload B -> Undo snackbar is dismissed and B remains.
+  await tester.tap(find.byKey(const Key('imageRemoveBtn')));
+  await tester.pumpAndSettle();
+  expect(find.text('Image removed'), findsOneWidget);
+  await tester.tap(find.byKey(const Key('imageUploadBtn')));
+  await tester.pumpAndSettle();
+  expect(find.text('Image removed'), findsNothing);
+  expect(find.byKey(const Key('imagePreviewPending')), findsOneWidget);
+
+  // 2) Remove B, replace via URL C -> Undo snackbar is dismissed and C remains.
+  await tester.tap(find.byKey(const Key('imageRemoveBtn')));
+  await tester.pumpAndSettle();
+  expect(find.text('Image removed'), findsOneWidget);
+  await tester.tap(find.byKey(const Key('imageUrlBtn')));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byKey(const Key('imageUrlInput')), 'https://example.org/c.jpg');
+  await tester.tap(find.byKey(const Key('imageUrlOk')));
+  await tester.pumpAndSettle();
+  expect(find.text('Image removed'), findsNothing);
+  expect(find.text('https://example.org/c.jpg'), findsOneWidget);
+
+  // 3) Remove C, replace via media library -> Undo snackbar is dismissed and media/lib-1 remains.
+  await tester.tap(find.byKey(const Key('imageRemoveBtn')));
+  await tester.pumpAndSettle();
+  expect(find.text('Image removed'), findsOneWidget);
+  await tester.tap(find.byKey(const Key('imageLibraryBtn')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('mediaPickerItem-lib-1')));
+  await tester.pumpAndSettle();
+  expect(find.text('Image removed'), findsNothing);
+  expect(find.text('media/lib-1'), findsOneWidget);
+}
+
+Future<void> _testSaveFlushesPendingUndo(WidgetTester tester) async {
+  _setViewport(tester);
+  final editorKey = GlobalKey<DocEditorState>();
+  final saveCompleter = Completer<void>();
+  Map<String, dynamic>? savedPayload;
+  const fields = [
+    FieldDef('title', 'العنوان', 'Title', FieldType.text),
+    FieldDef('image', 'صورة الغلاف', 'Cover image', FieldType.image),
+  ];
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      key: editorKey,
+      title: 'Cover Save Flush',
+      fields: fields,
+      data: const {
+        'title': 'Event',
+        'image': {'source': 'url', 'url': 'https://example.org/cover.jpg'},
+      },
+      media: TestMediaRepo(),
+      popOnSave: false,
+      onSave: (data) {
+        savedPayload = data;
+        return saveCompleter.future;
+      },
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const Key('imageRemoveBtn')));
+  await tester.pumpAndSettle();
+  expect(find.text('Image removed'), findsOneWidget);
+
+  final saveFuture = editorKey.currentState!.save();
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  expect(find.text('Image removed'), findsNothing);
+  expect(find.text('Undo'), findsNothing);
+
+  saveCompleter.complete();
+  expect(await saveFuture, isTrue);
+  await tester.pumpAndSettle();
+  expect(savedPayload?['image'], isNull);
+  expect(editorKey.currentState!.dirty, isFalse);
+  expect(find.byKey(const Key('imageRemoveBtn')), findsNothing);
 }
 
 Future<void> _testGalleryPhotoRemoveUndo(WidgetTester tester) async {
@@ -406,8 +524,8 @@ Future<void> _testCategoryRestoreWithDetachedCount(WidgetTester tester) async {
     await tester.pumpAndSettle();
 
     final expected = isAr
-        ? 'تمت استعادة القسم وإظهار 1 عنصر. تبقى 2 صفحة قسم مرتبطة سابقًا كروابط مستقلة ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.'
-        : 'Restored section and showed 1 item(s). 2 previously linked section page(s) remain standalone link pages and can be re-attached manually if needed.';
+        ? 'تمت استعادة القسم وإظهار 1 عنصر. تم فصل 2 صفحة قسم عند الحذف ولا يُعاد ربطها تلقائيًا، ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.'
+        : 'Restored section and showed 1 item(s). 2 section page(s) were detached during deletion and are not re-attached automatically; you can re-attach them manually if needed.';
     expect(find.text(expected), findsOneWidget);
   }
 }
@@ -442,8 +560,8 @@ Future<void> _testCategoryRestoreFreshSessionNotice(WidgetTester tester) async {
     await tester.pumpAndSettle();
 
     final expected = isAr
-        ? 'تمت استعادة القسم. أي صفحات قسم كانت مرتبطة به تبقى كروابط مستقلة ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.'
-        : 'Section restored. Any previously linked section pages remain standalone link pages and can be re-attached manually if needed.';
+        ? 'تمت استعادة القسم. أي صفحات قسم فُصلت عند الحذف لا يُعاد ربطها تلقائيًا ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.'
+        : 'Section restored. Any section pages detached during deletion are not re-attached automatically and can be re-attached manually if needed.';
     expect(find.text(expected), findsOneWidget);
   }
 }

@@ -1914,7 +1914,7 @@ class DocEditorState extends State<DocEditor> {
         action: SnackBarAction(
           label: context.tr('undo'),
           onPressed: () {
-            if (disposed || !mounted) return;
+            if (disposed || !mounted || _saving) return;
             restored = true;
             if (identical(_pendingUndoDispose, disposeOnce)) _pendingUndoDispose = null;
             onUndo();
@@ -2630,6 +2630,7 @@ class DocEditorState extends State<DocEditor> {
       }
       return false;
     }
+    _flushPendingUndoDispose(hideSnack: true);
     var data = collect();
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (_hasAssistantFaqs && '${data['instructions'] ?? ''}'.length > AssistantLimits.instructionsMax) {
@@ -4225,6 +4226,7 @@ class DocEditorState extends State<DocEditor> {
       currentDocPath: _effectiveDocPath,
     );
     if (item == null || !mounted || epoch != _resetEpoch) return;
+    _flushPendingUndoDispose(hideSnack: true);
     setState(() {
       _pending.remove(f.key);
       _values[f.key] = MediaImage.inline(item.id, w: item.w, h: item.h).toMap();
@@ -4293,6 +4295,7 @@ class DocEditorState extends State<DocEditor> {
       final err = validateMediaBytes(enc.length);
       if (err != null) throw const ImageTooLargeException();
       if (!mounted || epoch != _resetEpoch) return;
+      _flushPendingUndoDispose(hideSnack: true);
       setState(() {
         onReady(enc);
         _markFieldEdited();
@@ -4321,6 +4324,7 @@ class DocEditorState extends State<DocEditor> {
       builder: (_) => _ImageUrlDialog(initial: initial),
     );
     if (url == null || !mounted || epoch != _resetEpoch) return;
+    _flushPendingUndoDispose(hideSnack: true);
     setState(() {
       _pending.remove(f.key);
       _values[f.key] = MediaImage.url(normalizeMediaUrlForStorage(url)).toMap();
@@ -4340,15 +4344,18 @@ class DocEditorState extends State<DocEditor> {
     });
     _showRemovalUndoSnack(
       message: context.tr('imageRemovedUndo'),
-      onUndo: () => setState(() {
-        _values[f.key] = prevValue;
-        if (prevPending != null) {
-          _pending[f.key] = prevPending;
-        } else {
-          _pending.remove(f.key);
-        }
-        _markFieldEdited(syncErrorSummary: true);
-      }),
+      onUndo: () {
+        if (_values[f.key] != null || _pending[f.key] != null) return;
+        setState(() {
+          _values[f.key] = prevValue;
+          if (prevPending != null) {
+            _pending[f.key] = prevPending;
+          } else {
+            _pending.remove(f.key);
+          }
+          _markFieldEdited(syncErrorSummary: true);
+        });
+      },
       onDispose: () {},
     );
   }
