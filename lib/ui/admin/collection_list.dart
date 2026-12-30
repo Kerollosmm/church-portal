@@ -22,6 +22,7 @@ import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/revisions.dart' show RevisionDeleteField, sameRevisionValue;
 import '../../domain/season_preset.dart' show SeasonPresetPhase;
+import '../../domain/season_schedule_templates.dart' show SeasonPrayerDraft;
 import '../../domain/schedule.dart' show isSeasonAnnounced;
 import '../../domain/site_search.dart' show normalizeSearchText;
 import 'admin_action_guard.dart';
@@ -349,6 +350,99 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   bool _isShareDisabled(String collection, String id) =>
       _bulkBusy || _isDeleteDisabled(collection, id) || _actionGuard.isBusy;
+
+  Future<List<AdminDoc>?> _readSeasonLiturgiesOrNotify(
+    AdminDoc d, {
+    required bool? hidden,
+    required int epoch,
+  }) async {
+    final repo = widget.repo;
+    final messenger = _messenger;
+    final isAr = context.isAr;
+    final errorTitle = context.tr('adminStreamLoadErrorTitle');
+    final retryLabel = context.tr('retry');
+    try {
+      final docs = await repo.getActiveOnce('liturgies').timeout(const Duration(seconds: 10));
+      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return null;
+      return docs;
+    } catch (e) {
+      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return null;
+      _undo.showSnack(
+        messenger,
+        SnackBar(
+          key: const Key('season-wa-load-error'),
+          content: Text('$errorTitle: ${formatAdminError(e, isAr: isAr)}'),
+          action: SnackBarAction(
+            label: retryLabel,
+            onPressed: () {
+              if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+              unawaited(_shareSeasonWhatsApp(context, d, hidden: hidden));
+            },
+          ),
+        ),
+      );
+      return null;
+    }
+  }
+
+  Future<void> _shareSeasonWhatsApp(
+    BuildContext context,
+    AdminDoc d, {
+    bool? hidden,
+  }) =>
+      _actionGuard.runDialog(() async {
+        final season = Season.fromMap(d.id, d.data);
+        final key = season.key.trim();
+        final repo = widget.repo;
+        final epoch = _screenEpoch;
+        final warnings = adminDocShareWarnings(
+          context,
+          (
+            collection: 'seasons',
+            data: d.data,
+            features: _features,
+            nowCairo: _now(),
+            unsaved: false,
+            isHiddenOverride: hidden,
+          ),
+        );
+        final liturgies = key.isEmpty
+            ? const <AdminDoc>[]
+            : await _readSeasonLiturgiesOrNotify(d, hidden: hidden, epoch: epoch);
+        if (liturgies == null ||
+            !mounted ||
+            !context.mounted ||
+            epoch != _screenEpoch ||
+            !identical(widget.repo, repo)) {
+          return;
+        }
+        final seasonItems = key.isEmpty
+            ? const <SeasonPrayerDraft>[]
+            : ([
+                for (final l in liturgies)
+                  if (!isSoftDeleted(l.data) && l.data['seasonKey'] == key)
+                    SeasonPrayerDraft.fromDoc(l.id, l.data),
+              ]..sort((a, b) => a.order.compareTo(b.order)));
+        await showAdminWhatsAppShareSheet(
+          context,
+          features: _features,
+          seasonHeader: SeasonWhatsAppHeader(
+            nameAr: season.nameAr,
+            nameEn: season.nameEn,
+            startsAt: season.startsAt,
+            endsAt: season.endsAt,
+            summaryAr: '${d.data['summaryAr'] ?? ''}',
+            summaryEn: '${d.data['summaryEn'] ?? ''}',
+            speakerAr: season.program.speakerAr,
+            speakerEn: season.program.speakerEn,
+            topicAr: season.program.topicAr,
+            topicEn: season.program.topicEn,
+          ),
+          seasonItems: seasonItems,
+          now: (widget.now ?? DateTime.now)(),
+          options: AdminWhatsAppShareOptions(warnings: warnings),
+        );
+      });
 
   Future<void> _shareDocWhatsApp(
     BuildContext context,
@@ -2409,7 +2503,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                       key: ValueKey('copy-wa-${d.id}'),
                       onPressed: _isShareDisabled(def.name, d.id)
                           ? null
-                          : () => _shareDocWhatsApp(context, def, d, hidden: hidden),
+                          : () => def.name == 'seasons'
+                              ? _shareSeasonWhatsApp(context, d, hidden: hidden)
+                              : _shareDocWhatsApp(context, def, d, hidden: hidden),
                     ),
                   if (duplicatableCollections.contains(def.name))
                     TextButton.icon(

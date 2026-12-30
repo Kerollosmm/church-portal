@@ -1204,18 +1204,20 @@ class DocEditorState extends State<DocEditor> {
         }
       });
 
-  Widget _buildSeasonProgramPanel(BuildContext context) {
-    final collected = collect();
-    final draft = _draftSeason(collected);
-    return SeasonProgramPanel(
-      key: ValueKey('ws-program-panel-$_resetEpoch'),
-      seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
-      items: _wsProgramDrafts, busy: _saving || _reverting || _actionGuard.isBusy, errorText: _wsProgramError,
-      onChanged: (next) => setState(() { _wsProgramManualEdit = true; _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
-      onShareWhatsApp: () => _actionGuard.runExclusive(() async {
+  Future<void> _openSeasonProgramWhatsAppShare() => _actionGuard.runExclusive(() async {
         final now = _wsNow();
         final latest = collect();
         final latestDraft = _draftSeason(latest);
+        final key = latestDraft.key.trim();
+        final seasonItems = _isSeasonWorkspace
+            ? _wsProgramDrafts
+            : key.isEmpty
+                ? const <SeasonPrayerDraft>[]
+                : ([
+                    for (final d in widget.linkedServices)
+                      if (!isSoftDeleted(d.data) && d.data['seasonKey'] == key)
+                        SeasonPrayerDraft.fromDoc(d.id, d.data),
+                  ]..sort((a, b) => a.order.compareTo(b.order)));
         final warnings = adminDocShareWarnings(
           context,
           (
@@ -1235,16 +1237,28 @@ class DocEditorState extends State<DocEditor> {
             nameEn: latestDraft.nameEn,
             startsAt: latestDraft.startsAt,
             endsAt: latestDraft.endsAt,
+            summaryAr: '${latest['summaryAr'] ?? ''}',
+            summaryEn: '${latest['summaryEn'] ?? ''}',
             speakerAr: latestDraft.program.speakerAr,
             speakerEn: latestDraft.program.speakerEn,
             topicAr: latestDraft.program.topicAr,
             topicEn: latestDraft.program.topicEn,
           ),
-          seasonItems: _wsProgramDrafts,
+          seasonItems: seasonItems,
           now: now,
           options: AdminWhatsAppShareOptions(warnings: warnings),
         );
-      }),
+      });
+
+  Widget _buildSeasonProgramPanel(BuildContext context) {
+    final collected = collect();
+    final draft = _draftSeason(collected);
+    return SeasonProgramPanel(
+      key: ValueKey('ws-program-panel-$_resetEpoch'),
+      seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
+      items: _wsProgramDrafts, busy: _saving || _reverting || _actionGuard.isBusy, errorText: _wsProgramError,
+      onChanged: (next) => setState(() { _wsProgramManualEdit = true; _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
+      onShareWhatsApp: _openSeasonProgramWhatsAppShare,
     );
   }
 
@@ -5486,33 +5500,38 @@ class DocEditorState extends State<DocEditor> {
         null;
   }
 
-  Future<void> _copyWhatsApp() => _actionGuard.runExclusive(() async {
-        final def = widget.def;
-        if (def == null) return;
-        final collected = collect();
-        final warnings = adminDocShareWarnings(
-          context,
-          (
-            collection: def.name,
-            data: collected,
-            features: _liveFeatures,
-            nowCairo: _wsNow(),
-            unsaved: _dirty || !_persisted,
-            isHiddenOverride: null,
-          ),
-        );
-        await showAdminWhatsAppShareSheet(
-          context,
+  Future<void> _copyWhatsApp() {
+    if (_isSeasonWorkspace || widget.def?.name == 'seasons') {
+      return _openSeasonProgramWhatsAppShare();
+    }
+    return _actionGuard.runExclusive(() async {
+      final def = widget.def;
+      if (def == null) return;
+      final collected = collect();
+      final warnings = adminDocShareWarnings(
+        context,
+        (
+          collection: def.name,
+          data: collected,
           features: _liveFeatures,
-          item: AdminShareItem(
-            collection: def.name,
-            docId: _effectiveDocId,
-            data: collected,
-            arabic: context.isAr,
-          ),
-          options: AdminWhatsAppShareOptions(warnings: warnings),
-        );
-      });
+          nowCairo: _wsNow(),
+          unsaved: _dirty || !_persisted,
+          isHiddenOverride: null,
+        ),
+      );
+      await showAdminWhatsAppShareSheet(
+        context,
+        features: _liveFeatures,
+        item: AdminShareItem(
+          collection: def.name,
+          docId: _effectiveDocId,
+          data: collected,
+          arabic: context.isAr,
+        ),
+        options: AdminWhatsAppShareOptions(warnings: warnings),
+      );
+    });
+  }
 
   void _openPagePreview() {
     final collected = collect();
