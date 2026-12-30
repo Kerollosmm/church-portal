@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../data/admin_repository.dart';
 import '../../domain/alert_schedule.dart' show parseAlertScheduleBoundary;
 import '../../domain/cairo_time.dart';
@@ -118,7 +120,10 @@ class _NearestFutureBoundary {
 
   bool _isPresetRelevant(SeasonPreset preset) {
     if (collectionName == 'seasons') return true;
-    return collectionName == 'meetings' && preset.has(PresetOption.hideMeetings);
+    if (!preset.has(PresetOption.hideMeetings)) return false;
+    return collectionName == 'meetings' ||
+        collectionName == 'pages' ||
+        collectionName == 'categories';
   }
 
   void addSeasonPreset(SeasonPreset? preset) {
@@ -146,4 +151,65 @@ DateTime? computeNearestAdminScheduleBoundaryUtc(AdminScheduleBoundaryInput inpu
     boundary.addDoc(doc, fields);
   }
   return boundary.nearest;
+}
+
+const Duration _maxPresetBoundaryDelay = Duration(hours: 24);
+
+/// Returns the earliest future UTC transition instant (`startsAt` or `endsAt`)
+/// of [preset] relative to [nowUtc], or `null` when none remains.
+DateTime? nextSeasonPresetBoundaryUtc(SeasonPreset? preset, DateTime nowUtc) {
+  if (preset == null) return null;
+  DateTime? nearest;
+  for (final dt in [preset.startsAt, preset.endsAt]) {
+    if (dt == null) continue;
+    final utc = dt.toUtc();
+    if (utc.isAfter(nowUtc) && (nearest == null || utc.isBefore(nearest))) {
+      nearest = utc;
+    }
+  }
+  return nearest;
+}
+
+/// Schedules a one-shot [Timer] for the next [SeasonPreset] start/end
+/// transition so editors refresh presentation automatically without mutating
+/// form state or marking the form dirty.
+class SeasonPresetBoundaryTimer {
+  SeasonPresetBoundaryTimer({required this.onBoundary});
+
+  final void Function() onBoundary;
+  Timer? _timer;
+  DateTime? _targetUtc;
+  bool _capped = false;
+
+  void sync(SeasonPreset? preset, DateTime nowUtc) {
+    final nextUtc = nextSeasonPresetBoundaryUtc(preset, nowUtc);
+    if (nextUtc == null) {
+      cancel();
+      return;
+    }
+    final rawDelay = nextUtc.difference(nowUtc) + const Duration(seconds: 1);
+    final clampedDelay =
+        rawDelay < const Duration(seconds: 1) ? const Duration(seconds: 1) : rawDelay;
+    final isCapped = clampedDelay > _maxPresetBoundaryDelay;
+    final delay = isCapped ? _maxPresetBoundaryDelay : clampedDelay;
+    if (_timer != null && _targetUtc == nextUtc && _capped == isCapped) {
+      return;
+    }
+    cancel();
+    _targetUtc = nextUtc;
+    _capped = isCapped;
+    _timer = Timer(delay, () {
+      _timer = null;
+      _targetUtc = null;
+      _capped = false;
+      onBoundary();
+    });
+  }
+
+  void cancel() {
+    _timer?.cancel();
+    _timer = null;
+    _targetUtc = null;
+    _capped = false;
+  }
 }

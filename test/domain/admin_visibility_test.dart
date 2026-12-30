@@ -1,5 +1,6 @@
 import 'package:church_portal/domain/admin_visibility.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart' show BuiltInSections, PagePlacements;
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/season_preset.dart';
@@ -148,6 +149,125 @@ void _testItemPrecedence() {
     expect(expired.state, AdminEffectiveVisibility.expired);
     expect(scheduled.state, AdminEffectiveVisibility.scheduled);
   });
+
+  test('inactive season resolves to inactiveSeason instead of live and preserves parentBlocker', () {
+    final now = CairoTime.at(2026, 5, 10, 12 * 60);
+    final doc = const {'nameAr': 'موسم متوقف', 'active': false, 'visible': true};
+
+    final inactive = evaluateAdminVisibility(
+      AdminVisibilityInput(collection: 'seasons', data: doc, features: FeatureSettings.defaults, now: now),
+    );
+    final inactiveWithSectionOff = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: 'seasons',
+        data: doc,
+        features: const FeatureSettings(sections: {Sections.schedule: false}),
+        now: now,
+      ),
+    );
+
+    expect(inactive.state, AdminEffectiveVisibility.inactiveSeason);
+    expect(inactive.isLive, isFalse);
+    expect(inactive.parentBlocker, isNull);
+    expect(inactiveWithSectionOff.state, AdminEffectiveVisibility.inactiveSeason);
+    expect(inactiveWithSectionOff.parentBlocker, AdminEffectiveVisibility.hiddenBySection);
+  });
+}
+
+void _testBuiltInMultiSectionPages() {
+  test('section-placed page in built-in /about and /contact follows routeSections any-enabled rule', () {
+    final now = CairoTime.at(2026, 5, 10, 12 * 60);
+    const aboutPage = {
+      'slug': 'about-note',
+      'placement': PagePlacements.section,
+      'categoryId': BuiltInSections.about,
+      'visible': true,
+    };
+    const contactPage = {
+      'slug': 'contact-note',
+      'placement': PagePlacements.section,
+      'categoryId': BuiltInSections.contact,
+      'visible': true,
+    };
+    const allAboutOff = FeatureSettings(
+      sections: {
+        Sections.history: false,
+        Sections.saints: false,
+        Sections.priests: false,
+        Sections.departedPriests: false,
+        Sections.milestones: true,
+      },
+      aboutMilestones: false,
+    );
+    const oneAboutOn = FeatureSettings(
+      sections: {
+        Sections.history: false,
+        Sections.saints: true,
+        Sections.priests: false,
+        Sections.departedPriests: false,
+        Sections.milestones: false,
+      },
+    );
+    const allContactOff = FeatureSettings(
+      sections: {Sections.contactInfo: false, Sections.socials: false, Sections.contactForm: false},
+    );
+    const oneContactOn = FeatureSettings(
+      sections: {Sections.contactInfo: false, Sections.socials: false, Sections.contactForm: true},
+    );
+
+    final aboutBlocked = evaluateAdminVisibility(
+      AdminVisibilityInput(collection: 'pages', data: aboutPage, features: allAboutOff, now: now),
+    );
+    final aboutLive = evaluateAdminVisibility(
+      AdminVisibilityInput(collection: 'pages', data: aboutPage, features: oneAboutOn, now: now),
+    );
+    final contactBlocked = evaluateAdminVisibility(
+      AdminVisibilityInput(collection: 'pages', data: contactPage, features: allContactOff, now: now),
+    );
+    final contactLive = evaluateAdminVisibility(
+      AdminVisibilityInput(collection: 'pages', data: contactPage, features: oneContactOn, now: now),
+    );
+
+    expect(aboutBlocked.state, AdminEffectiveVisibility.hiddenBySection);
+    expect(aboutBlocked.parentBlocker, AdminEffectiveVisibility.hiddenBySection);
+    expect(aboutLive.state, AdminEffectiveVisibility.live);
+    expect(contactBlocked.state, AdminEffectiveVisibility.hiddenBySection);
+    expect(contactLive.state, AdminEffectiveVisibility.live);
+  });
+}
+
+void _testBuiltInMeetingsPresetPage() {
+  test('section-placed page in builtin_meetings respects hideMeetings preset and customPages toggle', () {
+    final start = CairoTime.at(2026, 4, 5, 0).toUtc();
+    final end = CairoTime.at(2026, 4, 12, 23 * 60).toUtc();
+    const page = {
+      'slug': 'meetings-note',
+      'placement': PagePlacements.section,
+      'categoryId': BuiltInSections.meetings,
+      'visible': true,
+    };
+
+    final pausedByPreset = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: 'pages',
+        data: page,
+        features: _stagedHideMeetings(start: start, end: end),
+        now: start.add(const Duration(hours: 1)),
+      ),
+    );
+    final customPagesOff = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: 'pages',
+        data: page,
+        features: const FeatureSettings(sections: {Sections.customPages: false}),
+        now: start.subtract(const Duration(hours: 1)),
+      ),
+    );
+
+    expect(pausedByPreset.state, AdminEffectiveVisibility.hiddenBySeasonPreset);
+    expect(pausedByPreset.parentBlocker, AdminEffectiveVisibility.hiddenBySeasonPreset);
+    expect(customPagesOff.state, AdminEffectiveVisibility.hiddenBySection);
+  });
 }
 
 void main() {
@@ -155,5 +275,7 @@ void main() {
     _testScheduledValidity();
     _testParentVisibilityStates();
     _testItemPrecedence();
+    _testBuiltInMultiSectionPages();
+    _testBuiltInMeetingsPresetPage();
   });
 }

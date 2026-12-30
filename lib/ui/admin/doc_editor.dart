@@ -49,6 +49,7 @@ import '../widgets/common.dart' show localDigits;
 import '../widgets/item_image.dart';
 import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
+import 'admin_schedule_boundaries.dart' show SeasonPresetBoundaryTimer;
 import 'admin_schema.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -752,6 +753,7 @@ class DocEditorState extends State<DocEditor> {
   void _bindFeaturesWatch() {
     _featuresSub?.cancel();
     _liveFeatures = widget.features;
+    _syncPresetBoundaryTimer();
     final repo = widget.repo;
     if (repo == null) return;
     _featuresSub = repo.watchDoc('settings/features').listen(
@@ -761,10 +763,23 @@ class DocEditorState extends State<DocEditor> {
         if (!sameValue(_liveFeatures.toMap(), next.toMap()) ||
             !sameValue(_liveFeatures.seasonPreset?.toMap(), next.seasonPreset?.toMap())) {
           setState(() => _liveFeatures = next);
+          _syncPresetBoundaryTimer();
         }
       },
       onError: (_) {},
     );
+  }
+
+  late final SeasonPresetBoundaryTimer _presetBoundaryTimer = SeasonPresetBoundaryTimer(
+    onBoundary: () {
+      if (!mounted) return;
+      setState(() {});
+      _syncPresetBoundaryTimer();
+    },
+  );
+
+  void _syncPresetBoundaryTimer() {
+    _presetBoundaryTimer.sync(_liveFeatures.seasonPreset, _wsNow().toUtc());
   }
 
   Future<void> _loadRevision() async {
@@ -931,6 +946,14 @@ class DocEditorState extends State<DocEditor> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.englishEnabled != widget.englishEnabled && _showErrorSummary) {
       _syncErrorSummaryAfterChange();
+    }
+    if (oldWidget.repo != widget.repo) {
+      _bindFeaturesWatch();
+    } else if (widget.repo == null && oldWidget.features != widget.features) {
+      _liveFeatures = widget.features;
+      _syncPresetBoundaryTimer();
+    } else if (oldWidget.now != widget.now) {
+      _syncPresetBoundaryTimer();
     }
   }
 
@@ -1529,6 +1552,7 @@ class DocEditorState extends State<DocEditor> {
     _flushPendingUndoDispose();
     _remoteSub?.cancel();
     _featuresSub?.cancel();
+    _presetBoundaryTimer.cancel();
     _errorFocusTimer?.cancel();
     _draftTimer?.cancel();
     _removeDraftFlush?.call();
@@ -5518,6 +5542,8 @@ class DocEditorState extends State<DocEditor> {
       if (_values.containsKey('status')) 'status': _values['status'],
       if (_values.containsKey('visible')) 'visible': _values['visible'],
       if (_values.containsKey('active')) 'active': _values['active'],
+      if (_values.containsKey('placement')) 'placement': _values['placement'],
+      if (_values.containsKey('categoryId')) 'categoryId': _values['categoryId'],
     };
     bool? parentCategoryVisible;
     if (def.name == 'entries') {

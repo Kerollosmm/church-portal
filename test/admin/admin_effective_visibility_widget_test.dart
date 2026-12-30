@@ -1,5 +1,6 @@
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart' show BuiltInSections;
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -312,13 +313,171 @@ void _testCustomSectionsOffCategoryHeader() {
   });
 }
 
+void _testInactiveSeasonListRow() {
+  testWidgets('inactive season row shows single stopped badge and is not live', (tester) async {
+    _setPhoneViewport(tester);
+    final repo = TestAdminBackend(
+      initialCollections: {
+        'seasons': [
+          const AdminDoc('s-off', {'nameAr': 'موسم متوقف', 'key': 'holy_week', 'active': false, 'visible': true}),
+        ],
+      },
+    );
+
+    await tester.pumpWidget(adminTestApp(
+      CollectionListScreen(repo: repo, def: _def('seasons'), now: () => _duringPreset),
+      locale: const Locale('ar'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('موقوف'), findsOneWidget);
+    expect(find.text('ظاهر'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+void _testDisabledBuiltInSectionPageRow() {
+  testWidgets('page in disabled built-in /contact section shows Section off badge in categories list', (tester) async {
+    _setPhoneViewport(tester);
+    final repo = TestAdminBackend(
+      initialDocs: {
+        'settings/features': {
+          'sections': {
+            Sections.contactInfo: false,
+            Sections.socials: false,
+            Sections.contactForm: false,
+          },
+        },
+      },
+      initialCollections: {
+        'categories': const [],
+        'entries': const [],
+        'pages': [
+          const AdminDoc('p-contact', {
+            'titleAr': 'صفحة تواصل',
+            'slug': 'contact-extra',
+            'placement': 'section',
+            'categoryId': BuiltInSections.contact,
+            'visible': true,
+          }),
+        ],
+      },
+    );
+
+    await tester.pumpWidget(adminTestApp(
+      CollectionListScreen(repo: repo, def: _def('categories'), now: () => _duringPreset),
+      locale: const Locale('ar'),
+    ));
+    await tester.pumpAndSettle();
+
+    final row = find.byKey(const Key('sectionPageRow-p-contact'));
+    expect(find.descendant(of: row, matching: find.text('القسم متوقف')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('ظاهر')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+Map<String, dynamic> _shortPresetFeaturesMap(DateTime start, DateTime end) => {
+      'sections': {Sections.meetings: true},
+      'seasonPreset': {
+        'seasonId': 'hw-short',
+        'seasonKey': 'holy_week',
+        'appliedAt': start.subtract(const Duration(minutes: 1)),
+        'startsAt': start,
+        'endsAt': end,
+        'options': const [PresetOption.hideMeetings],
+        'previous': const {'seasonActive': false},
+        'staged': const {'liveUrl': ''},
+      },
+    };
+
+void _testFeaturesEditorPresetBoundaries() {
+  testWidgets('FeaturesEditor updates seasonal notice at preset start and end without marking dirty', (tester) async {
+    _setPhoneViewport(tester);
+    final start = CairoTime.at(2026, 4, 5, 12 * 60).add(const Duration(seconds: 5)).toUtc();
+    final end = start.add(const Duration(seconds: 15));
+    var clock = start.subtract(const Duration(seconds: 5));
+    final editorKey = GlobalKey<FeaturesEditorState>();
+    final initial = FeatureSettings.fromMap(_shortPresetFeaturesMap(start, end));
+
+    await tester.pumpWidget(adminTestApp(
+      Scaffold(body: FeaturesEditor(key: editorKey, initial: initial, now: () => clock, onSave: (_) async {})),
+      locale: const Locale('ar'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('section-preset-override-meetings')), findsNothing);
+    expect(editorKey.currentState!.dirty, isFalse);
+
+    clock = start.add(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.byKey(const ValueKey('section-preset-override-meetings')), findsOneWidget);
+    expect(editorKey.currentState!.dirty, isFalse);
+
+    clock = end.add(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 15));
+    expect(find.byKey(const ValueKey('section-preset-override-meetings')), findsNothing);
+    expect(editorKey.currentState!.dirty, isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+}
+
+void _testDocEditorPresetBoundaries() {
+  testWidgets('DocEditor refreshes parent warning and WhatsApp button at preset start and end without edits',
+      (tester) async {
+    _setPhoneViewport(tester);
+    final start = CairoTime.at(2026, 4, 5, 12 * 60).add(const Duration(seconds: 5)).toUtc();
+    final end = start.add(const Duration(seconds: 15));
+    var clock = start.subtract(const Duration(seconds: 5));
+    final repo = TestAdminBackend(initialDocs: {'settings/features': _shortPresetFeaturesMap(start, end)});
+    final meetingsDef = _def('meetings');
+
+    await tester.pumpWidget(adminTestApp(
+      DocEditor(
+        title: 'تعديل اجتماع',
+        fields: meetingsDef.fields,
+        def: meetingsDef,
+        repo: repo,
+        data: const {'titleAr': 'اجتماع الشباب', 'weekday': 5, 'start': '19:00', 'visible': true},
+        docId: 'm1',
+        now: () => clock,
+        onSave: (_) async {},
+      ),
+      locale: const Locale('ar'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('doc-editor-parent-visibility-warning')), findsNothing);
+    expect(find.byKey(const Key('editor-copy-whatsapp')), findsOneWidget);
+
+    clock = start.add(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.byKey(const ValueKey('doc-editor-parent-visibility-warning')), findsOneWidget);
+    expect(find.byKey(const Key('editor-copy-whatsapp')), findsNothing);
+
+    clock = end.add(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 15));
+    expect(find.byKey(const ValueKey('doc-editor-parent-visibility-warning')), findsNothing);
+    expect(find.byKey(const Key('editor-copy-whatsapp')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+}
+
 void main() {
   _testMeetingsPresetListBadge();
   _testHiddenCustomCategoryNestedList();
   _testCustomSectionsOffCategoryHeader();
+  _testInactiveSeasonListRow();
+  _testDisabledBuiltInSectionPageRow();
   _testLiturgyValidFromMidnightRefresh();
   _testAlertSectionOffEditorNotice();
   _testHiddenCategoryEditorWarning();
   _testAlertPublishStatusNoticeEnglish();
   _testFeaturesEditorOverride();
+  _testFeaturesEditorPresetBoundaries();
+  _testDocEditorPresetBoundaries();
 }

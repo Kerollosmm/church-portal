@@ -24,6 +24,10 @@ const Map<String, List<String>> adminVisibilityStrings = {
     'تم حفظ إظهار التنبيه، لكنه موقوف حاليًا — فعّل «نشط» ليظهر للزوار',
     'Saved as visible, but the alert is inactive — enable Active for visitors to see it',
   ],
+  'nowVisibleInactiveSeason': [
+    'تم حفظ إظهار الموسم، لكنه موقوف حاليًا — فعّل «نشط» ليظهر للزوار',
+    'Saved as visible, but the season is inactive — enable Active for visitors to see it',
+  ],
   'nowVisibleScheduled': [
     'تم حفظ إظهار العنصر، وسيظهر للزوار تلقائيًا عند حلول موعد بدايته',
     'Saved as visible — it will appear to visitors automatically when its start time arrives',

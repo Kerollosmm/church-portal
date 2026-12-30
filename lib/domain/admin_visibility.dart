@@ -4,6 +4,7 @@
 // of truth.
 
 import 'cairo_time.dart';
+import 'custom_content.dart' show BuiltInSections, PagePlacements;
 import 'features.dart';
 import 'models.dart' show isExpiredAdminDoc, isScheduledAdminDoc;
 
@@ -14,6 +15,7 @@ enum AdminEffectiveVisibility {
   expired,
   hiddenByItem,
   inactiveAlert,
+  inactiveSeason,
   hiddenByParentCategory,
   hiddenBySection,
   hiddenBySeasonPreset,
@@ -97,11 +99,31 @@ class AdminVisibilityResult {
   bool get isParentBlocked => parentBlocker != null;
 }
 
+AdminEffectiveVisibility? _evaluateBuiltInSectionBlocker(
+  AdminVisibilityInput input,
+  FeatureSettings effectiveFeatures,
+  DateTime nowCairo,
+) {
+  if (input.collection != 'pages') return null;
+  final placement = '${input.data['placement'] ?? ''}'.trim();
+  if (placement != PagePlacements.section) return null;
+  final cid = '${input.data['categoryId'] ?? ''}'.trim();
+  final builtInPath = BuiltInSections.pathFor(cid);
+  if (builtInPath == null || effectiveFeatures.routeEnabled(builtInPath)) {
+    return null;
+  }
+  if (cid == BuiltInSections.meetings &&
+      effectiveFeatures.isMeetingsPausedByPresetAt(nowCairo)) {
+    return AdminEffectiveVisibility.hiddenBySeasonPreset;
+  }
+  return AdminEffectiveVisibility.hiddenBySection;
+}
+
 AdminEffectiveVisibility? _evaluateParentBlocker({
+  required AdminVisibilityInput input,
   required String? sectionKey,
   required FeatureSettings effectiveFeatures,
   required DateTime nowCairo,
-  required bool? parentCategoryVisible,
 }) {
   if (sectionKey != null && !effectiveFeatures.enabled(sectionKey)) {
     if (sectionKey == Sections.meetings &&
@@ -110,7 +132,13 @@ AdminEffectiveVisibility? _evaluateParentBlocker({
     }
     return AdminEffectiveVisibility.hiddenBySection;
   }
-  if (parentCategoryVisible == false) {
+  final builtInBlocker = _evaluateBuiltInSectionBlocker(
+    input,
+    effectiveFeatures,
+    nowCairo,
+  );
+  if (builtInBlocker != null) return builtInBlocker;
+  if (input.parentCategoryVisible == false) {
     return AdminEffectiveVisibility.hiddenByParentCategory;
   }
   return null;
@@ -125,10 +153,10 @@ AdminVisibilityResult evaluateAdminVisibility(AdminVisibilityInput input) {
   final effectiveFeatures = input.features.effectiveAt(nowCairo);
   final sectionKey = adminCollectionSectionKey(input.collection, input.data);
   final parentBlocker = _evaluateParentBlocker(
+    input: input,
     sectionKey: sectionKey,
     effectiveFeatures: effectiveFeatures,
     nowCairo: nowCairo,
-    parentCategoryVisible: input.parentCategoryVisible,
   );
   final itemVisible = input.itemVisibleOverride ?? (input.data['visible'] != false);
   final AdminEffectiveVisibility state;
@@ -136,6 +164,8 @@ AdminVisibilityResult evaluateAdminVisibility(AdminVisibilityInput input) {
     state = AdminEffectiveVisibility.hiddenByItem;
   } else if (input.collection == 'alerts' && input.data['active'] == false) {
     state = AdminEffectiveVisibility.inactiveAlert;
+  } else if (input.collection == 'seasons' && input.data['active'] == false) {
+    state = AdminEffectiveVisibility.inactiveSeason;
   } else if (isExpiredAdminDoc(input.collection, input.data, nowCairo)) {
     state = AdminEffectiveVisibility.expired;
   } else if (isScheduledAdminDoc(input.collection, input.data, nowCairo)) {

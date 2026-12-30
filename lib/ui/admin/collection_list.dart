@@ -2412,7 +2412,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final stopped = d.data.containsKey('active') && d.data['active'] == false;
     final expired = _isExpired(def, d.data);
     final scheduled = !expired && _isScheduled(def, d.data);
-    final showStoppedExtra = stopped && vis.state != AdminEffectiveVisibility.inactiveAlert;
+    final showStoppedExtra = stopped &&
+        vis.state != AdminEffectiveVisibility.inactiveAlert &&
+        vis.state != AdminEffectiveVisibility.inactiveSeason;
     final showScheduledExtra = scheduled && vis.state != AdminEffectiveVisibility.scheduled;
     final showExpiredExtra = expired && vis.state != AdminEffectiveVisibility.expired;
     final draftUpcoming = def.name == 'seasons' && _isDraftUpcomingSeason(d.id, d.data);
@@ -2476,7 +2478,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               Text(_title(d),
                   style: TextStyle(
                       fontWeight: FontWeight.w700, color: muted ? context.pal.muted : context.pal.ink)),
-              if (def.hasVisible || vis.isParentBlocked)
+              if (def.hasVisible || vis.isParentBlocked || !vis.isLive)
                 _Tag(context.tr(badge.labelKey), badge.color),
               if (isDepartedPriest)
                 _Tag(context.tr('opt_departed'), context.pal.muted),

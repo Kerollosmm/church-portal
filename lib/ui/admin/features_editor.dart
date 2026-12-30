@@ -15,6 +15,7 @@ import '../../domain/revisions.dart';
 import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
 import 'admin_form_draft.dart';
+import 'admin_schedule_boundaries.dart' show SeasonPresetBoundaryTimer;
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'admin_visibility_ui.dart';
@@ -393,6 +394,19 @@ class FeaturesEditorState extends State<FeaturesEditor>
   AdminActionGuard? _ownedGuard;
   AdminActionGuard? _listenedGuard;
   late final AdminFormDraftHelper _draftHelper;
+  late final SeasonPresetBoundaryTimer _presetBoundaryTimer = SeasonPresetBoundaryTimer(
+    onBoundary: () {
+      if (!mounted) return;
+      setState(() {});
+      _syncPresetBoundaryTimer();
+    },
+  );
+
+  DateTime _nowCairo() => widget.now == null ? CairoTime.now() : CairoTime.fromInstant(widget.now!());
+
+  void _syncPresetBoundaryTimer() {
+    _presetBoundaryTimer.sync(f.seasonPreset, _nowCairo().toUtc());
+  }
 
   AdminActionGuard get _guard => widget.actionGuard ?? (_ownedGuard ??= AdminActionGuard());
 
@@ -456,6 +470,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
         if (mounted) setState(() {});
       },
     )..init();
+    _syncPresetBoundaryTimer();
   }
 
   /// Unsaved local edits.
@@ -499,10 +514,12 @@ class FeaturesEditorState extends State<FeaturesEditor>
         _pendingHeroImageUrl = nextHero;
       }
     }
+    _syncPresetBoundaryTimer();
   }
 
   @override
   void dispose() {
+    _presetBoundaryTimer.cancel();
     _draftHelper.dispose();
     _listenedGuard?.removeListener(_onGuardChanged);
     _ownedGuard?.dispose();
@@ -851,7 +868,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
-    final nowCairo = widget.now == null ? CairoTime.now() : CairoTime.fromInstant(widget.now!());
+    final nowCairo = _nowCairo();
     final effective = f.effectiveAt(nowCairo);
     final order = f.homeOrder;
     return UnsavedGuard(
