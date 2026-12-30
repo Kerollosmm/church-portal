@@ -392,9 +392,7 @@ Future<void> _pumpFeaturesOffscreenPageJump(WidgetTester tester) async {
 
   // Move focus back near the top hero field before pressing Save.
   final heroField = find.byKey(const ValueKey('features-heroTitleAr'));
-  await tester.ensureVisible(heroField);
-  await tester.tap(heroField);
-  await tester.pumpAndSettle();
+  await _tapVisible(tester, heroField);
 
   await tester.tap(find.byKey(const Key('features-save')));
   await tester.pumpAndSettle();

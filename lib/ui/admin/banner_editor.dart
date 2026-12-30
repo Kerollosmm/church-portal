@@ -487,12 +487,13 @@ class BannerEditorState extends State<BannerEditor>
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 820),
-              child: SingleChildScrollView(
+              child: ListView(
                 controller: _scroll,
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                   AdminScreenHeader(
                     title: context.tr('topBannerTitle'),
                     help: context.tr('help_banner'),
@@ -642,8 +643,9 @@ class BannerEditorState extends State<BannerEditor>
                       ),
                     ),
                   ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
