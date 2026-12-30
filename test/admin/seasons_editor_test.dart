@@ -173,13 +173,15 @@ Future<void> _testSeasonKeyChange(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   expect(repo.batchCalls, isEmpty);
-  expect(repo.docSaves, hasLength(3));
+  expect(repo.docSaves, hasLength(4));
   final savedMap = {for (final e in repo.docSaves) e.$1: e.$2};
-  expect(savedMap, {
-    'seasons/s1': {'key': 'apostles'},
-    'liturgies/l1': {'seasonKey': 'apostles'},
-    'liturgies/l2': {'seasonKey': 'apostles'},
-  });
+  expect(savedMap.keys.toSet(), {'settings/features', 'seasons/s1', 'liturgies/l1', 'liturgies/l2'});
+  expect(savedMap['seasons/s1']!['key'], 'apostles');
+  expect((savedMap['settings/features']!['seasonPreset'] as Map)['seasonKey'], 'apostles');
+  expect(savedMap['liturgies/l1']!['seasonKey'], 'apostles');
+  expect(savedMap['liturgies/l1']!.containsKey('nameAr'), isFalse);
+  expect(savedMap['liturgies/l2']!['seasonKey'], 'apostles');
+  expect(savedMap['liturgies/l2']!.containsKey('nameAr'), isFalse);
 }
 
 Future<void> _testSeasonKeyChangeStaleRejected(WidgetTester tester) async {

@@ -5,7 +5,9 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/domain/season_preset.dart';
+import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/collection_list.dart' show readFreshUpdatedAt;
+import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/schedule_date_preview.dart';
 import 'package:church_portal/ui/admin/season_behavior_panel.dart';
 import 'package:church_portal/ui/admin/season_preset_admin.dart';
@@ -632,6 +634,18 @@ void _registerWorkspaceWidgetTests() {
 
     testWidgets('existing season save refreshes _loadedUpdatedAt before post-save saveRevision', _testSeasonSaveRefreshesUpdatedAtForRevision);
 
+    testWidgets('rekeying an existing season with Move services preserves behavior toggles, live URL, preset, and inline program edits', _testRekeyMoveServicesPreservesWorkspaceAndProgram);
+
+    testWidgets('rekeying an existing season with Move computes liveEnd from both moved drafts and existing destination services', _testRekeyMoveLiveEndIncludesExistingDestinationServices);
+
+    test('chunked season-key move failure rolls back both season doc and committed liturgy chunks to one key', _testChunkedMoveRollbackRestoresCommittedLiturgyKeys);
+
+    testWidgets('rekeying an existing season with Keep saves workspace under new key without splitting program rows and reloads on popOnSave=false', _testRekeyKeepPreservesOldProgramGroupingAndReloads);
+
+    testWidgets('rekeying an existing season with zero linked services saves newly added inline prayer under newSeasonKey', _testRekeyZeroLinkedServicesSavesNewPrayerUnderNewKey);
+
+    testWidgets('rekeying an active replacing season with Keep blocks activation when newSeasonKey has zero prayers', _testRekeyKeepBlocksZeroPrayerReplacement);
+
     for (final width in [390.0, 1366.0]) {
       testWidgets('RTL Arabic layout renders draft-only notice without overflow at ${width.toInt()}px', (tester) async {
         final repo = _AtomicBackend();
@@ -1223,4 +1237,405 @@ Future<void> _testDetachedSamplePrayerBlocksActivation(WidgetTester tester) asyn
   expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
   expect(repo.atomicBatches, isEmpty);
   expect(repo.batchCalls, isEmpty);
+}
+
+Future<void> _testRekeyMoveServicesPreservesWorkspaceAndProgram(WidgetTester tester) async {
+  final shortEnd = _start.add(const Duration(days: 2));
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'fast',
+          'nameAr': 'صوم الرسل',
+          'startsAt': _start,
+          'endsAt': shortEnd,
+          'active': true,
+          'replacesRegular': false,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'قداس ١', 'seasonKey': 'fast', 'weekday': 1, 'start': '07:00', 'order': 10, 'visible': true}),
+        AdminDoc('l2', {'nameAr': 'قداس ٢', 'seasonKey': 'fast', 'weekday': 3, 'start': '08:00', 'order': 20, 'visible': true}),
+        AdminDoc('l3', {'nameAr': 'قداس ٣', 'seasonKey': 'fast', 'weekday': 5, 'start': '09:00', 'order': 30, 'visible': true}),
+      ],
+    },
+    initialDocs: {
+      'settings/features': {
+        'theme': 'goldenHour',
+        'seasonPreset': SeasonPreset(
+          seasonId: 's1',
+          seasonKey: 'fast',
+          startsAt: _start,
+          endsAt: shortEnd,
+          options: const [PresetOption.weddingOff],
+          isStaged: true,
+        ).toMap(),
+      },
+    },
+  );
+
+  await _openExistingSeasonWorkspace(tester, repo, 'صوم الرسل', locale: const Locale('en'));
+
+  // Rekey from 'fast' to 'apostles', toggle behavior, edit live URL, and edit/delete/add inline prayers.
+  await _selectSeasonKey(tester, 'Apostles');
+  await _tapKey(tester, const ValueKey('ws-opt-hideMeetings'));
+  await tester.ensureVisible(find.byKey(const ValueKey('ws-live-url')));
+  await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/apostles-live');
+  await tester.pumpAndSettle();
+
+  // Edit l1, keep l2 unchanged, delete l3 (index 2), add a new prayer row.
+  await tester.ensureVisible(find.byKey(const Key('sp-name-doc_l1')));
+  await tester.enterText(find.byKey(const Key('sp-name-doc_l1')), 'قداس ١ معدّل');
+  await tester.pumpAndSettle();
+  await _tapKey(tester, const Key('sp-del-2'));
+  await _tapKey(tester, const Key('sp-add-btn'));
+  final addedNameField = find.byWidgetPredicate(
+    (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('sp-name-add_'),
+  );
+  await tester.ensureVisible(addedNameField);
+  await tester.enterText(addedNameField, 'قداس مضاف');
+  await tester.pumpAndSettle();
+
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  expect(find.byKey(const Key('seasonKeyChangeDialog')), findsOneWidget);
+  await _tapKey(tester, const Key('seasonKeyChange-move'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final batch = repo.atomicBatches.single;
+  expect(batch['seasons/s1']!['key'], 'apostles');
+
+  final preset = SeasonPreset.fromMap(batch['settings/features']!['seasonPreset'])!;
+  expect(preset.seasonKey, 'apostles');
+  expect(preset.options, containsAll([PresetOption.weddingOff, PresetOption.hideMeetings, PresetOption.live]));
+  expect(preset.stagedLiveUrl, 'https://youtu.be/apostles-live');
+
+  // l1 (edited) writes full row; l2 (unchanged) writes seasonKey only so concurrent edits are not clobbered.
+  expect(batch['liturgies/l1']!['seasonKey'], 'apostles');
+  expect(batch['liturgies/l1']!['nameAr'], 'قداس ١ معدّل');
+  expect(batch['liturgies/l2'], {'seasonKey': 'apostles'});
+  expect(batch['liturgies/l3'], {'deletedAt': _before.toUtc()});
+  final createdKeys = batch.keys.where((k) => k.startsWith('liturgies/sp_s1_')).toList();
+  expect(createdKeys, hasLength(1));
+  expect(batch[createdKeys.single]!['seasonKey'], 'apostles');
+  expect(batch[createdKeys.single]!['nameAr'], 'قداس مضاف');
+}
+
+Future<void> _testRekeyKeepPreservesOldProgramGroupingAndReloads(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1366, 2600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final shortEnd = _start.add(const Duration(days: 2));
+  final duringDay = DateTime.utc(2027, 4, 26, 8); // Monday (weekday 1)
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'fast',
+          'nameAr': 'صوم الرسل',
+          'startsAt': _start,
+          'endsAt': shortEnd,
+          'active': true,
+          'replacesRegular': false,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'قداس قديم ١', 'seasonKey': 'fast', 'weekday': 1, 'start': '07:00', 'end': '09:00', 'order': 10, 'visible': true}),
+        AdminDoc('l2', {'nameAr': 'قداس قديم ٢', 'seasonKey': 'fast', 'weekday': 3, 'start': '08:00', 'end': '10:00', 'order': 20, 'visible': true}),
+        AdminDoc('l_new', {'nameAr': 'قداس الرسل', 'seasonKey': 'apostles', 'weekday': 1, 'start': '18:00', 'end': '20:00', 'order': 10, 'visible': true}),
+      ],
+    },
+    initialDocs: {
+      'settings/features': {
+        'theme': 'goldenHour',
+        'seasonPreset': SeasonPreset(
+          seasonId: 's1',
+          seasonKey: 'fast',
+          startsAt: _start,
+          endsAt: shortEnd,
+          options: const [PresetOption.weddingOff],
+          isStaged: true,
+        ).toMap(),
+      },
+    },
+  );
+  final def = collectionById('seasons')!;
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: 'صوم الرسل',
+      fields: def.fields,
+      def: def,
+      docId: 's1',
+      data: repo.collections['seasons']!.single.data,
+      linkedServices: repo.collections['liturgies']!,
+      repo: repo,
+      features: FeatureSettings.fromMap(repo.docs['settings/features']),
+      now: () => duringDay,
+      popOnSave: false,
+      onSave: (_) async {},
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  // Rekey from 'fast' to 'apostles', toggle behavior, add live URL, and edit l1 inline.
+  await _selectSeasonKey(tester, 'Apostles');
+  await _tapKey(tester, const ValueKey('ws-opt-hideMeetings'));
+  await tester.ensureVisible(find.byKey(const ValueKey('ws-live-url')));
+  await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/apostles-keep');
+  await tester.pumpAndSettle();
+
+  await tester.ensureVisible(find.byKey(const Key('sp-name-doc_l1')));
+  await tester.enterText(find.byKey(const Key('sp-name-doc_l1')), 'قداس قديم ١ معدّل');
+  await tester.pumpAndSettle();
+
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  expect(find.byKey(const Key('seasonKeyChangeDialog')), findsOneWidget);
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final batch = repo.atomicBatches.single;
+  expect(batch['seasons/s1']!['key'], 'apostles');
+
+  final preset = SeasonPreset.fromMap(batch['settings/features']!['seasonPreset'])!;
+  expect(preset.seasonKey, 'apostles');
+  expect(preset.options, containsAll([PresetOption.weddingOff, PresetOption.hideMeetings, PresetOption.live]));
+  expect(preset.stagedLiveUrl, 'https://youtu.be/apostles-keep');
+
+  // liveEnd must be computed against 'apostles' liturgy (ends 20:00 Cairo -> 20:30 Cairo), not unmoved 'fast' (09:00).
+  final expectedLiveEnd = presetLiveEnd(
+    season: Season.fromMap('s1', {...repo.collections['seasons']!.single.data, 'key': 'apostles'}),
+    liturgies: [Liturgy.fromMap('l_new', repo.collections['liturgies']![2].data)],
+    now: duringDay,
+  );
+  expect(preset.stagedLiveEndsAt, expectedLiveEnd);
+
+  // Edited l1 stays under oldSeasonKey ('fast') with zero key split; unchanged l2 is not rewritten.
+  expect(batch['liturgies/l1']!['seasonKey'], 'fast');
+  expect(batch['liturgies/l1']!['nameAr'], 'قداس قديم ١ معدّل');
+  expect(batch.containsKey('liturgies/l2'), isFalse);
+
+  // Since popOnSave == false, the inline program panel reloaded prayers for 'apostles'.
+  expect(find.byKey(const Key('sp-row-doc_l_new')), findsOneWidget);
+  expect(find.byKey(const Key('sp-row-doc_l1')), findsNothing);
+}
+
+Future<void> _testRekeyZeroLinkedServicesSavesNewPrayerUnderNewKey(WidgetTester tester) async {
+  final shortEnd = _start.add(const Duration(days: 2));
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'fast',
+          'nameAr': 'صوم الرسل',
+          'startsAt': _start,
+          'endsAt': shortEnd,
+          'active': true,
+          'replacesRegular': false,
+        }),
+      ],
+      'liturgies': const [],
+    },
+    initialDocs: const {'settings/features': {'theme': 'goldenHour'}},
+  );
+
+  await _openExistingSeasonWorkspace(tester, repo, 'صوم الرسل', locale: const Locale('en'));
+
+  await _selectSeasonKey(tester, 'Apostles');
+  await _tapKey(tester, const Key('sp-add-btn'));
+  final addedNameField = find.byWidgetPredicate(
+    (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('sp-name-add_'),
+  );
+  await tester.ensureVisible(addedNameField);
+  await tester.enterText(addedNameField, 'قداس جديد للرسل');
+  await tester.pumpAndSettle();
+
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  expect(find.byKey(const Key('seasonKeyChangeDialog')), findsNothing);
+
+  expect(repo.atomicBatches, hasLength(1));
+  final batch = repo.atomicBatches.single;
+  expect(batch['seasons/s1']!['key'], 'apostles');
+  final createdKeys = batch.keys.where((k) => k.startsWith('liturgies/sp_s1_')).toList();
+  expect(createdKeys, hasLength(1));
+  expect(batch[createdKeys.single]!['seasonKey'], 'apostles');
+  expect(batch[createdKeys.single]!['nameAr'], 'قداس جديد للرسل');
+}
+
+Future<void> _testRekeyKeepBlocksZeroPrayerReplacement(WidgetTester tester) async {
+  final shortEnd = _start.add(const Duration(days: 2));
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'holy_week',
+          'nameAr': 'أسبوع الآلام',
+          'startsAt': _start,
+          'endsAt': shortEnd,
+          'active': true,
+          'replacesRegular': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'بصخة مسائية', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': true}),
+      ],
+    },
+    initialDocs: const {'settings/features': {'theme': 'goldenHour'}},
+  );
+
+  await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام', locale: const Locale('en'));
+
+  // Rekey to 'apostles' (which has 0 liturgies) and choose Keep -> replace-regular guardrail must block!
+  await _selectSeasonKey(tester, 'Apostles');
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  expect(find.byKey(const Key('seasonKeyChangeDialog')), findsOneWidget);
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+  expect(repo.atomicBatches, isEmpty);
+  expect(repo.batchCalls, isEmpty);
+}
+
+Future<void> _testRekeyMoveLiveEndIncludesExistingDestinationServices(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1366, 2600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final shortEnd = _start.add(const Duration(days: 2));
+  final duringDay = DateTime.utc(2027, 4, 26, 8); // Monday (weekday 1)
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'fast',
+          'nameAr': 'صوم الرسل',
+          'startsAt': _start,
+          'endsAt': shortEnd,
+          'active': true,
+          'replacesRegular': false,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l_moved', {'nameAr': 'عشية منقولة', 'seasonKey': 'fast', 'weekday': 1, 'start': '18:00', 'end': '20:00', 'order': 10, 'visible': true}),
+        AdminDoc('l_dest', {'nameAr': 'تسبحة الرسل', 'seasonKey': 'apostles', 'weekday': 1, 'start': '21:00', 'end': '23:00', 'order': 10, 'visible': true}),
+        AdminDoc('l_dest_deleted', {'nameAr': 'محذوفة', 'seasonKey': 'apostles', 'weekday': 1, 'start': '22:00', 'end': '23:45', 'order': 20, 'visible': true, 'deletedAt': DateTime.utc(2027, 4, 1)}),
+      ],
+    },
+    initialDocs: {
+      'settings/features': {
+        'theme': 'goldenHour',
+        'seasonPreset': SeasonPreset(
+          seasonId: 's1',
+          seasonKey: 'fast',
+          startsAt: _start,
+          endsAt: shortEnd,
+          options: const [PresetOption.weddingOff],
+          isStaged: true,
+        ).toMap(),
+      },
+    },
+  );
+  final def = collectionById('seasons')!;
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: 'صوم الرسل',
+      fields: def.fields,
+      def: def,
+      docId: 's1',
+      data: repo.collections['seasons']!.single.data,
+      linkedServices: repo.collections['liturgies']!,
+      repo: repo,
+      features: FeatureSettings.fromMap(repo.docs['settings/features']),
+      now: () => duringDay,
+      popOnSave: false,
+      onSave: (_) async {},
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  await _selectSeasonKey(tester, 'Apostles');
+  await tester.ensureVisible(find.byKey(const ValueKey('ws-live-url')));
+  await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/apostles-move');
+  await tester.pumpAndSettle();
+
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  expect(find.byKey(const Key('seasonKeyChangeDialog')), findsOneWidget);
+  await _tapKey(tester, const Key('seasonKeyChange-move'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final batch = repo.atomicBatches.single;
+  final preset = SeasonPreset.fromMap(batch['settings/features']!['seasonPreset'])!;
+  // Expected live end uses the later existing destination service (23:00 -> 23:30 Cairo), not 20:30.
+  final expectedLiveEnd = presetLiveEnd(
+    season: Season.fromMap('s1', {...repo.collections['seasons']!.single.data, 'key': 'apostles'}),
+    liturgies: [
+      Liturgy.fromMap('l_moved', {...repo.collections['liturgies']![0].data, 'seasonKey': 'apostles'}),
+      Liturgy.fromMap('l_dest', repo.collections['liturgies']![1].data),
+    ],
+    now: duringDay,
+  );
+  expect(preset.stagedLiveEndsAt, expectedLiveEnd);
+  expect(batch['liturgies/l_moved'], {'seasonKey': 'apostles'});
+}
+
+Future<void> _testChunkedMoveRollbackRestoresCommittedLiturgyKeys() async {
+  final t1 = DateTime.utc(2027, 4, 1, 9);
+  final t2 = DateTime.utc(2027, 4, 1, 10);
+  final t3 = DateTime.utc(2027, 4, 1, 11);
+  final season = Season(
+    id: 's1',
+    key: 'apostles',
+    nameAr: 'صوم الرسل',
+    nameEn: "Apostles' Fast",
+    startsAt: _start,
+    endsAt: _end,
+    active: true,
+    replacesRegular: false,
+  );
+  const req = PresetRequest(options: {PresetOption.weddingOff});
+  final liturgyUpdates = <(String, String), Map<String, dynamic>>{
+    for (var i = 0; i < 405; i++) ('liturgies', 'l$i'): {'seasonKey': 'apostles'},
+  };
+  final liturgyRollbackUpdates = <(String, String), Map<String, dynamic>>{
+    for (var i = 0; i < 405; i++) ('liturgies', 'l$i'): {'seasonKey': 'fast'},
+  };
+  final repo = _AtomicBackend(
+    initialDocs: {
+      'seasons/s1': {'key': 'fast', 'nameAr': 'صوم الرسل', 'updatedAt': t1},
+      'settings/features': {'theme': 'goldenHour', 'updatedAt': t1},
+    },
+  )
+    ..stampSequence = [t2, t3]
+    ..failBatchAtCall = 2;
+
+  SeasonWorkspaceRollbackException? rbErr;
+  try {
+    await commitSeasonWorkspaceSave(
+      repo,
+      season,
+      req,
+      seasonPayload: const {'key': 'apostles'},
+      now: _before,
+      expectedExists: true,
+      expectedUpdatedAt: t1,
+      liturgyUpdates: liturgyUpdates,
+      liturgyRollbackUpdates: liturgyRollbackUpdates,
+    );
+  } on SeasonWorkspaceRollbackException catch (e) {
+    rbErr = e;
+  }
+
+  expect(rbErr, isNotNull);
+  expect(rbErr!.recoveredUpdatedAt, t3);
+  // Season doc rolled back to 'fast'.
+  expect(repo.atomicBatches.last['seasons/s1']?['key'], 'fast');
+  // Batch calls: chunk 1 (400 writes to 'apostles') succeeded, chunk 2 threw before recording,
+  // and rollback batch call reverted the 400 committed liturgies back to 'fast'.
+  expect(repo.batchCalls, hasLength(2));
+  final revertCall = repo.batchCalls.last;
+  expect(revertCall.updates, hasLength(400));
+  expect(revertCall.updates.keys.first, ('liturgies', 'l0'));
+  expect(revertCall.updates.keys.last, ('liturgies', 'l399'));
+  expect(revertCall.updates.values.every((m) => m['seasonKey'] == 'fast' && m.length == 1), isTrue);
 }

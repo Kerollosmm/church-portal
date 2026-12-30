@@ -532,8 +532,16 @@ String? _validateDraftRow(SeasonPrayerDraft it) {
 class SeasonProgramBatchRequest {
   final List<SeasonPrayerDraft> initial, current;
   final String seasonKey, idPrefix;
+  final String? previousSeasonKey;
   final DateTime? deletedAt;
-  const SeasonProgramBatchRequest({required this.initial, required this.current, required this.seasonKey, required this.idPrefix, this.deletedAt});
+  const SeasonProgramBatchRequest({
+    required this.initial,
+    required this.current,
+    required this.seasonKey,
+    required this.idPrefix,
+    this.previousSeasonKey,
+    this.deletedAt,
+  });
 }
 
 Map<String, SeasonPrayerDraft> _indexByDocId(List<SeasonPrayerDraft> drafts) => {for (final d in drafts) if (d.docId != null) d.docId!: d};
@@ -542,35 +550,70 @@ void _appendSoftDeletes(
   Map<(String, String), Map<String, dynamic>> updates,
   Map<String, SeasonPrayerDraft> initById,
   List<SeasonPrayerDraft> current,
-  DateTime deletedAt,
-) {
+  DateTime deletedAt, {
+  Map<(String, String), Map<String, dynamic>>? rollbackUpdates,
+}) {
   final kept = current.map((d) => d.docId).whereType<String>().toSet();
   for (final id in initById.keys) {
     if (!kept.contains(id)) {
       updates[('liturgies', id)] = {'deletedAt': deletedAt};
+      rollbackUpdates?[('liturgies', id)] = {'deletedAt': null};
     }
   }
 }
 
-bool _needsWrite(SeasonPrayerDraft next, SeasonPrayerDraft? orig) {
-  if (orig == null) return true;
-  if (orig.order != next.order) return true;
-  return !next.sameContentAs(orig);
+Map<String, dynamic>? _rowWritePayload(
+  SeasonPrayerDraft next,
+  SeasonPrayerDraft? orig, {
+  required String seasonKey,
+  required int order,
+  required bool seasonKeyChanged,
+}) {
+  if (orig == null || !next.sameContentAs(orig)) {
+    return next.toFirestoreMap(SeasonWriteContext(seasonKey: seasonKey, order: order, isCreate: orig == null));
+  }
+  if (seasonKeyChanged) {
+    return {'seasonKey': seasonKey, if (orig.order != next.order) 'order': order};
+  }
+  if (orig.order != next.order) {
+    return next.toFirestoreMap(SeasonWriteContext(seasonKey: seasonKey, order: order, isCreate: false));
+  }
+  return null;
 }
 
-({Map<(String, String), Map<String, dynamic>> updates, List<(String, String)> deletes, List<SeasonPrayerDraft> committed}) buildSeasonProgramBatch(SeasonProgramBatchRequest req) {
+({
+  Map<(String, String), Map<String, dynamic>> updates,
+  List<(String, String)> deletes,
+  List<SeasonPrayerDraft> committed,
+  Map<(String, String), Map<String, dynamic>> rollbackUpdates,
+}) buildSeasonProgramBatch(SeasonProgramBatchRequest req) {
   final initById = _indexByDocId(req.initial);
+  final deletedAt = (req.deletedAt ?? DateTime.now()).toUtc();
+  final seasonKeyChanged = req.previousSeasonKey != null && req.previousSeasonKey != req.seasonKey;
   final updates = <(String, String), Map<String, dynamic>>{};
-  _appendSoftDeletes(updates, initById, req.current, (req.deletedAt ?? DateTime.now()).toUtc());
+  final rollbackUpdates = <(String, String), Map<String, dynamic>>{};
+  _appendSoftDeletes(
+    updates,
+    initById,
+    req.current,
+    deletedAt,
+    rollbackUpdates: seasonKeyChanged ? rollbackUpdates : null,
+  );
   final committed = <SeasonPrayerDraft>[];
   for (var i = 0; i < req.current.length; i++) {
     final item = req.current[i], order = (i + 1) * 10, id = item.docId ?? '${req.idPrefix}_$i';
     final orig = item.docId == null ? null : initById[item.docId!];
     final next = item.withPatch(SeasonPrayerPatch(docId: id, order: order));
-    if (_needsWrite(next, orig)) updates[('liturgies', id)] = next.toFirestoreMap(SeasonWriteContext(seasonKey: req.seasonKey, order: order, isCreate: orig == null));
+    final write = _rowWritePayload(next, orig, seasonKey: req.seasonKey, order: order, seasonKeyChanged: seasonKeyChanged);
+    if (write != null) {
+      updates[('liturgies', id)] = write;
+      if (seasonKeyChanged) {
+        rollbackUpdates[('liturgies', id)] = orig == null ? {'deletedAt': deletedAt} : {'seasonKey': req.previousSeasonKey!};
+      }
+    }
     committed.add(next);
   }
-  return (updates: updates, deletes: const [], committed: committed);
+  return (updates: updates, deletes: const [], committed: committed, rollbackUpdates: rollbackUpdates);
 }
 
 bool hasSeasonProgramChanges(List<SeasonPrayerDraft> initial, List<SeasonPrayerDraft> current) {

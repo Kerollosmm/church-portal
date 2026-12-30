@@ -372,7 +372,7 @@ Future<Map<String, FreshCommitStamp>> _readCommittedStamps(
   return Map<String, FreshCommitStamp>.fromEntries(entries);
 }
 
-Future<DateTime?> _rollbackSeasonWorkspaceWrite(
+Future<({DateTime? recoveredUpdatedAt, bool seasonRestored})> _rollbackSeasonWorkspaceWrite(
   AdminBackend repo, {
   required String seasonPath,
   required bool seasonExistedBefore,
@@ -383,11 +383,13 @@ Future<DateTime?> _rollbackSeasonWorkspaceWrite(
 }) async {
   final skippedPaths = <String>[];
   Map<String, dynamic>? restoredSeasonFields;
+  var seasonRestored = false;
   try {
     final paths = writtenDocs.keys.toList();
     await repo.saveDocsFresh(paths, (current) {
       skippedPaths.clear();
       restoredSeasonFields = null;
+      seasonRestored = false;
       final restore = <String, Map<String, dynamic>>{};
       for (final entry in writtenDocs.entries) {
         final path = entry.key;
@@ -401,6 +403,7 @@ Future<DateTime?> _rollbackSeasonWorkspaceWrite(
         }
         if (path == seasonPath && !seasonExistedBefore) {
           restore[path] = {'active': false, 'deletedAt': rollbackAt};
+          seasonRestored = true;
           continue;
         }
         final fields = _restoredFieldsFor(preSave[path], entry.value);
@@ -409,7 +412,10 @@ Future<DateTime?> _rollbackSeasonWorkspaceWrite(
           continue;
         }
         restore[path] = fields;
-        if (path == seasonPath) restoredSeasonFields = fields;
+        if (path == seasonPath) {
+          restoredSeasonFields = fields;
+          seasonRestored = true;
+        }
       }
       return restore;
     });
@@ -428,22 +434,42 @@ Future<DateTime?> _rollbackSeasonWorkspaceWrite(
         expectedFields: restoredSeasonFields,
         expectedUpdatedBy: repo.actor,
       );
-      return recovered.mismatched ? null : recovered.updatedAt;
+      return (recoveredUpdatedAt: recovered.mismatched ? null : recovered.updatedAt, seasonRestored: seasonRestored);
     }
-    return null;
+    return (recoveredUpdatedAt: null, seasonRestored: seasonRestored);
   } catch (e, st) {
     ErrorReporting.capture(e, st, section: 'admin.seasons');
-    return null;
+    return (recoveredUpdatedAt: null, seasonRestored: false);
+  }
+}
+
+Future<void> _revertCommittedLiturgyChunks(
+  AdminBackend repo, {
+  required Object error,
+  required Map<(String, String), Map<String, dynamic>> liturgyUpdates,
+  required Map<(String, String), Map<String, dynamic>> liturgyRollbackUpdates,
+}) async {
+  if (error is! PartialBatchException || error.committed <= 0 || liturgyRollbackUpdates.isEmpty) return;
+  final revert = <(String, String), Map<String, dynamic>>{
+    for (final key in liturgyUpdates.keys.take(error.committed))
+      if (liturgyRollbackUpdates.containsKey(key)) key: liturgyRollbackUpdates[key]!,
+  };
+  if (revert.isEmpty) return;
+  try {
+    await batchWriteChunked(repo, updates: revert, existingOnly: true);
+  } catch (rbErr, rbSt) {
+    ErrorReporting.capture(rbErr, rbSt, section: 'admin.seasons');
   }
 }
 
 /// Commits `seasons/{id}`, staged `settings/features.seasonPreset`, and any
 /// linked `liturgies/*` writes atomically when total ops fit in
 /// [AdminRepository.maxBatchOps], or chunks `liturgies/*` with a per-document
-/// freshness-guarded compensating rollback on failure (earlier committed
-/// liturgy chunks are not reverted; unedited new seasons are soft-deleted
-/// atomically inside the rollback transaction). Rejects stale concurrent edits
-/// on `seasons/{id}` with [StaleDocumentException].
+/// freshness-guarded compensating rollback on failure (for season-key moves,
+/// committed liturgy chunks are also reverted via [liturgyRollbackUpdates] when
+/// `seasons/{id}` is restored; unedited new seasons are soft-deleted atomically
+/// inside the rollback transaction). Rejects stale concurrent edits on
+/// `seasons/{id}` with [StaleDocumentException].
 Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   AdminBackend repo,
   Season season,
@@ -455,6 +481,7 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   DateTime? expectedUpdatedAt,
   Map<(String, String), Map<String, dynamic>> liturgyUpdates = const {},
   List<(String, String)> liturgyDeletes = const [],
+  Map<(String, String), Map<String, dynamic>> liturgyRollbackUpdates = const {},
 }) async {
   final seasonPath = 'seasons/${season.id}';
   final hasLiturgies = liturgyUpdates.isNotEmpty || liturgyDeletes.isNotEmpty;
@@ -517,8 +544,8 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
     try {
       await batchWriteChunked(repo, updates: liturgyUpdates, deletes: liturgyDeletes);
     } catch (err) {
-      final recovered = writtenDocs.isEmpty
-          ? null
+      final rollback = writtenDocs.isEmpty
+          ? (recoveredUpdatedAt: null, seasonRestored: false)
           : await _rollbackSeasonWorkspaceWrite(
               repo,
               seasonPath: seasonPath,
@@ -528,7 +555,15 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
               committedStamps: stamps,
               rollbackAt: now.toUtc(),
             );
-      throw SeasonWorkspaceRollbackException(err, recoveredUpdatedAt: recovered);
+      if (rollback.seasonRestored) {
+        await _revertCommittedLiturgyChunks(
+          repo,
+          error: err,
+          liturgyUpdates: liturgyUpdates,
+          liturgyRollbackUpdates: liturgyRollbackUpdates,
+        );
+      }
+      throw SeasonWorkspaceRollbackException(err, recoveredUpdatedAt: rollback.recoveredUpdatedAt);
     }
     final seasonStamp = stamps[seasonPath];
     return (
