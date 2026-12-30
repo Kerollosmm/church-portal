@@ -13,6 +13,7 @@ import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
 import 'admin_form_draft.dart';
 import 'admin_strings.dart';
+import 'admin_validation_feedback.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'features_doc_shell.dart';
@@ -178,9 +179,17 @@ class BannerEditorState extends State<BannerEditor>
   late final TextEditingController _bannerEn = TextEditingController(text: _f.bannerEn);
   late final TextEditingController _bannerLink = TextEditingController(text: _f.bannerLink);
   final _formKey = GlobalKey<FormState>();
+  final _scroll = ScrollController();
+  final _bannerArKey = GlobalKey();
+  final _bannerEnKey = GlobalKey();
+  final _bannerLinkKey = GlobalKey();
+  final _bannerArFocus = FocusNode();
+  final _bannerEnFocus = FocusNode();
+  final _bannerLinkFocus = FocusNode();
   bool _dirty = false;
   bool _saving = false;
   bool _pendingReset = false;
+  bool _showErrorSummary = false;
   bool? _previewArabic;
   AdminActionGuard? _ownedGuard;
   AdminActionGuard? _listenedGuard;
@@ -221,6 +230,7 @@ class BannerEditorState extends State<BannerEditor>
     _bannerAr.text = restored.bannerAr;
     _bannerEn.text = restored.bannerEn;
     _bannerLink.text = restored.bannerLink;
+    _showErrorSummary = false;
     _dirty = _computeDirty(_f);
   }
 
@@ -262,6 +272,10 @@ class BannerEditorState extends State<BannerEditor>
 
   @override
   void dispose() {
+    _scroll.dispose();
+    _bannerArFocus.dispose();
+    _bannerEnFocus.dispose();
+    _bannerLinkFocus.dispose();
     _draftHelper.dispose();
     _listenedGuard?.removeListener(_onGuardChanged);
     _ownedGuard?.dispose();
@@ -286,11 +300,50 @@ class BannerEditorState extends State<BannerEditor>
   bool _computeDirty(FeatureSettings current) =>
       !sameValue(_collectFrom(current).toMap(), _savedBaseline.toMap());
 
+  List<AdminFormErrorItem> _collectErrors(BuildContext context) {
+    final errors = <AdminFormErrorItem>[];
+    if (_bannerAr.text.trim().length > 500) {
+      errors.add(AdminFormErrorItem(
+        id: 'bannerAr',
+        label: context.tr('bannerAr'),
+        targetKey: _bannerArKey,
+        focusNode: _bannerArFocus,
+      ));
+    }
+    if (_f.englishEnabled && _bannerEn.text.trim().length > 500) {
+      errors.add(AdminFormErrorItem(
+        id: 'bannerEn',
+        label: context.tr('bannerEn'),
+        targetKey: _bannerEnKey,
+        focusNode: _bannerEnFocus,
+      ));
+    }
+    final link = _bannerLink.text.trim();
+    if (link.length > 500 || (link.isNotEmpty && !isValidUrl(link, allowPath: true, publicRouteOnly: true))) {
+      errors.add(AdminFormErrorItem(
+        id: 'bannerLink',
+        label: context.tr('bannerLink'),
+        targetKey: _bannerLinkKey,
+        focusNode: _bannerLinkFocus,
+      ));
+    }
+    return errors;
+  }
+
+  void _jumpToError(AdminFormErrorItem item) {
+    jumpToAdminFormError(
+      item,
+      isMounted: () => mounted,
+      onAfterReveal: () => _formKey.currentState?.validate(),
+    );
+  }
+
   void _set(FeatureSettings next) {
     final wasDirty = _dirty;
     setState(() {
       _f = next;
       _dirty = _computeDirty(next);
+      if (_showErrorSummary && _collectErrors(context).isEmpty) _showErrorSummary = false;
     });
     _draftHelper.scheduleSave();
     if (wasDirty && !_dirty && !_saving) {
@@ -301,7 +354,10 @@ class BannerEditorState extends State<BannerEditor>
   void _onTextChanged(String _) {
     final nextDirty = _computeDirty(_f);
     final becameClean = _dirty && !nextDirty;
-    setState(() => _dirty = nextDirty);
+    setState(() {
+      _dirty = nextDirty;
+      if (_showErrorSummary && _collectErrors(context).isEmpty) _showErrorSummary = false;
+    });
     _draftHelper.scheduleSave();
     if (becameClean && !_saving) {
       widget.onClean?.call();
@@ -335,7 +391,14 @@ class BannerEditorState extends State<BannerEditor>
 
   Future<void> _save() => _guard.runExclusive(() async {
         if (_saving) return;
-        if (!_formKey.currentState!.validate()) return;
+        final errors = _collectErrors(context);
+        final valid = _formKey.currentState!.validate();
+        if (!valid || errors.isNotEmpty) {
+          setState(() => _showErrorSummary = true);
+          scrollAdminFormToTop(_scroll);
+          return;
+        }
+        if (_showErrorSummary) setState(() => _showErrorSummary = false);
         final collected = collect();
         final diff = buildFeaturesSaveDiffRows(
           _savedBaseline,
@@ -389,6 +452,7 @@ class BannerEditorState extends State<BannerEditor>
       _bannerAr.text = _savedBaseline.bannerAr;
       _bannerEn.text = _savedBaseline.bannerEn;
       _bannerLink.text = _savedBaseline.bannerLink;
+      _showErrorSummary = false;
       _dirty = false;
     });
     widget.onClean?.call();
@@ -403,6 +467,7 @@ class BannerEditorState extends State<BannerEditor>
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
+    final summaryErrors = _showErrorSummary ? _collectErrors(context) : const <AdminFormErrorItem>[];
     return UnsavedGuard(
       dirty: _dirty,
       handlePop: false,
@@ -423,6 +488,7 @@ class BannerEditorState extends State<BannerEditor>
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 820),
               child: ListView(
+                controller: _scroll,
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
                 children: [
                   AdminScreenHeader(
@@ -465,6 +531,11 @@ class BannerEditorState extends State<BannerEditor>
                       onRestore: _draftHelper.restorePending,
                       onDiscard: _draftHelper.discardPending,
                     ),
+                  if (summaryErrors.isNotEmpty)
+                    AdminErrorSummaryBanner(
+                      errors: summaryErrors,
+                      onSelect: _jumpToError,
+                    ),
                   Card(
                     margin: const EdgeInsets.only(bottom: 14),
                     child: Padding(
@@ -497,57 +568,69 @@ class BannerEditorState extends State<BannerEditor>
                             onChanged: (v) => _set(_f.copyWith(bannerEnabled: v)),
                           ),
                           ?_bannerConflictNotice(context),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: TextFormField(
-                              key: const ValueKey('features-bannerAr'),
-                              controller: _bannerAr,
-                              onChanged: _onTextChanged,
-                              autovalidateMode: AutovalidateMode.onUserInteraction,
-                              validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
-                              decoration: InputDecoration(labelText: context.tr('bannerAr')),
+                          KeyedSubtree(
+                            key: _bannerArKey,
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: TextFormField(
+                                key: const ValueKey('features-bannerAr'),
+                                controller: _bannerAr,
+                                focusNode: _bannerArFocus,
+                                onChanged: _onTextChanged,
+                                autovalidateMode: AutovalidateMode.onUserInteraction,
+                                validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
+                                decoration: InputDecoration(labelText: context.tr('bannerAr')),
+                              ),
                             ),
                           ),
                           if (_f.englishEnabled)
-                            Padding(
+                            KeyedSubtree(
+                              key: _bannerEnKey,
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: TextFormField(
+                                  key: const ValueKey('features-bannerEn'),
+                                  controller: _bannerEn,
+                                  focusNode: _bannerEnFocus,
+                                  onChanged: _onTextChanged,
+                                  textDirection: TextDirection.ltr,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                                  validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
+                                  decoration: InputDecoration(labelText: context.tr('bannerEn')),
+                                ),
+                              ),
+                            ),
+                          KeyedSubtree(
+                            key: _bannerLinkKey,
+                            child: Padding(
                               padding: const EdgeInsets.only(bottom: 10),
                               child: TextFormField(
-                                key: const ValueKey('features-bannerEn'),
-                                controller: _bannerEn,
+                                key: const ValueKey('features-bannerLink'),
+                                controller: _bannerLink,
+                                focusNode: _bannerLinkFocus,
                                 onChanged: _onTextChanged,
                                 textDirection: TextDirection.ltr,
                                 autovalidateMode: AutovalidateMode.onUserInteraction,
-                                validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
-                                decoration: InputDecoration(labelText: context.tr('bannerEn')),
-                              ),
-                            ),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: TextFormField(
-                              key: const ValueKey('features-bannerLink'),
-                              controller: _bannerLink,
-                              onChanged: _onTextChanged,
-                              textDirection: TextDirection.ltr,
-                              autovalidateMode: AutovalidateMode.onUserInteraction,
-                              validator: (v) {
-                                final s = (v ?? '').trim();
-                                if (s.length > 500) return context.tr('tooLong');
-                                if (s.isNotEmpty && !isValidUrl(s, allowPath: true, publicRouteOnly: true)) {
-                                  return context.tr('invalidUrl');
-                                }
-                                return null;
-                              },
-                              decoration: InputDecoration(
-                                labelText: context.tr('bannerLink'),
-                                hintText: '/mass-schedule  /  https://…',
-                                suffixIcon: _linkTargets.isEmpty
-                                    ? null
-                                    : IconButton(
-                                        key: const ValueKey('linkPick-bannerLink'),
-                                        tooltip: context.tr('linkPick'),
-                                        icon: const Icon(Icons.link_rounded),
-                                        onPressed: _pickLink,
-                                      ),
+                                validator: (v) {
+                                  final s = (v ?? '').trim();
+                                  if (s.length > 500) return context.tr('tooLong');
+                                  if (s.isNotEmpty && !isValidUrl(s, allowPath: true, publicRouteOnly: true)) {
+                                    return context.tr('invalidUrl');
+                                  }
+                                  return null;
+                                },
+                                decoration: InputDecoration(
+                                  labelText: context.tr('bannerLink'),
+                                  hintText: '/mass-schedule  /  https://…',
+                                  suffixIcon: _linkTargets.isEmpty
+                                      ? null
+                                      : IconButton(
+                                          key: const ValueKey('linkPick-bannerLink'),
+                                          tooltip: context.tr('linkPick'),
+                                          icon: const Icon(Icons.link_rounded),
+                                          onPressed: _pickLink,
+                                        ),
+                                ),
                               ),
                             ),
                           ),

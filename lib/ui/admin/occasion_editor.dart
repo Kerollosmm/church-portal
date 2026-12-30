@@ -10,6 +10,7 @@ import '../../domain/reminders.dart' show isoDate;
 import '../../domain/season_preset.dart' show PresetOption, SeasonPresetPhase;
 import '../../state/providers.dart' show liturgicalDayProvider, nowProvider;
 import 'admin_strings.dart';
+import 'admin_validation_feedback.dart';
 import 'state_switch.dart';
 
 /// Admin → Settings → "Site theme & occasions" (ADR-025): the selected
@@ -33,6 +34,9 @@ class OccasionThemeEditor extends StatefulWidget {
   /// Optional clock override for deterministic effective-state evaluation in tests.
   final DateTime Function()? now;
 
+  /// Notifies the host editor when hex input validity changes.
+  final VoidCallback? onValidationChanged;
+
   const OccasionThemeEditor({
     super.key,
     required this.value,
@@ -40,16 +44,39 @@ class OccasionThemeEditor extends StatefulWidget {
     this.today,
     this.activeSeasonKeys = const [],
     this.now,
+    this.onValidationChanged,
   });
 
   @override
-  State<OccasionThemeEditor> createState() => _OccasionThemeEditorState();
+  State<OccasionThemeEditor> createState() => OccasionThemeEditorState();
 }
 
-class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
+class OccasionThemeEditorState extends State<OccasionThemeEditor> {
   late String _editing =
       ThemePresets.isFirestoreKey(widget.value.theme) ? widget.value.theme : ThemePresets.goldenHour;
   final Map<String, TextEditingController> _hex = {for (final k in ThemePalette.keys) k: TextEditingController()};
+  final Map<String, GlobalKey> _hexKeys = {for (final k in ThemePalette.keys) k: GlobalKey()};
+  final Map<String, FocusNode> _hexFocus = {for (final k in ThemePalette.keys) k: FocusNode()};
+  final ExpansibleController _colorsCtl = ExpansibleController();
+
+  bool get hasInvalidHex => ThemePalette.keys.any((k) => parseHexColor(_hex[k]!.text) == null);
+
+  void expandColorsPanel() {
+    if (!_colorsCtl.isExpanded) _colorsCtl.expand();
+  }
+
+  List<AdminFormErrorItem> collectErrors(BuildContext context) => [
+        for (final k in ThemePalette.keys)
+          if (parseHexColor(_hex[k]!.text) == null)
+            AdminFormErrorItem(
+              id: 'occasions-hex-$k',
+              label:
+                  '${context.tr('themeColors')} — ${context.pick(ThemePalette.keyLabels[k]![0], ThemePalette.keyLabels[k]![1])}',
+              targetKey: _hexKeys[k]!,
+              focusNode: _hexFocus[k],
+              onReveal: expandColorsPanel,
+            ),
+      ];
 
   FeatureSettings get f => widget.value;
   OccasionConfig get o => f.occasions;
@@ -100,8 +127,12 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
 
   @override
   void dispose() {
+    _colorsCtl.dispose();
     for (final c in _hex.values) {
       c.dispose();
+    }
+    for (final f in _hexFocus.values) {
+      f.dispose();
     }
     super.dispose();
   }
@@ -152,7 +183,11 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
 
   void _setHex(String key, String text) {
     final c = parseHexColor(text);
-    if (c == null) return;
+    if (c == null) {
+      setState(() {});
+      widget.onValidationChanged?.call();
+      return;
+    }
     final preset = _editing;
     final base = ThemePresets.palettes[preset]!;
     _setO((o) {
@@ -170,6 +205,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
       }
       return o.copyWith(custom: custom);
     });
+    widget.onValidationChanged?.call();
   }
 
   @override
@@ -301,8 +337,18 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
       const Divider(height: 24),
       ExpansionTile(
         key: const ValueKey('occasions-colors'),
+        controller: _colorsCtl,
+        maintainState: true,
         tilePadding: const EdgeInsetsDirectional.only(start: 4, end: 8),
-        title: Text(context.tr('themeColors'), style: const TextStyle(fontWeight: FontWeight.w700)),
+        title: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(context.tr('themeColors'), style: const TextStyle(fontWeight: FontWeight.w700)),
+            if (hasInvalidHex) const AdminPanelErrorBadge(key: ValueKey('occasions-colors-error-badge')),
+          ],
+        ),
         subtitle: Text(context.tr('themeColorsHint'), style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -318,6 +364,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
                 _editing = k;
                 _loadHex();
               });
+              widget.onValidationChanged?.call();
             },
           ),
           const SizedBox(height: 10),
@@ -357,6 +404,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
                       _hex[k]!.text = colorToHex(base[k]);
                     }
                   });
+                  widget.onValidationChanged?.call();
                 },
                 icon: const Icon(Icons.restart_alt_rounded),
                 label: Text(context.tr('themeResetColors')),
@@ -448,42 +496,46 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
         ]),
       );
 
-  Widget _hexRow(String k, ThemePalette raw, ThemePalette fixed) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Row(children: [
-          Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: Color(raw[k]),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: context.pal.hairline),
-            ),
-          ),
-          if (fixed[k] != raw[k]) ...[
-            const Icon(Icons.arrow_forward, size: 14),
+  Widget _hexRow(String k, ThemePalette raw, ThemePalette fixed) => KeyedSubtree(
+        key: _hexKeys[k],
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(children: [
             Container(
-              width: 20,
-              height: 20,
-              decoration: BoxDecoration(color: Color(fixed[k]), borderRadius: BorderRadius.circular(6)),
-            ),
-          ],
-          const SizedBox(width: 10),
-          Expanded(
-            child: TextFormField(
-              key: ValueKey('occasions-hex-$k'),
-              controller: _hex[k],
-              textDirection: TextDirection.ltr,
-              autovalidateMode: AutovalidateMode.onUserInteraction,
-              validator: (v) => parseHexColor(v) == null ? context.tr('themeBadHex') : null,
-              decoration: InputDecoration(
-                labelText: context.pick(ThemePalette.keyLabels[k]![0], ThemePalette.keyLabels[k]![1]),
-                isDense: true,
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: Color(raw[k]),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: context.pal.hairline),
               ),
-              onChanged: (v) => _setHex(k, v),
             ),
-          ),
-        ]),
+            if (fixed[k] != raw[k]) ...[
+              const Icon(Icons.arrow_forward, size: 14),
+              Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(color: Color(fixed[k]), borderRadius: BorderRadius.circular(6)),
+              ),
+            ],
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextFormField(
+                key: ValueKey('occasions-hex-$k'),
+                controller: _hex[k],
+                focusNode: _hexFocus[k],
+                textDirection: TextDirection.ltr,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
+                validator: (v) => parseHexColor(v) == null ? context.tr('themeBadHex') : null,
+                decoration: InputDecoration(
+                  labelText: context.pick(ThemePalette.keyLabels[k]![0], ThemePalette.keyLabels[k]![1]),
+                  isDense: true,
+                ),
+                onChanged: (v) => _setHex(k, v),
+              ),
+            ),
+          ]),
+        ),
       );
 }
 

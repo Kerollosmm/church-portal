@@ -378,6 +378,7 @@ const Map<String, List<String>> adminStrings = {
   'errSummaryTwo': ['فيه حقلين محتاجين تصحيح', '2 fields need fixing'],
   'errSummaryFew': ['فيه {n} حقول محتاجة تصحيح', '{n} fields need fixing'],
   'errSummaryMany': ['فيه {n} حقل محتاج تصحيح', '{n} fields need fixing'],
+  'panelNeedsFix': ['محتاج تصحيح', 'Needs fixing'],
   'englishEnabledSwitch': ['النسخة الإنجليزية', 'English version'],
   'englishEnabledHint': [
     'عند الإيقاف تختفي الحقول الإنجليزية في لوحة الإدارة وزر اللغة من الموقع دون مسح البيانات الإنجليزية المحفوظة.',

@@ -12,6 +12,7 @@ import 'admin_draft_store.dart';
 import 'admin_form_draft.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
+import 'admin_validation_feedback.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'doc_editor.dart' show choiceLabel;
@@ -57,8 +58,12 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   Set<String> _savedRetiredSubtypes = {};
   bool _dirty = false;
   bool _saving = false;
+  bool _showErrorSummary = false;
   final AdminActionGuard _actionGuard = AdminActionGuard();
   final _form = GlobalKey<FormState>();
+  final _scroll = ScrollController();
+  final Map<String, GlobalKey> _fieldKeys = {};
+  final Map<String, FocusNode> _focusNodes = {};
   late final AdminFormDraftHelper _draftHelper;
 
   /// Bumped when the list is (re)loaded so the text fields re-read their values.
@@ -92,6 +97,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       }
     }
     _gen++;
+    _showErrorSummary = false;
     _dirty = _savedCats == null || !_same(_cats!, _savedCats!) || !_sameSet(_retiredSubtypes, _savedRetiredSubtypes);
   }
 
@@ -131,6 +137,10 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
 
   @override
   void dispose() {
+    _scroll.dispose();
+    for (final node in _focusNodes.values) {
+      node.dispose();
+    }
     _draftHelper.dispose();
     _actionGuard.removeListener(_onActionGuardChanged);
     _actionGuard.dispose();
@@ -154,10 +164,77 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     }
   }
 
+  GlobalKey _fieldKey(String id) => _fieldKeys.putIfAbsent(id, GlobalKey.new);
+
+  FocusNode _focusNode(String id) => _focusNodes.putIfAbsent(id, FocusNode.new);
+
+  List<AdminFormErrorItem> _collectErrors(BuildContext context) {
+    final cats = _cats;
+    if (cats == null) return const [];
+    final out = <AdminFormErrorItem>[];
+    for (var i = 0; i < cats.length; i++) {
+      final c = cats[i];
+      final rawName = context.pick(c.labelAr.trim(), c.labelEn.trim()).trim();
+      final catName = rawName.isEmpty ? '${context.tr('unnamedContactType')} (${i + 1})' : rawName;
+      final ar = c.labelAr.trim();
+      if (ar.isEmpty || ar.length > contactLabelMax) {
+        final id = 'catAr-${c.slot}';
+        out.add(AdminFormErrorItem(
+          id: id,
+          label: '$catName — ${context.tr('labelAr')}',
+          targetKey: _fieldKey(id),
+          focusNode: _focusNode(id),
+        ));
+      }
+      if (_englishEnabled && c.labelEn.trim().length > contactLabelMax) {
+        final id = 'catEn-${c.slot}';
+        out.add(AdminFormErrorItem(
+          id: id,
+          label: '$catName — ${context.tr('labelEn')}',
+          targetKey: _fieldKey(id),
+          focusNode: _focusNode(id),
+        ));
+      }
+      if (!c.isBooking) continue;
+      for (var j = 0; j < c.subtypes.length; j++) {
+        final s = c.subtypes[j];
+        final subAr = s.labelAr.trim();
+        if (subAr.isEmpty || subAr.length > subtypeLabelMax) {
+          final id = 'subAr-${c.slot}-${s.key}';
+          out.add(AdminFormErrorItem(
+            id: id,
+            label: '$catName (${j + 1}) — ${context.tr('labelAr')}',
+            targetKey: _fieldKey(id),
+            focusNode: _focusNode(id),
+          ));
+        }
+        if (_englishEnabled && s.labelEn.trim().length > subtypeLabelMax) {
+          final id = 'subEn-${c.slot}-${s.key}';
+          out.add(AdminFormErrorItem(
+            id: id,
+            label: '$catName (${j + 1}) — ${context.tr('labelEn')}',
+            targetKey: _fieldKey(id),
+            focusNode: _focusNode(id),
+          ));
+        }
+      }
+    }
+    return out;
+  }
+
+  void _jumpToError(AdminFormErrorItem item) {
+    jumpToAdminFormError(
+      item,
+      isMounted: () => mounted,
+      onAfterReveal: () => _form.currentState?.validate(),
+    );
+  }
+
   void _edit(int i, ContactCategory c) {
     setState(() {
       _cats![i] = c;
       _dirty = true;
+      if (_showErrorSummary && _collectErrors(context).isEmpty) _showErrorSummary = false;
     });
     _draftHelper.scheduleSave();
   }
@@ -261,7 +338,15 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   static bool _sameSet(Set<String> a, Set<String> b) => a.length == b.length && a.containsAll(b);
 
   Future<void> _save() => _actionGuard.runExclusive(() async {
-        if (_saving || !(_form.currentState?.validate() ?? false)) return;
+        if (_saving) return;
+        final errors = _collectErrors(context);
+        final valid = _form.currentState?.validate() ?? false;
+        if (!valid || errors.isNotEmpty) {
+          setState(() => _showErrorSummary = true);
+          scrollAdminFormToTop(_scroll);
+          return;
+        }
+        if (_showErrorSummary) setState(() => _showErrorSummary = false);
         final repo = widget.repo;
         final messenger = ScaffoldMessenger.of(context);
         if (_cats == null || !_cats!.any((c) => c.on)) {
@@ -318,6 +403,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       _retired.clear();
       _retiredSubtypes = {..._savedRetiredSubtypes};
       _gen++;
+      _showErrorSummary = false;
       _dirty = false;
     });
   }
@@ -365,6 +451,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
           _retired.add(removed.slot);
           _retireSubtypes(removed.subtypes);
           _dirty = true;
+          if (_showErrorSummary && _collectErrors(context).isEmpty) _showErrorSummary = false;
         });
         _draftHelper.scheduleSave();
       });
@@ -379,6 +466,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       _retired.clear();
       _retiredSubtypes.clear();
       _savedRetiredSubtypes.clear();
+      _showErrorSummary = false;
       _dirty = false;
     });
   }
@@ -468,6 +556,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                                 _retiredSubtypes = {...parsed.retiredSubtypes};
                                 _savedRetiredSubtypes = {...parsed.retiredSubtypes};
                                 _gen++;
+                                _showErrorSummary = false;
                                 _dirty = false;
                               });
                             },
@@ -495,12 +584,13 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   Widget _editor(BuildContext context) {
     final cats = _cats!;
     final full = cats.length >= contactMaxCategories;
+    final summaryErrors = _showErrorSummary ? _collectErrors(context) : const <AdminFormErrorItem>[];
     return Form(
       key: _form,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final hPad = 12 + adminHorizontalInset(constraints.maxWidth);
-          return ListView(padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 96), children: [
+          return ListView(controller: _scroll, padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 96), children: [
             AdminScreenHeader(
               title: context.tr('contactCatsTitle'),
               help: context.tr('help_contactCats'),
@@ -513,6 +603,11 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                 enabled: !_saving,
                 onRestore: _draftHelper.restorePending,
                 onDiscard: _draftHelper.discardPending,
+              ),
+            if (summaryErrors.isNotEmpty)
+              AdminErrorSummaryBanner(
+                errors: summaryErrors,
+                onSelect: _jumpToError,
               ),
             for (var i = 0; i < cats.length; i++) _card(context, i, cats[i]),
             Align(
@@ -559,21 +654,29 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          TextFormField(
-            key: ValueKey('catLabelAr-${c.slot}-$_gen'),
-            initialValue: c.labelAr,
-            decoration: InputDecoration(labelText: '${context.tr('labelAr')} *'),
-            validator: (v) => req(v, contactLabelMax),
-            onChanged: (v) => _edit(i, cats[i].copyWith(labelAr: v.trim())),
+          KeyedSubtree(
+            key: _fieldKey('catAr-${c.slot}'),
+            child: TextFormField(
+              key: ValueKey('catLabelAr-${c.slot}-$_gen'),
+              initialValue: c.labelAr,
+              focusNode: _focusNode('catAr-${c.slot}'),
+              decoration: InputDecoration(labelText: '${context.tr('labelAr')} *'),
+              validator: (v) => req(v, contactLabelMax),
+              onChanged: (v) => _edit(i, cats[i].copyWith(labelAr: v.trim())),
+            ),
           ),
           if (_englishEnabled)
-            TextFormField(
-              key: ValueKey('catLabelEn-${c.slot}-$_gen'),
-              initialValue: c.labelEn,
-              textDirection: TextDirection.ltr,
-              decoration: InputDecoration(labelText: context.tr('labelEn')),
-              validator: (v) => opt(v, contactLabelMax),
-              onChanged: (v) => _edit(i, cats[i].copyWith(labelEn: v.trim())),
+            KeyedSubtree(
+              key: _fieldKey('catEn-${c.slot}'),
+              child: TextFormField(
+                key: ValueKey('catLabelEn-${c.slot}-$_gen'),
+                initialValue: c.labelEn,
+                focusNode: _focusNode('catEn-${c.slot}'),
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(labelText: context.tr('labelEn')),
+                validator: (v) => opt(v, contactLabelMax),
+                onChanged: (v) => _edit(i, cats[i].copyWith(labelEn: v.trim())),
+              ),
             ),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
@@ -708,32 +811,40 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: TextFormField(
-            key: ValueKey('subAr-${c.slot}-${s.key}-$_gen'),
-            initialValue: s.labelAr,
-            decoration: InputDecoration(labelText: '${context.tr('labelAr')} *'),
-            validator: req,
-            onChanged: (v) {
-              final subs = [...cats[i].subtypes];
-              subs[j] = ContactSubtype(subs[j].key, v.trim().replaceAll('|', '/'), subs[j].labelEn);
-              _edit(i, cats[i].copyWith(subtypes: subs));
-            },
+          child: KeyedSubtree(
+            key: _fieldKey('subAr-${c.slot}-${s.key}'),
+            child: TextFormField(
+              key: ValueKey('subAr-${c.slot}-${s.key}-$_gen'),
+              initialValue: s.labelAr,
+              focusNode: _focusNode('subAr-${c.slot}-${s.key}'),
+              decoration: InputDecoration(labelText: '${context.tr('labelAr')} *'),
+              validator: req,
+              onChanged: (v) {
+                final subs = [...cats[i].subtypes];
+                subs[j] = ContactSubtype(subs[j].key, v.trim().replaceAll('|', '/'), subs[j].labelEn);
+                _edit(i, cats[i].copyWith(subtypes: subs));
+              },
+            ),
           ),
         ),
         if (_englishEnabled) ...[
           const SizedBox(width: 8),
           Expanded(
-            child: TextFormField(
-              key: ValueKey('subEn-${c.slot}-${s.key}-$_gen'),
-              initialValue: s.labelEn,
-              textDirection: TextDirection.ltr,
-              decoration: InputDecoration(labelText: context.tr('labelEn')),
-              validator: opt,
-              onChanged: (v) {
-                final subs = [...cats[i].subtypes];
-                subs[j] = ContactSubtype(subs[j].key, subs[j].labelAr, v.trim().replaceAll('|', '/'));
-                _edit(i, cats[i].copyWith(subtypes: subs));
-              },
+            child: KeyedSubtree(
+              key: _fieldKey('subEn-${c.slot}-${s.key}'),
+              child: TextFormField(
+                key: ValueKey('subEn-${c.slot}-${s.key}-$_gen'),
+                initialValue: s.labelEn,
+                focusNode: _focusNode('subEn-${c.slot}-${s.key}'),
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(labelText: context.tr('labelEn')),
+                validator: opt,
+                onChanged: (v) {
+                  final subs = [...cats[i].subtypes];
+                  subs[j] = ContactSubtype(subs[j].key, subs[j].labelAr, v.trim().replaceAll('|', '/'));
+                  _edit(i, cats[i].copyWith(subtypes: subs));
+                },
+              ),
             ),
           ),
         ],
