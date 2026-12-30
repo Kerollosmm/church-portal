@@ -17,10 +17,12 @@ import 'admin_draft_store.dart';
 import 'admin_form_draft.dart';
 import 'admin_schedule_boundaries.dart' show SeasonPresetBoundaryTimer;
 import 'admin_strings.dart';
+import 'admin_validation_feedback.dart';
 import 'admin_validators.dart';
 import 'admin_visibility_ui.dart';
 import 'confirm_named.dart';
 import 'features_doc_shell.dart';
+import 'features_home_anchors.dart';
 import 'responsive_layout.dart';
 import 'save_diff.dart';
 import 'screen_header.dart';
@@ -390,11 +392,15 @@ class FeaturesEditorState extends State<FeaturesEditor>
     for (final p in CustomizablePages.all) p: ExpansibleController(),
   };
   final _formKey = GlobalKey<FormState>();
+  final _scroll = ScrollController();
+  final Map<String, GlobalKey> _fieldKeys = {};
+  final Map<String, FocusNode> _focusNodes = {};
   late FeatureSettings _savedBaseline = widget.initial;
   String? _pendingHeroImageUrl;
   bool _dirty = false;
   bool _saving = false;
   bool _pendingReset = false;
+  bool _showErrorSummary = false;
   AdminActionGuard? _ownedGuard;
   AdminActionGuard? _listenedGuard;
   late final AdminFormDraftHelper _draftHelper;
@@ -454,6 +460,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
         e.value.text = (header[e.key] as String?) ?? '';
       }
     }
+    _showErrorSummary = false;
     _dirty = _computeDirty(f);
   }
 
@@ -526,11 +533,12 @@ class FeaturesEditorState extends State<FeaturesEditor>
   void dispose() {
     _tabs.removeListener(_onTabChanged);
     _tabs.dispose();
+    _scroll.dispose();
     _presetBoundaryTimer.cancel();
     _draftHelper.dispose();
     _listenedGuard?.removeListener(_onGuardChanged);
     _ownedGuard?.dispose();
-    for (final c in [..._t.values, for (final m in _pages.values) ...m.values, ..._pageCtl.values]) {
+    for (final c in [..._t.values, for (final m in _pages.values) ...m.values, ..._pageCtl.values, ..._focusNodes.values]) {
       c.dispose();
     }
     super.dispose();
@@ -542,12 +550,99 @@ class FeaturesEditorState extends State<FeaturesEditor>
     return false;
   }
 
+  GlobalKey _fieldKey(String id) => _fieldKeys.putIfAbsent(id, GlobalKey.new);
+
+  FocusNode _focusNode(String id) => _focusNodes.putIfAbsent(id, FocusNode.new);
+
+  bool _pageHasError(String p) => _pages[p]!.entries.any(
+        (e) => (f.englishEnabled || !e.key.endsWith('En')) && e.value.text.trim().length > pageFieldMax[e.key]!,
+      );
+
+  void _addTextError(List<AdminFormErrorItem> out, String id, String label, int max, {bool required = false}) {
+    final s = _t[id]!.text.trim();
+    if ((required && s.isEmpty) || s.length > max) {
+      out.add(AdminFormErrorItem(id: id, label: label, targetKey: _fieldKey(id), focusNode: _focusNode(id)));
+    }
+  }
+
+  List<AdminFormErrorItem> _collectErrors(BuildContext context) {
+    final out = <AdminFormErrorItem>[];
+    _addTextError(out, 'heroTitleAr', context.tr('heroTitleAr'), 200);
+    if (f.englishEnabled) _addTextError(out, 'heroTitleEn', context.tr('heroTitleEn'), 200);
+    _addTextError(out, 'heroSubtitleAr', context.tr('heroSubtitleAr'), 300);
+    if (f.englishEnabled) _addTextError(out, 'heroSubtitleEn', context.tr('heroSubtitleEn'), 300);
+    final heroImg = normalizeMediaUrlForStorage(_t['heroImageUrl']!.text);
+    if (heroImg.length > 500 ||
+        (heroImg.isNotEmpty && !isValidUrl(heroImg, allowPath: false) && !isRelativeMediaPath(heroImg))) {
+      out.add(AdminFormErrorItem(
+        id: 'heroImageUrl',
+        label: context.tr('heroImageUrl'),
+        targetKey: _fieldKey('heroImageUrl'),
+        focusNode: _focusNode('heroImageUrl'),
+      ));
+    }
+    if (f.dailyVerse.mode == DailyVerseConfig.fixed) {
+      _addTextError(out, 'verseTextAr', context.tr('dailyVerseText'), DailyVerseConfig.maxText, required: true);
+      _addTextError(out, 'verseRefAr', context.tr('dailyVerseRef'), DailyVerseConfig.maxRef);
+      if (f.englishEnabled) {
+        _addTextError(out, 'verseTextEn', context.tr('dailyVerseTextEn'), DailyVerseConfig.maxText);
+        _addTextError(out, 'verseRefEn', context.tr('dailyVerseRefEn'), DailyVerseConfig.maxRef);
+      }
+    }
+    for (final p in CustomizablePages.all) {
+      final labels = CustomizablePages.labels[p]!;
+      final pageLabel = context.pick(labels[0], labels[1]);
+      for (final e in _pages[p]!.entries) {
+        if (!f.englishEnabled && e.key.endsWith('En')) continue;
+        if (e.value.text.trim().length > pageFieldMax[e.key]!) {
+          final id = 'page-$p-${e.key}';
+          out.add(AdminFormErrorItem(
+            id: id,
+            label: '$pageLabel — ${context.tr('page_${e.key}')}',
+            targetKey: _fieldKey(id),
+            focusNode: _focusNode(id),
+            onReveal: () {
+              if (!_pageCtl[p]!.isExpanded) _pageCtl[p]!.expand();
+            },
+          ));
+        }
+      }
+    }
+    _addTextError(out, 'footerNoteAr', context.tr('footerNoteAr'), footerNoteMax);
+    if (f.englishEnabled) _addTextError(out, 'footerNoteEn', context.tr('footerNoteEn'), footerNoteMax);
+    return out;
+  }
+
+  int _tabForErrorId(String id) => (id.startsWith('page-') || id.startsWith('footer')) ? 2 : 1;
+
+  void _jumpToError(AdminFormErrorItem item) {
+    final targetTab = _tabForErrorId(item.id);
+    if (_tabs.index != targetTab) {
+      _tabs.index = targetTab;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        jumpToAdminFormError(
+          item,
+          isMounted: () => mounted,
+          onAfterReveal: () => _formKey.currentState?.validate(),
+        );
+      });
+      return;
+    }
+    jumpToAdminFormError(
+      item,
+      isMounted: () => mounted,
+      onAfterReveal: () => _formKey.currentState?.validate(),
+    );
+  }
+
   void _set(FeatureSettings next) {
     final wasDirty = _dirty;
     setState(() {
       f = next;
       _dirty = _computeDirty(next);
       if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
+      if (_showErrorSummary && _collectErrors(context).isEmpty) _showErrorSummary = false;
     });
     _draftHelper.scheduleSave();
     if (wasDirty && !_dirty && !_saving) {
@@ -557,11 +652,13 @@ class FeaturesEditorState extends State<FeaturesEditor>
 
   void _onFieldChanged(String _) {
     final nextDirty = _computeDirty(f);
-    if (nextDirty != _dirty) {
+    final clearSummary = _showErrorSummary && _collectErrors(context).isEmpty;
+    if (nextDirty != _dirty || clearSummary || _showErrorSummary) {
       final becameClean = _dirty && !nextDirty;
       setState(() {
         _dirty = nextDirty;
         if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
+        if (clearSummary) _showErrorSummary = false;
       });
       if (becameClean && !_saving) {
         widget.onClean?.call();
@@ -621,10 +718,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
   /// Opens every collapsed page row holding a too-long field.
   void _openInvalidPages() {
     for (final p in CustomizablePages.all) {
-      final bad = _pages[p]!.entries.any(
-            (e) => (f.englishEnabled || !e.key.endsWith('En')) && e.value.text.trim().length > pageFieldMax[e.key]!,
-          );
-      if (bad && !_pageCtl[p]!.isExpanded) _pageCtl[p]!.expand();
+      if (_pageHasError(p) && !_pageCtl[p]!.isExpanded) _pageCtl[p]!.expand();
     }
   }
 
@@ -649,49 +743,15 @@ class FeaturesEditorState extends State<FeaturesEditor>
     });
   }
 
-  bool _hasInvalidHeroOrVerse() {
-    if (_t['heroTitleAr']!.text.trim().length > 200) return true;
-    if (f.englishEnabled && _t['heroTitleEn']!.text.trim().length > 200) return true;
-    if (_t['heroSubtitleAr']!.text.trim().length > 300) return true;
-    if (f.englishEnabled && _t['heroSubtitleEn']!.text.trim().length > 300) return true;
-    final heroUrl = _currentHeroImageUrl;
-    if (heroUrl.length > 500 ||
-        (heroUrl.isNotEmpty && !isValidUrl(heroUrl, allowPath: false) && !isRelativeMediaPath(heroUrl))) {
-      return true;
-    }
-    if (f.dailyVerse.mode == DailyVerseConfig.fixed) {
-      final textAr = _t['verseTextAr']!.text.trim();
-      if (textAr.isEmpty || textAr.length > DailyVerseConfig.maxText) return true;
-      if (_t['verseRefAr']!.text.trim().length > DailyVerseConfig.maxRef) return true;
-      if (f.englishEnabled && _t['verseTextEn']!.text.trim().length > DailyVerseConfig.maxText) return true;
-      if (f.englishEnabled && _t['verseRefEn']!.text.trim().length > DailyVerseConfig.maxRef) return true;
-    }
-    return false;
-  }
-
-  bool _hasInvalidPagesOrFooter() {
-    for (final p in CustomizablePages.all) {
-      final bad = _pages[p]!.entries.any(
-            (e) => (f.englishEnabled || !e.key.endsWith('En')) && e.value.text.trim().length > pageFieldMax[e.key]!,
-          );
-      if (bad) return true;
-    }
-    if (_t['footerNoteAr']!.text.trim().length > footerNoteMax) return true;
-    if (f.englishEnabled && _t['footerNoteEn']!.text.trim().length > footerNoteMax) return true;
-    return false;
-  }
-
-  int? _firstInvalidTab() {
-    if (_hasInvalidHeroOrVerse()) return 1;
-    if (_hasInvalidPagesOrFooter()) return 2;
-    return null;
-  }
+  int? _firstInvalidTab(List<AdminFormErrorItem> errors) =>
+      errors.isEmpty ? null : _tabForErrorId(errors.first.id);
 
   Future<void> _save() => _guard.runExclusive(() async {
         if (_saving) return;
+        final errors = _collectErrors(context);
         final formValid = _formKey.currentState?.validate() ?? true;
-        final invalidTab = _firstInvalidTab();
-        if (!formValid || invalidTab != null) {
+        final invalidTab = _firstInvalidTab(errors);
+        if (!formValid || errors.isNotEmpty || invalidTab != null) {
           final targetTab = invalidTab ?? _tabs.index;
           if (_tabs.index != targetTab) {
             _pendingValidationTab = targetTab;
@@ -699,8 +759,11 @@ class FeaturesEditorState extends State<FeaturesEditor>
           } else if (targetTab == 2) {
             _openInvalidPages();
           }
+          setState(() => _showErrorSummary = true);
+          scrollAdminFormToTop(_scroll);
           return;
         }
+        if (_showErrorSummary) setState(() => _showErrorSummary = false);
         final collected = collect();
         final nextHeroImageUrl = _currentHeroImageUrl;
         final diff = buildFeaturesSaveDiffRows(
@@ -790,6 +853,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
           e.value.text = (header[e.key] as String?) ?? '';
         }
       }
+      _showErrorSummary = false;
       _dirty = false;
     });
     widget.onClean?.call();
@@ -835,28 +899,32 @@ class FeaturesEditorState extends State<FeaturesEditor>
           int lines = 1,
           bool required = false,
           String? helperText}) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: TextFormField(
-          key: fieldKey ?? ValueKey('features-$key'),
-          controller: controller ?? _t[key],
-          minLines: lines,
-          maxLines: lines == 1 ? 1 : 8,
-          onChanged: _onFieldChanged,
-          textDirection: (url || ltr || key.endsWith('En')) ? TextDirection.ltr : null,
-          autovalidateMode: AutovalidateMode.onUserInteraction,
-          validator: (v) {
-            final s = (v ?? '').trim();
-            if (required && s.isEmpty) return context.tr('required');
-            if (s.length > maxLength) return context.tr('tooLong');
-            if (url && s.isNotEmpty && !isValidUrl(s, allowPath: allowPath)) return context.tr('invalidUrl');
-            return null;
-          },
-          decoration: InputDecoration(
-            labelText: label,
-            hintText: url ? (allowPath ? '/mass-schedule  /  https://…' : 'https://…') : null,
-            helperText: helperText,
-            helperMaxLines: 3,
+      KeyedSubtree(
+        key: _fieldKey(key),
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: TextFormField(
+            key: fieldKey ?? ValueKey('features-$key'),
+            controller: controller ?? _t[key],
+            focusNode: _focusNode(key),
+            minLines: lines,
+            maxLines: lines == 1 ? 1 : 8,
+            onChanged: _onFieldChanged,
+            textDirection: (url || ltr || key.endsWith('En')) ? TextDirection.ltr : null,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            validator: (v) {
+              final s = (v ?? '').trim();
+              if (required && s.isEmpty) return context.tr('required');
+              if (s.length > maxLength) return context.tr('tooLong');
+              if (url && s.isNotEmpty && !isValidUrl(s, allowPath: allowPath)) return context.tr('invalidUrl');
+              return null;
+            },
+            decoration: InputDecoration(
+              labelText: label,
+              hintText: url ? (allowPath ? '/mass-schedule  /  https://…' : 'https://…') : null,
+              helperText: helperText,
+              helperMaxLines: 3,
+            ),
           ),
         ),
       );
@@ -870,16 +938,19 @@ class FeaturesEditorState extends State<FeaturesEditor>
         final normalized = normalizeMediaUrlForStorage(url);
         final showPreview =
             normalized.isNotEmpty && (isValidUrl(normalized, allowPath: false) || isRelativeMediaPath(normalized));
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: TextFormField(
-                  key: const ValueKey('features-heroImageUrl'),
-                  controller: ctrl,
-                  onChanged: _onFieldChanged,
+        return KeyedSubtree(
+          key: _fieldKey('heroImageUrl'),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    key: const ValueKey('features-heroImageUrl'),
+                    controller: ctrl,
+                    focusNode: _focusNode('heroImageUrl'),
+                    onChanged: _onFieldChanged,
                   textDirection: TextDirection.ltr,
                   autovalidateMode: AutovalidateMode.onUserInteraction,
                   validator: (v) {
@@ -924,12 +995,13 @@ class FeaturesEditorState extends State<FeaturesEditor>
               ],
             ],
           ),
-        );
+        ),
+      );
       },
     );
   }
 
-  Widget _buildHeader(BuildContext context) => Padding(
+  Widget _buildHeader(BuildContext context, List<AdminFormErrorItem> summaryErrors) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -982,6 +1054,11 @@ class FeaturesEditorState extends State<FeaturesEditor>
                 enabled: !_saving,
                 onRestore: _draftHelper.restorePending,
                 onDiscard: _draftHelper.discardPending,
+              ),
+            if (summaryErrors.isNotEmpty)
+              AdminErrorSummaryBanner(
+                errors: summaryErrors,
+                onSelect: _jumpToError,
               ),
           ],
         ),
@@ -1048,9 +1125,9 @@ class FeaturesEditorState extends State<FeaturesEditor>
         context.tr('homeLayout'),
         Icons.dashboard_customize_outlined,
         [
-          _homeAnchorTile(
-            context,
-            _HomeAnchorSpec(
+          HomeAnchorTile(
+            onOpen: widget.onOpen,
+            spec: HomeAnchorSpec(
               key: const ValueKey('home-anchor-topEvent'),
               icon: Icons.push_pin_outlined,
               title: context.tr('homeAnchorTopEvent'),
@@ -1071,7 +1148,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
             ],
           ),
           Divider(height: 16, color: context.pal.hairline),
-          _homeDiscoveryAnchors(context),
+          HomeDiscoveryAnchors(settings: f, onOpen: widget.onOpen),
         ],
         hint: context.tr('homeLayoutHint'),
       );
@@ -1199,6 +1276,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
     final nowCairo = _nowCairo();
     final effective = f.effectiveAt(nowCairo);
     final order = f.homeOrder;
+    final summaryErrors = _showErrorSummary ? _collectErrors(context) : const <AdminFormErrorItem>[];
     return UnsavedGuard(
       dirty: _dirty,
       handlePop: false,
@@ -1219,8 +1297,9 @@ class FeaturesEditorState extends State<FeaturesEditor>
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 820),
               child: NestedScrollView(
+                controller: _scroll,
                 headerSliverBuilder: (context, _) => [
-                  SliverToBoxAdapter(child: _buildHeader(context)),
+                  SliverToBoxAdapter(child: _buildHeader(context, summaryErrors)),
                   adminPinnedTabBarHeader(
                     context,
                     controller: _tabs,
@@ -1292,6 +1371,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
                       }
                       _dirty = _computeDirty(f);
                       if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
+                      if (_showErrorSummary && _collectErrors(context).isEmpty) _showErrorSummary = false;
                     });
                     if (wasDirty && !_dirty && !_saving) {
                       widget.onClean?.call();
@@ -1369,28 +1449,29 @@ class FeaturesEditorState extends State<FeaturesEditor>
   Widget? _pageSubtitle(BuildContext context, String p, bool customized) {
     final route = CustomizablePages.routes[p];
     final disabled = route != null && !f.routeEnabled(route);
-    if (!customized && !disabled) return null;
+    final invalid = _pageHasError(p);
+    if (!customized && !disabled && !invalid) return null;
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Wrap(spacing: 6, runSpacing: 4, children: [
+        if (invalid) AdminPanelErrorBadge(key: ValueKey('page-error-badge-$p')),
         if (customized)
-          _statusBadge(ValueKey('pageCustomized-$p'), context.tr('pageCustomized'), context.pal.surfaceAlt, context.pal.primary),
+          FeaturesStatusBadge(
+            key: ValueKey('pageCustomized-$p'),
+            label: context.tr('pageCustomized'),
+            bg: context.pal.surfaceAlt,
+            fg: context.pal.primary,
+          ),
         if (disabled)
-          _statusBadge(ValueKey('pageDisabled-$p'), context.tr('pageRouteDisabled'), context.pal.alertGround, context.pal.alert),
+          FeaturesStatusBadge(
+            key: ValueKey('pageDisabled-$p'),
+            label: context.tr('pageRouteDisabled'),
+            bg: context.pal.alertGround,
+            fg: context.pal.alert,
+          ),
       ]),
     );
   }
-
-  Widget _statusBadge(Key key, String label, Color bg, Color fg) => Container(
-        key: key,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: fg.withValues(alpha: 0.35)),
-        ),
-        child: Text(label, style: TextStyle(fontSize: 12, color: fg, fontWeight: FontWeight.w700)),
-      );
 
   Widget? _homeBlockNotice(BuildContext context, String b, bool sectionOff) {
     if (sectionOff) return Text(context.tr('blockSectionOff'), style: TextStyle(color: context.pal.alert, fontSize: 12));
@@ -1412,72 +1493,4 @@ class FeaturesEditorState extends State<FeaturesEditor>
       ]),
     );
   }
-
-  Widget _homeDiscoveryAnchors(BuildContext context) {
-    final pagesOn = f.enabled(Sections.customPages);
-    final saintsOn = f.enabled(Sections.saints);
-    return Column(
-      key: const ValueKey('home-anchors-discovery'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Text(context.tr('homeAnchorDiscoveryNote'), style: TextStyle(color: context.pal.muted, fontSize: 12.5, height: 1.5)),
-        ),
-        _homeAnchorTile(
-          context,
-          _HomeAnchorSpec(
-            key: const ValueKey('home-anchor-featuredPages'),
-            icon: Icons.auto_awesome_outlined,
-            title: context.tr('homeAnchorFeaturedPages'),
-            subtitle: pagesOn ? null : context.tr('homeAnchorFeaturedPagesOff'),
-            muted: !pagesOn,
-            actionLabel: context.tr('homeAnchorOpenPages'),
-            targetSection: 'pages',
-          ),
-        ),
-        _homeAnchorTile(
-          context,
-          _HomeAnchorSpec(
-            key: const ValueKey('home-anchor-patrons'),
-            icon: Icons.church_outlined,
-            title: context.tr('homeAnchorPatrons'),
-            subtitle: saintsOn ? null : context.tr('homeAnchorPatronsOff'),
-            muted: !saintsOn,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _homeAnchorTile(BuildContext context, _HomeAnchorSpec spec) {
-    final action = (spec.targetSection != null && spec.actionLabel != null && widget.onOpen != null)
-        ? TextButton(
-            key: ValueKey('home-anchor-open-${spec.targetSection}'),
-            onPressed: () => widget.onOpen!.call(spec.targetSection!),
-            child: Text(spec.actionLabel!),
-          )
-        : null;
-    final narrow = MediaQuery.sizeOf(context).width < 600;
-    final sub = spec.subtitle == null
-        ? null
-        : Text(spec.subtitle!, style: TextStyle(color: spec.muted ? context.pal.alert : context.pal.muted, fontSize: 12));
-    return ListTile(
-      key: spec.key,
-      contentPadding: const EdgeInsetsDirectional.only(start: 4),
-      leading: Icon(spec.icon, color: spec.muted ? context.pal.muted : context.pal.primary),
-      title: Text(spec.title, style: TextStyle(color: spec.muted ? context.pal.muted : context.pal.ink, fontWeight: FontWeight.w600)),
-      subtitle: (narrow && action != null) ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [?sub, action]) : sub,
-      trailing: narrow ? null : action,
-    );
-  }
-}
-
-class _HomeAnchorSpec {
-  final Key key;
-  final IconData icon;
-  final String title;
-  final String? subtitle, actionLabel, targetSection;
-  final bool muted;
-  const _HomeAnchorSpec({required this.key, required this.icon, required this.title, this.subtitle, this.muted = false, this.actionLabel, this.targetSection});
 }

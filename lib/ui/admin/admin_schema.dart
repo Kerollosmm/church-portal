@@ -106,6 +106,11 @@ class FieldDef {
   /// without opening arbitrary in-app routes like `/about`.
   final bool allowMediaPath;
 
+  /// URL fields: require an `https://` scheme (rejects explicit `http://`
+  /// links with `invalidUrl` while allowing bare hostnames to normalize to
+  /// `https://`).
+  final bool httpsOnly;
+
   /// Row fields for [FieldType.objectList].
   final List<FieldDef> subFields;
 
@@ -221,6 +226,7 @@ class FieldDef {
       this.allowPath = false,
       this.publicRouteOnly = false,
       this.allowMediaPath = false,
+      this.httpsOnly = false,
       this.subFields = const [],
       this.rowRequireAnyOf = const [],
       this.hintAr = '',
@@ -534,7 +540,7 @@ const _programGroup = [
       hintAr: 'القائمة من «إعدادات المواسم». فارغ = للجميع.', hintEn: 'The list comes from "Season settings". Blank = everyone.'),
   FieldDef('attachmentUrl', 'رابط ملف PDF (Google Drive)', 'PDF link (Google Drive)', FieldType.url,
       group: FieldGroup.program,
-      pattern: r'[Hh][Tt][Tt][Pp][Ss]://\S+',
+      httpsOnly: true,
       hintAr: 'كتيب البصخة أو جدول متكلمي النهضة: ارفع الملف على Google Drive واجعل المشاركة «أي شخص لديه الرابط»، ثم الصق الرابط هنا (https فقط). لا يُرفع أي ملف على الموقع.',
       hintEn: 'Pascha booklet or revival speakers list: upload it to Google Drive, share it as "Anyone with the link", then paste the link here (https only). Nothing is uploaded to the site.'),
   FieldDef('attachmentLabelAr', 'نص زر الملف (عربي، فارغ = البرنامج / الكتيب)', 'File button text (Arabic, blank = default)',
@@ -1438,7 +1444,7 @@ const todaySettingsDoc = DocDef(
         FieldDef('link', 'رابط «اعرف المزيد» (اختياري)', '"Learn more" link (optional)', FieldType.url, allowPath: true),
         // ADR-045: the event's programme / PDF gets its own labelled button.
         FieldDef('attachmentUrl', 'رابط ملف PDF (Google Drive، اختياري)', 'PDF link (Google Drive, optional)', FieldType.url,
-            pattern: r'[Hh][Tt][Tt][Pp][Ss]://\S+',
+            httpsOnly: true,
             hintAr: 'مثل برنامج النهضة: يظهر زر مستقل بنصه تحت الحدث (https فقط).',
             hintEn: 'E.g. the revival programme: its own button with its text under the event (https only).'),
         FieldDef('attachmentLabelAr', 'نص زر الملف (عربي، فارغ = البرنامج / الكتيب)', 'File button text (Arabic, blank = default)',
