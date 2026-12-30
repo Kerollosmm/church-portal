@@ -1195,55 +1195,59 @@ class _OverviewScreenState extends State<OverviewScreen> {
         side: BorderSide(color: pal.hairline),
       ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: spec.key,
-        borderRadius: borderRadius,
-        onTap: spec.onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 56),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: pal.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(10),
+      child: Semantics(
+        button: true,
+        enabled: true,
+        child: InkWell(
+          key: spec.key,
+          borderRadius: borderRadius,
+          onTap: spec.onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 56),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: pal.primary.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(spec.icon, size: 20, color: pal.primary),
                   ),
-                  child: Icon(spec.icon, size: 20, color: pal.primary),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: spec.badge == null
-                      ? Text(
-                          spec.label,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: pal.ink,
-                            fontSize: 14,
-                          ),
-                        )
-                      : Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          alignment: WrapAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              spec.label,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: pal.ink,
-                                fontSize: 14,
-                              ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: spec.badge == null
+                        ? Text(
+                            spec.label,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: pal.ink,
+                              fontSize: 14,
                             ),
-                            _taskBadge(spec.badge!),
-                          ],
-                        ),
-                ),
-              ],
+                          )
+                        : Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            alignment: WrapAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                spec.label,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: pal.ink,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              _taskBadge(spec.badge!),
+                            ],
+                          ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

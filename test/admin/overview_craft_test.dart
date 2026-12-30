@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction, Tristate;
+
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -207,6 +209,47 @@ Future<void> _verifyRecentEditNavigation(WidgetTester tester) async {
   expect(tester.takeException(), isNull);
 }
 
+Future<void> _verifyQuickTaskSemantics(WidgetTester tester) async {
+  final handle = tester.ensureSemantics();
+  try {
+    final opened = <String>[];
+    await _pumpOverview(
+      tester,
+      repo: _overviewBackend(),
+      size: const Size(1366, 900),
+      locale: const Locale('en'),
+      onOpen: opened.add,
+    );
+
+    // Badged quick-task card preserves button role, enabled state, tap action, label, and badge.
+    final alertsFinder = find.byKey(const ValueKey('task-alerts'));
+    final alertsData = tester.getSemantics(alertsFinder).getSemanticsData();
+    expect(alertsData.flagsCollection.isButton, isTrue);
+    expect(alertsData.flagsCollection.isEnabled, Tristate.isTrue);
+    expect(alertsData.hasAction(SemanticsAction.tap), isTrue);
+    expect(alertsData.label, contains('+ Urgent alert'));
+    expect(alertsData.label, contains('1 active'));
+    expect(find.byKey(const ValueKey('task-alerts-badge')), findsOneWidget);
+    await tester.tap(alertsFinder);
+    await tester.pump();
+    expect(opened.last, 'alerts');
+
+    // Unbadged quick-task card preserves button role, enabled state, tap action, and label.
+    final schedulesFinder = find.byKey(const ValueKey('task-schedules'));
+    final schedulesData = tester.getSemantics(schedulesFinder).getSemanticsData();
+    expect(schedulesData.flagsCollection.isButton, isTrue);
+    expect(schedulesData.flagsCollection.isEnabled, Tristate.isTrue);
+    expect(schedulesData.hasAction(SemanticsAction.tap), isTrue);
+    expect(schedulesData.label, 'Edit schedules');
+    await tester.tap(schedulesFinder);
+    await tester.pump();
+    expect(opened.last, 'liturgies');
+    expect(tester.takeException(), isNull);
+  } finally {
+    handle.dispose();
+  }
+}
+
 void main() {
   group('OverviewScreen craft & layout', () {
     testWidgets(
@@ -216,6 +259,10 @@ void main() {
     testWidgets(
       'quick-task grid adapts across 1, 2, and 3 columns with uniform cards and role gating',
       _verifyQuickTaskGrid,
+    );
+    testWidgets(
+      'quick-task cards expose button semantics for badged and unbadged actions',
+      _verifyQuickTaskSemantics,
     );
     testWidgets(
       'recent edit rows show directional chevron, >=48dp height, and navigate on tap',
