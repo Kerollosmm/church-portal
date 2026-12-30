@@ -2,6 +2,7 @@ import '../../domain/admin_serialization.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
 import '../../domain/image_style.dart';
+import '../../domain/time_format.dart';
 import 'admin_schema.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -71,27 +72,114 @@ String? _formatShortScalar(Object? v) {
   return null;
 }
 
+String? _formatWeekday(Object? v, {required bool isAr}) {
+  if (v == null) return '—';
+  final int? day = switch (v) {
+    final int n => n,
+    final num n => n.toInt(),
+    final String s => int.tryParse(s.trim()),
+    _ => null,
+  };
+  final name = weekdayName(day, arabic: isAr);
+  if (name.isNotEmpty) return name;
+  if (v is String && v.trim().isEmpty) return '—';
+  return _formatShortScalar(v);
+}
+
+String? _formatTime(Object? v, {required bool isAr}) {
+  if (v == null) return '—';
+  final raw = v.toString().trim();
+  if (raw.isEmpty) return '—';
+  final formatted = isAr ? formatTimeArabic(raw) : formatTimeLatin(raw);
+  if (formatted.contains('\n') || formatted.contains('\r') || formatted.length > maxShortDiffLen) {
+    return null;
+  }
+  return formatted;
+}
+
 String? _formatChoice(
   FieldDef f,
   Object? v, {
   required bool isAr,
   String Function(String key)? tr,
+  Map<String, List<(String, String)>> dynamicChoices = const {},
 }) {
   final raw = (v ?? '').toString().trim();
   if (raw.isEmpty) return '—';
-  final scopedKey = 'opt_${f.key}_$raw';
-  final scoped = _lookup(isAr, scopedKey, tr);
-  final resolved = scoped != scopedKey
-      ? scoped
-      : () {
-          final plainKey = 'opt_$raw';
-          final plain = _lookup(isAr, plainKey, tr);
-          return plain != plainKey ? plain : raw;
-        }();
+  String? resolved;
+  if (f.dynamicOptions.isNotEmpty) {
+    final opts = dynamicChoices[f.dynamicOptions];
+    if (opts != null) {
+      for (final (value, label) in opts) {
+        if (value == raw && label.trim().isNotEmpty) {
+          resolved = label.trim();
+          break;
+        }
+      }
+    }
+  }
+  if (resolved == null) {
+    final scopedKey = 'opt_${f.key}_$raw';
+    final scoped = _lookup(isAr, scopedKey, tr);
+    if (scoped != scopedKey) {
+      resolved = scoped;
+    } else {
+      final plainKey = 'opt_$raw';
+      final plain = _lookup(isAr, plainKey, tr);
+      resolved = plain != plainKey ? plain : raw;
+    }
+  }
   if (resolved.contains('\n') || resolved.contains('\r') || resolved.length > maxShortDiffLen) {
     return null;
   }
   return resolved;
+}
+
+SaveDiffRow _rowFromFormatted(String label, String? oldStr, String? newStr) =>
+    (oldStr == null || newStr == null)
+        ? SaveDiffRow(label: label, changedOnly: true)
+        : SaveDiffRow(label: label, oldValue: oldStr, newValue: newStr);
+
+SaveDiffRow _buildFieldDiffRow(
+  FieldDef f,
+  Object? oldVal,
+  Object? newVal, {
+  required bool isAr,
+  String Function(String key)? tr,
+  Map<String, List<(String, String)>> dynamicChoices = const {},
+}) {
+  final rawLabel = (isAr ? f.labelAr : f.labelEn).trim();
+  final label = rawLabel.isEmpty ? f.key : rawLabel;
+
+  if (f.type == FieldType.boolean) {
+    final (onKey, offKey) = _boolKeysFor(f.key);
+    final oldStr = oldVal is bool ? _lookup(isAr, oldVal ? onKey : offKey, tr) : '—';
+    final newStr = newVal is bool ? _lookup(isAr, newVal ? onKey : offKey, tr) : '—';
+    return SaveDiffRow(label: label, oldValue: oldStr, newValue: newStr);
+  }
+  if (f.type == FieldType.weekday) {
+    return _rowFromFormatted(label, _formatWeekday(oldVal, isAr: isAr), _formatWeekday(newVal, isAr: isAr));
+  }
+  if (f.type == FieldType.time) {
+    return _rowFromFormatted(label, _formatTime(oldVal, isAr: isAr), _formatTime(newVal, isAr: isAr));
+  }
+  if (f.type == FieldType.choice) {
+    return _rowFromFormatted(
+      label,
+      _formatChoice(f, oldVal, isAr: isAr, tr: tr, dynamicChoices: dynamicChoices),
+      _formatChoice(f, newVal, isAr: isAr, tr: tr, dynamicChoices: dynamicChoices),
+    );
+  }
+  if (f.type == FieldType.multiline ||
+      f.type == FieldType.objectList ||
+      f.type == FieldType.image ||
+      f.type == FieldType.imageList ||
+      f.type == FieldType.weekdays ||
+      f.type == FieldType.choices ||
+      f.type == FieldType.dateList) {
+    return SaveDiffRow(label: label, changedOnly: true);
+  }
+  return _rowFromFormatted(label, _formatShortScalar(oldVal), _formatShortScalar(newVal));
 }
 
 SaveDiffSummary _capRows(
@@ -115,6 +203,72 @@ SaveDiffSummary _capRows(
   );
 }
 
+const _featureFallbackStringKeys = <String, String>{
+  'sections': 'sectionsTitle',
+  'aboutMilestones': 'aboutMilestonesSwitch',
+  'englishEnabled': 'englishEnabledSwitch',
+  'homeOrder': 'homeLayout',
+  'homeHidden': 'homeLayout',
+  'heroTitleAr': 'heroTitleAr',
+  'heroTitleEn': 'heroTitleEn',
+  'heroSubtitleAr': 'heroSubtitleAr',
+  'heroSubtitleEn': 'heroSubtitleEn',
+  'heroImageUrl': 'heroImageUrl',
+  'heroMotion': 'heroMotion',
+  'heroShowAddress': 'heroShowAddress',
+  'heroSeasonTint': 'heroSeasonTint',
+  'dailyVerse': 'dailyVerseTitle',
+  'pageHeaders': 'pageHeadersTitle',
+  'bannerEnabled': 'showBanner',
+  'bannerAr': 'bannerAr',
+  'bannerEn': 'bannerEn',
+  'bannerLink': 'bannerLink',
+  'footer': 'footerTitle',
+  'imageStyles': 'imageDisplay',
+  'theme': 'themeColor',
+  'occasions': 'themeOccasionsDiff',
+  'themeColors': 'themeOccasionsDiff',
+};
+
+String _resolveFallbackKeyLabel(
+  String key, {
+  required Map<String, FieldDef> fieldsByKey,
+  required bool isAr,
+  String Function(String key)? tr,
+}) {
+  final field = fieldsByKey[key];
+  if (field != null) {
+    final label = (isAr ? field.labelAr : field.labelEn).trim();
+    if (label.isNotEmpty) return label;
+  }
+  final featureStrKey = _featureFallbackStringKeys[key];
+  if (featureStrKey != null) return _lookup(isAr, featureStrKey, tr);
+  if (adminStrings.containsKey(key)) return _lookup(isAr, key, tr);
+  return _lookup(isAr, 'confirmSaveOtherField', tr);
+}
+
+/// Builds localized fallback diff rows from [affectedKeys] when structured
+/// diffing produces no rows, resolving each key through [fields], known
+/// `settings/features` string keys, or `confirmSaveOtherField` so raw internal
+/// camelCase keys are never shown to admins.
+SaveDiffSummary buildFallbackRevertDiffRows(
+  Iterable<String> affectedKeys, {
+  List<FieldDef> fields = const [],
+  required bool isAr,
+  String Function(String key)? tr,
+  int maxRows = maxSaveDiffRows,
+}) {
+  final fieldsByKey = {for (final f in fields) f.key: f};
+  final all = [
+    for (final key in affectedKeys)
+      SaveDiffRow(
+        label: _resolveFallbackKeyLabel(key, fieldsByKey: fieldsByKey, isAr: isAr, tr: tr),
+        changedOnly: true,
+      ),
+  ];
+  return _capRows(all, maxRows);
+}
+
 /// Builds human-readable changed-field rows for a [DocEditor] form from
 /// [fields], comparing [initial] against [current].
 SaveDiffSummary buildSaveDiffRows(
@@ -123,6 +277,7 @@ SaveDiffSummary buildSaveDiffRows(
   Map<String, dynamic> current, {
   required bool isAr,
   String Function(String key)? tr,
+  Map<String, List<(String, String)>> dynamicChoices = const {},
   int maxRows = maxSaveDiffRows,
   List<SaveDiffRow> extraRows = const [],
 }) {
@@ -132,47 +287,7 @@ SaveDiffSummary buildSaveDiffRows(
     final oldVal = initial[f.key];
     final newVal = current[f.key];
     if (sameValue(oldVal, newVal)) continue;
-
-    final rawLabel = (isAr ? f.labelAr : f.labelEn).trim();
-    final label = rawLabel.isEmpty ? f.key : rawLabel;
-
-    if (f.type == FieldType.boolean) {
-      final (onKey, offKey) = _boolKeysFor(f.key);
-      final oldStr = oldVal is bool ? _lookup(isAr, oldVal ? onKey : offKey, tr) : '—';
-      final newStr = newVal is bool ? _lookup(isAr, newVal ? onKey : offKey, tr) : '—';
-      all.add(SaveDiffRow(label: label, oldValue: oldStr, newValue: newStr));
-      continue;
-    }
-
-    if (f.type == FieldType.choice) {
-      final oldStr = _formatChoice(f, oldVal, isAr: isAr, tr: tr);
-      final newStr = _formatChoice(f, newVal, isAr: isAr, tr: tr);
-      if (oldStr == null || newStr == null) {
-        all.add(SaveDiffRow(label: label, changedOnly: true));
-      } else {
-        all.add(SaveDiffRow(label: label, oldValue: oldStr, newValue: newStr));
-      }
-      continue;
-    }
-
-    if (f.type == FieldType.multiline ||
-        f.type == FieldType.objectList ||
-        f.type == FieldType.image ||
-        f.type == FieldType.imageList ||
-        f.type == FieldType.weekdays ||
-        f.type == FieldType.choices ||
-        f.type == FieldType.dateList) {
-      all.add(SaveDiffRow(label: label, changedOnly: true));
-      continue;
-    }
-
-    final oldStr = _formatShortScalar(oldVal);
-    final newStr = _formatShortScalar(newVal);
-    if (oldStr == null || newStr == null) {
-      all.add(SaveDiffRow(label: label, changedOnly: true));
-    } else {
-      all.add(SaveDiffRow(label: label, oldValue: oldStr, newValue: newStr));
-    }
+    all.add(_buildFieldDiffRow(f, oldVal, newVal, isAr: isAr, tr: tr, dynamicChoices: dynamicChoices));
   }
   return _capRows(all, maxRows, extraRows: extraRows);
 }

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/media_repository.dart';
+import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/domain/revisions.dart';
@@ -13,6 +14,7 @@ import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/appearance_editor.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
+import 'package:church_portal/ui/admin/features_doc_shell.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:church_portal/ui/admin/pending_delete.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -489,7 +491,13 @@ void main() {
       final diffList = find.byKey(const ValueKey('save-diff-list'));
       expect(diffList, findsOneWidget);
       expect(find.byKey(const ValueKey('revert-meta-line')), findsOneWidget);
-      expect(find.descendant(of: diffList, matching: find.text('القداس المعدل ← القداس الأول')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: diffList,
+          matching: find.text('${firstStrongIsolate('القداس المعدل')} ← ${firstStrongIsolate('القداس الأول')}'),
+        ),
+        findsOneWidget,
+      );
 
       // Cancel does not revert
       await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
@@ -511,7 +519,10 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('editor-revert-last-save')));
       await tester.tap(find.byKey(const Key('editor-revert-last-save')));
       await tester.pumpAndSettle();
-      expect(find.text('القداس الأول ← القداس المعدل'), findsOneWidget);
+      expect(
+        find.text('${firstStrongIsolate('القداس الأول')} ← ${firstStrongIsolate('القداس المعدل')}'),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
       expect(repo.docs['liturgies/sun-1']!['nameAr'], 'القداس المعدل');
@@ -740,7 +751,10 @@ void main() {
       expect(revertBtn, findsOneWidget);
       await tester.tap(revertBtn);
       await tester.pumpAndSettle();
-      expect(find.text('كحلي ← الساعة الذهبية (الافتراضي)'), findsOneWidget);
+      expect(
+        find.text('${firstStrongIsolate('كحلي')} ← ${firstStrongIsolate('الساعة الذهبية (الافتراضي)')}'),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
 
@@ -797,7 +811,10 @@ void main() {
       await tester.ensureVisible(revertBtn);
       await tester.tap(revertBtn);
       await tester.pumpAndSettle();
-      expect(find.text('كنيسة جديدة ← كنيسة قديمة'), findsOneWidget);
+      expect(
+        find.text('${firstStrongIsolate('كنيسة جديدة')} ← ${firstStrongIsolate('كنيسة قديمة')}'),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
 
@@ -1195,6 +1212,223 @@ void main() {
 
       expect(repo.docs['pages/p-1']!['titleAr'], 'تعديل متزامن أثناء التأكيد');
       expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
+    });
+
+    testWidgets('FeaturesDocShell._handleRevert shows heroImageUrl diff and never leaks raw camelCase fallback keys',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repo = _RevisionAdminBackend(
+        initialDocs: {
+          'settings/features': {
+            'heroTitleAr': 'عنوان ثابت',
+            'heroImageUrl': 'https://ex.co/new.jpg',
+            'updatedAt': DateTime.utc(2026, 11, 20, 8, 0),
+          },
+        },
+        initialRevisions: {
+          'settings__features': AdminRevision(
+            collection: 'settings',
+            docId: 'features',
+            docPath: 'settings/features',
+            previous: const {
+              'heroTitleAr': 'عنوان ثابت',
+              'heroImageUrl': 'https://ex.co/old.jpg',
+            },
+            savedAt: DateTime.utc(2026, 11, 20, 8, 0),
+            savedBy: 'admin@church.org',
+          ),
+        },
+      );
+
+      Widget buildShell(Key key, Set<String> allowedKeys) => Scaffold(
+            body: FeaturesDocShell<State<StatefulWidget>>(
+              key: key,
+              repo: repo,
+              allowedKeys: allowedKeys,
+              isOwner: true,
+              builder: (
+                ctx, {
+                required editorKey,
+                required initial,
+                required exists,
+                required updatedAt,
+                required updatedBy,
+                required canRevert,
+                required reverting,
+                required onRevert,
+                required onSave,
+                required onClean,
+              }) =>
+                  canRevert
+                      ? TextButton(
+                          key: const Key('editor-revert-last-save'),
+                          onPressed: onRevert,
+                          child: const Text('Revert'),
+                        )
+                      : const SizedBox.shrink(),
+            ),
+          );
+
+      await tester.pumpWidget(wrap(buildShell(const ValueKey('shell-hero'), const {'heroTitleAr', 'heroImageUrl'})));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('editor-revert-last-save')));
+      await tester.pumpAndSettle();
+
+      final diffList = find.byKey(const ValueKey('save-diff-list'));
+      expect(diffList, findsOneWidget);
+      expect(find.descendant(of: diffList, matching: find.text(adminStrings['heroImageUrl']![0])), findsOneWidget);
+      expect(
+        find.descendant(
+          of: diffList,
+          matching: find.text('${firstStrongIsolate('https://ex.co/new.jpg')} ← ${firstStrongIsolate('https://ex.co/old.jpg')}'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('heroImageUrl'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
+      await tester.pumpAndSettle();
+
+      // Unmapped fallback key in FeaturesDocShell must render localized generic label, never raw camelCase.
+      repo.revisions['settings__features'] = AdminRevision(
+        collection: 'settings',
+        docId: 'features',
+        docPath: 'settings/features',
+        previous: const {'heroTitleAr': 'عنوان ثابت'},
+        removedKeys: const ['legacyHiddenCamelKey'],
+        savedAt: DateTime.utc(2026, 11, 20, 8, 5),
+        savedBy: 'admin@church.org',
+      );
+      await tester.pumpWidget(
+        wrap(buildShell(const ValueKey('shell-fallback'), const {'heroTitleAr', 'legacyHiddenCamelKey'})),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('editor-revert-last-save')));
+      await tester.pumpAndSettle();
+
+      expect(find.descendant(of: diffList, matching: find.text(adminStrings['heroTitleAr']![0])), findsOneWidget);
+      expect(find.descendant(of: diffList, matching: find.text(adminStrings['confirmSaveOtherField']![0])), findsOneWidget);
+      expect(find.textContaining('legacyHiddenCamelKey'), findsNothing);
+    });
+
+    testWidgets('DocEditor._handleRevert formats weekday/time/dynamic choices and hides raw camelCase fallback keys',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final litDef = collectionById('liturgies')!;
+      final repo = _RevisionAdminBackend(
+        initialCollections: {
+          'liturgies': [
+            AdminDoc('sun-1', {
+              'type': 'mass',
+              'nameAr': 'القداس الأول',
+              'weekday': 5,
+              'start': '18:00',
+              'venue': 'chapel',
+              'visible': true,
+              'sample': false,
+              'order': 10,
+              'deletedAt': null,
+              'updatedAt': DateTime.utc(2026, 11, 20, 8, 0),
+            }),
+          ],
+        },
+        initialRevisions: {
+          'liturgies__sun-1': AdminRevision(
+            collection: 'liturgies',
+            docId: 'sun-1',
+            docPath: 'liturgies/sun-1',
+            previous: const {'weekday': 7, 'start': '07:00', 'venue': 'main'},
+            savedAt: DateTime.utc(2026, 11, 20, 8, 0),
+            savedBy: 'admin@church.org',
+          ),
+        },
+      );
+
+      await tester.pumpWidget(wrap(
+        DocEditor(
+          title: 'تعديل قداس',
+          def: litDef,
+          fields: litDef.fields,
+          docId: 'sun-1',
+          data: repo.docs['liturgies/sun-1'],
+          repo: repo,
+          dynamicChoices: const {
+            'venues': [('main', 'الكنيسة الكبرى'), ('chapel', 'كنيسة الملاك')],
+          },
+          popOnSave: false,
+          onSave: (data) async => repo.save('liturgies', 'sun-1', data),
+          onSaveFresh: (data, expected) => repo.saveFresh('liturgies', 'sun-1', data, expectedUpdatedAt: expected),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('editor-revert-last-save')));
+      await tester.tap(find.byKey(const Key('editor-revert-last-save')));
+      await tester.pumpAndSettle();
+
+      final diffList = find.byKey(const ValueKey('save-diff-list'));
+      expect(
+        find.descendant(
+          of: diffList,
+          matching: find.text('${firstStrongIsolate('الجمعة')} ← ${firstStrongIsolate('الأحد')}'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: diffList,
+          matching: find.text('${firstStrongIsolate('06:00 م')} ← ${firstStrongIsolate('07:00 ص')}'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: diffList,
+          matching: find.text('${firstStrongIsolate('كنيسة الملاك')} ← ${firstStrongIsolate('الكنيسة الكبرى')}'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
+      await tester.pumpAndSettle();
+
+      // Unmapped fallback key in DocEditor must render localized confirmSaveOtherField, never raw camelCase.
+      repo.revisions['liturgies__sun-1'] = AdminRevision(
+        collection: 'liturgies',
+        docId: 'sun-1',
+        docPath: 'liturgies/sun-1',
+        previous: const {'unknownInternalKey': 'v1'},
+        savedAt: DateTime.utc(2026, 11, 20, 8, 5),
+        savedBy: 'admin@church.org',
+      );
+      await tester.pumpWidget(wrap(
+        DocEditor(
+          key: const ValueKey('doc-fallback'),
+          title: 'تعديل قداس',
+          def: litDef,
+          fields: litDef.fields,
+          docId: 'sun-1',
+          data: repo.docs['liturgies/sun-1'],
+          repo: repo,
+          popOnSave: false,
+          onSave: (data) async => repo.save('liturgies', 'sun-1', data),
+          onSaveFresh: (data, expected) => repo.saveFresh('liturgies', 'sun-1', data, expectedUpdatedAt: expected),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('editor-revert-last-save')));
+      await tester.tap(find.byKey(const Key('editor-revert-last-save')));
+      await tester.pumpAndSettle();
+
+      expect(find.descendant(of: diffList, matching: find.text(adminStrings['confirmSaveOtherField']![0])), findsOneWidget);
+      expect(find.textContaining('unknownInternalKey'), findsNothing);
     });
   });
 }

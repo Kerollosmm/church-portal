@@ -1,9 +1,11 @@
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
+import 'package:church_portal/ui/admin/confirm_named.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:church_portal/ui/admin/save_diff.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -155,6 +157,116 @@ void main() {
       expect(diff.rows.last.label, 'Staged seasonal live stream');
       expect(diff.rows.last.newValue, 'Cleared');
     });
+
+    test('formats FieldType.weekday and FieldType.time in Arabic and English with dash for null/empty', () {
+      final litFields = collectionById('liturgies')!.fields;
+      final initial = <String, dynamic>{
+        'weekday': 7,
+        'start': '07:00',
+        'end': '',
+      };
+      final current = <String, dynamic>{
+        'weekday': 5,
+        'start': '18:00',
+        'end': '20:30',
+      };
+
+      final ar = buildSaveDiffRows(litFields, initial, current, isAr: true);
+      final arByLabel = {for (final r in ar.rows) r.label: r};
+      expect(arByLabel['يوم الأسبوع (للجدول الأسبوعي)']?.oldValue, 'الأحد');
+      expect(arByLabel['يوم الأسبوع (للجدول الأسبوعي)']?.newValue, 'الجمعة');
+      expect(arByLabel['من']?.oldValue, '07:00 ص');
+      expect(arByLabel['من']?.newValue, '06:00 م');
+      expect(arByLabel['إلى']?.oldValue, '—');
+      expect(arByLabel['إلى']?.newValue, '08:30 م');
+
+      final en = buildSaveDiffRows(litFields, initial, current, isAr: false);
+      final enByLabel = {for (final r in en.rows) r.label: r};
+      expect(enByLabel['Weekday (weekly schedule)']?.oldValue, 'Sunday');
+      expect(enByLabel['Weekday (weekly schedule)']?.newValue, 'Friday');
+      expect(enByLabel['From']?.oldValue, '07:00 AM');
+      expect(enByLabel['From']?.newValue, '06:00 PM');
+      expect(enByLabel['To']?.oldValue, '—');
+      expect(enByLabel['To']?.newValue, '08:30 PM');
+
+      final cleared = buildSaveDiffRows(
+        litFields,
+        {'weekday': 5, 'start': '18:00'},
+        {'weekday': null, 'start': null},
+        isAr: true,
+      );
+      expect(cleared.rows[0].oldValue, 'الجمعة');
+      expect(cleared.rows[0].newValue, '—');
+      expect(cleared.rows[1].oldValue, '06:00 م');
+      expect(cleared.rows[1].newValue, '—');
+    });
+
+    test('formats dynamic FieldType.choice (venue, audience, categoryId) and falls back to static adminStrings', () {
+      final litFields = collectionById('liturgies')!.fields;
+      final dynamicChoices = <String, List<(String, String)>>{
+        'venues': [('main', 'الكنيسة الكبرى'), ('chapel', 'كنيسة الملاك')],
+        'audiences': [('youth', 'الشباب'), ('all', 'للجميع')],
+        'categories': [('cat-donations', 'التبرعات'), ('cat-youth', 'خدمة الشباب')],
+      };
+
+      final litDiff = buildSaveDiffRows(
+        litFields,
+        {'venue': 'main', 'audience': 'youth'},
+        {'venue': 'chapel', 'audience': 'all'},
+        isAr: true,
+        dynamicChoices: dynamicChoices,
+      );
+      expect(litDiff.rows.map((r) => (r.oldValue, r.newValue)).toList(), [
+        ('الكنيسة الكبرى', 'كنيسة الملاك'),
+        ('الشباب', 'للجميع'),
+      ]);
+
+      final pagesFields = collectionById('pages')!.fields;
+      final pageDiff = buildSaveDiffRows(
+        pagesFields,
+        {'categoryId': 'cat-donations'},
+        {'categoryId': 'cat-youth'},
+        isAr: true,
+        dynamicChoices: dynamicChoices,
+      );
+      expect(pageDiff.rows.single.oldValue, 'التبرعات');
+      expect(pageDiff.rows.single.newValue, 'خدمة الشباب');
+
+      // Falls back to static adminStrings when dynamic option is not in dynamicChoices.
+      final fallbackDiff = buildSaveDiffRows(
+        pagesFields,
+        {'placement': 'link'},
+        {'placement': 'nav'},
+        isAr: false,
+      );
+      expect(fallbackDiff.rows.single.oldValue, adminStrings['opt_placement_link']![1]);
+      expect(fallbackDiff.rows.single.newValue, adminStrings['opt_placement_nav']![1]);
+    });
+
+    test('buildFallbackRevertDiffRows resolves FieldDef, feature keys, and maps unknown camelCase to confirmSaveOtherField',
+        () {
+      final ar = buildFallbackRevertDiffRows(
+        ['nameAr', 'heroImageUrl', 'bannerEnabled', 'internalSecretFlag'],
+        fields: churchInfoDoc.fields,
+        isAr: true,
+      );
+      expect(ar.rows.map((r) => r.label).toList(), [
+        'اسم الكنيسة (عربي)',
+        adminStrings['heroImageUrl']![0],
+        adminStrings['showBanner']![0],
+        adminStrings['confirmSaveOtherField']![0],
+      ]);
+      expect(ar.rows.every((r) => r.changedOnly), isTrue);
+
+      final en = buildFallbackRevertDiffRows(
+        ['heroImageUrl', 'unknownCamelKey'],
+        isAr: false,
+      );
+      expect(en.rows.map((r) => r.label).toList(), [
+        adminStrings['heroImageUrl']![1],
+        adminStrings['confirmSaveOtherField']![1],
+      ]);
+    });
   });
 
   group('buildFeaturesSaveDiffRows unit tests', () {
@@ -237,7 +349,10 @@ void main() {
       expect(diffList, findsOneWidget);
       expect(find.text('Confirm saving changes'), findsOneWidget);
       expect(find.descendant(of: diffList, matching: find.text('Hero motion & video')), findsOneWidget);
-      expect(find.descendant(of: diffList, matching: find.text('Enabled → Off')), findsOneWidget);
+      expect(
+        find.descendant(of: diffList, matching: find.text('${firstStrongIsolate('Enabled')} → ${firstStrongIsolate('Off')}')),
+        findsOneWidget,
+      );
 
       // Tap targets meet 48x48 dp accessibility minimum.
       expect(tester.getSize(find.byKey(const ValueKey('confirm-cancel'))).height, greaterThanOrEqualTo(48));
@@ -276,7 +391,10 @@ void main() {
       final diffList = find.byKey(const ValueKey('save-diff-list'));
       expect(diffList, findsOneWidget);
       expect(find.descendant(of: diffList, matching: find.text('Live-stream banner')), findsOneWidget);
-      expect(find.descendant(of: diffList, matching: find.text('Off → Enabled')), findsOneWidget);
+      expect(
+        find.descendant(of: diffList, matching: find.text('${firstStrongIsolate('Off')} → ${firstStrongIsolate('Enabled')}')),
+        findsOneWidget,
+      );
 
       await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
       await tester.pumpAndSettle();
@@ -356,7 +474,13 @@ void main() {
       final diffList = find.byKey(const ValueKey('save-diff-list'));
       expect(diffList, findsOneWidget);
       expect(find.descendant(of: diffList, matching: find.text('Church name (Arabic)')), findsOneWidget);
-      expect(find.descendant(of: diffList, matching: find.text('كنيسة قديمة → كنيسة جديدة')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: diffList,
+          matching: find.text('${firstStrongIsolate('كنيسة قديمة')} → ${firstStrongIsolate('كنيسة جديدة')}'),
+        ),
+        findsOneWidget,
+      );
 
       await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
       await tester.pumpAndSettle();
@@ -392,6 +516,77 @@ void main() {
       expect(find.byKey(const ValueKey('save-diff-list')), findsOneWidget);
       expect(find.byKey(const ValueKey('save-diff-more')), findsOneWidget);
       expect(find.text('and 2 more'), findsOneWidget);
+    });
+
+    testWidgets('confirmSaveDiff wraps values with FSI/PDI in RTL and uses localized confirmSaveFromTo Semantics',
+        (tester) async {
+      const diff = SaveDiffSummary(
+        rows: [
+          SaveDiffRow(label: 'الساعة الثابتة', oldValue: '06:00 م', newValue: '07:00 م'),
+          SaveDiffRow(label: 'اسم الكنيسة (إنجليزي)', oldValue: 'Old Church', newValue: 'New Church'),
+          SaveDiffRow(label: 'صورة الواجهة (رابط)', oldValue: 'https://ex.co/a.jpg', newValue: 'https://ex.co/b.jpg'),
+          SaveDiffRow(label: 'اسم الكنيسة (عربي)', oldValue: 'كنيسة قديمة', newValue: 'كنيسة جديدة'),
+        ],
+      );
+
+      await tester.pumpWidget(_wrap(
+        Scaffold(
+          body: Builder(
+            builder: (ctx) => TextButton(
+              key: const ValueKey('open-rtl-diff'),
+              onPressed: () => confirmSaveDiff(ctx, diff),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.tap(find.byKey(const ValueKey('open-rtl-diff')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('\u206806:00 م\u2069 ← \u206807:00 م\u2069'), findsOneWidget);
+      expect(find.text('\u2068Old Church\u2069 ← \u2068New Church\u2069'), findsOneWidget);
+      expect(find.text('\u2068https://ex.co/a.jpg\u2069 ← \u2068https://ex.co/b.jpg\u2069'), findsOneWidget);
+      expect(find.text('\u2068كنيسة قديمة\u2069 ← \u2068كنيسة جديدة\u2069'), findsOneWidget);
+
+      final semanticsWidgets = tester.widgetList<Semantics>(
+        find.descendant(of: find.byKey(const ValueKey('save-diff-list')), matching: find.byType(Semantics)),
+      );
+      final labels = semanticsWidgets.map((s) => s.properties.label).whereType<String>().toList();
+      expect(labels, contains('الساعة الثابتة: من 06:00 م إلى 07:00 م'));
+      expect(labels, contains('اسم الكنيسة (إنجليزي): من Old Church إلى New Church'));
+      expect(labels.any((l) => l.contains('->')), isFalse);
+    });
+
+    testWidgets('confirmSaveDiff uses English confirmSaveFromTo Semantics without literal ->', (tester) async {
+      const diff = SaveDiffSummary(
+        rows: [
+          SaveDiffRow(label: 'Fixed time', oldValue: '06:00 PM', newValue: '07:00 PM'),
+        ],
+      );
+
+      await tester.pumpWidget(_wrap(
+        Scaffold(
+          body: Builder(
+            builder: (ctx) => TextButton(
+              key: const ValueKey('open-en-diff'),
+              onPressed: () => confirmSaveDiff(ctx, diff),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+        locale: const Locale('en'),
+      ));
+      await tester.tap(find.byKey(const ValueKey('open-en-diff')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('\u206806:00 PM\u2069 → \u206807:00 PM\u2069'), findsOneWidget);
+      final semanticsWidgets = tester.widgetList<Semantics>(
+        find.descendant(of: find.byKey(const ValueKey('save-diff-list')), matching: find.byType(Semantics)),
+      );
+      final labels = semanticsWidgets.map((s) => s.properties.label).whereType<String>().toList();
+      expect(labels, contains('Fixed time: from 06:00 PM to 07:00 PM'));
+      expect(labels.any((l) => l.contains('->')), isFalse);
     });
   });
 }
