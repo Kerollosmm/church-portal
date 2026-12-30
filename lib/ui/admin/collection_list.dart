@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -285,10 +284,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   bool _englishEnabled = true;
   FeatureSettings _features = const FeatureSettings();
   bool _openingEditor = false;
-  bool _selectionMode = false;
-  final Set<String> _selectedIds = {};
-  bool _bulkBusy = false;
-  final FocusNode _selectAllFocusNode = FocusNode();
+  late final AdminSelectionController _selection = AdminSelectionController(
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+    isMounted: () => mounted,
+    isBlocked: () => _actionGuard.isAnyBusy,
+  );
   static const _maxScheduleRefreshDelay = Duration(hours: 24);
   Timer? _undoTapShieldTimer;
   Timer? _scheduleTimer;
@@ -330,7 +332,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   bool _isShareDisabled(String collection, String id) =>
-      _bulkBusy || _isDeleteDisabled(collection, id) || _actionGuard.isBusy;
+      _selection.busy || _isDeleteDisabled(collection, id) || _actionGuard.isBusy;
 
   Future<List<AdminDoc>?> _readSeasonLiturgiesOrNotify(
     AdminDoc d, {
@@ -546,9 +548,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _donationsLoaded = false;
       _lastDonationDocs = const [];
       _hasDonationDoc.value = true;
-      _selectionMode = false;
-      _selectedIds.clear();
-      _bulkBusy = false;
+      _selection.reset();
       _undo.clearTransitionState();
       _togglingVisibility.clear();
       _restoringTrashKeys.clear();
@@ -579,9 +579,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _filter = ListFilter.all;
       _clearDeletedStreams();
       _priestFilter = PriestStatusFilter.all;
-      _selectionMode = false;
-      _selectedIds.clear();
-      _bulkBusy = false;
+      _selection.reset();
     }
   }
 
@@ -623,10 +621,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           _deletedEntriesStream ??= widget.repo.watchDeleted('entries', limit: _deletedLimit);
           _deletedPagesStream ??= widget.repo.watchDeleted('pages', limit: _deletedLimit);
         }
-        if (_selectionMode) {
-          _selectionMode = false;
-          _selectedIds.clear();
-        }
+        if (_selection.active) _selection.reset();
       } else {
         _clearDeletedStreams();
       }
@@ -654,9 +649,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _donationsLoaded = false;
       _lastDonationDocs = const [];
       _hasDonationDoc.value = true;
-      _selectionMode = false;
-      _selectedIds.clear();
-      _bulkBusy = false;
+      _selection.reset();
       _undo.clearTransitionState();
       _togglingVisibility.clear();
       _restoringTrashKeys.clear();
@@ -684,7 +677,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     _cancelScheduleTimer();
     _featuresSub?.cancel();
     _hasDonationDoc.dispose();
-    _selectAllFocusNode.dispose();
+    _selection.dispose();
     _undo.dispose();
     _search.dispose();
     super.dispose();
@@ -802,7 +795,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       );
 
   Widget? _buildHeaderAddAction(BuildContext context) {
-    if (_selectionMode || _filter == ListFilter.deleted) return null;
+    if (_selection.active || _filter == ListFilter.deleted) return null;
     if (def.name == 'donations') {
       return ValueListenableBuilder<bool>(
         valueListenable: _hasDonationDoc,
@@ -1092,66 +1085,59 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final canLoadMoreCategories =
         rawCategoryDocCount >= _activeLimit || rawEntries.length >= _activeLimit || rawPages.length >= _activeLimit;
     final canReorder =
-        !_selectionMode && def.orderable && !hasFilter && shownCats.length > 1 && !canLoadMoreCategories;
+        !_selection.active && def.orderable && !hasFilter && shownCats.length > 1 && !canLoadMoreCategories;
     _lastCategoryHasContent = {
       for (final c in visible)
         c.id: !emptyCatIds.contains(c.id) ? true : (canLoadMoreCategories ? null : false),
     };
-    return CallbackShortcuts(
-      bindings: {if (_selectionMode) const SingleActivator(LogicalKeyboardKey.escape): _exitSelectionMode},
-      child: Focus(
-        child: Column(
-          children: [
-            if (_selectionMode) _selectionBar(context, shownCats),
-            Expanded(
-              child: AdminCenteredScrollView(
-                maxWidth: _pageMaxWidth,
-                slivers: [
-                  _headerSliver(context),
-                  SliverToBoxAdapter(
-                    child: _toolbar(
-                      context,
-                      visible.length + builtInWithPages,
-                      shownCats.length + shownBuiltIns.length,
-                      canReorder,
-                      showUnconfirmed: entriesDef.hasSample,
-                      hasItems: shownCats.isNotEmpty,
-                    ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: _categoriesBody(
-                      context,
-                      entriesDef: entriesDef,
-                      pagesDef: pagesDef,
-                      allVisibleCats: visible,
-                      shownCats: shownCats,
-                      entriesByCat: entriesByCat,
-                      allEntriesByCat: allEntriesByCat,
-                      sectionPagesByCat: sectionPagesByCat,
-                      allSectionPagesByCat: allSectionPagesByCat,
-                      shownBuiltIns: shownBuiltIns,
-                      hasAnyBuiltInPages: hasAnyBuiltInPages,
-                      hasFilter: hasFilter,
-                      unassigned: unassigned,
-                      unassignedPages: unassignedPages,
-                      canReorder: canReorder,
-                      emptyCatIds: emptyCatIds,
-                      categoryChildrenCapped: canLoadMoreCategories,
-                    ),
-                  ),
-                  if (canLoadMoreCategories)
-                    SliverToBoxAdapter(
-                      child: _loadMoreFooter(
-                        context,
-                        buttonKey: const Key('collection-load-more'),
-                        onPressed: _loadMoreActive,
-                      ),
-                    ),
-                ],
+    return BulkSelectionShell(
+      active: _selection.active,
+      onExit: _selection.exit,
+      bar: _selection.active ? _selectionBar(context, shownCats) : null,
+      child: AdminCenteredScrollView(
+        maxWidth: _pageMaxWidth,
+        slivers: [
+          _headerSliver(context),
+          SliverToBoxAdapter(
+            child: _toolbar(
+              context,
+              visible.length + builtInWithPages,
+              shownCats.length + shownBuiltIns.length,
+              canReorder,
+              showUnconfirmed: entriesDef.hasSample,
+              hasItems: shownCats.isNotEmpty,
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: _categoriesBody(
+              context,
+              entriesDef: entriesDef,
+              pagesDef: pagesDef,
+              allVisibleCats: visible,
+              shownCats: shownCats,
+              entriesByCat: entriesByCat,
+              allEntriesByCat: allEntriesByCat,
+              sectionPagesByCat: sectionPagesByCat,
+              allSectionPagesByCat: allSectionPagesByCat,
+              shownBuiltIns: shownBuiltIns,
+              hasAnyBuiltInPages: hasAnyBuiltInPages,
+              hasFilter: hasFilter,
+              unassigned: unassigned,
+              unassignedPages: unassignedPages,
+              canReorder: canReorder,
+              emptyCatIds: emptyCatIds,
+              categoryChildrenCapped: canLoadMoreCategories,
+            ),
+          ),
+          if (canLoadMoreCategories)
+            SliverToBoxAdapter(
+              child: _loadMoreFooter(
+                context,
+                buttonKey: const Key('collection-load-more'),
+                onPressed: _loadMoreActive,
               ),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -1206,73 +1192,66 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final nowUtc = _now().toUtc();
     _syncScheduleTimer(nearestAdminScheduleBoundaryUtc(def.name, visible, nowUtc, features: _features), nowUtc);
     final canLoadMore = rawSnapshot.docs.length >= _activeLimit;
-    final canReorder = !_selectionMode &&
+    final canReorder = !_selection.active &&
         def.orderable &&
         _search.text.trim().isEmpty &&
         !canLoadMore &&
         _filter == ListFilter.all &&
         docs.length > 1;
     final bottomPad = _listBottomPadding(context);
-    return CallbackShortcuts(
-      bindings: {if (_selectionMode) const SingleActivator(LogicalKeyboardKey.escape): _exitSelectionMode},
-      child: Focus(
-        child: Column(
-          children: [
-            if (_selectionMode) _selectionBar(context, docs),
-            Expanded(
-              child: AdminCenteredScrollView(
-                maxWidth: _pageMaxWidth,
-                slivers: [
-                  _headerSliver(context),
-                  SliverToBoxAdapter(
-                    child: _toolbar(context, visible.length, docs.length, canReorder, hasItems: docs.isNotEmpty),
-                  ),
-                  if (docs.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Center(
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(12, 24, 12, bottomPad),
-                          child: Column(mainAxisSize: MainAxisSize.min, children: [
-                            Text(context.tr(visible.isEmpty ? 'noItems' : 'noMatches')),
-                            if (canLoadMore)
-                              _loadMoreFooter(
-                                context,
-                                buttonKey: const Key('collection-load-more'),
-                                onPressed: _loadMoreActive,
-                              ),
-                          ]),
-                        ),
-                      ),
-                    )
-                  else if (canReorder)
-                    SliverToBoxAdapter(
-                      child: ReorderableListView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        buildDefaultDragHandles: false,
-                        padding: EdgeInsets.fromLTRB(12, 4, 12, canLoadMore ? 8 : bottomPad),
-                        itemCount: docs.length,
-                        onReorderItem: (from, to) => _reorder(context, docs, from, to),
-                        itemBuilder: (context, i) => _tile(context, docs[i], dragIndex: i, docs: docs),
-                      ),
-                    )
-                  else
-                    _buildResponsiveDocsSliver(docs, canLoadMore ? 8 : bottomPad),
-                  if (docs.isNotEmpty && canLoadMore)
-                    SliverToBoxAdapter(
-                      child: _loadMoreFooter(
+    return BulkSelectionShell(
+      active: _selection.active,
+      onExit: _selection.exit,
+      bar: _selection.active ? _selectionBar(context, docs) : null,
+      child: AdminCenteredScrollView(
+        maxWidth: _pageMaxWidth,
+        slivers: [
+          _headerSliver(context),
+          SliverToBoxAdapter(
+            child: _toolbar(context, visible.length, docs.length, canReorder, hasItems: docs.isNotEmpty),
+          ),
+          if (docs.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(12, 24, 12, bottomPad),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(context.tr(visible.isEmpty ? 'noItems' : 'noMatches')),
+                    if (canLoadMore)
+                      _loadMoreFooter(
                         context,
                         buttonKey: const Key('collection-load-more'),
                         onPressed: _loadMoreActive,
-                        bottomPadding: bottomPad,
                       ),
-                    ),
-                ],
+                  ]),
+                ),
+              ),
+            )
+          else if (canReorder)
+            SliverToBoxAdapter(
+              child: ReorderableListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                buildDefaultDragHandles: false,
+                padding: EdgeInsets.fromLTRB(12, 4, 12, canLoadMore ? 8 : bottomPad),
+                itemCount: docs.length,
+                onReorderItem: (from, to) => _reorder(context, docs, from, to),
+                itemBuilder: (context, i) => _tile(context, docs[i], dragIndex: i, docs: docs),
+              ),
+            )
+          else
+            _buildResponsiveDocsSliver(docs, canLoadMore ? 8 : bottomPad),
+          if (docs.isNotEmpty && canLoadMore)
+            SliverToBoxAdapter(
+              child: _loadMoreFooter(
+                context,
+                buttonKey: const Key('collection-load-more'),
+                onPressed: _loadMoreActive,
+                bottomPadding: bottomPad,
               ),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -1523,32 +1502,20 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           horizontalSpacing: 4,
           verticalSpacing: 8,
           children: [
-            TextField(
-              key: const Key('admin-search'),
+            AdminSearchField(
+              fieldKey: const Key('admin-search'),
               controller: _search,
               onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                isDense: true,
-                prefixIcon: const Icon(Icons.search),
-                hintText: context.tr('searchHint'),
-                suffixIcon: _search.text.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: context.tr('clearSearch'),
-                        icon: const Icon(Icons.clear),
-                        onPressed: () => setState(_search.clear),
-                      ),
-              ),
             ),
             Wrap(
               spacing: 4,
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (!_selectionMode)
+                if (!_selection.active)
                   BulkSelectButton(
                     key: const Key('admin-selectMode'),
-                    onPressed: hasItems ? _enterSelectionMode : null,
+                    onPressed: hasItems ? _selection.enter : null,
                   ),
                 // The public page that shows this collection (CollectionDef.publicPath).
                 if (def.name == 'liturgies')
@@ -2048,19 +2015,19 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final bool? categoryHasContent =
         !isEmptyHidden ? true : (categoryChildrenCapped ? null : false);
     final openItem = itemPath == null ? null : _openOnSiteButton(context, d, itemPath);
-    final selected = _selectionMode && _selectedIds.contains(d.id);
+    final selected = _selection.isSelected(d.id);
     return Card(
       key: ValueKey(d.id),
       margin: const EdgeInsets.only(bottom: 10),
       color: muted ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _splitActionRow(
-          leading: _selectionMode
+          leading: _selection.active
               ? BulkRowCheckbox(
                   key: ValueKey('select-${d.id}'),
                   value: selected,
                   semanticLabel: context.tr('selectItemLabel', {'n': _title(d)}),
-                  onChanged: _bulkBusy ? null : (_) => _toggleSelected(d.id),
+                  onChanged: _selection.busy ? null : (_) => _selection.toggle(d.id),
                 )
               : (dragIndex != null
                   ? ReorderableDragStartListener(index: dragIndex, child: const Icon(Icons.drag_indicator))
@@ -2085,11 +2052,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               updatedBy: d.updatedBy,
               nowCairo: _now(),
             ),
-            if (!_selectionMode && narrow && moves.isNotEmpty) Wrap(children: moves),
+            if (!_selection.active && narrow && moves.isNotEmpty) Wrap(children: moves),
           ]),
-          onTap: _selectionMode ? () => _toggleSelected(d.id) : () => _openEditor(context, d),
-          onLongPress: _selectionMode ? null : () => _enterSelectionMode(initialId: d.id),
-          trailing: _selectionMode
+          onTap: _selection.active ? () => _selection.toggle(d.id) : () => _openEditor(context, d),
+          onLongPress: _selection.active ? null : () => _selection.enter(initialId: d.id),
+          trailing: _selection.active
               ? null
               : Row(mainAxisSize: MainAxisSize.min, children: [
                   if (!narrow) ...moves,
@@ -2111,7 +2078,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               context,
               entriesDef,
               entries[i],
-              index: (!hasFilter && !_selectionMode && entries.length > 1) ? i : null,
+              index: (!hasFilter && !_selection.active && entries.length > 1) ? i : null,
               siblings: entries,
               parentHidden: hidden,
             ),
@@ -2120,12 +2087,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               context,
               pagesDef,
               sectionPages[i],
-              index: (!hasFilter && !_selectionMode && sectionPages.length > 1) ? i : null,
+              index: (!hasFilter && !_selection.active && sectionPages.length > 1) ? i : null,
               siblings: sectionPages,
               parentHidden: hidden,
             ),
         ],
-        if (!_selectionMode)
+        if (!_selection.active)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
             child: Wrap(
@@ -2155,7 +2122,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                         key: ValueKey('retryCategoryRestore-${d.id}'),
                         onPressed: (_restoringTrashKeys.contains(_visKey(def.name, d.id)) ||
                                 _actionGuard.isKeyBusy(_visKey(def.name, d.id)) ||
-                                _bulkBusy)
+                                _selection.busy)
                             ? null
                             : () => _retryCategoryChildrenRestore(d),
                         icon: const Icon(Icons.refresh, size: 18),
@@ -2276,7 +2243,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     bool hasAnyPages = false,
     bool hasFilter = false,
   }) {
-    final showAddPage = _canAddFullPage && !_selectionMode;
+    final showAddPage = _canAddFullPage && !_selection.active;
     return Card(
       key: ValueKey(b.id),
       margin: const EdgeInsets.only(bottom: 10),
@@ -2309,7 +2276,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               context,
               pagesDef,
               sectionPages[i],
-              index: (!hasFilter && !_selectionMode && sectionPages.length > 1) ? i : null,
+              index: (!hasFilter && !_selection.active && sectionPages.length > 1) ? i : null,
               siblings: sectionPages,
             ),
         Padding(
@@ -2679,19 +2646,19 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     // The item's own detail page when it has one (else the toolbar's
     // "open on site" shows the collection page).
     final openItem = itemPath == null ? null : _openOnSiteButton(context, d, itemPath);
-    final selected = _selectionMode && !ownerLocked && _selectedIds.contains(d.id);
+    final selected = !ownerLocked && _selection.isSelected(d.id);
     return Card(
       key: ValueKey(d.id),
       margin: inGrid ? EdgeInsets.zero : const EdgeInsets.only(bottom: 8),
       color: muted ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _splitActionRow(
-          leading: _selectionMode
+          leading: _selection.active
               ? BulkRowCheckbox(
                   key: ValueKey('select-${d.id}'),
                   value: selected,
                   semanticLabel: context.tr('selectItemLabel', {'n': _title(d)}),
-                  onChanged: _bulkBusy || ownerLocked ? null : (_) => _toggleSelected(d.id),
+                  onChanged: _selection.busy || ownerLocked ? null : (_) => _selection.toggle(d.id),
                 )
               : (dragIndex != null && !reorderSelfLocked
                   ? ReorderableDragStartListener(index: dragIndex, child: const Icon(Icons.drag_indicator))
@@ -2737,15 +2704,15 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               nowCairo: _now(),
             ),
             // Phones: the move buttons get their own row so the title keeps its width.
-            if (!_selectionMode && narrow && moves.isNotEmpty) Wrap(children: moves),
+            if (!_selection.active && narrow && moves.isNotEmpty) Wrap(children: moves),
           ]),
-          onTap: _selectionMode
+          onTap: _selection.active
               ? () {
-                  if (!ownerLocked) _toggleSelected(d.id);
+                  if (!ownerLocked) _selection.toggle(d.id);
                 }
               : () => _openEditor(context, d),
-          onLongPress: _selectionMode || ownerLocked ? null : () => _enterSelectionMode(initialId: d.id),
-          trailing: _selectionMode
+          onLongPress: _selection.active || ownerLocked ? null : () => _selection.enter(initialId: d.id),
+          trailing: _selection.active
               ? null
               : ((!narrow && moves.isNotEmpty) || def.hasVisible
                   ? Row(mainAxisSize: MainAxisSize.min, children: [
@@ -2754,7 +2721,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     ])
                   : null),
         ),
-        if (!_selectionMode) ...[
+        if (!_selection.active) ...[
           const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 2, 8, 4),
@@ -2802,67 +2769,21 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
   }
 
-  void _enterSelectionMode({String? initialId}) {
-    setState(() {
-      _selectionMode = true;
-      _selectedIds.clear();
-      if (initialId != null) _selectedIds.add(initialId);
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _selectionMode) _selectAllFocusNode.requestFocus();
-    });
-  }
-
-  void _exitSelectionMode() {
-    if (!_selectionMode) return;
-    setState(() {
-      _selectionMode = false;
-      _selectedIds.clear();
-      _bulkBusy = false;
-    });
-  }
-
-  void _toggleSelected(String id) {
-    if (_bulkBusy || _actionGuard.isAnyBusy) return;
-    setState(() {
-      if (!_selectedIds.add(id)) {
-        _selectedIds.remove(id);
-      }
-    });
-  }
-
-  void _toggleSelectAll(List<AdminDoc> visibleList) {
-    final visibleIds = {
-      for (final d in visibleList)
-        if (!_isOwnerLockedDonationPage(def, d)) d.id,
-    };
-    final allSelected = visibleIds.isNotEmpty && visibleIds.every(_selectedIds.contains);
-    setState(() {
-      if (allSelected) {
-        _selectedIds.removeAll(visibleIds);
-      } else {
-        _selectedIds
-          ..clear()
-          ..addAll(visibleIds);
-      }
-    });
-  }
-
   Widget _selectionBar(BuildContext context, List<AdminDoc> selectableDocs) {
     final eligibleDocs = <AdminDoc>[];
     for (final d in selectableDocs) {
       if (_isOwnerLockedDonationPage(def, d)) {
-        _selectedIds.remove(d.id);
+        _selection.selectedIds.remove(d.id);
       } else {
         eligibleDocs.add(d);
       }
     }
-    final activeIds = _selectedIds.intersection({for (final d in eligibleDocs) d.id});
+    final activeIds = _selection.activeSelectedIds(eligibleDocs.map((d) => d.id));
     final selectedDocs = [
       for (final d in eligibleDocs)
         if (activeIds.contains(d.id)) d,
     ];
-    final disabled = selectedDocs.isEmpty || _bulkBusy || _actionGuard.isAnyBusy;
+    final disabled = selectedDocs.isEmpty || _selection.busy || _actionGuard.isAnyBusy;
     final btnStyle = OutlinedButton.styleFrom(
       minimumSize: const Size(48, 48),
       tapTargetSize: MaterialTapTargetSize.padded,
@@ -2870,10 +2791,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     return BulkSelectionBar(
       selectedCount: selectedDocs.length,
       totalCount: eligibleDocs.length,
-      busy: _bulkBusy,
-      selectAllFocusNode: _selectAllFocusNode,
-      onToggleSelectAll: () => _toggleSelectAll(eligibleDocs),
-      onCancel: _exitSelectionMode,
+      busy: _selection.busy,
+      selectAllFocusNode: _selection.selectAllFocusNode,
+      onToggleSelectAll: () => _selection.toggleAll(eligibleDocs.map((d) => d.id)),
+      onCancel: _selection.exit,
       actions: [
         if (def.hasVisible) ...[
           OutlinedButton.icon(
@@ -2915,7 +2836,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   Future<void> _bulkSetVisible(BuildContext context, List<AdminDoc> targets, bool visible) async {
-    if (targets.isEmpty || _bulkBusy) return;
+    if (targets.isEmpty || _selection.busy) return;
     final repo = widget.repo;
     final epoch = _screenEpoch;
     final messenger = _messenger;
@@ -2924,7 +2845,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final isAr = context.isAr;
     final keys = [for (final d in targets) _visKey(def.name, d.id)];
     setState(() {
-      _bulkBusy = true;
+      _selection.busy = true;
       for (final k in keys) {
         _optimisticVisible[k] = visible;
         _settledAtStreamSeq.remove(k);
@@ -2949,9 +2870,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             _settledAtStreamSeq[k] = curSeq;
           }
         }
-        _bulkBusy = false;
-        _selectionMode = false;
-        _selectedIds.clear();
+        _selection.reset();
       });
       _undo.showSnack(
         messenger,
@@ -2965,7 +2884,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           _optimisticVisible.remove(k);
           _settledAtStreamSeq.remove(k);
         }
-        _bulkBusy = false;
+        _selection.busy = false;
       });
       _undo.showSnack(
         messenger,
@@ -2976,14 +2895,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   Future<void> _bulkConfirmSample(BuildContext context, List<AdminDoc> targets) async {
-    if (targets.isEmpty || _bulkBusy) return;
+    if (targets.isEmpty || _selection.busy) return;
     final repo = widget.repo;
     final epoch = _screenEpoch;
     final messenger = _messenger;
     final msg = context.tr('bulkConfirmed', {'n': '${targets.length}'});
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
-    setState(() => _bulkBusy = true);
+    setState(() => _selection.busy = true);
     try {
       await batchWriteChunked(
         repo,
@@ -2993,11 +2912,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         existingOnly: true,
       );
       if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-      setState(() {
-        _bulkBusy = false;
-        _selectionMode = false;
-        _selectedIds.clear();
-      });
+      setState(_selection.reset);
       _undo.showSnack(
         messenger,
         SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
@@ -3005,7 +2920,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       );
     } catch (e) {
       if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-      setState(() => _bulkBusy = false);
+      setState(() => _selection.busy = false);
       _undo.showSnack(
         messenger,
         SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
@@ -3015,14 +2930,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   Future<void> _bulkDelete(List<AdminDoc> targets) {
-    if (targets.isEmpty || _bulkBusy) return Future.value();
+    if (targets.isEmpty || _selection.busy) return Future.value();
     if (def.name == 'categories') {
       return _bulkDeleteCategories(targets);
     }
     return _actionGuard.runExclusive(() async {
       final repo = widget.repo;
       final epoch = _screenEpoch;
-      setState(() => _bulkBusy = true);
+      setState(() => _selection.busy = true);
       try {
         final ok = await confirmNamedAction(
           context,
@@ -3046,13 +2961,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           undoAllLabel: undoAllLabel,
         );
         if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-        setState(() {
-          _selectionMode = false;
-          _selectedIds.clear();
-        });
+        setState(_selection.reset);
       } finally {
         if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
-          setState(() => _bulkBusy = false);
+          setState(() => _selection.busy = false);
         }
       }
     });
@@ -3189,7 +3101,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
         final actionLabel = context.tr('delete');
         final isAr = context.isAr;
-        setState(() => _bulkBusy = true);
+        setState(() => _selection.busy = true);
         try {
           late final List<AdminDoc> entries;
           late final List<AdminDoc> pages;
@@ -3228,13 +3140,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
           await _softDeleteCategories(targets, entries: entries, pages: pages);
           if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-          setState(() {
-            _selectionMode = false;
-            _selectedIds.clear();
-          });
+          setState(_selection.reset);
         } finally {
           if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
-            setState(() => _bulkBusy = false);
+            setState(() => _selection.busy = false);
           }
         }
       });
