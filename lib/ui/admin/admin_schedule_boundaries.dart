@@ -163,7 +163,16 @@ DateTime? nextSeasonPresetBoundaryUtc(SeasonPreset? preset, DateTime nowUtc) {
   return boundary.nearest;
 }
 
-/// Schedules a one-shot [Timer] for the next [SeasonPreset] start/end
+/// Returns the earliest future UTC transition instant (`startsAt` or `endsAt`)
+/// of a custom page relative to [nowUtc], or `null` when none remains.
+DateTime? nextPageScheduleBoundaryUtc(Map<String, dynamic> data, DateTime nowUtc) {
+  final boundary = _NearestFutureBoundary('pages', nowUtc);
+  boundary.addRawAfter(data['startsAt']);
+  boundary.addRawAtOrAfter(data['endsAt']);
+  return boundary.nearest;
+}
+
+/// Schedules a one-shot [Timer] for the next [SeasonPreset] or page schedule
 /// transition so editors refresh presentation automatically without mutating
 /// form state or marking the form dirty.
 class SeasonPresetBoundaryTimer {
@@ -180,8 +189,10 @@ class SeasonPresetBoundaryTimer {
     return _capped == isCapped;
   }
 
-  void sync(SeasonPreset? preset, DateTime nowUtc) {
-    final nextUtc = nextSeasonPresetBoundaryUtc(preset, nowUtc);
+  void sync(SeasonPreset? preset, DateTime nowUtc) =>
+      syncTarget(nextSeasonPresetBoundaryUtc(preset, nowUtc), nowUtc);
+
+  void syncTarget(DateTime? nextUtc, DateTime nowUtc) {
     if (nextUtc == null) {
       cancel();
       return;

@@ -6,6 +6,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/season_schedule_templates.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/admin_strings.dart' show registerAdminStrings;
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/notifications_admin.dart';
@@ -1365,6 +1366,7 @@ void main() {
 
   testWidgets('AdminWhatsAppShareSheet renders new Arabic/English warnings and disables actions when blockSharing is true',
       (tester) async {
+    registerAdminStrings();
     final nowCairo = CairoTime.at(2026, 12, 15, 12 * 60);
     final futureStart = CairoTime.at(2026, 12, 20, 8 * 60).toUtc();
 
@@ -1417,6 +1419,112 @@ void main() {
     expect(find.textContaining('currently empty with no visible items'), findsOneWidget);
     expect(tester.widget<OutlinedButton>(find.byKey(const Key('wa-sheet-copy-btn'))).onPressed, isNotNull);
     expect(tester.widget<FilledButton>(find.byKey(const Key('wa-sheet-open-btn'))).onPressed, isNotNull);
+  });
+
+  testWidgets('DocEditor refreshes page CopyWhatsAppButton when startsAt and endsAt boundaries pass', (tester) async {
+    final pagesDef = adminCollections.firstWhere((c) => c.name == 'pages');
+    var nowCairo = CairoTime.at(2026, 12, 15, 12 * 60);
+    final startsAt = nowCairo.add(const Duration(minutes: 1)).toUtc();
+    final endsAt = nowCairo.add(const Duration(minutes: 2)).toUtc();
+
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        DocEditor(
+          title: 'تعديل صفحة',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          docId: 'p_timer',
+          data: {
+            'titleAr': 'صفحة مجدولة',
+            'slug': 'timed-page',
+            'visible': true,
+            'startsAt': startsAt,
+            'endsAt': endsAt,
+          },
+          features: FeatureSettings.defaults,
+          now: () => nowCairo,
+          onSave: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('editor-copy-whatsapp')), findsNothing);
+
+    nowCairo = nowCairo.add(const Duration(minutes: 1, seconds: 2));
+    await tester.pump(const Duration(minutes: 1, seconds: 2));
+    expect(find.byKey(const Key('editor-copy-whatsapp')), findsOneWidget);
+
+    nowCairo = nowCairo.add(const Duration(minutes: 1, seconds: 2));
+    await tester.pump(const Duration(minutes: 1, seconds: 2));
+    expect(find.byKey(const Key('editor-copy-whatsapp')), findsNothing);
+  });
+
+  testWidgets('CollectionListScreen keeps category CopyWhatsAppButton when child snapshot is capped', (tester) async {
+    final nowUtc = CairoTime.at(2026, 12, 15, 12 * 60).toUtc();
+    final catsDef = adminCollections.firstWhere((c) => c.name == 'categories');
+    await tester.binding.setSurfaceSize(const Size(1280, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final cappedRepo = TestAdminBackend(
+      initialCollections: {
+        'categories': const [
+          AdminDoc('c_uncertain', {'nameAr': 'قسم خارج النافذة', 'slug': 'window-sec', 'visible': true}),
+        ],
+        'pages': [
+          for (var i = 0; i < 200; i++)
+            AdminDoc('p_$i', {'titleAr': 'صفحة $i', 'slug': 'page-$i', 'visible': true, 'placement': 'nav'}),
+        ],
+      },
+    );
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        CollectionListScreen(repo: cappedRepo, def: catsDef, now: () => nowUtc),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('collection-load-more')), findsOneWidget);
+    expect(find.byKey(const ValueKey('copy-wa-c_uncertain')), findsOneWidget);
+  });
+
+  testWidgets('DocEditor gates category CopyWhatsAppButton on categoryHasContentById from CollectionListScreen',
+      (tester) async {
+    final nowUtc = CairoTime.at(2026, 12, 15, 12 * 60).toUtc();
+    final catsDef = adminCollections.firstWhere((c) => c.name == 'categories');
+    await tester.binding.setSurfaceSize(const Size(1280, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final catsRepo = TestAdminBackend(
+      initialCollections: const {
+        'categories': [
+          AdminDoc('c_live', {'nameAr': 'قسم عامر', 'slug': 'live-sec', 'visible': true}),
+          AdminDoc('c_empty', {'nameAr': 'قسم خالي', 'slug': 'empty-sec', 'visible': true}),
+        ],
+        'entries': [
+          AdminDoc('e1', {'categoryId': 'c_live', 'titleAr': 'عنصر', 'visible': true}),
+        ],
+      },
+    );
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        CollectionListScreen(repo: catsRepo, def: catsDef, now: () => nowUtc),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('قسم خالي'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('editor-copy-whatsapp')), findsNothing);
+
+    Navigator.of(tester.element(find.byType(DocEditor))).pop();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('قسم عامر'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('editor-copy-whatsapp')), findsOneWidget);
   });
 }
 

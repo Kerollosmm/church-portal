@@ -304,6 +304,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   /// Latest `pages` snapshot on the categories screen (reused by `_openEditor`
   /// for `takenSlugs` and link targets without spawning a redundant read).
   List<AdminDoc>? _lastPages;
+  Map<String, bool?> _lastCategoryHasContent = const {};
 
   /// Same-session cache of entries hidden / pages unlinked by category delete,
   /// bound to the exact `deletedAtMs` of that deletion so a stale entry from
@@ -536,6 +537,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _lastDocs = const [];
       _undoDocsById.clear();
       _lastPages = null;
+      _lastCategoryHasContent = const {};
       _donationsLoaded = false;
       _lastDonationDocs = const [];
       _hasDonationDoc.value = true;
@@ -643,6 +645,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _lastDocs = const [];
       _undoDocsById.clear();
       _lastPages = null;
+      _lastCategoryHasContent = const {};
       _donationsLoaded = false;
       _lastDonationDocs = const [];
       _hasDonationDoc.value = true;
@@ -1100,6 +1103,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     final canLoadMoreCategories = rawSnapshot.docs.length >= _activeLimit ||
                         rawEntries.length >= _activeLimit ||
                         rawPages.length >= _activeLimit;
+                    _lastCategoryHasContent = {
+                      for (final c in visible)
+                        c.id: !emptyCatIds.contains(c.id)
+                            ? true
+                            : (canLoadMoreCategories ? null : false),
+                    };
                     return CallbackShortcuts(
                       bindings: {
                         if (_selectionMode)
@@ -1142,6 +1151,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                                     unassignedPages: unassignedPages,
                                     canReorder: canReorder,
                                     emptyCatIds: emptyCatIds,
+                                    categoryChildrenCapped: canLoadMoreCategories,
                                   ),
                                 ),
                                 if (canLoadMoreCategories)
@@ -1616,6 +1626,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     List<AdminDoc> unassignedPages = const [],
     required bool canReorder,
     Set<String> emptyCatIds = const {},
+    bool categoryChildrenCapped = false,
   }) {
     final hasUnassigned = unassigned.isNotEmpty || unassignedPages.isNotEmpty;
     if (allVisibleCats.isEmpty && !hasUnassigned && !hasAnyBuiltInPages) {
@@ -1664,6 +1675,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           dragIndex: i,
           docs: shownCats,
           isEmptyHidden: emptyCatIds.contains(shownCats[i].id),
+          categoryChildrenCapped: categoryChildrenCapped,
         ),
       );
     }
@@ -1711,6 +1723,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               dragIndex: i,
               docs: shownCats,
               isEmptyHidden: emptyCatIds.contains(shownCats[i].id),
+              categoryChildrenCapped: categoryChildrenCapped,
             ),
           )
         else
@@ -1726,6 +1739,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               hasAnyPages: allSectionPagesByCat[c.id]?.isNotEmpty ?? false,
               hasFilter: hasFilter,
               isEmptyHidden: emptyCatIds.contains(c.id),
+              categoryChildrenCapped: categoryChildrenCapped,
             ),
         for (final b in shownBuiltIns)
           _builtInCategoryTile(
@@ -1955,6 +1969,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     int? dragIndex,
     List<AdminDoc>? docs,
     bool isEmptyHidden = false,
+    bool categoryChildrenCapped = false,
   }) {
     final hidden = _effectiveHidden(d);
     final vis = evaluateAdminVisibility(
@@ -1987,6 +2002,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         ),
       ],
     ];
+    final bool? categoryHasContent =
+        !isEmptyHidden ? true : (categoryChildrenCapped ? null : false);
     final openItem = itemPath == null ? null : _openOnSiteButton(context, d, itemPath);
     final selected = _selectionMode && _selectedIds.contains(d.id);
     return Card(
@@ -2107,7 +2124,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                             docId: d.id,
                             data: d.data,
                             now: _now(),
-                            categoryHasContent: !isEmptyHidden,
+                            categoryHasContent: categoryHasContent,
                           ),
                         ) !=
                         null)
@@ -2119,7 +2136,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                                   context,
                                   d,
                                   hidden: hidden,
-                                  categoryHasContent: !isEmptyHidden,
+                                  categoryHasContent: categoryHasContent,
                                 ),
                       ),
                     _namedDeleteButton(
@@ -3674,6 +3691,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       initialNotice: resolvedNotice,
       previewPageSlugs: previewPageSlugs,
       previewCategorySlugs: previewCategorySlugs,
+      categoryHasContentById:
+          editDef.name == 'categories' && def.name == 'categories' ? _lastCategoryHasContent : null,
       hiddenCategoryIds: hiddenCategoryIds,
     );
   }
@@ -3692,6 +3711,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     String? initialNotice,
     Set<String>? previewPageSlugs,
     Set<String>? previewCategorySlugs,
+    Map<String, bool?>? categoryHasContentById,
     Set<String> hiddenCategoryIds = const {},
   }) {
     final label = context.pick(editDef.labelAr, editDef.labelEn);
@@ -3768,6 +3788,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         now: widget.now,
         previewPageSlugs: previewPageSlugs,
         previewCategorySlugs: previewCategorySlugs,
+        categoryHasContentById: categoryHasContentById,
         hiddenCategoryIds: hiddenCategoryIds,
       ),
     );
