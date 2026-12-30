@@ -1932,10 +1932,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
   final AdminActionGuard _actionGuard = AdminActionGuard();
   String _filter = 'new';
   String _box = 'all';
-  bool _selectionMode = false;
-  final Set<String> _selectedIds = {};
-  bool _bulkBusy = false;
-  final FocusNode _selectAllFocusNode = FocusNode();
+  late final AdminSelectionController _selection = AdminSelectionController(
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+    isMounted: () => mounted,
+  );
 
   void _onGuardChanged() {
     if (mounted) setState(() {});
@@ -1983,7 +1985,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     _actionGuard.removeListener(_onGuardChanged);
     _actionGuard.dispose();
     _search.dispose();
-    _selectAllFocusNode.dispose();
+    _selection.dispose();
     _ownedFeed?.dispose();
     _ownedFeed = null;
     _undo.dispose();
@@ -1995,9 +1997,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     super.didUpdateWidget(oldWidget);
     // A different backend: re-bind the streams.
     if (widget.repo != oldWidget.repo) {
-      _selectionMode = false;
-      _selectedIds.clear();
-      _bulkBusy = false;
+      _selection.reset();
       _undo.clearTransitionState();
       _config = widget.repo.watchDoc('settings/contact');
       _deletedLimit = MessagesFeed.pageSize;
@@ -2016,10 +2016,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       _filter = filter;
       if (filter == 'deleted') {
         _deletedStream ??= widget.repo.watchDeleted('contact_messages', limit: _deletedLimit);
-        if (_selectionMode) {
-          _selectionMode = false;
-          _selectedIds.clear();
-        }
+        if (_selection.active) _selection.reset();
       } else {
         _deletedStream = null;
         _deletedLimit = MessagesFeed.pageSize;
@@ -2227,99 +2224,82 @@ class _MessagesScreenState extends State<MessagesScreen> {
             ],
           ),
         );
-    final activeSelectedIds = _selectedIds.intersection({for (final d in list) d.id});
+    final activeSelectedIds = _selection.activeSelectedIds(list.map((d) => d.id));
     final selectedDocs = [
       for (final d in list)
         if (activeSelectedIds.contains(d.id)) d,
     ];
-    final disabledBulk = selectedDocs.isEmpty || _bulkBusy;
+    final disabledBulk = selectedDocs.isEmpty || _selection.busy;
     final hasPlainSelected = selectedDocs.any((d) => bulkHandledStatusForMessage(d.data, settings: cfg) != null);
-    return CallbackShortcuts(
-      bindings: {
-        if (_selectionMode)
-          const SingleActivator(LogicalKeyboardKey.escape): _exitSelectionMode,
-      },
-      child: Focus(
-        child: Column(
-          children: [
-            if (_selectionMode)
-              BulkSelectionBar(
-                selectedCount: selectedDocs.length,
-                totalCount: list.length,
-                busy: _bulkBusy,
-                selectAllFocusNode: _selectAllFocusNode,
-                onToggleSelectAll: () => _toggleSelectAll(list),
-                onCancel: _exitSelectionMode,
-                actions: [
-                  OutlinedButton.icon(
-                    key: const Key('bulk-mark-handled'),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(48, 48),
-                      tapTargetSize: MaterialTapTargetSize.padded,
-                    ),
-                    onPressed: disabledBulk || !hasPlainSelected ? null : () => _bulkMarkHandled(context, cfg, selectedDocs),
-                    icon: const Icon(Icons.check_circle_outline, size: 18),
-                    label: Text(context.tr('markHandled')),
+    return BulkSelectionShell(
+      active: _selection.active,
+      onExit: _selection.exit,
+      bar: _selection.active
+          ? BulkSelectionBar(
+              selectedCount: selectedDocs.length,
+              totalCount: list.length,
+              busy: _selection.busy,
+              selectAllFocusNode: _selection.selectAllFocusNode,
+              onToggleSelectAll: () => _selection.toggleAll(list.map((d) => d.id)),
+              onCancel: _selection.exit,
+              actions: [
+                OutlinedButton.icon(
+                  key: const Key('bulk-mark-handled'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    tapTargetSize: MaterialTapTargetSize.padded,
                   ),
-                  OutlinedButton.icon(
-                    key: const Key('bulk-delete'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: context.pal.alert,
-                      minimumSize: const Size(48, 48),
-                      tapTargetSize: MaterialTapTargetSize.padded,
-                    ),
-                    onPressed: disabledBulk ? null : () => _bulkDelete(context, selectedDocs),
-                    icon: const Icon(Icons.delete_outline, size: 18),
-                    label: Text(context.tr('delete')),
+                  onPressed: disabledBulk || !hasPlainSelected ? null : () => _bulkMarkHandled(context, cfg, selectedDocs),
+                  icon: const Icon(Icons.check_circle_outline, size: 18),
+                  label: Text(context.tr('markHandled')),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('bulk-delete'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: context.pal.alert,
+                    minimumSize: const Size(48, 48),
+                    tapTargetSize: MaterialTapTargetSize.padded,
                   ),
-                ],
-              ),
-            Expanded(
-              child: CustomScrollView(
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        AdminScreenHeader(
-                          title: context.tr('messagesTitle'),
-                          help: context.tr('help_messages'),
-                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                  onPressed: disabledBulk ? null : () => _bulkDelete(context, selectedDocs),
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  label: Text(context.tr('delete')),
+                ),
+              ],
+            )
+          : null,
+      child: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AdminScreenHeader(
+                  title: context.tr('messagesTitle'),
+                  help: context.tr('help_messages'),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: AdminSearchField(
+                          fieldKey: const Key('messages-search'),
+                          clearButtonKey: const Key('messages-search-clear'),
+                          controller: _search,
+                          onChanged: (_) => setState(() {}),
                         ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  key: const Key('messages-search'),
-                                  controller: _search,
-                                  onChanged: (_) => setState(() {}),
-                                  decoration: InputDecoration(
-                                    isDense: true,
-                                    prefixIcon: const Icon(Icons.search),
-                                    hintText: context.tr('searchHint'),
-                                    suffixIcon: _search.text.isEmpty
-                                        ? null
-                                        : IconButton(
-                                            key: const Key('messages-search-clear'),
-                                            tooltip: context.tr('clearSearch'),
-                                            icon: const Icon(Icons.clear),
-                                            onPressed: () => setState(_search.clear),
-                                          ),
-                                  ),
-                                ),
-                              ),
-                              if (!_selectionMode) ...[
-                                const SizedBox(width: 4),
-                                BulkSelectButton(
-                                  key: const Key('messages-selectMode'),
-                                  onPressed: (!inTrash && list.isNotEmpty) ? _enterSelectionMode : null,
-                                ),
-                              ],
-                            ],
-                          ),
+                      ),
+                      if (!_selection.active) ...[
+                        const SizedBox(width: 4),
+                        BulkSelectButton(
+                          key: const Key('messages-selectMode'),
+                          onPressed: (!inTrash && list.isNotEmpty) ? _selection.enter : null,
                         ),
+                      ],
+                    ],
+                  ),
+                ),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                           child: Wrap(spacing: 6, runSpacing: 6, children: [
@@ -2387,55 +2367,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     if (canLoadMore) SliverToBoxAdapter(child: loadMoreSection()),
                   ],
                 ],
-              ),
-            ),
-          ],
-        ),
       ),
     );
-  }
-
-  void _enterSelectionMode({String? initialId}) {
-    setState(() {
-      _selectionMode = true;
-      _selectedIds.clear();
-      if (initialId != null) _selectedIds.add(initialId);
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _selectionMode) _selectAllFocusNode.requestFocus();
-    });
-  }
-
-  void _exitSelectionMode() {
-    if (!_selectionMode) return;
-    setState(() {
-      _selectionMode = false;
-      _selectedIds.clear();
-      _bulkBusy = false;
-    });
-  }
-
-  void _toggleSelected(String id) {
-    if (_bulkBusy) return;
-    setState(() {
-      if (!_selectedIds.add(id)) {
-        _selectedIds.remove(id);
-      }
-    });
-  }
-
-  void _toggleSelectAll(List<AdminDoc> list) {
-    final visibleIds = {for (final d in list) d.id};
-    final allSelected = visibleIds.isNotEmpty && visibleIds.every(_selectedIds.contains);
-    setState(() {
-      if (allSelected) {
-        _selectedIds.removeAll(visibleIds);
-      } else {
-        _selectedIds
-          ..clear()
-          ..addAll(visibleIds);
-      }
-    });
   }
 
   String _senderName(BuildContext context, AdminDoc d) {
@@ -2449,13 +2382,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
       for (final d in targets)
         if (bulkHandledStatusForMessage(d.data, settings: cfg) != null) d,
     ];
-    if (plainTargets.isEmpty || _bulkBusy) return;
+    if (plainTargets.isEmpty || _selection.busy) return;
     final repo = widget.repo;
     final messenger = ScaffoldMessenger.of(context);
     final msg = context.tr('bulkHandled', {'n': '${plainTargets.length}'});
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
-    setState(() => _bulkBusy = true);
+    setState(() => _selection.busy = true);
     try {
       await batchWriteChunked(
         repo,
@@ -2464,11 +2397,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
         },
       );
       if (!mounted || !identical(widget.repo, repo)) return;
-      setState(() {
-        _bulkBusy = false;
-        _selectionMode = false;
-        _selectedIds.clear();
-      });
+      setState(_selection.reset);
       _undo.showSnack(
         messenger,
         SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
@@ -2476,7 +2405,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       );
     } catch (e) {
       if (!mounted || !identical(widget.repo, repo)) return;
-      setState(() => _bulkBusy = false);
+      setState(() => _selection.busy = false);
       _undo.showSnack(
         messenger,
         SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
@@ -2486,7 +2415,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Future<void> _bulkDelete(BuildContext context, List<AdminDoc> targets) async {
-    if (targets.isEmpty || _bulkBusy) return;
+    if (targets.isEmpty || _selection.busy) return;
     final repo = widget.repo;
     final items = [for (final d in targets) (doc: d, title: _senderName(context, d))];
     final messenger = ScaffoldMessenger.of(context);
@@ -2502,11 +2431,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       destructive: true,
     ));
     if (ok != true || !mounted || !identical(widget.repo, repo)) return;
-    setState(() {
-      _selectionMode = false;
-      _selectedIds.clear();
-      _bulkBusy = false;
-    });
+    setState(_selection.reset);
     await _undo.deleteBatch(
       repo: repo,
       collection: 'contact_messages',
@@ -2708,7 +2633,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final cat = cfg.bySlot(m['category'] is String ? m['category'] as String : 'c1');
     final booking = isBookingMessage(m, category: cat);
     final validBookingStatus = MessageStatus.booking.contains(status);
-    final selected = _selectionMode && _selectedIds.contains(d.id);
+    final selected = _selection.isSelected(d.id);
     final senderLabel = _senderName(context, d);
     final rowBusy = _actionGuard.isKeyBusy(d.id);
     final dialogBusy = _actionGuard.isDialogOpen;
@@ -2718,8 +2643,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
       clipBehavior: Clip.antiAlias,
       color: open ? context.pal.surface : context.pal.surfaceAlt.withValues(alpha: 0.6),
       child: InkWell(
-        onTap: _selectionMode ? () => _toggleSelected(d.id) : null,
-        onLongPress: _selectionMode ? null : () => _enterSelectionMode(initialId: d.id),
+        onTap: _selection.active ? () => _selection.toggle(d.id) : null,
+        onLongPress: _selection.active ? null : () => _selection.enter(initialId: d.id),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -2727,13 +2652,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
               context,
               cfg,
               d,
-              allowInteractive: !_selectionMode,
-              leading: _selectionMode
+              allowInteractive: !_selection.active,
+              leading: _selection.active
                   ? BulkRowCheckbox(
                       key: ValueKey('select-msg-${d.id}'),
                       value: selected,
                       semanticLabel: context.tr('selectItemLabel', {'n': senderLabel}),
-                      onChanged: _bulkBusy ? null : (_) => _toggleSelected(d.id),
+                      onChanged: _selection.busy ? null : (_) => _selection.toggle(d.id),
                     )
                   : Icon(
                       anonymous
@@ -2742,7 +2667,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       color: open ? context.pal.primary : context.pal.muted,
                     ),
             ),
-            if (!_selectionMode) ...[
+            if (!_selection.active) ...[
               const Divider(height: 18),
               Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (booking)
