@@ -29,6 +29,8 @@ void main() {
       final meetingsSwitch = find.descendant(
           of: find.byKey(const ValueKey('section-meetings')), matching: find.byType(Switch));
       await tester.tap(meetingsSwitch);
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('features-heroTitleEn')), 'Christmas times are out');
       await tester.pump();
       await tester.tap(find.byKey(const Key('features-save')));
@@ -75,6 +77,8 @@ void main() {
       });
       await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesEditor(initial: initial, onSave: (f) async => saved = f))));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
+      await tester.pumpAndSettle();
       for (final p in CustomizablePages.all) {
         expect(find.byKey(ValueKey('page-$p')), findsOneWidget, reason: p);
       }
@@ -116,6 +120,8 @@ void main() {
       final initial = FeatureSettings.defaults.copyWith(pageHeaders: {'contact': PageCustom(introEn: 'x' * 1501)});
       await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesEditor(initial: initial, onSave: (f) async => saved = f))));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       expect(page('contact', 'introEn').hitTestable(), findsNothing);
       await tester.tap(find.byKey(const ValueKey('features-heroMotion')));
       await tester.pump();
@@ -143,6 +149,8 @@ void main() {
       FeatureSettings? saved;
       final initial = FeatureSettings.defaults.copyWith(footer: const FooterConfig(showSocials: false, noteEn: 'Old'));
       await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesEditor(initial: initial, onSave: (f) async => saved = f))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
       await tester.pumpAndSettle();
       Switch sw(String k) => tester.widget<Switch>(
           find.descendant(of: find.byKey(ValueKey('footer-$k')), matching: find.byType(Switch)));
@@ -263,6 +271,10 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(saved!.homeOrder.indexOf('banner'), 1);
       // PR #12: an open page-header row and the footer card reflow too.
+      final pagesTab = find.byKey(const ValueKey('features-tab-pages'));
+      await tester.ensureVisible(pagesTab);
+      await tester.tap(pagesTab);
+      await tester.pumpAndSettle();
       final pageRow = find.byKey(const ValueKey('page-education'));
       await tester.scrollUntilVisible(pageRow, 300, scrollable: find.byType(Scrollable).first);
       await tester.ensureVisible(pageRow);

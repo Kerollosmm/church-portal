@@ -224,6 +224,8 @@ Future<void> _testFeaturesEditorDraftRecovery(WidgetTester tester) async {
     ),
   );
 
+  await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+  await tester.pumpAndSettle();
   final heroTitleField = find.byKey(const ValueKey('features-heroTitleAr'));
   await tester.scrollUntilVisible(heroTitleField, 300, scrollable: find.byType(Scrollable).first);
   await tester.pumpAndSettle();

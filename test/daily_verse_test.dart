@@ -220,6 +220,8 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('dailyVerse-mode-daily')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('features-verseTextAr')), findsNothing);

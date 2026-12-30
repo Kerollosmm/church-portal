@@ -1487,10 +1487,12 @@ const Map<String, List<String>> adminStrings = {
   ],
   'draftRestore': ['استرجاع المسودة', 'Restore draft'],
   'draftDiscard': ['تجاهل المسودة', 'Discard draft'],
+  'featuresTabSections': ['الأقسام والترتيب', 'Sections & Layout'],
+  'featuresTabHeroVerse': ['الواجهة والآية', 'Hero & Verse'],
+  'featuresTabPagesFooter': ['الصفحات والتذييل', 'Pages & Footer'],
   ...adminSettingsStrings,
   ...adminVisibilityStrings,
 };
-
 
 /// Idempotently registers [adminStrings] in the runtime localization table.
 void registerAdminStrings() => registerStrings(adminStrings);

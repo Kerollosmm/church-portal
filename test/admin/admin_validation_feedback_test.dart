@@ -74,8 +74,10 @@ Future<void> _pumpFeaturesFlow(WidgetTester tester, Locale locale, double width)
   ));
   await tester.pumpAndSettle();
 
+  await _tapVisible(tester, find.byKey(const ValueKey('features-tab-pages')));
   final pageTile = find.byKey(const ValueKey('page-about'));
-  await tester.scrollUntilVisible(pageTile, 300, scrollable: find.byType(Scrollable).first);
+  await tester.ensureVisible(pageTile);
+  await tester.pumpAndSettle();
   final pageHeader = find.descendant(of: pageTile, matching: find.byType(ListTile)).first;
   await _tapVisible(tester, pageHeader);
 
@@ -381,6 +383,7 @@ Future<void> _pumpFeaturesOffscreenPageJump(WidgetTester tester) async {
   ));
   await tester.pumpAndSettle();
 
+  await _tapVisible(tester, find.byKey(const ValueKey('features-tab-pages')));
   final pageTile = find.byKey(const ValueKey('page-about'));
   final pageHeader = find.descendant(of: pageTile, matching: find.byType(ListTile)).first;
   await _tapVisible(tester, pageHeader);
@@ -390,7 +393,8 @@ Future<void> _pumpFeaturesOffscreenPageJump(WidgetTester tester) async {
   await tester.pump();
   await _tapVisible(tester, pageHeader);
 
-  // Move focus back near the top hero field before pressing Save.
+  // Move focus back to the hero tab before pressing Save.
+  await _tapVisible(tester, find.byKey(const ValueKey('features-tab-hero')));
   final heroField = find.byKey(const ValueKey('features-heroTitleAr'));
   await _tapVisible(tester, heroField);
 

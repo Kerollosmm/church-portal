@@ -38,6 +38,7 @@ import 'confirm_named.dart';
 import 'doc_editor.dart';
 import 'freshness_stamp.dart';
 import 'pending_delete.dart';
+import 'responsive_layout.dart';
 import 'schedule_date_preview.dart';
 import 'whatsapp_share_sheet.dart';
 import 'screen_header.dart';
@@ -1437,9 +1438,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 key: const Key('admin-collectionNote'),
                 style: TextStyle(color: context.pal.ink, fontSize: 15, height: 1.6)),
           ),
-        Row(children: [
-          Expanded(
-            child: TextField(
+        AdminResponsiveRow(
+          flexes: const [1, null],
+          horizontalSpacing: 4,
+          verticalSpacing: 8,
+          children: [
+            TextField(
               key: const Key('admin-search'),
               controller: _search,
               onChanged: (_) => setState(() {}),
@@ -1456,29 +1460,36 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                       ),
               ),
             ),
-          ),
-          const SizedBox(width: 4),
-          if (!_selectionMode)
-            BulkSelectButton(
-              key: const Key('admin-selectMode'),
-              onPressed: hasItems ? _enterSelectionMode : null,
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (!_selectionMode)
+                  BulkSelectButton(
+                    key: const Key('admin-selectMode'),
+                    onPressed: hasItems ? _enterSelectionMode : null,
+                  ),
+                // The public page that shows this collection (CollectionDef.publicPath).
+                if (def.name == 'liturgies')
+                  IconButton(
+                    key: const Key('admin-previewScheduleDate'),
+                    tooltip: context.tr('previewScheduleDate'),
+                    style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                    icon: const Icon(Icons.visibility_outlined),
+                    onPressed: () => showScheduleDatePreview(context, repo: widget.repo),
+                  ),
+                IconButton(
+                  key: const Key('admin-openOnSite'),
+                  tooltip: context.tr('openOnSite'),
+                  style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                  icon: const Icon(Icons.open_in_new_rounded),
+                  onPressed: () => _openOnSite(context),
+                ),
+              ],
             ),
-          // The public page that shows this collection (CollectionDef.publicPath).
-          if (def.name == 'liturgies')
-            IconButton(
-              key: const Key('admin-previewScheduleDate'),
-              tooltip: context.tr('previewScheduleDate'),
-              style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-              icon: const Icon(Icons.visibility_outlined),
-              onPressed: () => showScheduleDatePreview(context, repo: widget.repo),
-            ),
-          IconButton(
-            key: const Key('admin-openOnSite'),
-            tooltip: context.tr('openOnSite'),
-            icon: const Icon(Icons.open_in_new_rounded),
-            onPressed: () => _openOnSite(context),
-          ),
-        ]),
+          ],
+        ),
         if (def.name == 'priests') ...[
           const SizedBox(height: 8),
           Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [

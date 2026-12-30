@@ -22,6 +22,8 @@ import 'admin_validators.dart';
 import 'admin_visibility_ui.dart';
 import 'confirm_named.dart';
 import 'features_doc_shell.dart';
+import 'features_home_anchors.dart';
+import 'responsive_layout.dart';
 import 'save_diff.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
@@ -349,7 +351,10 @@ class FeaturesEditor extends StatefulWidget {
 }
 
 class FeaturesEditorState extends State<FeaturesEditor>
+    with SingleTickerProviderStateMixin
     implements FeaturesDomainEditorState, AdminFormDraftClearable {
+  late final TabController _tabs = TabController(length: 3, vsync: this);
+  int? _pendingValidationTab;
   late FeatureSettings f = widget.initial;
   late String _savedHeroImageUrl = widget.initialHeroImageUrl.trim();
   late final Map<String, TextEditingController> _t = {
@@ -462,6 +467,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
   @override
   void initState() {
     super.initState();
+    _tabs.addListener(_onTabChanged);
     _bindGuard();
     _draftHelper = AdminFormDraftHelper(
       formId: 'features_editor',
@@ -525,6 +531,8 @@ class FeaturesEditorState extends State<FeaturesEditor>
 
   @override
   void dispose() {
+    _tabs.removeListener(_onTabChanged);
+    _tabs.dispose();
     _scroll.dispose();
     _presetBoundaryTimer.cancel();
     _draftHelper.dispose();
@@ -605,7 +613,22 @@ class FeaturesEditorState extends State<FeaturesEditor>
     return out;
   }
 
+  int _tabForErrorId(String id) => (id.startsWith('page-') || id.startsWith('footer')) ? 2 : 1;
+
   void _jumpToError(AdminFormErrorItem item) {
+    final targetTab = _tabForErrorId(item.id);
+    if (_tabs.index != targetTab) {
+      _tabs.index = targetTab;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        jumpToAdminFormError(
+          item,
+          isMounted: () => mounted,
+          onAfterReveal: () => _formKey.currentState?.validate(),
+        );
+      });
+      return;
+    }
     jumpToAdminFormError(
       item,
       isMounted: () => mounted,
@@ -709,12 +732,33 @@ class FeaturesEditorState extends State<FeaturesEditor>
         ),
       ));
 
+  void _onTabChanged() {
+    if (_tabs.indexIsChanging || _pendingValidationTab == null) return;
+    final target = _pendingValidationTab!;
+    _pendingValidationTab = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _formKey.currentState?.validate();
+      if (target == 2) _openInvalidPages();
+    });
+  }
+
+  int? _firstInvalidTab(List<AdminFormErrorItem> errors) =>
+      errors.isEmpty ? null : _tabForErrorId(errors.first.id);
+
   Future<void> _save() => _guard.runExclusive(() async {
         if (_saving) return;
         final errors = _collectErrors(context);
-        final valid = _formKey.currentState!.validate();
-        if (!valid || errors.isNotEmpty) {
-          _openInvalidPages();
+        final formValid = _formKey.currentState?.validate() ?? true;
+        final invalidTab = _firstInvalidTab(errors);
+        if (!formValid || errors.isNotEmpty || invalidTab != null) {
+          final targetTab = invalidTab ?? _tabs.index;
+          if (_tabs.index != targetTab) {
+            _pendingValidationTab = targetTab;
+            _tabs.animateTo(targetTab);
+          } else if (targetTab == 2) {
+            _openInvalidPages();
+          }
           setState(() => _showErrorSummary = true);
           scrollAdminFormToTop(_scroll);
           return;
@@ -957,6 +1001,275 @@ class FeaturesEditorState extends State<FeaturesEditor>
     );
   }
 
+  Widget _buildHeader(BuildContext context, List<AdminFormErrorItem> summaryErrors) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AdminScreenHeader(
+              title: context.tr('featuresAndHome'),
+              help: context.tr('help_features'),
+              padding: const EdgeInsets.only(bottom: 12),
+            ),
+            if (!widget.exists)
+              Card(
+                color: context.pal.surfaceAlt,
+                margin: const EdgeInsets.only(bottom: 14),
+                child: ListTile(
+                  leading: Icon(Icons.info_outline, color: context.pal.primary),
+                  title: Text(context.tr('featuresDefaultsNote')),
+                ),
+              ),
+            if (widget.updatedAt != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                  context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(widget.updatedAt!)), 'u': ltrIsolate(widget.updatedBy)}),
+                  style: TextStyle(color: context.pal.muted, fontSize: 12),
+                ),
+              ),
+            if (widget.canRevert && widget.onRevert != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const Key('editor-revert-last-save'),
+                      onPressed: (_saving || widget.reverting || _guard.isBusy) ? null : widget.onRevert,
+                      icon: widget.reverting
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.settings_backup_restore_rounded),
+                      label: Text(context.tr(widget.reverting ? 'reverting' : 'revertLastSave')),
+                    ),
+                  ],
+                ),
+              ),
+            if (_draftHelper.hasPendingDraft)
+              AdminDraftRestoreBanner(
+                enabled: !_saving,
+                onRestore: _draftHelper.restorePending,
+                onDiscard: _draftHelper.discardPending,
+              ),
+            if (summaryErrors.isNotEmpty)
+              AdminErrorSummaryBanner(
+                errors: summaryErrors,
+                onSelect: _jumpToError,
+              ),
+          ],
+        ),
+      );
+
+  Widget _sectionsCard(BuildContext context, FeatureSettings effective, DateTime nowCairo) => _card(
+        context.tr('sectionsTitle'),
+        Icons.toggle_on_outlined,
+        [
+          Wrap(spacing: 8, children: [
+            TextButton(
+              onPressed: () => _set(f.copyWith(
+                sections: {
+                  for (final s in Sections.all)
+                    s: (s == Sections.assistant || s == Sections.dailyVerse) ? f.enabled(s) : true,
+                },
+              )),
+              child: Text(context.tr('enableAll')),
+            ),
+          ]),
+          for (final s in Sections.all)
+            if (s != Sections.assistant && s != Sections.dailyVerse) ...[
+              AdminStateSwitch(
+                key: ValueKey('section-$s'),
+                contentPadding: const EdgeInsetsDirectional.only(start: 4),
+                title: Text(context.pick(Sections.labels[s]![0], Sections.labels[s]![1])),
+                value: f.enabled(s),
+                onLabel: context.tr('switch_enabled'),
+                offLabel: context.tr('switch_disabled'),
+                onChanged: (v) => _set(f.copyWith(sections: {...f.sections, s: v})),
+              ),
+              if (s == Sections.meetings && effective.isMeetingsPausedByPresetAt(nowCairo))
+                SectionSeasonOverrideNotice(sectionKey: s),
+              // Where the milestones show (ADR-052): also on the About
+              // page; the home block has its own switch in the home layout.
+              if (s == Sections.milestones)
+                AdminStateSwitch(
+                  key: const ValueKey('features-aboutMilestones'),
+                  contentPadding: const EdgeInsetsDirectional.only(start: 28),
+                  title: Text(context.tr('aboutMilestonesSwitch')),
+                  subtitle: Text(context.tr('aboutMilestonesHint')),
+                  value: f.aboutMilestones,
+                  onLabel: context.tr('switch_enabled'),
+                  offLabel: context.tr('switch_disabled'),
+                  onChanged: f.enabled(Sections.milestones) ? (v) => _set(f.copyWith(aboutMilestones: v)) : null,
+                ),
+            ],
+          if (widget.isOwner)
+            AdminStateSwitch(
+              key: const ValueKey('features-englishEnabled'),
+              contentPadding: const EdgeInsetsDirectional.only(start: 4),
+              title: Text(context.tr('englishEnabledSwitch')),
+              subtitle: Text(context.tr('englishEnabledHint')),
+              value: f.englishEnabled,
+              onLabel: context.tr('switch_enabled'),
+              offLabel: context.tr('switch_disabled'),
+              onChanged: (v) => _set(f.copyWith(englishEnabled: v)),
+            ),
+        ],
+        hint: context.tr('sectionsHint'),
+      );
+
+  Widget _homeLayoutCard(BuildContext context, List<String> order) => _card(
+        context.tr('homeLayout'),
+        Icons.dashboard_customize_outlined,
+        [
+          HomeAnchorTile(
+            onOpen: widget.onOpen,
+            spec: HomeAnchorSpec(
+              key: const ValueKey('home-anchor-topEvent'),
+              icon: Icons.push_pin_outlined,
+              title: context.tr('homeAnchorTopEvent'),
+              subtitle: context.tr(f.today.topEvent ? 'homeAnchorTopEventHint' : 'homeAnchorTopEventOff'),
+              muted: !f.today.topEvent,
+              actionLabel: context.tr('homeAnchorOpenToday'),
+              targetSection: 'today',
+            ),
+          ),
+          Divider(height: 16, color: context.pal.hairline),
+          ReorderableListView(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            buildDefaultDragHandles: false,
+            onReorderItem: (from, to) => _moveBlock(order, from, to),
+            children: [
+              for (var i = 0; i < order.length; i++) _homeBlockTile(context, order[i], i, order.length),
+            ],
+          ),
+          Divider(height: 16, color: context.pal.hairline),
+          HomeDiscoveryAnchors(settings: f, onOpen: widget.onOpen),
+        ],
+        hint: context.tr('homeLayoutHint'),
+      );
+
+  Widget _heroCard(BuildContext context) => _card(
+        context.tr('heroCardTitle'),
+        Icons.title_rounded,
+        [
+          _text('heroTitleAr', context.tr('heroTitleAr'), maxLength: 200),
+          if (f.englishEnabled) _text('heroTitleEn', context.tr('heroTitleEn'), maxLength: 200),
+          _text('heroSubtitleAr', context.tr('heroSubtitleAr'), maxLength: 300),
+          if (f.englishEnabled) _text('heroSubtitleEn', context.tr('heroSubtitleEn'), maxLength: 300),
+          _heroImageField(context),
+          AdminStateSwitch(
+            key: const ValueKey('features-heroMotion'),
+            contentPadding: const EdgeInsetsDirectional.only(start: 4),
+            title: Text(context.tr('heroMotion')),
+            subtitle: Text(context.tr('heroMotionHint')),
+            value: f.heroMotion,
+            onLabel: context.tr('switch_enabled'),
+            offLabel: context.tr('switch_disabled'),
+            onChanged: (v) => _set(f.copyWith(heroMotion: v)),
+          ),
+          AdminStateSwitch(
+            key: const ValueKey('features-heroShowAddress'),
+            contentPadding: const EdgeInsetsDirectional.only(start: 4),
+            title: Text(context.tr('heroShowAddress')),
+            subtitle: Text(context.tr('heroShowAddressHint')),
+            value: f.heroShowAddress,
+            onLabel: context.tr('switch_visible'),
+            offLabel: context.tr('switch_hidden'),
+            onChanged: (v) => _set(f.copyWith(heroShowAddress: v)),
+          ),
+        ],
+        hint: context.tr('heroTextsHint'),
+      );
+
+  Widget _dailyVerseCard(BuildContext context) => _card(
+        context.tr('dailyVerseTitle'),
+        Icons.menu_book_rounded,
+        [
+          AdminStateSwitch(
+            key: const ValueKey('features-dailyVerse-enabled'),
+            contentPadding: const EdgeInsetsDirectional.only(start: 4),
+            title: Text(context.tr('dailyVerseShow')),
+            value: f.enabled(Sections.dailyVerse),
+            onLabel: context.tr('switch_visible'),
+            offLabel: context.tr('switch_hidden'),
+            onChanged: (v) => _set(f.copyWith(sections: {...f.sections, Sections.dailyVerse: v})),
+          ),
+          Wrap(spacing: 10, runSpacing: 10, children: [
+            for (final m in DailyVerseConfig.modes)
+              ChoiceChip(
+                key: ValueKey('dailyVerse-mode-$m'),
+                label: Text(
+                    context.tr(m == DailyVerseConfig.daily ? 'dailyVerseModeDaily' : 'dailyVerseModeFixed')),
+                selected: f.dailyVerse.mode == m,
+                onSelected: (_) => _set(f.copyWith(dailyVerse: f.dailyVerse.copyWith(mode: m))),
+              ),
+          ]),
+          if (f.dailyVerse.mode == DailyVerseConfig.fixed) ...[
+            const SizedBox(height: 12),
+            _text('verseTextAr', context.tr('dailyVerseText'),
+                maxLength: DailyVerseConfig.maxText, lines: 3, required: true),
+            _text('verseRefAr', context.tr('dailyVerseRef'), maxLength: DailyVerseConfig.maxRef),
+            if (f.englishEnabled) ...[
+              _text('verseTextEn', context.tr('dailyVerseTextEn'),
+                  maxLength: DailyVerseConfig.maxText, lines: 3),
+              _text('verseRefEn', context.tr('dailyVerseRefEn'), maxLength: DailyVerseConfig.maxRef),
+            ],
+          ],
+        ],
+        hint: context.tr('dailyVerseHint'),
+      );
+
+  Widget _pageHeadersCard(BuildContext context) => _card(
+        context.tr('pageHeadersTitle'),
+        Icons.view_headline_rounded,
+        [for (final p in CustomizablePages.all) _pageTile(context, p)],
+        hint: context.tr('pageHeadersHint'),
+      );
+
+  Widget _footerCard(BuildContext context) => _card(
+        context.tr('footerTitle'),
+        Icons.call_to_action_outlined,
+        [
+          for (final (k, label, v, set) in [
+            ('showPhones', 'footerShowPhones', f.footer.showPhones, (bool v) => _setFooter(showPhones: v)),
+            ('showSocials', 'footerShowSocials', f.footer.showSocials, (bool v) => _setFooter(showSocials: v)),
+            (
+              'showQuickLinks',
+              'footerShowQuickLinks',
+              f.footer.showQuickLinks,
+              (bool v) => _setFooter(showQuickLinks: v)
+            ),
+          ])
+            AdminStateSwitch(
+              key: ValueKey('footer-$k'),
+              contentPadding: const EdgeInsetsDirectional.only(start: 4),
+              title: Text(context.tr(label)),
+              value: v,
+              onLabel: context.tr('switch_visible'),
+              offLabel: context.tr('switch_hidden'),
+              onChanged: set,
+            ),
+          _text('footerNoteAr', context.tr('footerNoteAr'),
+              maxLength: footerNoteMax, fieldKey: const ValueKey('footer-noteAr'), lines: 2),
+          if (f.englishEnabled)
+            _text('footerNoteEn', context.tr('footerNoteEn'),
+                maxLength: footerNoteMax, fieldKey: const ValueKey('footer-noteEn'), lines: 2),
+        ],
+        hint: context.tr('footerHint'),
+      );
+
+  Widget _tabList(List<Widget> children) => AdminKeepAliveTab(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
@@ -983,235 +1296,32 @@ class FeaturesEditorState extends State<FeaturesEditor>
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 820),
-              child: ListView(
+              child: NestedScrollView(
                 controller: _scroll,
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                AdminScreenHeader(
-                  title: context.tr('featuresAndHome'),
-                  help: context.tr('help_features'),
-                  padding: const EdgeInsets.only(bottom: 12),
-                ),
-                if (!widget.exists)
-                  Card(
-                    color: context.pal.surfaceAlt,
-                    margin: const EdgeInsets.only(bottom: 14),
-                    child: ListTile(
-                      leading: Icon(Icons.info_outline, color: context.pal.primary),
-                      title: Text(context.tr('featuresDefaultsNote')),
-                    ),
-                  ),
-                if (widget.updatedAt != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Text(
-                      context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(widget.updatedAt!)), 'u': ltrIsolate(widget.updatedBy)}),
-                      style: TextStyle(color: context.pal.muted, fontSize: 12),
-                    ),
-                  ),
-                if (widget.canRevert && widget.onRevert != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          key: const Key('editor-revert-last-save'),
-                          onPressed: (_saving || widget.reverting || _guard.isBusy) ? null : widget.onRevert,
-                          icon: widget.reverting
-                              ? const SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.settings_backup_restore_rounded),
-                          label: Text(context.tr(widget.reverting ? 'reverting' : 'revertLastSave')),
-                        ),
-                      ],
-                    ),
-                  ),
-                if (_draftHelper.hasPendingDraft)
-                  AdminDraftRestoreBanner(
-                    enabled: !_saving,
-                    onRestore: _draftHelper.restorePending,
-                    onDiscard: _draftHelper.discardPending,
-                  ),
-                if (summaryErrors.isNotEmpty)
-                  AdminErrorSummaryBanner(
-                    errors: summaryErrors,
-                    onSelect: _jumpToError,
-                  ),
-                _card(context.tr('sectionsTitle'), Icons.toggle_on_outlined, [
-                  Wrap(spacing: 8, children: [
-                    TextButton(
-                      onPressed: () => _set(f.copyWith(
-                        sections: {
-                          for (final s in Sections.all)
-                            s: (s == Sections.assistant || s == Sections.dailyVerse) ? f.enabled(s) : true,
-                        },
-                      )),
-                      child: Text(context.tr('enableAll')),
-                    ),
-                  ]),
-                  for (final s in Sections.all)
-                    if (s != Sections.assistant && s != Sections.dailyVerse) ...[
-                      AdminStateSwitch(
-                        key: ValueKey('section-$s'),
-                        contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                        title: Text(context.pick(Sections.labels[s]![0], Sections.labels[s]![1])),
-                        value: f.enabled(s),
-                        onLabel: context.tr('switch_enabled'),
-                        offLabel: context.tr('switch_disabled'),
-                        onChanged: (v) => _set(f.copyWith(sections: {...f.sections, s: v})),
-                      ),
-                      if (s == Sections.meetings && effective.isMeetingsPausedByPresetAt(nowCairo))
-                        SectionSeasonOverrideNotice(sectionKey: s),
-                      // Where the milestones show (ADR-052): also on the About
-                      // page; the home block has its own switch in the home layout.
-                      if (s == Sections.milestones)
-                        AdminStateSwitch(
-                          key: const ValueKey('features-aboutMilestones'),
-                          contentPadding: const EdgeInsetsDirectional.only(start: 28),
-                          title: Text(context.tr('aboutMilestonesSwitch')),
-                          subtitle: Text(context.tr('aboutMilestonesHint')),
-                          value: f.aboutMilestones,
-                          onLabel: context.tr('switch_enabled'),
-                          offLabel: context.tr('switch_disabled'),
-                          onChanged: f.enabled(Sections.milestones) ? (v) => _set(f.copyWith(aboutMilestones: v)) : null,
-                        ),
-                    ],
-                  if (widget.isOwner)
-                    AdminStateSwitch(
-                      key: const ValueKey('features-englishEnabled'),
-                      contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                      title: Text(context.tr('englishEnabledSwitch')),
-                      subtitle: Text(context.tr('englishEnabledHint')),
-                      value: f.englishEnabled,
-                      onLabel: context.tr('switch_enabled'),
-                      offLabel: context.tr('switch_disabled'),
-                      onChanged: (v) => _set(f.copyWith(englishEnabled: v)),
-                    ),
-                ], hint: context.tr('sectionsHint')),
-                _card(context.tr('homeLayout'), Icons.dashboard_customize_outlined, [
-                  _homeAnchorTile(
+                headerSliverBuilder: (context, _) => [
+                  SliverToBoxAdapter(child: _buildHeader(context, summaryErrors)),
+                  adminPinnedTabBarHeader(
                     context,
-                    _HomeAnchorSpec(
-                      key: const ValueKey('home-anchor-topEvent'),
-                      icon: Icons.push_pin_outlined,
-                      title: context.tr('homeAnchorTopEvent'),
-                      subtitle: context.tr(f.today.topEvent ? 'homeAnchorTopEventHint' : 'homeAnchorTopEventOff'),
-                      muted: !f.today.topEvent,
-                      actionLabel: context.tr('homeAnchorOpenToday'),
-                      targetSection: 'today',
-                    ),
-                  ),
-                  Divider(height: 16, color: context.pal.hairline),
-                  ReorderableListView(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    buildDefaultDragHandles: false,
-                    onReorderItem: (from, to) => _moveBlock(order, from, to),
-                    children: [
-                      for (var i = 0; i < order.length; i++) _homeBlockTile(context, order[i], i, order.length),
-                    ],
-                  ),
-                  Divider(height: 16, color: context.pal.hairline),
-                  _homeDiscoveryAnchors(context),
-                ], hint: context.tr('homeLayoutHint')),
-                _card(context.tr('heroCardTitle'), Icons.title_rounded, [
-                  _text('heroTitleAr', context.tr('heroTitleAr'), maxLength: 200),
-                  if (f.englishEnabled) _text('heroTitleEn', context.tr('heroTitleEn'), maxLength: 200),
-                  _text('heroSubtitleAr', context.tr('heroSubtitleAr'), maxLength: 300),
-                  if (f.englishEnabled) _text('heroSubtitleEn', context.tr('heroSubtitleEn'), maxLength: 300),
-                  _heroImageField(context),
-                  AdminStateSwitch(
-                    key: const ValueKey('features-heroMotion'),
-                    contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                    title: Text(context.tr('heroMotion')),
-                    subtitle: Text(context.tr('heroMotionHint')),
-                    value: f.heroMotion,
-                    onLabel: context.tr('switch_enabled'),
-                    offLabel: context.tr('switch_disabled'),
-                    onChanged: (v) => _set(f.copyWith(heroMotion: v)),
-                  ),
-                  AdminStateSwitch(
-                    key: const ValueKey('features-heroShowAddress'),
-                    contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                    title: Text(context.tr('heroShowAddress')),
-                    subtitle: Text(context.tr('heroShowAddressHint')),
-                    value: f.heroShowAddress,
-                    onLabel: context.tr('switch_visible'),
-                    offLabel: context.tr('switch_hidden'),
-                    onChanged: (v) => _set(f.copyWith(heroShowAddress: v)),
-                  ),
-                ], hint: context.tr('heroTextsHint')),
-                _card(context.tr('dailyVerseTitle'), Icons.menu_book_rounded, [
-                  AdminStateSwitch(
-                    key: const ValueKey('features-dailyVerse-enabled'),
-                    contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                    title: Text(context.tr('dailyVerseShow')),
-                    value: f.enabled(Sections.dailyVerse),
-                    onLabel: context.tr('switch_visible'),
-                    offLabel: context.tr('switch_hidden'),
-                    onChanged: (v) => _set(f.copyWith(sections: {...f.sections, Sections.dailyVerse: v})),
-                  ),
-                  Wrap(spacing: 10, runSpacing: 10, children: [
-                    for (final m in DailyVerseConfig.modes)
-                      ChoiceChip(
-                        key: ValueKey('dailyVerse-mode-$m'),
-                        label: Text(
-                            context.tr(m == DailyVerseConfig.daily ? 'dailyVerseModeDaily' : 'dailyVerseModeFixed')),
-                        selected: f.dailyVerse.mode == m,
-                        onSelected: (_) => _set(f.copyWith(dailyVerse: f.dailyVerse.copyWith(mode: m))),
-                      ),
-                  ]),
-                  if (f.dailyVerse.mode == DailyVerseConfig.fixed) ...[
-                    const SizedBox(height: 12),
-                    _text('verseTextAr', context.tr('dailyVerseText'),
-                        maxLength: DailyVerseConfig.maxText, lines: 3, required: true),
-                    _text('verseRefAr', context.tr('dailyVerseRef'), maxLength: DailyVerseConfig.maxRef),
-                    if (f.englishEnabled) ...[
-                      _text('verseTextEn', context.tr('dailyVerseTextEn'),
-                          maxLength: DailyVerseConfig.maxText, lines: 3),
-                      _text('verseRefEn', context.tr('dailyVerseRefEn'), maxLength: DailyVerseConfig.maxRef),
-                    ],
-                  ],
-                ], hint: context.tr('dailyVerseHint')),
-                _card(context.tr('pageHeadersTitle'), Icons.view_headline_rounded, [
-                  for (final p in CustomizablePages.all) _pageTile(context, p),
-                ], hint: context.tr('pageHeadersHint')),
-                _card(context.tr('footerTitle'), Icons.call_to_action_outlined, [
-                  for (final (k, label, v, set) in [
-                    ('showPhones', 'footerShowPhones', f.footer.showPhones, (bool v) => _setFooter(showPhones: v)),
-                    ('showSocials', 'footerShowSocials', f.footer.showSocials, (bool v) => _setFooter(showSocials: v)),
-                    (
-                      'showQuickLinks',
-                      'footerShowQuickLinks',
-                      f.footer.showQuickLinks,
-                      (bool v) => _setFooter(showQuickLinks: v)
-                    ),
-                  ])
-                    AdminStateSwitch(
-                      key: ValueKey('footer-$k'),
-                      contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                      title: Text(context.tr(label)),
-                      value: v,
-                      onLabel: context.tr('switch_visible'),
-                      offLabel: context.tr('switch_hidden'),
-                      onChanged: set,
-                    ),
-                  _text('footerNoteAr', context.tr('footerNoteAr'),
-                      maxLength: footerNoteMax, fieldKey: const ValueKey('footer-noteAr'), lines: 2),
-                  if (f.englishEnabled)
-                    _text('footerNoteEn', context.tr('footerNoteEn'),
-                        maxLength: footerNoteMax, fieldKey: const ValueKey('footer-noteEn'), lines: 2),
-                ], hint: context.tr('footerHint')),
+                    controller: _tabs,
+                    backgroundColor: context.pal.surface,
+                    labelColor: context.pal.primary,
+                    unselectedLabelColor: context.pal.muted,
+                    indicatorColor: context.pal.goldText,
+                    tabs: [
+                      AdminTabSpec(const ValueKey('features-tab-sections'), context.tr('featuresTabSections')),
+                      AdminTabSpec(const ValueKey('features-tab-hero'), context.tr('featuresTabHeroVerse')),
+                      AdminTabSpec(const ValueKey('features-tab-pages'), context.tr('featuresTabPagesFooter')),
                     ],
                   ),
                 ],
+                body: TabBarView(
+                  controller: _tabs,
+                  children: [
+                    _tabList([_sectionsCard(context, effective, nowCairo), _homeLayoutCard(context, order)]),
+                    _tabList([_heroCard(context), _dailyVerseCard(context)]),
+                    _tabList([_pageHeadersCard(context), _footerCard(context)]),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1346,23 +1456,22 @@ class FeaturesEditorState extends State<FeaturesEditor>
       child: Wrap(spacing: 6, runSpacing: 4, children: [
         if (invalid) AdminPanelErrorBadge(key: ValueKey('page-error-badge-$p')),
         if (customized)
-          _statusBadge(ValueKey('pageCustomized-$p'), context.tr('pageCustomized'), context.pal.surfaceAlt, context.pal.primary),
+          FeaturesStatusBadge(
+            key: ValueKey('pageCustomized-$p'),
+            label: context.tr('pageCustomized'),
+            bg: context.pal.surfaceAlt,
+            fg: context.pal.primary,
+          ),
         if (disabled)
-          _statusBadge(ValueKey('pageDisabled-$p'), context.tr('pageRouteDisabled'), context.pal.alertGround, context.pal.alert),
+          FeaturesStatusBadge(
+            key: ValueKey('pageDisabled-$p'),
+            label: context.tr('pageRouteDisabled'),
+            bg: context.pal.alertGround,
+            fg: context.pal.alert,
+          ),
       ]),
     );
   }
-
-  Widget _statusBadge(Key key, String label, Color bg, Color fg) => Container(
-        key: key,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: fg.withValues(alpha: 0.35)),
-        ),
-        child: Text(label, style: TextStyle(fontSize: 12, color: fg, fontWeight: FontWeight.w700)),
-      );
 
   Widget? _homeBlockNotice(BuildContext context, String b, bool sectionOff) {
     if (sectionOff) return Text(context.tr('blockSectionOff'), style: TextStyle(color: context.pal.alert, fontSize: 12));
@@ -1384,72 +1493,4 @@ class FeaturesEditorState extends State<FeaturesEditor>
       ]),
     );
   }
-
-  Widget _homeDiscoveryAnchors(BuildContext context) {
-    final pagesOn = f.enabled(Sections.customPages);
-    final saintsOn = f.enabled(Sections.saints);
-    return Column(
-      key: const ValueKey('home-anchors-discovery'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Text(context.tr('homeAnchorDiscoveryNote'), style: TextStyle(color: context.pal.muted, fontSize: 12.5, height: 1.5)),
-        ),
-        _homeAnchorTile(
-          context,
-          _HomeAnchorSpec(
-            key: const ValueKey('home-anchor-featuredPages'),
-            icon: Icons.auto_awesome_outlined,
-            title: context.tr('homeAnchorFeaturedPages'),
-            subtitle: pagesOn ? null : context.tr('homeAnchorFeaturedPagesOff'),
-            muted: !pagesOn,
-            actionLabel: context.tr('homeAnchorOpenPages'),
-            targetSection: 'pages',
-          ),
-        ),
-        _homeAnchorTile(
-          context,
-          _HomeAnchorSpec(
-            key: const ValueKey('home-anchor-patrons'),
-            icon: Icons.church_outlined,
-            title: context.tr('homeAnchorPatrons'),
-            subtitle: saintsOn ? null : context.tr('homeAnchorPatronsOff'),
-            muted: !saintsOn,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _homeAnchorTile(BuildContext context, _HomeAnchorSpec spec) {
-    final action = (spec.targetSection != null && spec.actionLabel != null && widget.onOpen != null)
-        ? TextButton(
-            key: ValueKey('home-anchor-open-${spec.targetSection}'),
-            onPressed: () => widget.onOpen!.call(spec.targetSection!),
-            child: Text(spec.actionLabel!),
-          )
-        : null;
-    final narrow = MediaQuery.sizeOf(context).width < 600;
-    final sub = spec.subtitle == null
-        ? null
-        : Text(spec.subtitle!, style: TextStyle(color: spec.muted ? context.pal.alert : context.pal.muted, fontSize: 12));
-    return ListTile(
-      key: spec.key,
-      contentPadding: const EdgeInsetsDirectional.only(start: 4),
-      leading: Icon(spec.icon, color: spec.muted ? context.pal.muted : context.pal.primary),
-      title: Text(spec.title, style: TextStyle(color: spec.muted ? context.pal.muted : context.pal.ink, fontWeight: FontWeight.w600)),
-      subtitle: (narrow && action != null) ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [?sub, action]) : sub,
-      trailing: narrow ? null : action,
-    );
-  }
-}
-
-class _HomeAnchorSpec {
-  final Key key;
-  final IconData icon;
-  final String title;
-  final String? subtitle, actionLabel, targetSection;
-  final bool muted;
-  const _HomeAnchorSpec({required this.key, required this.icon, required this.title, this.subtitle, this.muted = false, this.actionLabel, this.targetSection});
 }

@@ -28,6 +28,7 @@ import 'confirm_named.dart';
 import 'doc_editor.dart';
 import 'freshness_stamp.dart';
 import 'pending_delete.dart';
+import 'responsive_layout.dart';
 import 'save_diff.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
@@ -3371,11 +3372,12 @@ class _AddAdminDialogState extends State<_AddAdminDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+        scrollable: true,
         title: Text(context.tr('addAdmin')),
-        content: Form(
-          key: _formKey,
-          child: SizedBox(
-            width: 420,
+        content: AdminResponsiveDialog(
+          maxWidth: 420,
+          child: Form(
+            key: _formKey,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               TextFormField(
                 controller: _uid,
@@ -3404,6 +3406,7 @@ class _AddAdminDialogState extends State<_AddAdminDialog> {
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: _role,
+                isExpanded: true,
                 decoration: InputDecoration(labelText: context.tr('role')),
                 items: [
                   for (final r in AdminRoles.all) DropdownMenuItem(value: r, child: Text(context.tr('role_$r'))),

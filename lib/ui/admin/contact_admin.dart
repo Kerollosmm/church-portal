@@ -16,6 +16,7 @@ import 'admin_validation_feedback.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'doc_editor.dart' show choiceLabel;
+import 'responsive_layout.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
 import 'unsaved_bar.dart';
@@ -820,47 +821,51 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: KeyedSubtree(
-            key: _fieldKey('subAr-${c.slot}-${s.key}'),
-            child: TextFormField(
-              key: ValueKey('subAr-${c.slot}-${s.key}-$_gen'),
-              initialValue: s.labelAr,
-              focusNode: _focusNode('subAr-${c.slot}-${s.key}'),
-              decoration: InputDecoration(labelText: '${context.tr('labelAr')} *'),
-              validator: req,
-              onChanged: (v) {
-                final subs = [...cats[i].subtypes];
-                subs[j] = ContactSubtype(subs[j].key, v.trim().replaceAll('|', '/'), subs[j].labelEn);
-                _edit(i, cats[i].copyWith(subtypes: subs));
-              },
-            ),
+          child: AdminResponsiveRow(
+            horizontalSpacing: 8,
+            verticalSpacing: 8,
+            rowCrossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              KeyedSubtree(
+                key: _fieldKey('subAr-${c.slot}-${s.key}'),
+                child: TextFormField(
+                  key: ValueKey('subAr-${c.slot}-${s.key}-$_gen'),
+                  initialValue: s.labelAr,
+                  focusNode: _focusNode('subAr-${c.slot}-${s.key}'),
+                  decoration: InputDecoration(labelText: '${context.tr('labelAr')} *'),
+                  validator: req,
+                  onChanged: (v) {
+                    final subs = [...cats[i].subtypes];
+                    subs[j] = ContactSubtype(subs[j].key, v.trim().replaceAll('|', '/'), subs[j].labelEn);
+                    _edit(i, cats[i].copyWith(subtypes: subs));
+                  },
+                ),
+              ),
+              if (_englishEnabled)
+                KeyedSubtree(
+                  key: _fieldKey('subEn-${c.slot}-${s.key}'),
+                  child: TextFormField(
+                    key: ValueKey('subEn-${c.slot}-${s.key}-$_gen'),
+                    initialValue: s.labelEn,
+                    focusNode: _focusNode('subEn-${c.slot}-${s.key}'),
+                    textDirection: TextDirection.ltr,
+                    decoration: InputDecoration(labelText: context.tr('labelEn')),
+                    validator: opt,
+                    onChanged: (v) {
+                      final subs = [...cats[i].subtypes];
+                      subs[j] = ContactSubtype(subs[j].key, subs[j].labelAr, v.trim().replaceAll('|', '/'));
+                      _edit(i, cats[i].copyWith(subtypes: subs));
+                    },
+                  ),
+                ),
+            ],
           ),
         ),
-        if (_englishEnabled) ...[
-          const SizedBox(width: 8),
-          Expanded(
-            child: KeyedSubtree(
-              key: _fieldKey('subEn-${c.slot}-${s.key}'),
-              child: TextFormField(
-                key: ValueKey('subEn-${c.slot}-${s.key}-$_gen'),
-                initialValue: s.labelEn,
-                focusNode: _focusNode('subEn-${c.slot}-${s.key}'),
-                textDirection: TextDirection.ltr,
-                decoration: InputDecoration(labelText: context.tr('labelEn')),
-                validator: opt,
-                onChanged: (v) {
-                  final subs = [...cats[i].subtypes];
-                  subs[j] = ContactSubtype(subs[j].key, subs[j].labelAr, v.trim().replaceAll('|', '/'));
-                  _edit(i, cats[i].copyWith(subtypes: subs));
-                },
-              ),
-            ),
-          ),
-        ],
         if (s.isProtected)
           IconButton(
             key: ValueKey('subProtected-${c.slot}-${s.key}'),
             tooltip: context.tr('protectedSubtypeTooltip'),
+            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
             icon: Icon(Icons.lock_outline, color: context.pal.muted),
             onPressed: null,
           )
@@ -868,6 +873,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
           IconButton(
             key: ValueKey('removeSub-${c.slot}-${s.key}'),
             tooltip: context.tr('remove'),
+            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
             icon: Icon(
               Icons.close,
               color: _controlsLocked ? Theme.of(context).disabledColor : context.pal.alert,
