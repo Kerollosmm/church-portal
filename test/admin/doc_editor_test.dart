@@ -40,6 +40,10 @@ void main() {
       'pages.blocks button/link url shows inline error for non-public relative paths before save',
       _testPageBlockUrlInlineRejectsUnknownRoute,
     );
+    testWidgets(
+      'normalizes bare hostnames on top-level and row-level URL fields, Arabic decimals, and BiDi/dash phones on save',
+      _testDocEditorNormalizesUrlsDecimalsAndPhonesOnSave,
+    );
   });
 
   group('DocEditor edits', () {
@@ -565,4 +569,55 @@ Future<void> _testPageBlockUrlInlineRejectsUnknownRoute(WidgetTester tester) asy
   await tester.enterText(find.byKey(const ValueKey('field-url')), '/mass-schedule');
   await tester.pumpAndSettle();
   expect(find.text('Invalid link — choose a valid site page or enter an https:// URL'), findsNothing);
+}
+
+Future<void> _testDocEditorNormalizesUrlsDecimalsAndPhonesOnSave(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 3000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  const fields = <FieldDef>[
+    FieldDef('lat', 'خط العرض', 'Latitude', FieldType.decimal, min: -90, max: 90),
+    FieldDef('phone', 'الهاتف', 'Phone', FieldType.phone),
+    FieldDef('website', 'الموقع', 'Website', FieldType.url),
+    FieldDef(
+      'items',
+      'الروابط',
+      'Items',
+      FieldType.objectList,
+      subFields: [
+        FieldDef('attachmentUrl', 'ملف PDF', 'PDF link', FieldType.url, httpsOnly: true),
+      ],
+    ),
+  ];
+
+  Map<String, dynamic>? saved;
+  await tester.pumpWidget(adminTestApp(DocEditor(
+    title: 'Normalize test',
+    fields: fields,
+    data: const {
+      'items': [
+        {'attachmentUrl': ''},
+      ],
+    },
+    popOnSave: false,
+    onSave: (d) async => saved = d,
+  )));
+  await tester.pumpAndSettle();
+
+  await tester.enterText(find.byKey(const ValueKey('field-lat')), '٣١٫٢٦٠١٣٨');
+  await tester.enterText(find.byKey(const ValueKey('field-phone')), '\u2066+20 100\u2013123\u20144567\u2069');
+  await tester.enterText(find.byKey(const ValueKey('field-website')), 'facebook.com/church');
+  await tester.enterText(find.byKey(const ValueKey('field-attachmentUrl')), 'drive.google.com/file/d/abc');
+  await tester.pumpAndSettle();
+
+  await triggerDocEditorSave(tester);
+  await tester.pumpAndSettle();
+
+  expect(saved?['lat'], 31.260138);
+  expect(saved?['phone'], '+201001234567');
+  expect(saved?['website'], 'https://facebook.com/church');
+  expect(saved?['items'], [
+    {'attachmentUrl': 'https://drive.google.com/file/d/abc'},
+  ]);
 }
