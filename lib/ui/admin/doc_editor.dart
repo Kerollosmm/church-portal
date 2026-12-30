@@ -913,7 +913,7 @@ class DocEditorState extends State<DocEditor> {
     _reloadFromData(doc.data, refreshRevision: true);
   }
 
-  void _reloadFromData(Map<String, dynamic> source, {bool refreshRevision = false}) {
+  void _disposeFormControllers() {
     _resetEpoch++;
     _flushPendingUndoDispose(hideSnack: true);
     for (final c in _text.values) {
@@ -929,6 +929,18 @@ class DocEditorState extends State<DocEditor> {
         g.alt.dispose();
       }
     }
+    _text.clear();
+    _values.clear();
+    _rows.clear();
+    _gallery.clear();
+    _pending.clear();
+    _processing = null;
+    _showErrorSummary = false;
+    _saveError = null;
+  }
+
+  void _reloadFromData(Map<String, dynamic> source, {bool refreshRevision = false}) {
+    _disposeFormControllers();
     _wsLiveUrl?.dispose();
     _wsLiveUrl = null;
     _wsCustomized.clear();
@@ -942,15 +954,7 @@ class DocEditorState extends State<DocEditor> {
     _wsProgramManualEdit = false;
     _wsProgramAutoUnrebased = false;
     _wsProgramError = null;
-    _text.clear();
-    _values.clear();
-    _rows.clear();
-    _gallery.clear();
-    _pending.clear();
     _rawInitialTimeText.clear();
-    _processing = null;
-    _showErrorSummary = false;
-    _saveError = null;
     _saveBaseline = null;
     _remoteStale = false;
     _initializing = true;
@@ -3511,7 +3515,7 @@ class DocEditorState extends State<DocEditor> {
     final expectedUpdatedAt = _loadedUpdatedAt;
     final revertedDoc = applyRevisionPatch(currentDoc, rev);
 
-    var diff = buildSaveDiffRows(
+    final diff = buildSaveDiffRows(
       widget.fields,
       currentDoc,
       revertedDoc,
@@ -3519,27 +3523,16 @@ class DocEditorState extends State<DocEditor> {
       tr: context.tr,
       dynamicChoices: widget.dynamicChoices,
     );
-    if (diff.isEmpty) {
-      diff = buildFallbackRevertDiffRows(
-        rev.affectedKeys,
-        fields: widget.fields,
-        isAr: isAr,
-        tr: context.tr,
-      );
-    }
-    final metaLine = (rev.savedBy.isNotEmpty || rev.savedAt != null)
-        ? context.tr('revertSavedMeta', {
-            'u': rev.savedBy.isNotEmpty ? rev.savedBy : '—',
-            't': rev.savedAt != null ? ltrIsolate(fmtDateTime(rev.savedAt!)) : '—',
-          })
-        : null;
-    final confirmed = await confirmSaveDiff(
+    final confirmed = await confirmRevisionRevertDiff(
       context,
       diff,
-      title: context.tr('revertConfirmTitle'),
-      summary: _dirty ? context.tr('revertConfirmSummaryDiscardUnsaved') : context.tr('revertConfirmSummary'),
-      actionLabel: context.tr('revertLastSave'),
-      metadataLine: metaLine,
+      (
+        affectedKeys: rev.affectedKeys,
+        savedBy: rev.savedBy,
+        savedAt: rev.savedAt,
+        isDirty: _dirty,
+      ),
+      fields: widget.fields,
     );
     if (!confirmed || !mounted) return;
 
@@ -3680,29 +3673,7 @@ class DocEditorState extends State<DocEditor> {
       _pendingReset = true;
       return;
     }
-    _resetEpoch++;
-    _flushPendingUndoDispose(hideSnack: true);
-    for (final c in _text.values) {
-      c.dispose();
-    }
-    for (final rows in _rows.values) {
-      for (final r in rows) {
-        r.dispose();
-      }
-    }
-    for (final list in _gallery.values) {
-      for (final g in list) {
-        g.alt.dispose();
-      }
-    }
-    _text.clear();
-    _values.clear();
-    _rows.clear();
-    _gallery.clear();
-    _pending.clear();
-    _processing = null;
-    _showErrorSummary = false;
-    _saveError = null;
+    _disposeFormControllers();
     _initializing = true;
     try {
       for (final f in widget.fields) {
@@ -5746,6 +5717,29 @@ class DocEditorState extends State<DocEditor> {
     return false;
   }
 
+  List<Widget> _collapsibleRowHeaderPill(BuildContext context, FieldDef f, int index, _Row row) => [
+        Text(
+          '${index + 1}.',
+          style: TextStyle(fontWeight: FontWeight.bold, color: context.pal.muted),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: context.pal.surfaceAlt,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              choiceLabel(context, _collapsibleRowType(f, row)),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: context.pal.primary, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      ];
+
   Widget _objectList(FieldDef f) {
     if (f.key == 'faqs') return _faqListEditor(f);
     final rows = _rows[f.key]!;
@@ -5778,26 +5772,7 @@ class DocEditorState extends State<DocEditor> {
                       children: [
                         Row(
                           children: [
-                            Text(
-                              '${i + 1}.',
-                              style: TextStyle(fontWeight: FontWeight.bold, color: context.pal.muted),
-                            ),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: context.pal.surfaceAlt,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  choiceLabel(context, _collapsibleRowType(f, rows[i])),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 12, color: context.pal.primary, fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                            ),
+                            ..._collapsibleRowHeaderPill(context, f, i, rows[i]),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Builder(builder: (context) {
@@ -5887,26 +5862,7 @@ class DocEditorState extends State<DocEditor> {
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Row(
                           children: [
-                            Text(
-                              '${i + 1}.',
-                              style: TextStyle(fontWeight: FontWeight.bold, color: context.pal.muted),
-                            ),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: context.pal.surfaceAlt,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  choiceLabel(context, _collapsibleRowType(f, rows[i])),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 12, color: context.pal.primary, fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                            ),
+                            ..._collapsibleRowHeaderPill(context, f, i, rows[i]),
                             const Spacer(),
                             IconButton(
                               tooltip: context.tr(f.key == 'methods' ? 'collapseMethod' : 'collapseBlock'),

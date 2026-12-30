@@ -591,4 +591,103 @@ void main() {
       expect(labels.any((l) => l.contains('->')), isFalse);
     });
   });
+
+  group('confirmRevisionRevertDiff widget tests', () {
+    testWidgets('empty diff delegates to buildFallbackRevertDiffRows, formats metadata, and confirms',
+        _testRevertConfirmFallbackAndMeta);
+    testWidgets('dirty state uses discard-unsaved summary, em-dash for null savedAt, and cancel returns false',
+        _testRevertConfirmDirtyAndCancel);
+    testWidgets('omits revert-meta-line when savedBy is empty and savedAt is null',
+        _testRevertConfirmOmitsEmptyMeta);
+  });
+}
+
+Future<List<bool>> _openRevertConfirm(
+  WidgetTester tester,
+  SaveDiffSummary diff,
+  RevisionRevertMeta meta, {
+  List<FieldDef> fields = const [],
+}) async {
+  final results = <bool>[];
+  await tester.pumpWidget(_wrap(
+    Scaffold(
+      body: Builder(
+        builder: (ctx) => TextButton(
+          key: const ValueKey('open-revert-diff'),
+          onPressed: () async {
+            results.add(await confirmRevisionRevertDiff(ctx, diff, meta, fields: fields));
+          },
+          child: const Text('Open'),
+        ),
+      ),
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.tap(find.byKey(const ValueKey('open-revert-diff')));
+  await tester.pumpAndSettle();
+  return results;
+}
+
+Future<void> _testRevertConfirmFallbackAndMeta(WidgetTester tester) async {
+  final results = await _openRevertConfirm(
+    tester,
+    const SaveDiffSummary(rows: []),
+    (
+      affectedKeys: const ['nameAr', 'themeColors', 'unknownInternalKey'],
+      savedBy: 'admin@church.org',
+      savedAt: DateTime.utc(2027, 4, 29, 18, 0),
+      isDirty: false,
+    ),
+    fields: churchInfoDoc.fields,
+  );
+
+  expect(find.text('Church name (Arabic)'), findsOneWidget);
+  expect(find.text(adminStrings['themeOccasionsDiff']![1]), findsOneWidget);
+  expect(find.text(adminStrings['confirmSaveOtherField']![1]), findsOneWidget);
+  expect(find.text('unknownInternalKey'), findsNothing);
+  expect(find.text(adminStrings['revertConfirmSummary']![1]), findsOneWidget);
+  final metaText = tester.widget<Text>(find.byKey(const ValueKey('revert-meta-line'))).data!;
+  expect(metaText, allOf(contains('admin@church.org'), contains(ltrIsolate('2027-04-29 20:00'))));
+
+  await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+  await tester.pumpAndSettle();
+  expect(results, [true]);
+}
+
+Future<void> _testRevertConfirmDirtyAndCancel(WidgetTester tester) async {
+  final results = await _openRevertConfirm(
+    tester,
+    const SaveDiffSummary(rows: [SaveDiffRow(label: 'Title', oldValue: 'A', newValue: 'B')]),
+    (
+      affectedKeys: const ['ignoredKey'],
+      savedBy: 'editor@church.org',
+      savedAt: null,
+      isDirty: true,
+    ),
+  );
+
+  expect(find.text('Title'), findsOneWidget);
+  expect(find.text(adminStrings['revertConfirmSummaryDiscardUnsaved']![1]), findsOneWidget);
+  final metaText = tester.widget<Text>(find.byKey(const ValueKey('revert-meta-line'))).data!;
+  expect(metaText, allOf(contains('editor@church.org'), contains('—')));
+
+  await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
+  await tester.pumpAndSettle();
+  expect(results, [false]);
+}
+
+Future<void> _testRevertConfirmOmitsEmptyMeta(WidgetTester tester) async {
+  await _openRevertConfirm(
+    tester,
+    const SaveDiffSummary(rows: []),
+    (
+      affectedKeys: const ['bannerEnabled'],
+      savedBy: '',
+      savedAt: null,
+      isDirty: false,
+    ),
+  );
+
+  expect(find.byKey(const ValueKey('revert-meta-line')), findsNothing);
+  expect(find.text(adminStrings['showBanner']![1]), findsOneWidget);
 }
