@@ -638,4 +638,14 @@ void main() {
       expect(en.toLowerCase(), contains('selected'));
     });
   });
+
+  group('compareSeasonStart', () {
+    test('orders dated seasons chronologically and places null startsAt last', () {
+      const undatedA = Season(id: 'undated-a', key: 'u', nameAr: 'أ', nameEn: 'A');
+      const undatedB = Season(id: 'undated-b', key: 'u', nameAr: 'ب', nameEn: 'B');
+      final list = [undatedA, revival, holyWeek, greatLent]..sort(compareSeasonStart);
+      expect([for (final s in list) s.id], ['great_lent', 'holy_week', 'revival_moses', 'undated-a']);
+      expect(compareSeasonStart(undatedA, undatedB), 0);
+    });
+  });
 }

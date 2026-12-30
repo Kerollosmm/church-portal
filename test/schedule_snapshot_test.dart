@@ -480,4 +480,86 @@ void main() {
 
     // touching season windows covered in the parameterized test above
   });
+
+  group('seasonForcedActive', () {
+    test('returns already-active season unchanged', () {
+      final active = Season(
+        id: 'lent',
+        key: 'lent',
+        nameAr: 'الصوم الكبير',
+        nameEn: 'Great Lent',
+        startsAt: DateTime.utc(2027, 3, 1),
+        endsAt: DateTime.utc(2027, 4, 18),
+        active: true,
+        updatedAt: DateTime.utc(2027, 2, 10, 12),
+      );
+      expect(identical(seasonForcedActive(active), active), isTrue);
+    });
+
+    test('activates inactive season while preserving all fields including updatedAt', () {
+      final stamp = DateTime.utc(2027, 2, 10, 12);
+      final inactive = Season(
+        id: 'lent-draft',
+        key: 'lent',
+        nameAr: 'الصوم الكبير',
+        nameEn: 'Great Lent',
+        startsAt: DateTime.utc(2027, 3, 1),
+        endsAt: DateTime.utc(2027, 4, 18),
+        active: false,
+        replacesRegular: false,
+        replaceDates: const ['2027-04-07'],
+        replaceWeekdays: const [1, 2, 3, 4, 5],
+        image: const MediaImage.url('/media/lent.webp', alt: 'Lent'),
+        imageStyle: 'banner',
+        program: const ProgramInfo(venue: 'main'),
+        announceUpcoming: false,
+        announceFrom: DateTime.utc(2027, 2, 20),
+        updatedAt: stamp,
+      );
+
+      final forced = seasonForcedActive(inactive);
+      expect(
+        (
+          forced.id,
+          forced.key,
+          forced.nameAr,
+          forced.nameEn,
+          forced.startsAt,
+          forced.endsAt,
+          forced.active,
+          forced.replacesRegular,
+          forced.replaceDates,
+          forced.replaceWeekdays,
+          forced.image,
+          forced.imageStyle,
+          forced.program,
+          forced.announceUpcoming,
+          forced.announceFrom,
+          forced.updatedAt,
+        ),
+        (
+          inactive.id,
+          inactive.key,
+          inactive.nameAr,
+          inactive.nameEn,
+          inactive.startsAt,
+          inactive.endsAt,
+          true,
+          inactive.replacesRegular,
+          inactive.replaceDates,
+          inactive.replaceWeekdays,
+          inactive.image,
+          inactive.imageStyle,
+          inactive.program,
+          inactive.announceUpcoming,
+          inactive.announceFrom,
+          stamp,
+        ),
+      );
+
+      const withoutStamp = Season(id: 'draft-null', key: 'draft', nameAr: 'مسودة', nameEn: 'Draft', active: false);
+      final forcedNull = seasonForcedActive(withoutStamp);
+      expect((forcedNull.active, forcedNull.updatedAt), (true, null));
+    });
+  });
 }

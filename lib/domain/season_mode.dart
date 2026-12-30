@@ -106,12 +106,9 @@ Season? _matchOrResolveSeason(
 
 T? _firstOrNull<T>(Iterable<T> items) => items.isEmpty ? null : items.first;
 
-int _compareSeasonStart(Season a, Season b) =>
-    (a.startsAt ?? DateTime(9999)).compareTo(b.startsAt ?? DateTime(9999));
-
 Season? _firstUpcomingSeason(Iterable<Season> matching, DateTime now) {
   final upcoming = matching.where((s) => !seasonEndedBeforeToday(s, now)).toList()
-    ..sort(_compareSeasonStart);
+    ..sort(compareSeasonStart);
   return _firstOrNull(upcoming);
 }
 
