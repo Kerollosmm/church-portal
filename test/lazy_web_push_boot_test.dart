@@ -33,8 +33,6 @@ class _TrackingPushEnv extends PlatformPushEnv implements WebPushBridge {
   @override
   Future<String?> getWebToken(WebPushTokenRequest request) async => null;
   @override
-  Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => false;
-  @override
   Future<bool> showSwTestNotification([
     WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
   ]) async =>

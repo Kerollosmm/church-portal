@@ -13,7 +13,6 @@ import 'package:church_portal/domain/reminders.dart';
 class FakePushEnv implements PushEnv, WebPushBridge {
   String _perm = 'granted';
   String? tokenToReturn = 'test_token_123';
-  bool deleted = false;
   final List<WebInboxItem> mockInbox = [];
   bool quietSynced = false;
   final Map<String, String> storage = {};
@@ -49,12 +48,6 @@ class FakePushEnv implements PushEnv, WebPushBridge {
 
   @override
   Future<String?> getWebToken(WebPushTokenRequest request) async => tokenToReturn;
-
-  @override
-  Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async {
-    deleted = true;
-    return true;
-  }
 
   @override
   Future<bool> showSwTestNotification([
@@ -260,31 +253,6 @@ void main() {
 
       expect(results, [true, true]);
       expect(order, [1, 2]); // First completed and cleared pending sync before second ran
-    });
-
-    test('unsubscribeAll clears local state and deletes token', () async {
-      final fakeEnv = FakePushEnv();
-      final writtenBatches = <Map<String, dynamic>>[];
-
-      final repo = WebPushRepository(
-        pushEnv: fakeEnv,
-        bridge: fakeEnv,
-        batchWriter: (qid, queueData, rateData, {bool isSetCount1 = false}) async {
-          writtenBatches.add({
-            'queueData': queueData,
-          });
-        },
-      );
-
-      await repo.enable(vapidKey: 'test_vapid');
-      await repo.unsubscribeAll();
-
-      expect(fakeEnv.deleted, isTrue);
-      expect(repo.syncedToken, isNull);
-      expect(repo.syncedWant, isEmpty);
-      expect(repo.syncedRem, isEmpty);
-      expect(writtenBatches.length, 1);
-      expect(writtenBatches.first['queueData']['want'], isEmpty);
     });
 
     test('syncPreferences with empty PushPrefs queues want: [], rem: empty, drop: previous topics', () async {
@@ -498,16 +466,6 @@ void main() {
       expect(ok, isTrue);
       expect(writes, hasLength(1));
       expect(writes.single['want'], ['web_announcements_ar']);
-    });
-
-    test('pushTokenRateDocId formats UTC day and lowercase SHA-256 hex matching firestore.rules', () {
-      const token = 'test_token_123';
-      final id = pushTokenRateDocId(20261209, token);
-      expect(
-        id,
-        '20261209_bbfcac479ae185baa069d949873434eac6cb1bbbd6f68dc42906224887da7778',
-      );
-      expect(RegExp(r'^20\d{6}_[0-9a-f]{64}$').hasMatch(id), isTrue);
     });
 
     test('POSTs subscription sync payload to Worker /push-queue endpoint when batchWriter is omitted', () async {

@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:http/http.dart' as http;
 
@@ -22,13 +21,6 @@ typedef BatchWriterFn = Future<void> Function(
   Map<String, dynamic> rateData, {
   bool isSetCount1,
 });
-
-/// Computes the per-token daily throttle document ID (`<YYYYMMDD>_<sha256(token)>`)
-/// matching `pushTokenRateId` in `firestore.rules`.
-String pushTokenRateDocId(int dayInt, String token) {
-  final digest = sha256.convert(utf8.encode(token)).toString();
-  return '${dayInt}_$digest';
-}
 
 /// Default web Firebase configuration extracted from DefaultFirebaseOptions.web.
 Map<String, dynamic> defaultWebFirebaseConfig() {
@@ -464,12 +456,6 @@ class WebPushRepository {
     return !prefs.updatedAt.isBefore(existing.updatedAt);
   }
 
-  String? _rotatedPrevFor(String currentToken) {
-    final prev = _pendingPrevToken;
-    if (prev == null || prev.isEmpty) return null;
-    return prev == currentToken ? null : prev;
-  }
-
   bool _isTokenRefreshDue(DateTime now) {
     final raw = _lastTokenRefreshCheck;
     if (raw == null) return true;
@@ -513,48 +499,6 @@ class WebPushRepository {
     _applyRefreshFallbackPrefs(prefs, reminders, prefsVersionBefore);
     if (_lastPrefs == null) return;
     await flushPendingSync();
-  }
-
-  /// Unsubscribe all topics, delete web token and clear local state.
-  Future<bool> unsubscribeAll({
-    Map<String, dynamic>? firebaseConfig,
-  }) async {
-    _debounceTimer?.cancel();
-    if (_currentFlush != null) {
-      try {
-        await _currentFlush;
-      } catch (_) {}
-    }
-    final oldToken = _syncedToken;
-    final heldRem = List<String>.from(_syncedRem);
-
-    if (oldToken != null) {
-      final ok = await _executeRetryWrite(
-        token: oldToken,
-        prevToken: _rotatedPrevFor(oldToken),
-        want: const [],
-        rem: '',
-        drop: heldRem.join(','),
-      );
-      if (!ok) {
-        _pendingSync = true;
-        _saveState();
-        return false;
-      }
-
-      final cfg = firebaseConfig ?? defaultWebFirebaseConfig();
-      await bridge.deleteWebToken(firebaseConfig: cfg);
-    }
-
-    _syncedToken = null;
-    _pendingPrevToken = null;
-    _syncedWant = const [];
-    _syncedRem = const [];
-    _pendingSync = false;
-    _lastSyncedAt = null;
-    _clearLegacyTestTopicStorage();
-    _saveState();
-    return true;
   }
 
   Future<DateTime> _getServerDate() async {
@@ -734,26 +678,6 @@ class WebPushRepository {
       }
     }
   }
-
-  Future<bool> showTestNotification({String? title, String? body, String? link}) =>
-      bridge.showSwTestNotification((title: title, body: body, link: link));
-
-  Future<List<WebInboxItem>> getInbox() => bridge.readInbox();
-
-  Future<bool> clearInbox() => bridge.clearInbox();
-
-  Future<bool> setQuietHours({
-    required bool enabled,
-    required String start,
-    required String end,
-    bool remindersRespectQuietHours = false,
-  }) =>
-      bridge.syncQuietHours(PushPrefs(
-        updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-        quietHoursEnabled: enabled,
-        quiet: QuietHours(from: start, to: end),
-        remindersRespectQuietHours: remindersRespectQuietHours,
-      ));
 
   /// Cancels any active debounce or retry timers owned by this repository.
   void dispose() {

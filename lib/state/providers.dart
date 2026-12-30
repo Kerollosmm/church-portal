@@ -1012,8 +1012,6 @@ class PushPrefsNotifier extends Notifier<PushPrefs> {
     _update(state.copyWith(types: nextTypes));
   }
 
-  void setAllTypes(Set<NotifyType> types) => _update(state.copyWith(types: types));
-
   void firstOptIn() {
     final offered = ref.read(pushSettingsProvider).offered;
     _update(state.copyWith(types: PushPrefs.firstOptInTypes.where(offered.contains).toSet()));

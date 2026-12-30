@@ -97,8 +97,6 @@ class _FakePushEnv implements PushEnv, WebPushBridge {
   Future<String?> getWebToken(WebPushTokenRequest request) async =>
       onGetWebToken != null ? onGetWebToken!() : token;
   @override
-  Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
-  @override
   Future<bool> showSwTestNotification([
     WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
   ]) async =>
@@ -553,42 +551,6 @@ void main() {
       expect(writes.single['prevToken'], 'tok_A');
       expect(writes.single['want'], isEmpty);
     });
-
-    test('unsubscribeAll forwards pendingPrevToken after failed rotation so old token is also unsubscribed', () async {
-      final env = _FakePushEnv(token: 'tok_A');
-      addTearDown(env.dispose);
-      var failWrites = true;
-      final writes = <Map<String, dynamic>>[];
-
-      final repo = WebPushRepository(
-        pushEnv: env,
-        bridge: env,
-        batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
-          if (failWrites) throw UnsupportedError('simulated failure');
-          writes.add(Map<String, dynamic>.from(queueData));
-        },
-      );
-      addTearDown(repo.dispose);
-
-      await repo.enable(vapidKey: 'vapid');
-      env.token = 'tok_B';
-      await repo.maybeRefreshTokenOnPushSurface(
-        vapidKey: 'vapid',
-        prefs: PushPrefs(types: const {NotifyType.announcements}, updatedAt: DateTime.utc(2026, 11, 10)),
-        reminders: const [],
-      );
-      expect(repo.syncedToken, 'tok_B');
-      expect(repo.pendingPrevToken, 'tok_A');
-
-      failWrites = false;
-      await repo.unsubscribeAll();
-
-      expect(writes, hasLength(1));
-      expect(writes.single['token'], 'tok_B');
-      expect(writes.single['prevToken'], 'tok_A');
-      expect(writes.single['want'], isEmpty);
-      expect(repo.pendingPrevToken, isNull);
-    });
   });
 
   group('P18-3a Reminder opt-in sync & non-blocking save (7e6ed826 & 81cf9ff8)', () {
@@ -802,49 +764,6 @@ void main() {
   });
 
   group('CodeRabbit follow-up fixes (PR #396)', () {
-    test('unsubscribeAll retains pending cleanup state and returns false when write fails', () async {
-      var deleted = false;
-      final env = _FakePushEnv(token: 'tok_keep_1');
-      addTearDown(env.dispose);
-      final failEnv = _DeleteTrackingPushEnv(env, onDelete: () => deleted = true);
-
-      var failWrites = false;
-      final repo = WebPushRepository(
-        pushEnv: failEnv,
-        bridge: failEnv,
-        batchWriter: (_, _, _, {bool isSetCount1 = false}) async {
-          if (failWrites) throw UnsupportedError('simulated write failure');
-        },
-      );
-      addTearDown(repo.dispose);
-
-      await repo.enable(vapidKey: 'vapid');
-      final now = DateTime.now().toUtc();
-      await repo.syncPreferences(
-        prefs: PushPrefs(types: const {NotifyType.reminders}, updatedAt: now),
-        reminders: [
-          Reminder(
-            eventKey: 'lit-sun',
-            lead: 60,
-            every: true,
-            title: const {'ar': 'قداس', 'en': 'Liturgy'},
-            startsAt: now.add(const Duration(days: 2)),
-            createdAt: now,
-          ),
-        ],
-        immediate: true,
-      );
-      expect(repo.syncedRem, isNotEmpty);
-
-      failWrites = true;
-      final ok = await repo.unsubscribeAll();
-      expect(ok, isFalse);
-      expect(deleted, isFalse);
-      expect(repo.syncedToken, 'tok_keep_1');
-      expect(repo.syncedRem, isNotEmpty);
-      expect(repo.hasPendingSync, isTrue);
-    });
-
     testWidgets('reminder sheet locks selection while saving and handles unmount before permission resolves',
         (tester) async {
       final permCompleter = Completer<String>();
@@ -1117,18 +1036,6 @@ void main() {
       expect(dates, contains('2026-06-12'));
     });
   });
-}
-
-class _DeleteTrackingPushEnv extends _FakePushEnv {
-  final _FakePushEnv _inner;
-  final void Function() onDelete;
-  _DeleteTrackingPushEnv(this._inner, {required this.onDelete}) : super(token: _inner.token);
-
-  @override
-  Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async {
-    onDelete();
-    return _inner.deleteWebToken(firebaseConfig: firebaseConfig);
-  }
 }
 
 class _SlowPermPushEnv extends _FakePushEnv {

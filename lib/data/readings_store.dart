@@ -46,7 +46,7 @@ class ReadingsStore {
 
   /// SharedPreferences key storing the last Cairo date (`YYYY-MM-DD`) on which
   /// foreground idle prefetch succeeded. Intentionally does not start with
-  /// [prefix] so [listCachedDates] and [pruneOldReadings] ignore it.
+  /// [prefix] so [fetchReadings] and [pruneOldReadings] ignore it.
   static const String lastForegroundPrefetchKey = 'church_portal_prefetch_readings_date';
 
   static const String defaultKatamerosApiBase = 'https://api.katameros.app/readings/gregorian';
@@ -484,40 +484,6 @@ class ReadingsStore {
     }
 
     return networkResult;
-  }
-
-  /// Loads readings for [dateIso] (YYYY-MM-DD), returning `null` if unavailable.
-  Future<DayReadings?> getReadings(
-    String dateIso, {
-    bool forceFetch = false,
-  }) async {
-    final res = await fetchReadings(dateIso, forceFetch: forceFetch);
-    return res is ReadingsLoaded ? res.readings : null;
-  }
-
-  /// Saves a readings payload directly into local cache (used by background task or seed).
-  /// Returns `true` when persisted to local storage.
-  Future<bool> saveToCache(DayReadings readings) async {
-    _memoryCache[readings.date] = readings;
-    _unpersistedDates.add(readings.date);
-    final prefs = await _getPrefs();
-    return _persistCache(prefs, readings.date, jsonEncode(readings.toJson()));
-  }
-
-  /// Returns all dates currently cached in local storage.
-  Future<List<String>> listCachedDates() async {
-    final prefs = await _getPrefs();
-    final dates = <String>[];
-    for (final key in prefs.getKeys()) {
-      if (key.startsWith(prefix)) {
-        final date = key.substring(prefix.length);
-        if (!_unpersistedDates.contains(date)) {
-          dates.add(date);
-        }
-      }
-    }
-    dates.sort();
-    return dates;
   }
 
   /// Prunes cached days older than [yesterdayIso] (YYYY-MM-DD).
