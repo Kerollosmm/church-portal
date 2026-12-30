@@ -2717,6 +2717,7 @@ class DocEditorState extends State<DocEditor> {
         data,
         isAr: context.isAr,
         tr: context.tr,
+        dynamicChoices: widget.dynamicChoices,
       );
       if (diff.isNotEmpty) {
         final confirmed = await confirmSaveDiff(context, diff);
@@ -3177,13 +3178,15 @@ class DocEditorState extends State<DocEditor> {
       revertedDoc,
       isAr: isAr,
       tr: context.tr,
+      dynamicChoices: widget.dynamicChoices,
     );
     if (diff.isEmpty) {
-      final fallbackRows = [
-        for (final k in rev.affectedKeys.take(maxSaveDiffRows)) SaveDiffRow(label: k, changedOnly: true),
-      ];
-      final overflow = rev.affectedKeys.length > maxSaveDiffRows ? rev.affectedKeys.length - maxSaveDiffRows : 0;
-      diff = SaveDiffSummary(rows: fallbackRows, overflowCount: overflow);
+      diff = buildFallbackRevertDiffRows(
+        rev.affectedKeys,
+        fields: widget.fields,
+        isAr: isAr,
+        tr: context.tr,
+      );
     }
     final metaLine = (rev.savedBy.isNotEmpty || rev.savedAt != null)
         ? context.tr('revertSavedMeta', {

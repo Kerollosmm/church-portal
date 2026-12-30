@@ -1123,6 +1123,8 @@ const Map<String, List<String>> adminStrings = {
   'confirmSaveTitle': ['تأكيد حفظ التغييرات', 'Confirm saving changes'],
   'confirmSaveSummary': ['سيتم نشر التعديلات التالية مباشرةً على الموقع:', 'The following changes will go live on the site:'],
   'confirmSaveChanged': ['تم التعديل', 'Changed'],
+  'confirmSaveFromTo': ['من {old} إلى {new}', 'from {old} to {new}'],
+  'confirmSaveOtherField': ['إعداد آخر', 'Other setting'],
   'confirmSaveMore': ['و {n} تعديلات أخرى', 'and {n} more'],
   'themeOccasionsDiff': ['إعدادات الثيم والمناسبات', 'Theme & occasion schedule'],
   // Bulk selection mode (CollectionListScreen & MessagesScreen)
