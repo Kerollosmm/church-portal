@@ -94,13 +94,24 @@ String? _formatChoice(
   return resolved;
 }
 
-SaveDiffSummary _capRows(List<SaveDiffRow> all, int maxRows) {
-  if (all.length <= maxRows) {
-    return SaveDiffSummary(rows: all);
+SaveDiffSummary _capRows(
+  List<SaveDiffRow> fields,
+  int maxRows, {
+  List<SaveDiffRow> extraRows = const [],
+}) {
+  final total = fields.length + extraRows.length;
+  if (total <= maxRows) {
+    return SaveDiffSummary(rows: extraRows.isEmpty ? fields : [...fields, ...extraRows]);
   }
+  if (maxRows <= 0) {
+    return SaveDiffSummary(rows: const [], overflowCount: total);
+  }
+  final keptExtras = extraRows.length <= maxRows ? extraRows : extraRows.sublist(0, maxRows);
+  final fieldSlots = maxRows - keptExtras.length;
+  final keptFields = fieldSlots > 0 ? fields.sublist(0, fieldSlots) : const <SaveDiffRow>[];
   return SaveDiffSummary(
-    rows: all.sublist(0, maxRows),
-    overflowCount: all.length - maxRows,
+    rows: [...keptFields, ...keptExtras],
+    overflowCount: total - maxRows,
   );
 }
 
@@ -163,8 +174,7 @@ SaveDiffSummary buildSaveDiffRows(
       all.add(SaveDiffRow(label: label, oldValue: oldStr, newValue: newStr));
     }
   }
-  if (extraRows.isNotEmpty) all.addAll(extraRows);
-  return _capRows(all, maxRows);
+  return _capRows(all, maxRows, extraRows: extraRows);
 }
 
 /// Builds human-readable changed-field rows for [FeaturesEditor] comparing

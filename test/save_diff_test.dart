@@ -128,6 +128,33 @@ void main() {
       expect(diff.rows.first.label, 'Field 0');
       expect(diff.rows.last.label, 'Field 11');
     });
+
+    test('reserves space for extraRows within the 12-row cap when 12+ fields change', () {
+      final fields = [
+        for (var i = 0; i < maxSaveDiffRows; i++) FieldDef('f$i', 'حقل $i', 'Field $i', FieldType.text),
+      ];
+      final initial = {for (var i = 0; i < maxSaveDiffRows; i++) 'f$i': 'a$i'};
+      final current = {for (var i = 0; i < maxSaveDiffRows; i++) 'f$i': 'b$i'};
+      const sideEffect = SaveDiffRow(
+        label: 'Staged seasonal live stream',
+        oldValue: 'Staged live-stream link',
+        newValue: 'Cleared',
+      );
+
+      final diff = buildSaveDiffRows(
+        fields,
+        initial,
+        current,
+        isAr: false,
+        extraRows: const [sideEffect],
+      );
+      expect(diff.rows.length, maxSaveDiffRows);
+      expect(diff.overflowCount, 1);
+      expect(diff.rows.first.label, 'Field 0');
+      expect(diff.rows[maxSaveDiffRows - 2].label, 'Field 10');
+      expect(diff.rows.last.label, 'Staged seasonal live stream');
+      expect(diff.rows.last.newValue, 'Cleared');
+    });
   });
 
   group('buildFeaturesSaveDiffRows unit tests', () {
