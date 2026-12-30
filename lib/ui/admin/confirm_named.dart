@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../domain/bidi.dart';
+import 'admin_schema.dart' show FieldDef;
 import 'admin_strings.dart';
+import 'admin_validators.dart' show fmtDateTime;
 import 'save_diff.dart';
 
 /// Shows a standard confirmation dialog that clearly names the target action or item.
@@ -146,5 +148,48 @@ Future<bool> confirmSaveDiff(
           ),
       ],
     ),
+  );
+}
+
+/// Metadata and dirty-state inputs for [confirmRevisionRevertDiff].
+typedef RevisionRevertMeta = ({
+  Iterable<String> affectedKeys,
+  String savedBy,
+  DateTime? savedAt,
+  bool isDirty,
+});
+
+/// Shows a revision-revert confirmation dialog backed by [confirmSaveDiff].
+///
+/// Delegates to [buildFallbackRevertDiffRows] when [diff] is empty, formats
+/// `revertSavedMeta`, and selects the dirty-aware revert confirmation summary.
+Future<bool> confirmRevisionRevertDiff(
+  BuildContext context,
+  SaveDiffSummary diff,
+  RevisionRevertMeta meta, {
+  List<FieldDef> fields = const [],
+}) {
+  registerAdminStrings();
+  final effectiveDiff = diff.isEmpty
+      ? buildFallbackRevertDiffRows(
+          meta.affectedKeys,
+          fields: fields,
+          isAr: context.isAr,
+          tr: context.tr,
+        )
+      : diff;
+  final metaLine = (meta.savedBy.isNotEmpty || meta.savedAt != null)
+      ? context.tr('revertSavedMeta', {
+          'u': meta.savedBy.isNotEmpty ? meta.savedBy : '—',
+          't': meta.savedAt != null ? ltrIsolate(fmtDateTime(meta.savedAt!)) : '—',
+        })
+      : null;
+  return confirmSaveDiff(
+    context,
+    effectiveDiff,
+    title: context.tr('revertConfirmTitle'),
+    summary: meta.isDirty ? context.tr('revertConfirmSummaryDiscardUnsaved') : context.tr('revertConfirmSummary'),
+    actionLabel: context.tr('revertLastSave'),
+    metadataLine: metaLine,
   );
 }

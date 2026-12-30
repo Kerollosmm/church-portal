@@ -124,7 +124,7 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
         final revertedRawMap = applyRevisionPatch(doc.data, rev);
         final revertedF = FeatureSettings.fromMap(applyRevisionPatch(currentF.toMap(), rev));
         final hasHero = doc.data.containsKey('heroImageUrl') || revertedRawMap.containsKey('heroImageUrl');
-        var diff = buildFeaturesSaveDiffRows(
+        final diff = buildFeaturesSaveDiffRows(
           currentF,
           revertedF,
           isAr: isAr,
@@ -132,27 +132,15 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
           beforeHeroImageUrl: hasHero ? (doc.data['heroImageUrl'] ?? '').toString().trim() : null,
           afterHeroImageUrl: hasHero ? (revertedRawMap['heroImageUrl'] ?? '').toString().trim() : null,
         );
-        if (diff.isEmpty) {
-          diff = buildFallbackRevertDiffRows(
-            rev.affectedKeys,
-            isAr: isAr,
-            tr: context.tr,
-          );
-        }
-        final metaLine = (rev.savedBy.isNotEmpty || rev.savedAt != null)
-            ? context.tr('revertSavedMeta', {
-                'u': rev.savedBy.isNotEmpty ? rev.savedBy : '—',
-                't': rev.savedAt != null ? ltrIsolate(fmtDateTime(rev.savedAt!)) : '—',
-              })
-            : null;
-        final dirty = _editor?.dirty ?? false;
-        final confirmed = await confirmSaveDiff(
+        final confirmed = await confirmRevisionRevertDiff(
           context,
           diff,
-          title: context.tr('revertConfirmTitle'),
-          summary: dirty ? context.tr('revertConfirmSummaryDiscardUnsaved') : context.tr('revertConfirmSummary'),
-          actionLabel: context.tr('revertLastSave'),
-          metadataLine: metaLine,
+          (
+            affectedKeys: rev.affectedKeys,
+            savedBy: rev.savedBy,
+            savedAt: rev.savedAt,
+            isDirty: _editor?.dirty ?? false,
+          ),
         );
         if (!confirmed || !mounted) return;
 
