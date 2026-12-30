@@ -12,6 +12,7 @@ import '../../data/admin_repository.dart';
 import '../../data/firestore_timeout.dart';
 import '../../domain/admin_freshness.dart';
 import '../../domain/admin_serialization.dart';
+import '../../domain/admin_visibility.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/time_format.dart';
@@ -26,10 +27,12 @@ import '../../domain/season_schedule_templates.dart' show SeasonPrayerDraft;
 import '../../domain/schedule.dart' show isSeasonAnnounced;
 import '../../domain/site_search.dart' show normalizeSearchText;
 import 'admin_action_guard.dart';
+import 'admin_schedule_boundaries.dart';
 import 'admin_schema.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
+import 'admin_visibility_ui.dart';
 export 'admin_validators.dart' show collectTakenSlugs;
 import 'confirm_named.dart';
 import 'doc_editor.dart';
@@ -120,58 +123,28 @@ List<AdminDoc> filterAdminDocs(
   ];
 }
 
-const _scheduleBoundaryFields = <String, ({bool start, bool end, bool announce})>{
-  'pages': (start: true, end: true, announce: false),
-  'entries': (start: true, end: true, announce: false),
-  'seasons': (start: true, end: true, announce: true),
-  'alerts': (start: false, end: true, announce: false),
-};
-
-class _NearestFutureBoundary {
-  _NearestFutureBoundary(this.nowUtc);
-
-  final DateTime nowUtc;
-  DateTime? nearest;
-
-  void add(Object? raw, {required bool inclusiveAtNow}) {
-    final dt = parseDate(raw);
-    if (dt == null) return;
-    final utc = dt.toUtc();
-    final isFuture = inclusiveAtNow ? !utc.isBefore(nowUtc) : utc.isAfter(nowUtc);
-    if (!isFuture) return;
-    if (nearest == null || utc.isBefore(nearest!)) nearest = utc;
-  }
-
-  void addDoc(AdminDoc doc, ({bool start, bool end, bool announce}) fields) {
-    if (fields.start) add(doc.data['startsAt'], inclusiveAtNow: false);
-    if (fields.announce) add(doc.data['announceFrom'], inclusiveAtNow: false);
-    if (fields.end) add(doc.data['endsAt'], inclusiveAtNow: true);
-  }
-}
-
-/// Returns the earliest future UTC instant among `startsAt`/`endsAt` (and
-/// season `announceFrom`) boundaries that will flip a status tag or empty-
-/// category warning for the loaded docs relative to [nowUtc], or `null` if none.
+/// Returns the earliest future UTC instant among `startsAt`/`endsAt`,
+/// `validFrom`/`validUntil` (Cairo midnight boundaries for regular liturgies
+/// and weekly meetings), season `announceFrom`, and staged season preset
+/// start/end transitions relative to [nowUtc], or `null` if none.
 DateTime? nearestAdminScheduleBoundaryUtc(
   String collectionName,
   Iterable<AdminDoc> docs,
   DateTime nowUtc, {
   Iterable<AdminDoc> entries = const [],
   Iterable<AdminDoc> sectionPages = const [],
-}) {
-  final isCategories = collectionName == 'categories';
-  final fields = isCategories
-      ? const (start: true, end: true, announce: false)
-      : _scheduleBoundaryFields[collectionName];
-  if (fields == null) return null;
-
-  final boundary = _NearestFutureBoundary(nowUtc);
-  final Iterable<AdminDoc> scan = isCategories ? entries.followedBy(sectionPages) : docs;
-  for (final d in scan) {
-    boundary.addDoc(d, fields);
-  }
-  return boundary.nearest;
-}
+  FeatureSettings? features,
+}) =>
+    computeNearestAdminScheduleBoundaryUtc(
+      AdminScheduleBoundaryInput(
+        collectionName: collectionName,
+        docs: docs,
+        nowUtc: nowUtc,
+        entries: entries,
+        sectionPages: sectionPages,
+        features: features,
+      ),
+    );
 
 bool _entryHiddenByCategoryDelete(AdminDoc cat, AdminDoc entry, Set<String>? recordedIds) {
   if (isSoftDeleted(entry.data) || entry.data['categoryId'] != cat.id || entry.data['visible'] != false) {
@@ -396,12 +369,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         final key = season.key.trim();
         final repo = widget.repo;
         final epoch = _screenEpoch;
+        final effectiveFeatures = _effectiveFeatures;
         final warnings = adminDocShareWarnings(
           context,
           (
             collection: 'seasons',
             data: d.data,
-            features: _features,
+            features: effectiveFeatures,
             nowCairo: _now(),
             unsaved: false,
             isHiddenOverride: hidden,
@@ -426,7 +400,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               ]..sort((a, b) => a.order.compareTo(b.order)));
         await showAdminWhatsAppShareSheet(
           context,
-          features: _features,
+          features: effectiveFeatures,
           seasonHeader: SeasonWhatsAppHeader(
             nameAr: season.nameAr,
             nameEn: season.nameEn,
@@ -452,12 +426,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     required bool hidden,
   }) =>
       _actionGuard.runDialog(() async {
+        final effectiveFeatures = _effectiveFeatures;
         final warnings = adminDocShareWarnings(
           context,
           (
             collection: def.name,
             data: d.data,
-            features: _features,
+            features: effectiveFeatures,
             nowCairo: _now(),
             unsaved: false,
             isHiddenOverride: hidden,
@@ -465,7 +440,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         );
         await showAdminWhatsAppShareSheet(
           context,
-          features: _features,
+          features: effectiveFeatures,
           item: AdminShareItem(
             collection: def.name,
             docId: d.id,
@@ -1039,6 +1014,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                         nowUtc,
                         entries: unsoftEntries,
                         sectionPages: rawSectionPages,
+                        features: _features,
                       ),
                       nowUtc,
                     );
@@ -1191,7 +1167,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           }
 
           final nowUtc = _now().toUtc();
-          _syncScheduleTimer(nearestAdminScheduleBoundaryUtc(def.name, visible, nowUtc), nowUtc);
+          _syncScheduleTimer(
+            nearestAdminScheduleBoundaryUtc(def.name, visible, nowUtc, features: _features),
+            nowUtc,
+          );
 
           final canReorder = !_selectionMode &&
               def.orderable &&
@@ -1844,6 +1823,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     AdminDoc d, {
     required Key key,
     CollectionDef? targetDef,
+    bool? parentCategoryVisible,
   }) {
     final activeDef = targetDef ?? def;
     final k = _visKey(activeDef.name, d.id);
@@ -1866,7 +1846,15 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             minimumSize: const Size(48, 48),
             tapTargetSize: MaterialTapTargetSize.padded,
           ),
-          onPressed: saving ? null : () => _setVisible(context, d, hidden, targetDef: activeDef),
+          onPressed: saving
+              ? null
+              : () => _setVisible(
+                    context,
+                    d,
+                    hidden,
+                    targetDef: activeDef,
+                    parentCategoryVisible: parentCategoryVisible,
+                  ),
           icon: SizedBox.square(
             dimension: 24,
             child: Center(
@@ -1902,6 +1890,17 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     bool isEmptyHidden = false,
   }) {
     final hidden = _effectiveHidden(d);
+    final vis = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: def.name,
+        data: d.data,
+        features: _features,
+        now: _now(),
+        itemVisibleOverride: !hidden,
+      ),
+    );
+    final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
+    final muted = !vis.isLive;
     final updated = d.updatedAt;
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final itemPath = itemPublicPathFor(def, d.id, d.data, english: !context.isAr);
@@ -1926,7 +1925,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     return Card(
       key: ValueKey(d.id),
       margin: const EdgeInsets.only(bottom: 10),
-      color: hidden ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
+      color: muted ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _splitActionRow(
           leading: _selectionMode
@@ -1946,9 +1945,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             children: [
               Text(_title(d),
                   style: TextStyle(
-                      fontWeight: FontWeight.w800, color: hidden ? context.pal.muted : context.pal.ink)),
-              _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
-                  hidden ? context.pal.muted : context.pal.success),
+                      fontWeight: FontWeight.w800, color: muted ? context.pal.muted : context.pal.ink)),
+              _Tag(context.tr(badge.labelKey), badge.color),
               if (isEmptyHidden)
                 _Tag(context.tr('emptyHiddenFromVisitors'), context.pal.muted),
             ],
@@ -1988,6 +1986,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               entries[i],
               index: (!hasFilter && !_selectionMode && entries.length > 1) ? i : null,
               siblings: entries,
+              parentHidden: hidden,
             ),
           for (var i = 0; i < sectionPages.length; i++)
             _sectionPageRow(
@@ -1996,6 +1995,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               sectionPages[i],
               index: (!hasFilter && !_selectionMode && sectionPages.length > 1) ? i : null,
               siblings: sectionPages,
+              parentHidden: hidden,
             ),
         ],
         if (!_selectionMode)
@@ -2192,10 +2192,21 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     AdminDoc p, {
     int? index,
     List<AdminDoc>? siblings,
+    bool parentHidden = false,
   }) {
     final hidden = _effectiveHidden(p, targetDef: pagesDef);
-    final expired = _isExpired(pagesDef, p.data);
-    final scheduled = !expired && _isScheduled(pagesDef, p.data);
+    final vis = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: pagesDef.name,
+        data: p.data,
+        features: _features,
+        now: _now(),
+        itemVisibleOverride: !hidden,
+        parentCategoryVisible: !parentHidden,
+      ),
+    );
+    final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
+    final muted = !vis.isLive;
     final sub = _subtitle(context, p, pagesDef);
     final moves = _sectionMoveButtons(
       context,
@@ -2217,17 +2228,20 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           runSpacing: 4,
           children: [
             Text(_title(p, pagesDef),
-                style: TextStyle(fontWeight: FontWeight.w600, color: hidden ? context.pal.muted : context.pal.ink)),
+                style: TextStyle(fontWeight: FontWeight.w600, color: muted ? context.pal.muted : context.pal.ink)),
             _Tag(context.tr('pageTag'), context.pal.primary),
-            _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
-                hidden ? context.pal.muted : context.pal.success),
-            if (scheduled) _Tag(context.tr('scheduledTag'), context.pal.goldText),
-            if (expired) _Tag(context.tr('expiredTag'), context.pal.muted),
+            _Tag(context.tr(badge.labelKey), badge.color),
           ],
         ),
         subtitle: sub.isEmpty ? null : Text(sub),
         onTap: () => _openEditor(context, p, targetDef: pagesDef),
-        trailing: _visibilityButton(context, p, key: ValueKey('visibilitySectionPage-${p.id}'), targetDef: pagesDef),
+        trailing: _visibilityButton(
+          context,
+          p,
+          key: ValueKey('visibilitySectionPage-${p.id}'),
+          targetDef: pagesDef,
+          parentCategoryVisible: !parentHidden,
+        ),
       ),
       Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(44, 0, 8, 4),
@@ -2288,10 +2302,21 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     AdminDoc e, {
     int? index,
     List<AdminDoc>? siblings,
+    bool parentHidden = false,
   }) {
     final hidden = _effectiveHidden(e, targetDef: entriesDef);
-    final expired = _isExpired(entriesDef, e.data);
-    final scheduled = !expired && _isScheduled(entriesDef, e.data);
+    final vis = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: entriesDef.name,
+        data: e.data,
+        features: _features,
+        now: _now(),
+        itemVisibleOverride: !hidden,
+        parentCategoryVisible: !parentHidden,
+      ),
+    );
+    final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
+    final muted = !vis.isLive;
     final unconfirmed = e.data['sample'] == true;
     final sub = _subtitle(context, e, entriesDef);
     final moves = _sectionMoveButtons(
@@ -2318,17 +2343,20 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           runSpacing: 4,
           children: [
             Text(_title(e, entriesDef),
-                style: TextStyle(fontWeight: FontWeight.w600, color: hidden ? context.pal.muted : context.pal.ink)),
-            _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
-                hidden ? context.pal.muted : context.pal.success),
-            if (scheduled) _Tag(context.tr('scheduledTag'), context.pal.goldText),
-            if (expired) _Tag(context.tr('expiredTag'), context.pal.muted),
+                style: TextStyle(fontWeight: FontWeight.w600, color: muted ? context.pal.muted : context.pal.ink)),
+            _Tag(context.tr(badge.labelKey), badge.color),
             if (unconfirmed) _Tag(context.tr('sampleTag'), context.pal.goldText),
           ],
         ),
         subtitle: sub.isEmpty ? null : Text(sub),
         onTap: () => _openEditor(context, e, targetDef: entriesDef),
-        trailing: _visibilityButton(context, e, key: ValueKey('visibilityEntry-${e.id}'), targetDef: entriesDef),
+        trailing: _visibilityButton(
+          context,
+          e,
+          key: ValueKey('visibilityEntry-${e.id}'),
+          targetDef: entriesDef,
+          parentCategoryVisible: !parentHidden,
+        ),
       ),
       Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(44, 0, 8, 4),
@@ -2371,10 +2399,26 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   Widget _tile(BuildContext context, AdminDoc d, {int? dragIndex, List<AdminDoc>? docs, bool inGrid = false}) {
     final hidden = def.hasVisible ? _effectiveHidden(d) : d.data['visible'] == false;
+    final vis = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: def.name,
+        data: d.data,
+        features: _features,
+        now: _now(),
+        itemVisibleOverride: !hidden,
+      ),
+    );
+    final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
+    final muted = !vis.isLive;
     final unconfirmed = d.data['sample'] == true;
     final stopped = d.data.containsKey('active') && d.data['active'] == false;
     final expired = _isExpired(def, d.data);
     final scheduled = !expired && _isScheduled(def, d.data);
+    final showStoppedExtra = stopped &&
+        vis.state != AdminEffectiveVisibility.inactiveAlert &&
+        vis.state != AdminEffectiveVisibility.inactiveSeason;
+    final showScheduledExtra = scheduled && vis.state != AdminEffectiveVisibility.scheduled;
+    final showExpiredExtra = expired && vis.state != AdminEffectiveVisibility.expired;
     final draftUpcoming = def.name == 'seasons' && _isDraftUpcomingSeason(d.id, d.data);
     final isDepartedPriest = def.name == 'priests' && priestStatus(d.data) == 'departed';
     final sub = _subtitle(context, d);
@@ -2415,7 +2459,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     return Card(
       key: ValueKey(d.id),
       margin: inGrid ? EdgeInsets.zero : const EdgeInsets.only(bottom: 8),
-      color: hidden ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
+      color: muted ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _splitActionRow(
           leading: _selectionMode
@@ -2435,19 +2479,18 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             children: [
               Text(_title(d),
                   style: TextStyle(
-                      fontWeight: FontWeight.w700, color: hidden ? context.pal.muted : context.pal.ink)),
-              if (def.hasVisible)
-                _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
-                    hidden ? context.pal.muted : context.pal.success),
+                      fontWeight: FontWeight.w700, color: muted ? context.pal.muted : context.pal.ink)),
+              if (def.hasVisible || vis.isParentBlocked || !vis.isLive)
+                _Tag(context.tr(badge.labelKey), badge.color),
               if (isDepartedPriest)
                 _Tag(context.tr('opt_departed'), context.pal.muted),
-              if (stopped)
+              if (showStoppedExtra)
                 _Tag(context.tr('stoppedTag'), context.pal.alert),
               if (draftUpcoming)
                 _Tag(context.tr('draftUpcomingTag'), context.pal.goldText),
-              if (scheduled)
+              if (showScheduledExtra)
                 _Tag(context.tr('scheduledTag'), context.pal.goldText),
-              if (expired)
+              if (showExpiredExtra)
                 _Tag(context.tr('expiredTag'), context.pal.muted),
               if (unconfirmed)
                 _Tag(context.tr('sampleTag'), context.pal.goldText),
@@ -2497,7 +2540,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 children: [
                   ?openItem,
                   if (adminSectionShareUrl(
-                        _features,
+                        vis.effectiveFeatures,
                         AdminShareItem(collection: def.name, docId: d.id, data: d.data),
                       ) !=
                       null)
@@ -2883,14 +2926,34 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         }
       });
 
-  Future<void> _setVisible(BuildContext context, AdminDoc d, bool visible, {CollectionDef? targetDef}) async {
+  Future<void> _setVisible(
+    BuildContext context,
+    AdminDoc d,
+    bool visible, {
+    CollectionDef? targetDef,
+    bool? parentCategoryVisible,
+  }) async {
     final activeDef = targetDef ?? def;
     final k = _visKey(activeDef.name, d.id);
     if (_togglingVisibility.contains(k)) return;
     final repo = widget.repo;
     final epoch = _screenEpoch;
     final messenger = _messenger;
-    final msg = context.tr(visible ? 'nowVisible' : 'nowHidden');
+    final msgKey = visible
+        ? adminToggleVisibleSnackKey(
+            evaluateAdminVisibility(
+              AdminVisibilityInput(
+                collection: activeDef.name,
+                data: d.data,
+                features: _features,
+                now: _now(),
+                itemVisibleOverride: true,
+                parentCategoryVisible: parentCategoryVisible,
+              ),
+            ).state,
+          )
+        : 'nowHidden';
+    final msg = context.tr(msgKey);
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
     setState(() {
@@ -3377,6 +3440,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         if (!isSoftDeleted(l.data)) l,
     ];
     List<(String, String)> optChoices(List<ProgramOption> l) => [for (final o in l) (o.key, context.pick(o.labelAr, o.labelEn))];
+    final hiddenCategoryIds = {
+      for (final c in catDocs)
+        if (c.data['visible'] == false || isSoftDeleted(c.data)) c.id,
+    };
     _pushEditor(
       context,
       d,
@@ -3399,6 +3466,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       initialNotice: resolvedNotice,
       previewPageSlugs: previewPageSlugs,
       previewCategorySlugs: previewCategorySlugs,
+      hiddenCategoryIds: hiddenCategoryIds,
     );
   }
 
@@ -3416,6 +3484,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     String? initialNotice,
     Set<String>? previewPageSlugs,
     Set<String>? previewCategorySlugs,
+    Set<String> hiddenCategoryIds = const {},
   }) {
     final label = context.pick(editDef.labelAr, editDef.labelEn);
     final editorTitle = titleOverride ?? '${context.tr(d == null ? 'add' : 'edit')} — $label';
@@ -3491,6 +3560,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         now: widget.now,
         previewPageSlugs: previewPageSlugs,
         previewCategorySlugs: previewCategorySlugs,
+        hiddenCategoryIds: hiddenCategoryIds,
       ),
     );
   }
@@ -3860,6 +3930,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   DateTime _now() => widget.now == null ? CairoTime.now() : CairoTime.fromInstant(widget.now!());
+
+  FeatureSettings get _effectiveFeatures => _features.effectiveAt(_now());
 
   bool _isExpired(CollectionDef def, Map<String, dynamic> data) =>
       isExpiredAdminDoc(def.name, data, _now());

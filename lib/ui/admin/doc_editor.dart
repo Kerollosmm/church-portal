@@ -12,6 +12,7 @@ import '../../data/error_reporting.dart';
 import '../../data/image_processing.dart';
 import '../../data/media_repository.dart';
 import '../../domain/admin_serialization.dart';
+import '../../domain/admin_visibility.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/assistant_settings.dart'
     show
@@ -33,7 +34,7 @@ import '../../domain/donations.dart'
         validateDonationMethodIban,
         validateDonationMethodRow,
         validateDonationMethodValue;
-import '../../domain/features.dart' show FeatureSettings;
+import '../../domain/features.dart' show FeatureSettings, Sections;
 import '../../domain/item_detail.dart' show facilityHasDetailContent;
 import '../../domain/media.dart';
 import '../../domain/models.dart';
@@ -48,9 +49,11 @@ import '../widgets/common.dart' show localDigits;
 import '../widgets/item_image.dart';
 import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
+import 'admin_schedule_boundaries.dart' show SeasonPresetBoundaryTimer;
 import 'admin_schema.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
+import 'admin_visibility_ui.dart';
 import 'alert_editor_helpers.dart';
 import 'block_editors.dart';
 import 'confirm_named.dart';
@@ -221,6 +224,11 @@ class DocEditor extends StatefulWidget {
   final Set<String>? previewPageSlugs;
   final Set<String>? previewCategorySlugs;
 
+  /// IDs of custom categories that are currently hidden (or soft-deleted) so
+  /// entries and section-placed pages can warn when their parent category is
+  /// hidden without issuing extra Firestore reads.
+  final Set<String> hiddenCategoryIds;
+
   /// Optional clock override for deterministic Season Workspace tests.
   final DateTime Function()? now;
 
@@ -277,6 +285,7 @@ class DocEditor extends StatefulWidget {
     this.features = const FeatureSettings(),
     this.previewPageSlugs,
     this.previewCategorySlugs,
+    this.hiddenCategoryIds = const {},
     this.now,
     this.onClean,
     this.header,
@@ -744,6 +753,7 @@ class DocEditorState extends State<DocEditor> {
   void _bindFeaturesWatch() {
     _featuresSub?.cancel();
     _liveFeatures = widget.features;
+    _syncPresetBoundaryTimer();
     final repo = widget.repo;
     if (repo == null) return;
     _featuresSub = repo.watchDoc('settings/features').listen(
@@ -753,10 +763,23 @@ class DocEditorState extends State<DocEditor> {
         if (!sameValue(_liveFeatures.toMap(), next.toMap()) ||
             !sameValue(_liveFeatures.seasonPreset?.toMap(), next.seasonPreset?.toMap())) {
           setState(() => _liveFeatures = next);
+          _syncPresetBoundaryTimer();
         }
       },
       onError: (_) {},
     );
+  }
+
+  late final SeasonPresetBoundaryTimer _presetBoundaryTimer = SeasonPresetBoundaryTimer(
+    onBoundary: () {
+      if (!mounted) return;
+      setState(() {});
+      _syncPresetBoundaryTimer();
+    },
+  );
+
+  void _syncPresetBoundaryTimer() {
+    _presetBoundaryTimer.sync(_liveFeatures.seasonPreset, _wsNow().toUtc());
   }
 
   Future<void> _loadRevision() async {
@@ -923,6 +946,14 @@ class DocEditorState extends State<DocEditor> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.englishEnabled != widget.englishEnabled && _showErrorSummary) {
       _syncErrorSummaryAfterChange();
+    }
+    if (oldWidget.repo != widget.repo) {
+      _bindFeaturesWatch();
+    } else if (widget.repo == null && oldWidget.features != widget.features) {
+      _liveFeatures = widget.features;
+      _syncPresetBoundaryTimer();
+    } else if (oldWidget.now != widget.now) {
+      _syncPresetBoundaryTimer();
     }
   }
 
@@ -1230,12 +1261,13 @@ class DocEditorState extends State<DocEditor> {
                       if (!isSoftDeleted(d.data) && d.data['seasonKey'] == key)
                         SeasonPrayerDraft.fromDoc(d.id, d.data),
                   ]..sort((a, b) => a.order.compareTo(b.order)));
+        final effectiveFeatures = _effectiveFeatures;
         final warnings = adminDocShareWarnings(
           context,
           (
             collection: 'seasons',
             data: latest,
-            features: _liveFeatures,
+            features: effectiveFeatures,
             nowCairo: now,
             unsaved: _dirty || !_persisted,
             isHiddenOverride: null,
@@ -1243,7 +1275,7 @@ class DocEditorState extends State<DocEditor> {
         );
         await showAdminWhatsAppShareSheet(
           context,
-          features: _liveFeatures,
+          features: effectiveFeatures,
           seasonHeader: SeasonWhatsAppHeader(
             nameAr: latestDraft.nameAr,
             nameEn: latestDraft.nameEn,
@@ -1548,6 +1580,7 @@ class DocEditorState extends State<DocEditor> {
     _flushPendingUndoDispose();
     _remoteSub?.cancel();
     _featuresSub?.cancel();
+    _presetBoundaryTimer.cancel();
     _errorFocusTimer?.cancel();
     _draftTimer?.cancel();
     _removeDraftFlush?.call();
@@ -5606,13 +5639,51 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  FeatureSettings get _effectiveFeatures => _liveFeatures.effectiveAt(_wsNow());
+
+  AdminEffectiveVisibility? _parentVisibilityBlocker() {
+    final def = widget.def;
+    if (def == null) return null;
+    final data = <String, dynamic>{
+      if (_values.containsKey('status')) 'status': _values['status'],
+      if (_values.containsKey('visible')) 'visible': _values['visible'],
+      if (_values.containsKey('active')) 'active': _values['active'],
+      if (_values.containsKey('placement')) 'placement': _values['placement'],
+      if (_values.containsKey('categoryId')) 'categoryId': _values['categoryId'],
+    };
+    bool? parentCategoryVisible;
+    if (def.name == 'entries') {
+      final cid = '${_values['categoryId'] ?? ''}'.trim();
+      if (cid.isNotEmpty && widget.hiddenCategoryIds.contains(cid)) {
+        parentCategoryVisible = false;
+      }
+    } else if (def.name == 'pages') {
+      final placement = '${_values['placement'] ?? ''}'.trim();
+      final cid = '${_values['categoryId'] ?? ''}'.trim();
+      if (placement == PagePlacements.section &&
+          cid.isNotEmpty &&
+          widget.hiddenCategoryIds.contains(cid)) {
+        parentCategoryVisible = false;
+      }
+    }
+    return evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: def.name,
+        data: data,
+        features: _liveFeatures,
+        now: _wsNow(),
+        parentCategoryVisible: parentCategoryVisible,
+      ),
+    ).parentBlocker;
+  }
+
   bool get _canPreviewPage => widget.def?.name == 'pages' && widget.popOnSave;
 
   bool get _canCopyWhatsApp {
     final def = widget.def;
     if (def == null) return false;
     return adminSectionShareUrl(
-          _liveFeatures,
+          _effectiveFeatures,
           AdminShareItem(collection: def.name, docId: _effectiveDocId, data: collect()),
         ) !=
         null;
@@ -5626,12 +5697,13 @@ class DocEditorState extends State<DocEditor> {
       final def = widget.def;
       if (def == null) return;
       final collected = collect();
+      final effectiveFeatures = _effectiveFeatures;
       final warnings = adminDocShareWarnings(
         context,
         (
           collection: def.name,
           data: collected,
-          features: _liveFeatures,
+          features: effectiveFeatures,
           nowCairo: _wsNow(),
           unsaved: _dirty || !_persisted,
           isHiddenOverride: null,
@@ -5639,7 +5711,7 @@ class DocEditorState extends State<DocEditor> {
       );
       await showAdminWhatsAppShareSheet(
         context,
-        features: _liveFeatures,
+        features: effectiveFeatures,
         item: AdminShareItem(
           collection: def.name,
           docId: _effectiveDocId,
@@ -5776,6 +5848,8 @@ class DocEditorState extends State<DocEditor> {
                           ),
                         ),
                       if (_pendingDraft != null) _draftRestoreBanner(context),
+                      if (_parentVisibilityBlocker() case final blocker?)
+                        AdminParentVisibilityBanner(blocker: blocker),
                       if (_notice != null && _notice!.isNotEmpty) _noticeBanner(context, _notice!),
                       if (_saveError != null) _saveErrorBanner(context, _saveError!),
                       if (summaryErrors.isNotEmpty) _errorSummaryCard(context, summaryErrors),
@@ -5812,6 +5886,8 @@ class DocEditorState extends State<DocEditor> {
                             final startsAtRaw = _text['startsAt']?.text ?? '';
                             final endsAtRaw = _text['endsAt']?.text ?? '';
                             final now = _wsNow();
+                            final effectiveFeatures = _liveFeatures.effectiveAt(now);
+                            final alertsSectionEnabled = effectiveFeatures.enabled(Sections.alerts);
                             final status = resolveAlertScheduleStatus(
                               active: active,
                               visible: visible,
@@ -5819,6 +5895,9 @@ class DocEditorState extends State<DocEditor> {
                               endsAt: endsAtRaw,
                               now: now,
                             );
+                            final previewStatus = !alertsSectionEnabled && status == AlertScheduleStatus.live
+                                ? AlertScheduleStatus.hidden
+                                : status;
                             final link = _text['link']?.text ?? '';
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -5826,6 +5905,7 @@ class DocEditorState extends State<DocEditor> {
                                 AlertPublishStatusNotice(
                                   active: active,
                                   visible: visible,
+                                  sectionEnabled: alertsSectionEnabled,
                                   startsAt: startsAtRaw,
                                   endsAt: endsAtRaw,
                                   now: now,
@@ -5837,14 +5917,14 @@ class DocEditorState extends State<DocEditor> {
                                     bodyAr: _text['bodyAr']?.text ?? '',
                                     bodyEn: _text['bodyEn']?.text ?? '',
                                     link: link,
-                                    published: status == AlertScheduleStatus.live,
-                                    status: status,
+                                    published: previewStatus == AlertScheduleStatus.live,
+                                    status: previewStatus,
                                     image: MediaImage.fromMap(_values['image']),
                                     pendingImageBytes: _pending['image']?.bytes,
                                     imageLoader: widget.media?.load,
                                     linkStatus: evaluateAlertPreviewLink(
                                       link,
-                                      features: _liveFeatures,
+                                      features: effectiveFeatures,
                                       pageSlugs: widget.previewPageSlugs,
                                       categorySlugs: widget.previewCategorySlugs,
                                     ),

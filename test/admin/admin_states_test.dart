@@ -172,8 +172,8 @@ void main() {
       expect(inRow('l3', 'مخفي'), findsOneWidget);
       expect(inRow('l3', 'موقوف'), findsOneWidget);
 
-      // l4 has past date -> منتهي
-      expect(inRow('l4', 'ظاهر'), findsOneWidget);
+      // l4 has past date -> منتهي (effective visibility is expired, not live)
+      expect(inRow('l4', 'ظاهر'), findsNothing);
       expect(inRow('l4', 'منتهي'), findsOneWidget);
 
       // 2. Alerts collection with past endsAt -> منتهي
