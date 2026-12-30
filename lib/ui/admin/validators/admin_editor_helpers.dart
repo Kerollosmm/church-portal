@@ -4,7 +4,6 @@ import 'dart:async' show TimeoutException;
 import 'package:firebase_core/firebase_core.dart';
 
 import '../../../data/admin_repository.dart';
-import '../../../domain/error_privacy.dart' show scrubText;
 import '../../../domain/site_search.dart' show normalizeSearchText;
 import '../admin_strings.dart' show adminStrings;
 
@@ -42,6 +41,7 @@ bool _sameMap(Map<Object?, Object?> a, Map<Object?, Object?> b) {
 
 /// Deep equality for collected form values (lists, maps, DateTime, scalars).
 bool sameValue(Object? a, Object? b) {
+  if (a is DateTime && b is DateTime) return a.isAtSameMomentAs(b);
   if (a is List && b is List) return _sameList(a, b);
   if (a is Map && b is Map) return _sameMap(a, b);
   return a == b;
@@ -106,21 +106,17 @@ const _firebaseCodeStringKeys = <String, String>{
   'permission-denied': 'adminErrPermissionDenied',
   'unavailable': 'adminErrUnavailable',
   'unauthenticated': 'adminErrUnauthenticated',
+  'deadline-exceeded': 'adminErrDeadlineExceeded',
+  'not-found': 'adminErrNotFound',
+  'resource-exhausted': 'adminErrResourceExhausted',
+  'failed-precondition': 'adminErrFailedPrecondition',
+  'aborted': 'adminErrAborted',
+  'cancelled': 'adminErrCancelled',
 };
 
 String _formatFirebaseException(FirebaseException error, {required bool isAr}) {
-  final code = error.code.trim();
-  final guidanceKey = _firebaseCodeStringKeys[code];
-  if (guidanceKey != null) {
-    final pair = adminStrings[guidanceKey]!;
-    return '[$code] ${isAr ? pair[0] : pair[1]}';
-  }
-  final message = scrubText((error.message ?? '').trim());
-  if (code.isNotEmpty && message.isNotEmpty) return '[$code] $message';
-  if (code.isNotEmpty) return '[$code]';
-  if (message.isNotEmpty) return message;
-  final plugin = error.plugin.trim();
-  return plugin.isNotEmpty ? '[$plugin]' : '[firebase_error]';
+  final guidanceKey = _firebaseCodeStringKeys[error.code.trim()];
+  return _pickAdminError(guidanceKey ?? 'adminErrGeneric', isAr);
 }
 
 const _domainErrorKeys = <Type, String>{
@@ -134,9 +130,9 @@ String _pickAdminError(String key, bool isAr) {
   return isAr ? pair[0] : pair[1];
 }
 
-/// Formats an error for administrative error displays, surfacing structured
-/// Firebase error codes (e.g. `[permission-denied]`) with plain Arabic-first
-/// guidance instead of raw/opaque strings.
+/// Formats an error for administrative displays using plain localized
+/// Arabic-first guidance with no bracketed technical codes or raw exception
+/// text.
 String formatAdminError(Object error, {bool isAr = true}) {
   final pairKey = _domainErrorKeys[error.runtimeType];
   if (pairKey != null) return _pickAdminError(pairKey, isAr);
@@ -146,7 +142,7 @@ String formatAdminError(Object error, {bool isAr = true}) {
         .replaceAll('{total}', '${error.total}')
         .replaceAll('{e}', formatAdminError(error.cause, isAr: isAr));
   }
-  if (error is TimeoutException) return '[timeout] ${_pickAdminError('adminTimeoutError', isAr)}';
+  if (error is TimeoutException) return _pickAdminError('adminTimeoutError', isAr);
   if (error is FirebaseException) return _formatFirebaseException(error, isAr: isAr);
-  return scrubText('$error');
+  return _pickAdminError('adminErrGeneric', isAr);
 }

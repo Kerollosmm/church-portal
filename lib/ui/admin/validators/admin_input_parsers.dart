@@ -6,6 +6,8 @@ import '../../../domain/date_input.dart' show parseArabicFlexibleDate;
 import '../../../domain/rules.dart' show normalizeDigits;
 
 final _urlBadCharRe = RegExp(r'[\s\\]');
+final _urlSchemePrefixRe = RegExp(r'^[^/?#]*:');
+final _urlHostPortPrefixRe = RegExp(r'^[^/:?#]+\.[A-Za-z0-9-]+:\d+(?:[/?#]|$)');
 
 final timeRe = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
 final dateTimeRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$');
@@ -13,10 +15,29 @@ final dateRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
 final _looseDateRe = RegExp(r'^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$');
 final _flexibleDateTimeSplitRe = RegExp(r'^([^\sT]+)(?:\s+|T)([^\s]+)$');
 final _fieldTimeRe = RegExp(r'^(\d{1,2}):(\d{2})$');
-final _phoneSepRe = RegExp(r'[\s\-().]');
+final _phoneSepRe = RegExp(r'[\s\-().\u2010-\u2015\u2212]');
 final _phoneRe = RegExp(r'^\+?[0-9]{5,15}$');
 
 String _cleanTemporalInput(String raw) => normalizeDigits(stripBidiMarks(raw)).trim();
+
+/// Normalizes a decimal string by stripping invisible BiDi marks, converting
+/// Arabic-Indic and Persian digits, and mapping Arabic decimal separator `٫`
+/// (U+066B) and comma `,` to `.`.
+String normalizeDecimalInput(String raw) =>
+    normalizeDigits(stripBidiMarks(raw)).trim().replaceAll('٫', '.').replaceAll(',', '.');
+
+/// Strips invisible BiDi marks, trims whitespace, and prepends `https://` when
+/// a non-empty input does not start with `/` and has no explicit scheme (no `:`
+/// before the first `/`, `?`, or `#`).
+String normalizeUrlInput(String raw) {
+  final cleaned = stripBidiMarks(raw).trim();
+  if (cleaned.isEmpty ||
+      cleaned.startsWith('/') ||
+      (_urlSchemePrefixRe.hasMatch(cleaned) && !_urlHostPortPrefixRe.hasMatch(cleaned))) {
+    return cleaned;
+  }
+  return 'https://$cleaned';
+}
 
 /// Real calendar date (rejects e.g. 2027-02-30, which would otherwise roll over).
 bool isCalendarDate(int y, int m, int d) {
@@ -119,23 +140,36 @@ String formatLooseDateValue(int year, [int? month, int? day]) {
   return '$y-${two(m)}-${two(d)}';
 }
 
-/// http(s) URL with a host; with [allowPath] also an in-app path like /about.
-/// When [publicRouteOnly] is true, in-app paths must also match [canonicalRoute]
-/// (including `/news`). Relative non-public paths such as `/app/*.apk` stay valid
-/// when [publicRouteOnly] is false.
-bool isValidUrl(String v, {bool allowPath = false, bool publicRouteOnly = false}) {
-  if (_urlBadCharRe.hasMatch(v)) return false;
-  if (allowPath && v.startsWith('/')) {
-    if (v.startsWith('//')) return false;
-    return !publicRouteOnly || canonicalRoute(v) != null;
+/// http(s) URL with a host (bare hostnames normalize to `https://`); with
+/// [allowPath] also an in-app path like /about. When [publicRouteOnly] is true,
+/// in-app paths must also match [canonicalRoute] (including `/news`). Relative
+/// non-public paths such as `/app/*.apk` stay valid when [publicRouteOnly] is
+/// false. When [httpsOnly] is true, explicit `http://` links are rejected.
+bool isValidUrl(
+  String v, {
+  bool allowPath = false,
+  bool publicRouteOnly = false,
+  bool httpsOnly = false,
+}) {
+  final norm = normalizeUrlInput(v);
+  if (norm.isEmpty || _urlBadCharRe.hasMatch(norm)) return false;
+  if (allowPath && norm.startsWith('/')) {
+    if (norm.startsWith('//')) return false;
+    return !publicRouteOnly || canonicalRoute(norm) != null;
   }
-  final u = Uri.tryParse(v);
-  if (u == null || !u.host.contains('.')) return false;
-  return u.scheme == 'https' || u.scheme == 'http';
+  final u = Uri.tryParse(norm);
+  if (u == null ||
+      !u.host.contains('.') ||
+      u.host.startsWith('.') ||
+      u.host.endsWith('.') ||
+      u.host.contains('..')) {
+    return false;
+  }
+  return httpsOnly ? u.scheme == 'https' : (u.scheme == 'https' || u.scheme == 'http');
 }
 
 /// Phone stored as typed digits ("03 536 8888" / "+20 100 …" / Arabic digits ok).
-String normalizePhoneInput(String v) => normalizeDigits(v).replaceAll(_phoneSepRe, '');
+String normalizePhoneInput(String v) => normalizeDigits(stripBidiMarks(v)).replaceAll(_phoneSepRe, '');
 
 bool isValidPhone(String v) => _phoneRe.hasMatch(normalizePhoneInput(v));
 

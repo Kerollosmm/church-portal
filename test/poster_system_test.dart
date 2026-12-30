@@ -234,6 +234,23 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('.loading defaults to English semantic label under Locale("en") instead of hardcoded Arabic',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(const Locale('en')),
+          home: const Scaffold(body: PosterStateCard.loading(key: Key('enLoading'))),
+        ),
+      );
+
+      final label = tester.getSemantics(find.byKey(const Key('enLoading'))).label;
+      expect(label, 'Loading…');
+      expect(label, isNot(contains('جارٍ التحميل')));
+    });
+
     testWidgets('.empty renders calm icon, Arabic guidance, and >= 48x48 CTA', (tester) async {
       var acted = false;
       await tester.pumpWidget(_wrapPoster(

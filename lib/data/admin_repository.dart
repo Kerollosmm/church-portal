@@ -156,6 +156,12 @@ abstract class AdminBackend {
 
   Stream<List<AdminDoc>> watch(String collection);
 
+  /// Watches up to [limit] documents of [collection] without a `deletedAt`
+  /// filter (for collections like `admins` whose documents omit `deletedAt`).
+  /// Defaults to slicing [watch] so test fakes only need to implement [watch].
+  Stream<List<AdminDoc>> watchBounded(String collection, {int limit = 200}) =>
+      watch(collection).map((docs) => docs.length <= limit ? docs : docs.sublist(0, limit));
+
   /// Watches up to [limit] non-deleted (`deletedAt == null`) documents of
   /// [collection] using a single-field equality filter (no composite index).
   /// Defaults to filtering [watch] so test fakes only need to implement [watch].
@@ -167,6 +173,19 @@ abstract class AdminBackend {
         ];
         return active.length <= limit ? active : active.sublist(0, limit);
       });
+
+  /// Watches all non-deleted (`deletedAt == null`) documents of [collection]
+  /// without a limit cap. Defaults to filtering [watch] so test fakes only
+  /// need to implement [watch].
+  Stream<List<AdminDoc>> watchActiveAll(String collection) => watch(collection).map((docs) => [
+        for (final d in docs)
+          if (d.data['deletedAt'] == null) d,
+      ]);
+
+  /// One-shot read of all non-deleted (`deletedAt == null`) documents in
+  /// [collection] without a limit cap. Defaults to `watchActiveAll(collection).first`
+  /// so test fakes work without overriding it.
+  Future<List<AdminDoc>> getActiveOnce(String collection) => watchActiveAll(collection).first;
 
   /// One-shot read of all documents in [collection] (including soft-deleted
   /// trash docs). Defaults to `watch(collection).first` so test fakes work
@@ -367,6 +386,16 @@ abstract class AdminBackend {
     }
   }
 
+  /// Reads each document path in [paths] (server-fresh on [AdminRepository];
+  /// `null` when missing).
+  Future<Map<String, AdminDoc?>> getDocsFresh(List<String> paths) async {
+    if (paths.isEmpty) return const {};
+    final entries = await Future.wait([
+      for (final p in paths) watchDoc(p).first.then((d) => MapEntry(p, d)),
+    ]);
+    return Map<String, AdminDoc?>.fromEntries(entries);
+  }
+
   /// Reads [paths] and writes what [plan] makes of their current data
   /// (path → fields; a missing document = null), atomically on Firestore (one
   /// transaction): a switch another admin saved meanwhile is not reverted, a
@@ -429,12 +458,19 @@ abstract class AdminBackend {
 /// Splits [updates] and [deletes] into [chunkSize]-sized calls to
 /// [AdminBackend.batchWrite] so large bulk operations stay under Firestore's
 /// 500-operation WriteBatch limit (default chunk size 400).
+///
+/// When [onChunkCommitted] is supplied and additional chunks remain, it runs
+/// right after each committed chunk before starting the next chunk.
 Future<void> batchWriteChunked(
   AdminBackend repo, {
   Map<(String, String), Map<String, dynamic>> updates = const {},
   List<(String, String)> deletes = const [],
   int chunkSize = AdminRepository.maxBatchOps,
   bool existingOnly = false,
+  Future<void> Function(
+    Map<(String, String), Map<String, dynamic>> chunkUpdates,
+    List<(String, String)> chunkDeletes,
+  )? onChunkCommitted,
 }) async {
   assert(chunkSize > 0);
   final total = updates.length + deletes.length;
@@ -451,11 +487,21 @@ Future<void> batchWriteChunked(
     if (count == 0) return;
     final chunkCount = count;
     try {
-      await repo.batchWrite(updates: chunkUpdates, deletes: chunkDeletes, existingOnly: existingOnly);
+      await repo.batchWrite(updates: chunkUpdates, deletes: deletes.isEmpty ? const [] : chunkDeletes, existingOnly: existingOnly);
     } catch (e, st) {
       _rethrowPartial(committed, total, e, st);
     }
     committed += chunkCount;
+    if (onChunkCommitted != null && committed < total) {
+      try {
+        await onChunkCommitted(
+          Map<(String, String), Map<String, dynamic>>.of(chunkUpdates),
+          List<(String, String)>.of(chunkDeletes),
+        );
+      } catch (e, st) {
+        _rethrowPartial(committed, total, e, st);
+      }
+    }
     chunkUpdates = <(String, String), Map<String, dynamic>>{};
     chunkDeletes = <(String, String)>[];
     count = 0;
@@ -478,17 +524,20 @@ Future<void> batchWriteChunked(
 /// the guard against stalled writes.
 class AdminRepository implements AdminBackend {
   static const int maxBatchOps = 400;
+  static const Duration defaultAuthTimeout = defaultFirestoreOperationTimeout;
 
   final FirebaseFirestore db;
   final FirebaseAuth auth;
   final Duration readTimeout;
   final Duration writeTimeout;
+  final Duration authTimeout;
 
   AdminRepository(
     this.db,
     this.auth, {
     this.readTimeout = defaultFirestoreOperationTimeout,
     this.writeTimeout = defaultFirestoreOperationTimeout,
+    this.authTimeout = defaultAuthTimeout,
   });
 
   /// Reads [ref] directly from Firestore's backend (`BatchGetDocuments` RPC).
@@ -540,39 +589,164 @@ class AdminRepository implements AdminBackend {
     writeTimeout: writeTimeout,
   );
 
-  Stream<User?> authChanges() => auth.authStateChanges();
+  Future<void>? _pendingSignIn;
+  int _signInSeq = 0;
+  int _latestSignInAttempt = 0;
+  int _acceptedSignInAttempt = 0;
+  bool _pendingStaleCleanup = false;
+  bool _staleSigningOut = false;
 
-  Future<void> signIn(String email, String password) =>
-      auth.signInWithEmailAndPassword(email: email.trim(), password: password);
+  Stream<User?> authChanges() => auth.authStateChanges().map((u) => _staleSigningOut ? null : u);
 
-  Future<void> signOut() => auth.signOut();
+  /// Signs in with email/password bounded by [authTimeout].
+  ///
+  /// Uses attempt-ownership tracking so a timed-out request releases the
+  /// foreground slot for retries immediately (never wedging behind a hung
+  /// Firebase socket), while late or superseded completions can neither change
+  /// the accepted session nor leave a stale user signed in.
+  Future<void> signIn(String email, String password) {
+    final attempt = ++_signInSeq;
+    _latestSignInAttempt = attempt;
+    var timedOut = false;
+    Completer<void>? activeFg;
+    return _signInWithOwnership(
+      attempt,
+      email.trim(),
+      password,
+      isCancelled: () => timedOut || _latestSignInAttempt != attempt,
+      onForegroundStarted: (c) => activeFg = c,
+    ).timeout(
+      authTimeout,
+      onTimeout: () {
+        timedOut = true;
+        final fg = activeFg;
+        if (fg != null) {
+          if (identical(_pendingSignIn, fg.future)) {
+            _pendingSignIn = null;
+          }
+          if (!fg.isCompleted) fg.complete();
+        }
+        throw TimeoutException('Sign-in timed out', authTimeout);
+      },
+    );
+  }
 
-  /// Sends a password-reset email and lets [FirebaseAuthException] propagate
-  /// so callers can handle `user-not-found` silently while surfacing network,
-  /// rate-limit, or invalid-email errors.
+  Future<void> _signInWithOwnership(
+    int attempt,
+    String email,
+    String password, {
+    required bool Function() isCancelled,
+    required void Function(Completer<void>) onForegroundStarted,
+  }) async {
+    while (_pendingSignIn != null) {
+      await _pendingSignIn;
+      if (isCancelled()) return;
+    }
+    final done = Completer<void>();
+    onForegroundStarted(done);
+    _pendingSignIn = done.future;
+    try {
+      await auth.signInWithEmailAndPassword(email: email, password: password);
+      if (isCancelled()) {
+        await _reconcileStaleSignIn(attempt);
+      } else {
+        _acceptedSignInAttempt = attempt;
+        _pendingStaleCleanup = false;
+      }
+    } catch (_) {
+      if (!isCancelled()) {
+        if (_pendingStaleCleanup && _pendingSignIn == null) {
+          _pendingStaleCleanup = false;
+          await _cleanupStaleSignIn();
+        }
+        rethrow;
+      }
+      if (_pendingStaleCleanup && _pendingSignIn == null) {
+        _pendingStaleCleanup = false;
+        await _cleanupStaleSignIn();
+      }
+    } finally {
+      if (identical(_pendingSignIn, done.future)) {
+        _pendingSignIn = null;
+      }
+      if (!done.isCompleted) {
+        done.complete();
+      }
+    }
+  }
+
+  Future<void> _reconcileStaleSignIn(int attempt) async {
+    if (_acceptedSignInAttempt < attempt || _acceptedSignInAttempt > attempt) {
+      // Either no attempt succeeded after this one timed out, or this stale
+      // response arrived after a newer attempt was already accepted and just
+      // overwrote FirebaseAuth.currentUser — invalidate accepted state and
+      // sign out cleanly when no foreground attempt is actively in flight.
+      if (_acceptedSignInAttempt > attempt) {
+        _acceptedSignInAttempt = 0;
+      }
+      if (_pendingSignIn != null) {
+        _pendingStaleCleanup = true;
+        return;
+      }
+      _pendingStaleCleanup = false;
+      await _cleanupStaleSignIn();
+    }
+  }
+
+  Future<void> _cleanupStaleSignIn() async {
+    _staleSigningOut = true;
+    try {
+      await auth.signOut().timeout(authTimeout);
+    } catch (_) {
+      // Best-effort cleanup so a timed-out attempt cannot leave a stale
+      // session or block a subsequent sign-in.
+    } finally {
+      _staleSigningOut = false;
+    }
+  }
+
+  Future<void> signOut() {
+    _acceptedSignInAttempt = 0;
+    _pendingStaleCleanup = false;
+    return auth.signOut().timeout(authTimeout);
+  }
+
+  /// Sends a password-reset email and lets [FirebaseAuthException] and
+  /// [TimeoutException] propagate so callers can handle `user-not-found`
+  /// silently while surfacing network, timeout, rate-limit, or invalid-email
+  /// errors.
   Future<void> sendPasswordResetEmail(String email) =>
-      auth.sendPasswordResetEmail(email: email.trim());
+      auth.sendPasswordResetEmail(email: email.trim()).timeout(authTimeout);
 
   /// Sends a reset email. Returns false only for errors that do not reveal
-  /// whether the account exists (network, rate limit, invalid email...).
+  /// whether the account exists (network, timeout, rate limit, invalid email...).
   Future<bool> sendPasswordReset(String email) async {
     try {
-      await auth.sendPasswordResetEmail(email: email.trim());
+      await sendPasswordResetEmail(email);
       return true;
     } on FirebaseAuthException catch (e) {
       // Same answer as success: never reveal whether an account exists.
       if (e.code == 'user-not-found') return true;
       return false;
+    } on TimeoutException {
+      return false;
     }
   }
 
   @override
-  String get actor => auth.currentUser?.email ?? auth.currentUser?.uid ?? '';
+  String get actor => _staleSigningOut ? '' : (auth.currentUser?.email ?? auth.currentUser?.uid ?? '');
 
   @override
   Stream<List<AdminDoc>> watch(String collection) => db.collection(collection).snapshots().map(
         (s) => s.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList(),
       );
+
+  @override
+  Stream<List<AdminDoc>> watchBounded(String collection, {int limit = 200}) => db
+      .collection(collection)
+      .limit(limit)
+      .snapshots()
+      .map((s) => s.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList());
 
   @override
   Stream<List<AdminDoc>> watchActive(String collection, {int limit = 200}) => db
@@ -581,6 +755,22 @@ class AdminRepository implements AdminBackend {
       .limit(limit)
       .snapshots()
       .map((s) => s.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList());
+
+  @override
+  Stream<List<AdminDoc>> watchActiveAll(String collection) => db
+      .collection(collection)
+      .where('deletedAt', isNull: true)
+      .snapshots()
+      .map((s) => s.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList());
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) async {
+    final snap = await withFirestoreReadTimeout(
+      db.collection(collection).where('deletedAt', isNull: true).get(),
+      timeout: readTimeout,
+    );
+    return snap.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList();
+  }
 
   @override
   Future<List<AdminDoc>> getCollectionOnce(String collection) async {
@@ -1007,6 +1197,22 @@ class AdminRepository implements AdminBackend {
       operationId: writes.keys.join(','),
       operationLabel: 'saveDocs',
     );
+  }
+
+  @override
+  Future<Map<String, AdminDoc?>> getDocsFresh(List<String> paths) async {
+    if (paths.isEmpty) return const {};
+    final out = <String, AdminDoc?>{};
+    for (var i = 0; i < paths.length; i += maxBatchOps) {
+      final end = (i + maxBatchOps < paths.length) ? i + maxBatchOps : paths.length;
+      final slice = paths.sublist(i, end);
+      final snaps = await _getServerDocs([for (final p in slice) db.doc(p)]);
+      for (var j = 0; j < slice.length; j++) {
+        final s = snaps[j];
+        out[slice[j]] = s.exists ? AdminDoc(s.id, normalizeDoc(s.data())) : null;
+      }
+    }
+    return out;
   }
 
   @override

@@ -634,10 +634,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ),
         SearchViewKind.loading => Semantics(
             liveRegion: true,
-            label: context.tr('searchSearching'),
-            child: const PosterStateCard.loading(
-              key: Key('site-search-loading'),
+            child: PosterStateCard.loading(
+              key: const Key('site-search-loading'),
               lineCount: 4,
+              semanticLabel: context.tr('searchSearching'),
             ),
           ),
         SearchViewKind.error => Semantics(

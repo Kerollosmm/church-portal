@@ -1034,6 +1034,7 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
   final _password = TextEditingController();
   final AdminActionGuard _actionGuard = AdminActionGuard();
   late bool _rememberMe = widget.initialRememberMe;
+  bool _obscurePassword = true;
   bool _signingIn = false;
   bool _emailMissing = false;
   bool _passwordMissing = false;
@@ -1132,11 +1133,11 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
     final reasonText = _signOutReasonText(context);
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 400),
           child: PosterSurfaceCard(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
             child: Material(
               type: MaterialType.transparency,
               child: AutofillGroup(
@@ -1144,9 +1145,20 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    PosterSectionHeader(title: context.tr('signIn')),
+                    const Center(child: ChurchSeal(size: 48)),
+                    const SizedBox(height: 8),
+                    PosterSectionHeader(title: context.tr('signIn'), titleSize: 22),
+                    const SizedBox(height: 6),
+                    Text(
+                      context.tr('adminSignInSubtitle'),
+                      style: TextStyle(
+                        color: context.pal.poster.parchmentMuted,
+                        fontSize: 13.5,
+                        height: 1.4,
+                      ),
+                    ),
                     if (reasonText != null) ...[
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       Semantics(
                         liveRegion: true,
                         child: Container(
@@ -1164,11 +1176,12 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                         ),
                       ),
                     ],
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                   TextField(
                     key: const ValueKey('login-email'),
                     controller: _email,
                     keyboardType: TextInputType.emailAddress,
+                    textInputAction: TextInputAction.next,
                     textDirection: TextDirection.ltr,
                     autofillHints: const [AutofillHints.email],
                     onChanged: !_emailMissing ? null : (_) => setState(() => _emailMissing = false),
@@ -1178,11 +1191,12 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                       errorText: _emailMissing ? context.tr('emailRequired') : null,
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   TextField(
                     key: const ValueKey('login-password'),
                     controller: _password,
-                    obscureText: true,
+                    obscureText: _obscurePassword,
+                    textInputAction: TextInputAction.done,
                     textDirection: TextDirection.ltr,
                     autofillHints: const [AutofillHints.password],
                     onSubmitted: (_) => _signIn(),
@@ -1190,10 +1204,19 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                     decoration: InputDecoration(
                       labelText: context.tr('password'),
                       prefixIcon: const Icon(Icons.lock_outline),
+                      suffixIcon: IconButton(
+                        key: const ValueKey('login-password-toggle'),
+                        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                        icon: Icon(
+                          _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                        ),
+                        tooltip: context.tr(_obscurePassword ? 'adminShowPassword' : 'adminHidePassword'),
+                        onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                      ),
                       errorText: _passwordMissing ? context.tr('passwordRequired') : null,
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 4),
                   CheckboxListTile(
                     key: const ValueKey('login-remember-me'),
                     value: _rememberMe,
@@ -1205,16 +1228,34 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                   ),
                   if (_errorKind != null)
                     Padding(
-                      padding: const EdgeInsets.only(top: 10),
+                      padding: const EdgeInsets.only(top: 8),
                       child: Semantics(
                         liveRegion: true,
-                        child: Text(
-                          context.tr(adminAuthErrorStringKey(_errorKind!)),
-                          style: TextStyle(color: context.pal.alert),
+                        child: Container(
+                          key: const ValueKey('login-error-callout'),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: context.pal.alert.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: context.pal.alert.withValues(alpha: 0.45)),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.error_outline, color: context.pal.alert, size: 20),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  context.tr(adminAuthErrorStringKey(_errorKind!)),
+                                  style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
                   FilledButton(
                     key: const ValueKey('login-submit'),
                     style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
@@ -1226,7 +1267,7 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                           )
                         : Text(context.tr('signIn')),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
                   TextButton(
                     style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                     onPressed: busy ? null : _resetPassword,
@@ -1602,7 +1643,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
       case AdminSection.seasonSettings:
         return _isOwner
             ? AdminLiturgiesScope(
-                loadLiturgies: () => repo.watch('liturgies').first,
+                loadLiturgies: () => repo.getActiveOnce('liturgies'),
                 child: ChurchInfoScreen(
                   key: const ValueKey('seasonSettings'),
                   repo: repo,

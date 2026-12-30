@@ -492,8 +492,9 @@ final _unsafeNotificationLinkRe = RegExp(r'[\x00-\x1f\x7f\s\\]');
 /// scheme-relative `//` URLs, backslashes (`\`), control characters, whitespace,
 /// or malformed strings by returning `/`.
 String safeNotificationLink(String? raw) {
-  if (raw == null || raw.trim().isEmpty) return '/';
-  final trimmed = raw.trim();
+  if (raw == null) return '/';
+  final trimmed = stripBidiMarks(raw).trim();
+  if (trimmed.isEmpty) return '/';
 
   // Reject scheme-relative, protocol URIs, backslashes, whitespace, or control chars
   if (trimmed.startsWith('//') ||

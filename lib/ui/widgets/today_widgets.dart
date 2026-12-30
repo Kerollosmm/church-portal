@@ -5,7 +5,6 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/content_ready.dart';
-import '../../core/document_lang.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/motion_env.dart';
@@ -609,7 +608,7 @@ class TopEventCard extends ConsumerWidget {
         final endsAt = calendarEndsAt(startsAt, startMinutes: m, endMinutes: parseHm(ev.end));
         calendarData = CalendarExportData(
           uid: 'event-${ev.id}-${isoDate(day)}@maximos-domadios', title: title, startsAt: startsAt, endsAt: endsAt,
-          description: shareableUrlForPath(link.isNotEmpty && internal ? link : '/', english: !context.isAr),
+          description: canonicalShareUrl(path: link.isNotEmpty && internal ? link : '/', english: !context.isAr),
           location: calendarLocation(context, contactSettings), filename: safeIcsFilename('event_${ev.id}', fallback: 'event'),
         );
         children.add(actionWrap([

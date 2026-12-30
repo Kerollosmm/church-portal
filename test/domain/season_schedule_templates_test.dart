@@ -456,6 +456,82 @@ void _registerBatchAndValidationTests() {
       );
     });
 
+    test('buildSeasonProgramBatch emits minimal patches for unchanged moved rows, rollbackUpdates, and skips unchanged rows on same key', () {
+      final d1 = SeasonPrayerDraft(uid: 'u1', docId: 'l1', nameAr: 'صلاة ١', date: CairoTime.at(2027, 4, 25), start: '09:00', order: 10);
+      final d2 = SeasonPrayerDraft(uid: 'u2', docId: 'l2', nameAr: 'صلاة ٢', date: CairoTime.at(2027, 4, 26), start: '18:00', order: 20);
+      final d3 = SeasonPrayerDraft(uid: 'u3', docId: 'l3', nameAr: 'صلاة ٣', date: CairoTime.at(2027, 4, 27), start: '19:00', order: 30);
+      final dReordered = SeasonPrayerDraft(uid: 'u5', docId: 'l5', nameAr: 'صلاة ٥', date: CairoTime.at(2027, 4, 29), start: '21:00', order: 99);
+      final d4 = SeasonPrayerDraft(uid: 'u4', nameAr: 'صلاة مضافة', date: CairoTime.at(2027, 4, 28), start: '20:00');
+      final deletedAt = DateTime.utc(2027, 4, 20, 12);
+
+      final rekeyPlan = buildSeasonProgramBatch(SeasonProgramBatchRequest(
+        initial: [d1, d2, d3, dReordered],
+        current: [d1, d2.withPatch(const SeasonPrayerPatch(nameAr: 'صلاة ٢ معدلة')), dReordered, d4],
+        seasonKey: 'apostles',
+        previousSeasonKey: 'fast',
+        idPrefix: 'sp_s1',
+        deletedAt: deletedAt,
+      ));
+
+      expect(rekeyPlan.deletes, isEmpty);
+      expect(rekeyPlan.updates.keys.toSet(), {
+        ('liturgies', 'l1'),
+        ('liturgies', 'l2'),
+        ('liturgies', 'l3'),
+        ('liturgies', 'l5'),
+        ('liturgies', 'sp_s1_3'),
+      });
+      // Unchanged content & unchanged order -> seasonKey only (never overwrites concurrent edits).
+      expect(rekeyPlan.updates[('liturgies', 'l1')], {'seasonKey': 'apostles'});
+      // Unchanged content & changed order (99 -> 30) -> seasonKey and order only.
+      expect(rekeyPlan.updates[('liturgies', 'l5')], {'seasonKey': 'apostles', 'order': 30});
+      // Edited row -> full payload with updated fields.
+      expect(rekeyPlan.updates[('liturgies', 'l2')]!['seasonKey'], 'apostles');
+      expect(rekeyPlan.updates[('liturgies', 'l2')]!['nameAr'], 'صلاة ٢ معدلة');
+      // Soft-deleted row & newly created row.
+      expect(rekeyPlan.updates[('liturgies', 'l3')], {'deletedAt': deletedAt});
+      expect(rekeyPlan.updates[('liturgies', 'sp_s1_3')]!['seasonKey'], 'apostles');
+      expect(rekeyPlan.updates[('liturgies', 'sp_s1_3')]!['replacesDay'], isFalse);
+
+      // Rollback updates restore moved rows to previousSeasonKey, un-delete soft-deleted rows, and soft-delete new rows.
+      // Edited rows restore their original content (not just the key); order-only moves restore order.
+      expect(rekeyPlan.rollbackUpdates, {
+        ('liturgies', 'l1'): {'seasonKey': 'fast'},
+        ('liturgies', 'l2'): d2.toFirestoreMap(const SeasonWriteContext(seasonKey: 'fast', order: 20, isCreate: false)),
+        ('liturgies', 'l3'): {'deletedAt': null},
+        ('liturgies', 'l5'): {'seasonKey': 'fast', 'order': 99},
+        ('liturgies', 'sp_s1_3'): {'deletedAt': deletedAt},
+      });
+      expect(rekeyPlan.rollbackUpdates[('liturgies', 'l2')]!['nameAr'], 'صلاة ٢');
+
+      final sameKeyPlan = buildSeasonProgramBatch(SeasonProgramBatchRequest(
+        initial: [d1, d2],
+        current: [d1, d2.withPatch(const SeasonPrayerPatch(nameAr: 'صلاة ٢ معدلة'))],
+        seasonKey: 'fast',
+        previousSeasonKey: 'fast',
+        idPrefix: 'sp_s1',
+        deletedAt: deletedAt,
+      ));
+      expect(sameKeyPlan.updates.keys.toSet(), {('liturgies', 'l2')});
+      expect(sameKeyPlan.updates[('liturgies', 'l2')]!['seasonKey'], 'fast');
+      // Same-key saves still get a compensating rollback for partially committed chunks.
+      expect(sameKeyPlan.rollbackUpdates, {
+        ('liturgies', 'l2'): d2.toFirestoreMap(const SeasonWriteContext(seasonKey: 'fast', order: 20, isCreate: false)),
+      });
+
+      final sameKeyCreateDelete = buildSeasonProgramBatch(SeasonProgramBatchRequest(
+        initial: [d1, d2],
+        current: [d1, d4],
+        seasonKey: 'fast',
+        idPrefix: 'sp_s1',
+        deletedAt: deletedAt,
+      ));
+      expect(sameKeyCreateDelete.rollbackUpdates, {
+        ('liturgies', 'l2'): {'deletedAt': null},
+        ('liturgies', 'sp_s1_1'): {'deletedAt': deletedAt},
+      });
+    });
+
     test('detachSeasonDrafts clears docId, preserves sample provenance, and prefixes uid without double-prefixing', () {
       final orig = [
         SeasonPrayerDraft(uid: 'doc_l1', docId: 'l1', nameAr: 'بصخة', weekday: 1, start: '18:00', order: 10, sample: true),

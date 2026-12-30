@@ -286,7 +286,8 @@ void main() {
       expect(tester.widget<IconButton>(btn).onPressed, isNotNull);
       expect(tester.widget<IconButton>(btn).tooltip, 'إخفاء من الموقع');
       expect(find.text('ظاهر'), findsOneWidget);
-      expect(find.textContaining('[permission-denied]'), findsOneWidget);
+      expect(find.textContaining('صلاحيات غير كافية لتنفيذ هذه العملية'), findsOneWidget);
+      expect(find.textContaining('[permission-denied]'), findsNothing);
     });
 
     testWidgets('filtered-out visibility toggle clears _optimisticVisible on stream update and sub-row swaps ignore old epoch',

@@ -1,5 +1,7 @@
 import '../../core/l10n.dart';
+import 'admin_season_strings.dart';
 import 'admin_settings_strings.dart';
+import 'admin_visibility_strings.dart';
 
 /// Localization strings used exclusively by the deferred `/admin` chunk.
 /// Registering via [registerAdminStrings] keeps admin-only copy out of
@@ -52,6 +54,12 @@ const Map<String, List<String>> adminStrings = {
   'adminStoppedAccount': ['تم إيقاف هذا الحساب مؤقتًا من مالك اللوحة.', 'This admin account is currently paused by an owner.'],
   'adminExpiredAccount': ['انتهت صلاحية هذا الحساب المؤقت.', 'This temporary admin access has expired.'],
   'rememberMe': ['افتكرني (جهاز شخصي)', 'Remember me (personal device)'],
+  'adminSignInSubtitle': [
+    'مخصص لخدام الكنيسة لإدارة المواعيد والتنويهات',
+    'For parish servants managing schedules and notices',
+  ],
+  'adminShowPassword': ['إظهار كلمة المرور', 'Show password'],
+  'adminHidePassword': ['إخفاء كلمة المرور', 'Hide password'],
   'emailRequired': ['أدخل البريد الإلكتروني', 'Enter your email'],
   'passwordRequired': ['أدخل كلمة المرور', 'Enter your password'],
   'sessionWarnTitle': ['هتخرج تلقائيًا بعد {s} ثانية', 'Signing out in {s} seconds'],
@@ -102,6 +110,11 @@ const Map<String, List<String>> adminStrings = {
   'addQuickCardHint': ['عنصر مختصر يظهر كبطاقة داخل هذا القسم', 'A short item shown as a card inside this section'],
   'addFullPage': ['صفحة كاملة', 'Full page'],
   'addFullPageHint': ['صفحة كاملة بالفقرات والصور مرتبطة بهذا القسم', 'A full page with blocks and images linked to this section'],
+  'addFullPageDisabledHint': [
+    'قسم الصفحات المخصصة مقفول حاليًا — فعّله من إعدادات الأقسام لإضافة صفحات كاملة',
+    'Custom pages are currently off — enable them in Section settings to add full pages',
+  ],
+  'customPagesOffTag': ['الصفحات المخصصة مقفولة', 'Custom pages off'],
   'dateTimeFormatHint': ['سنة-شهر-يوم ساعة:دقيقة', 'YYYY-MM-DD HH:MM'],
   'suggestInTwoHours': ['بعد ساعتين', 'In 2 hours'],
   'sectionEmptyItems': ['مفيش عناصر في القسم ده لسه', 'No items in this section yet'],
@@ -376,6 +389,7 @@ const Map<String, List<String>> adminStrings = {
   'errSummaryTwo': ['فيه حقلين محتاجين تصحيح', '2 fields need fixing'],
   'errSummaryFew': ['فيه {n} حقول محتاجة تصحيح', '{n} fields need fixing'],
   'errSummaryMany': ['فيه {n} حقل محتاج تصحيح', '{n} fields need fixing'],
+  'panelNeedsFix': ['محتاج تصحيح', 'Needs fixing'],
   'englishEnabledSwitch': ['النسخة الإنجليزية', 'English version'],
   'englishEnabledHint': [
     'عند الإيقاف تختفي الحقول الإنجليزية في لوحة الإدارة وزر اللغة من الموقع دون مسح البيانات الإنجليزية المحفوظة.',
@@ -491,90 +505,7 @@ const Map<String, List<String>> adminStrings = {
   ],
   'presetReplaceChanged': ['تغيّرت تواريخ الموسم أو استبداله للجدول من جهاز آخر الآن؛ لم يُحفظ شيء. راجِع التنبيه وحاول مرة أخرى.',
       'The season\'s dates or schedule replacement changed on another device just now; nothing was saved. Check the warning and try again.'],
-  'selectSeasonType': ['اختر نوع الموسم', 'Select season type'],
-  'seasonTypeRequired': ['يرجى اختيار نوع الموسم', 'Please select a season type'],
-  'seasonReplaceGuardrailTitle': ['تنبيه قبل حفظ الموسم', 'Warning before saving season'],
-  'seasonZeroPrayersBlockedTitle': [
-    'لا يمكن استبدال الجدول بدون صلوات',
-    'Cannot replace weekly schedule with 0 prayers',
-  ],
-  'seasonZeroPrayersBlockedBody': [
-    'لا يمكن حفظ موسم يستبدل الجدول الأسبوعي العادي بدون صلوات موسمية ظاهرة؛ وإلا سيظهر جدول القداسات (/mass-schedule) فارغًا للزوار. أضف صلاة واحدة على الأقل أو استخدم أحد القوالب الجاهزة أولًا.',
-    'Cannot save a season that replaces the regular weekly schedule with 0 visible seasonal prayers; otherwise the mass schedule (/mass-schedule) would appear empty to visitors. Add at least one seasonal prayer or use a liturgical template first.',
-  ],
-  'seasonZeroPrayersJumpProgram': ['الانتقال إلى برنامج الصلوات', 'Go to prayer programme'],
-  'seasonZeroPrayersPresetBlocked': [
-    'لا يمكن تطبيق هذا التجهيز لأنه يستبدل الجدول الأسبوعي ولا توجد صلوات موسمية ظاهرة مرتبطة بهذا الموسم؛ وإلا سيظهر جدول القداسات (/mass-schedule) فارغًا للزوار. أضف صلوات للموسم أولًا من «المواسم» أو أزِل علامة استبدال الجدول الأسبوعي.',
-    'Cannot apply this preset because it replaces the weekly schedule while 0 visible seasonal prayers are linked; otherwise /mass-schedule would appear empty to visitors. Add seasonal prayers first in Seasons or untick "replace weekly schedule".',
-  ],
-  'seasonReplaceGuardrailConfirmBtn': ['حفظ رغم التنبيه', 'Save anyway'],
-  'presetActiveTag': ['تجهيز مطبَّق', 'Preset active'],
-  'presetStagedTag': ['تجهيز مجدول', 'Preset staged'],
-  'presetExpiredTag': ['تجهيز منتهي', 'Preset expired'],
-  'wsBehaviorTitle': ['سلوك ومظهر الموسم', 'Season behavior & appearance'],
-  'wsBehaviorWindowNote': [
-    'تُطبَّق الإعدادات المفعَّلة تلقائيًا طوال مدة الموسم وتعود للوضع العادي بعد انتهائه دون تدخل يدوي.',
-    'Enabled rules apply automatically during the season dates and revert cleanly afterward with no manual cleanup.',
-  ],
-  'wsToggleReplace': ['صلوات الموسم تحل محل الجدول الأسبوعي', 'Season services replace the weekly schedule'],
-  'wsToggleHideMeetings': ['إخفاء الاجتماعات', 'Hide regular meetings'],
-  'wsToggleHideWedding': ['إخفاء حجز الأفراح', 'Hide wedding hall bookings'],
-  'wsToggleCalmHero': ['واجهة هادئة بدون فيديو', 'Calm static hero (no video)'],
-  'wsToggleTheme': ['تطبيق ثيم الموسم تلقائيًا', 'Auto-apply season theme'],
-  'wsSwatchBg': ['الخلفية', 'Background'],
-  'wsSwatchSurface': ['البطاقات', 'Surface'],
-  'wsSwatchPrimary': ['الأساسي', 'Primary'],
-  'wsSwatchAccent': ['التأكيد', 'Accent'],
-  'wsNoTheme': ['هذا الموسم يستخدم ألوان الموقع المعتادة.', 'This season uses the site\'s default colours.'],
-  'wsPdfUrlLabel': ['رابط ملف برنامج الموسم PDF (اختياري)', 'Season programme PDF link (optional)'],
-  'wsLiveUrlLabel': ['رابط البث المباشر للموسم (اختياري)', 'Season live-stream URL (optional)'],
-  'wsDraftOnlyNotice': [
-    'هذا الموسم في وضع المسودة (غير مُفعَّل): حفظ المسودة لا يُطبِّق تغييرات الموقع (إخفاء الاجتماعات، إيقاف حجز الأفراح، تهدئة فيديو الواجهة، الثيم، ورابط البث المباشر) حتى تقوم بتفعيل الموسم.',
-    'This season is a draft (inactive): site-wide behavior overrides (hiding meetings, disabling wedding bookings, calming the hero video, theme, and live-stream link) will only be staged when the season is activated.',
-  ],
-  'wsOtherPresetWarn': [
-    'يوجد تجهيز نشط لموسم آخر حاليًا؛ سيُحفظ هذا الموسم دون تغيير التجهيز النشط.',
-    'Another season already has an active preset; this season will be saved without overwriting it.',
-  ],
-  'wsScheduleEntry': ['صلوات وعظات الموسم ({n})', 'Seasonal prayers & sermons ({n})'],
-  'wsManageSchedule': ['إدارة صلوات الموسم', 'Manage seasonal prayers'],
-  'wsPreviewVisitor': ['معاينة تجربة الزائر', 'Preview as visitor'],
-  'spTitle': ['برنامج صلوات الموسم', 'Seasonal prayer programme'],
-  'spZeroGuardrail': ['لا توجد صلوات مضافة لهذا الموسم بعد — أضف صلاة أو استخدم قالب الموسم الجاهز قبل التفعيل.', 'No prayers are linked to this season yet — add a prayer or use a liturgical template before activating.'],
-  'spHolyWeekBtn': ['إنشاء جدول أسبوع الآلام الجاهز', 'Generate Holy Week schedule'],
-  'spKiahkBtn': ['توليد سهرات تسبحة كيهك', 'Generate Kiahk vigils'],
-  'spJonahFastBtn': ['توليد جدول صوم يونان', 'Generate Jonah\'s Fast schedule'],
-  'spMarianBtn': ['توليد جدول نهضة السيدة العذراء', 'Generate St. Mary\'s Revival schedule'],
-  'spMoreTemplates': ['قوالب أخرى', 'Other templates'],
-  'spNoKiahkWeekends': ['لا توجد عطلات سبت/أحد داخل فترة الموسم المحددة.', 'No Saturday–Sunday weekends fall within the selected season dates.'],
-  'spRevivalBtn': ['توليد أيام النهضة تلقائياً', 'Auto-generate Revival days'],
-  'spAddPrayer': ['إضافة صلاة', 'Add prayer'],
-  'spApplyModeTitle': ['توجد صلوات حالية للموسم', 'Existing seasonal prayers found'],
-  'spApplyModeBody': ['يوجد حاليًا {n} صلاة في برنامج الموسم. هل تريد الإضافة إليها أم استبدالها بالكامل؟', 'There are currently {n} prayers in this season. Append to them or replace them?'],
-  'spAppend': ['إضافة إلى الصلوات الحالية', 'Append to existing prayers'],
-  'spReplace': ['استبدال الصلوات الحالية', 'Replace existing prayers'],
-  'spNeedDates': ['حدّد تاريخ بداية ونهاية الموسم أولًا لتوليد الأيام.', 'Set the season start and end dates first.'],
-  'spInvalidRange': ['تاريخ النهاية يجب أن يكون بعد تاريخ البداية.', 'End date must be on or after start date.'],
-  'spCappedNotice': ['تم توليد أول {max} يومًا فقط كحد أقصى للدفعة الواحدة.', 'Generated the first {max} days (batch cap).'],
-  'spTitlePrefix': ['عنوان الصلاة الافتراضي', 'Default prayer title'],
-  'spPrayerName': ['اسم الصلاة', 'Prayer title'],
-  'spStart': ['من', 'From'],
-  'spEnd': ['إلى', 'To'],
-  'spPlace': ['المكان / الكنيسة', 'Place / Hall'],
-  'spServiceType': ['نوع الخدمة', 'Service type'],
-  'spType_vespers': ['عشية / نهضة', 'Vespers / Revival'],
-  'spType_praise': ['تسبحة / بصخة', 'Praise / Pascha'],
-  'spType_mass': ['قداس', 'Liturgy / Mass'],
-  'spType_other': ['صلاة أخرى', 'Other'],
-  'spSpeaker': ['الواعظ / الأب الكاهن', 'Speaker / Priest'],
-  'spTopic': ['موضوع العظة', 'Sermon topic'],
-  'spGenerate': ['توليد', 'Generate'],
-  'spPickDate': ['اختر التاريخ', 'Pick date'],
-  'spWeekday': ['أسبوعي (يوم {d})', 'Weekly (day {d})'],
-  'spErrTitle': ['أدخل اسم الصلاة في الصف {row}.', 'Enter a prayer title in row {row}.'],
-  'spErrDate': ['حدّد التاريخ في الصف {row}.', 'Pick a date in row {row}.'],
-  'spErrStart': ['أدخل وقت البداية بشكل صحيح في الصف {row}.', 'Enter a valid start time in row {row}.'],
-  'spErrEnd': ['أدخل وقت نهاية صحيح ومختلف عن البداية في الصف {row}.', 'Enter a valid end time different from start in row {row}.'],
+  ...adminSeasonStrings,
   'assistantSectionSwitch': ['قسم «اسأل الكنيسة» ظاهر', '"Ask the church" section shown'],
   'assistantSectionSwitchHint': [
     'إظهار أو إخفاء قسم «اسأل الكنيسة» في الموقع.',
@@ -758,6 +689,10 @@ const Map<String, List<String>> adminStrings = {
   'openOnSite': ['عرض بالموقع', 'Open on site'],
   'tooLong': ['النص أطول من المسموح', 'Too long'],
   'invalidUrl': ['رابط غير صحيح (يبدأ بـ https://)', 'Invalid link (must start with https://)'],
+  'invalidPublicUrl': [
+    'رابط غير صحيح — اختر صفحة متاحة في الموقع أو اكتب رابطًا يبدأ بـ \u2066https://\u2069',
+    'Invalid link — choose a valid site page or enter an https:// URL',
+  ],
   'invalidPhone': ['رقم غير صحيح (5–15 رقمًا)', 'Invalid number (5–15 digits)'],
   'invalidTime': ['الوقت غير صحيح، مثال 06:30', 'Invalid time, e.g. 06:30'],
   'invalidDate': ['تاريخ غير صحيح', 'Invalid date'],
@@ -820,6 +755,9 @@ const Map<String, List<String>> adminStrings = {
   'themeResetColors': ['استرجاع ألوان الثيم الأصلية', 'Reset to the preset colours'],
   'themeBadHex': ['صيغة اللون ‎#RRGGBB‎', 'Use #RRGGBB'],
   'themePreview': ['معاينة', 'Preview'],
+  'themePreviewKiahk': ['معاينة طابع كيهك الموسمي', 'Preview Kiahk seasonal theme'],
+  'themePreviewOnlyTag': ['معاينة فقط', 'Preview only'],
+  'themeKiahkPreviewNote': ['طابع كيهك الموسمي يُطبَّق افتراضيًا خلال شهر كيهك عند تفعيل «الثيم يتبع الموسم» (ما لم يُغيَّر في «ثيم كل موسم» أو تتقدّمه فترة في جدول المناسبات)، ولا يمكن حفظه يدويًا أو تعديل ألوانه من هنا.', 'The Kiahk seasonal theme activates by default during Kiahk when "The theme follows the season" is enabled, subject to the season mapping and higher-priority schedule date ranges, and cannot be manually saved or color-edited here.'],
   'featuresDefaultsNote': ['لم تُحفظ إعدادات بعد: كل الأقسام مُفعّلة افتراضيًا.', 'Nothing saved yet: every section is on by default.'],
   'msg_new': ['محتاجة رد', 'Needs reply'],
   'msg_handled': ['تمت متابعتها', 'Handled'],
@@ -1201,6 +1139,8 @@ const Map<String, List<String>> adminStrings = {
   'confirmSaveTitle': ['تأكيد حفظ التغييرات', 'Confirm saving changes'],
   'confirmSaveSummary': ['سيتم نشر التعديلات التالية مباشرةً على الموقع:', 'The following changes will go live on the site:'],
   'confirmSaveChanged': ['تم التعديل', 'Changed'],
+  'confirmSaveFromTo': ['من {old} إلى {new}', 'from {old} to {new}'],
+  'confirmSaveOtherField': ['إعداد آخر', 'Other setting'],
   'confirmSaveMore': ['و {n} تعديلات أخرى', 'and {n} more'],
   'themeOccasionsDiff': ['إعدادات الثيم والمناسبات', 'Theme & occasion schedule'],
   // Bulk selection mode (CollectionListScreen & MessagesScreen)
@@ -1334,7 +1274,7 @@ const Map<String, List<String>> adminStrings = {
     'The detail page is hidden from visitors until description, hours, phone, or details are added.',
   ],
   // PR D: WhatsApp copy (?src=wa) & 30-day stale stamp
-  'copyWhatsApp': ['نسخ كرسالة واتساب', 'Copy as WhatsApp message'],
+  'copyWhatsApp': ['مشاركة على واتساب', 'Share on WhatsApp'],
   'copiedWhatsApp': ['تم نسخ رسالة الواتساب', 'WhatsApp message copied'],
   'copyWhatsAppFailed': ['تعذر النسخ التلقائي — انسخ النص يدوياً', 'Could not copy automatically — copy manually'],
   'spShareWhatsApp': ['مشاركة على واتساب', 'Share on WhatsApp'],
@@ -1359,6 +1299,60 @@ const Map<String, List<String>> adminStrings = {
   'waFallbackCopied': [
     'تم نسخ النص بالكامل لأن الرسالة تتجاوز حد رابط واتساب — الصقها في واتساب مباشرة',
     'Full text copied (exceeded WhatsApp link length) — paste directly in WhatsApp',
+  ],
+  'waLaunchBlockedCopied': [
+    'تعذر فتح واتساب تلقائيًا — تم نسخ الرسالة بالكامل، الصقها في واتساب مباشرة.',
+    'Could not open WhatsApp automatically — full message copied, paste it directly in WhatsApp.',
+  ],
+  'waLaunchBlockedCopyFailed': [
+    'تعذر فتح واتساب والنسخ التلقائي — حدّد النص أدناه وانسخه يدويًا.',
+    'Could not open WhatsApp or copy automatically — select and copy the text below manually.',
+  ],
+  'waWebLaunchedCopied': [
+    'تم فتح واتساب — ونسخنا الرسالة احتياطيًا لو حجب المتصفح النافذة، يمكنك لصقها مباشرة.',
+    'Opening WhatsApp — message also copied to clipboard in case your browser blocked the popup.',
+  ],
+  'waWebLaunchedCopyFailed': [
+    'تم فتح واتساب — لو حجب المتصفح النافذة، حدّد النص أدناه وانسخه يدويًا.',
+    'Opening WhatsApp — if your browser blocked the popup, select and copy the text below manually.',
+  ],
+  'waOverwriteConfirmText': [
+    'لديك تعديلات يدوية على نص الرسالة — هل تريد استبدالها بالقالب الجديد؟',
+    'You have manual edits in the message — replace them with the newly generated template?',
+  ],
+  'waOverwriteApply': ['استبدال التعديلات', 'Replace edits'],
+  'waOverwriteCancel': ['الاحتفاظ بتعديلاتي', 'Keep my edits'],
+  'waWarnUnsaved': [
+    'التعديلات غير محفوظة بعد — احفظ التغييرات أولًا ليظهر التحديث للزوار على الموقع.',
+    'Unsaved changes — save first so visitors see the update on the site.',
+  ],
+  'waWarnHiddenOrInactive': [
+    'هذا العنصر مخفي أو غير مفعّل حاليًا — لن يظهر للزوار على الموقع حتى تفعّله.',
+    'This item is currently hidden or inactive — visitors will not see it on the site until enabled.',
+  ],
+  'waWarnExpired': [
+    'انتهى وقت هذا العنصر بتوقيت القاهرة — لن يظهر للزوار على الموقع.',
+    'This item has already expired (Cairo time) — it is no longer shown to visitors.',
+  ],
+  'waWarnInvalidSlug': [
+    'رابط الصفحة أو القسم غير صالح بعد — اكتب رابطًا بحروف إنجليزية صغيرة وأرقام وشرطات فقط (مثل: easter-program) واحفظه أولًا.',
+    'This page or section link is not valid yet — use lowercase English letters, digits, and hyphens only (e.g. easter-program) and save first.',
+  ],
+  'waWarnScheduled': [
+    'هذه الصفحة مجدولة لموعد لاحق بتوقيت القاهرة — لن تظهر للزوار حتى يحين موعد بدايتها.',
+    'This page is scheduled for a future time (Cairo time) — visitors will not see it until its start time.',
+  ],
+  'waWarnEmptySection': [
+    'هذا القسم فارغ حاليًا ولا يحتوي على عناصر ظاهرة — أضف عنصرًا أو صفحة ظاهرة بداخله حتى يفتح للزوار.',
+    'This section is currently empty with no visible items — add a visible item or page before sharing it with visitors.',
+  ],
+  'waWarnDisabledRoute': [
+    'الرابط يشير إلى قسم مقفول حاليًا في الإعدادات — لن يعمل مع الزوار حتى يُفعّل.',
+    'The link points to a section that is currently disabled — visitors cannot open it until enabled.',
+  ],
+  'waWarnPushNotSent': [
+    'هذا الإشعار لم يكتمل إرساله (ملغي أو منتهي أو به خطأ) — راجع نصه قبل المشاركة على واتساب.',
+    'This push notice did not complete sending (cancelled, failed, or expired) — review it before sharing on WhatsApp.',
   ],
   'waWindowEmpty': [
     'لا توجد صلوات ظاهرة في هذه الفترة.',
@@ -1394,6 +1388,14 @@ const Map<String, List<String>> adminStrings = {
   'bannerHiddenInHomeNotice': ['شريط الإعلان مخفي في ترتيب الصفحة الرئيسية ولن يظهر للزوار.', 'Announcement banner is hidden in Home Layout and will not appear to visitors.'],
   'bannerEmptyTextNotice': ['الشريط مفعّل لكن بدون نص، لذا لن يظهر للزوار.', 'Banner is enabled but has no text, so it will not appear to visitors.'],
   'bannerLinkDisabledRoute': ['الرابط الداخلي يشير إلى صفحة مقفولة حاليًا في الأقسام.', 'This internal link points to a page that is currently disabled in Sections.'],
+  'bannerLinkUnavailablePage': [
+    'الصفحة المخصصة غير متاحة للزوار حاليًا (مخفية أو خارج الموعد المحدد أو محذوفة).',
+    'This custom page is not currently live for visitors (hidden, outside its schedule, or deleted).',
+  ],
+  'bannerLinkUnavailableSection': [
+    'القسم المخصص غير متاح للزوار حاليًا (مخفي أو فارغ بدون عناصر ظاهرة).',
+    'This custom section is not currently live for visitors (hidden or empty with no visible items).',
+  ],
   'openBannerEditor': ['فتح شريط الإعلان', 'Open banner'],
   'openHomeLayout': ['فتح ترتيب الصفحة الرئيسية', 'Open home layout'],
   'homeAnchorTopEvent': ['أهم حدث اليوم', 'Today’s top event'],
@@ -1519,9 +1521,12 @@ const Map<String, List<String>> adminStrings = {
   ],
   'draftRestore': ['استرجاع المسودة', 'Restore draft'],
   'draftDiscard': ['تجاهل المسودة', 'Discard draft'],
+  'featuresTabSections': ['الأقسام والترتيب', 'Sections & Layout'],
+  'featuresTabHeroVerse': ['الواجهة والآية', 'Hero & Verse'],
+  'featuresTabPagesFooter': ['الصفحات والتذييل', 'Pages & Footer'],
   ...adminSettingsStrings,
+  ...adminVisibilityStrings,
 };
-
 
 /// Idempotently registers [adminStrings] in the runtime localization table.
 void registerAdminStrings() => registerStrings(adminStrings);

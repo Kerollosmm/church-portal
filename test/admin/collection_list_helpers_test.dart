@@ -1,5 +1,7 @@
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -211,12 +213,12 @@ void main() {
       );
     });
 
-    test('alerts ignore startsAt', () {
+    test('alerts consider both startsAt and endsAt (including Cairo wall-clock strings)', () {
       final futureStart = nowUtc.add(const Duration(minutes: 5));
       final futureEnd = nowUtc.add(const Duration(minutes: 45));
       expect(
         nearestAdminScheduleBoundaryUtc('alerts', [AdminDoc('a1', {'startsAt': futureStart})], nowUtc),
-        isNull,
+        futureStart,
       );
       expect(
         nearestAdminScheduleBoundaryUtc(
@@ -224,11 +226,64 @@ void main() {
           [AdminDoc('a2', {'startsAt': futureStart, 'endsAt': futureEnd})],
           nowUtc,
         ),
-        futureEnd,
+        futureStart,
       );
       expect(
         nearestAdminScheduleBoundaryUtc('alerts', [AdminDoc('a3', {'endsAt': nowUtc})], nowUtc),
         nowUtc,
+      );
+    });
+
+    test('liturgies and meetings consider Cairo midnight validFrom and validUntil boundaries', () {
+      final cairoMidday = CairoTime.at(2026, 5, 10, 12 * 60).toUtc();
+      final nextDayMidnight = CairoTime.at(2026, 5, 11).toUtc();
+      final dayAfterEndMidnight = CairoTime.at(2026, 5, 13).toUtc();
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'liturgies',
+          [
+            AdminDoc('l1', {'weekday': 5, 'validFrom': '2026-05-11', 'validUntil': '2026-05-12'}),
+          ],
+          cairoMidday,
+        ),
+        nextDayMidnight,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'meetings',
+          [
+            AdminDoc('m1', {'weekday': 5, 'validFrom': '2026-05-09', 'validUntil': '2026-05-12'}),
+          ],
+          cairoMidday,
+        ),
+        dayAfterEndMidnight,
+      );
+    });
+
+    test('meetings and seasons include staged seasonPreset startsAt and endsAt transitions', () {
+      final presetStart = nowUtc.add(const Duration(minutes: 10));
+      final presetEnd = nowUtc.add(const Duration(hours: 2));
+      final features = FeatureSettings(
+        seasonPreset: SeasonPreset(
+          seasonId: 'hw',
+          seasonKey: 'holy_week',
+          startsAt: presetStart,
+          endsAt: presetEnd,
+          options: const [PresetOption.hideMeetings],
+          isStaged: true,
+        ),
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('meetings', const [], nowUtc, features: features),
+        presetStart,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('meetings', const [], presetStart, features: features),
+        presetEnd,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('seasons', const [], nowUtc, features: features),
+        presetStart,
       );
     });
 

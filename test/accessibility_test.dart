@@ -1013,6 +1013,8 @@ void main() {
       await tester.pumpWidget(_adminApp(FeaturesScreen(repo: repo)));
       await tester.pumpAndSettle();
       final before = tester.state<FeaturesEditorState>(find.byType(FeaturesEditor));
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('features-heroMotion')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('features-save')));
@@ -1035,6 +1037,8 @@ void main() {
       await tester.pumpWidget(_adminApp(FeaturesScreen(repo: repo)));
       await tester.pumpAndSettle();
       final before = tester.state<FeaturesEditorState>(find.byType(FeaturesEditor));
+      await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('page-ask')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('pageReset-ask')));

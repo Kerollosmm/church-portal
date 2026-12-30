@@ -1169,6 +1169,8 @@ void main() {
       await tester.pumpWidget(_app(FeaturesScreen(repo: backend)));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('features-heroTitleAr')), 'مسودة محلية');
       await tester.pump();
 
@@ -1186,6 +1188,8 @@ void main() {
       await discardEdits(tester);
 
       expect(find.byType(MaterialBanner), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       final titleField = tester.widget<TextFormField>(find.byKey(const ValueKey('features-heroTitleAr')));
       final heroField = tester.widget<TextFormField>(find.byKey(const ValueKey('features-heroImageUrl')));
       expect(titleField.controller?.text, 'عنوان من مشرف آخر');

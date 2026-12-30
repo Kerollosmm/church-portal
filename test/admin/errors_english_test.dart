@@ -459,12 +459,18 @@ Future<void> _testFeaturesEditorPreservesEnAndPageReset(WidgetTester tester) asy
   ));
   await tester.pumpAndSettle();
 
+  await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+  await tester.pumpAndSettle();
   await tester.enterText(find.byKey(const ValueKey('features-heroTitleEn')), 'Changed Draft');
+  await tester.tap(find.byKey(const ValueKey('features-tab-sections')));
+  await tester.pumpAndSettle();
   final swFinder = find.byKey(const ValueKey('features-englishEnabled'));
   await tester.ensureVisible(swFinder);
   await tester.tap(swFinder);
   await tester.pumpAndSettle();
 
+  await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
+  await tester.pumpAndSettle();
   final aboutTile = find.byKey(const ValueKey('page-about'));
   await tester.ensureVisible(aboutTile);
   await tester.tap(aboutTile);

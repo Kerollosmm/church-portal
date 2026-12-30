@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
@@ -6,12 +5,16 @@ import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/admin_serialization.dart';
 import '../../domain/admin_whatsapp.dart';
+import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart' show isSoftDeleted;
 import '../../domain/revisions.dart';
 import 'admin_action_guard.dart';
+import 'admin_draft_store.dart';
+import 'admin_form_draft.dart';
 import 'admin_strings.dart';
+import 'admin_validation_feedback.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'features_doc_shell.dart';
@@ -27,12 +30,14 @@ class BannerScreen extends StatefulWidget {
   final AdminBackend repo;
   final bool isOwner;
   final void Function(String sectionId)? onOpen;
+  final DateTime Function()? now;
 
   const BannerScreen({
     super.key,
     required this.repo,
     this.isOwner = true,
     this.onOpen,
+    this.now,
   });
 
   @override
@@ -41,6 +46,8 @@ class BannerScreen extends StatefulWidget {
 
 class _BannerScreenState extends State<BannerScreen> {
   List<LinkTarget> _targets = builtInLinkTargets;
+  Set<String>? _pageSlugs;
+  Set<String>? _categorySlugs;
   int _targetLoadGen = 0;
 
   @override
@@ -54,6 +61,8 @@ class _BannerScreenState extends State<BannerScreen> {
     super.didUpdateWidget(oldWidget);
     if (widget.repo != oldWidget.repo) {
       _targets = builtInLinkTargets;
+      _pageSlugs = null;
+      _categorySlugs = null;
       _loadTargets();
     }
   }
@@ -62,35 +71,57 @@ class _BannerScreenState extends State<BannerScreen> {
     final repo = widget.repo;
     final gen = ++_targetLoadGen;
     try {
+      var pagesOk = true;
+      var catsOk = true;
+      var entriesOk = true;
       final results = await Future.wait([
-        repo.watch('pages').first.catchError((_) => const <AdminDoc>[]),
-        repo.watch('categories').first.catchError((_) => const <AdminDoc>[]),
+        repo.getActiveOnce('pages').catchError((_) {
+          pagesOk = false;
+          return const <AdminDoc>[];
+        }),
+        repo.getActiveOnce('categories').catchError((_) {
+          catsOk = false;
+          return const <AdminDoc>[];
+        }),
+        repo.getActiveOnce('entries').catchError((_) {
+          entriesOk = false;
+          return const <AdminDoc>[];
+        }),
       ]);
       if (!mounted || gen != _targetLoadGen || widget.repo != repo) return;
-      final next = linkTargets(
-        pages: _activeTargets(results[0], 'titleAr', 'titleEn'),
-        categories: _activeTargets(results[1], 'nameAr', 'nameEn'),
+      final nowUtc = (widget.now?.call() ?? CairoTime.now()).toUtc();
+      final index = CustomContentIndex.build(
+        pages: [
+          for (final d in results[0])
+            if (!isSoftDeleted(d.data)) CustomPage.fromMap(d.id, d.data),
+        ],
+        categories: [
+          for (final d in results[1])
+            if (!isSoftDeleted(d.data)) CustomCategory.fromMap(d.id, d.data),
+        ],
+        entries: [
+          for (final d in results[2])
+            if (!isSoftDeleted(d.data)) CategoryEntry.fromMap(d.id, d.data),
+        ],
+        now: nowUtc,
       );
-      setState(() => _targets = next);
+      final next = linkTargets(
+        pages: [
+          for (final p in index.pages) (slug: p.slug, titleAr: p.titleAr, titleEn: p.titleEn),
+        ],
+        categories: [
+          for (final c in index.nonEmptyCategories) (slug: c.slug, titleAr: c.nameAr, titleEn: c.nameEn),
+        ],
+      );
+      setState(() {
+        _targets = next;
+        _pageSlugs = pagesOk ? index.publicPageSlugs : null;
+        _categorySlugs = (catsOk && entriesOk && pagesOk) ? index.publicCategorySlugs : null;
+      });
     } catch (_) {
-      // Best-effort: keep built-in link targets if pages/categories fail.
+      // Best-effort: keep built-in link targets if pages/categories/entries fail.
     }
   }
-
-  Iterable<({String slug, String titleAr, String titleEn})> _activeTargets(
-    List<AdminDoc> docs,
-    String arKey,
-    String enKey,
-  ) =>
-      [
-        for (final d in docs)
-          if (!isSoftDeleted(d.data) && d.data['visible'] != false)
-            (
-              slug: '${d.data['slug'] ?? ''}',
-              titleAr: '${d.data[arKey] ?? ''}',
-              titleEn: '${d.data[enKey] ?? ''}',
-            ),
-      ];
 
   @override
   Widget build(BuildContext context) {
@@ -124,6 +155,8 @@ class _BannerScreenState extends State<BannerScreen> {
         onClean: onClean,
         onOpen: widget.onOpen,
         targets: _targets,
+        pageSlugs: _pageSlugs,
+        categorySlugs: _categorySlugs,
         actionGuard: AdminActionGuardScope.maybeOf(context),
       ),
     );
@@ -143,7 +176,11 @@ class BannerEditor extends StatefulWidget {
   final VoidCallback? onClean;
   final void Function(String sectionId)? onOpen;
   final List<LinkTarget>? targets;
+  final Set<String>? pageSlugs;
+  final Set<String>? categorySlugs;
   final AdminActionGuard? actionGuard;
+  final AdminDraftStore? draftStore;
+  final String? draftUid;
 
   const BannerEditor({
     super.key,
@@ -158,26 +195,40 @@ class BannerEditor extends StatefulWidget {
     this.onClean,
     this.onOpen,
     this.targets,
+    this.pageSlugs,
+    this.categorySlugs,
     this.actionGuard,
+    this.draftStore,
+    this.draftUid,
   });
 
   @override
   State<BannerEditor> createState() => BannerEditorState();
 }
 
-class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEditorState {
+class BannerEditorState extends State<BannerEditor>
+    implements FeaturesDomainEditorState, AdminFormDraftClearable {
   late FeatureSettings _f = widget.initial;
   late FeatureSettings _savedBaseline = widget.initial;
   late final TextEditingController _bannerAr = TextEditingController(text: _f.bannerAr);
   late final TextEditingController _bannerEn = TextEditingController(text: _f.bannerEn);
   late final TextEditingController _bannerLink = TextEditingController(text: _f.bannerLink);
   final _formKey = GlobalKey<FormState>();
+  final _scroll = ScrollController();
+  final _bannerArKey = GlobalKey();
+  final _bannerEnKey = GlobalKey();
+  final _bannerLinkKey = GlobalKey();
+  final _bannerArFocus = FocusNode();
+  final _bannerEnFocus = FocusNode();
+  final _bannerLinkFocus = FocusNode();
   bool _dirty = false;
   bool _saving = false;
   bool _pendingReset = false;
+  bool _showErrorSummary = false;
   bool? _previewArabic;
   AdminActionGuard? _ownedGuard;
   AdminActionGuard? _listenedGuard;
+  late final AdminFormDraftHelper _draftHelper;
 
   AdminActionGuard get _guard => widget.actionGuard ?? (_ownedGuard ??= AdminActionGuard());
 
@@ -193,10 +244,48 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
     next.addListener(_onGuardChanged);
   }
 
+  Map<String, dynamic> _collectDraftValues() {
+    final c = collect();
+    return <String, dynamic>{
+      'bannerEnabled': c.bannerEnabled,
+      'bannerAr': c.bannerAr,
+      'bannerEn': c.bannerEn,
+      'bannerLink': c.bannerLink,
+    };
+  }
+
+  void _applyRestoredDraft(Map<String, dynamic> values) {
+    final restored = _f.copyWith(
+      bannerEnabled: values['bannerEnabled'] is bool ? values['bannerEnabled'] as bool : _f.bannerEnabled,
+      bannerAr: values['bannerAr'] is String ? values['bannerAr'] as String : _f.bannerAr,
+      bannerEn: values['bannerEn'] is String ? values['bannerEn'] as String : _f.bannerEn,
+      bannerLink: values['bannerLink'] is String ? values['bannerLink'] as String : _f.bannerLink,
+    );
+    _f = restored;
+    _bannerAr.text = restored.bannerAr;
+    _bannerEn.text = restored.bannerEn;
+    _bannerLink.text = restored.bannerLink;
+    _showErrorSummary = false;
+    _dirty = _computeDirty(_f);
+  }
+
   @override
   void initState() {
     super.initState();
     _bindGuard();
+    _draftHelper = AdminFormDraftHelper(
+      formId: 'banner_editor',
+      store: widget.draftStore,
+      draftUid: widget.draftUid,
+      isMounted: () => mounted,
+      isDirty: () => _dirty,
+      isSaving: () => _saving,
+      collect: _collectDraftValues,
+      onRestore: _applyRestoredDraft,
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    )..init();
   }
 
   @override
@@ -214,7 +303,15 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
   bool get saving => _saving;
 
   @override
+  void clearDraft() => _draftHelper.clear();
+
+  @override
   void dispose() {
+    _scroll.dispose();
+    _bannerArFocus.dispose();
+    _bannerEnFocus.dispose();
+    _bannerLinkFocus.dispose();
+    _draftHelper.dispose();
     _listenedGuard?.removeListener(_onGuardChanged);
     _ownedGuard?.dispose();
     _bannerAr.dispose();
@@ -228,7 +325,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
     return base.copyWith(
       bannerAr: _bannerAr.text.trim(),
       bannerEn: baseEn != null ? baseEn.bannerEn : _bannerEn.text.trim(),
-      bannerLink: _bannerLink.text.trim(),
+      bannerLink: normalizeUrlInput(_bannerLink.text),
     );
   }
 
@@ -238,12 +335,52 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
   bool _computeDirty(FeatureSettings current) =>
       !sameValue(_collectFrom(current).toMap(), _savedBaseline.toMap());
 
+  List<AdminFormErrorItem> _collectErrors(BuildContext context) {
+    final errors = <AdminFormErrorItem>[];
+    if (_bannerAr.text.trim().length > 500) {
+      errors.add(AdminFormErrorItem(
+        id: 'bannerAr',
+        label: context.tr('bannerAr'),
+        targetKey: _bannerArKey,
+        focusNode: _bannerArFocus,
+      ));
+    }
+    if (_f.englishEnabled && _bannerEn.text.trim().length > 500) {
+      errors.add(AdminFormErrorItem(
+        id: 'bannerEn',
+        label: context.tr('bannerEn'),
+        targetKey: _bannerEnKey,
+        focusNode: _bannerEnFocus,
+      ));
+    }
+    final link = normalizeUrlInput(_bannerLink.text);
+    if (link.length > 500 || (link.isNotEmpty && !isValidUrl(link, allowPath: true, publicRouteOnly: true))) {
+      errors.add(AdminFormErrorItem(
+        id: 'bannerLink',
+        label: context.tr('bannerLink'),
+        targetKey: _bannerLinkKey,
+        focusNode: _bannerLinkFocus,
+      ));
+    }
+    return errors;
+  }
+
+  void _jumpToError(AdminFormErrorItem item) {
+    jumpToAdminFormError(
+      item,
+      isMounted: () => mounted,
+      onAfterReveal: () => _formKey.currentState?.validate(),
+    );
+  }
+
   void _set(FeatureSettings next) {
     final wasDirty = _dirty;
     setState(() {
       _f = next;
       _dirty = _computeDirty(next);
+      if (_showErrorSummary && _collectErrors(context).isEmpty) _showErrorSummary = false;
     });
+    _draftHelper.scheduleSave();
     if (wasDirty && !_dirty && !_saving) {
       widget.onClean?.call();
     }
@@ -252,7 +389,11 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
   void _onTextChanged(String _) {
     final nextDirty = _computeDirty(_f);
     final becameClean = _dirty && !nextDirty;
-    setState(() => _dirty = nextDirty);
+    setState(() {
+      _dirty = nextDirty;
+      if (_showErrorSummary && _collectErrors(context).isEmpty) _showErrorSummary = false;
+    });
+    _draftHelper.scheduleSave();
     if (becameClean && !_saving) {
       widget.onClean?.call();
     }
@@ -285,7 +426,14 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
 
   Future<void> _save() => _guard.runExclusive(() async {
         if (_saving) return;
-        if (!_formKey.currentState!.validate()) return;
+        final errors = _collectErrors(context);
+        final valid = _formKey.currentState!.validate();
+        if (!valid || errors.isNotEmpty) {
+          setState(() => _showErrorSummary = true);
+          scrollAdminFormToTop(_scroll);
+          return;
+        }
+        if (_showErrorSummary) setState(() => _showErrorSummary = false);
         final collected = collect();
         final diff = buildFeaturesSaveDiffRows(
           _savedBaseline,
@@ -304,6 +452,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
         setState(() => _saving = true);
         try {
           await widget.onSave(collected);
+          if (mounted) _draftHelper.clear();
           messenger.showSnackBar(SnackBar(content: Text(ok)));
           if (mounted) {
             setState(() {
@@ -332,11 +481,13 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
       _pendingReset = true;
       return;
     }
+    _draftHelper.clear();
     setState(() {
       _f = _savedBaseline;
       _bannerAr.text = _savedBaseline.bannerAr;
       _bannerEn.text = _savedBaseline.bannerEn;
       _bannerLink.text = _savedBaseline.bannerLink;
+      _showErrorSummary = false;
       _dirty = false;
     });
     widget.onClean?.call();
@@ -351,6 +502,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
+    final summaryErrors = _showErrorSummary ? _collectErrors(context) : const <AdminFormErrorItem>[];
     return UnsavedGuard(
       dirty: _dirty,
       handlePop: false,
@@ -371,133 +523,20 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 820),
               child: ListView(
+                controller: _scroll,
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
                 children: [
-                  AdminScreenHeader(
-                    title: context.tr('topBannerTitle'),
-                    help: context.tr('help_banner'),
-                    padding: const EdgeInsets.only(bottom: 12),
-                  ),
-                  if (widget.updatedAt != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Text(
-                        context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(widget.updatedAt!)), 'u': ltrIsolate(widget.updatedBy)}),
-                        style: TextStyle(color: context.pal.muted, fontSize: 12),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AdminScreenHeader(
+                        title: context.tr('topBannerTitle'),
+                        help: context.tr('help_banner'),
+                        padding: const EdgeInsets.only(bottom: 12),
                       ),
-                    ),
-                  if (widget.canRevert && widget.onRevert != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          OutlinedButton.icon(
-                            key: const Key('editor-revert-last-save'),
-                            onPressed: (_saving || widget.reverting || _guard.isBusy) ? null : widget.onRevert,
-                            icon: widget.reverting
-                                ? const SizedBox.square(
-                                    dimension: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.settings_backup_restore_rounded),
-                            label: Text(context.tr(widget.reverting ? 'reverting' : 'revertLastSave')),
-                          ),
-                        ],
-                      ),
-                    ),
-                  Card(
-                    margin: const EdgeInsets.only(bottom: 14),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(children: [
-                            Icon(Icons.announcement_outlined, color: context.pal.primary),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                context.tr('announcementBanner'),
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 16,
-                                  color: context.pal.primary,
-                                ),
-                              ),
-                            ),
-                          ]),
-                          const SizedBox(height: 8),
-                          AdminStateSwitch(
-                            key: const ValueKey('features-bannerEnabled'),
-                            contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                            title: Text(context.tr('showBanner')),
-                            value: _f.bannerEnabled,
-                            onLabel: context.tr('switch_visible'),
-                            offLabel: context.tr('switch_hidden'),
-                            onChanged: (v) => _set(_f.copyWith(bannerEnabled: v)),
-                          ),
-                          ?_bannerConflictNotice(context),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: TextFormField(
-                              key: const ValueKey('features-bannerAr'),
-                              controller: _bannerAr,
-                              onChanged: _onTextChanged,
-                              autovalidateMode: AutovalidateMode.onUserInteraction,
-                              validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
-                              decoration: InputDecoration(labelText: context.tr('bannerAr')),
-                            ),
-                          ),
-                          if (_f.englishEnabled)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: TextFormField(
-                                key: const ValueKey('features-bannerEn'),
-                                controller: _bannerEn,
-                                onChanged: _onTextChanged,
-                                textDirection: TextDirection.ltr,
-                                autovalidateMode: AutovalidateMode.onUserInteraction,
-                                validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
-                                decoration: InputDecoration(labelText: context.tr('bannerEn')),
-                              ),
-                            ),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: TextFormField(
-                              key: const ValueKey('features-bannerLink'),
-                              controller: _bannerLink,
-                              onChanged: _onTextChanged,
-                              textDirection: TextDirection.ltr,
-                              autovalidateMode: AutovalidateMode.onUserInteraction,
-                              validator: (v) {
-                                final s = (v ?? '').trim();
-                                if (s.length > 500) return context.tr('tooLong');
-                                if (s.isNotEmpty && !isValidUrl(s, allowPath: true, publicRouteOnly: true)) {
-                                  return context.tr('invalidUrl');
-                                }
-                                return null;
-                              },
-                              decoration: InputDecoration(
-                                labelText: context.tr('bannerLink'),
-                                hintText: '/mass-schedule  /  https://…',
-                                suffixIcon: _linkTargets.isEmpty
-                                    ? null
-                                    : IconButton(
-                                        key: const ValueKey('linkPick-bannerLink'),
-                                        tooltip: context.tr('linkPick'),
-                                        icon: const Icon(Icons.link_rounded),
-                                        onPressed: _pickLink,
-                                      ),
-                              ),
-                            ),
-                          ),
-                          ?_disabledLinkNotice(context),
-                          _buildMobilePreview(context),
-                        ],
-                      ),
-                    ),
+                      ..._buildMetaBanners(context, summaryErrors),
+                      _buildBannerCard(context),
+                    ],
                   ),
                 ],
               ),
@@ -508,14 +547,174 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
     );
   }
 
+  List<Widget> _buildMetaBanners(BuildContext context, List<AdminFormErrorItem> summaryErrors) => [
+        if (widget.updatedAt != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(widget.updatedAt!)), 'u': ltrIsolate(widget.updatedBy)}),
+              style: TextStyle(color: context.pal.muted, fontSize: 12),
+            ),
+          ),
+        if (widget.canRevert && widget.onRevert != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('editor-revert-last-save'),
+                  onPressed: (_saving || widget.reverting || _guard.isBusy) ? null : widget.onRevert,
+                  icon: widget.reverting
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.settings_backup_restore_rounded),
+                  label: Text(context.tr(widget.reverting ? 'reverting' : 'revertLastSave')),
+                ),
+              ],
+            ),
+          ),
+        if (_draftHelper.hasPendingDraft)
+          AdminDraftRestoreBanner(
+            enabled: !_saving && !_guard.isBusy,
+            onRestore: _draftHelper.restorePending,
+            onDiscard: _draftHelper.discardPending,
+          ),
+        if (summaryErrors.isNotEmpty)
+          AdminErrorSummaryBanner(
+            errors: summaryErrors,
+            onSelect: _jumpToError,
+          ),
+      ];
+
+  Widget _buildBannerCard(BuildContext context) => Card(
+        margin: const EdgeInsets.only(bottom: 14),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                Icon(Icons.announcement_outlined, color: context.pal.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    context.tr('announcementBanner'),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                      color: context.pal.primary,
+                    ),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              AdminStateSwitch(
+                key: const ValueKey('features-bannerEnabled'),
+                contentPadding: const EdgeInsetsDirectional.only(start: 4),
+                title: Text(context.tr('showBanner')),
+                value: _f.bannerEnabled,
+                onLabel: context.tr('switch_visible'),
+                offLabel: context.tr('switch_hidden'),
+                onChanged: (v) => _set(_f.copyWith(bannerEnabled: v)),
+              ),
+              ?_bannerConflictNotice(context),
+              KeyedSubtree(
+                key: _bannerArKey,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TextFormField(
+                    key: const ValueKey('features-bannerAr'),
+                    controller: _bannerAr,
+                    focusNode: _bannerArFocus,
+                    onChanged: _onTextChanged,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
+                    decoration: InputDecoration(labelText: context.tr('bannerAr')),
+                  ),
+                ),
+              ),
+              if (_f.englishEnabled)
+                KeyedSubtree(
+                  key: _bannerEnKey,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: TextFormField(
+                      key: const ValueKey('features-bannerEn'),
+                      controller: _bannerEn,
+                      focusNode: _bannerEnFocus,
+                      onChanged: _onTextChanged,
+                      textDirection: TextDirection.ltr,
+                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                      validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
+                      decoration: InputDecoration(labelText: context.tr('bannerEn')),
+                    ),
+                  ),
+                ),
+              _buildBannerLinkField(context),
+              ?_disabledLinkNotice(context),
+              _buildMobilePreview(context),
+            ],
+          ),
+        ),
+      );
+
+  Widget _buildBannerLinkField(BuildContext context) => KeyedSubtree(
+        key: _bannerLinkKey,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: TextFormField(
+            key: const ValueKey('features-bannerLink'),
+            controller: _bannerLink,
+            focusNode: _bannerLinkFocus,
+            onChanged: _onTextChanged,
+            textDirection: TextDirection.ltr,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            validator: (v) {
+              final s = normalizeUrlInput(v ?? '');
+              if (s.length > 500) return context.tr('tooLong');
+              if (s.isNotEmpty && !isValidUrl(s, allowPath: true, publicRouteOnly: true)) {
+                return context.tr('invalidPublicUrl');
+              }
+              return null;
+            },
+            decoration: InputDecoration(
+              labelText: context.tr('bannerLink'),
+              hintText: '/mass-schedule  /  https://…',
+              suffixIcon: _linkTargets.isEmpty
+                  ? null
+                  : IconButton(
+                      key: const ValueKey('linkPick-bannerLink'),
+                      tooltip: context.tr('linkPick'),
+                      icon: const Icon(Icons.link_rounded),
+                      onPressed: _pickLink,
+                    ),
+            ),
+          ),
+        ),
+      );
+
   bool _effectivePreviewArabic(BuildContext context) {
     if (!_f.englishEnabled) return true;
     return _previewArabic ?? context.isAr;
   }
 
   bool _hasDisabledBannerRoute(FeatureSettings collected) {
-    final canon = canonicalRoute(collected.bannerLink);
-    return canon != null && !collected.routeEnabled(canon);
+    final norm = normalizeUrlInput(collected.bannerLink);
+    if (norm.isEmpty || !isInternalAppLink(norm)) return false;
+    final canon = canonicalRoute(norm);
+    if (canon == null) return true;
+    return !collected.routeEnabled(canon) ||
+        resolvePublicLink(
+              norm,
+              features: collected,
+              pageSlugs: widget.pageSlugs,
+              categorySlugs: widget.categorySlugs,
+            ) ==
+            null;
   }
 
   List<String> _bannerShareWarnings(BuildContext context, FeatureSettings collected) => [
@@ -546,8 +745,6 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
         final initialText = formatBannerWhatsAppMessage(collected, arabic: initialArabic);
         if (initialText.isEmpty) return;
         final warnings = _bannerShareWarnings(context, collected);
-        // Best-effort clipboard pre-copy without blocking the share sheet.
-        Clipboard.setData(ClipboardData(text: initialText)).catchError((_) {});
         await showAdminWhatsAppShareSheet(
           context,
           features: collected,
@@ -578,9 +775,29 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
   }
 
   Widget? _disabledLinkNotice(BuildContext context) {
-    final canon = canonicalRoute(_bannerLink.text);
-    if (canon == null || _f.routeEnabled(canon)) return null;
-    return _inlineNotice(context, key: const ValueKey('banner-link-disabled-route'), message: context.tr('bannerLinkDisabledRoute'));
+    final norm = normalizeUrlInput(_bannerLink.text);
+    final canon = canonicalRoute(norm);
+    if (canon == null) return null;
+    if (!_f.routeEnabled(canon)) {
+      return _inlineNotice(
+        context,
+        key: const ValueKey('banner-link-disabled-route'),
+        message: context.tr('bannerLinkDisabledRoute'),
+      );
+    }
+    final resolved = resolvePublicLink(
+      norm,
+      features: _f,
+      pageSlugs: widget.pageSlugs,
+      categorySlugs: widget.categorySlugs,
+    );
+    if (resolved != null) return null;
+    final key = canon.startsWith('/section/') ? 'bannerLinkUnavailableSection' : 'bannerLinkUnavailablePage';
+    return _inlineNotice(
+      context,
+      key: const ValueKey('banner-link-unavailable-target'),
+      message: context.tr(key),
+    );
   }
 
   Widget _inlineNotice(BuildContext context, {required Key key, required String message, Widget? action}) => Container(
@@ -713,9 +930,15 @@ class _BannerMobilePreview extends StatelessWidget {
                     alignment: AlignmentDirectional.centerEnd,
                     child: Padding(
                       padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        previewArabic ? 'اعرف المزيد' : 'Learn more',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.primary),
+                      child: Localizations.override(
+                        context: context,
+                        locale: Locale(previewArabic ? 'ar' : 'en'),
+                        child: Builder(
+                          builder: (previewCtx) => Text(
+                            previewCtx.tr('learnMore'),
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.primary),
+                          ),
+                        ),
                       ),
                     ),
                   ),

@@ -2,7 +2,7 @@
 import '../../../data/admin_repository.dart' show AdminDoc;
 import '../../../domain/admin_serialization.dart';
 import '../../../domain/cairo_time.dart';
-import '../../../domain/custom_content.dart' show PagePlacements, isValidSlug, slugMaxLength;
+import '../../../domain/custom_content.dart' show PageBlock, PagePlacements, isValidSlug, slugMaxLength;
 import '../../../domain/media.dart' show MediaImage, MediaSource, allMediaContentCollections;
 import '../../../domain/models.dart' show isSoftDeleted;
 import '../../../domain/rules.dart' show normalizeDigits;
@@ -59,7 +59,11 @@ String slugFromTitle(String title, {required Set<String> taken}) {
 const duplicatableCollections = {'pages', 'liturgies', 'meetings', 'alerts', 'seasons', 'entries'};
 
 /// Result of preparing unsaved defaults for duplicating a document.
-typedef DuplicatePageResult = ({Map<String, Object?> defaults, bool droppedOwnedImage});
+typedef DuplicatePageResult = ({
+  Map<String, Object?> defaults,
+  bool droppedOwnedImage,
+  bool droppedDonationBlocks,
+});
 typedef DuplicateDocResult = DuplicatePageResult;
 
 /// Result of checking a trashed `pages` / `categories` doc's slug against
@@ -191,6 +195,7 @@ String _duplicateSlug(_SlugCandidate input) {
 DuplicatePageResult buildDuplicatePageDefaults(
   Map<String, dynamic> source, {
   required Set<String> takenSlugs,
+  bool stripDonationBlocks = false,
 }) {
   final titleAr = _affixTitle((
     text: source['titleAr'] is String ? source['titleAr'] as String : '',
@@ -214,10 +219,19 @@ DuplicatePageResult buildDuplicatePageDefaults(
   final order = source['order'] is int
       ? source['order'] as int
       : (source['order'] is num ? (source['order'] as num).toInt() : 0);
-  final blocks = <dynamic>[
-    for (final b in (source['blocks'] is List ? source['blocks'] as List : const []))
-      if (b is String) b else if (b is Map) Map<String, dynamic>.from(b),
-  ];
+  var droppedDonationBlocks = false;
+  final blocks = <dynamic>[];
+  for (final b in (source['blocks'] is List ? source['blocks'] as List : const [])) {
+    if (stripDonationBlocks && PageBlock.fromStored(b)?.isDonation == true) {
+      droppedDonationBlocks = true;
+      continue;
+    }
+    if (b is String) {
+      blocks.add(b);
+    } else if (b is Map) {
+      blocks.add(Map<String, dynamic>.from(b));
+    }
+  }
 
   // MediaImage.ownedMediaId only covers inline; check source explicitly so both
   // inline and storage covers are dropped while external https URLs stay intact.
@@ -245,6 +259,7 @@ DuplicatePageResult buildDuplicatePageDefaults(
       'order': order,
     },
     droppedOwnedImage: imgCopy.droppedOwned,
+    droppedDonationBlocks: droppedDonationBlocks,
   );
 }
 
@@ -342,9 +357,14 @@ DuplicateDocResult buildDuplicateDocDefaults(
   String collection,
   Map<String, dynamic> source, {
   Set<String> takenSlugs = const {},
+  bool stripDonationBlocks = false,
 }) {
   if (collection == 'pages') {
-    return buildDuplicatePageDefaults(source, takenSlugs: takenSlugs);
+    return buildDuplicatePageDefaults(
+      source,
+      takenSlugs: takenSlugs,
+      stripDonationBlocks: stripDonationBlocks,
+    );
   }
   final data = stripDocMeta(source);
   final droppedOwnedImage = _copyDuplicateMedia(data, collection);
@@ -369,6 +389,7 @@ DuplicateDocResult buildDuplicateDocDefaults(
   return (
     defaults: Map<String, Object?>.from(data),
     droppedOwnedImage: droppedOwnedImage,
+    droppedDonationBlocks: false,
   );
 }
 

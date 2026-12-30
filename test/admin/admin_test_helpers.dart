@@ -208,7 +208,13 @@ class TestAdminBackend extends AdminBackend {
   Future<void> saveDoc(String path, Map<String, dynamic> data) async {
     savedPaths.add(path);
     docSaves.add((path, Map<String, dynamic>.from(data)));
-    docs[path] = data;
+    final existing = _findInCollections(path);
+    if (existing != null) {
+      existing.data.addAll(data);
+    }
+    if (existing == null || docs.containsKey(path)) {
+      docs[path] = data;
+    }
   }
 }
 

@@ -104,8 +104,7 @@ Future<void> _testQuickExpiryPresetsAndDirtyPath(WidgetTester tester) async {
   final dirtyAfter2h = state.dirty;
 
   await _tapKey(tester, const ValueKey('unsaved-bar-save'));
-  final hasSaveErr = find.textContaining('save failed').evaluate().isNotEmpty ||
-      find.byIcon(Icons.error_outline_rounded).evaluate().isNotEmpty;
+  final hasSaveErr = find.byKey(const Key('editor-save-error')).evaluate().isNotEmpty;
 
   // Tapping another preset routes through dirty + clears _saveError
   failSave = false;

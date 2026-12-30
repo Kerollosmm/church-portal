@@ -840,6 +840,28 @@ const List<List<String>> _followUpTopicBuckets = [
 ];
 
 final _followUpWordRe = RegExp(r'[\p{L}\p{N}]{4,}', unicode: true);
+final _asciiTopicTokenRe = RegExp(r'^[a-z]+$');
+String _englishTopicRegexPattern(String token) {
+  if (token.length >= 2 && token.endsWith('y') && !const {'a', 'e', 'i', 'o', 'u'}.contains(token[token.length - 2])) {
+    final stem = RegExp.escape(token.substring(0, token.length - 1));
+    return '(?:^|[^a-z])$stem(?:ies|y)(?:[^a-z]|\$)';
+  }
+  return '(?:^|[^a-z])${RegExp.escape(token)}(?:es|s)?(?:[^a-z]|\$)';
+}
+
+final List<List<bool Function(String)>> _followUpTopicMatchers = [
+  for (final bucket in _followUpTopicBuckets)
+    [
+      for (final token in bucket)
+        if (_asciiTopicTokenRe.hasMatch(token))
+          RegExp(_englishTopicRegexPattern(token)).hasMatch
+        else
+          (String s) => s.contains(token),
+    ],
+];
+
+bool _matchesTopicBucket(int bucketIndex, String textLower) =>
+    _followUpTopicMatchers[bucketIndex].any((match) => match(textLower));
 
 /// Selects up to [maxCount] unasked follow-up prompts from [candidates],
 /// excluding any prompt already sent by the user (trimmed, case-insensitive)
@@ -870,8 +892,8 @@ List<String> rankAssistantFollowUps({
 
   final contextLower = '$lastQuestion $lastReply'.toLowerCase();
   final activeBuckets = <int>{
-    for (var i = 0; i < _followUpTopicBuckets.length; i++)
-      if (_followUpTopicBuckets[i].any(contextLower.contains)) i,
+    for (var i = 0; i < _followUpTopicMatchers.length; i++)
+      if (_matchesTopicBucket(i, contextLower)) i,
   };
   final contextWords = _followUpWordRe.allMatches(contextLower).map((m) => m.group(0)!).toSet();
 
@@ -881,7 +903,7 @@ List<String> rankAssistantFollowUps({
     final lower = text.toLowerCase();
     var score = 0;
     for (final b in activeBuckets) {
-      if (_followUpTopicBuckets[b].any(lower.contains)) score += 2;
+      if (_matchesTopicBucket(b, lower)) score += 2;
     }
     if (contextWords.isNotEmpty) {
       for (final m in _followUpWordRe.allMatches(lower)) {

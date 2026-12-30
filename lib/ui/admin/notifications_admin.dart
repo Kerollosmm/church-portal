@@ -16,7 +16,8 @@ import '../../data/error_reporting.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/bidi.dart' show stripBidiMarks;
 import '../../domain/cairo_time.dart';
-import '../../domain/custom_content.dart' show builtInLinkTargets, customPagePath, categoryPath, isValidSlug;
+import '../../domain/custom_content.dart'
+    show builtInLinkTargets, canonicalRoute, customPagePath, categoryPath, isInternalAppLink, isValidSlug;
 import '../../domain/error_privacy.dart' show redact, scrubText;
 import '../../domain/features.dart' show FeatureSettings;
 import '../../domain/item_detail.dart' show DetailKind, detailPathFor;
@@ -27,17 +28,22 @@ import '../../domain/rules.dart' show normalizeDigits;
 import '../../domain/time_format.dart';
 import '../../domain/today.dart';
 import 'admin_action_guard.dart';
+import 'admin_draft_store.dart';
 import 'admin_env_guard.dart';
+import 'admin_form_draft.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
+import 'admin_validation_feedback.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'freshness_stamp.dart';
+import 'responsive_layout.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
 import 'unsaved_bar.dart';
 import 'unsaved_guard.dart';
 import 'web_push_health.dart';
+import 'whatsapp_share_sheet.dart';
 
 const Map<String, List<String>> _notificationsAdminStrings = {
   'nm_statusSubtitle': [
@@ -112,6 +118,10 @@ const Map<String, List<String>> _notificationsAdminStrings = {
     'لا يمكن اختيار وقت بين 10:00 م و05:59 ص (ساعات الهدوء). اختر وقتًا بين 06:00 ص و09:59 م بتوقيت القاهرة.',
     'Cannot choose a time between 10:00 PM and 05:59 AM (quiet hours). Pick a time between 06:00 AM and 09:59 PM Cairo time.',
   ],
+  'nm_errDuplicateId': [
+    'تم حفظ هذا الإعلان بالفعل من جلسة أو جهاز آخر. حدّث القائمة لتعديله.',
+    'This announcement was already saved from another session or device. Refresh the list to edit it.',
+  ],
 };
 
 /// Admin screen for scheduled announcements and visitor notifications
@@ -176,6 +186,8 @@ class NotificationsAdminSection extends StatefulWidget {
   /// Device notification test (injectable for tests).
   final PushEnv pushEnv;
   final WebPushBridge webPushBridge;
+  final AdminDraftStore? draftStore;
+  final String? draftUid;
   const NotificationsAdminSection({
     super.key,
     required this.repo,
@@ -183,6 +195,8 @@ class NotificationsAdminSection extends StatefulWidget {
     this.showTechnical = false,
     this.pushEnv = const PlatformPushEnv(),
     this.webPushBridge = const PlatformWebPushBridge(),
+    this.draftStore,
+    this.draftUid,
   });
 
   @override
@@ -213,6 +227,13 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   bool _pushEnabled = false;
   final TextEditingController _vapidCtrl = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+  final ExpansibleController _advancedCtl = ExpansibleController();
+  final Map<NotifyType, ExpansibleController> _typeTileCtl = {
+    for (final t in NotifyType.values) t: ExpansibleController(),
+  };
+  final Map<String, GlobalKey> _settingsFieldKeys = {};
+  final Map<String, FocusNode> _settingsFocusNodes = {};
   final Set<NotifyType> _offeredTypes = Set.of(NotifyType.values);
   final Set<int> _reminderLeads = Set.of(PushSettings.defaultReminderLeads);
   int _reminderDefaultLead = 60;
@@ -223,6 +244,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   final ExpansibleController _englishTileCtrl = ExpansibleController();
 
   // ---- scheduled announcement editor ----
+  late final AdminFormDraftHelper _draftHelper;
   bool _editorOpen = false;
   bool _editingExisting = false;
   _Draft _draft = _Draft.initial();
@@ -281,14 +303,176 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         final discard = await confirmDiscardChanges(context);
         if (!discard || !mounted) return;
       }
+      _draftHelper.clear();
       setState(_closeEditorState);
     });
+  }
+
+  Map<String, dynamic> _collectComposerDraftValues() => <String, dynamic>{
+        'id': _draft.id,
+        'editingExisting': _editingExisting,
+        'soon': _draft.soon,
+        'day': _draft.day,
+        'minutes': _draft.minutes,
+        'targets': _draft.targets,
+        'link': _draft.link,
+        'linkLabelAr': _draft.linkLabelAr,
+        'linkLabelEn': _draft.linkLabelEn,
+        'eventKey': _draft.eventKey,
+        'titleAr': _draftTitleAr.text,
+        'titleEn': _draftTitleEn.text,
+        'bodyAr': _draftBodyAr.text,
+        'bodyEn': _draftBodyEn.text,
+      };
+
+  ScheduledNotification? _findScheduledRowById(String rawId) {
+    if (rawId.isEmpty) return null;
+    for (final r in _schedule.schedule) {
+      if (r.id == rawId) return r;
+    }
+    return null;
+  }
+
+  ({
+    String rawId,
+    bool rawEditingExisting,
+    bool soon,
+    DateTime day,
+    int minutes,
+    String targets,
+    String link,
+    String labelAr,
+    String labelEn,
+    String eventKey,
+    String titleAr,
+    String titleEn,
+    String bodyAr,
+    String bodyEn,
+  }) _parseComposerDraftValues(Map<String, dynamic> values) {
+    final now = CairoTime.now();
+    final defaultDay = DateTime(now.year, now.month, now.day + 1);
+    final rawDay = values['day'];
+    final localDay = rawDay is DateTime ? rawDay.toLocal() : null;
+    final restoredDay = localDay != null ? DateTime(localDay.year, localDay.month, localDay.day) : defaultDay;
+    final rawMinutes = values['minutes'];
+    final restoredMinutes = rawMinutes is int && rawMinutes >= 0 && rawMinutes < 24 * 60 ? rawMinutes : 9 * 60;
+    final rawTargets = values['targets'] is String ? values['targets'] as String : 'all';
+    final restoredTargets = const {'all', 'app', 'web'}.contains(rawTargets) ? rawTargets : 'all';
+    final restoredLink = values['link'] is String && (values['link'] as String).trim().isNotEmpty
+        ? (values['link'] as String).trim()
+        : '/';
+    final fallbackLabel = _linkName(restoredLink);
+    return (
+      rawId: values['id'] is String ? (values['id'] as String).trim() : '',
+      rawEditingExisting: values['editingExisting'] == true,
+      soon: values['soon'] == true,
+      day: restoredDay,
+      minutes: restoredMinutes,
+      targets: restoredTargets,
+      link: restoredLink,
+      labelAr: values['linkLabelAr'] is String && (values['linkLabelAr'] as String).isNotEmpty
+          ? values['linkLabelAr'] as String
+          : fallbackLabel,
+      labelEn: values['linkLabelEn'] is String && (values['linkLabelEn'] as String).isNotEmpty
+          ? values['linkLabelEn'] as String
+          : fallbackLabel,
+      eventKey: values['eventKey'] is String ? values['eventKey'] as String : '',
+      titleAr: values['titleAr'] is String ? values['titleAr'] as String : '',
+      titleEn: values['titleEn'] is String ? values['titleEn'] as String : '',
+      bodyAr: values['bodyAr'] is String ? values['bodyAr'] as String : '',
+      bodyEn: values['bodyEn'] is String ? values['bodyEn'] as String : '',
+    );
+  }
+
+  void _resetComposerBaseline(ScheduledNotification? existingRow) {
+    if (existingRow == null) {
+      _editingExisting = false;
+      _initialDraft = _Draft.initial();
+      _initialDraftTitleAr = '';
+      _initialDraftTitleEn = '';
+      _initialDraftBodyAr = '';
+      _initialDraftBodyEn = '';
+      return;
+    }
+    _editingExisting = true;
+    final c = CairoTime.fromInstant(existingRow.atUtc);
+    final baseLabel = _linkName(existingRow.link);
+    _initialDraft = _Draft(
+      id: existingRow.id,
+      soon: false,
+      day: DateTime(c.year, c.month, c.day),
+      minutes: c.hour * 60 + c.minute,
+      targets: existingRow.targets,
+      link: existingRow.link,
+      linkLabelAr: baseLabel,
+      linkLabelEn: baseLabel,
+      eventKey: existingRow.eventKey,
+    );
+    _initialDraftTitleAr = existingRow.titleAr;
+    _initialDraftTitleEn = existingRow.titleEn;
+    _initialDraftBodyAr = existingRow.bodyAr;
+    _initialDraftBodyEn = existingRow.bodyEn;
+  }
+
+  void _applyRestoredComposerDraft(Map<String, dynamic> values) {
+    final parsed = _parseComposerDraftValues(values);
+    final existingRow = _findScheduledRowById(parsed.rawId);
+
+    _editorOpen = true;
+    _draftFieldErrors = const {};
+    _draftBannerError = null;
+    _draftBannerErrorDetail = null;
+    _englishRevealedForError = false;
+    _previewEnglish = false;
+
+    _resetComposerBaseline(existingRow);
+
+    _lastDraftText['titleAr'] = parsed.titleAr;
+    _lastDraftText['titleEn'] = parsed.titleEn;
+    _lastDraftText['bodyAr'] = parsed.bodyAr;
+    _lastDraftText['bodyEn'] = parsed.bodyEn;
+    _draftTitleAr.text = parsed.titleAr;
+    _draftTitleEn.text = parsed.titleEn;
+    _draftBodyAr.text = parsed.bodyAr;
+    _draftBodyEn.text = parsed.bodyEn;
+    if (parsed.titleEn.trim().isNotEmpty || parsed.bodyEn.trim().isNotEmpty) {
+      _englishTileCtrl.expand();
+    } else {
+      _englishTileCtrl.collapse();
+    }
+
+    final restoredId =
+        existingRow?.id ?? (!parsed.rawEditingExisting && parsed.rawId.isNotEmpty ? parsed.rawId : DayEvent.generateRandomId());
+    _draft = _Draft(
+      id: restoredId,
+      soon: parsed.soon,
+      day: parsed.day,
+      minutes: parsed.minutes,
+      targets: parsed.targets,
+      link: parsed.link,
+      linkLabelAr: parsed.labelAr,
+      linkLabelEn: parsed.labelEn,
+      eventKey: parsed.eventKey,
+    );
   }
 
   @override
   void initState() {
     super.initState();
     _actionGuard.addListener(_onGuardChanged);
+    _draftHelper = AdminFormDraftHelper(
+      formId: 'notifications_composer',
+      store: widget.draftStore,
+      draftUid: widget.draftUid,
+      isMounted: () => mounted,
+      isDirty: () => _isDraftDirty,
+      isSaving: () => _saving,
+      collect: _collectComposerDraftValues,
+      onRestore: _applyRestoredComposerDraft,
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    )..init();
     for (final type in NotifyType.values) {
       final def = NotifyTypeSpec.builtInDefaults[type]!;
       _typeCtrls[type] = {
@@ -363,6 +547,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   void _onDraftFieldEdited(String field) {
     if (!mounted) return;
     setState(() => _clearDraftErrorKey(field));
+    _draftHelper.scheduleSave();
   }
 
   void _markDirty() {
@@ -374,6 +559,15 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   @override
   void dispose() {
+    _scroll.dispose();
+    _advancedCtl.dispose();
+    for (final ctl in _typeTileCtl.values) {
+      ctl.dispose();
+    }
+    for (final node in _settingsFocusNodes.values) {
+      node.dispose();
+    }
+    _draftHelper.dispose();
     _actionGuard.removeListener(_onGuardChanged);
     _actionGuard.dispose();
     _englishTileCtrl.dispose();
@@ -467,10 +661,108 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     };
   }
 
+  GlobalKey _settingsFieldKey(String id) => _settingsFieldKeys.putIfAbsent(id, GlobalKey.new);
+
+  FocusNode _settingsFocusNode(String id) => _settingsFocusNodes.putIfAbsent(id, FocusNode.new);
+
+  void _expandTypeTile(NotifyType type) {
+    final ctl = _typeTileCtl[type];
+    if (ctl != null && !ctl.isExpanded) ctl.expand();
+  }
+
+  void _expandAdvancedTile() {
+    if (!_advancedCtl.isExpanded) _advancedCtl.expand();
+  }
+
+  bool _typeHasError(NotifyType type) {
+    if (!_hasTemplate(type)) return false;
+    final c = _typeCtrls[type];
+    if (c == null) return false;
+    final timeText = _normNumText(c['time']!.text);
+    if (!isValidHm(timeText)) return true;
+    if (type == NotifyType.seasons && isWorkerQuietHours(timeText)) return true;
+    for (final k in const ['titleAr', 'titleEn', 'bodyAr', 'bodyEn']) {
+      final t = c[k]!.text;
+      if (unknownPlaceholders(type.name, t).isNotEmpty || t.contains('\u001f') || t.contains('\u001e')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  String _tplFieldLabel(BuildContext context, String fieldKey) => switch (fieldKey) {
+        'titleAr' => context.tr('nm_tplTitleAr'),
+        'bodyAr' => context.tr('nm_tplBodyAr'),
+        'titleEn' => context.tr('nm_tplTitleEn'),
+        'bodyEn' => context.tr('nm_tplBodyEn'),
+        _ => fieldKey,
+      };
+
+  List<AdminFormErrorItem> _collectSettingsErrors(BuildContext context) {
+    final out = <AdminFormErrorItem>[];
+    for (final type in NotifyType.values) {
+      if (!_hasTemplate(type)) continue;
+      final c = _typeCtrls[type];
+      if (c == null) continue;
+      final typeLabel = context.pick(type.labelAr, type.labelEn);
+      final timeText = _normNumText(c['time']!.text);
+      if (!isValidHm(timeText) || (type == NotifyType.seasons && isWorkerQuietHours(timeText))) {
+        final id = 'notify-${type.name}-time';
+        out.add(AdminFormErrorItem(
+          id: id,
+          label: '$typeLabel — ${context.tr('nm_pickTime')}',
+          targetKey: _settingsFieldKey(id),
+          onReveal: () => _expandTypeTile(type),
+        ));
+      }
+      for (final k in const ['titleAr', 'bodyAr', 'titleEn', 'bodyEn']) {
+        final t = c[k]!.text;
+        if (unknownPlaceholders(type.name, t).isEmpty && !t.contains('\u001f') && !t.contains('\u001e')) continue;
+        final id = 'notify-${type.name}-$k';
+        out.add(AdminFormErrorItem(
+          id: id,
+          label: '$typeLabel — ${_tplFieldLabel(context, k)}',
+          targetKey: _settingsFieldKey(id),
+          focusNode: _settingsFocusNode(id),
+          onReveal: () {
+            if (k.endsWith('En') && !_englishTemplatesRevealed.contains(type)) {
+              setState(() => _englishTemplatesRevealed.add(type));
+            }
+            _expandTypeTile(type);
+          },
+        ));
+      }
+    }
+    if (widget.showTechnical && !isValidVapidKey(_vapidCtrl.text.trim())) {
+      out.add(AdminFormErrorItem(
+        id: 'vapid',
+        label: '${context.tr('nm_advanced')} — ${context.tr('nm_vapidLabel')}',
+        targetKey: _settingsFieldKey('vapid'),
+        focusNode: _settingsFocusNode('vapid'),
+        onReveal: _expandAdvancedTile,
+      ));
+    }
+    return out;
+  }
+
+  void _expandInvalidTiles() {
+    for (final type in NotifyType.values) {
+      if (_hasTemplate(type) && _typeHasError(type)) _expandTypeTile(type);
+    }
+    if (widget.showTechnical && !isValidVapidKey(_vapidCtrl.text.trim())) {
+      _expandAdvancedTile();
+    }
+  }
+
+  void _jumpToSettingsError(AdminFormErrorItem item) {
+    jumpToAdminFormError(item, isMounted: () => mounted);
+  }
+
   /// First problem in the settings form (l10n key), or null.
   String? _settingsProblem() {
     if (widget.showTechnical && !isValidVapidKey(_vapidCtrl.text.trim())) return 'nm_errVapid';
     for (final type in NotifyType.values) {
+      if (!_hasTemplate(type)) continue;
       final c = _typeCtrls[type]!;
       final timeText = _normNumText(c['time']!.text);
       if (!isValidHm(timeText)) return 'nm_errTime';
@@ -488,8 +780,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     await _actionGuard.runExclusive(() async {
       final problem = _settingsProblem();
       if (problem != null) {
+        _expandInvalidTiles();
         setState(() => _showErrors = true);
         _snack(context.tr(problem), error: true);
+        scrollAdminFormToTop(_scroll);
         return;
       }
       final currentPush = _collectPushMap();
@@ -552,6 +846,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   void _discardAllOnBrowserBack() {
     _resetSettingsForm();
     if (_editorOpen) {
+      _draftHelper.clear();
       setState(_closeEditorState);
     }
   }
@@ -780,6 +1075,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             if (!fresh.canEditRow(row.id)) throw _UserFacing('nm_errAlreadySending');
             list[idx] = row;
           } else {
+            if (idx >= 0) throw _UserFacing('nm_errDuplicateId');
             if (list.length >= 20) throw _UserFacing('nm_errFull');
             list.add(row);
           }
@@ -788,6 +1084,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           };
         });
         if (!mounted) return;
+        _draftHelper.clear();
         setState(_closeEditorState);
         _snack(context.tr(_draft.soon ? 'nm_savedSoon' : 'nm_savedAt', {'when': _whenText(row.atUtc)}));
       } on _UserFacing catch (e) {
@@ -854,7 +1151,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           };
         });
         if (!mounted) return;
-        if (_editorOpen && _draft.id == row.id) setState(_closeEditorState);
+        if (_editorOpen && _draft.id == row.id) {
+          _draftHelper.clear();
+          setState(_closeEditorState);
+        }
         _snack(context.tr('nm_deleted'));
       } on _UserFacing catch (e) {
         if (mounted) _snack(context.tr(e.key), error: true);
@@ -929,7 +1229,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   Future<List<AdminDoc>?> _readCollectionForPicker(String collection) async {
     try {
-      return await widget.repo.getCollectionOnce(collection).timeout(const Duration(seconds: 10));
+      return await widget.repo.getActiveOnce(collection).timeout(const Duration(seconds: 10));
     } catch (_) {
       return null;
     }
@@ -1020,6 +1320,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       );
       _clearDraftErrorKey('link');
     });
+    _draftHelper.scheduleSave();
   }
 
   // ---------------------------------------------------------------------------
@@ -1137,6 +1438,157 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   // Build
   // ---------------------------------------------------------------------------
 
+  bool _syncFeaturesSnapshot(AsyncSnapshot<AdminDoc?> featSnap) {
+    final ready = featSnap.connectionState != ConnectionState.waiting || featSnap.hasData;
+    final latest = featSnap.data;
+    var changed = false;
+    var echo = false;
+    if (ready) {
+      _latestFeatures = FeatureSettings.fromMap(latest?.data);
+      changed = !_featuresLoaded ||
+          !sameTimestamp(latest?.updatedAt, _shownFeatures?.updatedAt) ||
+          (latest == null) != (_shownFeatures == null) ||
+          (latest?.updatedAt == null &&
+              _shownFeatures?.updatedAt == null &&
+              !sameValue(latest?.data, _shownFeatures?.data));
+      echo = _featuresLoaded && isEchoOfEditor(_shownFeatures?.data ?? const {}, latest?.data, _collectPushMap());
+      if (changed && (!_dirty && !_saving || echo)) {
+        _shownFeatures = latest;
+        _featuresLoaded = true;
+        _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
+        if (!_showDraftEnglish) _previewEnglish = false;
+        if (!_dirty && !_saving) {
+          _populateFeatures(latest, force: true);
+        } else {
+          _lastFeatures = latest;
+          _featuresData = latest?.data ?? const <String, dynamic>{};
+        }
+      }
+    }
+    return _featuresLoaded && changed && (_dirty || _saving) && !echo;
+  }
+
+  Widget _buildStreamErrorScaffold(
+    BuildContext context,
+    AsyncSnapshot<AdminDoc?> snap,
+    String source,
+  ) =>
+      Scaffold(
+        backgroundColor: context.pal.background,
+        body: AdminStreamErrorView(
+          error: snap.error!,
+          stackTrace: snap.stackTrace,
+          section: 'admin_notifications',
+          source: source,
+          onRetry: _retry,
+        ),
+      );
+
+  Widget _buildStaleFeaturesBanner(BuildContext context, AdminDoc? latest) => MaterialBanner(
+        content: Text(context.tr('updatedElsewhere')),
+        actions: [
+          TextButton(
+            onPressed: () => setState(() {
+              _dirty = false;
+              _showErrors = false;
+              _leadsNote = null;
+              _shownFeatures = latest;
+              _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
+              if (!_showDraftEnglish) _previewEnglish = false;
+              _populateFeatures(latest, force: true);
+            }),
+            child: Text(context.tr('reload')),
+          ),
+        ],
+      );
+
+  Widget _buildSettingsList(
+    BuildContext context, {
+    required List<AdminFormErrorItem> summaryErrors,
+    required bool notifLoading,
+  }) =>
+      Expanded(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: SingleChildScrollView(
+              key: const ValueKey('notifications-admin-list'),
+              controller: _scroll,
+              padding: const EdgeInsets.fromLTRB(12, 16, 12, 40),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!isProdAdminEnvironment()) ...[
+                    const NonProdAdminBanner(scopedToNotifications: true),
+                    const SizedBox(height: 12),
+                  ],
+                  if (summaryErrors.isNotEmpty)
+                    AdminErrorSummaryBanner(
+                      errors: summaryErrors,
+                      onSelect: _jumpToSettingsError,
+                    ),
+                  _statusCard(context, loading: notifLoading),
+                  const SizedBox(height: 16),
+                  _scheduledSection(context, loading: notifLoading),
+                  const SizedBox(height: 16),
+                  _typesSection(context),
+                  const SizedBox(height: 16),
+                  _remindSection(context),
+                  const SizedBox(height: 16),
+                  _sentLogSection(context),
+                  if (widget.showTechnical) ...[
+                    const SizedBox(height: 16),
+                    _advancedSection(context),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+  Widget _buildNotificationsBody(
+    BuildContext context,
+    AsyncSnapshot<AdminDoc?> featSnap,
+    AsyncSnapshot<AdminDoc?> notifSnap,
+  ) {
+    if (notifSnap.hasError) {
+      return _buildStreamErrorScaffold(context, notifSnap, 'notifications_stream');
+    }
+    final stale = _syncFeaturesSnapshot(featSnap);
+    final notifLoading = notifSnap.connectionState == ConnectionState.waiting && !notifSnap.hasData;
+    if (!notifLoading && !_saving) _shownNotifications = notifSnap.data;
+    _schedule = NotifySchedule.fromDoc(notifSnap.data?.data);
+    final summaryErrors = _showErrors ? _collectSettingsErrors(context) : const <AdminFormErrorItem>[];
+    return UnsavedGuard(
+      dirty: _dirty || _isDraftDirty,
+      handlePop: false,
+      onBrowserBackDiscard: _discardAllOnBrowserBack,
+      child: Scaffold(
+        backgroundColor: context.pal.background,
+        body: Column(
+          children: [
+            if (stale) _buildStaleFeaturesBanner(context, featSnap.data),
+            _buildSettingsList(context, summaryErrors: summaryErrors, notifLoading: notifLoading),
+          ],
+        ),
+        bottomNavigationBar: UnsavedBar(
+          dirty: _dirty,
+          saving: _saving,
+          disabled: _actionGuard.isBusy,
+          saveDisabled: !isProdAdminEnvironment(),
+          onSave: _saveSettings,
+          onCancel: _discardSettings,
+          saveKey: const ValueKey('save-settings'),
+          cancelKey: const ValueKey('discard-settings'),
+          message: context.tr('nm_unsaved'),
+          saveLabel: context.tr('nm_saveSettings'),
+          cancelLabel: context.tr('nm_discard'),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -1147,141 +1599,12 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       stream: _featuresStream,
       builder: (context, featSnap) {
         if (featSnap.hasError) {
-          return Scaffold(
-            backgroundColor: context.pal.background,
-            body: AdminStreamErrorView(
-              error: featSnap.error!,
-              stackTrace: featSnap.stackTrace,
-              section: 'admin_notifications',
-              source: 'features_stream',
-              onRetry: _retry,
-            ),
-          );
+          return _buildStreamErrorScaffold(context, featSnap, 'features_stream');
         }
         return StreamBuilder<AdminDoc?>(
           key: ObjectKey(_notificationsStream),
           stream: _notificationsStream,
-          builder: (context, notifSnap) {
-            if (notifSnap.hasError) {
-              return Scaffold(
-                backgroundColor: context.pal.background,
-                body: AdminStreamErrorView(
-                  error: notifSnap.error!,
-                  stackTrace: notifSnap.stackTrace,
-                  section: 'admin_notifications',
-                  source: 'notifications_stream',
-                  onRetry: _retry,
-                ),
-              );
-            }
-            final ready = featSnap.connectionState != ConnectionState.waiting || featSnap.hasData;
-            final latest = featSnap.data;
-            var changed = false;
-            var echo = false;
-            if (ready) {
-              _latestFeatures = FeatureSettings.fromMap(latest?.data);
-              changed = !_featuresLoaded ||
-                  !sameTimestamp(latest?.updatedAt, _shownFeatures?.updatedAt) ||
-                  (latest == null) != (_shownFeatures == null) ||
-                  (latest?.updatedAt == null &&
-                      _shownFeatures?.updatedAt == null &&
-                      !sameValue(latest?.data, _shownFeatures?.data));
-              echo =
-                  _featuresLoaded && isEchoOfEditor(_shownFeatures?.data ?? const {}, latest?.data, _collectPushMap());
-              if (changed && (!_dirty && !_saving || echo)) {
-                _shownFeatures = latest;
-                _featuresLoaded = true;
-                _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
-                if (!_showDraftEnglish) _previewEnglish = false;
-                if (!_dirty && !_saving) {
-                  _populateFeatures(latest, force: true);
-                } else {
-                  _lastFeatures = latest;
-                  _featuresData = latest?.data ?? const <String, dynamic>{};
-                }
-              }
-            }
-            final stale = _featuresLoaded && changed && (_dirty || _saving) && !echo;
-            final notifLoading = notifSnap.connectionState == ConnectionState.waiting && !notifSnap.hasData;
-            if (!notifLoading && !_saving) _shownNotifications = notifSnap.data;
-            _schedule = NotifySchedule.fromDoc(notifSnap.data?.data);
-            return UnsavedGuard(
-              dirty: _dirty || _isDraftDirty,
-              handlePop: false,
-              onBrowserBackDiscard: _discardAllOnBrowserBack,
-              child: Scaffold(
-                backgroundColor: context.pal.background,
-                body: Column(
-                  children: [
-                    if (stale)
-                      MaterialBanner(
-                        content: Text(context.tr('updatedElsewhere')),
-                        actions: [
-                          TextButton(
-                            onPressed: () => setState(() {
-                              _dirty = false;
-                              _showErrors = false;
-                              _leadsNote = null;
-                              _shownFeatures = latest;
-                              _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
-                              if (!_showDraftEnglish) _previewEnglish = false;
-                              _populateFeatures(latest, force: true);
-                            }),
-                            child: Text(context.tr('reload')),
-                          ),
-                        ],
-                      ),
-                    Expanded(
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 760),
-                          child: SingleChildScrollView(
-                            key: const ValueKey('notifications-admin-list'),
-                            padding: const EdgeInsets.fromLTRB(12, 16, 12, 40),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (!isProdAdminEnvironment()) ...[
-                                  const NonProdAdminBanner(scopedToNotifications: true),
-                                  const SizedBox(height: 12),
-                                ],
-                                _statusCard(context, loading: notifLoading),
-                                const SizedBox(height: 16),
-                                _scheduledSection(context),
-                                const SizedBox(height: 16),
-                                _typesSection(context),
-                                const SizedBox(height: 16),
-                                _remindSection(context),
-                                const SizedBox(height: 16),
-                                _sentLogSection(context),
-                                if (widget.showTechnical) ...[
-                                  const SizedBox(height: 16),
-                                  _advancedSection(context),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                bottomNavigationBar: UnsavedBar(
-                  dirty: _dirty,
-                  saving: _saving,
-                  disabled: _actionGuard.isBusy,
-                  saveDisabled: !isProdAdminEnvironment(),
-                  onSave: _saveSettings,
-                  onCancel: _discardSettings,
-                  saveKey: const ValueKey('save-settings'),
-                  cancelKey: const ValueKey('discard-settings'),
-                  message: context.tr('nm_unsaved'),
-                  saveLabel: context.tr('nm_saveSettings'),
-                  cancelLabel: context.tr('nm_discard'),
-                ),
-              ),
-            );
-          },
+          builder: (context, notifSnap) => _buildNotificationsBody(context, featSnap, notifSnap),
         );
       },
     );
@@ -1447,7 +1770,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   // ---- 2. scheduled announcements ----
 
-  Widget _scheduledSection(BuildContext context) {
+  Widget _scheduledSection(BuildContext context, {required bool loading}) {
     final now = DateTime.now().toUtc();
     final rows = List<ScheduledNotification>.of(_schedule.schedule);
     final pending = rows.where((r) => const {'scheduled', 'queued', 'sending'}.contains(_schedule.phaseOf(r, now))).toList()
@@ -1479,6 +1802,12 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           _banner(context, icon: Icons.info_outline, color: context.pal.goldText, text: context.tr('nm_fullHint')),
           const SizedBox(height: 8),
         ],
+        if (_draftHelper.hasPendingDraft && !loading)
+          AdminDraftRestoreBanner(
+            enabled: !_saving,
+            onRestore: _draftHelper.restorePending,
+            onDiscard: _draftHelper.discardPending,
+          ),
         if (_editorOpen) _editor(context),
         if (rows.isEmpty && !_editorOpen)
           Padding(
@@ -1526,6 +1855,49 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         Flexible(child: Text(text, style: TextStyle(fontSize: 12.5, color: context.pal.muted), overflow: TextOverflow.ellipsis)),
       ]);
 
+  List<String> _pushShareWarnings(
+    BuildContext context,
+    ScheduledNotification row,
+    String phase,
+  ) {
+    final warnings = <String>[];
+    if (const {'cancelled', 'error', 'partial', 'unconfirmed', 'expired'}.contains(phase)) {
+      warnings.add(context.tr('waWarnPushNotSent'));
+    }
+    final rawTarget = normalizeUrlInput(row.link);
+    final targetPath = rawTarget.isEmpty ? '/' : rawTarget;
+    final canon = canonicalRoute(targetPath);
+    final routeDisabled = (isInternalAppLink(targetPath) && canon == null) ||
+        (canon != null && !_latestFeatures.routeEnabled(canon)) ||
+        adminSectionShareUrl(_latestFeatures, AdminShareItem(collection: targetPath)) == null;
+    if (routeDisabled) {
+      warnings.add(context.tr('waWarnDisabledRoute'));
+    }
+    return warnings;
+  }
+
+  Future<void> _shareScheduledPush(
+    BuildContext context,
+    ScheduledNotification row,
+    String phase,
+  ) =>
+      _actionGuard.runExclusive(() async {
+        final warnings = _pushShareWarnings(context, row, phase);
+        await showAdminWhatsAppShareSheet(
+          context,
+          features: _latestFeatures,
+          options: AdminWhatsAppShareOptions(
+            initialArabic: _latestFeatures.englishEnabled ? context.isAr : true,
+            warnings: warnings,
+            messageBuilder: (arabic) => formatScheduledPushWhatsAppMessage(
+              row,
+              features: _latestFeatures,
+              arabic: arabic,
+            ),
+          ),
+        );
+      });
+
   Widget _rowCard(BuildContext context, ScheduledNotification row) {
     final now = DateTime.now().toUtc();
     final phase = _schedule.phaseOf(row, now);
@@ -1571,22 +1943,12 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         Align(
           alignment: AlignmentDirectional.centerEnd,
           child: Wrap(spacing: 4, children: [
-            if (adminSectionShareUrl(
-                  _latestFeatures,
-                  AdminShareItem(collection: row.link.trim().isEmpty ? '/' : row.link.trim()),
-                ) !=
-                null)
-              CopyWhatsAppButton(
-                key: ValueKey('copy-wa-${row.id}'),
-                onPressed: () {
-                  final text = formatScheduledPushWhatsAppMessage(
-                    row,
-                    features: _latestFeatures,
-                    arabic: context.isAr,
-                  );
-                  copyAdminWhatsApp(context, text: text);
-                },
-              ),
+            CopyWhatsAppButton(
+              key: ValueKey('copy-wa-${row.id}'),
+              onPressed: (_saving || _actionGuard.isBusy)
+                  ? null
+                  : () => _shareScheduledPush(context, row, phase),
+            ),
             if (canEdit)
               TextButton.icon(
                 key: ValueKey('edit-${row.id}'),
@@ -1747,20 +2109,26 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                   label: context.tr('sendAtEarliest'),
                   icon: Icons.bolt,
                   selected: _draft.soon,
-                  onSelected: (_) => setState(() {
-                    _draft = _draft.copyWith(soon: true);
-                    _clearDraftErrorKey('when');
-                  }),
+                  onSelected: (_) {
+                    setState(() {
+                      _draft = _draft.copyWith(soon: true);
+                      _clearDraftErrorKey('when');
+                    });
+                    _draftHelper.scheduleSave();
+                  },
                 ),
                 _chip(
                   key: const ValueKey('when-at'),
                   label: context.tr('nm_whenAt'),
                   icon: Icons.event,
                   selected: !_draft.soon,
-                  onSelected: (_) => setState(() {
-                    _draft = _draft.copyWith(soon: false);
-                    _clearDraftErrorKey('when');
-                  }),
+                  onSelected: (_) {
+                    setState(() {
+                      _draft = _draft.copyWith(soon: false);
+                      _clearDraftErrorKey('when');
+                    });
+                    _draftHelper.scheduleSave();
+                  },
                 ),
               ]),
               if (!_draft.soon) ...[
@@ -1784,6 +2152,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                           _draft = _draft.copyWith(day: DateTime(picked.year, picked.month, picked.day));
                           _clearDraftErrorKey('when');
                         });
+                        _draftHelper.scheduleSave();
                       }
                     },
                   ),
@@ -1801,6 +2170,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                           _draft = _draft.copyWith(minutes: picked.hour * 60 + picked.minute);
                           _clearDraftErrorKey('when');
                         });
+                        _draftHelper.scheduleSave();
                       }
                     },
                   ),
@@ -1831,10 +2201,13 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                     label: _targetLook(t).$1,
                     icon: _targetLook(t).$2,
                     selected: _draft.targets == t,
-                    onSelected: (_) => setState(() {
-                      _draft = _draft.copyWith(targets: t);
-                      _clearDraftErrorKey('targets');
-                    }),
+                    onSelected: (_) {
+                      setState(() {
+                        _draft = _draft.copyWith(targets: t);
+                        _clearDraftErrorKey('targets');
+                      });
+                      _draftHelper.scheduleSave();
+                    },
                   ),
               ]),
               if (_fieldErr(context, 'targets') case final targetsErr?)
@@ -2044,10 +2417,20 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
             child: ExpansionTile(
               key: ValueKey('customize-${type.name}'),
+              controller: _typeTileCtl[type],
+              maintainState: true,
               tilePadding: const EdgeInsetsDirectional.only(start: 16, end: 12),
               childrenPadding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 12),
-              title: Text(context.tr(_timedTypes.contains(type) ? 'nm_customizeTimeText' : 'nm_customizeText'),
-                  style: TextStyle(fontSize: 13.5, color: context.pal.primary, fontWeight: FontWeight.w600)),
+              title: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(context.tr(_timedTypes.contains(type) ? 'nm_customizeTimeText' : 'nm_customizeText'),
+                      style: TextStyle(fontSize: 13.5, color: context.pal.primary, fontWeight: FontWeight.w600)),
+                  if (_typeHasError(type)) AdminPanelErrorBadge(key: ValueKey('notify-error-badge-${type.name}')),
+                ],
+              ),
               children: [_typeEditor(context, type)],
             ),
           ),
@@ -2065,14 +2448,25 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     final timeBad = !isValidHm(time);
     final seasonsQuietBad = type == NotifyType.seasons && !timeBad && isWorkerQuietHours(time);
     final days = int.tryParse(_normNumText(ctrls['daysBefore']!.text)) ?? def.daysBefore;
-    // Latch once an unknown placeholder is on screen. Clearing the text must
-    // not unmount the fields mid-edit; a doc reload clears the set.
-    final hasUnknown = unknownPlaceholders(type.name, ctrls['titleEn']!.text).isNotEmpty ||
-        unknownPlaceholders(type.name, ctrls['bodyEn']!.text).isNotEmpty;
-    if (hasUnknown) _englishTemplatesRevealed.add(type);
+    // Latch once an unknown placeholder or forbidden char is on screen. Clearing
+    // the text must not unmount the fields mid-edit; a doc reload clears the set.
+    final titleEn = ctrls['titleEn']!.text;
+    final bodyEn = ctrls['bodyEn']!.text;
+    final hasBadEn = unknownPlaceholders(type.name, titleEn).isNotEmpty ||
+        unknownPlaceholders(type.name, bodyEn).isNotEmpty ||
+        titleEn.contains('\u001f') ||
+        titleEn.contains('\u001e') ||
+        bodyEn.contains('\u001f') ||
+        bodyEn.contains('\u001e');
+    if (hasBadEn) _englishTemplatesRevealed.add(type);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (_timedTypes.contains(type)) ...[
-        Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Wrap(
+          key: _settingsFieldKey('notify-${type.name}-time'),
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
           OutlinedButton.icon(
             key: ValueKey('time-${type.name}'),
             icon: const Icon(Icons.access_time, size: 18),
@@ -2085,10 +2479,9 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                 context: context,
                 initialTime: TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1])),
               );
-              if (picked != null) {
-                ctrls['time']!.text = '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-                setState(() {});
-              }
+              if (!mounted || picked == null) return;
+              ctrls['time']!.text = '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+              setState(() {});
             },
           ),
           if (type == NotifyType.seasons)
@@ -2123,11 +2516,11 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           ),
         ),
       ],
-      _templateField(context, type, ctrls['titleAr']!, context.tr('nm_tplTitleAr'), 120),
-      _templateField(context, type, ctrls['bodyAr']!, context.tr('nm_tplBodyAr'), 300, multiline: true),
+      _templateField(context, type, 'titleAr', ctrls['titleAr']!, context.tr('nm_tplTitleAr'), 120),
+      _templateField(context, type, 'bodyAr', ctrls['bodyAr']!, context.tr('nm_tplBodyAr'), 300, multiline: true),
       if (_englishEnabled || _englishTemplatesRevealed.contains(type)) ...[
-        _templateField(context, type, ctrls['titleEn']!, context.tr('nm_tplTitleEn'), 120, ltr: true),
-        _templateField(context, type, ctrls['bodyEn']!, context.tr('nm_tplBodyEn'), 300, multiline: true, ltr: true),
+        _templateField(context, type, 'titleEn', ctrls['titleEn']!, context.tr('nm_tplTitleEn'), 120, ltr: true),
+        _templateField(context, type, 'bodyEn', ctrls['bodyEn']!, context.tr('nm_tplBodyEn'), 300, multiline: true, ltr: true),
       ],
       _templateSample(context, type),
       Align(
@@ -2142,7 +2535,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
               body: context.tr('nm_resetBody', {'type': context.pick(type.labelAr, type.labelEn)}),
               action: context.tr('resetToDefault'),
             );
-            if (!ok) return;
+            if (!ok || !mounted) return;
             ctrls['time']!.text = def.time;
             ctrls['daysBefore']!.text = '${def.daysBefore}';
             ctrls['titleAr']!.text = def.titleAr;
@@ -2156,52 +2549,62 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     ]);
   }
 
-  Widget _templateField(BuildContext context, NotifyType type, TextEditingController c, String label, int max,
+  Widget _templateField(
+      BuildContext context, NotifyType type, String fieldKey, TextEditingController c, String label, int max,
       {bool multiline = false, bool ltr = false}) {
     final placeholders = NotifyTypeSpec.builtInDefaults[type]!.allowedPlaceholders;
     final unknown = unknownPlaceholders(type.name, c.text);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        TextField(
-          controller: c,
-          maxLength: max,
-          minLines: multiline ? 2 : 1,
-          maxLines: multiline ? 4 : 1,
-          textDirection: ltr ? TextDirection.ltr : null,
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            labelText: label,
-            helperText: context.tr('nm_tplEmptyHint'),
-            errorText: unknown.isEmpty ? null : context.tr('nm_errUnknownPh', {'ph': unknown.join('، ')}),
-            errorMaxLines: 3,
+    final hasBadChar = c.text.contains('\u001f') || c.text.contains('\u001e');
+    final errorId = 'notify-${type.name}-$fieldKey';
+    final errorText = hasBadChar
+        ? context.tr('err_bad_char')
+        : (unknown.isEmpty ? null : context.tr('nm_errUnknownPh', {'ph': unknown.join('، ')}));
+    return KeyedSubtree(
+      key: _settingsFieldKey(errorId),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(
+            controller: c,
+            focusNode: _settingsFocusNode(errorId),
+            maxLength: max,
+            minLines: multiline ? 2 : 1,
+            maxLines: multiline ? 4 : 1,
+            textDirection: ltr ? TextDirection.ltr : null,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: label,
+              helperText: context.tr('nm_tplEmptyHint'),
+              errorText: errorText,
+              errorMaxLines: 3,
+            ),
           ),
-        ),
-        if (placeholders.isNotEmpty)
-          Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text(context.tr('nm_insert'), style: TextStyle(fontSize: 12, color: context.pal.muted)),
-            for (final ph in placeholders)
-              ActionChip(
-                key: ValueKey('ph-${type.name}-$ph'),
-                avatar: Icon(Icons.add, size: 14, color: context.pal.primary),
-                label: Text(context.pick(placeholderLabel(ph).$1, placeholderLabel(ph).$2), style: const TextStyle(fontSize: 12)),
-                tooltip: ph,
-                onPressed: () {
-                  final text = c.text;
-                  final sel = c.selection;
-                  if (sel.isValid && sel.start >= 0) {
-                    c.value = TextEditingValue(
-                      text: text.replaceRange(sel.start, sel.end, ph),
-                      selection: TextSelection.collapsed(offset: sel.start + ph.length),
-                    );
-                  } else {
-                    c.text = '$text$ph';
-                  }
-                  setState(() {});
-                },
-              ),
-          ]),
-      ]),
+          if (placeholders.isNotEmpty)
+            Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(context.tr('nm_insert'), style: TextStyle(fontSize: 12, color: context.pal.muted)),
+              for (final ph in placeholders)
+                ActionChip(
+                  key: ValueKey('ph-${type.name}-$ph'),
+                  avatar: Icon(Icons.add, size: 14, color: context.pal.primary),
+                  label: Text(context.pick(placeholderLabel(ph).$1, placeholderLabel(ph).$2), style: const TextStyle(fontSize: 12)),
+                  tooltip: ph,
+                  onPressed: () {
+                    final text = c.text;
+                    final sel = c.selection;
+                    if (sel.isValid && sel.start >= 0) {
+                      c.value = TextEditingValue(
+                        text: text.replaceRange(sel.start, sel.end, ph),
+                        selection: TextSelection.collapsed(offset: sel.start + ph.length),
+                      );
+                    } else {
+                      c.text = '$text$ph';
+                    }
+                    setState(() {});
+                  },
+                ),
+            ]),
+        ]),
+      ),
     );
   }
 
@@ -2385,26 +2788,40 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
+          controller: _advancedCtl,
+          maintainState: true,
           initiallyExpanded: bad && _showErrors,
           leading: Icon(Icons.settings_outlined, color: context.pal.muted),
-          title: Text(context.tr('nm_advanced'), style: const TextStyle(fontWeight: FontWeight.bold)),
+          title: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(context.tr('nm_advanced'), style: const TextStyle(fontWeight: FontWeight.bold)),
+              if (bad) const AdminPanelErrorBadge(key: ValueKey('notify-error-badge-advanced')),
+            ],
+          ),
           subtitle: Text(context.tr('nm_advancedHint'), style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           children: [
-            TextField(
-              key: const ValueKey('vapid'),
-              controller: _vapidCtrl,
-              textDirection: TextDirection.ltr,
-              onChanged: (_) {
-                setState(() {});
-                _markDirty();
-              },
-              decoration: InputDecoration(
-                labelText: context.tr('nm_vapidLabel'),
-                helperText: context.tr('nm_vapidHint'),
-                helperMaxLines: 4,
-                errorText: bad ? context.tr('nm_errVapid') : null,
-                errorMaxLines: 3,
+            KeyedSubtree(
+              key: _settingsFieldKey('vapid'),
+              child: TextField(
+                key: const ValueKey('vapid'),
+                controller: _vapidCtrl,
+                focusNode: _settingsFocusNode('vapid'),
+                textDirection: TextDirection.ltr,
+                onChanged: (_) {
+                  setState(() {});
+                  _markDirty();
+                },
+                decoration: InputDecoration(
+                  labelText: context.tr('nm_vapidLabel'),
+                  helperText: context.tr('nm_vapidHint'),
+                  helperMaxLines: 4,
+                  errorText: bad ? context.tr('nm_errVapid') : null,
+                  errorMaxLines: 3,
+                ),
               ),
             ),
           ],
@@ -2516,16 +2933,17 @@ class _LinkPickerDialogState extends State<_LinkPickerDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: Text(context.tr('nm_pickLinkTitle')),
       contentPadding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
-      content: SizedBox(
-        width: 480,
+      content: AdminResponsiveDialog(
+        maxWidth: 480,
         child: FutureBuilder<List<_LinkChoice>>(
           future: _future,
           builder: (context, snap) {
             if (!snap.hasData) return const SizedBox(height: 120, child: Center(child: CircularProgressIndicator()));
             final all = snap.data!;
-            return ListView(shrinkWrap: true, children: [
+            return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               for (final g in _groups)
                 if (all.any((c) => c.group == g.$1)) ...[
                   Padding(
@@ -2553,6 +2971,7 @@ class _LinkPickerDialogState extends State<_LinkPickerDialog> {
                     hintText: '/page/donations',
                     errorText: _customErr,
                     suffixIcon: IconButton(
+                      style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
                       icon: const Icon(Icons.check),
                       onPressed: () {
                         final v = _custom.text.trim();

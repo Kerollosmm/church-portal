@@ -1,4 +1,5 @@
 import 'package:church_portal/domain/assistant_settings.dart';
+import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -266,6 +267,242 @@ void main() {
             reason: 'Overflow/exception at ${width}px (${locale.languageCode})',
           );
         }
+      }
+      addTearDown(tester.view.reset);
+    });
+  });
+
+  group('Solution A: FAQ budget meter, multiline answers, Arabic presets & starter templates', () {
+    final jargonRe = RegExp(r'(Gemini|Firebase|AI Logic|regex|gemini-)', caseSensitive: false);
+    final englishWordRe = RegExp(r'[A-Za-z]{3,}');
+
+    test('tone presets are everyday Arabic with zero English prose/jargon while defaultInstructions stays unchanged', () {
+      expect(assistantTonePresets, hasLength(3));
+      expect(AssistantSettings.defaultInstructions, startsWith('You are the friendly information desk'));
+      for (final preset in assistantTonePresets) {
+        expect(preset.instructions.trim(), isNotEmpty);
+        expect(englishWordRe.hasMatch(preset.instructions), isFalse, reason: 'English prose in ${preset.id}');
+        expect(jargonRe.hasMatch(preset.instructions), isFalse, reason: 'Technical jargon in ${preset.id}');
+      }
+    });
+
+    test('starter FAQ templates are valid everyday-Arabic Coptic parish templates within limits', () {
+      expect(assistantStarterFaqTemplates.length, inInclusiveRange(3, 4));
+      for (final t in assistantStarterFaqTemplates) {
+        expect(t.question.trim(), isNotEmpty);
+        expect(t.answer.trim(), isNotEmpty);
+        expect(t.question.length, lessThanOrEqualTo(AssistantLimits.faqQuestionMax));
+        expect(t.answer.length, lessThanOrEqualTo(AssistantLimits.faqAnswerMax));
+        expect(englishWordRe.hasMatch('${t.question} ${t.answer}'), isFalse);
+        expect(jargonRe.hasMatch('${t.question} ${t.answer}'), isFalse);
+      }
+    });
+
+    testWidgets('empty state shows 1-tap Arabic starter templates, inserts row, marks dirty, and hides empty state',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? savedPayload;
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'المساعد الذكي',
+          fields: assistantSettingsDoc.fields,
+          data: const {},
+          docId: 'assistant',
+          popOnSave: false,
+          isOwner: false,
+          onSave: (d) async => savedPayload = d,
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('faq-empty-state')), findsOneWidget);
+      expect(find.byKey(const Key('faq-starter-0')), findsOneWidget);
+      expect(find.byKey(const Key('faq-add-row')), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const Key('faq-starter-0')));
+      await tester.tap(find.byKey(const Key('faq-starter-0')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('faq-empty-state')), findsNothing);
+      final qText = tester.widget<EditableText>(
+        find.descendant(of: find.byKey(const Key('faq-q-0')), matching: find.byType(EditableText)),
+      );
+      final aText = tester.widget<EditableText>(
+        find.descendant(of: find.byKey(const Key('faq-a-0')), matching: find.byType(EditableText)),
+      );
+      expect(qText.controller.text, assistantStarterFaqTemplates.first.question);
+      expect(aText.controller.text, assistantStarterFaqTemplates.first.answer);
+
+      // Verify multiline config on faq-a-0.
+      final aField = tester.widget<TextField>(
+        find.descendant(of: find.byKey(const Key('faq-a-0')), matching: find.byType(TextField)),
+      );
+      expect(aField.minLines, 2);
+      expect(aField.maxLines, 5);
+      expect(aField.keyboardType, TextInputType.multiline);
+      expect(aField.maxLength, AssistantLimits.faqAnswerMax);
+
+      // Enter a multiline answer and verify clean packing with no top-level faqs key.
+      await tester.enterText(find.byKey(const Key('faq-a-0')), 'السطر الأول\nالسطر الثاني');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.pumpAndSettle();
+
+      expect(savedPayload, isNotNull);
+      expect(savedPayload!.containsKey('faqs'), isFalse);
+      expect(savedPayload!['instructions'], contains('السطر الأول السطر الثاني'));
+    });
+
+    testWidgets('live combined budget updates across FAQ edits, tone presets, and row deletes with BiDi numerals',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 2200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'المساعد الذكي',
+          fields: assistantSettingsDoc.fields,
+          data: const {},
+          docId: 'assistant',
+          popOnSave: false,
+          isOwner: false,
+          onSave: (_) async {},
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Expand style group so both budget meters are visible.
+      await tester.ensureVisible(find.byKey(const ValueKey('group-assistantStyle')));
+      await tester.tap(find.byKey(const ValueKey('group-assistantStyle')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('assistant-budget-assistantFaqs')), findsOneWidget);
+      expect(find.byKey(const Key('assistant-budget-assistantStyle')), findsOneWidget);
+
+      String countFor(String group) =>
+          tester.widget<Text>(find.byKey(Key('assistant-budget-count-$group'))).data ?? '';
+
+      expect(countFor('assistantFaqs'), contains(formatWesternBidi('0 / 4000')));
+      expect(countFor('assistantStyle'), contains(formatWesternBidi('0 / 4000')));
+
+      // Tap Arabic tone preset chip and verify both meters update to exact packed length.
+      final preset = assistantTonePresets.first;
+      await tester.ensureVisible(find.byKey(ValueKey('tone-preset-${preset.id}')));
+      await tester.tap(find.byKey(ValueKey('tone-preset-${preset.id}')));
+      await tester.pumpAndSettle();
+
+      final expectedAfterPreset = formatAssistantInstructions(persona: preset.instructions, faqs: const []).length;
+      expect(countFor('assistantFaqs'), contains(formatWesternBidi('$expectedAfterPreset / 4000')));
+      expect(countFor('assistantStyle'), contains(formatWesternBidi('$expectedAfterPreset / 4000')));
+
+      // Insert a starter FAQ and verify combined packed length updates on both cards.
+      await tester.ensureVisible(find.byKey(const Key('faq-starter-0')));
+      await tester.tap(find.byKey(const Key('faq-starter-0')));
+      await tester.pumpAndSettle();
+
+      final starter = assistantStarterFaqTemplates.first;
+      final expectedAfterStarter = formatAssistantInstructions(
+        persona: preset.instructions,
+        faqs: [starter],
+      ).length;
+      expect(countFor('assistantFaqs'), contains(formatWesternBidi('$expectedAfterStarter / 4000')));
+      expect(countFor('assistantStyle'), contains(formatWesternBidi('$expectedAfterStarter / 4000')));
+
+      // Remove FAQ row and verify meter returns to preset-only length.
+      await tester.ensureVisible(find.byKey(const Key('faq-remove-0')));
+      await tester.tap(find.byKey(const Key('faq-remove-0')));
+      await tester.pumpAndSettle();
+
+      expect(countFor('assistantFaqs'), contains(formatWesternBidi('$expectedAfterPreset / 4000')));
+      expect(countFor('assistantStyle'), contains(formatWesternBidi('$expectedAfterPreset / 4000')));
+    });
+
+    testWidgets('shows approaching and over-4000 live budget warning while Save still blocks overflow',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 2200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? savedPayload;
+      final nearCapPersona = 'أ' * 3450;
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'المساعد الذكي',
+          fields: assistantSettingsDoc.fields,
+          data: {'instructions': nearCapPersona},
+          docId: 'assistant',
+          popOnSave: false,
+          isOwner: false,
+          onSave: (d) async => savedPayload = d,
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Approaching limit (>= 85%, <= 4000): warning hint shown on FAQ card.
+      expect(find.byKey(const Key('assistant-budget-warning-assistantFaqs')), findsOneWidget);
+
+      // Push combined length over 4,000 by updating instructions + adding a starter FAQ.
+      await tester.ensureVisible(find.byKey(const ValueKey('group-assistantStyle')));
+      await tester.tap(find.byKey(const ValueKey('group-assistantStyle')));
+      await tester.pumpAndSettle();
+      final longPersona = 'أ' * 3950;
+      await tester.enterText(find.byKey(const ValueKey('field-instructions')), longPersona);
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('faq-starter-0')));
+      await tester.tap(find.byKey(const Key('faq-starter-0')));
+      await tester.pumpAndSettle();
+
+      final overLen = formatAssistantInstructions(
+        persona: longPersona,
+        faqs: [assistantStarterFaqTemplates.first],
+      ).length;
+      final excess = overLen - AssistantLimits.instructionsMax;
+      expect(excess, greaterThan(0));
+
+      final warnText =
+          tester.widget<Text>(find.byKey(const Key('assistant-budget-warning-assistantFaqs'))).data ?? '';
+      expect(warnText, contains(formatWesternBidi('$excess')));
+
+      // Save must still reject overflow with assistantInstructionsTooLong.
+      await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.pumpAndSettle();
+      expect(savedPayload, isNull);
+    });
+
+    testWidgets('empty FAQ starter state renders cleanly across 320 / 400 / 1400 px in RTL with zero overflow',
+        (tester) async {
+      final repo = TestAdminBackend(initialDocs: {
+        'settings/church': {'assistantEnabled': true},
+        'settings/features': {'englishEnabled': false, 'sections': {'assistant': true}},
+        'settings/assistant': const {},
+      });
+
+      for (final width in [320.0, 400.0, 1400.0]) {
+        tester.view.physicalSize = Size(width, 1400);
+        tester.view.devicePixelRatio = 1;
+
+        await tester.pumpWidget(adminTestApp(
+          Scaffold(
+            key: ValueKey('empty-resp-$width'),
+            body: AssistantAdminScreen(repo: repo, isOwner: false),
+          ),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('faq-empty-state')), findsOneWidget);
+        expect(find.byKey(const Key('assistant-budget-assistantFaqs')), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: 'Overflow at ${width}px RTL empty state');
       }
       addTearDown(tester.view.reset);
     });

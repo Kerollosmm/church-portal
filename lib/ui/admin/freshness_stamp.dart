@@ -74,16 +74,19 @@ Future<bool> copyAdminWhatsApp(BuildContext context, {required String text}) =>
       copyFailedMessage: '${context.tr('copyWhatsAppFailed')}\n$text',
     );
 
-/// Compact action button for copying an item or announcement as a WhatsApp
-/// message (`?src=wa`).
+/// Action button for sharing an item or announcement on WhatsApp (`?src=wa`).
 class CopyWhatsAppButton extends StatelessWidget {
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   const CopyWhatsAppButton({super.key, required this.onPressed});
 
   @override
   Widget build(BuildContext context) => TextButton.icon(
         onPressed: onPressed,
+        style: TextButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          tapTargetSize: MaterialTapTargetSize.padded,
+        ),
         icon: const Icon(Icons.share_outlined, size: 18),
         label: Text(context.tr('copyWhatsApp')),
       );

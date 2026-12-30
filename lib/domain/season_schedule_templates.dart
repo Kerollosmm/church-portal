@@ -55,6 +55,51 @@ class SeasonPrayerDraft {
     return SeasonPrayerDraft(uid: 'doc_$id', docId: id, type: l.type, nameAr: l.nameAr, date: l.date, weekday: l.date == null ? l.weekday : null, start: l.start, end: l.end, placeAr: l.placeAr, speakerAr: l.program.speakerAr, topicAr: l.program.topicAr, order: l.order, visible: l.visible, sample: l.sample);
   }
 
+  /// Serializes this row for `AdminDraftStore` local draft storage.
+  Map<String, dynamic> toDraftMap() => {
+    'uid': uid,
+    if (docId != null) 'docId': docId,
+    'type': type,
+    'nameAr': nameAr,
+    if (date != null) 'date': date,
+    if (weekday != null) 'weekday': weekday,
+    'start': start,
+    'end': end,
+    'placeAr': placeAr,
+    'speakerAr': speakerAr,
+    'topicAr': topicAr,
+    'order': order,
+    'visible': visible,
+    if (sample) 'sample': sample,
+  };
+
+  /// Reconstructs a [SeasonPrayerDraft] decoded from `AdminDraftStore`.
+  factory SeasonPrayerDraft.fromDraftMap(Map<String, dynamic> m) {
+    final rawOrder = m['order'];
+    final order = rawOrder is num && rawOrder.isFinite ? rawOrder.toInt() : 0;
+    final rawUid = m['uid'];
+    final rawDocId = m['docId'];
+    final rawDate = m['date'];
+    final rawWeekday = m['weekday'];
+    final weekday = rawWeekday is num && rawWeekday.isFinite ? rawWeekday.toInt() : null;
+    return SeasonPrayerDraft(
+      uid: rawUid is String && rawUid.isNotEmpty ? rawUid : 'draft_$order',
+      docId: rawDocId is String && rawDocId.isNotEmpty ? rawDocId : null,
+      type: m['type'] is String && (m['type'] as String).isNotEmpty ? m['type'] as String : 'vespers',
+      nameAr: m['nameAr'] is String ? m['nameAr'] as String : '',
+      date: rawDate is DateTime ? rawDate : (rawDate is String ? DateTime.tryParse(rawDate) : null),
+      weekday: weekday,
+      start: m['start'] is String ? m['start'] as String : '18:00',
+      end: m['end'] is String ? m['end'] as String : '',
+      placeAr: m['placeAr'] is String ? m['placeAr'] as String : '',
+      speakerAr: m['speakerAr'] is String ? m['speakerAr'] as String : '',
+      topicAr: m['topicAr'] is String ? m['topicAr'] as String : '',
+      order: order,
+      visible: m['visible'] is bool ? m['visible'] as bool : true,
+      sample: m['sample'] == true,
+    );
+  }
+
   SeasonPrayerDraft withPatch(SeasonPrayerPatch p) => SeasonPrayerDraft(
     uid: uid, docId: p.docId ?? docId, type: p.type ?? type, nameAr: p.nameAr ?? nameAr,
     date: p.date ?? date, weekday: p.clearWeekday ? null : (p.weekday ?? weekday),
@@ -487,8 +532,16 @@ String? _validateDraftRow(SeasonPrayerDraft it) {
 class SeasonProgramBatchRequest {
   final List<SeasonPrayerDraft> initial, current;
   final String seasonKey, idPrefix;
+  final String? previousSeasonKey;
   final DateTime? deletedAt;
-  const SeasonProgramBatchRequest({required this.initial, required this.current, required this.seasonKey, required this.idPrefix, this.deletedAt});
+  const SeasonProgramBatchRequest({
+    required this.initial,
+    required this.current,
+    required this.seasonKey,
+    required this.idPrefix,
+    this.previousSeasonKey,
+    this.deletedAt,
+  });
 }
 
 Map<String, SeasonPrayerDraft> _indexByDocId(List<SeasonPrayerDraft> drafts) => {for (final d in drafts) if (d.docId != null) d.docId!: d};
@@ -497,35 +550,79 @@ void _appendSoftDeletes(
   Map<(String, String), Map<String, dynamic>> updates,
   Map<String, SeasonPrayerDraft> initById,
   List<SeasonPrayerDraft> current,
-  DateTime deletedAt,
-) {
+  DateTime deletedAt, {
+  Map<(String, String), Map<String, dynamic>>? rollbackUpdates,
+}) {
   final kept = current.map((d) => d.docId).whereType<String>().toSet();
   for (final id in initById.keys) {
     if (!kept.contains(id)) {
       updates[('liturgies', id)] = {'deletedAt': deletedAt};
+      rollbackUpdates?[('liturgies', id)] = {'deletedAt': null};
     }
   }
 }
 
-bool _needsWrite(SeasonPrayerDraft next, SeasonPrayerDraft? orig) {
-  if (orig == null) return true;
-  if (orig.order != next.order) return true;
-  return !next.sameContentAs(orig);
+Map<String, dynamic>? _rowWritePayload(
+  SeasonPrayerDraft next,
+  SeasonPrayerDraft? orig, {
+  required String seasonKey,
+  required int order,
+  required bool seasonKeyChanged,
+}) {
+  if (orig == null || !next.sameContentAs(orig)) {
+    return next.toFirestoreMap(SeasonWriteContext(seasonKey: seasonKey, order: order, isCreate: orig == null));
+  }
+  if (seasonKeyChanged) {
+    return {'seasonKey': seasonKey, if (orig.order != next.order) 'order': order};
+  }
+  if (orig.order != next.order) {
+    return next.toFirestoreMap(SeasonWriteContext(seasonKey: seasonKey, order: order, isCreate: false));
+  }
+  return null;
 }
 
-({Map<(String, String), Map<String, dynamic>> updates, List<(String, String)> deletes, List<SeasonPrayerDraft> committed}) buildSeasonProgramBatch(SeasonProgramBatchRequest req) {
+({
+  Map<(String, String), Map<String, dynamic>> updates,
+  List<(String, String)> deletes,
+  List<SeasonPrayerDraft> committed,
+  Map<(String, String), Map<String, dynamic>> rollbackUpdates,
+}) buildSeasonProgramBatch(SeasonProgramBatchRequest req) {
   final initById = _indexByDocId(req.initial);
+  final deletedAt = (req.deletedAt ?? DateTime.now()).toUtc();
+  final seasonKeyChanged = req.previousSeasonKey != null && req.previousSeasonKey != req.seasonKey;
+  final restoreKey = seasonKeyChanged ? req.previousSeasonKey! : req.seasonKey;
   final updates = <(String, String), Map<String, dynamic>>{};
-  _appendSoftDeletes(updates, initById, req.current, (req.deletedAt ?? DateTime.now()).toUtc());
+  final rollbackUpdates = <(String, String), Map<String, dynamic>>{};
+  _appendSoftDeletes(updates, initById, req.current, deletedAt, rollbackUpdates: rollbackUpdates);
   final committed = <SeasonPrayerDraft>[];
   for (var i = 0; i < req.current.length; i++) {
     final item = req.current[i], order = (i + 1) * 10, id = item.docId ?? '${req.idPrefix}_$i';
     final orig = item.docId == null ? null : initById[item.docId!];
     final next = item.withPatch(SeasonPrayerPatch(docId: id, order: order));
-    if (_needsWrite(next, orig)) updates[('liturgies', id)] = next.toFirestoreMap(SeasonWriteContext(seasonKey: req.seasonKey, order: order, isCreate: orig == null));
+    final write = _rowWritePayload(next, orig, seasonKey: req.seasonKey, order: order, seasonKeyChanged: seasonKeyChanged);
+    if (write != null) {
+      updates[('liturgies', id)] = write;
+      rollbackUpdates[('liturgies', id)] = _rowRollbackPayload(orig, write, restoreKey: restoreKey, deletedAt: deletedAt);
+    }
     committed.add(next);
   }
-  return (updates: updates, deletes: const [], committed: committed);
+  return (updates: updates, deletes: const [], committed: committed, rollbackUpdates: rollbackUpdates);
+}
+
+/// Compensating write for one committed row: soft-deletes new rows, restores
+/// only the moved key/order for minimal patches, and the original content for
+/// edited rows.
+Map<String, dynamic> _rowRollbackPayload(
+  SeasonPrayerDraft? orig,
+  Map<String, dynamic> write, {
+  required String restoreKey,
+  required DateTime deletedAt,
+}) {
+  if (orig == null) return {'deletedAt': deletedAt};
+  if (write.keys.every((k) => k == 'seasonKey' || k == 'order')) {
+    return {for (final k in write.keys) k: k == 'seasonKey' ? restoreKey : orig.order};
+  }
+  return orig.toFirestoreMap(SeasonWriteContext(seasonKey: restoreKey, order: orig.order, isCreate: false));
 }
 
 bool hasSeasonProgramChanges(List<SeasonPrayerDraft> initial, List<SeasonPrayerDraft> current) {

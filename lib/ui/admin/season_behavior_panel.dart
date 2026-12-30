@@ -4,6 +4,7 @@ import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
+import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/revisions.dart' show revisionDeleteField;
@@ -71,6 +72,8 @@ class SeasonBehaviorPanel extends StatelessWidget {
     final ownPreset = preset != null && config.seasonId != null && preset.seasonId == config.seasonId ? preset : null;
     final otherActive = preset != null && preset.seasonId != config.seasonId && !preset.expiredAt(config.now);
 
+    final siteWideEnabled = !config.busy && config.active;
+
     return Card(
       key: const Key('season-behavior-panel'),
       margin: const EdgeInsets.only(bottom: 12),
@@ -85,11 +88,11 @@ class SeasonBehaviorPanel extends StatelessWidget {
             if (!config.active) _draftOnlyNotice(context),
             if (config.active && otherActive) _otherPresetWarning(context),
             const SizedBox(height: 8),
-            _toggle(context, const ValueKey('field-replacesRegular'), PresetOption.replaceRegular, 'wsToggleReplace', 'presetHint_replaceRegular'),
-            _toggle(context, const ValueKey('ws-opt-hideMeetings'), PresetOption.hideMeetings, 'wsToggleHideMeetings', 'presetHint_hideMeetings'),
-            _toggle(context, const ValueKey('ws-opt-weddingOff'), PresetOption.weddingOff, 'wsToggleHideWedding', 'presetHint_weddingOff'),
-            _toggle(context, const ValueKey('ws-opt-heroMotionOff'), PresetOption.heroMotionOff, 'wsToggleCalmHero', 'presetHint_heroMotionOff'),
-            _themeSection(context, themeKey, occ),
+            _toggle(context, const ValueKey('field-replacesRegular'), PresetOption.replaceRegular, 'wsToggleReplace', 'presetHint_replaceRegular', enabled: !config.busy),
+            _toggle(context, const ValueKey('ws-opt-hideMeetings'), PresetOption.hideMeetings, 'wsToggleHideMeetings', 'presetHint_hideMeetings', enabled: siteWideEnabled),
+            _toggle(context, const ValueKey('ws-opt-weddingOff'), PresetOption.weddingOff, 'wsToggleHideWedding', 'presetHint_weddingOff', enabled: siteWideEnabled),
+            _toggle(context, const ValueKey('ws-opt-heroMotionOff'), PresetOption.heroMotionOff, 'wsToggleCalmHero', 'presetHint_heroMotionOff', enabled: siteWideEnabled),
+            _themeSection(context, themeKey, occ, enabled: siteWideEnabled),
             const SizedBox(height: 10),
             TextField(
               key: const ValueKey('ws-pdf-url'),
@@ -103,7 +106,7 @@ class SeasonBehaviorPanel extends StatelessWidget {
             TextField(
               key: const ValueKey('ws-live-url'),
               controller: config.liveUrlController,
-              enabled: !config.busy,
+              enabled: siteWideEnabled,
               keyboardType: TextInputType.url,
               textDirection: TextDirection.ltr,
               decoration: InputDecoration(labelText: context.tr('wsLiveUrlLabel'), prefixIcon: const Icon(Icons.live_tv_rounded), errorText: config.liveUrlError),
@@ -179,7 +182,7 @@ class SeasonBehaviorPanel extends StatelessWidget {
     );
   }
 
-  Widget _toggle(BuildContext context, Key key, String option, String titleKey, String hintKey) => AdminStateSwitch(
+  Widget _toggle(BuildContext context, Key key, String option, String titleKey, String hintKey, {required bool enabled}) => AdminStateSwitch(
         key: key,
         contentPadding: EdgeInsets.zero,
         value: config.options.contains(option),
@@ -187,10 +190,10 @@ class SeasonBehaviorPanel extends StatelessWidget {
         offLabel: context.tr('switch_disabled'),
         title: Text(context.tr(titleKey), style: const TextStyle(fontWeight: FontWeight.w600)),
         subtitle: Text(context.tr(hintKey), style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
-        onChanged: config.busy ? null : (v) => onToggle(option, v),
+        onChanged: enabled ? (v) => onToggle(option, v) : null,
       );
 
-  Widget _themeSection(BuildContext context, String? themeKey, OccasionConfig occ) {
+  Widget _themeSection(BuildContext context, String? themeKey, OccasionConfig occ, {required bool enabled}) {
     if (themeKey == null) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -210,7 +213,7 @@ class SeasonBehaviorPanel extends StatelessWidget {
           offLabel: context.tr('switch_disabled'),
           title: Text('${context.tr('wsToggleTheme')} — $themeName', style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: Text(context.tr(occ.followSeason ? 'presetHint_themeFollowing' : 'presetHint_theme'), style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
-          onChanged: config.busy ? null : (v) => onToggle(PresetOption.theme, v),
+          onChanged: enabled ? (v) => onToggle(PresetOption.theme, v) : null,
         ),
         SeasonThemeSwatchPreview(themeKey: themeKey, occasions: occ),
       ],
@@ -243,7 +246,7 @@ class SeasonBehaviorPanel extends StatelessWidget {
               key: const Key('ws-restore-preset'),
               style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
               icon: const Icon(Icons.restore_rounded, size: 18),
-              label: Text(context.tr('presetRestore')),
+              label: Text(context.tr(ownPreset.isStaged ? 'wsClearStagedPreset' : 'presetRestore')),
               onPressed: config.busy ? null : onRestorePreset,
             ),
         ],
@@ -370,7 +373,7 @@ Future<Map<String, FreshCommitStamp>> _readCommittedStamps(
   return Map<String, FreshCommitStamp>.fromEntries(entries);
 }
 
-Future<DateTime?> _rollbackSeasonWorkspaceWrite(
+Future<({DateTime? recoveredUpdatedAt, bool seasonRestored})> _rollbackSeasonWorkspaceWrite(
   AdminBackend repo, {
   required String seasonPath,
   required bool seasonExistedBefore,
@@ -381,11 +384,13 @@ Future<DateTime?> _rollbackSeasonWorkspaceWrite(
 }) async {
   final skippedPaths = <String>[];
   Map<String, dynamic>? restoredSeasonFields;
+  var seasonRestored = false;
   try {
     final paths = writtenDocs.keys.toList();
     await repo.saveDocsFresh(paths, (current) {
       skippedPaths.clear();
       restoredSeasonFields = null;
+      seasonRestored = false;
       final restore = <String, Map<String, dynamic>>{};
       for (final entry in writtenDocs.entries) {
         final path = entry.key;
@@ -399,6 +404,7 @@ Future<DateTime?> _rollbackSeasonWorkspaceWrite(
         }
         if (path == seasonPath && !seasonExistedBefore) {
           restore[path] = {'active': false, 'deletedAt': rollbackAt};
+          seasonRestored = true;
           continue;
         }
         final fields = _restoredFieldsFor(preSave[path], entry.value);
@@ -407,7 +413,10 @@ Future<DateTime?> _rollbackSeasonWorkspaceWrite(
           continue;
         }
         restore[path] = fields;
-        if (path == seasonPath) restoredSeasonFields = fields;
+        if (path == seasonPath) {
+          restoredSeasonFields = fields;
+          seasonRestored = true;
+        }
       }
       return restore;
     });
@@ -426,22 +435,104 @@ Future<DateTime?> _rollbackSeasonWorkspaceWrite(
         expectedFields: restoredSeasonFields,
         expectedUpdatedBy: repo.actor,
       );
-      return recovered.mismatched ? null : recovered.updatedAt;
+      return (recoveredUpdatedAt: recovered.mismatched ? null : recovered.updatedAt, seasonRestored: seasonRestored);
     }
-    return null;
+    return (recoveredUpdatedAt: null, seasonRestored: seasonRestored);
   } catch (e, st) {
     ErrorReporting.capture(e, st, section: 'admin.seasons');
-    return null;
+    return (recoveredUpdatedAt: null, seasonRestored: false);
+  }
+}
+
+Future<void> _captureCommittedLiturgyStamps(
+  AdminBackend repo, {
+  required Map<(String, String), Map<String, dynamic>> chunkUpdates,
+  required Map<(String, String), Map<String, dynamic>> liturgyRollbackUpdates,
+  required Map<String, FreshCommitStamp> outStamps,
+}) async {
+  final paths = <String>[
+    for (final key in chunkUpdates.keys)
+      if (liturgyRollbackUpdates.containsKey(key)) '${key.$1}/${key.$2}',
+  ];
+  if (paths.isEmpty) return;
+  final docsByPath = await repo.getDocsFresh(paths);
+  for (final e in chunkUpdates.entries) {
+    if (!liturgyRollbackUpdates.containsKey(e.key)) continue;
+    final path = '${e.key.$1}/${e.key.$2}';
+    final doc = docsByPath[path];
+    final next = doc?.updatedAt;
+    if (next == null) {
+      outStamps[path] = (updatedAt: null, mismatched: doc != null);
+      continue;
+    }
+    final matches = docMatchesWrittenFields(doc?.data, e.value, expectedUpdatedBy: repo.actor);
+    outStamps[path] = matches
+        ? (updatedAt: next, mismatched: false)
+        : (updatedAt: null, mismatched: true);
+  }
+}
+
+Future<void> _revertCommittedLiturgyChunks(
+  AdminBackend repo, {
+  required Object error,
+  required Map<(String, String), Map<String, dynamic>> liturgyUpdates,
+  required Map<(String, String), Map<String, dynamic>> liturgyRollbackUpdates,
+  required Map<String, FreshCommitStamp> committedStamps,
+}) async {
+  if (error is! PartialBatchException || error.committed <= 0 || liturgyRollbackUpdates.isEmpty) return;
+  final committedCount = error.committed.clamp(0, liturgyUpdates.length);
+  final targets = <(String, String)>[
+    for (final key in liturgyUpdates.keys.take(committedCount))
+      if (liturgyRollbackUpdates.containsKey(key)) key,
+  ];
+  if (targets.isEmpty) return;
+  const txChunkSize = 200;
+  final skippedPaths = <String>[];
+  try {
+    for (var start = 0; start < targets.length; start += txChunkSize) {
+      final end = (start + txChunkSize < targets.length) ? start + txChunkSize : targets.length;
+      final slice = targets.sublist(start, end);
+      final paths = [for (final k in slice) '${k.$1}/${k.$2}'];
+      final chunkSkipped = <String>[];
+      await repo.saveDocsFresh(paths, (current) {
+        chunkSkipped.clear();
+        final restore = <String, Map<String, dynamic>>{};
+        for (final key in slice) {
+          final path = '${key.$1}/${key.$2}';
+          final stamp = committedStamps[path];
+          final expectedStamp = (stamp == null || stamp.mismatched) ? null : stamp.updatedAt;
+          if (expectedStamp == null ||
+              isStaleDoc(current[path], expectedExists: true, expectedUpdatedAt: expectedStamp) ||
+              !docMatchesWrittenFields(current[path], liturgyUpdates[key]!, expectedUpdatedBy: repo.actor)) {
+            chunkSkipped.add(path);
+            continue;
+          }
+          restore[path] = liturgyRollbackUpdates[key]!;
+        }
+        return restore;
+      });
+      skippedPaths.addAll(chunkSkipped);
+    }
+  } catch (rbErr, rbSt) {
+    ErrorReporting.capture(rbErr, rbSt, section: 'admin.seasons');
+  }
+  if (skippedPaths.isNotEmpty) {
+    ErrorReporting.capture(
+      StateError('Incomplete season liturgy rollback; skipped: ${skippedPaths.join(', ')}'),
+      StackTrace.current,
+      section: 'admin.seasons',
+    );
   }
 }
 
 /// Commits `seasons/{id}`, staged `settings/features.seasonPreset`, and any
 /// linked `liturgies/*` writes atomically when total ops fit in
 /// [AdminRepository.maxBatchOps], or chunks `liturgies/*` with a per-document
-/// freshness-guarded compensating rollback on failure (earlier committed
-/// liturgy chunks are not reverted; unedited new seasons are soft-deleted
-/// atomically inside the rollback transaction). Rejects stale concurrent edits
-/// on `seasons/{id}` with [StaleDocumentException].
+/// freshness-guarded compensating rollback on failure (committed liturgy
+/// chunks are also reverted transactionally via [liturgyRollbackUpdates] when
+/// `seasons/{id}` is restored; unedited new seasons are soft-deleted atomically
+/// inside the rollback transaction). Rejects stale concurrent edits on
+/// `seasons/{id}` with [StaleDocumentException].
 Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   AdminBackend repo,
   Season season,
@@ -453,6 +544,7 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   DateTime? expectedUpdatedAt,
   Map<(String, String), Map<String, dynamic>> liturgyUpdates = const {},
   List<(String, String)> liturgyDeletes = const [],
+  Map<(String, String), Map<String, dynamic>> liturgyRollbackUpdates = const {},
 }) async {
   final seasonPath = 'seasons/${season.id}';
   final hasLiturgies = liturgyUpdates.isNotEmpty || liturgyDeletes.isNotEmpty;
@@ -512,11 +604,24 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
     if (stamps[seasonPath]?.mismatched == true) {
       throw StaleDocumentException(seasonPath);
     }
+    final committedLiturgyStamps = <String, FreshCommitStamp>{};
     try {
-      await batchWriteChunked(repo, updates: liturgyUpdates, deletes: liturgyDeletes);
+      await batchWriteChunked(
+        repo,
+        updates: liturgyUpdates,
+        deletes: liturgyDeletes,
+        onChunkCommitted: liturgyRollbackUpdates.isEmpty
+            ? null
+            : (chunkUpdates, _) => _captureCommittedLiturgyStamps(
+                  repo,
+                  chunkUpdates: chunkUpdates,
+                  liturgyRollbackUpdates: liturgyRollbackUpdates,
+                  outStamps: committedLiturgyStamps,
+                ),
+      );
     } catch (err) {
-      final recovered = writtenDocs.isEmpty
-          ? null
+      final rollback = writtenDocs.isEmpty
+          ? (recoveredUpdatedAt: null, seasonRestored: false)
           : await _rollbackSeasonWorkspaceWrite(
               repo,
               seasonPath: seasonPath,
@@ -526,7 +631,16 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
               committedStamps: stamps,
               rollbackAt: now.toUtc(),
             );
-      throw SeasonWorkspaceRollbackException(err, recoveredUpdatedAt: recovered);
+      if (rollback.seasonRestored) {
+        await _revertCommittedLiturgyChunks(
+          repo,
+          error: err,
+          liturgyUpdates: liturgyUpdates,
+          liturgyRollbackUpdates: liturgyRollbackUpdates,
+          committedStamps: committedLiturgyStamps,
+        );
+      }
+      throw SeasonWorkspaceRollbackException(err, recoveredUpdatedAt: rollback.recoveredUpdatedAt);
     }
     final seasonStamp = stamps[seasonPath];
     return (
@@ -551,14 +665,43 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   );
 }
 
-/// Restores an applied preset for [seasonId] atomically.
-Future<void> restoreSeasonWorkspacePreset(AdminBackend repo, String seasonId) =>
-    repo.saveDocsFresh(['settings/features', 'seasons/$seasonId'], (cur) {
-      final f = FeatureSettings.fromMap(cur['settings/features']);
-      final p = f.seasonPreset;
-      if (p == null || p.seasonId != seasonId) return const {};
-      return planRestore(p, sections: {for (final k in Sections.all) k: f.enabled(k)}, sectionKeys: Sections.all).docs;
-    });
+/// Restores an applied preset for [seasonId] atomically and returns the
+/// restored season-document fields written to `seasons/$seasonId` (empty when
+/// no matching preset existed).
+Future<Map<String, dynamic>> restoreSeasonWorkspacePreset(AdminBackend repo, String seasonId) async {
+  var restoredSeason = const <String, dynamic>{};
+  await repo.saveDocsFresh(['settings/features', 'seasons/$seasonId'], (cur) {
+    final f = FeatureSettings.fromMap(cur['settings/features']);
+    final p = f.seasonPreset;
+    if (p == null || p.seasonId != seasonId) {
+      restoredSeason = const {};
+      return const {};
+    }
+    final plan = planRestore(p, sections: {for (final k in Sections.all) k: f.enabled(k)}, sectionKeys: Sections.all);
+    restoredSeason = Map<String, dynamic>.of(plan.season);
+    return plan.docs;
+  });
+  return restoredSeason;
+}
+
+/// [restoreSeasonWorkspacePreset] plus the post-commit `seasons/$seasonId`
+/// `updatedAt` stamp (null when nothing was restored or the readback raced).
+Future<({Map<String, dynamic> restoredSeason, DateTime? updatedAt, bool mismatched})> restoreSeasonWorkspacePresetFresh(
+  AdminBackend repo,
+  String seasonId, {
+  DateTime? previousUpdatedAt,
+}) async {
+  final restored = await restoreSeasonWorkspacePreset(repo, seasonId);
+  if (restored.isEmpty) return (restoredSeason: restored, updatedAt: null, mismatched: false);
+  final stamp = await readFreshUpdatedAt(
+    repo,
+    'seasons/$seasonId',
+    previousUpdatedAt: previousUpdatedAt,
+    expectedFields: restored,
+    expectedUpdatedBy: repo.actor,
+  );
+  return (restoredSeason: restored, updatedAt: stamp.updatedAt, mismatched: stamp.mismatched);
+}
 
 /// Opens the inline seasonal prayers & sermons schedule right from the workspace.
 Future<void> openSeasonWorkspaceSchedule(BuildContext context, AdminBackend repo) => pushAdminRoute<void>(
@@ -602,13 +745,14 @@ Future<void> showSeasonWorkspacePreview(
   required DateTime now,
   DateTime? liveEnd,
 }) {
+  final cairoNow = CairoTime.fromInstant(now);
   final previewSeason = _activePreviewSeason(draftSeason);
   final liturgies = [for (final d in linkedServices) if (!isSoftDeleted(d.data)) Liturgy.fromMap(d.id, d.data)].where((l) => l.visible).toList();
   final seasons = [previewSeason, for (final d in existingSeasons) if (!isSoftDeleted(d.data) && d.id != previewSeason.id) Season.fromMap(d.id, d.data)];
   final plan = planWorkspaceSave(
     previewSeason,
     request,
-    WorkspaceSaveContext(seasonPayload: const {}, now: now, seasonTheme: features.occasions.themeForSeason(previewSeason.key), liveEnd: liveEnd),
+    WorkspaceSaveContext(seasonPayload: const {}, now: cairoNow, seasonTheme: features.occasions.themeForSeason(previewSeason.key), liveEnd: liveEnd),
   );
   final staged = SeasonPreset.fromMap(plan.docs['settings/features']?['seasonPreset']);
   final previewFeatures = staged == null ? features : features.withSeasonPreset(staged);
@@ -617,7 +761,7 @@ Future<void> showSeasonWorkspacePreview(
     isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => DeferredDateLocalizationsScope(
-      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: previewFeatures, initialDate: previewSeason.startsAt, now: now),
+      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: previewFeatures, initialDate: previewSeason.startsAt, now: cairoNow),
     ),
   );
 }

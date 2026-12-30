@@ -83,14 +83,30 @@ void main() {
     c.listen(activeThemeProvider, (_, _) => themeN++);
     featCtrl.add(FeatureSettings.defaults);
     nowCtrl.add(CairoTime.at(2026, 12, 11, 6 * 60));
-    await Future<void>.delayed(const Duration(milliseconds: 10));
+    await pumpEventQueue();
+    for (var i = 0;
+        i < 50 &&
+            (!c.read(nowProvider).hasValue ||
+                !c.read(featuresStreamProvider).hasValue ||
+                !c.read(liturgiesProvider).hasValue ||
+                !c.read(seasonsProvider).hasValue ||
+                !c.read(rawPagesProvider).hasValue ||
+                !c.read(entriesProvider).hasValue);
+        i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await pumpEventQueue();
+    }
     final bMass = massN, bCustom = customN, bTheme = themeN;
     nowCtrl.add(CairoTime.at(2026, 12, 11, 6 * 60 + 1));
     featCtrl.add(FeatureSettings.defaults.copyWith(englishEnabled: false, heroMotion: false));
+    await pumpEventQueue();
     await Future<void>.delayed(const Duration(milliseconds: 10));
+    await pumpEventQueue();
     expect((massN, customN, themeN), (bMass, bCustom, bTheme));
     nowCtrl.add(CairoTime.at(2026, 12, 11, 7 * 60 + 1));
+    await pumpEventQueue();
     await Future<void>.delayed(const Duration(milliseconds: 10));
+    await pumpEventQueue();
     expect(massN, bMass + 1);
   });
 

@@ -10,13 +10,12 @@ void shareCardText(BuildContext context, {required String title, required String
     );
 
 /// Resolves the parish name for public share payloads from [settings]
-/// (`ChurchSettings.nameAr` in Arabic, `nameEn` in English), falling back to
-/// the localized `appShort` string when settings are absent or blank.
+/// (`ChurchSettings.nameAr` / `nameEn` with bilingual fallback via
+/// `context.pick`), falling back to the localized `appShort` string when
+/// settings are absent or both names are blank.
 String shareParishName(BuildContext context, ChurchSettings? settings) {
-  final raw = context.isAr
-      ? (settings?.nameAr.trim() ?? '')
-      : (settings?.nameEn.trim().isNotEmpty == true
-          ? settings!.nameEn.trim()
-          : (settings?.nameAr.trim() ?? ''));
+  final raw = settings == null
+      ? ''
+      : context.pick(settings.nameAr, settings.nameEn).trim();
   return raw.isNotEmpty ? raw : context.tr('appShort');
 }

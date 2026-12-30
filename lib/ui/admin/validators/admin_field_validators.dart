@@ -11,13 +11,24 @@ import '../../../domain/rules.dart' show normalizeDigits;
 import '../admin_schema.dart';
 import 'admin_input_parsers.dart';
 
-/// Error key for l10n (`required`, `invalid`, `invalidUrl`, `invalidPhone`,
-/// `invalidTime`, `invalidDate`, `invalidSlug`, `outOfRange`, `tooLong`,
-/// `tooManyLines`, `retiredAssistantModel`, `invalidSourceDomains`) or
-/// null when valid.
+/// Error key for l10n (`required`, `invalid`, `invalidUrl`, `invalidPublicUrl`,
+/// `invalidPhone`, `invalidTime`, `invalidDate`, `invalidSlug`, `outOfRange`,
+/// `tooLong`, `tooManyLines`, `retiredAssistantModel`, `invalidSourceDomains`)
+/// or null when valid.
+String _normalizeUrlForField(FieldDef f, String v) {
+  final cleaned = stripBidiMarks(v).trim();
+  if (cleaned.isEmpty) return '';
+  if (f.allowMediaPath) {
+    final media = normalizeMediaUrlForStorage(cleaned);
+    if (isRelativeMediaPath(media)) return media;
+    return normalizeMediaUrlForStorage(normalizeUrlInput(cleaned));
+  }
+  return normalizeUrlInput(cleaned);
+}
+
 String _storedFieldValue(FieldDef f, String v) {
   if (f.type == FieldType.phone) return normalizePhoneInput(v);
-  if (f.type == FieldType.url && f.allowMediaPath) return normalizeMediaUrlForStorage(v);
+  if (f.type == FieldType.url) return _normalizeUrlForField(f, v);
   return v;
 }
 
@@ -53,12 +64,16 @@ String? _validateTypedField(FieldDef f, String v) => switch (f.type) {
 
 String? _validateUrlField(FieldDef f, String v) {
   if (f.allowMediaPath && isRelativeMediaPath(v)) return null;
-  return isValidUrl(v, allowPath: f.allowPath) ? null : 'invalidUrl';
+  if (isValidUrl(v, allowPath: f.allowPath, publicRouteOnly: f.publicRouteOnly, httpsOnly: f.httpsOnly)) {
+    return null;
+  }
+  return f.publicRouteOnly ? 'invalidPublicUrl' : 'invalidUrl';
 }
 
 String? _validateNumericField(FieldDef f, String v) {
-  final norm = normalizeDigits(v);
-  final n = f.type == FieldType.integer ? int.tryParse(norm) : double.tryParse(norm);
+  final n = f.type == FieldType.integer
+      ? int.tryParse(normalizeDigits(v))
+      : double.tryParse(normalizeDecimalInput(v));
   if (n == null || !n.isFinite) return 'invalid';
   return _inRange(f, n) ? null : 'outOfRange';
 }
@@ -79,10 +94,11 @@ Object? parseFieldValue(FieldDef f, String raw) {
   return switch (f.type) {
     FieldType.time => _parseTimeField(v),
     FieldType.integer => v.isEmpty ? null : int.tryParse(normalizeDigits(v)),
-    FieldType.decimal => v.isEmpty ? null : double.tryParse(normalizeDigits(v)),
+    FieldType.decimal => v.isEmpty ? null : double.tryParse(normalizeDecimalInput(v)),
     FieldType.dateTime => _parseInstantField(v, withTime: true),
     FieldType.date => _parseInstantField(v),
     FieldType.looseDate => normalizeDigits(stripBidiMarks(v)).trim(),
+    FieldType.url => _normalizeUrlForField(f, v),
     FieldType.phone => normalizePhoneInput(v),
     _ => v,
   };
@@ -153,4 +169,14 @@ String? invalidImageUrl(Object? image) {
   final url = image['url'];
   if (url is! String || url.trim().isEmpty) return null;
   return isValidImageUrl(url) ? null : url.trim();
+}
+
+/// Normalizes an admin image URL input by stripping BiDi marks, converting
+/// `media/...` or first-party `/media/...` URLs to `/media/...`, and adding
+/// `https://` to bare hostnames so validator length checks and storage match.
+String normalizeImageUrlInput(String raw) {
+  final cleaned = stripBidiMarks(raw).trim();
+  if (cleaned.isEmpty) return '';
+  final mediaFirst = normalizeMediaUrlForStorage(cleaned);
+  return normalizeMediaUrlForStorage(normalizeUrlInput(mediaFirst));
 }

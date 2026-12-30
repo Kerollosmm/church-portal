@@ -664,8 +664,12 @@ class PosterStateCard extends StatelessWidget {
       body = SizedBox(height: skeletonHeight, child: body);
     }
 
+    final isEn = (Localizations.maybeLocaleOf(context)?.languageCode ??
+            (Directionality.maybeOf(context) == TextDirection.ltr ? 'en' : 'ar')) ==
+        'en';
+
     return Semantics(
-      label: semanticLabel ?? 'جارٍ التحميل',
+      label: semanticLabel ?? (isEn ? 'Loading…' : 'جارٍ التحميل'),
       child: PosterSurfaceCard(
         variant: variant,
         child: ExcludeSemantics(child: body),

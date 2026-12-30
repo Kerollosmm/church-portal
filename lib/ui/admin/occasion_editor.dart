@@ -7,8 +7,11 @@ import '../../domain/admin_serialization.dart';
 import '../../domain/features.dart';
 import '../../domain/occasion_theme.dart';
 import '../../domain/reminders.dart' show isoDate;
-import '../../state/providers.dart' show liturgicalDayProvider;
+import '../../domain/season_preset.dart' show PresetOption, SeasonPresetPhase;
+import '../../state/providers.dart' show liturgicalDayProvider, nowProvider;
 import 'admin_strings.dart';
+import 'admin_validation_feedback.dart';
+import 'responsive_layout.dart';
 import 'state_switch.dart';
 
 /// Admin → Settings → "Site theme & occasions" (ADR-025): the selected
@@ -28,40 +31,111 @@ class OccasionThemeEditor extends StatefulWidget {
 
   /// Keys of the church seasons active now (ADR-043), for "in force today".
   final List<String> activeSeasonKeys;
-  const OccasionThemeEditor(
-      {super.key, required this.value, required this.onChanged, this.today, this.activeSeasonKeys = const []});
+
+  /// Optional clock override for deterministic effective-state evaluation in tests.
+  final DateTime Function()? now;
+
+  /// Notifies the host editor when hex input validity changes.
+  final VoidCallback? onValidationChanged;
+
+  const OccasionThemeEditor({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.today,
+    this.activeSeasonKeys = const [],
+    this.now,
+    this.onValidationChanged,
+  });
 
   @override
-  State<OccasionThemeEditor> createState() => _OccasionThemeEditorState();
+  State<OccasionThemeEditor> createState() => OccasionThemeEditorState();
 }
 
-class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
-  late String _editing =
-      ThemePresets.isFirestoreKey(widget.value.theme) ? widget.value.theme : ThemePresets.goldenHour;
+class OccasionThemeEditorState extends State<OccasionThemeEditor> {
+  late String _editing;
+  late String _lastEditablePreset;
   final Map<String, TextEditingController> _hex = {for (final k in ThemePalette.keys) k: TextEditingController()};
+  final Map<String, GlobalKey> _hexKeys = {for (final k in ThemePalette.keys) k: GlobalKey()};
+  final Map<String, FocusNode> _hexFocus = {for (final k in ThemePalette.keys) k: FocusNode()};
+  final ExpansibleController _colorsCtl = ExpansibleController();
+
+  bool get hasInvalidHex => ThemePalette.keys.any((k) => parseHexColor(_hex[k]!.text) == null);
+
+  void expandColorsPanel() {
+    if (!_colorsCtl.isExpanded) _colorsCtl.expand();
+  }
+
+  List<AdminFormErrorItem> collectErrors(BuildContext context) => [
+        for (final k in ThemePalette.keys)
+          if (parseHexColor(_hex[k]!.text) == null)
+            AdminFormErrorItem(
+              id: 'occasions-hex-$k',
+              label:
+                  '${context.tr('themeColors')} — ${context.pick(ThemePalette.keyLabels[k]![0], ThemePalette.keyLabels[k]![1])}',
+              targetKey: _hexKeys[k]!,
+              focusNode: _hexFocus[k],
+              onReveal: expandColorsPanel,
+            ),
+      ];
 
   FeatureSettings get f => widget.value;
   OccasionConfig get o => f.occasions;
 
-  Widget _withLiturgicalDay(BuildContext context, Widget Function(DateTime today) builder) {
-    final pinned = widget.today;
-    if (pinned != null) return builder(DateTime.utc(pinned.year, pinned.month, pinned.day));
-    if (context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() != null) {
-      return Consumer(builder: (context, ref, _) => builder(ref.watch(liturgicalDayProvider.select((d) => d.date))));
+  Widget _withTime(BuildContext context, Widget Function(DateTime today, DateTime nowInstant) builder) {
+    final pinnedNow = widget.now?.call();
+    final pinnedToday = widget.today;
+    if (pinnedToday != null) {
+      final day = DateTime.utc(pinnedToday.year, pinnedToday.month, pinnedToday.day);
+      final instant = pinnedNow ??
+          (pinnedToday.hour == 0 && pinnedToday.minute == 0 && pinnedToday.second == 0
+              ? DateTime.utc(pinnedToday.year, pinnedToday.month, pinnedToday.day, 12)
+              : pinnedToday);
+      return builder(day, instant);
     }
-    return builder(f.today.liturgicalDay(DateTime.now()).date);
+    if (pinnedNow != null) {
+      return builder(f.today.liturgicalDay(pinnedNow).date, pinnedNow);
+    }
+    if (context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() != null) {
+      return Consumer(builder: (context, ref, _) {
+        final day = ref.watch(liturgicalDayProvider.select((d) => d.date));
+        final p = f.seasonPreset;
+        if (p != null) {
+          ref.watch(nowProvider.select((n) => p.phaseAt(n.value ?? DateTime.now())));
+        }
+        final instant = ref.read(nowProvider).value ?? DateTime.now();
+        return builder(day, instant);
+      });
+    }
+    final instant = DateTime.now();
+    return builder(f.today.liturgicalDay(instant).date, instant);
+  }
+
+  bool _isFromRunningStagedPreset(DateTime nowInstant, ThemeResolution resolved) {
+    final preset = f.seasonPreset;
+    if (preset == null || !preset.isStaged) return false;
+    if (preset.phaseAt(nowInstant) != SeasonPresetPhase.running) return false;
+    if (!preset.has(PresetOption.theme)) return false;
+    if (f.occasions.themeForSeason(preset.seasonKey) == null) return false;
+    return resolved.source == ThemeSource.manual || resolved.source == ThemeSource.fallback;
   }
 
   @override
   void initState() {
     super.initState();
+    _editing = ThemePresets.isFirestoreKey(widget.value.theme) ? widget.value.theme : ThemePresets.goldenHour;
+    _lastEditablePreset = _editing;
     _loadHex();
   }
 
   @override
   void dispose() {
+    _colorsCtl.dispose();
     for (final c in _hex.values) {
       c.dispose();
+    }
+    for (final f in _hexFocus.values) {
+      f.dispose();
     }
     super.dispose();
   }
@@ -69,10 +143,21 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
   /// The colour fields show the preset with the stored edits (as typed).
   void _loadHex() {
     final base = ThemePresets.palettes[_editing]!;
-    final raw = ThemePalette.withOverrides(base, o.custom[_editing] ?? const {});
+    final raw = ThemePresets.isFirestoreKey(_editing)
+        ? ThemePalette.withOverrides(base, o.custom[_editing] ?? const {})
+        : base;
     for (final k in ThemePalette.keys) {
       _hex[k]!.text = colorToHex(raw[k]);
     }
+  }
+
+  void _selectEditingPreset(String preset) {
+    setState(() {
+      if (ThemePresets.isFirestoreKey(preset)) _lastEditablePreset = preset;
+      _editing = preset;
+      _loadHex();
+    });
+    widget.onValidationChanged?.call();
   }
 
   void _setO(OccasionConfig Function(OccasionConfig) fn) =>
@@ -81,7 +166,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
   String _label(String key) => context.pick(ThemePresets.labels[key]![0], ThemePresets.labels[key]![1]);
 
   Widget _swatch(String key, {double size = 18}) {
-    final p = o.paletteFor(key);
+    final p = ThemePresets.isFirestoreKey(key) ? o.paletteFor(key) : ThemePresets.palettes[key]!;
     return Container(
       width: size,
       height: size,
@@ -111,8 +196,13 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
       });
 
   void _setHex(String key, String text) {
+    if (!ThemePresets.isFirestoreKey(_editing)) return;
     final c = parseHexColor(text);
-    if (c == null) return;
+    if (c == null) {
+      setState(() {});
+      widget.onValidationChanged?.call();
+      return;
+    }
     final preset = _editing;
     final base = ThemePresets.palettes[preset]!;
     _setO((o) {
@@ -130,20 +220,27 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
       }
       return o.copyWith(custom: custom);
     });
+    widget.onValidationChanged?.call();
   }
 
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
-    return _withLiturgicalDay(context, (today) => _buildContent(context, today));
+    return _withTime(context, (today, nowInstant) => _buildContent(context, today, nowInstant));
   }
 
-  Widget _buildContent(BuildContext context, DateTime today) {
-    final now = f.themeOn(today, activeSeasonKeys: widget.activeSeasonKeys);
+  Widget _buildContent(BuildContext context, DateTime today, DateTime nowInstant) {
+    final now = f.effectiveAt(nowInstant).themeOn(today, activeSeasonKeys: widget.activeSeasonKeys);
+    final sourceLabel = _isFromRunningStagedPreset(nowInstant, now)
+        ? context.tr('themeSrc_stagedPreset')
+        : context.tr('themeSrc_${now.source.name}');
     final easter = o.easterRanges(today.year);
     final arrow = context.isAr ? '←' : '→';
     String span(ThemeRange r) => '${ltrIsolate(r.start)} $arrow ${ltrIsolate(r.end)}';
-    final rawEdit = ThemePalette.withOverrides(ThemePresets.palettes[_editing]!, o.custom[_editing] ?? const {});
+    final isReadOnlyPreview = !ThemePresets.isFirestoreKey(_editing);
+    final rawEdit = isReadOnlyPreview
+        ? ThemePresets.palettes[_editing]!
+        : ThemePalette.withOverrides(ThemePresets.palettes[_editing]!, o.custom[_editing] ?? const {});
     final fixed = rawEdit.normalized();
     final adjusted = [for (final k in ThemePalette.keys) if (fixed[k] != rawEdit[k]) k];
 
@@ -174,7 +271,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              '${context.tr('themeInForce', {'t': _label(now.theme)})} — ${context.tr('themeSrc_${now.source.name}')}',
+              '${context.tr('themeInForce', {'t': _label(now.theme)})} — $sourceLabel',
               style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.ink),
             ),
           ),
@@ -258,27 +355,50 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
       const Divider(height: 24),
       ExpansionTile(
         key: const ValueKey('occasions-colors'),
+        controller: _colorsCtl,
+        maintainState: true,
         tilePadding: const EdgeInsetsDirectional.only(start: 4, end: 8),
-        title: Text(context.tr('themeColors'), style: const TextStyle(fontWeight: FontWeight.w700)),
+        title: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(context.tr('themeColors'), style: const TextStyle(fontWeight: FontWeight.w700)),
+            if (hasInvalidHex) const AdminPanelErrorBadge(key: ValueKey('occasions-colors-error-badge')),
+          ],
+        ),
         subtitle: Text(context.tr('themeColorsHint'), style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          DropdownButtonFormField<String>(
-            key: const ValueKey('occasions-editing'),
-            initialValue: _editing,
-            isExpanded: true,
-            decoration: InputDecoration(labelText: context.tr('themeEditing')),
-            items: [for (final k in ThemePresets.firestoreKeys) DropdownMenuItem(value: k, child: Text(_label(k)))],
-            onChanged: (k) {
-              if (k == null) return;
-              setState(() {
-                _editing = k;
-                _loadHex();
-              });
-            },
+          _kiahkPreviewChip(context),
+          const SizedBox(height: 10),
+          KeyedSubtree(
+            key: ValueKey('occasions-editing-sync-$_editing'),
+            child: DropdownButtonFormField<String>(
+              key: const ValueKey('occasions-editing'),
+              initialValue: _editing,
+              isExpanded: true,
+              decoration: InputDecoration(labelText: context.tr('themeEditing')),
+              items: [
+                for (final k in ThemePresets.firestoreKeys)
+                  DropdownMenuItem(value: k, child: Text(_label(k), overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(
+                  value: ThemePresets.kiahk,
+                  child: Text(
+                    '${_label(ThemePresets.kiahk)} (${context.tr('themePreviewOnlyTag')})',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+              onChanged: (k) {
+                if (k == null) return;
+                _selectEditingPreset(k);
+              },
+            ),
           ),
           const SizedBox(height: 10),
-          for (final k in ThemePalette.keys) _hexRow(k, rawEdit, fixed),
+          if (isReadOnlyPreview) _kiahkPreviewBanner(context),
+          for (final k in ThemePalette.keys) _hexRow(k, rawEdit, fixed, readOnly: isReadOnlyPreview),
           Container(
             key: const Key('themeContrastStatus'),
             margin: const EdgeInsets.only(top: 4),
@@ -301,7 +421,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
           ),
           const SizedBox(height: 10),
           _Preview(palette: fixed, themeKey: _editing),
-          if ((o.custom[_editing] ?? const {}).isNotEmpty)
+          if (!isReadOnlyPreview && (o.custom[_editing] ?? const {}).isNotEmpty)
             Align(
               alignment: AlignmentDirectional.centerEnd,
               child: TextButton.icon(
@@ -314,6 +434,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
                       _hex[k]!.text = colorToHex(base[k]);
                     }
                   });
+                  widget.onValidationChanged?.call();
                 },
                 icon: const Icon(Icons.restart_alt_rounded),
                 label: Text(context.tr('themeResetColors')),
@@ -334,14 +455,16 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
     return Padding(
       key: ValueKey('occasions-season-$key'),
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(children: [
-        Expanded(child: Text(context.tr('opt_$key'))),
-        const SizedBox(width: 8),
-        Flexible(
-          child: DropdownButton<String>(
+      child: AdminResponsiveRow(
+        horizontalSpacing: 8,
+        verticalSpacing: 4,
+        children: [
+          Text(context.tr('opt_$key')),
+          DropdownButton<String>(
             key: ValueKey('occasions-season-$key-theme'),
             value: current,
             isExpanded: true,
+            itemHeight: null,
             items: [
               DropdownMenuItem(value: SeasonThemes.none, child: Text(context.tr('themeSeasonNone'))),
               if (showDefaultOption) DropdownMenuItem(value: defaultTheme, child: Text(_label(defaultTheme))),
@@ -362,8 +485,8 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
               });
             },
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 
@@ -405,42 +528,86 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
         ]),
       );
 
-  Widget _hexRow(String k, ThemePalette raw, ThemePalette fixed) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Row(children: [
-          Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: Color(raw[k]),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: context.pal.hairline),
-            ),
-          ),
-          if (fixed[k] != raw[k]) ...[
-            const Icon(Icons.arrow_forward, size: 14),
-            Container(
-              width: 20,
-              height: 20,
-              decoration: BoxDecoration(color: Color(fixed[k]), borderRadius: BorderRadius.circular(6)),
-            ),
-          ],
-          const SizedBox(width: 10),
+  Widget _kiahkPreviewChip(BuildContext context) {
+    final selected = _editing == ThemePresets.kiahk;
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: ChoiceChip(
+        key: const ValueKey('occasions-preview-kiahk'),
+        avatar: _swatch(ThemePresets.kiahk),
+        label: Text(context.tr('themePreviewKiahk')),
+        selected: selected,
+        showCheckmark: false,
+        selectedColor: context.pal.bar,
+        labelStyle: TextStyle(color: selected ? context.pal.onBar : context.pal.primary, fontWeight: FontWeight.w700),
+        onSelected: (_) => _selectEditingPreset(selected ? _lastEditablePreset : ThemePresets.kiahk),
+      ),
+    );
+  }
+
+  Widget _kiahkPreviewBanner(BuildContext context) => Container(
+        key: const Key('themeKiahkPreviewNote'),
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: context.pal.notice,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: context.pal.noticeEdge),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.info_outline_rounded, size: 18, color: context.pal.noticeInk),
+          const SizedBox(width: 8),
           Expanded(
-            child: TextFormField(
-              key: ValueKey('occasions-hex-$k'),
-              controller: _hex[k],
-              textDirection: TextDirection.ltr,
-              autovalidateMode: AutovalidateMode.onUserInteraction,
-              validator: (v) => parseHexColor(v) == null ? context.tr('themeBadHex') : null,
-              decoration: InputDecoration(
-                labelText: context.pick(ThemePalette.keyLabels[k]![0], ThemePalette.keyLabels[k]![1]),
-                isDense: true,
-              ),
-              onChanged: (v) => _setHex(k, v),
+            child: Text(
+              context.tr('themeKiahkPreviewNote'),
+              style: TextStyle(color: context.pal.noticeInk, fontSize: 13),
             ),
           ),
         ]),
+      );
+
+  Widget _hexRow(String k, ThemePalette raw, ThemePalette fixed, {bool readOnly = false}) => KeyedSubtree(
+        key: _hexKeys[k],
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: Color(raw[k]),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: context.pal.hairline),
+              ),
+            ),
+            if (fixed[k] != raw[k]) ...[
+              const Icon(Icons.arrow_forward, size: 14),
+              Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(color: Color(fixed[k]), borderRadius: BorderRadius.circular(6)),
+              ),
+            ],
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextFormField(
+                key: ValueKey('occasions-hex-$k'),
+                controller: _hex[k],
+                focusNode: _hexFocus[k],
+                enabled: !readOnly,
+                readOnly: readOnly,
+                textDirection: TextDirection.ltr,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
+                validator: (v) => parseHexColor(v) == null ? context.tr('themeBadHex') : null,
+                decoration: InputDecoration(
+                  labelText: context.pick(ThemePalette.keyLabels[k]![0], ThemePalette.keyLabels[k]![1]),
+                  isDense: true,
+                ),
+                onChanged: (v) => _setHex(k, v),
+              ),
+            ),
+          ]),
+        ),
       );
 }
 

@@ -318,7 +318,7 @@ TestAdminBackend _pagesAndPriestsRepo() => TestAdminBackend(
         'pages': [
           AdminDoc('pg1', {
             'titleAr': 'التبرعات',
-            'slug': 'donations',
+            'slug': 'general-info',
             'visible': true,
             'order': 10,
           }),

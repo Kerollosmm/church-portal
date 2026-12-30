@@ -114,9 +114,17 @@ Future<void> _testDocEditorSurfacesFirebaseError(WidgetTester tester) async {
 
   final errorBanner = find.byKey(const Key('editor-save-error'));
   expect(errorBanner, findsOneWidget);
-  expect(find.descendant(of: errorBanner, matching: find.textContaining('permission-denied')), findsOneWidget);
+  expect(
+    find.descendant(of: errorBanner, matching: find.textContaining('صلاحيات غير كافية لتنفيذ هذه العملية')),
+    findsOneWidget,
+  );
+  expect(find.descendant(of: errorBanner, matching: find.textContaining('permission-denied')), findsNothing);
   expect(find.byType(SnackBar), findsOneWidget);
-  expect(find.descendant(of: find.byType(SnackBar), matching: find.textContaining('permission-denied')), findsOneWidget);
+  expect(
+    find.descendant(of: find.byType(SnackBar), matching: find.textContaining('صلاحيات غير كافية لتنفيذ هذه العملية')),
+    findsOneWidget,
+  );
+  expect(find.descendant(of: find.byType(SnackBar), matching: find.textContaining('permission-denied')), findsNothing);
 }
 
 Future<void> _testUndoSnackBarAutoDismisses(WidgetTester tester) async {
@@ -207,14 +215,14 @@ Future<void> _testFormattedStreamErrors(WidgetTester tester) async {
   );
   await tester.pumpWidget(adminTestApp(Scaffold(body: ContactCategoriesScreen(repo: contactRepo))));
   await tester.pumpAndSettle();
-  expect(find.text('[permission-denied] Insufficient permissions for this action'), findsOneWidget);
+  expect(find.text('Insufficient permissions for this action'), findsOneWidget);
 
   final featuresRepo = SilentOverviewBackend(
     onWatchDoc: (path) => path == 'settings/features' ? Stream<AdminDoc?>.error(err) : null,
   );
   await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesScreen(repo: featuresRepo))));
   await tester.pumpAndSettle();
-  expect(find.text('[permission-denied] Insufficient permissions for this action'), findsOneWidget);
+  expect(find.text('Insufficient permissions for this action'), findsOneWidget);
 
   final advRepo = SilentOverviewBackend(
     onWatchDoc: (path) => path == 'settings/features' ? Stream<AdminDoc?>.error(err) : null,
@@ -223,7 +231,7 @@ Future<void> _testFormattedStreamErrors(WidgetTester tester) async {
     adminTestApp(Scaffold(body: AdvancedOwnerScreen(repo: advRepo, onSendTestError: () async => true))),
   );
   await tester.pumpAndSettle();
-  expect(find.text('[permission-denied] Insufficient permissions for this action'), findsOneWidget);
+  expect(find.text('Insufficient permissions for this action'), findsOneWidget);
 }
 
 Future<void> _testAssistantSwitchesErrorRetry(WidgetTester tester) async {
@@ -247,7 +255,7 @@ Future<void> _testAssistantSwitchesErrorRetry(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   expect(find.byKey(const Key('assistantSwitchesError')), findsOneWidget);
-  expect(find.text('[unavailable] Service is temporarily unavailable'), findsOneWidget);
+  expect(find.text('Service is temporarily unavailable'), findsOneWidget);
   expect(find.byKey(const Key('assistantSectionSwitch')), findsNothing);
   expect(find.byKey(const Key('assistantEnabledSwitch')), findsNothing);
 

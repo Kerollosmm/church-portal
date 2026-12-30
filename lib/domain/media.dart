@@ -329,7 +329,12 @@ bool isValidImageUrl(String v) {
   if (isRelativeMediaPath(s)) return true;
   if (!_httpsImageRe.hasMatch(s)) return false;
   final u = Uri.tryParse(s);
-  return u != null && u.scheme == 'https' && u.host.contains('.');
+  return u != null &&
+      u.scheme == 'https' &&
+      u.host.contains('.') &&
+      !u.host.startsWith('.') &&
+      !u.host.endsWith('.') &&
+      !u.host.contains('..');
 }
 
 /// Error key for l10n (`imageTooLarge`, `imageEmpty`) or null when the

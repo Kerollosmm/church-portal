@@ -138,6 +138,8 @@ void main() {
       expect(find.byKey(const Key('features-save-idle')), findsNothing);
 
       // Unified Hero card contains heroTitleAr and heroImageUrl hydrated from settings/church.
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('features-heroTitleAr')), findsOneWidget);
       final heroUrlField = tester.widget<TextFormField>(find.byKey(const ValueKey('features-heroImageUrl')));
       expect(heroUrlField.controller!.text, 'https://example.com/old-hero.jpg');
@@ -223,6 +225,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Edit heroSubtitleAr -> dirty becomes true, UnsavedBar appears.
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('features-heroSubtitleAr')), 'تعديل مؤقت');
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('features-save')), findsOneWidget);
@@ -312,6 +316,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Edit heroTitleAr before settings/church emits -> form becomes dirty.
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('features-heroTitleAr')), 'العنوان الجديد');
       await tester.pumpAndSettle();
 
@@ -354,6 +360,8 @@ void main() {
       await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesScreen(repo: repo2)), locale: const Locale('ar')));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('features-heroTitleAr')), 'تعديل سيتم إلغاؤه');
       await tester.pumpAndSettle();
 
@@ -395,6 +403,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Edit heroTitleAr and start saving.
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('features-heroTitleAr')), 'عنوان محفوظ');
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('features-save')));
@@ -447,6 +457,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Admin A starts editing heroImageUrl (form becomes dirty).
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('features-heroImageUrl')), 'https://example.com/admin-a.jpg');
       await tester.pumpAndSettle();
 

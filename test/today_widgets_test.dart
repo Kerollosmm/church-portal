@@ -16,6 +16,7 @@ import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart' show validateRowOrder;
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:church_portal/ui/widgets/today_widgets.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart' show AdminRoles;
@@ -275,6 +276,18 @@ void main() {
           features: FeatureSettings.fromMap(const {'dayEvents': [ev], 'sections': {'schedule': false}}),
           now: cairo(2026, 11, 4, 12));
       expect(find.text('اعرف المزيد'), findsNothing);
+    });
+
+    testWidgets('DayEvent calendar export preserves internal link query parameters', (tester) async {
+      const ev = '2026-11-04\u001f\u001f19:00\u001f21:00\u001fنهضة\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f/mass-schedule?season=1';
+      await pump(
+        tester,
+        const TopEventCard(),
+        features: FeatureSettings.fromMap(const {'dayEvents': [ev]}),
+        now: cairo(2026, 11, 4, 12),
+      );
+      final remind = tester.widget<RemindMeButton>(find.byType(RemindMeButton));
+      expect(remind.description, endsWith('/mass-schedule?season=1'));
     });
 
     testWidgets('computed feast offline (no Katameros data), English', (tester) async {

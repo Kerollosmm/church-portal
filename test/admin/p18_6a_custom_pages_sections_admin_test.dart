@@ -7,12 +7,14 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
+import 'package:church_portal/ui/admin/category_trash_manifest_store.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/page_preview.dart';
 import 'package:church_portal/ui/admin/pending_delete.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'admin_test_helpers.dart';
 
@@ -47,7 +49,7 @@ void main() {
       };
       expect(results, {
         'btnEmpty': 'required',
-        'btnBadUrl': 'invalidUrl',
+        'btnBadUrl': 'invalidPublicUrl',
         'btnValidPath': null,
         'linkEmpty': 'required',
         'linkValidHttps': null,
@@ -361,6 +363,7 @@ void main() {
   group('P18-6a: 8942ec3b — category delete 10s Undo cascade rollback', () {
     testWidgets('deleting a custom category supports 10s Undo restoring category, entries, and section pages',
         (tester) async {
+      SharedPreferences.setMockInitialValues({});
       tester.view.physicalSize = const Size(1200, 1600);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -399,6 +402,9 @@ void main() {
 
       final afterDelete = {
         'catDeleted': isSoftDeleted(repo.collections['categories']!.first.data),
+        'noExtraFirestoreFields':
+            !repo.collections['categories']!.first.data.containsKey(CategoryTrashManifestFields.hiddenEntryIds) &&
+                !repo.collections['categories']!.first.data.containsKey(CategoryTrashManifestFields.unlinkedPageIds),
         'entryHidden': repo.collections['entries']!.first.data['visible'] == false,
         'pageDetached': repo.collections['pages']!.first.data['placement'] == PagePlacements.link,
         'undoVisible': find.text('Undo').evaluate().isNotEmpty,
@@ -407,21 +413,300 @@ void main() {
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
 
+      final manifestAfterUndo = await CategoryTrashManifestStore().load('c1');
       expect({
         ...afterDelete,
         'catRestored': !isSoftDeleted(repo.collections['categories']!.first.data) &&
             repo.collections['categories']!.first.data['visible'] == true,
+        'manifestCleared': manifestAfterUndo.hiddenEntryIds == null && manifestAfterUndo.unlinkedPageIds == null,
         'entryRestored': repo.collections['entries']!.first.data['visible'] == true,
         'pageReattached': repo.collections['pages']!.first.data['placement'] == PagePlacements.section &&
             repo.collections['pages']!.first.data['categoryId'] == 'c1',
       }, {
         'catDeleted': true,
+        'noExtraFirestoreFields': true,
         'entryHidden': true,
         'pageDetached': true,
         'undoVisible': true,
         'catRestored': true,
+        'manifestCleared': true,
         'entryRestored': true,
         'pageReattached': true,
+      });
+    });
+
+    testWidgets('single delete -> simulated reload -> Trash restore re-attaches pages, unhides only cascade entries, clears local manifest, and shows EN/AR counts',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        SharedPreferences.setMockInitialValues({});
+        final repo = TestAdminBackend(initialCollections: {
+          'categories': [
+            AdminDoc('c1', {'nameAr': 'قسم الرحلات', 'slug': 'trips', 'visible': true, 'order': 0}),
+          ],
+          'entries': [
+            AdminDoc('e-vis', {'titleAr': 'رحلة دير', 'categoryId': 'c1', 'visible': true, 'order': 0}),
+            AdminDoc('e-pre', {'titleAr': 'رحلة مخفية', 'categoryId': 'c1', 'visible': false, 'order': 1}),
+          ],
+          'pages': [
+            AdminDoc('p-stay', {
+              'titleAr': 'تعليمات الرحلة',
+              'slug': 'trip-guide',
+              'placement': PagePlacements.section,
+              'categoryId': 'c1',
+              'visible': true,
+              'order': 0,
+            }),
+            AdminDoc('p-moved', {
+              'titleAr': 'صفحة ستنقل',
+              'slug': 'moved-page',
+              'placement': PagePlacements.section,
+              'categoryId': 'c1',
+              'visible': true,
+              'order': 1,
+            }),
+            AdminDoc('p-trashed', {
+              'titleAr': 'صفحة ستحذف',
+              'slug': 'trashed-page',
+              'placement': PagePlacements.section,
+              'categoryId': 'c1',
+              'visible': true,
+              'order': 2,
+            }),
+          ],
+        });
+
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(key: ValueKey('before-reload-${locale.languageCode}'), def: _col('categories'), repo: repo),
+          locale: locale,
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('delete-c1')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(of: find.byKey(const Key('deleteCategoryDialog')), matching: find.byType(FilledButton)),
+        );
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 12));
+        await tester.pumpAndSettle();
+
+        // Verify Firestore doc stays schema-clean while local manifest is persisted.
+        final trashedCat = repo.collections['categories']!.first;
+        expect(trashedCat.data.containsKey(CategoryTrashManifestFields.hiddenEntryIds), isFalse);
+        expect(trashedCat.data.containsKey(CategoryTrashManifestFields.unlinkedPageIds), isFalse);
+        final persistedManifest = await CategoryTrashManifestStore().load('c1');
+        expect(persistedManifest.hiddenEntryIds, {'e-vis'});
+        expect(persistedManifest.unlinkedPageIds, {'p-stay', 'p-moved', 'p-trashed'});
+
+        // Simulate edits happening while section is in Trash:
+        // p-moved is manually attached to another section; p-trashed is soft-deleted.
+        await repo.update('pages', 'p-moved', {'placement': PagePlacements.section, 'categoryId': 'c-other'});
+        await repo.update('pages', 'p-trashed', {'deletedAt': DateTime.now().toUtc()});
+
+        // Simulate full browser reload by mounting a fresh CollectionListScreen with empty in-memory maps.
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(key: ValueKey('after-reload-${locale.languageCode}'), def: _col('categories'), repo: repo),
+          locale: locale,
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('restore-categories-c1')));
+        await tester.pumpAndSettle();
+
+        final catAfter = repo.collections['categories']!.first.data;
+        final manifestAfterRestore = await CategoryTrashManifestStore().load('c1');
+        final entries = repo.collections['entries']!;
+        final pages = repo.collections['pages']!;
+        final pStay = pages.firstWhere((p) => p.id == 'p-stay').data;
+        final pMoved = pages.firstWhere((p) => p.id == 'p-moved').data;
+        final pTrashed = pages.firstWhere((p) => p.id == 'p-trashed').data;
+
+        final expectedSnack = locale.languageCode == 'ar'
+            ? 'تمت استعادة القسم وإظهار 1 عنصر وإعادة ربط 1 صفحة'
+            : 'Restored section, showed 1 item(s), and re-attached 1 page(s)';
+
+        expect({
+          'catRestored': !isSoftDeleted(catAfter) && catAfter['visible'] == true,
+          'manifestCleared':
+              manifestAfterRestore.hiddenEntryIds == null && manifestAfterRestore.unlinkedPageIds == null,
+          'eVisShown': entries.firstWhere((e) => e.id == 'e-vis').data['visible'],
+          'ePreStillHidden': entries.firstWhere((e) => e.id == 'e-pre').data['visible'],
+          'pStayReattached': pStay['placement'] == PagePlacements.section && pStay['categoryId'] == 'c1',
+          'pMovedUntouched': pMoved['placement'] == PagePlacements.section && pMoved['categoryId'] == 'c-other',
+          'pTrashedUntouched': isSoftDeleted(pTrashed) && pTrashed['placement'] == PagePlacements.link,
+          'snackShown': find.text(expectedSnack).evaluate().isNotEmpty,
+        }, {
+          'catRestored': true,
+          'manifestCleared': true,
+          'eVisShown': true,
+          'ePreStillHidden': false,
+          'pStayReattached': true,
+          'pMovedUntouched': true,
+          'pTrashedUntouched': true,
+          'snackShown': true,
+        });
+      }
+    });
+
+    testWidgets('bulk category delete -> reload -> Trash restore recovers each section manifest independently',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': [
+          AdminDoc('c1', {'nameAr': 'قسم ١', 'slug': 'sec-1', 'visible': true, 'order': 0}),
+          AdminDoc('c2', {'nameAr': 'قسم ٢', 'slug': 'sec-2', 'visible': true, 'order': 1}),
+        ],
+        'entries': [
+          AdminDoc('e1', {'titleAr': 'عنصر ١', 'categoryId': 'c1', 'visible': true, 'order': 0}),
+          AdminDoc('e2', {'titleAr': 'عنصر ٢', 'categoryId': 'c2', 'visible': true, 'order': 0}),
+        ],
+        'pages': [
+          AdminDoc('p1', {
+            'titleAr': 'صفحة ١',
+            'slug': 'page-1',
+            'placement': PagePlacements.section,
+            'categoryId': 'c1',
+            'visible': true,
+            'order': 0,
+          }),
+          AdminDoc('p2', {
+            'titleAr': 'صفحة ٢',
+            'slug': 'page-2',
+            'placement': PagePlacements.section,
+            'categoryId': 'c2',
+            'visible': true,
+            'order': 0,
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(key: const ValueKey('bulk-before-reload'), def: _col('categories'), repo: repo),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('admin-selectMode')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('select-c1')));
+      await tester.tap(find.byKey(const ValueKey('select-c2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('bulk-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 12));
+      await tester.pumpAndSettle();
+
+      // Reload screen and restore c2 only.
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(key: const ValueKey('bulk-after-reload'), def: _col('categories'), repo: repo),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('restore-categories-c2')));
+      await tester.pumpAndSettle();
+
+      final c1 = repo.collections['categories']!.firstWhere((c) => c.id == 'c1').data;
+      final c2 = repo.collections['categories']!.firstWhere((c) => c.id == 'c2').data;
+      final e1 = repo.collections['entries']!.firstWhere((e) => e.id == 'e1').data;
+      final e2 = repo.collections['entries']!.firstWhere((e) => e.id == 'e2').data;
+      final p1 = repo.collections['pages']!.firstWhere((p) => p.id == 'p1').data;
+      final p2 = repo.collections['pages']!.firstWhere((p) => p.id == 'p2').data;
+
+      expect({
+        'c1StillTrashed': isSoftDeleted(c1),
+        'c2Restored': !isSoftDeleted(c2) && c2['visible'] == true,
+        'e1StillHidden': e1['visible'] == false,
+        'e2Shown': e2['visible'] == true,
+        'p1StillDetached': p1['placement'] == PagePlacements.link && p1['categoryId'] == '',
+        'p2Reattached': p2['placement'] == PagePlacements.section && p2['categoryId'] == 'c2',
+      }, {
+        'c1StillTrashed': true,
+        'c2Restored': true,
+        'e1StillHidden': true,
+        'e2Shown': true,
+        'p1StillDetached': true,
+        'p2Reattached': true,
+      });
+    });
+
+    testWidgets('legacy trashed category without manifest falls back gracefully and leaves detached pages untouched',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final deletedAt = DateTime.now().toUtc().subtract(const Duration(days: 2));
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': [
+          AdminDoc('c-legacy', {
+            'nameAr': 'قسم قديم',
+            'slug': 'legacy-sec',
+            'visible': false,
+            'deletedAt': deletedAt,
+            'updatedAt': deletedAt,
+          }),
+        ],
+        'entries': [
+          AdminDoc('e-near', {'titleAr': 'عنصر قديم', 'categoryId': 'c-legacy', 'visible': false, 'updatedAt': deletedAt}),
+          AdminDoc('e-older', {
+            'titleAr': 'عنصر مخفي مسبقًا',
+            'categoryId': 'c-legacy',
+            'visible': false,
+            'updatedAt': deletedAt.subtract(const Duration(hours: 2)),
+          }),
+        ],
+        'pages': [
+          AdminDoc('p-link', {
+            'titleAr': 'صفحة رابط',
+            'slug': 'link-page',
+            'placement': PagePlacements.link,
+            'categoryId': '',
+            'visible': true,
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('categories'), repo: repo),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('restore-categories-c-legacy')));
+      await tester.pumpAndSettle();
+
+      final entries = repo.collections['entries']!;
+      final page = repo.collections['pages']!.first.data;
+      expect({
+        'catRestored': !isSoftDeleted(repo.collections['categories']!.first.data),
+        'eNearRestored': entries.firstWhere((e) => e.id == 'e-near').data['visible'],
+        'eOlderHidden': entries.firstWhere((e) => e.id == 'e-older').data['visible'],
+        'pageNotHijacked': page['placement'] == PagePlacements.link && page['categoryId'] == '',
+        'legacyNoticeShown': find.textContaining('not re-attached automatically').evaluate().isNotEmpty,
+      }, {
+        'catRestored': true,
+        'eNearRestored': true,
+        'eOlderHidden': false,
+        'pageNotHijacked': true,
+        'legacyNoticeShown': true,
       });
     });
   });
@@ -499,6 +784,243 @@ void main() {
         'expiredBadge': true,
         'scheduledBadge': false,
       });
+    });
+
+    testWidgets('expiry boundary matches isWithinSchedule (inclusive at exact endsAt, expired after)', (tester) async {
+      final endsAt = DateTime.utc(2026, 12, 16, 12, 0, 0);
+      final page = CustomPage(
+        id: 'p-boundary',
+        slug: 'boundary-test',
+        titleAr: 'صفحة حد الانتهاء',
+        visible: true,
+        endsAt: endsAt,
+        blocks: const [PageBlock(type: BlockTypes.paragraph, textAr: 'نص')],
+      );
+
+      // At exact endsAt: isWithinSchedule is true, so preview must NOT show expired.
+      await tester.pumpWidget(adminTestApp(
+        PagePreviewScreen(key: const ValueKey('at-boundary'), page: page, now: () => endsAt),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+      final atBoundaryExpired = find.byKey(const Key('preview-expired-badge')).evaluate().isNotEmpty;
+
+      // 1 second after endsAt: isWithinSchedule is false, so preview shows expired.
+      await tester.pumpWidget(adminTestApp(
+        PagePreviewScreen(
+          key: const ValueKey('after-boundary'),
+          page: page,
+          now: () => endsAt.add(const Duration(seconds: 1)),
+        ),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+      final afterBoundaryExpired = find.byKey(const Key('preview-expired-badge')).evaluate().isNotEmpty;
+
+      expect({
+        'isWithinAtBoundary': isWithinSchedule(page.startsAt, page.endsAt, endsAt),
+        'atBoundaryExpired': atBoundaryExpired,
+        'afterBoundaryExpired': afterBoundaryExpired,
+      }, {
+        'isWithinAtBoundary': true,
+        'atBoundaryExpired': false,
+        'afterBoundaryExpired': true,
+      });
+    });
+
+    testWidgets('CollectionListScreen filters previewPageSlugs and previewCategorySlugs by schedule and non-empty',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = TestAdminBackend(initialCollections: {
+        'pages': [
+          AdminDoc('p-host', {
+            'slug': 'host-page',
+            'titleAr': 'صفحة رئيسية للمعاينة',
+            'visible': true,
+            'order': 0,
+            'blocks': [
+              const PageBlock(type: BlockTypes.link, textAr: 'رابط حي', url: '/page/live-page').encode(),
+              const PageBlock(type: BlockTypes.link, textAr: 'رابط مجدول', url: '/page/future-page').encode(),
+              const PageBlock(type: BlockTypes.link, textAr: 'رابط منتهي', url: '/page/expired-page').encode(),
+              const PageBlock(type: BlockTypes.link, textAr: 'قسم فارغ', url: '/section/empty-cat').encode(),
+              const PageBlock(type: BlockTypes.link, textAr: 'قسم بعنصر', url: '/section/cat-entry').encode(),
+              const PageBlock(type: BlockTypes.link, textAr: 'قسم بصفحة', url: '/section/cat-page').encode(),
+            ],
+          }),
+          AdminDoc('p-live', {
+            'slug': 'live-page',
+            'titleAr': 'صفحة نشطة',
+            'visible': true,
+            'startsAt': now.subtract(const Duration(hours: 1)),
+            'endsAt': now.add(const Duration(hours: 1)),
+            'order': 1,
+          }),
+          AdminDoc('p-future', {
+            'slug': 'future-page',
+            'titleAr': 'صفحة مجدولة',
+            'visible': true,
+            'startsAt': now.add(const Duration(hours: 2)),
+            'order': 2,
+          }),
+          AdminDoc('p-expired', {
+            'slug': 'expired-page',
+            'titleAr': 'صفحة منتهية',
+            'visible': true,
+            'endsAt': now.subtract(const Duration(minutes: 1)),
+            'order': 3,
+          }),
+          AdminDoc('p-sec-live', {
+            'slug': 'sec-live-page',
+            'titleAr': 'صفحة داخل قسم',
+            'placement': PagePlacements.section,
+            'categoryId': 'c-page',
+            'visible': true,
+            'order': 4,
+          }),
+        ],
+        'categories': const [
+          AdminDoc('c-empty', {'slug': 'empty-cat', 'nameAr': 'قسم فارغ', 'visible': true, 'order': 0}),
+          AdminDoc('c-entry', {'slug': 'cat-entry', 'nameAr': 'قسم بعنصر', 'visible': true, 'order': 1}),
+          AdminDoc('c-page', {'slug': 'cat-page', 'nameAr': 'قسم بصفحة', 'visible': true, 'order': 2}),
+        ],
+        'entries': [
+          AdminDoc('e-live', {
+            'titleAr': 'عنصر نشط',
+            'categoryId': 'c-entry',
+            'visible': true,
+            'startsAt': now.subtract(const Duration(hours: 1)),
+            'endsAt': now.add(const Duration(hours: 1)),
+            'order': 0,
+          }),
+          AdminDoc('e-expired', {
+            'titleAr': 'عنصر منتهي',
+            'categoryId': 'c-empty',
+            'visible': true,
+            'endsAt': now.subtract(const Duration(hours: 1)),
+            'order': 0,
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('pages'), repo: repo, now: () => now),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('صفحة رئيسية للمعاينة'));
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<DocEditor>(find.byType(DocEditor));
+      expect(editor.previewPageSlugs, containsAll(['host-page', 'live-page', 'sec-live-page']));
+      expect(editor.previewPageSlugs, isNot(contains('future-page')));
+      expect(editor.previewPageSlugs, isNot(contains('expired-page')));
+      expect(editor.previewCategorySlugs, {'cat-entry', 'cat-page'});
+      expect(editor.previewCategorySlugs, isNot(contains('empty-cat')));
+    });
+
+    testWidgets('CollectionListScreen leaves previewCategorySlugs null when reading entries fails', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = _FailGetActiveOnceBackend(
+        failCollections: const {'entries'},
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-host', {
+              'slug': 'host-page',
+              'titleAr': 'صفحة رئيسية للمعاينة',
+              'visible': true,
+              'order': 0,
+              'blocks': [
+                const PageBlock(type: BlockTypes.link, textAr: 'قسم بعنصر', url: '/section/cat-entry').encode(),
+              ],
+            }),
+            AdminDoc('p-live', {
+              'slug': 'live-page',
+              'titleAr': 'صفحة نشطة',
+              'visible': true,
+              'order': 1,
+            }),
+          ],
+          'categories': const [
+            AdminDoc('c-entry', {'slug': 'cat-entry', 'nameAr': 'قسم بعنصر', 'visible': true, 'order': 0}),
+          ],
+          'entries': [
+            AdminDoc('e-live', {
+              'titleAr': 'عنصر نشط',
+              'categoryId': 'c-entry',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('pages'), repo: repo, now: () => now),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('صفحة رئيسية للمعاينة'));
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<DocEditor>(find.byType(DocEditor));
+      expect(editor.previewPageSlugs, containsAll(['host-page', 'live-page']));
+      expect(editor.previewCategorySlugs, isNull);
+
+      await tester.tap(find.byKey(const Key('editor-preview-top')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PagePreviewScreen), findsOneWidget);
+      expect(find.text('قسم بعنصر'), findsOneWidget);
+    });
+
+    testWidgets('CollectionListScreen leaves both preview slug sets null when reading pages fails', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = _FailGetActiveOnceBackend(
+        failCollections: const {'pages'},
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-host', {
+              'slug': 'host-page',
+              'titleAr': 'صفحة رئيسية للمعاينة',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+          'categories': const [
+            AdminDoc('c-entry', {'slug': 'cat-entry', 'nameAr': 'قسم بعنصر', 'visible': true, 'order': 0}),
+          ],
+          'entries': const [
+            AdminDoc('e-live', {'titleAr': 'عنصر نشط', 'categoryId': 'c-entry', 'visible': true, 'order': 0}),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('pages'), repo: repo, now: () => now),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('صفحة رئيسية للمعاينة'));
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<DocEditor>(find.byType(DocEditor));
+      expect(editor.previewPageSlugs, isNull);
+      expect(editor.previewCategorySlugs, isNull);
     });
   });
 
@@ -891,6 +1413,630 @@ void main() {
         });
       });
     }
+    testWidgets(
+      'failed child recovery stays reachable via persistent Retry button after reload and succeeds on retry',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final deletedAt = DateTime.utc(2026, 12, 20, 12, 0, 0);
+        await CategoryTrashManifestStore(now: () => deletedAt).save(
+          'c1',
+          hiddenEntryIds: const ['e1'],
+          unlinkedPageIds: const ['p1'],
+          deletedAt: deletedAt,
+        );
+
+        final repo = _FailPageSaveDocsFreshOnceBackend(initialCollections: {
+          'categories': [
+            AdminDoc('c1', {
+              'nameAr': 'قسم الرحلات',
+              'slug': 'trips',
+              'visible': false,
+              'order': 0,
+              'deletedAt': deletedAt,
+            }),
+          ],
+          'entries': [
+            AdminDoc('e1', {'titleAr': 'رحلة ١', 'categoryId': 'c1', 'visible': false, 'order': 0}),
+          ],
+          'pages': [
+            AdminDoc('p1', {
+              'titleAr': 'صفحة ١',
+              'slug': 'p1',
+              'placement': PagePlacements.link,
+              'categoryId': '',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+        });
+
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(key: const ValueKey('retry-first'), def: _col('categories'), repo: repo),
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('restore-categories-c1')));
+        await tester.pumpAndSettle();
+
+        // Parent restored & entry restored, page transaction failed -> Retry action shown & manifest retained.
+        expect(isSoftDeleted(repo.collections['categories']!.first.data), isFalse);
+        expect(repo.collections['entries']!.first.data['visible'], isTrue);
+        expect(repo.collections['pages']!.first.data['placement'], PagePlacements.link);
+        expect(find.text('Retry'), findsOneWidget);
+
+        // Simulate full reload: active category card still exposes the persistent Retry recovery button.
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(key: const ValueKey('retry-after-reload'), def: _col('categories'), repo: repo),
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        final retryBtn = find.byKey(const ValueKey('retryCategoryRestore-c1'));
+        expect(retryBtn, findsOneWidget);
+        await tester.tap(retryBtn);
+        await tester.pumpAndSettle();
+
+        expect(repo.collections['pages']!.first.data['placement'], PagePlacements.section);
+        expect(repo.collections['pages']!.first.data['categoryId'], 'c1');
+        expect(find.byKey(const ValueKey('retryCategoryRestore-c1')), findsNothing);
+        final afterRetry = await CategoryTrashManifestStore(now: () => deletedAt).load('c1');
+        expect(afterRetry.hiddenEntryIds, isNull);
+        expect(afterRetry.unlinkedPageIds, isNull);
+      },
+    );
+
+    testWidgets(
+      'stale local manifest from an earlier deletion is ignored on restore and falls back to timestamp heuristic',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final firstDeleteAt = DateTime.utc(2026, 12, 20, 10, 0, 0);
+        final secondDeleteAt = DateTime.utc(2026, 12, 20, 12, 0, 0);
+        // Browser A still holds an old manifest from the first deletion listing e-manual.
+        await CategoryTrashManifestStore(now: () => firstDeleteAt).save(
+          'c1',
+          hiddenEntryIds: const ['e-manual'],
+          unlinkedPageIds: const ['p-old'],
+          deletedAt: firstDeleteAt,
+        );
+
+        final repo = TestAdminBackend(initialCollections: {
+          'categories': [
+            AdminDoc(
+              'c1',
+              {
+                'nameAr': 'قسم الرحلات',
+                'slug': 'trips',
+                'visible': false,
+                'order': 0,
+                'deletedAt': secondDeleteAt,
+                'updatedAt': secondDeleteAt,
+              },
+            ),
+          ],
+          'entries': [
+            // Manually hidden 10 minutes before the second deletion -> must stay hidden!
+            AdminDoc(
+              'e-manual',
+              {
+                'titleAr': 'مخفي يدويًا',
+                'categoryId': 'c1',
+                'visible': false,
+                'order': 0,
+                'updatedAt': secondDeleteAt.subtract(const Duration(minutes: 10)),
+              },
+            ),
+            // Hidden by Browser B's second deletion -> restored via ±5s fallback!
+            AdminDoc(
+              'e-second',
+              {
+                'titleAr': 'مخفي بالحذف الثاني',
+                'categoryId': 'c1',
+                'visible': false,
+                'order': 1,
+                'updatedAt': secondDeleteAt,
+              },
+            ),
+          ],
+          'pages': [
+            AdminDoc('p-old', {
+              'titleAr': 'صفحة قديمة',
+              'slug': 'p-old',
+              'placement': PagePlacements.link,
+              'categoryId': '',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+        });
+
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(def: _col('categories'), repo: repo),
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('restore-categories-c1')));
+        await tester.pumpAndSettle();
+
+        final entriesById = {for (final e in repo.collections['entries']!) e.id: e.data};
+        expect(entriesById['e-manual']!['visible'], isFalse);
+        expect(entriesById['e-second']!['visible'], isTrue);
+        expect(repo.collections['pages']!.first.data['placement'], PagePlacements.link);
+      },
+    );
+
+    testWidgets(
+      'page reassigned concurrently during parent category restore is not overwritten by atomic saveDocsFresh',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final deletedAt = DateTime.utc(2026, 12, 20, 12, 0, 0);
+        await CategoryTrashManifestStore(now: () => deletedAt).save(
+          'c1',
+          hiddenEntryIds: const [],
+          unlinkedPageIds: const ['p-raced'],
+          deletedAt: deletedAt,
+        );
+
+        final repo = _ReassignPageDuringParentRestoreBackend(initialCollections: {
+          'categories': [
+            AdminDoc('c1', {
+              'nameAr': 'قسم الرحلات',
+              'slug': 'trips',
+              'visible': false,
+              'order': 0,
+              'deletedAt': deletedAt,
+            }),
+          ],
+          'entries': const [],
+          'pages': [
+            AdminDoc('p-raced', {
+              'titleAr': 'صفحة متنافسة',
+              'slug': 'p-raced',
+              'placement': PagePlacements.link,
+              'categoryId': '',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+        });
+
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(def: _col('categories'), repo: repo),
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('restore-categories-c1')));
+        await tester.pumpAndSettle();
+
+        // Concurrent reassignment to c-other during parent restore must win.
+        expect(repo.collections['pages']!.first.data['placement'], PagePlacements.section);
+        expect(repo.collections['pages']!.first.data['categoryId'], 'c-other');
+      },
+    );
+  });
+
+  group('Gate admin Open on site on schedule, non-empty section, and feature toggles', () {
+    test('itemPublicPathFor gates pages on schedule and customPages toggle, and categories on non-empty and customSections toggle', () {
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      final pagesDef = _col('pages');
+      final catsDef = _col('categories');
+      final meetingsDef = _col('meetings');
+      final facilitiesDef = _col('facilities');
+      const allOn = FeatureSettings();
+      const pagesOff = FeatureSettings(sections: {Sections.customPages: false});
+      const sectionsOff = FeatureSettings(sections: {Sections.customSections: false});
+
+      final results = {
+        'pageFuture': itemPublicPathFor(
+          pagesDef,
+          'p-future',
+          {'slug': 'future-page', 'visible': true, 'startsAt': now.add(const Duration(hours: 2))},
+          english: false,
+          features: allOn,
+          nowUtc: now,
+        ),
+        'pageExpired': itemPublicPathFor(
+          pagesDef,
+          'p-expired',
+          {'slug': 'expired-page', 'visible': true, 'endsAt': now.subtract(const Duration(minutes: 1))},
+          english: false,
+          features: allOn,
+          nowUtc: now,
+        ),
+        'pageActiveAr': itemPublicPathFor(
+          pagesDef,
+          'p-active',
+          {
+            'slug': 'active-page',
+            'visible': true,
+            'startsAt': now.subtract(const Duration(hours: 1)),
+            'endsAt': now.add(const Duration(hours: 1)),
+          },
+          english: false,
+          features: allOn,
+          nowUtc: now,
+        ),
+        'pageActiveEn': itemPublicPathFor(
+          pagesDef,
+          'p-active',
+          {
+            'slug': 'active-page',
+            'visible': true,
+            'startsAt': now.subtract(const Duration(hours: 1)),
+            'endsAt': now.add(const Duration(hours: 1)),
+          },
+          english: true,
+          features: allOn,
+          nowUtc: now,
+        ),
+        'pageToggleOff': itemPublicPathFor(
+          pagesDef,
+          'p-active',
+          {'slug': 'active-page', 'visible': true},
+          english: false,
+          features: pagesOff,
+          nowUtc: now,
+        ),
+        'catEmpty': itemPublicPathFor(
+          catsDef,
+          'c-empty',
+          {'slug': 'empty-sec', 'visible': true},
+          english: false,
+          features: allOn,
+          isEmptyCategory: true,
+          nowUtc: now,
+        ),
+        'catNonEmptyAr': itemPublicPathFor(
+          catsDef,
+          'c-live',
+          {'slug': 'live-sec', 'visible': true},
+          english: false,
+          features: allOn,
+          isEmptyCategory: false,
+          nowUtc: now,
+        ),
+        'catNonEmptyEn': itemPublicPathFor(
+          catsDef,
+          'c-live',
+          {'slug': 'live-sec', 'visible': true},
+          english: true,
+          features: allOn,
+          isEmptyCategory: false,
+          nowUtc: now,
+        ),
+        'catToggleOff': itemPublicPathFor(
+          catsDef,
+          'c-live',
+          {'slug': 'live-sec', 'visible': true},
+          english: false,
+          features: sectionsOff,
+          isEmptyCategory: false,
+          nowUtc: now,
+        ),
+        'builtInMeeting': itemPublicPathFor(
+          meetingsDef,
+          'm1',
+          const {'detailsEnabled': true},
+          english: true,
+          features: pagesOff,
+          isEmptyCategory: true,
+          nowUtc: now,
+        ),
+        'builtInFacility': itemPublicPathFor(
+          facilitiesDef,
+          'f1',
+          const {'detailsEnabled': true, 'descAr': 'وصف'},
+          english: false,
+          features: sectionsOff,
+          nowUtc: now,
+        ),
+      };
+
+      expect(results, {
+        'pageFuture': null,
+        'pageExpired': null,
+        'pageActiveAr': '/page/active-page',
+        'pageActiveEn': '/page/active-page?lang=en',
+        'pageToggleOff': null,
+        'catEmpty': null,
+        'catNonEmptyAr': '/section/live-sec',
+        'catNonEmptyEn': '/section/live-sec?lang=en',
+        'catToggleOff': null,
+        'builtInMeeting': '/church-education/m1?lang=en',
+        'builtInFacility': '/public-services/f1',
+      });
+    });
+
+    testWidgets('pages list hides Open on site for scheduled/expired pages while keeping in-editor Preview accessible',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      final repo = TestAdminBackend(initialCollections: {
+        'pages': [
+          AdminDoc('p-active', {
+            'titleAr': 'صفحة نشطة',
+            'slug': 'active-page',
+            'visible': true,
+            'startsAt': now.subtract(const Duration(hours: 1)),
+            'endsAt': now.add(const Duration(hours: 1)),
+            'order': 0,
+          }),
+          AdminDoc('p-future', {
+            'titleAr': 'صفحة مجدولة',
+            'slug': 'future-page',
+            'visible': true,
+            'startsAt': now.add(const Duration(days: 2)),
+            'blocks': [const PageBlock(type: BlockTypes.paragraph, textAr: 'محتوى مجدول').encode()],
+            'order': 1,
+          }),
+          AdminDoc('p-expired', {
+            'titleAr': 'صفحة منتهية',
+            'slug': 'expired-page',
+            'visible': true,
+            'endsAt': now.subtract(const Duration(hours: 2)),
+            'order': 2,
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('pages'), repo: repo, now: () => now),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect({
+        'activeHasOpen': find.byKey(const ValueKey('openItem-p-active')).evaluate().isNotEmpty,
+        'futureHasOpen': find.byKey(const ValueKey('openItem-p-future')).evaluate().isNotEmpty,
+        'expiredHasOpen': find.byKey(const ValueKey('openItem-p-expired')).evaluate().isNotEmpty,
+      }, {
+        'activeHasOpen': true,
+        'futureHasOpen': false,
+        'expiredHasOpen': false,
+      });
+
+      // Tapping the future-scheduled page still opens DocEditor and exposes in-editor Preview.
+      await tester.tap(find.text('صفحة مجدولة'));
+      await tester.pumpAndSettle();
+
+      final previewBtn = find.text(adminStrings['previewPage']![1]);
+      expect(previewBtn, findsAtLeastNWidgets(1));
+      await tester.ensureVisible(previewBtn.first);
+      await tester.tap(previewBtn.first);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PagePreviewScreen), findsOneWidget);
+      expect(find.byKey(const Key('preview-scheduled-badge')), findsOneWidget);
+    });
+
+    testWidgets('pages list hides Open on site when customPages section toggle is disabled', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      final repo = TestAdminBackend(
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-live', {
+              'titleAr': 'صفحة متاحة',
+              'slug': 'live-page',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+        },
+        initialDocs: {
+          'settings/features': {
+            'sections': {Sections.customPages: false},
+          },
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('pages'), repo: repo, now: () => now),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('openItem-p-live')), findsNothing);
+    });
+
+    testWidgets('categories list hides Open on site for empty sections and when customSections toggle is disabled',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': const [
+          AdminDoc('c-nonempty', {'nameAr': 'قسم به عناصر', 'slug': 'has-items', 'visible': true, 'order': 0}),
+          AdminDoc('c-empty', {'nameAr': 'قسم فارغ', 'slug': 'empty-sec', 'visible': true, 'order': 1}),
+        ],
+        'entries': const [
+          AdminDoc('e1', {'titleAr': 'عنصر ظاهر', 'categoryId': 'c-nonempty', 'visible': true, 'order': 0}),
+        ],
+        'pages': const [],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('categories'), repo: repo, now: () => now),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect({
+        'nonEmptyHasOpen': find.byKey(const ValueKey('openItem-c-nonempty')).evaluate().isNotEmpty,
+        'emptyHasOpen': find.byKey(const ValueKey('openItem-c-empty')).evaluate().isNotEmpty,
+      }, {
+        'nonEmptyHasOpen': true,
+        'emptyHasOpen': false,
+      });
+
+      // Now disable Sections.customSections -> even the non-empty section hides Open on site.
+      final repoDisabled = TestAdminBackend(
+        initialCollections: repo.collections,
+        initialDocs: {
+          'settings/features': {
+            'sections': {Sections.customSections: false},
+          },
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(
+          key: const ValueKey('cats-disabled'),
+          def: _col('categories'),
+          repo: repoDisabled,
+          now: () => now,
+        ),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('openItem-c-nonempty')), findsNothing);
+      expect(find.byKey(const ValueKey('openItem-c-empty')), findsNothing);
+    });
+
+    testWidgets(
+        'categories list does not hide Open on site when entries snapshot is truncated, and hides empty sections after loading all items',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      // 200 entries fill the initial _activeLimit for c-first; c-late's only live
+      // entry is the 201st doc and falls outside the initial snapshot.
+      final entries = [
+        for (var i = 0; i < 200; i++)
+          AdminDoc('e-$i', {'titleAr': 'عنصر $i', 'categoryId': 'c-first', 'visible': true, 'order': i}),
+        const AdminDoc('e-200', {'titleAr': 'عنصر متأخر', 'categoryId': 'c-late', 'visible': true, 'order': 200}),
+      ];
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': const [
+          AdminDoc('c-first', {'nameAr': 'قسم أول', 'slug': 'first-sec', 'visible': true, 'order': 0}),
+          AdminDoc('c-late', {'nameAr': 'قسم لاحق', 'slug': 'late-sec', 'visible': true, 'order': 1}),
+          AdminDoc('c-empty', {'nameAr': 'قسم فارغ', 'slug': 'empty-sec', 'visible': true, 'order': 2}),
+        ],
+        'entries': entries,
+        'pages': const [],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('categories'), repo: repo, now: () => now),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // While entries are truncated at 200, c-late must NOT lose Open on site.
+      expect(find.byKey(const ValueKey('openItem-c-late'), skipOffstage: false), findsOneWidget);
+      expect(find.byKey(const Key('collection-load-more'), skipOffstage: false), findsOneWidget);
+
+      // Load more -> _activeLimit becomes 400, so all 201 entries are loaded.
+      final loadMore = find.byKey(const Key('collection-load-more'));
+      await tester.dragUntilVisible(loadMore, find.byType(CustomScrollView).first, const Offset(0, -1200));
+      await tester.tap(loadMore);
+      await tester.pumpAndSettle();
+
+      // Now child snapshots are complete: c-late keeps Open on site, c-empty hides it.
+      expect(find.byKey(const ValueKey('openItem-c-late'), skipOffstage: false), findsOneWidget);
+      expect(find.byKey(const ValueKey('openItem-c-empty'), skipOffstage: false), findsNothing);
+    });
+
+    testWidgets(
+        'categories list does not hide Open on site when pages snapshot is truncated and customPages is enabled, but still hides empty categories when customPages is disabled',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      final pages = [
+        for (var i = 0; i < 200; i++)
+          AdminDoc('p-$i', {
+            'titleAr': 'صفحة $i',
+            'slug': 'page-$i',
+            'placement': PagePlacements.section,
+            'categoryId': 'c-first',
+            'visible': true,
+            'order': i,
+          }),
+        const AdminDoc('p-200', {
+          'titleAr': 'صفحة لاحقة',
+          'slug': 'late-page',
+          'placement': PagePlacements.section,
+          'categoryId': 'c-late',
+          'visible': true,
+          'order': 200,
+        }),
+      ];
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': const [
+          AdminDoc('c-first', {'nameAr': 'قسم أول', 'slug': 'first-sec', 'visible': true, 'order': 0}),
+          AdminDoc('c-late', {'nameAr': 'قسم لاحق', 'slug': 'late-sec', 'visible': true, 'order': 1}),
+          AdminDoc('c-empty', {'nameAr': 'قسم فارغ', 'slug': 'empty-sec', 'visible': true, 'order': 2}),
+        ],
+        'entries': const [],
+        'pages': pages,
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('categories'), repo: repo, now: () => now),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Pages snapshot is truncated at 200 while customPages is enabled -> keep Open on site for c-late.
+      expect(find.byKey(const ValueKey('openItem-c-late'), skipOffstage: false), findsOneWidget);
+
+      // With customPages disabled, pages cannot populate a category and entries (0 < 200)
+      // are complete, so c-empty is definitively empty and hides Open on site.
+      final repoPagesOff = TestAdminBackend(
+        initialCollections: repo.collections,
+        initialDocs: {
+          'settings/features': {
+            'sections': {Sections.customPages: false},
+          },
+        },
+      );
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(
+          key: const ValueKey('cats-pages-off-truncated'),
+          def: _col('categories'),
+          repo: repoPagesOff,
+          now: () => now,
+        ),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('openItem-c-empty'), skipOffstage: false), findsNothing);
+    });
   });
 }
 
@@ -906,5 +2052,53 @@ class _FailOnSecondBatchBackend extends TestAdminBackend {
   }) async {
     if (++_batchCalls == 2) throw StateError('chunk 2 failed');
     return super.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
+  }
+}
+
+class _FailPageSaveDocsFreshOnceBackend extends TestAdminBackend {
+  _FailPageSaveDocsFreshOnceBackend({super.initialCollections});
+  bool _failedOnce = false;
+
+  @override
+  Future<void> saveDocsFresh(
+    List<String> paths,
+    Map<String, Map<String, dynamic>> Function(Map<String, Map<String, dynamic>?> current) plan,
+  ) async {
+    if (!_failedOnce && paths.any((p) => p.startsWith('pages/'))) {
+      _failedOnce = true;
+      throw StateError('page transaction failed');
+    }
+    return super.saveDocsFresh(paths, plan);
+  }
+}
+
+class _ReassignPageDuringParentRestoreBackend extends TestAdminBackend {
+  _ReassignPageDuringParentRestoreBackend({super.initialCollections});
+
+  @override
+  Future<void> update(String collection, String id, Map<String, dynamic> data) async {
+    await super.update(collection, id, data);
+    if (collection == 'categories' && id == 'c1' && data['deletedAt'] == null) {
+      // Simulate another admin assigning p-raced to c-other while parent restore commits.
+      collections['pages']!.first.data['placement'] = PagePlacements.section;
+      collections['pages']!.first.data['categoryId'] = 'c-other';
+    }
+  }
+}
+
+class _FailGetActiveOnceBackend extends TestAdminBackend {
+  _FailGetActiveOnceBackend({
+    super.initialCollections,
+    required this.failCollections,
+  });
+
+  final Set<String> failCollections;
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) async {
+    if (failCollections.contains(collection)) {
+      throw StateError('$collection read failed');
+    }
+    return super.getActiveOnce(collection);
   }
 }

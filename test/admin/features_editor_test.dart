@@ -1,8 +1,11 @@
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
 import 'package:church_portal/ui/admin/appearance_editor.dart';
 import 'package:church_portal/ui/admin/banner_editor.dart';
@@ -29,6 +32,8 @@ void main() {
       final meetingsSwitch = find.descendant(
           of: find.byKey(const ValueKey('section-meetings')), matching: find.byType(Switch));
       await tester.tap(meetingsSwitch);
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('features-heroTitleEn')), 'Christmas times are out');
       await tester.pump();
       await tester.tap(find.byKey(const Key('features-save')));
@@ -75,6 +80,8 @@ void main() {
       });
       await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesEditor(initial: initial, onSave: (f) async => saved = f))));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
+      await tester.pumpAndSettle();
       for (final p in CustomizablePages.all) {
         expect(find.byKey(ValueKey('page-$p')), findsOneWidget, reason: p);
       }
@@ -116,6 +123,8 @@ void main() {
       final initial = FeatureSettings.defaults.copyWith(pageHeaders: {'contact': PageCustom(introEn: 'x' * 1501)});
       await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesEditor(initial: initial, onSave: (f) async => saved = f))));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
       expect(page('contact', 'introEn').hitTestable(), findsNothing);
       await tester.tap(find.byKey(const ValueKey('features-heroMotion')));
       await tester.pump();
@@ -143,6 +152,8 @@ void main() {
       FeatureSettings? saved;
       final initial = FeatureSettings.defaults.copyWith(footer: const FooterConfig(showSocials: false, noteEn: 'Old'));
       await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesEditor(initial: initial, onSave: (f) async => saved = f))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
       await tester.pumpAndSettle();
       Switch sw(String k) => tester.widget<Switch>(
           find.descendant(of: find.byKey(ValueKey('footer-$k')), matching: find.byType(Switch)));
@@ -263,6 +274,10 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(saved!.homeOrder.indexOf('banner'), 1);
       // PR #12: an open page-header row and the footer card reflow too.
+      final pagesTab = find.byKey(const ValueKey('features-tab-pages'));
+      await tester.ensureVisible(pagesTab);
+      await tester.tap(pagesTab);
+      await tester.pumpAndSettle();
       final pageRow = find.byKey(const ValueKey('page-education'));
       await tester.scrollUntilVisible(pageRow, 300, scrollable: find.byType(Scrollable).first);
       await tester.ensureVisible(pageRow);
@@ -301,4 +316,384 @@ void main() {
       expect(find.byKey(const Key('imageUploadBtn')), findsOneWidget);
     });
   });
+
+  group('BannerScreen & BannerEditor live visibility parity', () {
+    testWidgets('BannerScreen picker excludes scheduled/expired pages and empty custom categories', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = TestAdminBackend(
+        initialDocs: const {
+          'settings/features': {'bannerEnabled': true, 'bannerAr': 'إعلان'},
+        },
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-live', {
+              'slug': 'live-page',
+              'titleAr': 'صفحة نشطة',
+              'titleEn': 'Live Page',
+              'visible': true,
+              'startsAt': now.subtract(const Duration(hours: 1)),
+              'endsAt': now.add(const Duration(hours: 1)),
+            }),
+            AdminDoc('p-future', {
+              'slug': 'future-page',
+              'titleAr': 'صفحة مجدولة',
+              'titleEn': 'Future Page',
+              'visible': true,
+              'startsAt': now.add(const Duration(hours: 2)),
+            }),
+            AdminDoc('p-expired', {
+              'slug': 'expired-page',
+              'titleAr': 'صفحة منتهية',
+              'titleEn': 'Expired Page',
+              'visible': true,
+              'endsAt': now.subtract(const Duration(minutes: 1)),
+            }),
+            const AdminDoc('p-hidden', {
+              'slug': 'hidden-page',
+              'titleAr': 'صفحة مخفية',
+              'titleEn': 'Hidden Page',
+              'visible': false,
+            }),
+            const AdminDoc('p-sec-live', {
+              'slug': 'sec-live-page',
+              'titleAr': 'صفحة قسم',
+              'titleEn': 'Section Page',
+              'placement': PagePlacements.section,
+              'categoryId': 'c-with-page',
+              'visible': true,
+            }),
+          ],
+          'categories': const [
+            AdminDoc('c-empty', {'slug': 'empty-cat', 'nameAr': 'قسم فارغ', 'nameEn': 'Empty Cat', 'visible': true}),
+            AdminDoc('c-exp-only', {
+              'slug': 'expired-only-cat',
+              'nameAr': 'قسم بعنصر منتهي',
+              'nameEn': 'Expired Entry Cat',
+              'visible': true,
+            }),
+            AdminDoc('c-with-entry', {
+              'slug': 'cat-with-entry',
+              'nameAr': 'قسم بعنصر نشط',
+              'nameEn': 'Cat With Entry',
+              'visible': true,
+            }),
+            AdminDoc('c-with-page', {
+              'slug': 'cat-with-page',
+              'nameAr': 'قسم بصفحة نشطة',
+              'nameEn': 'Cat With Page',
+              'visible': true,
+            }),
+          ],
+          'entries': [
+            AdminDoc('e-live', {
+              'titleAr': 'عنصر نشط',
+              'categoryId': 'c-with-entry',
+              'visible': true,
+              'startsAt': now.subtract(const Duration(hours: 1)),
+              'endsAt': now.add(const Duration(hours: 1)),
+            }),
+            AdminDoc('e-expired', {
+              'titleAr': 'عنصر منتهي',
+              'categoryId': 'c-exp-only',
+              'visible': true,
+              'endsAt': now.subtract(const Duration(hours: 1)),
+            }),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        Scaffold(body: BannerScreen(repo: repo, now: () => now)),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('linkPick-bannerLink')));
+      await tester.pumpAndSettle();
+
+      expect({
+        'livePage': find.byKey(const ValueKey('linkTarget-/page/live-page')).evaluate().isNotEmpty,
+        'futurePage': find.byKey(const ValueKey('linkTarget-/page/future-page')).evaluate().isNotEmpty,
+        'expiredPage': find.byKey(const ValueKey('linkTarget-/page/expired-page')).evaluate().isNotEmpty,
+        'hiddenPage': find.byKey(const ValueKey('linkTarget-/page/hidden-page')).evaluate().isNotEmpty,
+        'emptyCat': find.byKey(const ValueKey('linkTarget-/section/empty-cat')).evaluate().isNotEmpty,
+        'expiredOnlyCat': find.byKey(const ValueKey('linkTarget-/section/expired-only-cat')).evaluate().isNotEmpty,
+        'catWithEntry': find.byKey(const ValueKey('linkTarget-/section/cat-with-entry')).evaluate().isNotEmpty,
+        'catWithPage': find.byKey(const ValueKey('linkTarget-/section/cat-with-page')).evaluate().isNotEmpty,
+      }, {
+        'livePage': true,
+        'futurePage': false,
+        'expiredPage': false,
+        'hiddenPage': false,
+        'emptyCat': false,
+        'expiredOnlyCat': false,
+        'catWithEntry': true,
+        'catWithPage': true,
+      });
+    });
+
+    testWidgets('BannerScreen warns on hidden/expired page or empty section link while keeping saved link editable',
+        (tester) async {
+      registerAdminStrings();
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = TestAdminBackend(
+        initialDocs: const {
+          'settings/features': {
+            'bannerEnabled': true,
+            'bannerAr': 'إعلان هام',
+            'bannerLink': '/page/expired-page',
+          },
+        },
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-live', {'slug': 'live-page', 'titleAr': 'صفحة نشطة', 'visible': true}),
+            AdminDoc('p-expired', {
+              'slug': 'expired-page',
+              'titleAr': 'صفحة منتهية',
+              'visible': true,
+              'endsAt': now.subtract(const Duration(hours: 1)),
+            }),
+            const AdminDoc('p-hidden', {'slug': 'hidden-page', 'titleAr': 'صفحة مخفية', 'visible': false}),
+          ],
+          'categories': const [
+            AdminDoc('c-empty', {'slug': 'empty-sec', 'nameAr': 'قسم فارغ', 'visible': true}),
+            AdminDoc('c-live', {'slug': 'live-sec', 'nameAr': 'قسم نشط', 'visible': true}),
+          ],
+          'entries': const [
+            AdminDoc('e-live', {'titleAr': 'عنصر', 'categoryId': 'c-live', 'visible': true}),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        Scaffold(body: BannerScreen(repo: repo, now: () => now)),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Saved expired page link remains intact in the field and triggers inline warning.
+      final linkField = find.byKey(const ValueKey('features-bannerLink'));
+      expect(tester.widget<TextFormField>(linkField).controller?.text, '/page/expired-page');
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
+      expect(find.text(adminStrings['bannerLinkUnavailablePage']![1]), findsOneWidget);
+
+      // Hidden page link also triggers the page unavailable warning.
+      await tester.enterText(linkField, '/page/hidden-page');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
+      expect(find.text(adminStrings['bannerLinkUnavailablePage']![1]), findsOneWidget);
+
+      // Empty custom section triggers the section unavailable warning.
+      await tester.enterText(linkField, '/section/empty-sec');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
+      expect(find.text(adminStrings['bannerLinkUnavailableSection']![1]), findsOneWidget);
+
+      // Live custom page and non-empty custom section clear the warning.
+      await tester.enterText(linkField, '/page/live-page');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsNothing);
+
+      await tester.enterText(linkField, '/section/live-sec');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsNothing);
+    });
+
+    testWidgets('BannerScreen avoids false-positive section warning when reading entries fails', (tester) async {
+      registerAdminStrings();
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = _FailGetActiveOnceBackend(
+        failCollections: const {'entries'},
+        initialDocs: const {
+          'settings/features': {
+            'bannerEnabled': true,
+            'bannerAr': 'إعلان هام',
+            'bannerLink': '/section/live-sec',
+          },
+        },
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-expired', {
+              'slug': 'expired-page',
+              'titleAr': 'صفحة منتهية',
+              'visible': true,
+              'endsAt': now.subtract(const Duration(hours: 1)),
+            }),
+          ],
+          'categories': const [
+            AdminDoc('c-live', {'slug': 'live-sec', 'nameAr': 'قسم نشط', 'visible': true}),
+          ],
+          'entries': const [
+            AdminDoc('e-live', {'titleAr': 'عنصر', 'categoryId': 'c-live', 'visible': true}),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        Scaffold(body: BannerScreen(repo: repo, now: () => now)),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Entries read failed -> category availability is unknown, so no false-positive warning.
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsNothing);
+
+      // Pages read still succeeded -> expired page link still warns.
+      final linkField = find.byKey(const ValueKey('features-bannerLink'));
+      await tester.enterText(linkField, '/page/expired-page');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
+      expect(find.text(adminStrings['bannerLinkUnavailablePage']![1]), findsOneWidget);
+    });
+
+    testWidgets(
+      'BannerEditor normalizes bare host/BiDi bannerLink, rejects >500 normalized URL, warns on hidden/empty WA targets, and uses l10n learnMore',
+      (tester) async {
+        registerAdminStrings();
+        tester.view.physicalSize = const Size(1200, 3000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        FeatureSettings? saved;
+        await tester.pumpWidget(adminTestApp(
+          locale: const Locale('ar'),
+          Scaffold(
+            body: BannerEditor(
+              initial: FeatureSettings.defaults.copyWith(
+                bannerEnabled: true,
+                bannerAr: 'إعلان',
+                bannerEn: 'Announcement',
+                bannerLink: '/news',
+              ),
+              pageSlugs: const {'live-page'},
+              categorySlugs: const {'live-sec'},
+              onSave: (f) async => saved = f,
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        // Arabic/English preview "Learn more" comes from localized strings even under opposite app locale.
+        expect(
+          find.descendant(of: find.byKey(const ValueKey('banner-mobile-preview')), matching: find.text('اعرف المزيد')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('banner-preview-lang-en')));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: find.byKey(const ValueKey('banner-mobile-preview')), matching: find.text('Learn more')),
+          findsOneWidget,
+        );
+
+        // Overlong bare-host URL (497 raw -> 505 normalized > 500) must fail validation and block Save.
+        final linkField = find.byKey(const ValueKey('features-bannerLink'));
+        final overlongBare = 'example.com/${'a' * 485}';
+        expect(overlongBare.length, 497);
+        await tester.enterText(linkField, overlongBare);
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('features-save')));
+        await tester.pumpAndSettle();
+        expect(saved, isNull);
+
+        // BiDi-wrapped hidden custom page triggers both inline unavailable warning and WhatsApp pre-share warning.
+        await tester.enterText(linkField, '\u200E/page/hidden-page\u200F');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('banner-copy-whatsapp')));
+        await tester.pumpAndSettle();
+        expect(find.text(adminStrings['bannerWaWarnDisabledRoute']![0]), findsOneWidget);
+        await tester.tap(find.byKey(const Key('wa-sheet-close-btn')));
+        await tester.pumpAndSettle();
+
+        // Bare host with BiDi marks normalizes cleanly on save.
+        await tester.enterText(linkField, '\u200Eexample.com/events\u200F');
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('features-save')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(saved?.bannerLink, 'https://example.com/events');
+      },
+    );
+
+    testWidgets(
+      'FeaturesEditor normalizes bare host/BiDi heroImageUrl, preserves media/ path, and rejects >500 normalized URL',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 9000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        String? savedHero;
+        await tester.pumpWidget(adminTestApp(
+          FeaturesEditor(
+            initial: FeatureSettings.defaults,
+            initialHeroImageUrl: '',
+            onSave: (_) async {},
+            onSaveHeroImage: (url) async => savedHero = url,
+          ),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+        await tester.pumpAndSettle();
+
+        final heroField = find.byKey(const ValueKey('features-heroImageUrl'));
+        final overlongBare = 'example.com/${'a' * 485}';
+        expect(overlongBare.length, 497);
+        await tester.ensureVisible(heroField);
+        await tester.enterText(heroField, overlongBare);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('features-save')));
+        await tester.pumpAndSettle();
+        expect(savedHero, isNull);
+
+        await tester.ensureVisible(heroField);
+        await tester.enterText(heroField, '\u200Eexample.com/hero.jpg\u200F');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('features-save')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(savedHero, 'https://example.com/hero.jpg');
+
+        await tester.ensureVisible(heroField);
+        await tester.enterText(heroField, '\u200Emedia/hero-1\u200F');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('features-save')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(savedHero, '/media/hero-1');
+      },
+    );
+  });
+}
+
+class _FailGetActiveOnceBackend extends TestAdminBackend {
+  _FailGetActiveOnceBackend({
+    super.initialDocs,
+    super.initialCollections,
+    required this.failCollections,
+  });
+
+  final Set<String> failCollections;
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) async {
+    if (failCollections.contains(collection)) {
+      throw StateError('$collection read failed');
+    }
+    return super.getActiveOnce(collection);
+  }
 }

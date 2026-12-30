@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:church_portal/core/install_env.dart';
@@ -513,6 +514,9 @@ void main() {
       });
       final overrides = <Override>[
         repositoryProvider.overrideWithValue(SeedRepository(seed)),
+        settingsProvider.overrideWithValue(
+          const AsyncData(ChurchSettings(nameAr: 'كنيسة مكسيموس ودوماديوس العصافرة', nameEn: 'St. Maximus', addressAr: '', addressEn: '')),
+        ),
         nowProvider.overrideWithValue(AsyncData(now)),
         featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings.defaults)),
         customPagesProvider.overrideWithValue(const AsyncData(<CustomPage>[])),
@@ -531,13 +535,59 @@ void main() {
       final waText = Uri.parse(launched.last).queryParameters['text']!;
       expect(waText, contains('تنويه مواعيد قداسات الأسبوع'));
       expect(waText, contains('7:00'));
+      expect(waText, contains('كنيسة مكسيموس ودوماديوس العصافرة'));
       expect(waText, endsWith('$kCanonicalOrigin/mass-schedule'));
 
-      // Secondary share button copies to clipboard.
+      // Secondary share button copies to clipboard with parish branding.
       await tester.tap(find.byKey(const ValueKey('newsShare-n1')));
       await tester.pumpAndSettle();
       expect(copied, hasLength(1));
+      expect(copied.single, contains('كنيسة مكسيموس ودوماديوس العصافرة'));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('MassSchedulePage scheduleWhatsappShare updates parishName when settingsProvider emits later',
+        (tester) async {
+      final launched = _captureLaunchedUrls(tester);
+      final settingsCtrl = StreamController<ChurchSettings>.broadcast();
+      addTearDown(settingsCtrl.close);
+      final now = CairoTime.at(2026, 11, 15, 10 * 60);
+      final overrides = <Override>[
+        repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+        liturgiesProvider.overrideWithValue(
+          const AsyncData([
+            Liturgy(
+              id: 'm1',
+              type: 'mass',
+              nameAr: 'القداس الأول',
+              nameEn: 'First Liturgy',
+              weekday: 7,
+              start: '07:00',
+              end: '09:00',
+            ),
+          ]),
+        ),
+        seasonsProvider.overrideWithValue(const AsyncData(<Season>[])),
+        nowProvider.overrideWithValue(AsyncData(now)),
+        settingsProvider.overrideWith(() => HydratedStreamNotifier<ChurchSettings>.fromStream((_) => settingsCtrl.stream)),
+        featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings.defaults)),
+        customPagesProvider.overrideWithValue(const AsyncData(<CustomPage>[])),
+      ];
+
+      await tester.pumpWidget(_rtlTestApp(const MassSchedulePage(), overrides: overrides));
+      await tester.pumpAndSettle();
+
+      const updatedParish = 'كنيسة القديسين مكسيموس ودوماديوس بالعصافرة';
+      settingsCtrl.add(const ChurchSettings(nameAr: updatedParish, nameEn: 'St. Maximus', addressAr: '', addressEn: ''));
+      await tester.pumpAndSettle();
+
+      final headerWa = find.byKey(const Key('scheduleWhatsappShare'));
+      await tester.ensureVisible(headerWa);
+      await tester.pumpAndSettle();
+      await tester.tap(headerWa);
+      await tester.pump();
+      expect(launched, hasLength(1));
+      expect(Uri.parse(launched.last).queryParameters['text'], contains(updatedParish));
     });
   });
 }

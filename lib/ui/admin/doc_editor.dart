@@ -12,19 +12,29 @@ import '../../data/error_reporting.dart';
 import '../../data/image_processing.dart';
 import '../../data/media_repository.dart';
 import '../../domain/admin_serialization.dart';
+import '../../domain/admin_visibility.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/assistant_settings.dart'
     show
         AssistantFaq,
         AssistantLimits,
+        assistantStarterFaqTemplates,
         assistantTonePresets,
         countNonEmptyLines,
         formatAssistantInstructions,
         parseAssistantInstructions;
-import '../../domain/bidi.dart' show stripBidiMarks;
+import '../../domain/bidi.dart' show formatWesternBidi, ltrIsolate, stripBidiMarks;
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
-    show BlockTypes, CustomPage, ListStyles, PageBlock, PageDonationData, PagePlacements, listBlockMaxItems;
+    show
+        BlockTypes,
+        CustomPage,
+        ListStyles,
+        PageBlock,
+        PageDonationData,
+        PagePlacements,
+        listBlockMaxItems,
+        pageDataHasDonationBlock;
 import '../../domain/donations.dart'
     show
         DonationMethod,
@@ -33,7 +43,7 @@ import '../../domain/donations.dart'
         validateDonationMethodIban,
         validateDonationMethodRow,
         validateDonationMethodValue;
-import '../../domain/features.dart' show FeatureSettings;
+import '../../domain/features.dart' show FeatureSettings, Sections;
 import '../../domain/item_detail.dart' show facilityHasDetailContent;
 import '../../domain/media.dart';
 import '../../domain/models.dart';
@@ -44,12 +54,18 @@ import '../../domain/season_preset.dart';
 import '../../domain/season_schedule_templates.dart';
 import '../../domain/time_format.dart';
 import '../../domain/today.dart' show DayEvent;
+import '../widgets/common.dart' show localDigits;
 import '../widgets/item_image.dart';
 import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
+import 'admin_form_draft.dart' show AdminDraftRestoreBanner;
+import 'admin_schedule_boundaries.dart'
+    show SeasonPresetBoundaryTimer, nextPageScheduleBoundaryUtc;
 import 'admin_schema.dart';
 import 'admin_strings.dart';
+import 'admin_validation_feedback.dart';
 import 'admin_validators.dart';
+import 'admin_visibility_ui.dart';
 import 'alert_editor_helpers.dart';
 import 'block_editors.dart';
 import 'confirm_named.dart';
@@ -128,6 +144,15 @@ class DocEditor extends StatefulWidget {
   /// currently shown stored data) before the save diff, confirmation, writes
   /// and revision capture, so side-effect keys travel with the save itself.
   final Map<String, dynamic> Function(Map<String, dynamic> data, Map<String, dynamic>? stored)? transformSaveData;
+
+  /// Optional callback producing additional [SaveDiffRow] entries for
+  /// side-effect mutations (such as keys added by [transformSaveData]) shown
+  /// in the save-confirmation dialog before writing.
+  final List<SaveDiffRow> Function(
+    BuildContext context,
+    Map<String, dynamic>? stored,
+    Map<String, dynamic> transformedData,
+  )? extraSaveDiffRows;
 
   /// Optional live stream of this existing document so edits made elsewhere
   /// surface the "updated elsewhere" banner with a reload action.
@@ -211,6 +236,16 @@ class DocEditor extends StatefulWidget {
   final Set<String>? previewPageSlugs;
   final Set<String>? previewCategorySlugs;
 
+  /// Optional map from category ID to whether that category currently has
+  /// visible public content (`true`), is confirmed empty (`false`), or is
+  /// unknown because child snapshots were capped (`null`).
+  final Map<String, bool?>? categoryHasContentById;
+
+  /// IDs of custom categories that are currently hidden (or soft-deleted) so
+  /// entries and section-placed pages can warn when their parent category is
+  /// hidden without issuing extra Firestore reads.
+  final Set<String> hiddenCategoryIds;
+
   /// Optional clock override for deterministic Season Workspace tests.
   final DateTime Function()? now;
 
@@ -239,6 +274,7 @@ class DocEditor extends StatefulWidget {
     this.onSaveFresh,
     this.onSaveFreshBatch,
     this.transformSaveData,
+    this.extraSaveDiffRows,
     this.watchDoc,
     this.data,
     this.docId,
@@ -266,6 +302,8 @@ class DocEditor extends StatefulWidget {
     this.features = const FeatureSettings(),
     this.previewPageSlugs,
     this.previewCategorySlugs,
+    this.categoryHasContentById,
+    this.hiddenCategoryIds = const {},
     this.now,
     this.onClean,
     this.header,
@@ -372,16 +410,19 @@ class DocEditorState extends State<DocEditor> {
   final Set<String> _wsCustomized = {};
   TextEditingController? _wsLiveUrl;
   String _wsInitialLiveUrl = '';
+  String _lastWsLiveUrlText = '';
   String? _wsLiveUrlError;
   List<SeasonPrayerDraft> _wsProgramInitial = const [];
   List<SeasonPrayerDraft> _wsProgramDrafts = const [];
+  final Map<String, List<SeasonPrayerDraft>> _wsCommittedPrograms = {};
   bool _wsProgramManualEdit = false;
   bool _wsProgramAutoUnrebased = false;
   String? _wsProgramError;
   final GlobalKey _wsProgramPanelKey = GlobalKey();
+  final GlobalKey _wsBehaviorPanelKey = GlobalKey();
 
   bool get _isSeasonWorkspace => widget.def?.name == 'seasons' && widget.repo != null;
-  DateTime _wsNow() => (widget.now ?? DateTime.now)();
+  DateTime _wsNow() => widget.now != null ? CairoTime.fromInstant(widget.now!()) : CairoTime.now();
 
   bool get isNew => widget.data == null;
 
@@ -418,6 +459,7 @@ class DocEditorState extends State<DocEditor> {
     final rev = _revision;
     if (rev == null || rev.isEmpty || widget.repo == null) return false;
     if (rev.ownerOnly && !widget.isOwner) return false;
+    if (_hasLockedDonationBlock) return false;
     if (rev.docPath == 'settings/features') {
       final allowed = {
         for (final f in widget.fields) f.key,
@@ -514,7 +556,9 @@ class DocEditorState extends State<DocEditor> {
       }
       _setupAutoSlug();
       _setupLiturgyValidityListener();
-      _initSeasonWorkspace();
+      _initSeasonWorkspace(
+        restoredReplacesRegular: data['replacesRegular'] is bool ? data['replacesRegular'] as bool : null,
+      );
       _initialValues = collect();
       if (!isNew && widget.def?.name == 'liturgies') {
         for (final k in const ['validFrom', 'validUntil']) {
@@ -538,6 +582,7 @@ class DocEditorState extends State<DocEditor> {
       _remoteSub = widget.watchDoc!().listen(_onRemoteDoc, onError: (_) {});
     }
     _bindFeaturesWatch();
+    _syncPageScheduleBoundaryTimer();
     _initDraftAutosave();
     if (_persisted && widget.docExists && widget.repo != null && _revisionTarget != null) {
       _loadRevision();
@@ -568,12 +613,71 @@ class DocEditorState extends State<DocEditor> {
     if (draft != null) _pendingDraft = draft;
   }
 
+  Map<String, dynamic>? _collectSeasonWorkspaceDraft() {
+    if (!_isSeasonWorkspace) return null;
+    return <String, dynamic>{
+      'programDrafts': [for (final d in _wsProgramDrafts) d.toDraftMap()],
+      'options': _wsOptions.toList(),
+      'customized': _wsCustomized.toList(),
+      'programManualEdit': _wsProgramManualEdit,
+      'liveUrl': _wsLiveUrl?.text ?? '',
+    };
+  }
+
+  void _applyRestoredSeasonWorkspace(Map<String, dynamic>? ws) {
+    if (!_isSeasonWorkspace || ws == null) return;
+    _initializing = true;
+    try {
+      final rawDrafts = ws['programDrafts'];
+      if (rawDrafts is List) {
+        _wsProgramDrafts = [
+          for (final item in rawDrafts)
+            if (item is Map) SeasonPrayerDraft.fromDraftMap(Map<String, dynamic>.from(item)),
+        ];
+        _wsProgramError = null;
+      }
+      final rawOptions = ws['options'];
+      if (rawOptions is List) {
+        _wsOptions = {
+          for (final opt in rawOptions)
+            if (opt is String && PresetOption.all.contains(opt)) opt,
+        };
+        _values['replacesRegular'] = _wsOptions.contains(PresetOption.replaceRegular);
+      }
+      final rawCustomized = ws['customized'];
+      if (rawCustomized is List) {
+        _wsCustomized
+          ..clear()
+          ..addAll(rawCustomized.whereType<String>().where(PresetOption.all.contains));
+      }
+      final manualEdit = ws['programManualEdit'];
+      if (manualEdit is bool) {
+        _wsProgramManualEdit = manualEdit;
+        if (manualEdit) _wsProgramAutoUnrebased = false;
+      }
+      final liveUrl = ws['liveUrl'];
+      if (liveUrl is String) {
+        (_wsLiveUrl ??= _ctrl('')).text = liveUrl;
+        _lastWsLiveUrlText = liveUrl;
+        _wsLiveUrlError = null;
+      }
+    } finally {
+      _initializing = false;
+    }
+  }
+
   void _rekeyDraftToCreatedId(String newId) {
     final uid = _draftUid;
     final col = _draftCollection;
     if (uid == null || uid.isEmpty || col.isEmpty) return;
     _draftStore.clearDraft(uid, col, widget.docId);
-    _draftStore.saveDraft(uid: uid, collection: col, docId: newId, values: collect());
+    _draftStore.saveDraft(
+      uid: uid,
+      collection: col,
+      docId: newId,
+      values: collect(),
+      workspace: _collectSeasonWorkspaceDraft(),
+    );
   }
 
   void _revalidatePendingDraft(Map<String, dynamic> docValues) {
@@ -590,15 +694,22 @@ class DocEditorState extends State<DocEditor> {
 
   void _flushDraftNow() {
     if (!mounted || !_hasInitialValues || _saving) return;
+    if (_pendingDraft != null) return;
     final uid = _draftUid;
     final col = _draftCollection;
     if (uid == null || uid.isEmpty || col.isEmpty) return;
     final docId = _draftDocId;
     if (!_dirty) {
-      if (_pendingDraft == null) _draftStore.clearDraft(uid, col, docId);
+      _draftStore.clearDraft(uid, col, docId);
       return;
     }
-    _draftStore.saveDraft(uid: uid, collection: col, docId: docId, values: collect());
+    _draftStore.saveDraft(
+      uid: uid,
+      collection: col,
+      docId: docId,
+      values: collect(),
+      workspace: _collectSeasonWorkspaceDraft(),
+    );
   }
 
   void _clearCurrentDraft() {
@@ -623,10 +734,21 @@ class DocEditorState extends State<DocEditor> {
     }
     final baseline = Map<String, dynamic>.of(_initialValues);
     final rawTimeBefore = Map<String, String>.of(_rawInitialTimeText);
+    final wsInitialOptionsBefore = Set<String>.of(_wsInitialOptions);
+    final wsInitialLiveUrlBefore = _wsInitialLiveUrl;
+    final wsProgramInitialBefore = List<SeasonPrayerDraft>.of(_wsProgramInitial);
     final merged = <String, dynamic>{...baseline, ...draft.values};
     _pendingDraft = null;
     _reloadFromData(merged);
     _initialValues = baseline;
+    if (_isSeasonWorkspace) {
+      _wsInitialOptions = wsInitialOptionsBefore;
+      _wsInitialLiveUrl = wsInitialLiveUrlBefore;
+      if (draft.workspace?['programDrafts'] is List) {
+        _wsProgramInitial = wsProgramInitialBefore;
+      }
+      _applyRestoredSeasonWorkspace(draft.workspace);
+    }
     _rawInitialTimeText
       ..clear()
       ..addAll(rawTimeBefore);
@@ -642,16 +764,20 @@ class DocEditorState extends State<DocEditor> {
       }
     }
     setState(() => _dirty = _computeDirty);
+    _syncPageScheduleBoundaryTimer();
+    if (_dirty) _scheduleDraftSave();
   }
 
   void _discardPendingDraft() {
     _clearCurrentDraft();
     setState(() {});
+    if (_dirty) _flushDraftNow();
   }
 
   void _bindFeaturesWatch() {
     _featuresSub?.cancel();
     _liveFeatures = widget.features;
+    _syncPresetBoundaryTimer();
     final repo = widget.repo;
     if (repo == null) return;
     _featuresSub = repo.watchDoc('settings/features').listen(
@@ -661,9 +787,42 @@ class DocEditorState extends State<DocEditor> {
         if (!sameValue(_liveFeatures.toMap(), next.toMap()) ||
             !sameValue(_liveFeatures.seasonPreset?.toMap(), next.seasonPreset?.toMap())) {
           setState(() => _liveFeatures = next);
+          _syncPresetBoundaryTimer();
         }
       },
       onError: (_) {},
+    );
+  }
+
+  late final SeasonPresetBoundaryTimer _presetBoundaryTimer = SeasonPresetBoundaryTimer(
+    onBoundary: () {
+      if (!mounted) return;
+      setState(() {});
+      _syncPresetBoundaryTimer();
+    },
+  );
+
+  void _syncPresetBoundaryTimer() {
+    _presetBoundaryTimer.sync(_liveFeatures.seasonPreset, _wsNow().toUtc());
+  }
+
+  late final SeasonPresetBoundaryTimer _pageScheduleBoundaryTimer = SeasonPresetBoundaryTimer(
+    onBoundary: () {
+      if (!mounted) return;
+      setState(() => _lastCanCopyWhatsApp = _canCopyWhatsApp);
+      _syncPageScheduleBoundaryTimer();
+    },
+  );
+
+  void _syncPageScheduleBoundaryTimer() {
+    if (widget.def?.name != 'pages') {
+      _pageScheduleBoundaryTimer.cancel();
+      return;
+    }
+    final nowUtc = _wsNow().toUtc();
+    _pageScheduleBoundaryTimer.syncTarget(
+      nextPageScheduleBoundaryUtc(collect(), nowUtc),
+      nowUtc,
     );
   }
 
@@ -726,7 +885,7 @@ class DocEditorState extends State<DocEditor> {
     final changed = !sameTimestamp(latest.updatedAt, _shown?.updatedAt) ||
         (latest.updatedAt == null && _shown?.updatedAt == null && !sameValue(latest.data, _shown?.data));
     if (!changed) return;
-    final echo = _shown != null && isEchoOfEditor(_shown!.data, latest.data, collect());
+    final echo = _shown != null && isEchoOfEditor(_shown!.data, latest.data, collectForEcho(stored: _shown!.data));
     if (!_dirty && !_saving || echo) {
       _shown = latest;
       if (!_saving) _loadedUpdatedAt = latest.updatedAt;
@@ -770,6 +929,19 @@ class DocEditorState extends State<DocEditor> {
         g.alt.dispose();
       }
     }
+    _wsLiveUrl?.dispose();
+    _wsLiveUrl = null;
+    _wsCustomized.clear();
+    _wsOptions = {};
+    _wsInitialOptions = {};
+    _wsInitialLiveUrl = '';
+    _lastWsLiveUrlText = '';
+    _wsLiveUrlError = null;
+    _wsProgramInitial = const [];
+    _wsProgramDrafts = const [];
+    _wsProgramManualEdit = false;
+    _wsProgramAutoUnrebased = false;
+    _wsProgramError = null;
     _text.clear();
     _values.clear();
     _rows.clear();
@@ -801,10 +973,14 @@ class DocEditorState extends State<DocEditor> {
           _rawInitialTimeText[f.key] = raw;
         }
       }
+      _initSeasonWorkspace(
+        restoredReplacesRegular: data['replacesRegular'] is bool ? data['replacesRegular'] as bool : null,
+      );
     } finally {
       _initializing = false;
     }
     setState(() => _dirty = false);
+    _syncPageScheduleBoundaryTimer();
     if (refreshRevision && _persisted && widget.docExists && widget.repo != null && _revisionTarget != null) {
       _loadRevision();
     }
@@ -815,6 +991,17 @@ class DocEditorState extends State<DocEditor> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.englishEnabled != widget.englishEnabled && _showErrorSummary) {
       _syncErrorSummaryAfterChange();
+    }
+    if (oldWidget.repo != widget.repo) {
+      _bindFeaturesWatch();
+    } else if (widget.repo == null && oldWidget.features != widget.features) {
+      _liveFeatures = widget.features;
+      _syncPresetBoundaryTimer();
+    } else if (oldWidget.now != widget.now) {
+      _syncPresetBoundaryTimer();
+    }
+    if (oldWidget.now != widget.now || oldWidget.def?.name != widget.def?.name) {
+      _syncPageScheduleBoundaryTimer();
     }
   }
 
@@ -848,15 +1035,26 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
-  void _initSeasonWorkspace() {
+  void _initSeasonWorkspace({bool? restoredReplacesRegular}) {
     if (!_isSeasonWorkspace) return;
     final key = '${_values['key'] ?? ''}';
     final existing = _liveFeatures.seasonPreset;
-    final own = existing != null && widget.docId != null && existing.seasonId == widget.docId ? existing : null;
-    if (isNew) {
+    final id = _effectiveDocId;
+    final own = existing != null && id != null && existing.seasonId == id ? existing : null;
+    if (isNew && !_persisted) {
       final theme = _liveFeatures.occasions.themeForSeason(key);
       _wsOptions = PresetRequest.workspaceDefaultsFor(key, seasonTheme: theme);
-      _values['replacesRegular'] = _wsOptions.contains(PresetOption.replaceRegular);
+      if (restoredReplacesRegular != null) {
+        _values['replacesRegular'] = restoredReplacesRegular;
+        if (restoredReplacesRegular) {
+          _wsOptions.add(PresetOption.replaceRegular);
+        } else {
+          _wsOptions.remove(PresetOption.replaceRegular);
+        }
+        _wsCustomized.add(PresetOption.replaceRegular);
+      } else {
+        _values['replacesRegular'] = _wsOptions.contains(PresetOption.replaceRegular);
+      }
       _wsInitialLiveUrl = '';
     } else {
       final isInactiveDraft = _values['active'] != true && own == null;
@@ -873,7 +1071,10 @@ class DocEditorState extends State<DocEditor> {
       _wsCustomized.addAll(PresetOption.all);
     }
     _wsInitialOptions = Set.of(_wsOptions);
+    _wsLiveUrl?.dispose();
     _wsLiveUrl = _ctrl(_wsInitialLiveUrl);
+    _lastWsLiveUrlText = _wsInitialLiveUrl;
+    _wsLiveUrlError = null;
     _loadSeasonProgramDrafts(key);
   }
 
@@ -886,8 +1087,14 @@ class DocEditorState extends State<DocEditor> {
       _wsProgramError = null;
       return;
     }
-    final loaded = [for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] == trimmed) SeasonPrayerDraft.fromDoc(d.id, d.data)]..sort((a, b) => a.order.compareTo(b.order));
-    if (isNew && loaded.isNotEmpty) {
+    final committed = _wsCommittedPrograms[trimmed];
+    final loaded = committed != null
+        ? List<SeasonPrayerDraft>.of(committed)
+        : ([
+            for (final d in widget.linkedServices)
+              if (!isSoftDeleted(d.data) && d.data['seasonKey'] == trimmed) SeasonPrayerDraft.fromDoc(d.id, d.data),
+          ]..sort((a, b) => a.order.compareTo(b.order)));
+    if (isNew && !_persisted && loaded.isNotEmpty) {
       final draft = _draftSeason(collect());
       final res = rebaseSeasonDraftsToWindow(loaded, SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt, fallbackAnchor: _wsNow()));
       _wsProgramInitial = const [];
@@ -909,8 +1116,22 @@ class DocEditorState extends State<DocEditor> {
     _loadSeasonProgramDrafts(key);
   }
 
-  List<Liturgy> _effectivePrayerCandidates(String key) {
-    if (!_isSeasonWorkspace) return [for (final s in widget.linkedServices) if (!isSoftDeleted(s.data)) Liturgy.fromMap(s.id, s.data)];
+  List<Liturgy> _effectivePrayerCandidates(String key, {bool useStagedProgram = true}) {
+    if (!_isSeasonWorkspace || !useStagedProgram) {
+      final trimmed = key.trim();
+      final committed = _wsCommittedPrograms[trimmed];
+      if (committed != null) {
+        final sampleIds = {for (final s in widget.linkedServices) if (s.data['sample'] == true) s.id};
+        return [
+          for (var i = 0; i < committed.length; i++)
+            Liturgy.fromMap(committed[i].docId ?? committed[i].uid, {
+              ...committed[i].toFirestoreMap(SeasonWriteContext(seasonKey: trimmed, order: (i + 1) * 10, isCreate: committed[i].docId == null)),
+              if (committed[i].sample || sampleIds.contains(committed[i].docId)) 'sample': true,
+            }),
+        ];
+      }
+      return [for (final s in widget.linkedServices) if (!isSoftDeleted(s.data)) Liturgy.fromMap(s.id, s.data)];
+    }
     final sampleIds = {for (final s in widget.linkedServices) if (s.data['sample'] == true) s.id};
     return [for (var i = 0; i < _wsProgramDrafts.length; i++) Liturgy.fromMap(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, {..._wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: key, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null)), if (_wsProgramDrafts[i].sample || sampleIds.contains(_wsProgramDrafts[i].docId)) 'sample': true})];
   }
@@ -920,10 +1141,25 @@ class DocEditorState extends State<DocEditor> {
     if (trimmed.isEmpty) {
       return [for (final d in widget.linkedServices) if (!isSoftDeleted(d.data)) d];
     }
+    final keyChanged = !isNew && _persisted && trimmed != '${_initialValues['key'] ?? ''}'.trim();
+    final programIds = {for (final p in [..._wsProgramInitial, ..._wsProgramDrafts]) if (p.docId != null) p.docId!};
+    bool replacedByDraft(AdminDoc d) => d.data['seasonKey'] == trimmed && (!keyChanged || programIds.contains(d.id));
     return [
-      for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] != trimmed) d,
+      for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && !replacedByDraft(d)) d,
       for (var i = 0; i < _wsProgramDrafts.length; i++) AdminDoc(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, _wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: trimmed, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null))),
     ];
+  }
+
+  /// Services already filed under [key] (committed cache or linked docs) that
+  /// are not part of [moved], so a key move never hides them.
+  List<SeasonPrayerDraft> _destinationProgramsExcluding(String key, List<SeasonPrayerDraft> moved) {
+    final movedIds = {for (final p in moved) if (p.docId != null) p.docId!};
+    final existing = _wsCommittedPrograms[key] ??
+        [
+          for (final d in widget.linkedServices)
+            if (!isSoftDeleted(d.data) && d.data['seasonKey'] == key) SeasonPrayerDraft.fromDoc(d.id, d.data),
+        ];
+    return [for (final p in existing) if (p.docId == null || !movedIds.contains(p.docId)) p];
   }
 
   void _applySeasonWorkspaceDefaults(String key) {
@@ -963,54 +1199,214 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
-  DateTime? _workspaceLiveEnd(Season season) {
+  List<Liturgy> _moveLiveEndCandidates(String key) {
+    final trimmed = key.trim();
+    final staged = _effectivePrayerCandidates(trimmed, useStagedProgram: true);
+    final stagedIds = {for (final l in staged) l.id};
+    final existingDest = [
+      for (final l in _effectivePrayerCandidates(trimmed, useStagedProgram: false))
+        if (l.seasonKey == trimmed && !stagedIds.contains(l.id)) l,
+    ];
+    return [...existingDest, ...staged];
+  }
+
+  DateTime? _workspaceLiveEnd(
+    Season season, {
+    bool useStagedProgram = true,
+    bool includeExistingDestinationServices = false,
+  }) {
     if ((_wsLiveUrl?.text.trim() ?? '').isEmpty) return null;
-    final liturgies = [for (final d in _stagedSeasonServices(season.key)) Liturgy.fromMap(d.id, d.data)];
+    final liturgies = !useStagedProgram
+        ? _effectivePrayerCandidates(season.key, useStagedProgram: false)
+        : includeExistingDestinationServices
+            ? _moveLiveEndCandidates(season.key)
+            : [for (final d in _stagedSeasonServices(season.key)) Liturgy.fromMap(d.id, d.data)];
     return presetLiveEnd(season: season, liturgies: liturgies, now: _wsNow());
   }
 
   Future<void> _restoreSeasonPreset() => _actionGuard.runExclusive(() async {
         final id = _effectiveDocId;
         if (id == null || widget.repo == null || _saving) return;
-        setState(() => _saving = true);
+        final preset = _liveFeatures.seasonPreset;
+        final isStaged = preset != null && preset.seasonId == id && preset.isStaged;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            key: const Key('ws-restore-preset-dialog'),
+            title: Text(ctx.tr(isStaged ? 'wsClearStagedPresetConfirmTitle' : 'presetRestoreConfirmTitle')),
+            content: Text(ctx.tr(isStaged ? 'wsClearStagedPresetConfirmBody' : 'wsRestoreConfirmBody')),
+            actions: [
+              TextButton(
+                key: const Key('ws-restore-preset-cancel'),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(ctx.tr('cancel')),
+              ),
+              FilledButton(
+                key: const Key('ws-restore-preset-confirm'),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(ctx.tr(isStaged ? 'wsClearStagedPreset' : 'presetRestore')),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final isAr = context.isAr;
+        setState(() {
+          _saving = true;
+          _saveError = null;
+        });
         try {
-          await restoreSeasonWorkspacePreset(widget.repo!, id);
+          final res = await restoreSeasonWorkspacePresetFresh(widget.repo!, id, previousUpdatedAt: _loadedUpdatedAt);
+          final restored = res.restoredSeason;
           if (!mounted) return;
-          setState(() {
-            _wsOptions.removeWhere((o) => o != PresetOption.replaceRegular);
+          _initializing = true;
+          try {
+            if (restored.containsKey('active')) {
+              _values['active'] = restored['active'] == true;
+            }
+            if (restored.containsKey('replacesRegular')) {
+              _values['replacesRegular'] = restored['replacesRegular'] == true;
+            }
+            for (final k in const ['attachmentUrl', 'attachmentLabelAr', 'attachmentLabelEn']) {
+              if (restored.containsKey(k)) {
+                final v = '${restored[k] ?? ''}';
+                final ctrl = _text[k];
+                if (ctrl != null) {
+                  ctrl.text = v;
+                } else {
+                  _text[k] = _ctrl(v);
+                }
+              }
+            }
+            if (restored.isNotEmpty) {
+              _initialValues = {
+                ..._initialValues,
+                for (final e in restored.entries) e.key: e.value,
+              };
+              if (_shown != null) {
+                _shown = AdminDoc(_shown!.id, {
+                  ..._shown!.data,
+                  ...restored,
+                  if (!res.mismatched && res.updatedAt != null) 'updatedAt': res.updatedAt,
+                });
+              }
+            }
+            if (!res.mismatched && res.updatedAt != null) _loadedUpdatedAt = res.updatedAt;
+            _wsOptions = {
+              if (_values['replacesRegular'] == true) PresetOption.replaceRegular,
+            };
             _wsInitialOptions = Set.of(_wsOptions);
             _wsLiveUrl?.clear();
             _wsInitialLiveUrl = '';
-            _dirty = _computeDirty;
-          });
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr('saved'))));
+            _lastWsLiveUrlText = '';
+            _wsLiveUrlError = null;
+          } finally {
+            _initializing = false;
+          }
+          setState(() => _dirty = _computeDirty);
+          if (!_dirty) widget.onClean?.call();
+          messenger?.showSnackBar(SnackBar(content: Text(context.tr('saved'))));
+        } catch (e) {
+          if (!mounted) return;
+          final errText = context.tr('saveFailed', {'e': formatAdminError(e, isAr: isAr)});
+          messenger?.showSnackBar(SnackBar(content: Text(errText)));
+          setState(() => _saveError = errText);
         } finally {
           if (mounted) setState(() => _saving = false);
         }
       });
 
+  Future<void> _openSeasonProgramWhatsAppShare() => _actionGuard.runExclusive(() async {
+        final now = _wsNow();
+        final latest = collect();
+        final latestDraft = _draftSeason(latest);
+        final key = latestDraft.key.trim();
+        final seasonItems = _isSeasonWorkspace
+            ? _wsProgramDrafts
+            : key.isEmpty
+                ? const <SeasonPrayerDraft>[]
+                : ([
+                    for (final d in widget.linkedServices)
+                      if (!isSoftDeleted(d.data) && d.data['seasonKey'] == key)
+                        SeasonPrayerDraft.fromDoc(d.id, d.data),
+                  ]..sort((a, b) => a.order.compareTo(b.order)));
+        final effectiveFeatures = _effectiveFeatures;
+        final warnings = adminDocShareWarnings(
+          context,
+          (
+            collection: 'seasons',
+            data: latest,
+            features: effectiveFeatures,
+            nowCairo: now,
+            unsaved: _dirty || !_persisted,
+            isHiddenOverride: null,
+            categoryHasContent: null,
+          ),
+        );
+        await showAdminWhatsAppShareSheet(
+          context,
+          features: effectiveFeatures,
+          seasonHeader: SeasonWhatsAppHeader(
+            nameAr: latestDraft.nameAr,
+            nameEn: latestDraft.nameEn,
+            startsAt: latestDraft.startsAt,
+            endsAt: latestDraft.endsAt,
+            summaryAr: '${latest['summaryAr'] ?? ''}',
+            summaryEn: '${latest['summaryEn'] ?? ''}',
+            speakerAr: latestDraft.program.speakerAr,
+            speakerEn: latestDraft.program.speakerEn,
+            topicAr: latestDraft.program.topicAr,
+            topicEn: latestDraft.program.topicEn,
+          ),
+          seasonItems: seasonItems,
+          now: now,
+          options: AdminWhatsAppShareOptions(warnings: warnings),
+        );
+      });
+
+  void _removeSeasonPrayerRow(int index) {
+    if (index < 0 || index >= _wsProgramDrafts.length) return;
+    final prevDrafts = List<SeasonPrayerDraft>.of(_wsProgramDrafts);
+    final prevManualEdit = _wsProgramManualEdit;
+    final prevError = _wsProgramError;
+    final nextDrafts = reindexSeasonDrafts(List<SeasonPrayerDraft>.of(_wsProgramDrafts)..removeAt(index));
+    setState(() {
+      _wsProgramManualEdit = true;
+      _wsProgramDrafts = nextDrafts;
+      _wsProgramError = null;
+      _markFieldEdited(syncErrorSummary: true);
+    });
+    _showRemovalUndoSnack(
+      message: context.tr('spPrayerRemovedUndo'),
+      onUndo: () => setState(() {
+        _wsProgramManualEdit = prevManualEdit;
+        _wsProgramDrafts = prevDrafts;
+        _wsProgramError = prevError;
+        _markFieldEdited(syncErrorSummary: true);
+      }),
+      onDispose: () {},
+    );
+  }
+
   Widget _buildSeasonProgramPanel(BuildContext context) {
-    final draft = _draftSeason(collect());
+    final collected = collect();
+    final draft = _draftSeason(collected);
     return SeasonProgramPanel(
+      key: ValueKey('ws-program-panel-$_resetEpoch'),
       seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
       items: _wsProgramDrafts, busy: _saving || _reverting || _actionGuard.isBusy, errorText: _wsProgramError,
-      onChanged: (next) => setState(() { _wsProgramManualEdit = true; _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
-      onShareWhatsApp: () => showAdminWhatsAppShareSheet(
-        context,
-        features: _liveFeatures,
-        seasonHeader: SeasonWhatsAppHeader(
-          nameAr: draft.nameAr,
-          nameEn: draft.nameEn,
-          startsAt: draft.startsAt,
-          endsAt: draft.endsAt,
-          speakerAr: draft.program.speakerAr,
-          speakerEn: draft.program.speakerEn,
-          topicAr: draft.program.topicAr,
-          topicEn: draft.program.topicEn,
-        ),
-        seasonItems: _wsProgramDrafts,
-        now: _wsNow(),
-      ),
+      onChanged: (next) {
+        _flushPendingUndoDispose(hideSnack: true);
+        setState(() {
+          _wsProgramManualEdit = true;
+          _wsProgramDrafts = next;
+          _wsProgramError = null;
+          _markFieldEdited();
+        });
+      },
+      onRemoveRow: _removeSeasonPrayerRow,
+      onShareWhatsApp: _openSeasonProgramWhatsAppShare,
     );
   }
 
@@ -1024,7 +1420,7 @@ class DocEditorState extends State<DocEditor> {
         options: _wsOptions,
         features: _liveFeatures,
         now: _wsNow(),
-        linkedServiceCount: _wsProgramDrafts.length,
+        linkedServiceCount: _wsProgramDrafts.where((d) => d.visible).length,
         pdfUrlController: _text['attachmentUrl'] ??= _ctrl(''),
         liveUrlController: _wsLiveUrl ??= _ctrl(''),
         busy: _saving || _reverting || _actionGuard.isBusy,
@@ -1038,7 +1434,7 @@ class DocEditorState extends State<DocEditor> {
           _wsOptions.remove(opt);
         }
         if (opt == PresetOption.replaceRegular) _values['replacesRegular'] = val;
-        _dirty = _computeDirty;
+        _markFieldEdited();
       }),
       onRestorePreset: _restoreSeasonPreset,
       onManageSchedule: () => openSeasonWorkspaceSchedule(context, widget.repo!),
@@ -1184,9 +1580,10 @@ class DocEditorState extends State<DocEditor> {
         live != _wsInitialLiveUrl;
   }
 
-  bool _shouldCommitSeasonWorkspace(Map<String, dynamic> payload) =>
+  bool _shouldCommitSeasonWorkspace(Map<String, dynamic> payload, {bool moveServices = false}) =>
       _isSeasonWorkspace &&
       (isNew ||
+          moveServices ||
           _seasonWorkspaceDirty ||
           payload.containsKey('active') ||
           _liveFeatures.seasonPreset?.seasonId == _effectiveDocId);
@@ -1204,12 +1601,20 @@ class DocEditorState extends State<DocEditor> {
       _syncAutoSeasonProgramDates();
       _seasonDraftTick.value++;
     }
+    final curLiveUrl = _wsLiveUrl?.text ?? '';
+    final liveUrlChanged = curLiveUrl != _lastWsLiveUrlText;
+    if (liveUrlChanged) _lastWsLiveUrlText = curLiveUrl;
+    final clearLiveUrlErr = liveUrlChanged && _wsLiveUrlError != null;
     final nextDirty = _computeDirty;
+    if (widget.def?.name == 'pages') {
+      _syncPageScheduleBoundaryTimer();
+    }
     final nextCanCopy = _canCopyWhatsApp;
     if (nextDirty != _dirty ||
         nextCanCopy != _lastCanCopyWhatsApp ||
         _showErrorSummary ||
-        _saveError != null) {
+        _saveError != null ||
+        clearLiveUrlErr) {
       if (_saveError != null) {
         ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
       }
@@ -1218,6 +1623,7 @@ class DocEditorState extends State<DocEditor> {
         _dirty = nextDirty;
         _lastCanCopyWhatsApp = nextCanCopy;
         _saveError = null;
+        if (clearLiveUrlErr) _wsLiveUrlError = null;
         if (_showErrorSummary && _collectErrors().isEmpty) {
           _showErrorSummary = false;
         }
@@ -1227,6 +1633,12 @@ class DocEditorState extends State<DocEditor> {
       }
     }
     _scheduleDraftSave();
+  }
+
+  void _markFieldEdited({bool syncErrorSummary = false}) {
+    _dirty = _computeDirty;
+    _saveError = null;
+    if (syncErrorSummary) _syncErrorSummaryAfterChange();
   }
 
   void _syncErrorSummaryAfterChange() {
@@ -1242,6 +1654,8 @@ class DocEditorState extends State<DocEditor> {
     _flushPendingUndoDispose();
     _remoteSub?.cancel();
     _featuresSub?.cancel();
+    _presetBoundaryTimer.cancel();
+    _pageScheduleBoundaryTimer.cancel();
     _errorFocusTimer?.cancel();
     _draftTimer?.cancel();
     _removeDraftFlush?.call();
@@ -1297,6 +1711,14 @@ class DocEditorState extends State<DocEditor> {
     return _assistantQuotaError(f, raw);
   }
 
+  /// Collected document with [DocEditor.transformSaveData] applied against
+  /// [stored] (defaults to `_shown?.data ?? widget.data`), so echo detection
+  /// matches side-effect keys written by a save transform.
+  Map<String, dynamic> collectForEcho({Map<String, dynamic>? stored}) {
+    final data = collect();
+    return widget.transformSaveData?.call(data, stored ?? _shown?.data ?? widget.data) ?? data;
+  }
+
   /// Collected document (visible for tests).
   Map<String, dynamic> collect() {
     final out = <String, dynamic>{};
@@ -1349,8 +1771,7 @@ class DocEditorState extends State<DocEditor> {
         case FieldType.multiline:
           out[f.key] = _text[f.key]!.text.trim();
         case FieldType.url:
-          final rawUrl = _text[f.key]!.text.trim();
-          out[f.key] = f.allowMediaPath ? normalizeMediaUrlForStorage(rawUrl) : rawUrl;
+          out[f.key] = parseFieldValue(f, _text[f.key]!.text);
         case FieldType.time:
           final cur = _text[f.key]!.text.trim();
           final rawInitial = _rawInitialTimeText[f.key];
@@ -1495,6 +1916,9 @@ class DocEditorState extends State<DocEditor> {
     };
     if (sf.key == 'textAr' && type == BlockTypes.heading) return validateHeadingBlock(rowMap, type);
     if (sf.key == 'textAr' && type == BlockTypes.paragraph) return validateParagraphBlock(rowMap, type);
+    if (sf.key == 'url' && (type == BlockTypes.button || type == BlockTypes.link)) {
+      return validateLinkBlockUrl(row.text['url']?.text);
+    }
     if (sf.key == 'imageUrl' && type == BlockTypes.image) return validateImageBlockUrl(row.text['imageUrl']?.text);
     if (sf.key == 'account' && type == BlockTypes.donation) return validateDonationBlock(rowMap, type);
     return null;
@@ -1593,10 +2017,11 @@ class DocEditorState extends State<DocEditor> {
         margin: EdgeInsets.fromLTRB(16, 0, 16, _dirty ? 80 : 16),
         content: Text(message),
         duration: const Duration(seconds: 6),
+        persist: false,
         action: SnackBarAction(
           label: context.tr('undo'),
           onPressed: () {
-            if (disposed || !mounted) return;
+            if (disposed || !mounted || _saving || _reverting) return;
             restored = true;
             if (identical(_pendingUndoDispose, disposeOnce)) _pendingUndoDispose = null;
             onUndo();
@@ -1828,6 +2253,49 @@ class DocEditorState extends State<DocEditor> {
     });
   }
 
+  bool get _pageIsDonationsSlug =>
+      widget.def?.name == 'pages' &&
+      '${(_shown?.data ?? widget.data)?['slug'] ?? ''}'.trim() == 'donations';
+
+  bool get _pageHasDonationBlock =>
+      widget.def?.name == 'pages' && pageDataHasDonationBlock(_shown?.data ?? widget.data);
+
+  bool get _hasLockedDonationBlock => !widget.isOwner && (_pageHasDonationBlock || _pageIsDonationsSlug);
+
+  bool _isLockedByDonationBlock(FieldDef f) =>
+      _hasLockedDonationBlock && (f.key != 'order' || _pageIsDonationsSlug);
+
+  Widget _donationLockBanner(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: Card(
+        key: const Key('donation-block-owner-lock-banner'),
+        color: context.pal.goldText.withValues(alpha: 0.1),
+        margin: const EdgeInsets.only(bottom: 14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: context.pal.goldText.withValues(alpha: 0.4)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.lock_outline, color: context.pal.goldText, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  context.tr('donationPageOwnerLockBanner'),
+                  style: TextStyle(color: context.pal.ink, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _noticeBanner(BuildContext context, String notice) {
     return Semantics(
       liveRegion: true,
@@ -1865,42 +2333,10 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Widget _draftRestoreBanner(BuildContext context) {
-    return Semantics(
-      liveRegion: true,
-      child: Card(
-        key: const ValueKey('draft-restore-banner'),
-        color: context.pal.goldText.withValues(alpha: 0.1),
-        margin: const EdgeInsets.only(bottom: 14),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: context.pal.goldText.withValues(alpha: 0.45)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Icon(Icons.restore_outlined, color: context.pal.goldText, size: 20),
-              Text(
-                context.tr('draftFoundNotice'),
-                style: TextStyle(color: context.pal.ink, fontWeight: FontWeight.w600),
-              ),
-              FilledButton(
-                key: const ValueKey('draft-restore-btn'),
-                onPressed: _restorePendingDraft,
-                child: Text(context.tr('draftRestore')),
-              ),
-              TextButton(
-                key: const ValueKey('draft-discard-btn'),
-                onPressed: _discardPendingDraft,
-                child: Text(context.tr('draftDiscard')),
-              ),
-            ],
-          ),
-        ),
-      ),
+    return AdminDraftRestoreBanner(
+      enabled: !_saving && !_reverting && !_actionGuard.isBusy,
+      onRestore: _restorePendingDraft,
+      onDiscard: _discardPendingDraft,
     );
   }
 
@@ -1999,14 +2435,18 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
-  void _scrollToSeasonProgramPanel() {
+  void _scrollToPanel(GlobalKey key) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctx = _wsProgramPanelKey.currentContext;
+      final ctx = key.currentContext;
       if (mounted && ctx != null) {
         Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
       }
     });
   }
+
+  void _scrollToSeasonProgramPanel() => _scrollToPanel(_wsProgramPanelKey);
+
+  void _scrollToSeasonBehaviorPanel() => _scrollToPanel(_wsBehaviorPanelKey);
 
   void _applyPrimaryTemplateFromBlock(BuildContext context, Season draft, SeasonScheduleTemplateSpec spec) {
     final generated = spec.build(SeasonTemplateConfig(
@@ -2016,7 +2456,8 @@ class DocEditorState extends State<DocEditor> {
       uidSeed: _wsNow().microsecondsSinceEpoch ^ _wsProgramDrafts.length,
     ));
     if (generated.isEmpty) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr('spNoKiahkWeekends'))));
+      final msgKey = spec.kind == SeasonScheduleTemplateKind.kiahk ? 'spNoKiahkWeekends' : 'spInvalidRange';
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr(msgKey))));
       _scrollToSeasonProgramPanel();
       return;
     }
@@ -2024,8 +2465,7 @@ class DocEditorState extends State<DocEditor> {
       _wsProgramManualEdit = true;
       _wsProgramDrafts = applyScheduleDrafts(_wsProgramDrafts, generated, ScheduleApplyMode.append);
       _wsProgramError = null;
-      _saveError = null;
-      _dirty = _computeDirty;
+      _markFieldEdited();
     });
     _scrollToSeasonProgramPanel();
   }
@@ -2040,6 +2480,7 @@ class DocEditorState extends State<DocEditor> {
       }
     });
     final primary = _isSeasonWorkspace ? primaryTemplateForSeasonKey(draft.key) : null;
+    final hiddenCount = _isSeasonWorkspace ? _wsProgramDrafts.where((d) => !d.visible).length : 0;
     final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -2065,6 +2506,13 @@ class DocEditorState extends State<DocEditor> {
               onPressed: () => Navigator.pop(ctx, 'jump'),
               child: Text(context.tr('seasonZeroPrayersJumpProgram')),
             ),
+          if (hiddenCount > 0)
+            FilledButton.tonalIcon(
+              key: const Key('seasonZeroPrayersUnhide'),
+              icon: const Icon(Icons.visibility_rounded, size: 18),
+              onPressed: () => Navigator.pop(ctx, 'unhide'),
+              label: Text(context.tr('seasonZeroPrayersUnhide', {'n': localDigits(context, '$hiddenCount')})),
+            ),
           if (primary != null)
             FilledButton.icon(
               key: const Key('seasonZeroPrayersApplyTemplate'),
@@ -2076,7 +2524,18 @@ class DocEditorState extends State<DocEditor> {
       ),
     );
     if (!context.mounted) return;
-    if (action == 'template' && primary != null) {
+    if (action == 'unhide') {
+      setState(() {
+        _wsProgramManualEdit = true;
+        _wsProgramDrafts = [
+          for (final d in _wsProgramDrafts)
+            d.visible ? d : d.withPatch(const SeasonPrayerPatch(visible: true)),
+        ];
+        _wsProgramError = null;
+        _markFieldEdited();
+      });
+      _scrollToSeasonProgramPanel();
+    } else if (action == 'template' && primary != null) {
       _applyPrimaryTemplateFromBlock(context, draft, primary);
     } else if (action == 'jump') {
       _scrollToSeasonProgramPanel();
@@ -2120,6 +2579,22 @@ class DocEditorState extends State<DocEditor> {
         context,
         key: const Key('liturgy-overlap-warning'),
         message: context.tr('liturgyOverlapWarning', {'names': _joinOverlapDocNames(context, overlapping)}),
+      );
+
+  Widget _liturgyOverlapBannerSection(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([
+          for (final k in const ['start', 'end', 'date', 'validFrom', 'validUntil'])
+            if (_text[k] != null) _text[k]!,
+        ]),
+        builder: (context, _) {
+          final overlapping = overlappingLiturgies(
+            collect(),
+            existingDocs: widget.existingDocs,
+            docId: widget.docId,
+          );
+          if (overlapping.isEmpty) return const SizedBox.shrink();
+          return _liturgyOverlapWarningBanner(context, overlapping);
+        },
       );
 
   static const _facilityContentTextKeys = [
@@ -2167,70 +2642,21 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Widget _errorSummaryCard(BuildContext context, List<_FieldErrorEntry> errors) {
-    final n = errors.length;
-    final title = switch (n) {
-      1 => context.tr('errSummaryOne'),
-      2 => context.tr('errSummaryTwo'),
-      >= 3 && <= 10 => context.tr('errSummaryFew', {'n': '$n'}),
-      _ => context.tr('errSummaryMany', {'n': '$n'}),
-    };
-    return Semantics(
-      liveRegion: true,
-      child: Card(
-        key: const Key('editor-error-summary'),
-        color: context.pal.alert.withValues(alpha: 0.08),
-        margin: const EdgeInsets.only(bottom: 14),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: context.pal.alert.withValues(alpha: 0.5)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.error_outline, color: context.pal.alert, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              for (final e in errors)
-                InkWell(
-                  key: ValueKey('error-summary-${e.id}'),
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => _focusErrorEntry(e),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                    child: Row(
-                      children: [
-                        Icon(Icons.arrow_forward_rounded, size: 16, color: context.pal.alert),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            e.label,
-                            style: TextStyle(
-                              color: context.pal.ink,
-                              fontWeight: FontWeight.w600,
-                              decoration: TextDecoration.underline,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
+    final byId = <String, _FieldErrorEntry>{for (final e in errors) e.id: e};
+    return AdminErrorSummaryBanner(
+      errors: [
+        for (final e in errors)
+          AdminFormErrorItem(
+            id: e.id,
+            label: e.label,
+            targetKey: e.fieldKey,
+            focusNode: e.focusNode,
           ),
-        ),
-      ),
+      ],
+      onSelect: (item) {
+        final entry = byId[item.id];
+        if (entry != null) _focusErrorEntry(entry);
+      },
     );
   }
 
@@ -2273,6 +2699,7 @@ class DocEditorState extends State<DocEditor> {
       }
       return false;
     }
+    _flushPendingUndoDispose(hideSnack: true);
     var data = collect();
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (_hasAssistantFaqs && '${data['instructions'] ?? ''}'.length > AssistantLimits.instructionsMax) {
@@ -2300,21 +2727,7 @@ class DocEditorState extends State<DocEditor> {
       });
       return false;
     }
-    if (_isSeasonWorkspace) {
-      final live = _wsLiveUrl?.text.trim() ?? '';
-      if (live.isNotEmpty &&
-          presetProblem(PresetRequest(options: const {PresetOption.live}, liveUrl: live), _draftSeason(data)) == 'liveUrl') {
-        setState(() => _wsLiveUrlError = context.tr('invalidUrl'));
-        return false;
-      }
-      if (_wsLiveUrlError != null) setState(() => _wsLiveUrlError = null);
-      final progErr = validateSeasonProgram(_wsProgramDrafts);
-      if (progErr != null) {
-        setState(() => _wsProgramError = context.tr(progErr.errorKey, {'row': '${progErr.rowIndex + 1}'}));
-        return false;
-      }
-      if (_wsProgramError != null) setState(() => _wsProgramError = null);
-    }
+    if (!_validateSeasonWorkspaceForSave(data, messenger)) return false;
     // Payload-aware transform (e.g. Today clearing a staged live copy): run
     // it before the payload diff, the confirmation and revision capture
     // below, so the editor itself carries the transformed data from now on.
@@ -2326,14 +2739,7 @@ class DocEditorState extends State<DocEditor> {
     bool willPop() => widget.popOnSave && (route?.isCurrent ?? false);
     ScaffoldMessengerState? targetMessenger() =>
         (willPop() && (widget.popMessenger?.mounted ?? false)) ? widget.popMessenger : messenger;
-    // Existing docs: write only what changed (merge), never stale values.
-    var payload = _persisted ? changedFields(_initialValues, data) : data;
-    if (!widget.isOwner) {
-      final ownerKeys = {for (final f in widget.fields) if (f.ownerOnly) f.key};
-      if (ownerKeys.isNotEmpty) {
-        payload = {for (final e in payload.entries) if (!ownerKeys.contains(e.key)) e.key: e.value};
-      }
-    }
+    var payload = _prepareFilteredSavePayload(data);
     // A new document does not write an unset image style (ADR-023): missing
     // already means "section default", and rules that predate the field
     // keep accepting the save.
@@ -2345,6 +2751,182 @@ class DocEditorState extends State<DocEditor> {
       if (willPop()) nav.pop();
       return true;
     }
+
+    final moveChoice = await _resolveSeasonKeyMoveChoice(data, isNew: isNew);
+    if (moveChoice == null || !mounted) return false;
+    if (!await _confirmStandardSaveDiff(storedBeforeSave: storedBeforeSave, data: data) || !mounted) {
+      return false;
+    }
+    if (!await _confirmSeasonPauseAndGuardrails(data, keptOldServices: moveChoice.keptOldServices) || !mounted) {
+      return false;
+    }
+
+    setState(() => _saving = true);
+    final pendingBefore = Map<String, EncodedImage>.of(_pending);
+    final valuesBefore = {for (final f in _imageFields) f.key: _values[f.key]};
+    final galleryUploads = <_GalleryEntry, EncodedImage>{};
+    final uploaded = <String>[];
+    final uploadedWithoutInitialRef = <String>[];
+    final initialRefPath = _effectiveDocPath;
+    final initialBefore = _initialValues;
+    final baseline = _saveBaseline ??= _initialValues;
+    final baselineIds = extractDocMediaIds(baseline);
+    final preAttachedRefs = <String>{};
+    final attachedInSave = <String>{};
+    final wasPersisted = _persisted && widget.docExists;
+    final priorRev = _revision;
+    try {
+      await _uploadPendingSaveMedia(
+        data: data,
+        pendingBefore: pendingBefore,
+        baselineIds: baselineIds,
+        initialCommittedIds: extractDocMediaIds(initialBefore),
+        initialRefPath: initialRefPath,
+        preAttachedRefs: preAttachedRefs,
+        attachedInSave: attachedInSave,
+        uploaded: uploaded,
+        uploadedWithoutInitialRef: uploadedWithoutInitialRef,
+        galleryUploads: galleryUploads,
+      );
+      if (uploaded.isNotEmpty) {
+        data = collect();
+        data = widget.transformSaveData?.call(data, _shown?.data ?? widget.data) ?? data;
+        payload = _persisted ? changedFields(_initialValues, data) : data;
+      }
+
+      Future<void> attachRefs() => _attachCommittedMediaRefs(
+            uploaded: uploaded,
+            uploadedWithoutInitialRef: uploadedWithoutInitialRef,
+            baselineIds: baselineIds,
+            attachedInSave: attachedInSave,
+          );
+
+      final candidateRev = wasPersisted ? _buildCandidateRevision(baseline, data, storedBeforeSave) : null;
+      // Accepted 1-snapshot-per-doc residual (#160): non-owners cannot
+      // overwrite an existing ownerOnly revision so the owner's rollback stays intact.
+      final canWriteRev = candidateRev != null &&
+          (widget.isOwner || (!candidateRev.ownerOnly && priorRev?.ownerOnly != true));
+
+      final commitOutcome = await _commitDocOrWorkspaceSave(
+        data: data,
+        payload: payload,
+        moveChoice: moveChoice,
+        canWriteRev: canWriteRev,
+        candidateRev: candidateRev,
+        priorRev: priorRev,
+        attachCommittedChunkRefs: attachRefs,
+        targetMessenger: targetMessenger,
+      );
+
+      if (_isSeasonWorkspace && moveChoice.keptOldServices && !widget.popOnSave) {
+        _loadSeasonProgramDrafts(moveChoice.newSeasonKey);
+      }
+      _initialValues = data;
+      // Advance the shown snapshot to what was actually saved (including any
+      // transform side-effect keys), so echo detection and the next save's
+      // transform see the new values instead of resurrecting the old ones.
+      _shown = AdminDoc(
+        _shown?.id ?? _effectiveDocId ?? '',
+        {...?_shown?.data, ...data, if (_loadedUpdatedAt != null) 'updatedAt': _loadedUpdatedAt},
+      );
+      _remoteStale = commitOutcome.remoteMismatched;
+      for (final f in widget.fields) {
+        if (f.type == FieldType.time && data[f.key] is String) {
+          _rawInitialTimeText[f.key] = (data[f.key] as String).trim();
+        }
+      }
+      final activeRevAfterSave = await _syncRevisionAfterSave(
+        revSavedInBatch: commitOutcome.revSavedInBatch,
+        remoteMismatched: commitOutcome.remoteMismatched,
+        skipFreshCheck: commitOutcome.skipFreshCheck,
+        canWriteRev: canWriteRev,
+        candidateRev: candidateRev,
+        initialRev: commitOutcome.activeRevAfterSave,
+      );
+      await _finalizeSavedMediaRefs(
+        data: data,
+        baseline: baseline,
+        initialBefore: initialBefore,
+        priorRev: priorRev,
+        activeRevAfterSave: activeRevAfterSave,
+        attachCommittedChunkRefs: attachRefs,
+      );
+      _saveBaseline = null;
+      _clearCurrentDraft();
+      targetMessenger()?.showSnackBar(SnackBar(content: Text(savedMsg)));
+      if (!mounted) return true;
+      _completeSuccessfulSaveState();
+      if (willPop()) nav.pop();
+      return true;
+    } catch (e) {
+      _rollbackFailedSaveMedia(
+        e,
+        pendingBefore: pendingBefore,
+        valuesBefore: valuesBefore,
+        galleryUploads: galleryUploads,
+        uploaded: uploaded,
+        preAttachedRefs: preAttachedRefs,
+        baselineIds: baselineIds,
+        initialRefPath: initialRefPath,
+        messenger: messenger,
+      );
+      return false;
+    }
+  }
+
+  bool _validateSeasonWorkspaceForSave(Map<String, dynamic> data, ScaffoldMessengerState? messenger) {
+    if (!_isSeasonWorkspace) return true;
+    final live = _wsLiveUrl?.text.trim() ?? '';
+    if (data['active'] == true &&
+        live.isNotEmpty &&
+        presetProblem(PresetRequest(options: const {PresetOption.live}, liveUrl: live), _draftSeason(data)) == 'liveUrl') {
+      final msg = context.tr('invalidUrl');
+      messenger?.showSnackBar(SnackBar(content: Text(msg)));
+      setState(() {
+        _wsLiveUrlError = msg;
+        _saveError = msg;
+      });
+      _scrollToSeasonBehaviorPanel();
+      return false;
+    }
+    if (_wsLiveUrlError != null) setState(() => _wsLiveUrlError = null);
+    final progErr = validateSeasonProgram(_wsProgramDrafts);
+    if (progErr != null) {
+      final msg = context.tr(progErr.errorKey, {'row': '${progErr.rowIndex + 1}'});
+      messenger?.showSnackBar(SnackBar(content: Text(msg)));
+      setState(() {
+        _wsProgramError = msg;
+        _saveError = msg;
+      });
+      _scrollToSeasonProgramPanel();
+      return false;
+    }
+    if (_wsProgramError != null) setState(() => _wsProgramError = null);
+    return true;
+  }
+
+  Map<String, dynamic> _prepareFilteredSavePayload(Map<String, dynamic> data) {
+    // Existing docs: write only what changed (merge), never stale values.
+    var payload = _persisted ? changedFields(_initialValues, data) : data;
+    if (!widget.isOwner) {
+      final ownerKeys = {for (final f in widget.fields) if (f.ownerOnly) f.key};
+      if (ownerKeys.isNotEmpty) {
+        payload = {for (final e in payload.entries) if (!ownerKeys.contains(e.key)) e.key: e.value};
+      }
+      if (_hasLockedDonationBlock) {
+        payload = _pageIsDonationsSlug
+            ? <String, dynamic>{}
+            : {for (final e in payload.entries) if (e.key == 'order') e.key: e.value};
+      }
+    }
+    return payload;
+  }
+
+  Future<({bool moveServices, bool keptOldServices, String oldSeasonKey, String newSeasonKey, List<String> affectedServiceIds})?>
+      _resolveSeasonKeyMoveChoice(
+    Map<String, dynamic> data, {
+    required bool isNew,
+  }) async {
     var moveServices = false;
     var oldSeasonKey = '';
     var newSeasonKey = '';
@@ -2358,6 +2940,7 @@ class DocEditorState extends State<DocEditor> {
             if (!isSoftDeleted(s.data) && s.data['seasonKey'] == oldSeasonKey) s.id,
         ];
         if (affectedServiceIds.isNotEmpty) {
+          final canMoveServices = _isSeasonWorkspace || widget.onSaveWithMovedServices != null;
           final choice = await showDialog<bool>(
             context: context,
             builder: (ctx) => AlertDialog(
@@ -2379,7 +2962,7 @@ class DocEditorState extends State<DocEditor> {
                   onPressed: () => Navigator.pop(ctx, false),
                   child: Text(context.tr('seasonKeyChangeKeepBtn')),
                 ),
-                if (widget.onSaveWithMovedServices != null)
+                if (canMoveServices)
                   FilledButton(
                     key: const Key('seasonKeyChange-move'),
                     onPressed: () => Navigator.pop(ctx, true),
@@ -2388,406 +2971,530 @@ class DocEditorState extends State<DocEditor> {
               ],
             ),
           );
-          if (choice == null || !mounted) return false;
-          moveServices = choice && widget.onSaveWithMovedServices != null;
+          if (choice == null || !mounted) return null;
+          moveServices = choice && canMoveServices;
         }
       }
     }
+    return (
+      moveServices: moveServices,
+      keptOldServices: !moveServices && affectedServiceIds.isNotEmpty,
+      oldSeasonKey: oldSeasonKey,
+      newSeasonKey: newSeasonKey,
+      affectedServiceIds: affectedServiceIds,
+    );
+  }
+
+  Future<bool> _confirmStandardSaveDiff({
+    required Map<String, dynamic>? storedBeforeSave,
+    required Map<String, dynamic> data,
+  }) async {
     final needsConfirm = widget.confirmSave ||
         identical(widget.fields, churchInfoDoc.fields) ||
         identical(widget.fields, todaySettingsDoc.fields);
-    if (needsConfirm) {
-      final diff = buildSaveDiffRows(
-        widget.fields,
-        _initialValues,
-        data,
-        isAr: context.isAr,
-        tr: context.tr,
-      );
-      if (diff.isNotEmpty) {
-        final confirmed = await confirmSaveDiff(context, diff);
-        if (!confirmed || !mounted) return false;
+    if (!needsConfirm) return true;
+    final diff = buildSaveDiffRows(
+      widget.fields,
+      _initialValues,
+      data,
+      isAr: context.isAr,
+      tr: context.tr,
+      dynamicChoices: widget.dynamicChoices,
+      extraRows: widget.extraSaveDiffRows?.call(context, storedBeforeSave, data) ?? const [],
+    );
+    if (diff.isEmpty) return true;
+    final confirmed = await confirmSaveDiff(context, diff);
+    return confirmed && mounted;
+  }
+
+  Future<bool> _confirmSeasonPauseAndGuardrails(
+    Map<String, dynamic> data, {
+    required bool keptOldServices,
+  }) async {
+    if (widget.def?.name != 'seasons') return true;
+    final draft = _draftSeason(data);
+    if (_isSeasonWorkspace && _initialValues['active'] == true && !draft.active) {
+      final ownsPreset = _effectiveDocId != null && _liveFeatures.seasonPreset?.seasonId == _effectiveDocId;
+      final hasLiveUrl = (_wsLiveUrl?.text.trim() ?? '').isNotEmpty || _wsInitialLiveUrl.isNotEmpty;
+      if (ownsPreset || hasLiveUrl) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            key: const Key('ws-pause-confirm-dialog'),
+            title: Text(context.tr('wsPauseConfirmTitle')),
+            content: Text(context.tr('wsPauseConfirmBody')),
+            actions: [
+              TextButton(
+                key: const Key('ws-pause-confirm-cancel'),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(context.tr('cancel')),
+              ),
+              FilledButton(
+                key: const Key('ws-pause-confirm-ok'),
+                style: FilledButton.styleFrom(backgroundColor: context.pal.alert),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(context.tr('wsPauseConfirmBtn')),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return false;
       }
     }
-    if (widget.def?.name == 'seasons') {
-      final draft = _draftSeason(data);
-      if (draft.active) {
-        final prayerCount = countEffectiveSeasonPrayers(draft, _effectivePrayerCandidates(draft.key.trim()));
-        final guard = evaluateSeasonReplaceGuardrails(
-          season: draft,
-          replacesRegular: data['replacesRegular'] == true,
-          linkedPrayerCount: prayerCount,
-          now: _wsNow(),
-        );
-        if (guard.zeroPrayersBlocked) {
-          await _showZeroPrayersBlockedDialog(context, draft);
-          return false;
-        }
-        if (guard.hasConfirmableWarning) {
-          final confirmed = await _confirmSeasonReplaceGuardrails(context, guard);
-          if (!confirmed || !mounted) return false;
+    if (!draft.active) return true;
+    final prayerCount = countEffectiveSeasonPrayers(
+      draft,
+      _effectivePrayerCandidates(draft.key.trim(), useStagedProgram: !keptOldServices),
+    );
+    final guard = evaluateSeasonReplaceGuardrails(
+      season: draft,
+      replacesRegular: data['replacesRegular'] == true,
+      linkedPrayerCount: prayerCount,
+      now: _wsNow(),
+    );
+    if (guard.zeroPrayersBlocked) {
+      await _showZeroPrayersBlockedDialog(context, draft);
+      return false;
+    }
+    if (guard.hasConfirmableWarning) {
+      final confirmed = await _confirmSeasonReplaceGuardrails(context, guard);
+      if (!confirmed || !mounted) return false;
+    }
+    return true;
+  }
+
+  Future<void> _uploadPendingSaveMedia({
+    required Map<String, dynamic> data,
+    required Map<String, EncodedImage> pendingBefore,
+    required Set<String> baselineIds,
+    required Set<String> initialCommittedIds,
+    required String? initialRefPath,
+    required Set<String> preAttachedRefs,
+    required Set<String> attachedInSave,
+    required List<String> uploaded,
+    required List<String> uploadedWithoutInitialRef,
+    required Map<_GalleryEntry, EncodedImage> galleryUploads,
+  }) async {
+    // Enforce the 20-ref capacity limit (and pre-attach refs for existing
+    // docs) BEFORE uploading or writing document content so a 21st reuse
+    // is rejected cleanly and existing-doc saves have zero ref gap.
+    if (widget.media != null) {
+      final reusedIds = extractDocMediaIds(data).difference(baselineIds).difference(initialCommittedIds);
+      for (final mid in reusedIds) {
+        if (initialRefPath != null) {
+          await widget.media!.addRef(mid, initialRefPath);
+          preAttachedRefs.add(mid);
+          attachedInSave.add(mid);
+        } else {
+          final allowed = await widget.media!.canAddRef(mid, null);
+          if (!allowed) throw MediaRefLimitException(mid);
         }
       }
     }
-    setState(() => _saving = true);
-    // Upload picked images first so the document references real media docs.
-    final pendingBefore = Map<String, EncodedImage>.of(_pending);
-    final valuesBefore = {for (final f in _imageFields) f.key: _values[f.key]};
-    final galleryUploads = <_GalleryEntry, EncodedImage>{};
-    final uploaded = <String>[];
-    final uploadedWithoutInitialRef = <String>[];
-    final initialRefPath = _effectiveDocPath;
-    final initialBefore = _initialValues;
-    final baseline = _saveBaseline ??= _initialValues;
-    final baselineIds = extractDocMediaIds(baseline);
-    final initialCommittedIds = extractDocMediaIds(initialBefore);
-    final preAttachedRefs = <String>{};
-    final attachedInSave = <String>{};
-    final wasPersisted = _persisted && widget.docExists;
-    final priorRev = _revision;
-    try {
-      // Enforce the 20-ref capacity limit (and pre-attach refs for existing
-      // docs) BEFORE uploading or writing document content so a 21st reuse
-      // is rejected cleanly and existing-doc saves have zero ref gap.
-      if (widget.media != null) {
-        final reusedIds = extractDocMediaIds(data)
-            .difference(baselineIds)
-            .difference(initialCommittedIds);
-        for (final mid in reusedIds) {
-          if (initialRefPath != null) {
-            await widget.media!.addRef(mid, initialRefPath);
-            preAttachedRefs.add(mid);
-            attachedInSave.add(mid);
-          } else {
-            final allowed = await widget.media!.canAddRef(mid, null);
-            if (!allowed) throw MediaRefLimitException(mid);
-          }
-        }
-      }
-      for (final e in pendingBefore.entries) {
-        final img = await widget.media!.upload(
-          e.value,
-          alt: _text[e.key]!.text.trim(),
-          initialRef: initialRefPath,
-        );
+    for (final e in pendingBefore.entries) {
+      final img = await widget.media!.upload(e.value, alt: _text[e.key]!.text.trim(), initialRef: initialRefPath);
+      uploaded.add(img.mediaId);
+      if (initialRefPath == null) uploadedWithoutInitialRef.add(img.mediaId);
+      _values[e.key] = img.toMap();
+      _pending.remove(e.key);
+    }
+    for (final list in _gallery.values) {
+      for (final g in list) {
+        final enc = g.pending;
+        if (enc == null) continue;
+        final img = await widget.media!.upload(enc, alt: g.alt.text.trim(), initialRef: initialRefPath);
         uploaded.add(img.mediaId);
         if (initialRefPath == null) uploadedWithoutInitialRef.add(img.mediaId);
-        _values[e.key] = img.toMap();
-        _pending.remove(e.key);
+        galleryUploads[g] = enc;
+        g
+          ..image = img
+          ..pending = null;
       }
-      for (final list in _gallery.values) {
-        for (final g in list) {
-          final enc = g.pending;
-          if (enc == null) continue;
-          final img = await widget.media!.upload(
-            enc,
-            alt: g.alt.text.trim(),
-            initialRef: initialRefPath,
-          );
-          uploaded.add(img.mediaId);
-          if (initialRefPath == null) uploadedWithoutInitialRef.add(img.mediaId);
-          galleryUploads[g] = enc;
-          g
-            ..image = img
-            ..pending = null;
-        }
-      }
-      if (uploaded.isNotEmpty) {
-        data = collect();
-        data = widget.transformSaveData?.call(data, _shown?.data ?? widget.data) ?? data;
-        payload = _persisted ? changedFields(_initialValues, data) : data;
-      }
-      Future<void> attachCommittedChunkRefs() async {
-        final savedDocPath = _effectiveDocPath;
-        if (savedDocPath == null || widget.media == null) return;
-        final committedIds = extractDocMediaIds(_initialValues);
-        final uploadedSet = uploaded.toSet();
-        final toAttach = <String>[];
-        for (final mid in committedIds) {
-          if (attachedInSave.contains(mid)) continue;
-          if (uploadedSet.contains(mid) && !uploadedWithoutInitialRef.contains(mid)) {
-            attachedInSave.add(mid);
-            continue;
-          }
-          if (!baselineIds.contains(mid) || uploadedWithoutInitialRef.contains(mid)) {
-            toAttach.add(mid);
-          }
-        }
-        if (toAttach.isEmpty) return;
-        await Future.wait([
-          for (final mid in toAttach)
-            widget.media!.addRef(mid, savedDocPath).then((_) {
-              attachedInSave.add(mid);
-            }).catchError((Object err, StackTrace st) {
-              if (err is MediaRefLimitException) throw err;
-              ErrorReporting.capture(err, st, section: 'admin.media');
-            }),
-        ]);
-      }
+    }
+  }
 
-      var skipFreshCheck = false;
-      var remoteMismatched = false;
-      var revSavedInBatch = false;
-      AdminRevision? activeRevAfterSave = priorRev;
-      final candidateRev = wasPersisted
-          ? _buildCandidateRevision(baseline, data, storedBeforeSave)
-          : null;
-      // Accepted 1-snapshot-per-doc residual (#160): non-owners cannot
-      // overwrite an existing ownerOnly revision so the owner's rollback stays intact.
-      final canWriteRev = candidateRev != null && (widget.isOwner || priorRev?.ownerOnly != true);
+  Future<void> _attachCommittedMediaRefs({
+    required List<String> uploaded,
+    required List<String> uploadedWithoutInitialRef,
+    required Set<String> baselineIds,
+    required Set<String> attachedInSave,
+  }) async {
+    final savedDocPath = _effectiveDocPath;
+    if (savedDocPath == null || widget.media == null) return;
+    final committedIds = extractDocMediaIds(_initialValues);
+    final uploadedSet = uploaded.toSet();
+    final toAttach = <String>[];
+    for (final mid in committedIds) {
+      if (attachedInSave.contains(mid)) continue;
+      if (uploadedSet.contains(mid) && !uploadedWithoutInitialRef.contains(mid)) {
+        attachedInSave.add(mid);
+        continue;
+      }
+      if (!baselineIds.contains(mid) || uploadedWithoutInitialRef.contains(mid)) {
+        toAttach.add(mid);
+      }
+    }
+    if (toAttach.isEmpty) return;
+    await Future.wait([
+      for (final mid in toAttach)
+        widget.media!.addRef(mid, savedDocPath).then((_) {
+          attachedInSave.add(mid);
+        }).catchError((Object err, StackTrace st) {
+          if (err is MediaRefLimitException) throw err;
+          ErrorReporting.capture(err, st, section: 'admin.media');
+        }),
+    ]);
+  }
 
-      if (moveServices) {
-        final nextUpdatedAt = await widget.onSaveWithMovedServices!(
-          payload,
-          oldSeasonKey,
-          newSeasonKey,
-          affectedServiceIds,
-          expectedUpdatedAt: _loadedUpdatedAt,
-        );
+  Future<({bool skipFreshCheck, bool remoteMismatched, bool revSavedInBatch, AdminRevision? activeRevAfterSave})>
+      _commitDocOrWorkspaceSave({
+    required Map<String, dynamic> data,
+    required Map<String, dynamic> payload,
+    required ({
+      bool moveServices,
+      bool keptOldServices,
+      String oldSeasonKey,
+      String newSeasonKey,
+      List<String> affectedServiceIds,
+    }) moveChoice,
+    required bool canWriteRev,
+    required AdminRevision? candidateRev,
+    required AdminRevision? priorRev,
+    required Future<void> Function() attachCommittedChunkRefs,
+    required ScaffoldMessengerState? Function() targetMessenger,
+  }) async {
+    var skipFreshCheck = false;
+    var remoteMismatched = false;
+    var revSavedInBatch = false;
+    AdminRevision? activeRevAfterSave = priorRev;
+
+    if (_shouldCommitSeasonWorkspace(payload, moveServices: moveChoice.moveServices)) {
+      final wsOutcome = await _commitSeasonWorkspacePayload(
+        data: data,
+        payload: payload,
+        moveChoice: moveChoice,
+        attachCommittedChunkRefs: attachCommittedChunkRefs,
+        targetMessenger: targetMessenger,
+      );
+      skipFreshCheck = wsOutcome.skipFreshCheck;
+      remoteMismatched = wsOutcome.remoteMismatched;
+    } else if (moveChoice.moveServices && widget.onSaveWithMovedServices != null) {
+      final nextUpdatedAt = await widget.onSaveWithMovedServices!(
+        payload,
+        moveChoice.oldSeasonKey,
+        moveChoice.newSeasonKey,
+        moveChoice.affectedServiceIds,
+        expectedUpdatedAt: _loadedUpdatedAt,
+      );
+      if (nextUpdatedAt != null) {
+        _loadedUpdatedAt = nextUpdatedAt;
+      } else {
+        skipFreshCheck = true;
+      }
+      _persisted = true;
+      _initialValues = {..._initialValues, ...payload};
+      await attachCommittedChunkRefs();
+    } else if (_persisted && widget.onSaveFreshBatch != null) {
+      final res = await widget.onSaveFreshBatch!(
+        splitSavePayload(payload),
+        _loadedUpdatedAt,
+        canWriteRev ? candidateRev : null,
+      );
+      if (res.updatedAt != null) {
+        _loadedUpdatedAt = res.updatedAt;
+      } else {
+        skipFreshCheck = true;
+      }
+      if (res.savedRevision != null) {
+        _revision = res.savedRevision;
+        activeRevAfterSave = res.savedRevision;
+      }
+      revSavedInBatch = true;
+      _persisted = true;
+      _initialValues = {..._initialValues, ...payload};
+      await attachCommittedChunkRefs();
+    } else {
+      skipFreshCheck = await _saveStandardDocChunks(payload, attachCommittedChunkRefs);
+    }
+
+    return (
+      skipFreshCheck: skipFreshCheck,
+      remoteMismatched: remoteMismatched,
+      revSavedInBatch: revSavedInBatch,
+      activeRevAfterSave: activeRevAfterSave,
+    );
+  }
+
+  Future<({bool skipFreshCheck, bool remoteMismatched})> _commitSeasonWorkspacePayload({
+    required Map<String, dynamic> data,
+    required Map<String, dynamic> payload,
+    required ({
+      bool moveServices,
+      bool keptOldServices,
+      String oldSeasonKey,
+      String newSeasonKey,
+      List<String> affectedServiceIds,
+    }) moveChoice,
+    required Future<void> Function() attachCommittedChunkRefs,
+    required ScaffoldMessengerState? Function() targetMessenger,
+  }) async {
+    var skipFreshCheck = false;
+    var remoteMismatched = false;
+    final targetId = _effectiveDocId ?? 'season_${_wsNow().millisecondsSinceEpoch}';
+    final draft = _draftSeason(data, id: targetId);
+    final programSeasonKey = moveChoice.keptOldServices ? moveChoice.oldSeasonKey : draft.key;
+    final previousProgramSeasonKey = moveChoice.oldSeasonKey.isNotEmpty ? moveChoice.oldSeasonKey : draft.key;
+    final programPlan = (_seasonProgramDirty || moveChoice.moveServices)
+        ? buildSeasonProgramBatch(
+            SeasonProgramBatchRequest(
+              initial: _wsProgramInitial,
+              current: _wsProgramDrafts,
+              seasonKey: programSeasonKey,
+              previousSeasonKey: previousProgramSeasonKey,
+              idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}',
+              deletedAt: _wsNow().toUtc(),
+            ),
+          )
+        : null;
+    final includeExistingDestination = moveChoice.moveServices ||
+        (moveChoice.oldSeasonKey.isNotEmpty &&
+            moveChoice.newSeasonKey.isNotEmpty &&
+            moveChoice.newSeasonKey != moveChoice.oldSeasonKey &&
+            !moveChoice.keptOldServices);
+    final result = await commitSeasonWorkspaceSave(
+      widget.repo!,
+      draft,
+      _workspaceRequest(data),
+      seasonPayload: !_persisted ? withPresenceKeys('seasons', payload) : payload,
+      liveEnd: _workspaceLiveEnd(
+        draft,
+        useStagedProgram: !moveChoice.keptOldServices,
+        includeExistingDestinationServices: includeExistingDestination,
+      ),
+      now: _wsNow(),
+      expectedExists: _persisted,
+      expectedUpdatedAt: _persisted ? _loadedUpdatedAt : null,
+      liturgyUpdates: programPlan?.updates ?? const {},
+      liturgyDeletes: programPlan?.deletes ?? const [],
+      liturgyRollbackUpdates: programPlan?.rollbackUpdates ?? const {},
+    );
+    if (result.updatedAt != null) {
+      _loadedUpdatedAt = result.updatedAt;
+    } else if (result.mismatched) {
+      skipFreshCheck = true;
+      remoteMismatched = true;
+    } else {
+      skipFreshCheck = true;
+    }
+    final wasNewSeason = !_persisted;
+    _persisted = true;
+    _initialValues = {..._initialValues, ...payload};
+    _wsInitialOptions = Set.of(_wsOptions);
+    _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
+    if (programPlan != null) {
+      final committedKey = programSeasonKey.trim();
+      final trimmedOldKey = moveChoice.oldSeasonKey.trim();
+      final movedKey = moveChoice.moveServices && trimmedOldKey.isNotEmpty && trimmedOldKey != committedKey;
+      final merged = [
+        if (movedKey && committedKey.isNotEmpty) ..._destinationProgramsExcluding(committedKey, programPlan.committed),
+        ...programPlan.committed,
+      ];
+      _wsProgramInitial = merged;
+      _wsProgramDrafts = List.of(merged);
+      if (committedKey.isNotEmpty) _wsCommittedPrograms[committedKey] = List.of(merged);
+      if (movedKey) _wsCommittedPrograms[trimmedOldKey] = const [];
+      _wsProgramAutoUnrebased = false;
+    }
+    if (wasNewSeason) {
+      _createdDocId = targetId;
+      _rekeyDraftToCreatedId(targetId);
+    }
+    await attachCommittedChunkRefs();
+    if (result.blockedByOtherPreset && mounted) {
+      targetMessenger()?.showSnackBar(SnackBar(content: Text(context.tr('wsOtherPresetWarn'))));
+    }
+    return (skipFreshCheck: skipFreshCheck, remoteMismatched: remoteMismatched);
+  }
+
+  Future<bool> _saveStandardDocChunks(
+    Map<String, dynamic> payload,
+    Future<void> Function() attachCommittedChunkRefs,
+  ) async {
+    var skipFreshCheck = false;
+    for (final chunk in splitSavePayload(payload)) {
+      if (_persisted && widget.onSaveFresh != null && !skipFreshCheck) {
+        final nextUpdatedAt = await widget.onSaveFresh!(chunk, _loadedUpdatedAt);
         if (nextUpdatedAt != null) {
           _loadedUpdatedAt = nextUpdatedAt;
         } else {
+          // Post-commit readback timed out (write itself succeeded): keep
+          // _loadedUpdatedAt intact and finish remaining chunks of this
+          // save without the stale-stamp check.
           skipFreshCheck = true;
         }
-        _persisted = true;
-        _initialValues = {..._initialValues, ...payload};
-        await attachCommittedChunkRefs();
-      } else if (_shouldCommitSeasonWorkspace(payload)) {
-        final targetId = _effectiveDocId ?? 'season_${_wsNow().millisecondsSinceEpoch}';
-        final draft = _draftSeason(data, id: targetId);
-        final programPlan = _seasonProgramDirty
-            ? buildSeasonProgramBatch(
-                SeasonProgramBatchRequest(
-                  initial: _wsProgramInitial,
-                  current: _wsProgramDrafts,
-                  seasonKey: draft.key,
-                  idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}',
-                  deletedAt: _wsNow().toUtc(),
-                ),
-              )
-            : null;
-        final result = await commitSeasonWorkspaceSave(
-          widget.repo!,
-          draft,
-          _workspaceRequest(data),
-          seasonPayload: !_persisted ? withPresenceKeys('seasons', payload) : payload,
-          liveEnd: _workspaceLiveEnd(draft),
-          now: _wsNow(),
-          expectedExists: _persisted,
-          expectedUpdatedAt: _persisted ? _loadedUpdatedAt : null,
-          liturgyUpdates: programPlan?.updates ?? const {},
-          liturgyDeletes: programPlan?.deletes ?? const [],
-        );
-        if (result.updatedAt != null) {
-          _loadedUpdatedAt = result.updatedAt;
-        } else if (result.mismatched) {
-          skipFreshCheck = true;
-          remoteMismatched = true;
-        } else {
-          skipFreshCheck = true;
+      } else if (widget.onSaveWithId != null) {
+        final savedId = await widget.onSaveWithId!(chunk);
+        if (savedId != null && savedId.isNotEmpty) {
+          _createdDocId = savedId;
+          _rekeyDraftToCreatedId(savedId);
         }
-        if (!_persisted) {
-          _createdDocId = targetId;
-          _rekeyDraftToCreatedId(targetId);
-        }
-        _persisted = true;
-        _initialValues = {..._initialValues, ...payload};
-        _wsInitialOptions = Set.of(_wsOptions);
-        _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
-        if (programPlan != null) {
-          _wsProgramInitial = programPlan.committed;
-          _wsProgramDrafts = List.of(programPlan.committed);
-          _wsProgramAutoUnrebased = false;
-        }
-        await attachCommittedChunkRefs();
-        if (result.blockedByOtherPreset && mounted) {
-          targetMessenger()?.showSnackBar(SnackBar(content: Text(context.tr('wsOtherPresetWarn'))));
-        }
-      } else if (_persisted && widget.onSaveFreshBatch != null) {
-        final res = await widget.onSaveFreshBatch!(
-          splitSavePayload(payload),
-          _loadedUpdatedAt,
-          canWriteRev ? candidateRev : null,
-        );
-        if (res.updatedAt != null) {
-          _loadedUpdatedAt = res.updatedAt;
-        } else {
-          skipFreshCheck = true;
-        }
-        if (res.savedRevision != null) {
-          _revision = res.savedRevision;
-          activeRevAfterSave = res.savedRevision;
-        }
-        revSavedInBatch = true;
-        _persisted = true;
-        _initialValues = {..._initialValues, ...payload};
-        await attachCommittedChunkRefs();
       } else {
-        for (final chunk in splitSavePayload(payload)) {
-          if (_persisted && widget.onSaveFresh != null && !skipFreshCheck) {
-            final nextUpdatedAt = await widget.onSaveFresh!(chunk, _loadedUpdatedAt);
-            if (nextUpdatedAt != null) {
-              _loadedUpdatedAt = nextUpdatedAt;
-            } else {
-              // Post-commit readback timed out (write itself succeeded): keep
-              // _loadedUpdatedAt intact and finish remaining chunks of this
-              // save without the stale-stamp check.
-              skipFreshCheck = true;
-            }
-          } else if (widget.onSaveWithId != null) {
-            final savedId = await widget.onSaveWithId!(chunk);
-            if (savedId != null && savedId.isNotEmpty) {
-              _createdDocId = savedId;
-              _rekeyDraftToCreatedId(savedId);
-            }
-          } else {
-            await widget.onSave(chunk);
-          }
-          _persisted = true;
-          _initialValues = {..._initialValues, ...chunk};
-          // Attach refs immediately as each chunk commits so a later chunk
-          // failure keeps refs attached for already-committed media.
-          await attachCommittedChunkRefs();
-        }
+        await widget.onSave(chunk);
       }
-      _initialValues = data;
-      // Advance the shown snapshot to what was actually saved (including any
-      // transform side-effect keys), so echo detection and the next save's
-      // transform see the new values instead of resurrecting the old ones.
-      _shown = AdminDoc(
-        _shown?.id ?? _effectiveDocId ?? '',
-        {...?_shown?.data, ...data, if (_loadedUpdatedAt != null) 'updatedAt': _loadedUpdatedAt},
-      );
-      _remoteStale = remoteMismatched;
-      for (final f in widget.fields) {
-        if (f.type == FieldType.time && data[f.key] is String) {
-          _rawInitialTimeText[f.key] = (data[f.key] as String).trim();
-        }
-      }
-      // Record the previous snapshot in `admin_revisions/{col}__{docId}` (#160),
-      // best effort so revision tracking never fails a successful save.
-      if (!revSavedInBatch && !remoteMismatched && canWriteRev && widget.repo != null) {
-        try {
-          final savedRev = await widget.repo!.saveRevision(
-            candidateRev,
-            expectedDocUpdatedAt: skipFreshCheck ? null : _loadedUpdatedAt,
-          );
-          if (savedRev != null) {
-            _revision = savedRev;
-            activeRevAfterSave = savedRev;
-          }
-        } catch (e, st) {
-          if (e is! StaleDocumentException) {
-            ErrorReporting.capture(e, st, section: 'admin.revisions');
-          }
-        }
-      }
-      // Best effort: attach any remaining `refs` (e.g. if moveServices or
-      // fallback paths didn't attach earlier) and ref-safely release inline
-      // images this edit replaced or removed.
-      final savedDocPath = _effectiveDocPath;
-      final currentMediaIds = extractDocMediaIds(data);
+      _persisted = true;
+      _initialValues = {..._initialValues, ...chunk};
+      // Attach refs immediately as each chunk commits so a later chunk
+      // failure keeps refs attached for already-committed media.
       await attachCommittedChunkRefs();
-      final stillReferenced = <String>{
-        ...currentMediaIds,
-        ...extractRevisionMediaIds(activeRevAfterSave),
-      };
-      final candidateOrphans = <String>{
-        ...extractDocMediaIds(baseline),
-        ...extractDocMediaIds(initialBefore),
-        ...extractRevisionMediaIds(priorRev),
-      };
-      final toRelease = candidateOrphans.difference(stillReferenced).toList();
-      if (toRelease.isNotEmpty && savedDocPath != null && widget.media != null) {
-        try {
-          await widget.media!.releaseDocMediaRefs(toRelease, savedDocPath);
-        } catch (e, st) {
-          ErrorReporting.capture(e, st, section: 'admin.media');
+    }
+    return skipFreshCheck;
+  }
+
+  Future<AdminRevision?> _syncRevisionAfterSave({
+    required bool revSavedInBatch,
+    required bool remoteMismatched,
+    required bool skipFreshCheck,
+    required bool canWriteRev,
+    required AdminRevision? candidateRev,
+    required AdminRevision? initialRev,
+  }) async {
+    var activeRevAfterSave = initialRev;
+    // Record the previous snapshot in `admin_revisions/{col}__{docId}` (#160),
+    // best effort so revision tracking never fails a successful save.
+    if (!revSavedInBatch && !remoteMismatched && canWriteRev && widget.repo != null && candidateRev != null) {
+      try {
+        final savedRev = await widget.repo!.saveRevision(
+          candidateRev,
+          expectedDocUpdatedAt: skipFreshCheck ? null : _loadedUpdatedAt,
+        );
+        if (savedRev != null) {
+          _revision = savedRev;
+          activeRevAfterSave = savedRev;
+        }
+      } catch (e, st) {
+        if (e is! StaleDocumentException) {
+          ErrorReporting.capture(e, st, section: 'admin.revisions');
         }
       }
-      _saveBaseline = null;
-      _clearCurrentDraft();
-      targetMessenger()?.showSnackBar(SnackBar(content: Text(savedMsg)));
-      if (!mounted) return true;
+    }
+    return activeRevAfterSave;
+  }
+
+  Future<void> _finalizeSavedMediaRefs({
+    required Map<String, dynamic> data,
+    required Map<String, dynamic> baseline,
+    required Map<String, dynamic> initialBefore,
+    required AdminRevision? priorRev,
+    required AdminRevision? activeRevAfterSave,
+    required Future<void> Function() attachCommittedChunkRefs,
+  }) async {
+    final savedDocPath = _effectiveDocPath;
+    final currentMediaIds = extractDocMediaIds(data);
+    await attachCommittedChunkRefs();
+    final stillReferenced = <String>{
+      ...currentMediaIds,
+      ...extractRevisionMediaIds(activeRevAfterSave),
+    };
+    final candidateOrphans = <String>{
+      ...extractDocMediaIds(baseline),
+      ...extractDocMediaIds(initialBefore),
+      ...extractRevisionMediaIds(priorRev),
+    };
+    final toRelease = candidateOrphans.difference(stillReferenced).toList();
+    if (toRelease.isNotEmpty && savedDocPath != null && widget.media != null) {
+      try {
+        await widget.media!.releaseDocMediaRefs(toRelease, savedDocPath);
+      } catch (e, st) {
+        ErrorReporting.capture(e, st, section: 'admin.media');
+      }
+    }
+  }
+
+  void _completeSuccessfulSaveState() {
+    setState(() {
+      _saving = false;
+      _dirty = false;
+      _showErrorSummary = false;
+      _saveError = null;
+    });
+    if (_pendingReset) {
+      _pendingReset = false;
+      _resetToInitial();
+    } else if (!_dirty) {
+      widget.onClean?.call();
+    }
+  }
+
+  void _rollbackFailedSaveMedia(
+    Object e, {
+    required Map<String, EncodedImage> pendingBefore,
+    required Map<String, dynamic> valuesBefore,
+    required Map<_GalleryEntry, EncodedImage> galleryUploads,
+    required List<String> uploaded,
+    required Set<String> preAttachedRefs,
+    required Set<String> baselineIds,
+    required String? initialRefPath,
+    required ScaffoldMessengerState? messenger,
+  }) {
+    final recoveredSeasonAt = e is SeasonWorkspaceRollbackException ? e.recoveredUpdatedAt : null;
+    if (recoveredSeasonAt != null) {
+      _loadedUpdatedAt = recoveredSeasonAt;
+      if (_shown != null) {
+        _shown = AdminDoc(_shown!.id, {..._shown!.data, 'updatedAt': recoveredSeasonAt});
+      }
+    }
+    final cause = e is SeasonWorkspaceRollbackException ? e.cause : e;
+    // The failed write (and those after it) did not save: remove the images
+    // uploaded for them and keep the picked files so the admin can retry.
+    // Images an earlier write of this save already stored stay. A timeout or
+    // stale-doc readback error is different: the write may have committed
+    // (or stay queued offline) pointing at those images, so keep them (BUG-13).
+    final stored = extractDocMediaIds(_initialValues);
+    if (cause is! TimeoutException && cause is! StaleDocumentException) {
+      _deleteMedia(
+        [for (final id in uploaded) if (!stored.contains(id)) id],
+        releaseDocPath: initialRefPath,
+      );
+      if (initialRefPath != null && widget.media != null) {
+        final rollbackIds = [
+          for (final mid in preAttachedRefs)
+            if (!stored.contains(mid) && !baselineIds.contains(mid)) mid,
+        ];
+        if (rollbackIds.isNotEmpty) {
+          unawaited(widget.media!.releaseDocMediaRefs(rollbackIds, initialRefPath).catchError((Object _) => <String>{}));
+        }
+      }
+    }
+    for (final p in pendingBefore.entries) {
+      final id = MediaImage.fromMap(_values[p.key])?.ownedMediaId;
+      if (id != null && uploaded.contains(id) && stored.contains(id)) continue;
+      _pending[p.key] = p.value;
+      _values[p.key] = valuesBefore[p.key];
+    }
+    for (final u in galleryUploads.entries) {
+      if (stored.contains(u.key.image?.mediaId)) continue;
+      u.key
+        ..pending = u.value
+        ..image = null;
+    }
+    if (mounted) {
+      final errText = cause is MediaRefLimitException
+          ? context.tr('mediaRefLimitReached')
+          : context.tr('saveFailed', {'e': formatAdminError(cause, isAr: context.isAr)});
+      messenger?.showSnackBar(SnackBar(content: Text(errText)));
       setState(() {
         _saving = false;
-        _dirty = false;
-        _showErrorSummary = false;
-        _saveError = null;
+        _saveError = errText;
       });
       if (_pendingReset) {
         _pendingReset = false;
         _resetToInitial();
-      } else if (!_dirty) {
-        widget.onClean?.call();
       }
-      // The admin may have closed the editor while the write was pending:
-      // only pop if this editor is still the top route.
-      if (willPop()) nav.pop();
-      return true;
-    } catch (e) {
-      final recoveredSeasonAt =
-          e is SeasonWorkspaceRollbackException ? e.recoveredUpdatedAt : null;
-      if (recoveredSeasonAt != null) {
-        _loadedUpdatedAt = recoveredSeasonAt;
-        if (_shown != null) {
-          _shown = AdminDoc(_shown!.id, {..._shown!.data, 'updatedAt': recoveredSeasonAt});
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients) {
+          _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
         }
-      }
-      final cause = e is SeasonWorkspaceRollbackException ? e.cause : e;
-      // The failed write (and those after it) did not save: remove the images
-      // uploaded for them and keep the picked files so the admin can retry.
-      // Images an earlier write of this save already stored stay. A timeout or
-      // stale-doc readback error is different: the write may have committed
-      // (or stay queued offline) pointing at those images, so keep them (BUG-13).
-      final stored = extractDocMediaIds(_initialValues);
-      if (cause is! TimeoutException && cause is! StaleDocumentException) {
-        _deleteMedia(
-          [for (final id in uploaded) if (!stored.contains(id)) id],
-          releaseDocPath: initialRefPath,
-        );
-        if (initialRefPath != null && widget.media != null) {
-          final rollbackIds = [
-            for (final mid in preAttachedRefs)
-              if (!stored.contains(mid) && !baselineIds.contains(mid)) mid,
-          ];
-          if (rollbackIds.isNotEmpty) {
-            unawaited(widget.media!.releaseDocMediaRefs(rollbackIds, initialRefPath).catchError((Object _) => <String>{}));
-          }
-        }
-      }
-      for (final p in pendingBefore.entries) {
-        final id = MediaImage.fromMap(_values[p.key])?.ownedMediaId;
-        if (id != null && uploaded.contains(id) && stored.contains(id)) continue;
-        _pending[p.key] = p.value;
-        _values[p.key] = valuesBefore[p.key];
-      }
-      for (final u in galleryUploads.entries) {
-        if (stored.contains(u.key.image?.mediaId)) continue;
-        u.key
-          ..pending = u.value
-          ..image = null;
-      }
-      if (mounted) {
-        final errText = cause is MediaRefLimitException
-            ? context.tr('mediaRefLimitReached')
-            : context.tr('saveFailed', {'e': formatAdminError(cause, isAr: context.isAr)});
-        messenger?.showSnackBar(SnackBar(content: Text(errText)));
-        setState(() {
-          _saving = false;
-          _saveError = errText;
-        });
-        if (_pendingReset) {
-          _pendingReset = false;
-          _resetToInitial();
-        }
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _scroll.hasClients) {
-            _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
-          }
-        });
-      }
-      return false;
+      });
     }
   }
 
@@ -2810,13 +3517,15 @@ class DocEditorState extends State<DocEditor> {
       revertedDoc,
       isAr: isAr,
       tr: context.tr,
+      dynamicChoices: widget.dynamicChoices,
     );
     if (diff.isEmpty) {
-      final fallbackRows = [
-        for (final k in rev.affectedKeys.take(maxSaveDiffRows)) SaveDiffRow(label: k, changedOnly: true),
-      ];
-      final overflow = rev.affectedKeys.length > maxSaveDiffRows ? rev.affectedKeys.length - maxSaveDiffRows : 0;
-      diff = SaveDiffSummary(rows: fallbackRows, overflowCount: overflow);
+      diff = buildFallbackRevertDiffRows(
+        rev.affectedKeys,
+        fields: widget.fields,
+        isAr: isAr,
+        tr: context.tr,
+      );
     }
     final metaLine = (rev.savedBy.isNotEmpty || rev.savedAt != null)
         ? context.tr('revertSavedMeta', {
@@ -2834,71 +3543,6 @@ class DocEditorState extends State<DocEditor> {
     );
     if (!confirmed || !mounted) return;
 
-    final docErr = validateDocument(
-      widget.def,
-      revertedDoc,
-      existingDocs: widget.existingDocs,
-      docId: widget.docId,
-      seasons: widget.seasons,
-      checkOwnerQuotas: widget.isOwner,
-    );
-    if (docErr != null) {
-      final msg = context.tr(docErr);
-      messenger?.showSnackBar(SnackBar(content: Text(msg)));
-      setState(() => _saveError = msg);
-      return;
-    }
-
-    if (widget.fields.any((f) => f.slug)) {
-      final slug = '${revertedDoc['slug'] ?? ''}'.trim();
-      var slugCollision = slug.isNotEmpty && widget.takenSlugs.contains(slug);
-      if (!slugCollision && slug.isNotEmpty && widget.def != null) {
-        try {
-          final liveDocs = await repo.watch(widget.def!.name).first.timeout(const Duration(seconds: 2));
-          final liveTaken = collectTakenSlugs(liveDocs, excludeId: widget.docId);
-          slugCollision = liveTaken.contains(slug);
-        } catch (_) {}
-      }
-      if (!mounted) return;
-      if (slugCollision) {
-        final msg = context.tr('slugTaken');
-        messenger?.showSnackBar(SnackBar(content: Text(msg)));
-        setState(() => _saveError = msg);
-        return;
-      }
-    }
-
-    if (widget.def?.name == 'seasons') {
-      final curKey = '${currentDoc['key'] ?? ''}'.trim();
-      final restoredKey = '${revertedDoc['key'] ?? ''}'.trim();
-      if (curKey.isNotEmpty && restoredKey.isNotEmpty && restoredKey != curKey) {
-        var linkedCount = widget.linkedServices
-            .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
-            .length;
-        if (linkedCount == 0) {
-          try {
-            final liveLiturgies = await repo.watch('liturgies').first.timeout(const Duration(seconds: 2));
-            linkedCount = liveLiturgies
-                .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
-                .length;
-          } catch (_) {}
-        }
-        if (!mounted) return;
-        if (linkedCount > 0) {
-          final msg = context.tr('revertSeasonKeyBlocked', {
-            'k': choiceLabel(context, curKey),
-            'c': '$linkedCount',
-          });
-          messenger?.showSnackBar(SnackBar(content: Text(msg)));
-          setState(() => _saveError = msg);
-          return;
-        }
-      }
-    }
-
-    final chunks = splitSavePayload(buildRevertWriteFields(rev));
-    if (chunks.isEmpty) return;
-
     final revertedMsg = context.tr('reverted');
     final failedTpl = context.tr('revertFailed', {'e': '{e}'});
     setState(() {
@@ -2906,6 +3550,71 @@ class DocEditorState extends State<DocEditor> {
       _saveError = null;
     });
     try {
+      final docErr = validateDocument(
+        widget.def,
+        revertedDoc,
+        existingDocs: widget.existingDocs,
+        docId: widget.docId,
+        seasons: widget.seasons,
+        checkOwnerQuotas: widget.isOwner,
+      );
+      if (docErr != null) {
+        final msg = context.tr(docErr);
+        messenger?.showSnackBar(SnackBar(content: Text(msg)));
+        setState(() => _saveError = msg);
+        return;
+      }
+
+      if (widget.fields.any((f) => f.slug)) {
+        final slug = '${revertedDoc['slug'] ?? ''}'.trim();
+        var slugCollision = slug.isNotEmpty && widget.takenSlugs.contains(slug);
+        if (!slugCollision && slug.isNotEmpty && widget.def != null) {
+          try {
+            final liveDocs = await repo.getActiveOnce(widget.def!.name).timeout(const Duration(seconds: 2));
+            final liveTaken = collectTakenSlugs(liveDocs, excludeId: widget.docId);
+            slugCollision = liveTaken.contains(slug);
+          } catch (_) {}
+        }
+        if (!mounted) return;
+        if (slugCollision) {
+          final msg = context.tr('slugTaken');
+          messenger?.showSnackBar(SnackBar(content: Text(msg)));
+          setState(() => _saveError = msg);
+          return;
+        }
+      }
+
+      if (widget.def?.name == 'seasons') {
+        final curKey = '${currentDoc['key'] ?? ''}'.trim();
+        final restoredKey = '${revertedDoc['key'] ?? ''}'.trim();
+        if (curKey.isNotEmpty && restoredKey.isNotEmpty && restoredKey != curKey) {
+          var linkedCount = widget.linkedServices
+              .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
+              .length;
+          if (linkedCount == 0) {
+            try {
+              final liveLiturgies = await repo.getActiveOnce('liturgies').timeout(const Duration(seconds: 2));
+              linkedCount = liveLiturgies
+                  .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
+                  .length;
+            } catch (_) {}
+          }
+          if (!mounted) return;
+          if (linkedCount > 0) {
+            final msg = context.tr('revertSeasonKeyBlocked', {
+              'k': choiceLabel(context, curKey),
+              'c': '$linkedCount',
+            });
+            messenger?.showSnackBar(SnackBar(content: Text(msg)));
+            setState(() => _saveError = msg);
+            return;
+          }
+        }
+      }
+
+      final chunks = splitSavePayload(buildRevertWriteFields(rev));
+      if (chunks.isEmpty) return;
+
       final result = await repo.revertWithRevision(
         revision: rev,
         docWriteChunks: chunks,
@@ -2929,6 +3638,7 @@ class DocEditorState extends State<DocEditor> {
       _shown = AdminDoc(widget.docId ?? rev.docId, result.docData);
       _clearCurrentDraft();
       _reloadFromData(result.docData);
+      widget.onClean?.call();
       messenger?.showSnackBar(SnackBar(content: Text(revertedMsg)));
     } catch (e) {
       if (mounted) {
@@ -3000,16 +3710,29 @@ class DocEditorState extends State<DocEditor> {
       }
       _setupAutoSlug();
       _setupLiturgyValidityListener();
+      if (_isSeasonWorkspace) {
+        if (isNew && !_persisted) _wsCustomized.clear();
+        _wsOptions = Set.of(_wsInitialOptions);
+        _wsLiveUrl?.dispose();
+        _wsLiveUrl = _ctrl(_wsInitialLiveUrl);
+        _lastWsLiveUrlText = _wsInitialLiveUrl;
+        _wsLiveUrlError = null;
+        _wsProgramDrafts = List.of(_wsProgramInitial);
+        _wsProgramManualEdit = false;
+        _wsProgramAutoUnrebased = false;
+        _wsProgramError = null;
+      }
     } finally {
       _initializing = false;
     }
     setState(() => _dirty = false);
+    _syncPageScheduleBoundaryTimer();
     widget.onClean?.call();
   }
 
   Future<void> _handleCancel() => _actionGuard.runExclusive(() async {
         if (widget.popOnSave) {
-          Navigator.of(context).maybePop();
+          await Navigator.of(context).maybePop();
         } else {
           final discard = await _confirmDiscard();
           if (discard && mounted) {
@@ -3152,15 +3875,21 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
-  Widget _textField(FieldDef f, TextEditingController c, {String? Function()? rowError, FocusNode? focusNode}) {
+  Widget _textField(
+    FieldDef f,
+    TextEditingController c, {
+    String? Function()? rowError,
+    FocusNode? focusNode,
+    bool readOnly = false,
+  }) {
     if (f.maxLines > 0) {
       // Rebuilds with the value so the live line counter follows edits.
       return ValueListenableBuilder<TextEditingValue>(
         valueListenable: c,
-        builder: (context, v, _) => _textFieldBody(f, c, rowError, null, focusNode),
+        builder: (context, v, _) => _textFieldBody(f, c, rowError, null, focusNode, readOnly: readOnly),
       );
     }
-    final field = _textFieldBody(f, c, rowError, null, focusNode);
+    final field = _textFieldBody(f, c, rowError, null, focusNode, readOnly: readOnly);
     if (f.type != FieldType.time && f.type != FieldType.dateTime) return field;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3190,7 +3919,13 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Widget _textFieldBody(
-      FieldDef f, TextEditingController c, String? Function()? rowError, String? reading, FocusNode? focusNode) {
+    FieldDef f,
+    TextEditingController c,
+    String? Function()? rowError,
+    String? reading,
+    FocusNode? focusNode, {
+    bool readOnly = false,
+  }) {
     final ltr = f.ltr ||
         f.lang == 'en' ||
         f.slug ||
@@ -3207,7 +3942,8 @@ class DocEditorState extends State<DocEditor> {
       key: ValueKey('field-${f.key}'),
       controller: c,
       focusNode: focusNode,
-      readOnly: false,
+      readOnly: readOnly,
+      enabled: !readOnly,
       onTap: null,
       onChanged: f.key == 'perDay' && _text.containsKey('perDaySeason') ? (_) => _revalidateAssistantQuota() : null,
       minLines: f.type == FieldType.multiline ? 3 : 1,
@@ -3241,14 +3977,17 @@ class DocEditorState extends State<DocEditor> {
                 color: overLines ? context.pal.alert : context.pal.muted,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
-        suffixIcon: _pickerSuffix(f, c) ?? (f.linkPicker && widget.linkTargets.isNotEmpty
-            ? IconButton(
-                key: ValueKey('linkPick-${f.key}'),
-                tooltip: context.tr('linkPick'),
-                icon: const Icon(Icons.link_rounded),
-                onPressed: () => _pickLink(c),
-              )
-            : null),
+        suffixIcon: readOnly
+            ? null
+            : (_pickerSuffix(f, c) ??
+                (f.linkPicker && widget.linkTargets.isNotEmpty
+                    ? IconButton(
+                        key: ValueKey('linkPick-${f.key}'),
+                        tooltip: context.tr('linkPick'),
+                        icon: const Icon(Icons.link_rounded),
+                        onPressed: () => _pickLink(c),
+                      )
+                    : null)),
         hintText: switch (f.type) {
           FieldType.time => '06:30',
           FieldType.dateTime => context.tr('dateTimeFormatHint'),
@@ -3469,6 +4208,7 @@ class DocEditorState extends State<DocEditor> {
         // The field's hint under the switch (e.g. `replacesDay`, ADR-050).
         final hint = context.pick(f.hintAr, f.hintEn);
         final (onLabel, offLabel) = _switchLabels(context, f);
+        final locked = _isLockedByDonationBlock(f);
         final sw = AdminStateSwitch(
           key: ValueKey('field-${f.key}'),
           contentPadding: const EdgeInsetsDirectional.only(start: 4),
@@ -3477,11 +4217,12 @@ class DocEditorState extends State<DocEditor> {
           value: _values[f.key] as bool,
           onLabel: onLabel,
           offLabel: offLabel,
-          onChanged: (v) => setState(() {
-            _values[f.key] = v;
-            _dirty = _computeDirty;
-            _saveError = null;
-          }),
+          onChanged: locked
+              ? null
+              : (v) => setState(() {
+                    _values[f.key] = v;
+                    _markFieldEdited();
+                  }),
         );
         if (f.key == 'replacesDay' && _values['replacesDay'] == true) {
           return Column(
@@ -3512,8 +4253,7 @@ class DocEditorState extends State<DocEditor> {
           ],
           onChanged: (v) => setState(() {
             _values[f.key] = v;
-            _dirty = _computeDirty;
-            _saveError = null;
+            _markFieldEdited();
           }),
         );
       case FieldType.weekdays:
@@ -3530,8 +4270,7 @@ class DocEditorState extends State<DocEditor> {
               ),
               onSelected: (sel) => setState(() {
                 sel ? set.add(d) : set.remove(d);
-                _dirty = _computeDirty;
-                _saveError = null;
+                _markFieldEdited();
               }),
             ),
         ]));
@@ -3557,7 +4296,7 @@ class DocEditorState extends State<DocEditor> {
                 ),
                 onSelected: (sel) => setState(() {
                   sel ? set.add(o) : set.remove(o);
-                  _dirty = _computeDirty;
+                  _markFieldEdited();
                 }),
               ),
           ]),
@@ -3581,14 +4320,15 @@ class DocEditorState extends State<DocEditor> {
             if (cur != null && !opts.any((o) => o.$1 == cur))
               DropdownMenuItem<String?>(value: cur, child: Text(context.tr('noCategory'))),
           ],
-          onChanged: (v) => setState(() {
-            _values[f.key] = v;
-            if (widget.def?.name == 'liturgies' && f.key == 'seasonKey' && v != null && v.isNotEmpty) {
-              _clearLiturgyValidityFields();
-            }
-            _dirty = _computeDirty;
-            _syncErrorSummaryAfterChange();
-          }),
+          onChanged: _isLockedByDonationBlock(f)
+              ? null
+              : (v) => setState(() {
+                    _values[f.key] = v;
+                    if (widget.def?.name == 'liturgies' && f.key == 'seasonKey' && v != null && v.isNotEmpty) {
+                      _clearLiturgyValidityFields();
+                    }
+                    _markFieldEdited(syncErrorSummary: true);
+                  }),
         );
       case FieldType.choice:
         // The closed button is 24 px tall (`DropdownButtonFormField`
@@ -3631,17 +4371,18 @@ class DocEditorState extends State<DocEditor> {
                           : Text(fieldChoiceLabel(context, f, item.value!)),
                   ]
               : null,
-          onChanged: (v) => setState(() {
-            _values[f.key] = v;
-            if (widget.def?.name == 'liturgies' && f.key == 'seasonKey' && v != null && v.isNotEmpty) {
-              _clearLiturgyValidityFields();
-            }
-            if (_isSeasonWorkspace && f.key == 'key' && v != null && v.isNotEmpty) {
-              _applySeasonWorkspaceDefaults(v);
-            }
-            _dirty = _computeDirty;
-            _syncErrorSummaryAfterChange();
-          }),
+          onChanged: _isLockedByDonationBlock(f)
+              ? null
+              : (v) => setState(() {
+                    _values[f.key] = v;
+                    if (widget.def?.name == 'liturgies' && f.key == 'seasonKey' && v != null && v.isNotEmpty) {
+                      _clearLiturgyValidityFields();
+                    }
+                    if (_isSeasonWorkspace && f.key == 'key' && v != null && v.isNotEmpty) {
+                      _applySeasonWorkspaceDefaults(v);
+                    }
+                    _markFieldEdited(syncErrorSummary: true);
+                  }),
         );
       case FieldType.objectList:
         return _objectList(f);
@@ -3650,7 +4391,12 @@ class DocEditorState extends State<DocEditor> {
       case FieldType.imageList:
         return _galleryEditor(f);
       default:
-        final input = _textField(f, _text[f.key]!, focusNode: _focusNode(f.key));
+        final input = _textField(
+          f,
+          _text[f.key]!,
+          focusNode: _focusNode(f.key),
+          readOnly: _isLockedByDonationBlock(f),
+        );
         if (widget.def?.name == 'alerts' && f.key == 'priority') {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3659,10 +4405,7 @@ class DocEditorState extends State<DocEditor> {
                 controller: _text[f.key]!,
                 onSelect: (v) {
                   _text[f.key]!.text = '$v';
-                  setState(() {
-                    _dirty = _computeDirty;
-                    _saveError = null;
-                  });
+                  setState(_markFieldEdited);
                 },
               ),
               input,
@@ -3678,10 +4421,7 @@ class DocEditorState extends State<DocEditor> {
                 now: _wsNow,
                 onSelect: (formatted) {
                   _text[f.key]!.text = formatted;
-                  setState(() {
-                    _dirty = _computeDirty;
-                    _saveError = null;
-                  });
+                  setState(_markFieldEdited);
                 },
               ),
               input,
@@ -3717,7 +4457,7 @@ class DocEditorState extends State<DocEditor> {
           label: Text(_dateChipLabel(d)),
           onDeleted: () => setState(() {
             set.remove(d);
-            _dirty = _computeDirty;
+            _markFieldEdited();
           }),
           deleteButtonTooltipMessage: context.tr('delete'),
         ),
@@ -3740,7 +4480,7 @@ class DocEditorState extends State<DocEditor> {
             if (picked == null || !mounted || epoch != _resetEpoch) return;
             setState(() {
               set.add(formatPickedDate(picked.year, picked.month, picked.day));
-              _dirty = _computeDirty;
+              _markFieldEdited();
             });
           },
         ),
@@ -3795,10 +4535,11 @@ class DocEditorState extends State<DocEditor> {
       currentDocPath: _effectiveDocPath,
     );
     if (item == null || !mounted || epoch != _resetEpoch) return;
+    _flushPendingUndoDispose(hideSnack: true);
     setState(() {
       _pending.remove(f.key);
       _values[f.key] = MediaImage.inline(item.id, w: item.w, h: item.h).toMap();
-      _dirty = _computeDirty;
+      _markFieldEdited();
     });
   }
 
@@ -3820,7 +4561,7 @@ class DocEditorState extends State<DocEditor> {
     if (list == null || list.length >= f.maxRows) return;
     setState(() {
       list.add(_GalleryEntry(MediaImage.inline(item.id, w: item.w, h: item.h), null, _ctrl('')));
-      _dirty = _computeDirty;
+      _markFieldEdited();
     });
   }
 
@@ -3830,7 +4571,7 @@ class DocEditorState extends State<DocEditor> {
     if (url == null || !mounted || epoch != _resetEpoch) return;
     setState(() {
       _gallery[f.key]!.add(_GalleryEntry(MediaImage.url(normalizeMediaUrlForStorage(url)), null, _ctrl('')));
-      _dirty = _computeDirty;
+      _markFieldEdited();
     });
   }
 
@@ -3863,9 +4604,10 @@ class DocEditorState extends State<DocEditor> {
       final err = validateMediaBytes(enc.length);
       if (err != null) throw const ImageTooLargeException();
       if (!mounted || epoch != _resetEpoch) return;
+      _flushPendingUndoDispose(hideSnack: true);
       setState(() {
         onReady(enc);
-        _dirty = _computeDirty;
+        _markFieldEdited();
       });
     } on ImageTooLargeException {
       if (mounted && epoch == _resetEpoch) {
@@ -3891,18 +4633,50 @@ class DocEditorState extends State<DocEditor> {
       builder: (_) => _ImageUrlDialog(initial: initial),
     );
     if (url == null || !mounted || epoch != _resetEpoch) return;
+    _flushPendingUndoDispose(hideSnack: true);
     setState(() {
       _pending.remove(f.key);
       _values[f.key] = MediaImage.url(normalizeMediaUrlForStorage(url)).toMap();
-      _dirty = _computeDirty;
+      _markFieldEdited();
     });
   }
 
-  void _removeImage(FieldDef f) => setState(() {
-        _pending.remove(f.key);
-        _values[f.key] = null;
-        _dirty = _computeDirty;
-      });
+  void _removeImage(FieldDef f) {
+    final rawValue = _values[f.key];
+    final prevValue = rawValue is Map ? Map<String, dynamic>.from(rawValue) : rawValue;
+    final prevPending = _pending[f.key];
+    if (prevValue == null && prevPending == null) return;
+    setState(() {
+      _pending.remove(f.key);
+      _values[f.key] = null;
+      _markFieldEdited(syncErrorSummary: true);
+    });
+    _showRemovalUndoSnack(
+      message: context.tr('imageRemovedUndo'),
+      onUndo: () {
+        if (_values[f.key] != null || _pending[f.key] != null) return;
+        setState(() {
+          _values[f.key] = prevValue;
+          if (prevPending != null) {
+            _pending[f.key] = prevPending;
+          } else {
+            _pending.remove(f.key);
+          }
+          _markFieldEdited(syncErrorSummary: true);
+        });
+      },
+      onDispose: () {},
+    );
+  }
+
+  String _currentImageStatus(MediaImage current) {
+    if (current.isRemote) return ltrIsolate(current.url);
+    final label = context.tr('imageUploaded');
+    if (current.w != null && current.h != null && current.w! > 0 && current.h! > 0) {
+      return '$label • ${ltrIsolate('${current.w}×${current.h}')}';
+    }
+    return label;
+  }
 
   Widget _imageEditor(FieldDef f) {
     final pending = _pending[f.key];
@@ -3912,6 +4686,7 @@ class DocEditorState extends State<DocEditor> {
     // or removing the image.
     final invalidUrl = current == null ? invalidImageUrl(_values[f.key]) : null;
     final busy = _processing == f.key;
+    final imgLocked = busy || _saving || _isLockedByDonationBlock(f);
     final hasImage = pending != null || current != null || invalidUrl != null;
     final placeholder = Icon(Icons.image_outlined, size: 40, color: context.pal.muted);
     final Widget preview = pending != null
@@ -3932,7 +4707,7 @@ class DocEditorState extends State<DocEditor> {
                 ? context.tr('invalidCoverImage')
                 : current == null
                     ? context.tr('imageNone')
-                    : (current.isRemote ? current.url : 'media/${current.mediaId}');
+                    : _currentImageStatus(current);
     // Narrow screens or large text: preview above the status and buttons.
     final stack = MediaQuery.sizeOf(context).width < 420 || MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.5;    final previewBox = ClipRRect(
       borderRadius: BorderRadius.circular(12),
@@ -3955,26 +4730,26 @@ class DocEditorState extends State<DocEditor> {
       Wrap(spacing: 8, runSpacing: 8, children: [
         OutlinedButton.icon(
           key: const Key('imageUploadBtn'),
-          onPressed: widget.media == null || busy || _saving ? null : () => _pickImage(f),
+          onPressed: widget.media == null || imgLocked ? null : () => _pickImage(f),
           icon: const Icon(Icons.upload_rounded),
           label: Text(context.tr('imageUpload')),
         ),
         OutlinedButton.icon(
           key: const Key('imageLibraryBtn'),
-          onPressed: widget.media == null || busy || _saving ? null : () => _pickFromLibrary(f),
+          onPressed: widget.media == null || imgLocked ? null : () => _pickFromLibrary(f),
           icon: const Icon(Icons.photo_library_outlined),
           label: Text(context.tr('imageLibrary')),
         ),
         OutlinedButton.icon(
           key: const Key('imageUrlBtn'),
-          onPressed: busy || _saving ? null : () => _askImageUrl(f),
+          onPressed: imgLocked ? null : () => _askImageUrl(f),
           icon: const Icon(Icons.link_rounded),
           label: Text(context.tr('imageUseUrl')),
         ),
         if (hasImage)
           TextButton.icon(
             key: const Key('imageRemoveBtn'),
-            onPressed: busy || _saving ? null : () => _removeImage(f),
+            onPressed: imgLocked ? null : () => _removeImage(f),
             icon: Icon(Icons.delete_outline, color: context.pal.alert),
             label: Text(context.tr('imageRemove'), style: TextStyle(color: context.pal.alert)),
           ),
@@ -4008,6 +4783,7 @@ class DocEditorState extends State<DocEditor> {
           TextField(
             key: const Key('imageAltInput'),
             controller: _text[f.key],
+            enabled: !imgLocked,
             maxLength: MediaLimits.maxAltLength,
             decoration: InputDecoration(labelText: context.tr('imageAlt')),
           ),
@@ -4090,8 +4866,137 @@ class DocEditorState extends State<DocEditor> {
         childrenPadding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_hasAssistantFaqs && (g == FieldGroup.assistantFaqs || g == FieldGroup.assistantStyle))
+            _assistantBudgetMeter(context, group: g),
           if (g == FieldGroup.assistantStyle && _text.containsKey('instructions')) _tonePresetPicker(context),
           for (final f in fields) Padding(padding: const EdgeInsets.only(bottom: 12), child: _field(f)),
+        ],
+      ),
+    );
+  }
+
+  int _assistantPackedLength() {
+    final persona = _text['instructions']?.text ?? '';
+    final rows = _rows['faqs'] ?? const <_Row>[];
+    final faqs = [
+      for (final r in rows)
+        AssistantFaq(
+          question: r.text['q']?.text ?? '',
+          answer: r.text['a']?.text ?? '',
+        ),
+    ];
+    return formatAssistantInstructions(persona: persona, faqs: faqs).length;
+  }
+
+  Widget _assistantBudgetMeter(BuildContext context, {required FieldGroup group}) {
+    final listenables = <Listenable>[
+      ?_text['instructions'],
+      for (final r in _rows['faqs'] ?? const <_Row>[]) ...[?r.text['q'], ?r.text['a']],
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: ListenableBuilder(
+        listenable: Listenable.merge(listenables),
+        builder: (context, _) => _buildAssistantBudgetCard(context, group: group, used: _assistantPackedLength()),
+      ),
+    );
+  }
+
+  ({Color accent, Color bg, Color border, IconData icon}) _budgetStyle(
+    OccasionColors pal, {
+    required bool overLimit,
+    required bool approaching,
+  }) {
+    if (overLimit) {
+      return (
+        accent: pal.alert,
+        bg: pal.alert.withValues(alpha: 0.08),
+        border: pal.alert.withValues(alpha: 0.55),
+        icon: Icons.error_outline_rounded,
+      );
+    }
+    if (approaching) {
+      return (
+        accent: pal.goldText,
+        bg: pal.goldText.withValues(alpha: 0.1),
+        border: pal.goldText.withValues(alpha: 0.45),
+        icon: Icons.warning_amber_rounded,
+      );
+    }
+    return (
+      accent: pal.primary,
+      bg: pal.surfaceAlt,
+      border: pal.muted.withValues(alpha: 0.25),
+      icon: Icons.text_fields_rounded,
+    );
+  }
+
+  Widget _buildAssistantBudgetCard(BuildContext context, {required FieldGroup group, required int used}) {
+    const max = AssistantLimits.instructionsMax;
+    const warnAt = (max * 85) ~/ 100;
+    final overLimit = used > max;
+    final approaching = !overLimit && used >= warnAt;
+    final pal = context.pal;
+    final st = _budgetStyle(pal, overLimit: overLimit, approaching: approaching);
+    final countText = context.tr('assistantBudgetCount', {'count': formatWesternBidi('$used / $max')});
+    final warningText = overLimit
+        ? context.tr('assistantBudgetOver', {'n': formatWesternBidi('${used - max}')})
+        : (approaching ? context.tr('assistantBudgetApproaching') : null);
+    return Container(
+      key: Key('assistant-budget-${group.name}'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(color: st.bg, borderRadius: BorderRadius.circular(10), border: Border.all(color: st.border)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(st.icon, size: 16, color: st.accent),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      context.tr('assistantBudgetLabel'),
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: pal.ink),
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                countText,
+                key: Key('assistant-budget-count-${group.name}'),
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: st.accent),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: (used / max).clamp(0.0, 1.0),
+              minHeight: 6,
+              backgroundColor: pal.muted.withValues(alpha: 0.16),
+              valueColor: AlwaysStoppedAnimation<Color>(st.accent),
+            ),
+          ),
+          if (warningText != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              warningText,
+              key: Key('assistant-budget-warning-${group.name}'),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: overLimit ? FontWeight.w700 : FontWeight.w600,
+                color: st.accent,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -4124,8 +5029,7 @@ class DocEditorState extends State<DocEditor> {
                       selected: current == preset.instructions,
                       onSelected: (selected) {
                         ctrl.text = selected ? preset.instructions : '';
-                        _dirty = _computeDirty;
-                        setState(() {});
+                        setState(_markFieldEdited);
                       },
                     ),
                 ],
@@ -4221,7 +5125,7 @@ class DocEditorState extends State<DocEditor> {
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(context.tr('galleryEmpty'), style: TextStyle(color: context.pal.muted, fontSize: 12)),
           ),
-        for (var i = 0; i < list.length; i++) _galleryItem(list, i, stack),
+        for (var i = 0; i < list.length; i++) _galleryItem(f, list, i, stack),
         Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           OutlinedButton.icon(
             key: const Key('galleryUploadBtn'),
@@ -4255,7 +5159,31 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
-  Widget _galleryItem(List<_GalleryEntry> list, int i, bool stack) {
+  void _removeGalleryItem(FieldDef f, int index) {
+    final list = _gallery[f.key];
+    if (list == null || index < 0 || index >= list.length) return;
+    late final _GalleryEntry removed;
+    setState(() {
+      removed = list.removeAt(index);
+      _markFieldEdited();
+    });
+    _showRemovalUndoSnack(
+      message: context.tr('galleryPhotoRemovedUndo'),
+      onUndo: () => setState(() {
+        final current = _gallery[f.key];
+        if (current == null || current.length >= f.maxRows) {
+          removed.alt.dispose();
+          return;
+        }
+        final idx = index.clamp(0, current.length);
+        current.insert(idx, removed);
+        _markFieldEdited();
+      }),
+      onDispose: removed.alt.dispose,
+    );
+  }
+
+  Widget _galleryItem(FieldDef f, List<_GalleryEntry> list, int i, bool stack) {
     final g = list[i];
     final placeholder = Center(child: Icon(Icons.image_outlined, size: 32, color: context.pal.muted));
     final preview = ClipRRect(
@@ -4271,7 +5199,7 @@ class DocEditorState extends State<DocEditor> {
     );
     void move(int to) => setState(() {
           list.insert(to, list.removeAt(i));
-          _dirty = _computeDirty;
+          _markFieldEdited();
         });
     final locked = _saving || _processing != null;
     final controls = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -4298,12 +5226,7 @@ class DocEditorState extends State<DocEditor> {
         ),
         TextButton.icon(
           key: ValueKey('galleryRemove-$i'),
-          onPressed: locked
-              ? null
-              : () => setState(() {
-                    list.removeAt(i).alt.dispose();
-                    _dirty = _computeDirty;
-                  }),
+          onPressed: locked ? null : () => _removeGalleryItem(f, i),
           icon: Icon(Icons.delete_outline, color: context.pal.alert),
           label: Text(context.tr('galleryRemove'), style: TextStyle(color: context.pal.alert)),
         ),
@@ -4444,7 +5367,7 @@ class DocEditorState extends State<DocEditor> {
           _expandedRow[f.key] = index;
         }
       }
-      _dirty = _computeDirty;
+      _markFieldEdited();
     });
   }
 
@@ -4521,22 +5444,25 @@ class DocEditorState extends State<DocEditor> {
           _expandedRow[f.key] = expanded - 1;
         }
       }
-      _dirty = _computeDirty;
-      _syncErrorSummaryAfterChange();
+      _markFieldEdited(syncErrorSummary: true);
     });
     if (f.key == 'blocks' || f.key == 'methods') {
       final restoreIdx = index;
       _showRemovalUndoSnack(
         message: context.tr(f.key == 'methods' ? 'methodRemovedUndo' : 'blockRemovedUndo'),
-        onUndo: () => setState(() {
+        onUndo: () {
           final current = _rows[f.key];
-          if (current == null || current.length >= f.maxRows) return;
-          final idx = restoreIdx.clamp(0, current.length);
-          current.insert(idx, removed);
-          if (f.collapsibleRows) _expandedRow[f.key] = idx;
-          _dirty = _computeDirty;
-          _syncErrorSummaryAfterChange();
-        }),
+          if (current == null || current.length >= f.maxRows) {
+            removed.dispose();
+            return;
+          }
+          setState(() {
+            final idx = restoreIdx.clamp(0, current.length);
+            current.insert(idx, removed);
+            if (f.collapsibleRows) _expandedRow[f.key] = idx;
+            _markFieldEdited(syncErrorSummary: true);
+          });
+        },
         onDispose: removed.dispose,
       );
     } else {
@@ -4544,10 +5470,32 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
+  void _removeFaqRow(FieldDef f, int index) {
+    final rows = _rows[f.key];
+    if (rows == null || index < 0 || index >= rows.length) return;
+    late final _Row removed;
+    setState(() {
+      removed = rows.removeAt(index);
+      _markFieldEdited(syncErrorSummary: true);
+    });
+    _showRemovalUndoSnack(
+      message: context.tr('faqRemovedUndo'),
+      onUndo: () => setState(() {
+        final current = _rows[f.key];
+        if (current == null || current.length >= f.maxRows) {
+          removed.dispose();
+          return;
+        }
+        final idx = index.clamp(0, current.length);
+        current.insert(idx, removed);
+        _markFieldEdited(syncErrorSummary: true);
+      }),
+      onDispose: removed.dispose,
+    );
+  }
+
   Widget _faqListEditor(FieldDef f) {
     final rows = _rows[f.key]!;
-    final qDef = f.subFields.first;
-    final aDef = f.subFields[1];
     final hint = context.pick(f.hintAr, f.hintEn);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4557,6 +5505,7 @@ class DocEditorState extends State<DocEditor> {
             padding: const EdgeInsets.only(bottom: 10),
             child: Text(hint, style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
           ),
+        if (rows.isEmpty) _faqEmptyState(f, rows),
         LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 560;
@@ -4567,7 +5516,7 @@ class DocEditorState extends State<DocEditor> {
                   Padding(
                     key: ObjectKey(rows[i]),
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: _faqRow(rows, i, qDef, aDef, wide: wide),
+                    child: _faqRow(f, rows, i, wide: wide),
                   ),
               ],
             );
@@ -4580,10 +5529,13 @@ class DocEditorState extends State<DocEditor> {
               key: const Key('faq-add-row'),
               icon: const Icon(Icons.add, size: 18),
               label: Text(context.tr('assistantAddFaqRow')),
-              onPressed: () => setState(() {
-                rows.add(_Row.from(f.subFields, const {}, _markDirty));
-                _dirty = _computeDirty;
-              }),
+              onPressed: () {
+                _flushPendingUndoDispose(hideSnack: true);
+                setState(() {
+                  rows.add(_Row.from(f.subFields, const {}, _markDirty));
+                  _markFieldEdited();
+                });
+              },
             ),
           ),
       ],
@@ -4591,12 +5543,13 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Widget _faqRow(
+    FieldDef f,
     List<_Row> rows,
-    int i,
-    FieldDef qDef,
-    FieldDef aDef, {
+    int i, {
     required bool wide,
   }) {
+    final qDef = f.subFields.first;
+    final aDef = f.subFields[1];
     final row = rows[i];
     final qField = TextFormField(
       key: Key('faq-q-$i'),
@@ -4613,6 +5566,9 @@ class DocEditorState extends State<DocEditor> {
       key: Key('faq-a-$i'),
       controller: row.text['a'],
       focusNode: row.focusFor('a'),
+      minLines: 2,
+      maxLines: 5,
+      keyboardType: TextInputType.multiline,
       maxLength: aDef.effectiveMaxLength,
       decoration: InputDecoration(
         labelText: _label(aDef),
@@ -4624,11 +5580,7 @@ class DocEditorState extends State<DocEditor> {
       key: Key('faq-remove-$i'),
       tooltip: context.tr('assistantRemoveFaqRow'),
       icon: Icon(Icons.delete_outline, color: context.pal.muted, size: 20),
-      onPressed: () => setState(() {
-        rows.removeAt(i).dispose();
-        _dirty = _computeDirty;
-        _syncErrorSummaryAfterChange();
-      }),
+      onPressed: () => _removeFaqRow(f, i),
     );
     if (wide) {
       return Row(
@@ -4666,119 +5618,259 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  void _addStarterFaq(FieldDef f, List<_Row> rows, AssistantFaq template) {
+    if (rows.length >= f.maxRows) return;
+    _flushPendingUndoDispose(hideSnack: true);
+    setState(() {
+      rows.add(_Row.from(f.subFields, {'q': template.question, 'a': template.answer}, _markDirty));
+      _markFieldEdited();
+    });
+  }
+
+  Widget _faqEmptyState(FieldDef f, List<_Row> rows) {
+    final pal = context.pal;
+    return Container(
+      key: const Key('faq-empty-state'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: pal.muted.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            context.tr('assistantFaqEmptyTitle'),
+            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: pal.ink),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            context.tr('assistantFaqEmptyHint'),
+            style: TextStyle(fontSize: 12.5, color: pal.muted),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            context.tr('assistantFaqStartersLabel'),
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pal.primary),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var i = 0; i < assistantStarterFaqTemplates.length; i++)
+                OutlinedButton.icon(
+                  key: Key('faq-starter-$i'),
+                  style: OutlinedButton.styleFrom(
+                    alignment: AlignmentDirectional.centerStart,
+                    minimumSize: const Size(48, 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
+                  icon: const Icon(Icons.add_circle_outline, size: 18),
+                  label: Text(assistantStarterFaqTemplates[i].question),
+                  onPressed: () => _addStarterFaq(f, rows, assistantStarterFaqTemplates[i]),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool _isMissingRequiredBlockError(_Row r, String? err) {
+    if (err == null) return false;
+    if (err == 'required' || err == 'blockParagraphRequired' || err == 'blockDonationRequired') {
+      return true;
+    }
+    if (err == 'blockImageUrl') {
+      return (r.text['imageUrl']?.text ?? '').trim().isEmpty;
+    }
+    return false;
+  }
+
+  bool _collapsibleRowHasError(FieldDef f, _Row r, int i, List<_Row> rows) {
+    final rowMap = {for (final e in r.text.entries) e.key: e.value.text};
+    for (final sf in f.subFields) {
+      if (!_isShown(sf, r.values)) continue;
+      if (sf.type == FieldType.choice) {
+        if (_showErrorSummary && sf.required && (r.values[sf.key] == null || '${r.values[sf.key]}'.isEmpty)) {
+          return true;
+        }
+      } else if (sf.type == FieldType.image) {
+        final blockErr = _blockSubFieldError(f, sf, r);
+        if (blockErr != null && (_showErrorSummary || !_isMissingRequiredBlockError(r, blockErr))) {
+          return true;
+        }
+      } else if (sf.type != FieldType.boolean && sf.type != FieldType.imageList) {
+        final rc = r.text[sf.key];
+        if (rc != null && (_showErrorSummary || rc.text.trim().isNotEmpty) && validateFieldValue(sf, rc.text) != null) {
+          return true;
+        }
+        if (_showErrorSummary &&
+            f.rowRequireAnyOf.isNotEmpty &&
+            f.rowRequireAnyOf.first == sf.key &&
+            validateRowAnyOf(f, rowMap) != null) {
+          return true;
+        }
+        if (f.rowNotBefore?.key == sf.key && validateRowOrder(f, rowMap) != null) return true;
+        if (f.rowUniqueKey == sf.key &&
+            validateRowUnique(f, [for (final x in rows) x.text[sf.key]?.text ?? ''], i) != null) {
+          return true;
+        }
+        final blockErr = _blockSubFieldError(f, sf, r);
+        if (blockErr != null && (_showErrorSummary || !_isMissingRequiredBlockError(r, blockErr))) {
+          return true;
+        }
+        final methodErr = _methodSubFieldError(f, sf, r);
+        if (methodErr != null && (_showErrorSummary || (r.text[sf.key]?.text.trim().isNotEmpty ?? false))) {
+          return true;
+        }
+      }
+    }
+    if (f.key == 'blocks' && r.values['type'] == BlockTypes.list) {
+      final issues = _listIssuesForRow(r);
+      final hasVisible = _showErrorSummary
+          ? issues.isNotEmpty
+          : issues.any((it) => it.code != 'blockListEmpty' && it.code != 'blockListItemRequired');
+      if (hasVisible) return true;
+    }
+    if (f.key == 'blocks' && r.values['type'] == BlockTypes.details) {
+      final issues = _detailsIssuesForRow(r);
+      final hasVisible = _showErrorSummary
+          ? issues.isNotEmpty
+          : issues.any((it) => it.code != 'blockDetailsSummaryRequired' && it.code != 'blockDetailsBodyRequired');
+      if (hasVisible) return true;
+    }
+    return false;
+  }
+
   Widget _objectList(FieldDef f) {
     if (f.key == 'faqs') return _faqListEditor(f);
     final rows = _rows[f.key]!;
+    final lockBlocks = _hasLockedDonationBlock && f.key == 'blocks';
     return InputDecorator(
       decoration: InputDecoration(labelText: _label(f)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (var i = 0; i < rows.length; i++)
           if (f.collapsibleRows && _expandedRow[f.key] != i)
-            Card(
-              key: ObjectKey(rows[i]),
-              color: context.pal.background,
-              margin: const EdgeInsets.only(bottom: 8),
-              shape: f.key == 'methods' && _methodRowErrorText(context, rows[i], i) != null
-                  ? RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(color: context.pal.alert),
-                    )
-                  : null,
-              child: InkWell(
-                onTap: () => setState(() => _expandedRow[f.key] = i),
-                borderRadius: BorderRadius.circular(12),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            '${i + 1}.',
-                            style: TextStyle(fontWeight: FontWeight.bold, color: context.pal.muted),
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: context.pal.surfaceAlt,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                choiceLabel(context, _collapsibleRowType(f, rows[i])),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12, color: context.pal.primary, fontWeight: FontWeight.w600),
+            Builder(builder: (context) {
+              final methodErr = f.key == 'methods' ? _methodRowErrorText(context, rows[i], i) : null;
+              final rowHasError = methodErr != null || _collapsibleRowHasError(f, rows[i], i, rows);
+              return Card(
+                key: ObjectKey(rows[i]),
+                color: context.pal.background,
+                margin: const EdgeInsets.only(bottom: 8),
+                shape: rowHasError
+                    ? RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: context.pal.alert),
+                      )
+                    : null,
+                child: InkWell(
+                  onTap: () => setState(() => _expandedRow[f.key] = i),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              '${i + 1}.',
+                              style: TextStyle(fontWeight: FontWeight.bold, color: context.pal.muted),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: context.pal.surfaceAlt,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  choiceLabel(context, _collapsibleRowType(f, rows[i])),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, color: context.pal.primary, fontWeight: FontWeight.w600),
+                                ),
                               ),
                             ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Builder(builder: (context) {
+                                final snippet = f.key == 'methods' ? _methodSnippet(rows[i]) : _blockSnippet(rows[i]);
+                                if (snippet == null) return const SizedBox.shrink();
+                                final isEmpty = snippet.isEmpty;
+                                return Text(
+                                  isEmpty ? context.tr('emptyBlockSnippet') : '· $snippet',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: isEmpty ? context.pal.muted : context.pal.ink,
+                                    fontStyle: isEmpty ? FontStyle.italic : FontStyle.normal,
+                                  ),
+                                );
+                              }),
+                            ),
+                          ],
+                        ),
+                        if (rowHasError)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: AdminPanelErrorBadge(key: ValueKey('collapsed-row-error-${f.key}-$i')),
+                            ),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Builder(builder: (context) {
-                              final snippet = f.key == 'methods' ? _methodSnippet(rows[i]) : _blockSnippet(rows[i]);
-                              if (snippet == null) return const SizedBox.shrink();
-                              final isEmpty = snippet.isEmpty;
-                              return Text(
-                                isEmpty ? context.tr('emptyBlockSnippet') : '· $snippet',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: isEmpty ? context.pal.muted : context.pal.ink,
-                                  fontStyle: isEmpty ? FontStyle.italic : FontStyle.normal,
+                        const SizedBox(height: 4),
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: context.tr('moveUp'),
+                                  icon: const Icon(Icons.arrow_upward, size: 20),
+                                  onPressed: lockBlocks || i == 0 ? null : () => _moveObjectRow(f, i, -1),
                                 ),
-                              );
-                            }),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: context.tr('moveUp'),
-                                icon: const Icon(Icons.arrow_upward, size: 20),
-                                onPressed: i == 0 ? null : () => _moveObjectRow(f, i, -1),
-                              ),
-                              IconButton(
-                                tooltip: context.tr('moveDown'),
-                                icon: const Icon(Icons.arrow_downward, size: 20),
-                                onPressed: i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
-                              ),
-                            ],
-                          ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: context.tr('remove'),
-                                icon: Icon(Icons.delete_outline, color: context.pal.alert, size: 20),
-                                onPressed: () => _removeObjectRow(f, i),
-                              ),
-                              IconButton(
-                                tooltip: context.tr(f.key == 'methods' ? 'expandMethod' : 'expandBlock'),
-                                icon: const Icon(Icons.expand_more, size: 20),
-                                onPressed: () => setState(() => _expandedRow[f.key] = i),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      if (f.key == 'methods')
-                        if (_methodRowErrorText(context, rows[i], i) case final String err)
-                          _collapsedMethodErrorBanner(context, i, err),
-                    ],
+                                IconButton(
+                                  tooltip: context.tr('moveDown'),
+                                  icon: const Icon(Icons.arrow_downward, size: 20),
+                                  onPressed: lockBlocks || i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (!lockBlocks)
+                                  IconButton(
+                                    tooltip: context.tr('remove'),
+                                    icon: Icon(Icons.delete_outline, color: context.pal.alert, size: 20),
+                                    onPressed: () => _removeObjectRow(f, i),
+                                  ),
+                                IconButton(
+                                  tooltip: context.tr(f.key == 'methods' ? 'expandMethod' : 'expandBlock'),
+                                  icon: const Icon(Icons.expand_more, size: 20),
+                                  onPressed: () => setState(() => _expandedRow[f.key] = i),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        if (methodErr != null) _collapsedMethodErrorBanner(context, i, methodErr),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            )
+              );
+            })
           else
             Card(
               key: ObjectKey(rows[i]),
@@ -4838,17 +5930,20 @@ class DocEditorState extends State<DocEditor> {
                               value: rows[i].values[sf.key] as bool,
                               onLabel: _switchLabels(context, sf).$1,
                               offLabel: _switchLabels(context, sf).$2,
-                              onChanged: (v) => setState(() {
-                                rows[i].values[sf.key] = v;
-                                _dirty = _computeDirty;
-                              }),
+                              onChanged: lockBlocks
+                                  ? null
+                                  : (v) => setState(() {
+                                        rows[i].values[sf.key] = v;
+                                        _markFieldEdited();
+                                      }),
                             ),
                           FieldType.choice => Builder(builder: (context) {
                               final currentChoice = rows[i].values[sf.key] as String?;
-                              final lockEditorDonation = !widget.isOwner &&
-                                  widget.def?.name == 'pages' &&
-                                  sf.key == 'type' &&
-                                  currentChoice == BlockTypes.donation;
+                              final lockEditorDonation = lockBlocks ||
+                                  (!widget.isOwner &&
+                                      widget.def?.name == 'pages' &&
+                                      sf.key == 'type' &&
+                                      currentChoice == BlockTypes.donation);
                               return DropdownButtonFormField<String>(
                                 focusNode: rows[i].focusFor(sf.key),
                                 isExpanded: true,
@@ -4884,17 +5979,23 @@ class DocEditorState extends State<DocEditor> {
                                               rows[i].detailsDraft ??= DetailsDraft.from();
                                             }
                                           }
-                                          _dirty = _computeDirty;
-                                          _syncErrorSummaryAfterChange();
+                                          _markFieldEdited(syncErrorSummary: true);
                                         }),
                               );
                             }),
                           _ => IgnorePointer(
-                              ignoring: !widget.isOwner &&
-                                  widget.def?.name == 'pages' &&
-                                  rows[i].values['type'] == BlockTypes.donation,
-                              child: _textField(sf, rows[i].text[sf.key]!,
-                              focusNode: rows[i].focusFor(sf.key),
+                              ignoring: lockBlocks ||
+                                  (!widget.isOwner &&
+                                      widget.def?.name == 'pages' &&
+                                      rows[i].values['type'] == BlockTypes.donation),
+                              child: _textField(
+                                sf,
+                                rows[i].text[sf.key]!,
+                                focusNode: rows[i].focusFor(sf.key),
+                                readOnly: lockBlocks ||
+                                    (!widget.isOwner &&
+                                        widget.def?.name == 'pages' &&
+                                        rows[i].values['type'] == BlockTypes.donation),
                               rowError: f.rowRequireAnyOf.isNotEmpty && f.rowRequireAnyOf.first == sf.key
                                   ? () {
                                       final err = validateRowAnyOf(f, {
@@ -4940,10 +6041,10 @@ class DocEditorState extends State<DocEditor> {
                           style: rows[i].listStyle,
                           items: rows[i].listItems,
                           englishEnabled: widget.englishEnabled,
+                          readOnly: lockBlocks,
                           onStyleChanged: (style) => setState(() {
                             rows[i].listStyle = style;
-                            _dirty = _computeDirty;
-                            _syncErrorSummaryAfterChange();
+                            _markFieldEdited(syncErrorSummary: true);
                           }),
                           onChanged: _markDirty,
                           onAddItem: () {
@@ -4952,8 +6053,7 @@ class DocEditorState extends State<DocEditor> {
                             final draft = ListItemDraft.from();
                             setState(() {
                               rows[i].listItems.add(draft);
-                              _dirty = _computeDirty;
-                              _syncErrorSummaryAfterChange();
+                              _markFieldEdited(syncErrorSummary: true);
                             });
                             WidgetsBinding.instance.addPostFrameCallback((_) {
                               if (mounted && draft.arFocus.canRequestFocus) {
@@ -4971,31 +6071,31 @@ class DocEditorState extends State<DocEditor> {
                                       identical(removed.enFocus, _pendingErrorFocus!.focusNode))) {
                                 _clearPendingErrorFocus();
                               }
-                              _dirty = _computeDirty;
-                              _syncErrorSummaryAfterChange();
+                              _markFieldEdited(syncErrorSummary: true);
                             });
                             _showRemovalUndoSnack(
                               message: context.tr('listItemRemovedUndo'),
-                              onUndo: () => setState(() {
+                              onUndo: () {
                                 final currentRows = _rows[f.key];
                                 if (currentRows == null ||
                                     !currentRows.contains(row) ||
                                     row.listItems.length >= listBlockMaxItems) {
+                                  removed.dispose();
                                   return;
                                 }
-                                final idx = itemIdx.clamp(0, row.listItems.length);
-                                row.listItems.insert(idx, removed);
-                                _dirty = _computeDirty;
-                                _syncErrorSummaryAfterChange();
-                              }),
+                                setState(() {
+                                  final idx = itemIdx.clamp(0, row.listItems.length);
+                                  row.listItems.insert(idx, removed);
+                                  _markFieldEdited(syncErrorSummary: true);
+                                });
+                              },
                               onDispose: removed.dispose,
                             );
                           },
                           onMoveItem: (from, to) => setState(() {
                             final moved = rows[i].listItems.removeAt(from);
                             rows[i].listItems.insert(to, moved);
-                            _dirty = _computeDirty;
-                            _syncErrorSummaryAfterChange();
+                            _markFieldEdited(syncErrorSummary: true);
                           }),
                           itemErrorText: _showErrorSummary
                               ? (itemIdx, isEn) {
@@ -5022,6 +6122,7 @@ class DocEditorState extends State<DocEditor> {
                           blockIndex: i,
                           draft: rows[i].detailsDraft!,
                           englishEnabled: widget.englishEnabled,
+                          readOnly: lockBlocks,
                           onChanged: _markDirty,
                           fieldErrorText: _showErrorSummary
                               ? (field, isEn) {
@@ -5044,18 +6145,19 @@ class DocEditorState extends State<DocEditor> {
                     Row(mainAxisSize: MainAxisSize.min, children: [
                     IconButton(
                       tooltip: context.tr('moveUp'),
-                      onPressed: i == 0 ? null : () => _moveObjectRow(f, i, -1),
+                      onPressed: lockBlocks || i == 0 ? null : () => _moveObjectRow(f, i, -1),
                       icon: const Icon(Icons.arrow_upward),
                     ),
                     IconButton(
                       tooltip: context.tr('moveDown'),
-                      onPressed: i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
+                      onPressed: lockBlocks || i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
                       icon: const Icon(Icons.arrow_downward),
                     ),
                     ]),
-                    if (widget.isOwner ||
-                        widget.def?.name != 'pages' ||
-                        rows[i].values['type'] != BlockTypes.donation)
+                    if (!lockBlocks &&
+                        (widget.isOwner ||
+                            widget.def?.name != 'pages' ||
+                            rows[i].values['type'] != BlockTypes.donation))
                       TextButton.icon(
                         onPressed: () => _removeObjectRow(f, i),
                         icon: Icon(Icons.delete_outline, color: context.pal.alert),
@@ -5067,21 +6169,24 @@ class DocEditorState extends State<DocEditor> {
             ),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: OutlinedButton.icon(
-            onPressed: rows.length >= f.maxRows
-                ? null
-                : () {
-                    if (f.key == 'blocks' || f.key == 'methods') _flushPendingUndoDispose(hideSnack: true);
-                    setState(() {
-                      rows.add(_Row.from(f.subFields, const {}, _markDirty, isNew: true));
-                      if (f.collapsibleRows) {
-                        _expandedRow[f.key] = rows.length - 1;
-                      }
-                      _dirty = _computeDirty;
-                    });
-                  },
-            icon: const Icon(Icons.add),
-            label: Text(_addObjectRowLabel(f, rows.length)),
+          child: Tooltip(
+            message: lockBlocks ? context.tr('donationPageOwnerOnlyTooltip') : '',
+            child: OutlinedButton.icon(
+              onPressed: lockBlocks || rows.length >= f.maxRows
+                  ? null
+                  : () {
+                      if (f.key == 'blocks' || f.key == 'methods') _flushPendingUndoDispose(hideSnack: true);
+                      setState(() {
+                        rows.add(_Row.from(f.subFields, const {}, _markDirty, isNew: true));
+                        if (f.collapsibleRows) {
+                          _expandedRow[f.key] = rows.length - 1;
+                        }
+                        _markFieldEdited();
+                      });
+                    },
+              icon: const Icon(Icons.add),
+              label: Text(_addObjectRowLabel(f, rows.length)),
+            ),
           ),
         ),
       ]),
@@ -5109,31 +6214,111 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  FeatureSettings get _effectiveFeatures => _liveFeatures.effectiveAt(_wsNow());
+
+  AdminEffectiveVisibility? _parentVisibilityBlocker() {
+    final def = widget.def;
+    if (def == null) return null;
+    final data = <String, dynamic>{
+      if (_values.containsKey('status')) 'status': _values['status'],
+      if (_values.containsKey('visible')) 'visible': _values['visible'],
+      if (_values.containsKey('active')) 'active': _values['active'],
+      if (_values.containsKey('placement')) 'placement': _values['placement'],
+      if (_values.containsKey('categoryId')) 'categoryId': _values['categoryId'],
+    };
+    bool? parentCategoryVisible;
+    if (def.name == 'entries') {
+      final cid = '${_values['categoryId'] ?? ''}'.trim();
+      if (cid.isNotEmpty && widget.hiddenCategoryIds.contains(cid)) {
+        parentCategoryVisible = false;
+      }
+    } else if (def.name == 'pages') {
+      final placement = '${_values['placement'] ?? ''}'.trim();
+      final cid = '${_values['categoryId'] ?? ''}'.trim();
+      if (placement == PagePlacements.section &&
+          cid.isNotEmpty &&
+          widget.hiddenCategoryIds.contains(cid)) {
+        parentCategoryVisible = false;
+      }
+    }
+    return evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: def.name,
+        data: data,
+        features: _liveFeatures,
+        now: _wsNow(),
+        parentCategoryVisible: parentCategoryVisible,
+      ),
+    ).parentBlocker;
+  }
+
   bool get _canPreviewPage => widget.def?.name == 'pages' && widget.popOnSave;
+
+  bool? _categoryHasContent(String collection) {
+    if (collection != 'categories') return null;
+    final id = _effectiveDocId;
+    final map = widget.categoryHasContentById;
+    if (id == null || map == null || !map.containsKey(id)) return null;
+    return map[id];
+  }
 
   bool get _canCopyWhatsApp {
     final def = widget.def;
     if (def == null) return false;
+    final isSlugDoc = def.name == 'pages' || def.name == 'categories';
+    if (isSlugDoc && !_persisted) return false;
+    final collected = collect();
     return adminSectionShareUrl(
-          _liveFeatures,
-          AdminShareItem(collection: def.name, docId: _effectiveDocId, data: collect()),
+          _effectiveFeatures,
+          AdminShareItem(
+            collection: def.name,
+            docId: _effectiveDocId,
+            data: collected,
+            now: _wsNow(),
+            categoryHasContent: _categoryHasContent(def.name),
+          ),
         ) !=
         null;
   }
 
-  void _copyWhatsApp() {
-    final def = widget.def;
-    if (def == null) return;
-    showAdminWhatsAppShareSheet(
-      context,
-      features: _liveFeatures,
-      item: AdminShareItem(
-        collection: def.name,
-        docId: _effectiveDocId,
-        data: collect(),
-        arabic: context.isAr,
-      ),
-    );
+  Future<void> _copyWhatsApp() {
+    if (_isSeasonWorkspace || widget.def?.name == 'seasons') {
+      return _openSeasonProgramWhatsAppShare();
+    }
+    return _actionGuard.runExclusive(() async {
+      final def = widget.def;
+      if (def == null) return;
+      final collected = collect();
+      final effectiveFeatures = _effectiveFeatures;
+      final now = _wsNow();
+      final catHasContent = _categoryHasContent(def.name);
+      final warnings = adminDocShareWarnings(
+        context,
+        (
+          collection: def.name,
+          data: collected,
+          features: effectiveFeatures,
+          nowCairo: now,
+          unsaved: _dirty || !_persisted,
+          isHiddenOverride: null,
+          categoryHasContent: catHasContent,
+        ),
+      );
+      await showAdminWhatsAppShareSheet(
+        context,
+        features: effectiveFeatures,
+        item: AdminShareItem(
+          collection: def.name,
+          docId: _effectiveDocId,
+          data: collected,
+          arabic: context.isAr,
+          now: now,
+          categoryHasContent: catHasContent,
+        ),
+        now: now,
+        options: AdminWhatsAppShareOptions(warnings: warnings),
+      );
+    });
   }
 
   void _openPagePreview() {
@@ -5261,6 +6446,9 @@ class DocEditorState extends State<DocEditor> {
                           ),
                         ),
                       if (_pendingDraft != null) _draftRestoreBanner(context),
+                      if (_hasLockedDonationBlock) _donationLockBanner(context),
+                      if (_parentVisibilityBlocker() case final blocker?)
+                        AdminParentVisibilityBanner(blocker: blocker),
                       if (_notice != null && _notice!.isNotEmpty) _noticeBanner(context, _notice!),
                       if (_saveError != null) _saveErrorBanner(context, _saveError!),
                       if (summaryErrors.isNotEmpty) _errorSummaryCard(context, summaryErrors),
@@ -5278,7 +6466,11 @@ class DocEditorState extends State<DocEditor> {
                             builder: (context, _) => _buildSeasonProgramPanel(context),
                           ),
                         ),
-                      if (_isSeasonWorkspace && _hasInitialValues) _buildSeasonBehaviorPanel(context),
+                      if (_isSeasonWorkspace && _hasInitialValues)
+                        KeyedSubtree(
+                          key: _wsBehaviorPanelKey,
+                          child: _buildSeasonBehaviorPanel(context),
+                        ),
                       if (widget.def?.name == 'facilities' && _hasInitialValues)
                         _facilityEmptyDetailHintBanner(context),
                       if (widget.def?.name == 'alerts' && _hasInitialValues)
@@ -5293,6 +6485,8 @@ class DocEditorState extends State<DocEditor> {
                             final startsAtRaw = _text['startsAt']?.text ?? '';
                             final endsAtRaw = _text['endsAt']?.text ?? '';
                             final now = _wsNow();
+                            final effectiveFeatures = _liveFeatures.effectiveAt(now);
+                            final alertsSectionEnabled = effectiveFeatures.enabled(Sections.alerts);
                             final status = resolveAlertScheduleStatus(
                               active: active,
                               visible: visible,
@@ -5300,6 +6494,9 @@ class DocEditorState extends State<DocEditor> {
                               endsAt: endsAtRaw,
                               now: now,
                             );
+                            final previewStatus = !alertsSectionEnabled && status == AlertScheduleStatus.live
+                                ? AlertScheduleStatus.hidden
+                                : status;
                             final link = _text['link']?.text ?? '';
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -5307,6 +6504,7 @@ class DocEditorState extends State<DocEditor> {
                                 AlertPublishStatusNotice(
                                   active: active,
                                   visible: visible,
+                                  sectionEnabled: alertsSectionEnabled,
                                   startsAt: startsAtRaw,
                                   endsAt: endsAtRaw,
                                   now: now,
@@ -5318,14 +6516,14 @@ class DocEditorState extends State<DocEditor> {
                                     bodyAr: _text['bodyAr']?.text ?? '',
                                     bodyEn: _text['bodyEn']?.text ?? '',
                                     link: link,
-                                    published: status == AlertScheduleStatus.live,
-                                    status: status,
+                                    published: previewStatus == AlertScheduleStatus.live,
+                                    status: previewStatus,
                                     image: MediaImage.fromMap(_values['image']),
                                     pendingImageBytes: _pending['image']?.bytes,
                                     imageLoader: widget.media?.load,
                                     linkStatus: evaluateAlertPreviewLink(
                                       link,
-                                      features: _liveFeatures,
+                                      features: effectiveFeatures,
                                       pageSlugs: widget.previewPageSlugs,
                                       categorySlugs: widget.previewCategorySlugs,
                                     ),
@@ -5355,15 +6553,8 @@ class DocEditorState extends State<DocEditor> {
                             return _seasonOverlapWarningBanner(context, overlapping);
                           },
                         ),
-                      if (widget.def?.name == 'liturgies' && _hasInitialValues) ...[
-                        if (overlappingLiturgies(
-                              collect(),
-                              existingDocs: widget.existingDocs,
-                              docId: widget.docId,
-                            )
-                            case final overlapping when overlapping.isNotEmpty)
-                          _liturgyOverlapWarningBanner(context, overlapping),
-                      ],
+                      if (widget.def?.name == 'liturgies' && _hasInitialValues)
+                        _liturgyOverlapBannerSection(context),
                       const SizedBox(height: 8),
                       if (_persisted && widget.def != null)
                         Padding(
@@ -5385,7 +6576,7 @@ class DocEditorState extends State<DocEditor> {
                             if (_canCopyWhatsApp)
                               CopyWhatsAppButton(
                                 key: const Key('editor-copy-whatsapp'),
-                                onPressed: _copyWhatsApp,
+                                onPressed: actionLocked ? null : _copyWhatsApp,
                               ),
                             if (_canRevert)
                               OutlinedButton.icon(
@@ -5698,6 +6889,7 @@ class _Row {
           : switch (f.type) {
               FieldType.boolean || FieldType.choice => values[f.key],
               FieldType.phone => normalizePhoneInput(text[f.key]!.text.trim()),
+              FieldType.url => parseFieldValue(f, text[f.key]!.text),
               FieldType.time => parseFieldValue(f, text[f.key]!.text),
               FieldType.date => () {
                   final raw = normalizeDigits(stripBidiMarks(text[f.key]!.text)).trim();

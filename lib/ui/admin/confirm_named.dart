@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../../domain/bidi.dart';
 import 'admin_strings.dart';
 import 'save_diff.dart';
 
@@ -60,6 +61,48 @@ Future<bool> confirmNamedAction(
   return ok == true;
 }
 
+Widget _diffRowWidget(BuildContext context, SaveDiffRow row, String changedLabel) {
+  final oldText = row.oldValue ?? '';
+  final newText = row.newValue ?? '';
+  final semanticsLabel = row.changedOnly
+      ? '${row.label}: $changedLabel'
+      : '${row.label}: ${context.tr('confirmSaveFromTo', {'old': oldText, 'new': newText})}';
+  final valueText = row.changedOnly
+      ? changedLabel
+      : '${firstStrongIsolate(oldText)} ${context.isAr ? '←' : '→'} ${firstStrongIsolate(newText)}';
+  return Semantics(
+    container: true,
+    label: semanticsLabel,
+    child: ExcludeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: context.pal.surfaceAlt,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: context.pal.hairline),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                row.label,
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: context.pal.ink),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                valueText,
+                style: TextStyle(fontSize: 12.5, color: context.pal.muted),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// Shows a confirmation dialog summarizing changed fields before saving
 /// high-impact singleton settings documents (`features`, `today`, `church`),
 /// or before reverting to a previous save snapshot (#160).
@@ -91,40 +134,7 @@ Future<bool> confirmSaveDiff(
           ),
           const SizedBox(height: 8),
         ],
-        for (final row in diff.rows)
-          Semantics(
-            container: true,
-            label: row.changedOnly
-                ? '${row.label}: $changedLabel'
-                : '${row.label}: ${row.oldValue} -> ${row.newValue}',
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                decoration: BoxDecoration(
-                  color: context.pal.surfaceAlt,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: context.pal.hairline),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      row.label,
-                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: context.pal.ink),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      row.changedOnly
-                          ? changedLabel
-                          : '${row.oldValue} ${context.isAr ? '←' : '→'} ${row.newValue}',
-                      style: TextStyle(fontSize: 12.5, color: context.pal.muted),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+        for (final row in diff.rows) _diffRowWidget(context, row, changedLabel),
         if (diff.overflowCount > 0)
           Padding(
             padding: const EdgeInsets.only(top: 6),

@@ -180,38 +180,58 @@ void _testFormatAdminError() {
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'Missing or insufficient permissions.'),
       true,
-      '[permission-denied] صلاحيات غير كافية لتنفيذ هذه العملية',
+      'صلاحيات غير كافية لتنفيذ هذه العملية',
     ),
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: null),
       false,
-      '[permission-denied] Insufficient permissions for this action',
+      'Insufficient permissions for this action',
     ),
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'unavailable', message: 'Backend offline'),
       true,
-      '[unavailable] تعذّر الاتصال بالخادم مؤقتًا',
+      'تعذّر الاتصال بالخادم مؤقتًا',
     ),
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'unavailable', message: 'Backend offline'),
       false,
-      '[unavailable] Service is temporarily unavailable',
+      'Service is temporarily unavailable',
     ),
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'unauthenticated', message: 'Auth expired'),
       true,
-      '[unauthenticated] انتهت جلسة تسجيل الدخول — أعد تسجيل الدخول',
+      'انتهت جلسة تسجيل الدخول — أعد تسجيل الدخول',
     ),
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'unauthenticated', message: 'Auth expired'),
       false,
-      '[unauthenticated] Sign-in session expired — please sign in again',
+      'Sign-in session expired — please sign in again',
     ),
-    (FirebaseException(plugin: 'cloud_firestore', code: 'not-found', message: 'Doc missing'), true, '[not-found] Doc missing'),
-    (FirebaseException(plugin: 'cloud_firestore', code: 'not-found', message: null), true, '[not-found]'),
-    (FirebaseException(plugin: 'cloud_firestore', code: '', message: 'Something went wrong'), true, 'Something went wrong'),
-    (FirebaseException(plugin: 'cloud_firestore', code: '', message: ''), true, '[cloud_firestore]'),
-    (Exception('custom error'), true, 'Exception: custom error'),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: 'not-found', message: 'Doc missing'),
+      true,
+      'العنصر المطلوب غير موجود أو تم حذفه',
+    ),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: 'not-found', message: null),
+      false,
+      'The requested item was not found or was deleted',
+    ),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: '', message: 'Something went wrong'),
+      true,
+      'حدث خطأ غير متوقع — حاول مرة أخرى بعد قليل',
+    ),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: '', message: ''),
+      false,
+      'An unexpected error occurred — please try again shortly',
+    ),
+    (
+      Exception('custom error'),
+      true,
+      'حدث خطأ غير متوقع — حاول مرة أخرى بعد قليل',
+    ),
   ];
   for (final (error, isAr, expected) in cases) {
     expect(formatAdminError(error, isAr: isAr), expected);
@@ -291,35 +311,87 @@ void _testNumericRanges() {
     (testNumField(FieldType.integer, min: 1, max: 7), '٣', null),
     (testNumField(FieldType.integer, min: 1, max: 7), '9', 'outOfRange'),
     (testField(FieldType.integer), '1.5', 'invalid'),
+    (testField(FieldType.integer), '1,5', 'invalid'),
+    (testField(FieldType.integer), '1٫5', 'invalid'),
     (testNumField(FieldType.decimal, min: -90, max: 90), '31.260138', null),
+    (testNumField(FieldType.decimal, min: -90, max: 90), '٣١٫٢٦٠١٣٨', null),
+    (testNumField(FieldType.decimal, min: -90, max: 90), '31,260138', null),
+    (testNumField(FieldType.decimal, min: -90, max: 90), '\u200F-30٫01129\u200E', null),
+    (testNumField(FieldType.decimal, min: -90, max: 90), '1,2,3', 'invalid'),
+    (testNumField(FieldType.decimal, min: -90, max: 90), '1٫2,3', 'invalid'),
     (testNumField(FieldType.decimal, min: -90, max: 90), '91', 'outOfRange'),
   ];
   for (final (field, value, expected) in validationCases) {
     expect(validateFieldValue(field, value), expected, reason: value);
   }
   expect(parseFieldValue(testField(FieldType.integer), '٣'), 3);
+  expect(parseFieldValue(testField(FieldType.integer), '1,5'), isNull);
   expect(parseFieldValue(testField(FieldType.decimal), ' 30.01129 '), 30.01129);
+  expect(parseFieldValue(testField(FieldType.decimal), '٣١٫٢٦٠١٣٨'), 31.260138);
+  expect(parseFieldValue(testField(FieldType.decimal), '31,260138'), 31.260138);
+  expect(parseFieldValue(testField(FieldType.decimal), '\u200F-30٫01129\u200E'), -30.01129);
+  expect(parseFieldValue(testField(FieldType.decimal), '1,2,3'), isNull);
   expect(parseFieldValue(testField(FieldType.integer), ''), isNull);
 }
 
 void _testUrlsAndPhones() {
+  final programAttachmentField = collectionById('liturgies')!.fields.firstWhere((f) => f.key == 'attachmentUrl');
+  final dayEventAttachmentField = todaySettingsDoc.fields
+      .firstWhere((f) => f.key == 'dayEvents')
+      .subFields
+      .firstWhere((f) => f.key == 'attachmentUrl');
+
   final cases = <(FieldDef, String, String?)>[
     (testField(FieldType.url), 'https://www.facebook.com/x', null),
-    (testField(FieldType.url), 'facebook.com/x', 'invalidUrl'),
+    (testField(FieldType.url), 'facebook.com/church', null),
+    (testField(FieldType.url), 'www.youtube.com/@church', null),
+    (testField(FieldType.url), '\u200Ffacebook.com/church\u200E', null),
     (testField(FieldType.url), 'javascript:alert(1)', 'invalidUrl'),
+    (testField(FieldType.url), 'data:text/html,hi', 'invalidUrl'),
+    (testField(FieldType.url), 'mailto:office@church.org', 'invalidUrl'),
+    (testField(FieldType.url), 'ftp://files.church.org/a.pdf', 'invalidUrl'),
+    (testField(FieldType.url), 'localhost/test', 'invalidUrl'),
+    (testField(FieldType.url), 'not a link', 'invalidUrl'),
     (testField(FieldType.url), '/church-education', 'invalidUrl'),
     (testUrlField(allowPath: true), '/church-education', null),
     (testUrlField(allowPath: true), '//evil.com', 'invalidUrl'),
+    (testField(FieldType.url), '//evil.com', 'invalidUrl'),
+    // Both attachmentUrl schema fields enforce httpsOnly and report invalidUrl (not invalid).
+    (programAttachmentField, 'http://drive.google.com/file', 'invalidUrl'),
+    (programAttachmentField, 'not a link', 'invalidUrl'),
+    (programAttachmentField, 'drive.google.com/file/d/abc', null),
+    (programAttachmentField, 'https://drive.google.com/file/d/abc', null),
+    (dayEventAttachmentField, 'http://drive.google.com/file', 'invalidUrl'),
+    (dayEventAttachmentField, 'not a link', 'invalidUrl'),
+    (dayEventAttachmentField, 'drive.google.com/file/d/abc', null),
+    (dayEventAttachmentField, 'https://drive.google.com/file/d/abc', null),
+    // Phones with ASCII separators, Arabic digits, BiDi marks, and Unicode dashes.
     (testField(FieldType.phone), '03 536 8888', null),
     (testField(FieldType.phone), '٠١٠١٢٣٤٥٦٧٨', null),
+    (testField(FieldType.phone), '+20 100\u2013123\u20144567', null),
+    (testField(FieldType.phone), '\u2066+20 100 123 4567\u2069', null),
+    (testField(FieldType.phone), '\u200F+20\u200E 100\u2010123\u22124567', null),
     (testField(FieldType.phone), 'call me', 'invalidPhone'),
-    // Length is measured on the stored (normalized) digits, not the separators.
+    // Length is measured on the stored (normalized) digits, not the separators or BiDi marks.
     (testField(FieldType.phone), '+20 (100) 123-4567-89', null),
+    (testField(FieldType.phone), '\u2066\u200F+20\u2013100\u2014123\u22124567\u201289\u200E\u2069', null),
   ];
   for (final (field, value, expected) in cases) {
-    expect(validateFieldValue(field, value), expected, reason: value);
+    expect(validateFieldValue(field, value), expected, reason: '${field.key}: $value');
   }
+  expect(parseFieldValue(testField(FieldType.url), 'facebook.com/church'), 'https://facebook.com/church');
+  expect(parseFieldValue(testField(FieldType.url), 'www.youtube.com/@church'), 'https://www.youtube.com/@church');
+  expect(parseFieldValue(testField(FieldType.url), '\u200Ffacebook.com/church\u200E'), 'https://facebook.com/church');
+  expect(parseFieldValue(testUrlField(allowPath: true), '/church-education'), '/church-education');
+  expect(parseFieldValue(testField(FieldType.url), '  '), '');
+  expect(parseFieldValue(programAttachmentField, 'drive.google.com/file/d/abc'), 'https://drive.google.com/file/d/abc');
+  expect(
+    parseFieldValue(dayEventAttachmentField, 'drive.google.com/file/d/abc'),
+    'https://drive.google.com/file/d/abc',
+  );
   expect(parseFieldValue(testField(FieldType.phone), '+20 100-123 4567'), '+201001234567');
+  expect(parseFieldValue(testField(FieldType.phone), '+20 100\u2013123\u20144567'), '+201001234567');
+  expect(parseFieldValue(testField(FieldType.phone), '\u2066+20 100 123 4567\u2069'), '+201001234567');
 }
 
 void _testCrossFieldDocumentChecks() {

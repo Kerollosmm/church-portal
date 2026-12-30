@@ -12,6 +12,7 @@ import '../../data/admin_repository.dart';
 import '../../data/firestore_timeout.dart';
 import '../../domain/admin_freshness.dart';
 import '../../domain/admin_serialization.dart';
+import '../../domain/admin_visibility.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/time_format.dart';
@@ -22,17 +23,23 @@ import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/revisions.dart' show RevisionDeleteField, sameRevisionValue;
 import '../../domain/season_preset.dart' show SeasonPresetPhase;
+import '../../domain/season_schedule_templates.dart' show SeasonPrayerDraft;
 import '../../domain/schedule.dart' show isSeasonAnnounced;
 import '../../domain/site_search.dart' show normalizeSearchText;
+import 'admin_action_guard.dart';
+import 'admin_schedule_boundaries.dart';
 import 'admin_schema.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
+import 'admin_visibility_ui.dart';
 export 'admin_validators.dart' show collectTakenSlugs;
+import 'category_trash_manifest_store.dart';
 import 'confirm_named.dart';
 import 'doc_editor.dart';
 import 'freshness_stamp.dart';
 import 'pending_delete.dart';
+import 'responsive_layout.dart';
 import 'schedule_date_preview.dart';
 import 'whatsapp_share_sheet.dart';
 import 'screen_header.dart';
@@ -118,69 +125,28 @@ List<AdminDoc> filterAdminDocs(
   ];
 }
 
-const _scheduleBoundaryFields = <String, ({bool start, bool end, bool announce})>{
-  'pages': (start: true, end: true, announce: false),
-  'entries': (start: true, end: true, announce: false),
-  'seasons': (start: true, end: true, announce: true),
-  'alerts': (start: false, end: true, announce: false),
-};
-
-class _NearestFutureBoundary {
-  _NearestFutureBoundary(this.nowUtc);
-
-  final DateTime nowUtc;
-  DateTime? nearest;
-
-  void add(Object? raw, {required bool inclusiveAtNow}) {
-    final dt = parseDate(raw);
-    if (dt == null) return;
-    final utc = dt.toUtc();
-    final isFuture = inclusiveAtNow ? !utc.isBefore(nowUtc) : utc.isAfter(nowUtc);
-    if (!isFuture) return;
-    if (nearest == null || utc.isBefore(nearest!)) nearest = utc;
-  }
-
-  void addDoc(AdminDoc doc, ({bool start, bool end, bool announce}) fields) {
-    if (fields.start) add(doc.data['startsAt'], inclusiveAtNow: false);
-    if (fields.announce) add(doc.data['announceFrom'], inclusiveAtNow: false);
-    if (fields.end) add(doc.data['endsAt'], inclusiveAtNow: true);
-  }
-}
-
-/// Returns the earliest future UTC instant among `startsAt`/`endsAt` (and
-/// season `announceFrom`) boundaries that will flip a status tag or empty-
-/// category warning for the loaded docs relative to [nowUtc], or `null` if none.
+/// Returns the earliest future UTC instant among `startsAt`/`endsAt`,
+/// `validFrom`/`validUntil` (Cairo midnight boundaries for regular liturgies
+/// and weekly meetings), season `announceFrom`, and staged season preset
+/// start/end transitions relative to [nowUtc], or `null` if none.
 DateTime? nearestAdminScheduleBoundaryUtc(
   String collectionName,
   Iterable<AdminDoc> docs,
   DateTime nowUtc, {
   Iterable<AdminDoc> entries = const [],
   Iterable<AdminDoc> sectionPages = const [],
-}) {
-  final isCategories = collectionName == 'categories';
-  final fields = isCategories
-      ? const (start: true, end: true, announce: false)
-      : _scheduleBoundaryFields[collectionName];
-  if (fields == null) return null;
-
-  final boundary = _NearestFutureBoundary(nowUtc);
-  final Iterable<AdminDoc> scan = isCategories ? entries.followedBy(sectionPages) : docs;
-  for (final d in scan) {
-    boundary.addDoc(d, fields);
-  }
-  return boundary.nearest;
-}
-
-bool _entryHiddenByCategoryDelete(AdminDoc cat, AdminDoc entry, Set<String>? recordedIds) {
-  if (isSoftDeleted(entry.data) || entry.data['categoryId'] != cat.id || entry.data['visible'] != false) {
-    return false;
-  }
-  if (recordedIds != null) return recordedIds.contains(entry.id);
-  final catUpdatedAt = cat.updatedAt;
-  final entryUpdatedAt = entry.updatedAt;
-  if (catUpdatedAt == null || entryUpdatedAt == null) return false;
-  return entryUpdatedAt.difference(catUpdatedAt).abs() <= const Duration(seconds: 5);
-}
+  FeatureSettings? features,
+}) =>
+    computeNearestAdminScheduleBoundaryUtc(
+      AdminScheduleBoundaryInput(
+        collectionName: collectionName,
+        docs: docs,
+        nowUtc: nowUtc,
+        entries: entries,
+        sectionPages: sectionPages,
+        features: features,
+      ),
+    );
 
 /// Result of reading back a document's post-commit `updatedAt` stamp.
 typedef FreshCommitStamp = ({DateTime? updatedAt, bool mismatched});
@@ -274,24 +240,48 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     },
     onBarChanged: (active) => active ? _cancelUndoTapShield() : _startUndoTapShield(),
     undoConflict: _undoConflict,
+    onUndoSuccess: _onUndoSuccess,
+    onDeletedAtAssigned: _onDeletedAtAssigned,
+    clock: _now,
   );
+  late final _trashManifestStore = CategoryTrashManifestStore(now: _now);
   final Set<String> _togglingVisibility = {};
   final Set<String> _restoringTrashKeys = {};
   final Set<String> _reorderingCollections = {};
+  final AdminActionGuard _actionGuard = AdminActionGuard();
   final Map<String, bool> _optimisticVisible = {};
   final Map<String, bool> _latestStreamVisible = {};
   final Map<String, int> _settledAtStreamSeq = {};
   final Map<String, int> _streamSeqByCollection = {};
   int _screenEpoch = 0;
+  static const _activePageSize = 200;
+  static const _deletedPageSize = 50;
+  int _activeLimit = _activePageSize;
+  int _deletedLimit = _deletedPageSize;
   ListFilter _filter = ListFilter.all;
   PriestStatusFilter _priestFilter = PriestStatusFilter.all;
+  Stream<List<AdminDoc>> _watchCollectionStream(String name, int limit) =>
+      // Legacy `donations` documents may omit `deletedAt` (outside the
+      // content-collection backfill); `watchBounded` returns them and local
+      // `_isVisibleDoc` filters soft-deleted docs out of the active view.
+      name == 'donations'
+          ? widget.repo.watchBounded(name, limit: limit)
+          : widget.repo.watchActive(name, limit: limit);
+
   late Stream<({int seq, List<AdminDoc> docs})> _stream =
-      _trackStream(widget.def.name, widget.repo.watch(widget.def.name));
-  late Stream<({int seq, List<AdminDoc> docs})>? _entriesStream =
-      widget.def.name == 'categories' ? _trackStream('entries', widget.repo.watch('entries')) : null;
-  late Stream<({int seq, List<AdminDoc> docs})>? _pagesStream =
-      widget.def.name == 'categories' ? _trackStream('pages', widget.repo.watch('pages')) : null;
+      _trackStream(widget.def.name, _watchCollectionStream(widget.def.name, _activeLimit));
+  late Stream<({int seq, List<AdminDoc> docs})>? _entriesStream = widget.def.name == 'categories'
+      ? _trackStream('entries', widget.repo.watchActive('entries', limit: _activeLimit))
+      : null;
+  late Stream<({int seq, List<AdminDoc> docs})>? _pagesStream = widget.def.name == 'categories'
+      ? _trackStream('pages', widget.repo.watchActive('pages', limit: _activeLimit))
+      : null;
+  Stream<List<AdminDoc>>? _deletedStream;
+  Stream<List<AdminDoc>>? _deletedEntriesStream;
+  Stream<List<AdminDoc>>? _deletedPagesStream;
   StreamSubscription<AdminDoc?>? _featuresSub;
+  Completer<void> _featuresReady = Completer<void>();
+  bool _featuresLoaded = false;
   bool _englishEnabled = true;
   FeatureSettings _features = const FeatureSettings();
   bool _openingEditor = false;
@@ -307,6 +297,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   /// The list as last shown (slug uniqueness checks in the editor).
   List<AdminDoc> _lastDocs = const [];
+  final Map<String, AdminDoc> _undoDocsById = {};
   bool _donationsLoaded = false;
   List<AdminDoc> _lastDonationDocs = const [];
   final ValueNotifier<bool> _hasDonationDoc = ValueNotifier<bool>(true);
@@ -314,35 +305,229 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   /// Latest `pages` snapshot on the categories screen (reused by `_openEditor`
   /// for `takenSlugs` and link targets without spawning a redundant read).
   List<AdminDoc>? _lastPages;
+  Map<String, bool?> _lastCategoryHasContent = const {};
 
-  /// Entries hidden by a custom-category deletion in this session, so
-  /// restoring the category from Trash only re-shows entries deletion hid.
-  final Map<String, Set<String>> _hiddenEntriesByCategory = {};
+  /// Same-session cache of entries hidden / pages unlinked by category delete,
+  /// bound to the exact `deletedAtMs` of that deletion so a stale entry from
+  /// an earlier deletion is never applied to a later deletion.
+  final Map<String, ({Set<String> hiddenEntryIds, Set<String> unlinkedPageIds, int? deletedAtMs})>
+      _inMemoryTrashManifests = {};
+
+  /// Active categories whose parent restore succeeded while child entry/page
+  /// recovery failed and can still be retried by the admin.
+  final Map<String, ({Set<String> hiddenEntryIds, Set<String> unlinkedPageIds})>
+      _pendingRecoveryByCategory = {};
+
+  void _onActionGuardChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool _isDeleteDisabled(String collection, String id) {
+    final k = _visKey(collection, id);
+    return _actionGuard.isKeyBusy(k) ||
+        _restoringTrashKeys.contains(k) ||
+        _actionGuard.isDialogOpen;
+  }
+
+  bool _isShareDisabled(String collection, String id) =>
+      _bulkBusy || _isDeleteDisabled(collection, id) || _actionGuard.isBusy;
+
+  Future<List<AdminDoc>?> _readSeasonLiturgiesOrNotify(
+    AdminDoc d, {
+    required bool? hidden,
+    required int epoch,
+  }) async {
+    final repo = widget.repo;
+    final messenger = _messenger;
+    final isAr = context.isAr;
+    final errorTitle = context.tr('adminStreamLoadErrorTitle');
+    final retryLabel = context.tr('retry');
+    try {
+      final docs = await repo.getActiveOnce('liturgies').timeout(const Duration(seconds: 10));
+      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return null;
+      return docs;
+    } catch (e) {
+      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return null;
+      _undo.showSnack(
+        messenger,
+        SnackBar(
+          key: const Key('season-wa-load-error'),
+          content: Text('$errorTitle: ${formatAdminError(e, isAr: isAr)}'),
+          action: SnackBarAction(
+            label: retryLabel,
+            onPressed: () {
+              if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+              unawaited(_shareSeasonWhatsApp(context, d, hidden: hidden));
+            },
+          ),
+        ),
+      );
+      return null;
+    }
+  }
+
+  Future<void> _shareSeasonWhatsApp(
+    BuildContext context,
+    AdminDoc d, {
+    bool? hidden,
+  }) =>
+      _actionGuard.runDialog(() async {
+        final season = Season.fromMap(d.id, d.data);
+        final key = season.key.trim();
+        final repo = widget.repo;
+        final epoch = _screenEpoch;
+        final effectiveFeatures = _effectiveFeatures;
+        final warnings = adminDocShareWarnings(
+          context,
+          (
+            collection: 'seasons',
+            data: d.data,
+            features: effectiveFeatures,
+            nowCairo: _now(),
+            unsaved: false,
+            isHiddenOverride: hidden,
+            categoryHasContent: null,
+          ),
+        );
+        final liturgies = key.isEmpty
+            ? const <AdminDoc>[]
+            : await _readSeasonLiturgiesOrNotify(d, hidden: hidden, epoch: epoch);
+        if (liturgies == null ||
+            !mounted ||
+            !context.mounted ||
+            epoch != _screenEpoch ||
+            !identical(widget.repo, repo)) {
+          return;
+        }
+        final seasonItems = key.isEmpty
+            ? const <SeasonPrayerDraft>[]
+            : ([
+                for (final l in liturgies)
+                  if (!isSoftDeleted(l.data) && l.data['seasonKey'] == key)
+                    SeasonPrayerDraft.fromDoc(l.id, l.data),
+              ]..sort((a, b) => a.order.compareTo(b.order)));
+        await showAdminWhatsAppShareSheet(
+          context,
+          features: effectiveFeatures,
+          seasonHeader: SeasonWhatsAppHeader(
+            nameAr: season.nameAr,
+            nameEn: season.nameEn,
+            startsAt: season.startsAt,
+            endsAt: season.endsAt,
+            summaryAr: '${d.data['summaryAr'] ?? ''}',
+            summaryEn: '${d.data['summaryEn'] ?? ''}',
+            speakerAr: season.program.speakerAr,
+            speakerEn: season.program.speakerEn,
+            topicAr: season.program.topicAr,
+            topicEn: season.program.topicEn,
+          ),
+          seasonItems: seasonItems,
+          now: (widget.now ?? DateTime.now)(),
+          options: AdminWhatsAppShareOptions(warnings: warnings),
+        );
+      });
+
+  Future<void> _shareDocWhatsApp(
+    BuildContext context,
+    AdminDoc d, {
+    required bool hidden,
+    bool? categoryHasContent,
+  }) =>
+      _actionGuard.runDialog(() async {
+        final effectiveFeatures = _effectiveFeatures;
+        final now = _now();
+        final warnings = adminDocShareWarnings(
+          context,
+          (
+            collection: def.name,
+            data: d.data,
+            features: effectiveFeatures,
+            nowCairo: now,
+            unsaved: false,
+            isHiddenOverride: hidden,
+            categoryHasContent: categoryHasContent,
+          ),
+        );
+        await showAdminWhatsAppShareSheet(
+          context,
+          features: effectiveFeatures,
+          item: AdminShareItem(
+            collection: def.name,
+            docId: d.id,
+            data: d.data,
+            arabic: context.isAr,
+            now: now,
+            categoryHasContent: categoryHasContent,
+          ),
+          now: now,
+          options: AdminWhatsAppShareOptions(warnings: warnings),
+        );
+      });
 
   @override
   void initState() {
     super.initState();
+    _actionGuard.addListener(_onActionGuardChanged);
     _bindFeatures();
+    if (widget.def.name == 'categories') {
+      unawaited(_preloadTrashManifests());
+    }
   }
+
+  Future<void> _preloadTrashManifests() async {
+    final epoch = _screenEpoch;
+    await _trashManifestStore.preload();
+    if (!mounted || epoch != _screenEpoch) return;
+    final pendingIds = _trashManifestStore.pendingRecoveryCategoryIds();
+    if (pendingIds.isEmpty) return;
+    var changed = false;
+    for (final id in pendingIds) {
+      if (_pendingRecoveryByCategory.containsKey(id)) continue;
+      final m = _trashManifestStore.readCached(id);
+      if (m.pendingRecovery) {
+        _pendingRecoveryByCategory[id] = (
+          hiddenEntryIds: m.hiddenEntryIds ?? const <String>{},
+          unlinkedPageIds: m.unlinkedPageIds ?? const <String>{},
+        );
+        changed = true;
+      }
+    }
+    if (changed) setState(() {});
+  }
+
+  bool get _canAddFullPage => _featuresLoaded && _features.enabled(Sections.customPages);
 
   void _bindFeatures() {
     _featuresSub?.cancel();
     _englishEnabled = true;
+    _featuresLoaded = false;
     _features = const FeatureSettings();
+    final ready = Completer<void>();
+    _featuresReady = ready;
     _featuresSub = widget.repo.watchDoc('settings/features').listen(
       (d) {
-        if (!mounted) return;
+        if (!mounted) {
+          if (!ready.isCompleted) ready.complete();
+          return;
+        }
+        final firstSnapshot = !_featuresLoaded;
         final next = FeatureSettings.fromMap(d?.data);
-        if (next.englishEnabled != _englishEnabled ||
+        final uiChanged = firstSnapshot ||
+            next.englishEnabled != _englishEnabled ||
             !sameValue(_features.toMap(), next.toMap()) ||
-            !sameValue(_features.seasonPreset?.toMap(), next.seasonPreset?.toMap())) {
+            !sameValue(_features.seasonPreset?.toMap(), next.seasonPreset?.toMap());
+        _features = next;
+        _featuresLoaded = true;
+        if (!ready.isCompleted) ready.complete();
+        if (uiChanged) {
           setState(() {
-            _features = next;
             _englishEnabled = next.englishEnabled;
           });
         }
       },
-      onError: (_) {},
+      onError: (_) {
+        if (!ready.isCompleted) ready.complete();
+      },
     );
   }
 
@@ -355,7 +540,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     if (old.def.name != widget.def.name || old.repo != widget.repo) {
       _screenEpoch++;
       _lastDocs = const [];
+      _undoDocsById.clear();
       _lastPages = null;
+      _lastCategoryHasContent = const {};
       _donationsLoaded = false;
       _lastDonationDocs = const [];
       _hasDonationDoc.value = true;
@@ -370,18 +557,27 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _latestStreamVisible.clear();
       _settledAtStreamSeq.clear();
       _streamSeqByCollection.clear();
-      _stream = _trackStream(widget.def.name, widget.repo.watch(widget.def.name));
-      _entriesStream =
-          widget.def.name == 'categories' ? _trackStream('entries', widget.repo.watch('entries')) : null;
-      _pagesStream =
-          widget.def.name == 'categories' ? _trackStream('pages', widget.repo.watch('pages')) : null;
+      _activeLimit = _activePageSize;
+      _stream = _trackStream(widget.def.name, _watchCollectionStream(widget.def.name, _activeLimit));
+      _entriesStream = widget.def.name == 'categories'
+          ? _trackStream('entries', widget.repo.watchActive('entries', limit: _activeLimit))
+          : null;
+      _pagesStream = widget.def.name == 'categories'
+          ? _trackStream('pages', widget.repo.watchActive('pages', limit: _activeLimit))
+          : null;
+      _clearDeletedStreams();
+      if (widget.def.name == 'categories') {
+        unawaited(_preloadTrashManifests());
+      }
     }
     if (old.repo != widget.repo) {
-      _hiddenEntriesByCategory.clear();
+      _inMemoryTrashManifests.clear();
+      _pendingRecoveryByCategory.clear();
       _bindFeatures();
     }
     if (old.def.id != widget.def.id || old.def.name != widget.def.name) {
       _filter = ListFilter.all;
+      _clearDeletedStreams();
       _priestFilter = PriestStatusFilter.all;
       _selectionMode = false;
       _selectedIds.clear();
@@ -389,12 +585,72 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
   }
 
+  void _clearDeletedStreams() {
+    _deletedLimit = _deletedPageSize;
+    _deletedStream = null;
+    _deletedEntriesStream = null;
+    _deletedPagesStream = null;
+  }
+
+  void _loadMoreActive() {
+    setState(() {
+      _activeLimit += _activePageSize;
+      _stream = _trackStream(widget.def.name, _watchCollectionStream(widget.def.name, _activeLimit));
+      if (widget.def.name == 'categories') {
+        _entriesStream = _trackStream('entries', widget.repo.watchActive('entries', limit: _activeLimit));
+        _pagesStream = _trackStream('pages', widget.repo.watchActive('pages', limit: _activeLimit));
+      }
+    });
+  }
+
+  void _loadMoreDeleted() {
+    setState(() {
+      _deletedLimit += _deletedPageSize;
+      _deletedStream = widget.repo.watchDeleted(widget.def.name, limit: _deletedLimit);
+      if (widget.def.name == 'categories') {
+        _deletedEntriesStream = widget.repo.watchDeleted('entries', limit: _deletedLimit);
+        _deletedPagesStream = widget.repo.watchDeleted('pages', limit: _deletedLimit);
+      }
+    });
+  }
+
+  void _setFilter(ListFilter f) {
+    setState(() {
+      _filter = f;
+      if (f == ListFilter.deleted) {
+        _deletedStream ??= widget.repo.watchDeleted(widget.def.name, limit: _deletedLimit);
+        if (widget.def.name == 'categories') {
+          _deletedEntriesStream ??= widget.repo.watchDeleted('entries', limit: _deletedLimit);
+          _deletedPagesStream ??= widget.repo.watchDeleted('pages', limit: _deletedLimit);
+        }
+        if (_selectionMode) {
+          _selectionMode = false;
+          _selectedIds.clear();
+        }
+      } else {
+        _clearDeletedStreams();
+      }
+    });
+  }
+
+  void _retryDeleted() {
+    setState(() {
+      _deletedStream = widget.repo.watchDeleted(widget.def.name, limit: _deletedLimit);
+      if (widget.def.name == 'categories') {
+        _deletedEntriesStream = widget.repo.watchDeleted('entries', limit: _deletedLimit);
+        _deletedPagesStream = widget.repo.watchDeleted('pages', limit: _deletedLimit);
+      }
+    });
+  }
+
   void _retry() {
     _cancelScheduleTimer();
     setState(() {
       _screenEpoch++;
       _lastDocs = const [];
+      _undoDocsById.clear();
       _lastPages = null;
+      _lastCategoryHasContent = const {};
       _donationsLoaded = false;
       _lastDonationDocs = const [];
       _hasDonationDoc.value = true;
@@ -409,16 +665,21 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _latestStreamVisible.clear();
       _settledAtStreamSeq.clear();
       _streamSeqByCollection.clear();
-      _stream = _trackStream(widget.def.name, widget.repo.watch(widget.def.name));
-      _entriesStream =
-          widget.def.name == 'categories' ? _trackStream('entries', widget.repo.watch('entries')) : null;
-      _pagesStream =
-          widget.def.name == 'categories' ? _trackStream('pages', widget.repo.watch('pages')) : null;
+      _stream = _trackStream(widget.def.name, _watchCollectionStream(widget.def.name, _activeLimit));
+      _entriesStream = widget.def.name == 'categories'
+          ? _trackStream('entries', widget.repo.watchActive('entries', limit: _activeLimit))
+          : null;
+      _pagesStream = widget.def.name == 'categories'
+          ? _trackStream('pages', widget.repo.watchActive('pages', limit: _activeLimit))
+          : null;
+      _clearDeletedStreams();
     });
   }
 
   @override
   void dispose() {
+    _actionGuard.removeListener(_onActionGuardChanged);
+    _actionGuard.dispose();
     _undoTapShieldTimer?.cancel();
     _cancelScheduleTimer();
     _featuresSub?.cancel();
@@ -601,6 +862,462 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         ),
       );
 
+  ({List<AdminDoc> all, List<AdminDoc> visible}) _mergeCollectionSnapshot(
+    ({int seq, List<AdminDoc> docs}) rawSnapshot,
+  ) {
+    _syncStreamVisibility(def.name, rawSnapshot);
+    final liveIds = {for (final d in rawSnapshot.docs) d.id};
+    for (final d in rawSnapshot.docs) {
+      _undoDocsById[d.id] = d;
+    }
+    _undoDocsById.removeWhere((id, _) => !liveIds.contains(id) && !_undo.isPending(id) && !_undo.isRestoring(id));
+    final mergedDocs = [
+      ...rawSnapshot.docs,
+      for (final d in _undoDocsById.values)
+        if (!liveIds.contains(d.id) && (_undo.isPending(d.id) || _undo.isRestoring(d.id))) d,
+    ];
+    final all = sortAdminDocs(
+      def,
+      mergedDocs.where((d) => def.matches(d.data)).toList(),
+    );
+    _lastDocs = all
+        .where((d) => !isSoftDeleted(d.data) || _undo.isPending(d.id) || _undo.isRestoring(d.id))
+        .toList();
+    return (all: all, visible: all.where(_isVisibleDoc).toList());
+  }
+
+  Widget _buildCategoriesStreams(
+    BuildContext context, {
+    required List<AdminDoc> visible,
+    required int rawCategoryDocCount,
+    required bool inTrash,
+  }) {
+    return StreamBuilder<({int seq, List<AdminDoc> docs})>(
+      key: ObjectKey(_entriesStream),
+      stream: _entriesStream,
+      builder: (context, entrySnap) {
+        if (entrySnap.hasError) {
+          _cancelScheduleTimer();
+          return AdminStreamErrorView(
+            error: entrySnap.error!,
+            stackTrace: entrySnap.stackTrace,
+            section: 'admin_categories',
+            source: 'entries_stream',
+            onRetry: _retry,
+          );
+        }
+        if (!entrySnap.hasData) {
+          _cancelScheduleTimer();
+          return const Center(child: CircularProgressIndicator());
+        }
+        return StreamBuilder<({int seq, List<AdminDoc> docs})>(
+          key: ObjectKey(_pagesStream),
+          stream: _pagesStream,
+          builder: (context, pageSnap) {
+            if (pageSnap.hasError) {
+              _cancelScheduleTimer();
+              return AdminStreamErrorView(
+                error: pageSnap.error!,
+                stackTrace: pageSnap.stackTrace,
+                section: 'admin_categories',
+                source: 'pages_stream',
+                onRetry: _retry,
+              );
+            }
+            if (!pageSnap.hasData) {
+              _cancelScheduleTimer();
+              return const Center(child: CircularProgressIndicator());
+            }
+            return _buildCategoriesScaffold(
+              context,
+              visible: visible,
+              rawCategoryDocCount: rawCategoryDocCount,
+              entriesSnapshot: entrySnap.data!,
+              pagesSnapshot: pageSnap.data!,
+              inTrash: inTrash,
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildCategoriesScaffold(
+    BuildContext context, {
+    required List<AdminDoc> visible,
+    required int rawCategoryDocCount,
+    required ({int seq, List<AdminDoc> docs}) entriesSnapshot,
+    required ({int seq, List<AdminDoc> docs}) pagesSnapshot,
+    required bool inTrash,
+  }) {
+    final entriesDef = collectionById('entries')!;
+    final pagesDef = collectionById('pages')!;
+    final docs = inTrash
+        ? const <AdminDoc>[]
+        : filterAdminDocs(
+            def,
+            visible,
+            query: _search.text,
+            filter: _filter,
+            filterSoftDeleted: false,
+          );
+    final rawEntries = entriesSnapshot.docs;
+    _syncStreamVisibility(entriesDef.name, entriesSnapshot);
+    _undo.checkLazyPurge(widget.repo, entriesDef, rawEntries);
+    final rawPages = pagesSnapshot.docs;
+    _lastPages = rawPages;
+    _syncStreamVisibility(pagesDef.name, pagesSnapshot);
+    _undo.checkLazyPurge(widget.repo, pagesDef, rawPages);
+    if (inTrash) {
+      _cancelScheduleTimer();
+      return _buildCategoriesTrash(context, entriesDef, pagesDef);
+    }
+
+    final unsoftEntries = rawEntries.where(_isVisibleDoc).toList();
+    final unsoftPages = rawPages.where(_isVisibleDoc).toList();
+    final domainEntries = [for (final e in unsoftEntries) CategoryEntry.fromMap(e.id, e.data)];
+    final domainPages = [for (final p in unsoftPages) CustomPage.fromMap(p.id, p.data)];
+    final visibleEntries = sortAdminDocs(entriesDef, unsoftEntries);
+    final filteredEntries = filterAdminDocs(
+      entriesDef,
+      visibleEntries,
+      query: _search.text,
+      filter: _filter,
+      filterSoftDeleted: false,
+    );
+    final rawSectionPages = [
+      for (final p in unsoftPages)
+        if (CustomPage.fromMap(p.id, p.data).effectivePlacement == PagePlacements.section) p,
+    ];
+    final visiblePages = sortAdminDocs(pagesDef, unsoftPages);
+    final filteredPages = filterAdminDocs(
+      pagesDef,
+      visiblePages,
+      query: _search.text,
+      filter: _filter,
+      filterSoftDeleted: false,
+    );
+    final visibleSectionPages = sortAdminDocs(pagesDef, rawSectionPages);
+    final hasFilter = _search.text.trim().isNotEmpty || _filter != ListFilter.all;
+    final matchingCatIds = {for (final c in docs) c.id};
+    final allCatIds = {for (final c in visible) c.id};
+
+    final allEntriesByCat = <String, List<AdminDoc>>{};
+    for (final e in visibleEntries) {
+      final cid = '${e.data['categoryId'] ?? ''}';
+      if (allCatIds.contains(cid)) (allEntriesByCat[cid] ??= []).add(e);
+    }
+    final entriesByCat = <String, List<AdminDoc>>{};
+    final unassigned = <AdminDoc>[];
+    for (final e in filteredEntries) {
+      final cid = '${e.data['categoryId'] ?? ''}';
+      if (allCatIds.contains(cid)) {
+        (entriesByCat[cid] ??= []).add(e);
+      } else {
+        unassigned.add(e);
+      }
+    }
+
+    final allSectionPagesByCat = <String, List<AdminDoc>>{};
+    for (final p in visibleSectionPages) {
+      final cid = '${p.data['categoryId'] ?? ''}';
+      if (allCatIds.contains(cid) || BuiltInSections.isBuiltIn(cid)) {
+        (allSectionPagesByCat[cid] ??= []).add(p);
+      }
+    }
+    final sectionPagesByCat = <String, List<AdminDoc>>{};
+    final unassignedPages = <AdminDoc>[];
+    for (final p in filteredPages) {
+      final placement = CustomPage.fromMap(p.id, p.data).effectivePlacement;
+      final cid = '${p.data['categoryId'] ?? ''}';
+      if (placement == PagePlacements.section && (allCatIds.contains(cid) || BuiltInSections.isBuiltIn(cid))) {
+        (sectionPagesByCat[cid] ??= []).add(p);
+      } else if (placement == PagePlacements.section || placement == PagePlacements.link) {
+        unassignedPages.add(p);
+      }
+    }
+
+    final nowCairo = _now();
+    final nowUtc = nowCairo.toUtc();
+    _syncScheduleTimer(
+      nearestAdminScheduleBoundaryUtc(
+        'categories',
+        const [],
+        nowUtc,
+        entries: unsoftEntries,
+        sectionPages: rawSectionPages,
+        features: _features,
+      ),
+      nowUtc,
+    );
+    final customPagesEnabled = _features.enabled(Sections.customPages);
+    // Only treat a category as empty when every child stream that can
+    // contribute a live item is complete (below `_activeLimit`);
+    // truncated snapshots cannot prove a category has no live child.
+    final childSnapshotsComplete =
+        rawEntries.length < _activeLimit && (!customPagesEnabled || rawPages.length < _activeLimit);
+    final emptyCatIds = <String>{
+      if (childSnapshotsComplete)
+        for (final c in visible)
+          if (!isCategoryNonEmpty(
+              CustomCategory.fromMap(c.id, c.data), domainEntries, customPagesEnabled ? domainPages : const [],
+              now: nowCairo))
+            c.id,
+    };
+    final shownCats = hasFilter
+        ? [
+            for (final c in visible)
+              if (matchingCatIds.contains(c.id) ||
+                  (entriesByCat[c.id]?.isNotEmpty ?? false) ||
+                  (sectionPagesByCat[c.id]?.isNotEmpty ?? false))
+                c,
+          ]
+        : visible;
+    final q = normalizeSearchText(_search.text);
+    final shownBuiltIns = [
+      for (final b in BuiltInSections.all)
+        if ((allSectionPagesByCat[b.id]?.isNotEmpty ?? false) &&
+            (!hasFilter ||
+                (sectionPagesByCat[b.id]?.isNotEmpty ?? false) ||
+                (q.isNotEmpty &&
+                    (_filter == ListFilter.all || _filter == ListFilter.visible) &&
+                    (normalizeSearchText(b.nameAr).contains(q) ||
+                        normalizeSearchText(b.nameEn).contains(q) ||
+                        normalizeSearchText(b.id).contains(q) ||
+                        normalizeSearchText(b.slug).contains(q)))))
+          b,
+    ];
+    final builtInWithPages = BuiltInSections.all.where((b) => allSectionPagesByCat[b.id]?.isNotEmpty ?? false).length;
+    final hasAnyBuiltInPages = builtInWithPages > 0;
+    final canLoadMoreCategories =
+        rawCategoryDocCount >= _activeLimit || rawEntries.length >= _activeLimit || rawPages.length >= _activeLimit;
+    final canReorder =
+        !_selectionMode && def.orderable && !hasFilter && shownCats.length > 1 && !canLoadMoreCategories;
+    _lastCategoryHasContent = {
+      for (final c in visible)
+        c.id: !emptyCatIds.contains(c.id) ? true : (canLoadMoreCategories ? null : false),
+    };
+    return CallbackShortcuts(
+      bindings: {if (_selectionMode) const SingleActivator(LogicalKeyboardKey.escape): _exitSelectionMode},
+      child: Focus(
+        child: Column(
+          children: [
+            if (_selectionMode) _selectionBar(context, shownCats),
+            Expanded(
+              child: AdminCenteredScrollView(
+                maxWidth: _pageMaxWidth,
+                slivers: [
+                  _headerSliver(context),
+                  SliverToBoxAdapter(
+                    child: _toolbar(
+                      context,
+                      visible.length + builtInWithPages,
+                      shownCats.length + shownBuiltIns.length,
+                      canReorder,
+                      showUnconfirmed: entriesDef.hasSample,
+                      hasItems: shownCats.isNotEmpty,
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: _categoriesBody(
+                      context,
+                      entriesDef: entriesDef,
+                      pagesDef: pagesDef,
+                      allVisibleCats: visible,
+                      shownCats: shownCats,
+                      entriesByCat: entriesByCat,
+                      allEntriesByCat: allEntriesByCat,
+                      sectionPagesByCat: sectionPagesByCat,
+                      allSectionPagesByCat: allSectionPagesByCat,
+                      shownBuiltIns: shownBuiltIns,
+                      hasAnyBuiltInPages: hasAnyBuiltInPages,
+                      hasFilter: hasFilter,
+                      unassigned: unassigned,
+                      unassignedPages: unassignedPages,
+                      canReorder: canReorder,
+                      emptyCatIds: emptyCatIds,
+                      categoryChildrenCapped: canLoadMoreCategories,
+                    ),
+                  ),
+                  if (canLoadMoreCategories)
+                    SliverToBoxAdapter(
+                      child: _loadMoreFooter(
+                        context,
+                        buttonKey: const Key('collection-load-more'),
+                        onPressed: _loadMoreActive,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRegularTrashView(BuildContext context) {
+    _cancelScheduleTimer();
+    final deletedStream = _deletedStream ??= widget.repo.watchDeleted(widget.def.name, limit: _deletedLimit);
+    return StreamBuilder<List<AdminDoc>>(
+      key: ObjectKey(deletedStream),
+      stream: deletedStream,
+      builder: (context, delSnap) {
+        if (!delSnap.hasData && delSnap.hasError) {
+          return AdminStreamErrorView(
+            error: delSnap.error!,
+            stackTrace: delSnap.stackTrace,
+            section: 'admin_${def.name}',
+            source: 'deleted_collection_stream',
+            onRetry: _retryDeleted,
+          );
+        }
+        if (delSnap.hasData) _undo.checkLazyPurge(widget.repo, def, delSnap.data!);
+        final trashed = _sortTrashedDocs(
+          (delSnap.data ?? const <AdminDoc>[]).where((d) => def.matches(d.data) && _undo.isTrashed(d)),
+        );
+        final trashedDocs = filterAdminDocs(
+          def,
+          trashed,
+          query: _search.text,
+          filter: ListFilter.deleted,
+          statusFilter: def.name == 'priests' ? _priestFilter : PriestStatusFilter.all,
+          filterSoftDeleted: false,
+        );
+        return _buildTrashView(
+          context,
+          totalCount: trashed.length,
+          shownCount: trashedDocs.length,
+          loading: !delSnap.hasData,
+          canLoadMore: (delSnap.data?.length ?? 0) >= _deletedLimit,
+          onLoadMore: _loadMoreDeleted,
+          itemBuilder: (ctx, i) => _trashedTile(ctx, trashedDocs[i]),
+        );
+      },
+    );
+  }
+
+  Widget _buildRegularCollectionView(
+    BuildContext context, {
+    required ({int seq, List<AdminDoc> docs}) rawSnapshot,
+    required List<AdminDoc> visible,
+    required List<AdminDoc> docs,
+  }) {
+    final nowUtc = _now().toUtc();
+    _syncScheduleTimer(nearestAdminScheduleBoundaryUtc(def.name, visible, nowUtc, features: _features), nowUtc);
+    final canLoadMore = rawSnapshot.docs.length >= _activeLimit;
+    final canReorder = !_selectionMode &&
+        def.orderable &&
+        _search.text.trim().isEmpty &&
+        !canLoadMore &&
+        _filter == ListFilter.all &&
+        docs.length > 1;
+    final bottomPad = _listBottomPadding(context);
+    return CallbackShortcuts(
+      bindings: {if (_selectionMode) const SingleActivator(LogicalKeyboardKey.escape): _exitSelectionMode},
+      child: Focus(
+        child: Column(
+          children: [
+            if (_selectionMode) _selectionBar(context, docs),
+            Expanded(
+              child: AdminCenteredScrollView(
+                maxWidth: _pageMaxWidth,
+                slivers: [
+                  _headerSliver(context),
+                  SliverToBoxAdapter(
+                    child: _toolbar(context, visible.length, docs.length, canReorder, hasItems: docs.isNotEmpty),
+                  ),
+                  if (docs.isEmpty)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(12, 24, 12, bottomPad),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            Text(context.tr(visible.isEmpty ? 'noItems' : 'noMatches')),
+                            if (canLoadMore)
+                              _loadMoreFooter(
+                                context,
+                                buttonKey: const Key('collection-load-more'),
+                                onPressed: _loadMoreActive,
+                              ),
+                          ]),
+                        ),
+                      ),
+                    )
+                  else if (canReorder)
+                    SliverToBoxAdapter(
+                      child: ReorderableListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        buildDefaultDragHandles: false,
+                        padding: EdgeInsets.fromLTRB(12, 4, 12, canLoadMore ? 8 : bottomPad),
+                        itemCount: docs.length,
+                        onReorderItem: (from, to) => _reorder(context, docs, from, to),
+                        itemBuilder: (context, i) => _tile(context, docs[i], dragIndex: i, docs: docs),
+                      ),
+                    )
+                  else
+                    _buildResponsiveDocsSliver(docs, canLoadMore ? 8 : bottomPad),
+                  if (docs.isNotEmpty && canLoadMore)
+                    SliverToBoxAdapter(
+                      child: _loadMoreFooter(
+                        context,
+                        buttonKey: const Key('collection-load-more'),
+                        onPressed: _loadMoreActive,
+                        bottomPadding: bottomPad,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActiveCollectionContent(BuildContext context, AsyncSnapshot<({int seq, List<AdminDoc> docs})> snap) {
+    if (snap.hasError) {
+      _cancelScheduleTimer();
+      return AdminStreamErrorView(
+        error: snap.error!,
+        stackTrace: snap.stackTrace,
+        section: 'admin_${def.name}',
+        source: 'collection_stream',
+        onRetry: _retry,
+      );
+    }
+    if (!snap.hasData) {
+      _cancelScheduleTimer();
+      return const Center(child: CircularProgressIndicator());
+    }
+    final rawSnapshot = snap.data!;
+    final merged = _mergeCollectionSnapshot(rawSnapshot);
+    final visible = merged.visible;
+    final inTrash = _filter == ListFilter.deleted;
+    _undo.checkLazyPurge(widget.repo, def, rawSnapshot.docs);
+
+    if (def.name == 'categories' && _entriesStream != null && _pagesStream != null) {
+      return _buildCategoriesStreams(
+        context,
+        visible: visible,
+        rawCategoryDocCount: rawSnapshot.docs.length,
+        inTrash: inTrash,
+      );
+    }
+    if (inTrash) return _buildRegularTrashView(context);
+    final docs = filterAdminDocs(
+      def,
+      visible,
+      query: _search.text,
+      filter: _filter,
+      statusFilter: def.name == 'priests' ? _priestFilter : PriestStatusFilter.all,
+      filterSoftDeleted: false,
+    );
+    return _buildRegularCollectionView(context, rawSnapshot: rawSnapshot, visible: visible, docs: docs);
+  }
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
@@ -611,444 +1328,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         body: Stack(
           children: [
             StreamBuilder<({int seq, List<AdminDoc> docs})>(
-        // A new stream (another backend) gets a fresh StreamBuilder: a reused
-        // one keeps the old backend's list while the new one loads.
-        key: ObjectKey(_stream),
-        stream: _stream,
-        builder: (context, snap) {
-          if (snap.hasError) {
-            _cancelScheduleTimer();
-            return AdminStreamErrorView(
-              error: snap.error!,
-              stackTrace: snap.stackTrace,
-              section: 'admin_${def.name}',
-              source: 'collection_stream',
-              onRetry: _retry,
-            );
-          }
-          if (!snap.hasData) {
-            _cancelScheduleTimer();
-            return const Center(child: CircularProgressIndicator());
-          }
-          final rawSnapshot = snap.data!;
-          _syncStreamVisibility(def.name, rawSnapshot);
-          final all = sortAdminDocs(
-              def,
-              rawSnapshot.docs
-                  .where((d) => def.matches(d.data))
-                  .toList());
-          _lastDocs = all
-              .where((d) => !isSoftDeleted(d.data) || _undo.isPending(d.id) || _undo.isRestoring(d.id))
-              .toList();
-          final visible = all.where(_isVisibleDoc).toList();
-          final trashed = _sortTrashedDocs(all.where(_undo.isTrashed));
-          final inTrash = _filter == ListFilter.deleted;
-          final docs = inTrash
-              ? filterAdminDocs(
-                  def,
-                  trashed,
-                  query: _search.text,
-                  filter: ListFilter.deleted,
-                  statusFilter: def.name == 'priests' ? _priestFilter : PriestStatusFilter.all,
-                  filterSoftDeleted: false,
-                )
-              : filterAdminDocs(
-                  def,
-                  visible,
-                  query: _search.text,
-                  filter: _filter,
-                  statusFilter: def.name == 'priests' ? _priestFilter : PriestStatusFilter.all,
-                  filterSoftDeleted: false,
-                );
-          _undo.checkLazyPurge(widget.repo, def, rawSnapshot.docs);
-
-          if (def.name == 'categories' && _entriesStream != null && _pagesStream != null) {
-            return StreamBuilder<({int seq, List<AdminDoc> docs})>(
-              key: ObjectKey(_entriesStream),
-              stream: _entriesStream,
-              builder: (context, entrySnap) {
-                if (entrySnap.hasError) {
-                  _cancelScheduleTimer();
-                  return AdminStreamErrorView(
-                    error: entrySnap.error!,
-                    stackTrace: entrySnap.stackTrace,
-                    section: 'admin_categories',
-                    source: 'entries_stream',
-                    onRetry: _retry,
-                  );
-                }
-                if (!entrySnap.hasData) {
-                  _cancelScheduleTimer();
-                  return const Center(child: CircularProgressIndicator());
-                }
-                return StreamBuilder<({int seq, List<AdminDoc> docs})>(
-                  key: ObjectKey(_pagesStream),
-                  stream: _pagesStream,
-                  builder: (context, pageSnap) {
-                    if (pageSnap.hasError) {
-                      _cancelScheduleTimer();
-                      return AdminStreamErrorView(
-                        error: pageSnap.error!,
-                        stackTrace: pageSnap.stackTrace,
-                        section: 'admin_categories',
-                        source: 'pages_stream',
-                        onRetry: _retry,
-                      );
-                    }
-                    if (!pageSnap.hasData) {
-                      _cancelScheduleTimer();
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    final entriesDef = collectionById('entries')!;
-                    final pagesDef = collectionById('pages')!;
-                    final entriesSnapshot = entrySnap.data!;
-                    final rawEntries = entriesSnapshot.docs;
-                    _syncStreamVisibility(entriesDef.name, entriesSnapshot);
-                    _undo.checkLazyPurge(widget.repo, entriesDef, rawEntries);
-                    final pagesSnapshot = pageSnap.data!;
-                    final rawPages = pagesSnapshot.docs;
-                    _lastPages = rawPages;
-                    _syncStreamVisibility(pagesDef.name, pagesSnapshot);
-                    _undo.checkLazyPurge(widget.repo, pagesDef, rawPages);
-                    final trashedEntries = _sortTrashedDocs(rawEntries.where(_undo.isTrashed));
-                    final trashedPages = _sortTrashedDocs(rawPages.where(_undo.isTrashed));
-                    final catTrashedCount = trashed.length + trashedEntries.length + trashedPages.length;
-                    if (inTrash) {
-                      _cancelScheduleTimer();
-                      final filteredTrashedCats = filterAdminDocs(
-                        def,
-                        trashed,
-                        query: _search.text,
-                        filter: ListFilter.deleted,
-                        filterSoftDeleted: false,
-                      );
-                      final filteredTrashedEntries = filterAdminDocs(
-                        entriesDef,
-                        trashedEntries,
-                        query: _search.text,
-                        filter: ListFilter.deleted,
-                        filterSoftDeleted: false,
-                      );
-                      final filteredTrashedPages = filterAdminDocs(
-                        pagesDef,
-                        trashedPages,
-                        query: _search.text,
-                        filter: ListFilter.deleted,
-                        filterSoftDeleted: false,
-                      );
-                      final trashedPairs = <({CollectionDef targetDef, AdminDoc doc})>[
-                        for (final c in filteredTrashedCats) (targetDef: def, doc: c),
-                        for (final e in filteredTrashedEntries) (targetDef: entriesDef, doc: e),
-                        for (final p in filteredTrashedPages) (targetDef: pagesDef, doc: p),
-                      ]..sort((a, b) => _compareTrashedDocs(a.doc, b.doc));
-                      final bottomPad = _listBottomPadding(context);
-                      return AdminCenteredScrollView(
-                        maxWidth: _pageMaxWidth,
-                        slivers: [
-                          _headerSliver(context),
-                        SliverToBoxAdapter(
-                          child: _toolbar(
-                            context,
-                            catTrashedCount,
-                            trashedPairs.length,
-                            false,
-                            showUnconfirmed: entriesDef.hasSample,
-                            hasItems: false,
-                            trashedCount: catTrashedCount,
-                          ),
-                        ),
-                        if (trashedPairs.isNotEmpty)
-                          SliverToBoxAdapter(child: _trashHintBanner(context)),
-                        if (trashedPairs.isEmpty)
-                          SliverFillRemaining(
-                            hasScrollBody: false,
-                            child: Center(
-                              child: Padding(
-                                padding: EdgeInsets.fromLTRB(12, 24, 12, bottomPad),
-                                child: Text(context.tr(catTrashedCount == 0 ? 'noTrashedItems' : 'noMatches')),
-                              ),
-                            ),
-                          )
-                        else
-                          SliverPadding(
-                            padding: EdgeInsets.fromLTRB(12, 4, 12, bottomPad),
-                            sliver: SliverList.builder(
-                              itemCount: trashedPairs.length,
-                              itemBuilder: (context, i) => _trashedTile(
-                                context,
-                                trashedPairs[i].doc,
-                                targetDef: trashedPairs[i].targetDef,
-                                showTypeTag: true,
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                    }
-                    final unsoftEntries = rawEntries.where(_isVisibleDoc).toList();
-                    final unsoftPages = rawPages.where(_isVisibleDoc).toList();
-
-                    final domainEntries = [
-                      for (final e in unsoftEntries) CategoryEntry.fromMap(e.id, e.data),
-                    ];
-                    final domainPages = [
-                      for (final p in unsoftPages) CustomPage.fromMap(p.id, p.data),
-                    ];
-
-                    final visibleEntries = sortAdminDocs(entriesDef, unsoftEntries);
-                    final filteredEntries = filterAdminDocs(
-                      entriesDef,
-                      visibleEntries,
-                      query: _search.text,
-                      filter: _filter,
-                      filterSoftDeleted: false,
-                    );
-
-                    final rawSectionPages = [
-                      for (final p in unsoftPages)
-                        if (CustomPage.fromMap(p.id, p.data).effectivePlacement == PagePlacements.section)
-                          p,
-                    ];
-                    final visiblePages = sortAdminDocs(pagesDef, unsoftPages);
-                    final filteredPages = filterAdminDocs(
-                      pagesDef,
-                      visiblePages,
-                      query: _search.text,
-                      filter: _filter,
-                      filterSoftDeleted: false,
-                    );
-                    final visibleSectionPages = sortAdminDocs(pagesDef, rawSectionPages);
-
-                    final hasFilter = _search.text.trim().isNotEmpty || _filter != ListFilter.all;
-                    final matchingCatIds = {for (final c in docs) c.id};
-                    final allCatIds = {for (final c in visible) c.id};
-
-                    final allEntriesByCat = <String, List<AdminDoc>>{};
-                    for (final e in visibleEntries) {
-                      final cid = '${e.data['categoryId'] ?? ''}';
-                      if (allCatIds.contains(cid)) {
-                        (allEntriesByCat[cid] ??= []).add(e);
-                      }
-                    }
-                    final entriesByCat = <String, List<AdminDoc>>{};
-                    final unassigned = <AdminDoc>[];
-                    for (final e in filteredEntries) {
-                      final cid = '${e.data['categoryId'] ?? ''}';
-                      if (allCatIds.contains(cid)) {
-                        (entriesByCat[cid] ??= []).add(e);
-                      } else {
-                        unassigned.add(e);
-                      }
-                    }
-
-                    final allSectionPagesByCat = <String, List<AdminDoc>>{};
-                    for (final p in visibleSectionPages) {
-                      final cid = '${p.data['categoryId'] ?? ''}';
-                      if (allCatIds.contains(cid) || BuiltInSections.isBuiltIn(cid)) {
-                        (allSectionPagesByCat[cid] ??= []).add(p);
-                      }
-                    }
-                    final sectionPagesByCat = <String, List<AdminDoc>>{};
-                    final unassignedPages = <AdminDoc>[];
-                    for (final p in filteredPages) {
-                      final placement = CustomPage.fromMap(p.id, p.data).effectivePlacement;
-                      final cid = '${p.data['categoryId'] ?? ''}';
-                      if (placement == PagePlacements.section &&
-                          (allCatIds.contains(cid) || BuiltInSections.isBuiltIn(cid))) {
-                        (sectionPagesByCat[cid] ??= []).add(p);
-                      } else if (placement == PagePlacements.section || placement == PagePlacements.link) {
-                        unassignedPages.add(p);
-                      }
-                    }
-
-                    final nowCairo = _now();
-                    final nowUtc = nowCairo.toUtc();
-                    _syncScheduleTimer(
-                      nearestAdminScheduleBoundaryUtc(
-                        'categories',
-                        const [],
-                        nowUtc,
-                        entries: unsoftEntries,
-                        sectionPages: rawSectionPages,
-                      ),
-                      nowUtc,
-                    );
-                    final emptyCatIds = <String>{
-                      for (final c in visible)
-                        if (!isCategoryNonEmpty(
-                            CustomCategory.fromMap(c.id, c.data), domainEntries, domainPages, now: nowCairo))
-                          c.id,
-                    };
-                    final shownCats = hasFilter
-                        ? [
-                            for (final c in visible)
-                              if (matchingCatIds.contains(c.id) ||
-                                  (entriesByCat[c.id]?.isNotEmpty ?? false) ||
-                                  (sectionPagesByCat[c.id]?.isNotEmpty ?? false))
-                                c,
-                          ]
-                        : visible;
-                    final q = normalizeSearchText(_search.text);
-                    final shownBuiltIns = [
-                      for (final b in BuiltInSections.all)
-                        if ((allSectionPagesByCat[b.id]?.isNotEmpty ?? false) &&
-                            (!hasFilter ||
-                                (sectionPagesByCat[b.id]?.isNotEmpty ?? false) ||
-                                (q.isNotEmpty &&
-                                    (_filter == ListFilter.all || _filter == ListFilter.visible) &&
-                                    (normalizeSearchText(b.nameAr).contains(q) ||
-                                        normalizeSearchText(b.nameEn).contains(q) ||
-                                        normalizeSearchText(b.id).contains(q) ||
-                                        normalizeSearchText(b.slug).contains(q)))))
-                          b,
-                    ];
-                    final builtInWithPages = BuiltInSections.all
-                        .where((b) => allSectionPagesByCat[b.id]?.isNotEmpty ?? false)
-                        .length;
-                    final hasAnyBuiltInPages = builtInWithPages > 0;
-                    final canReorder =
-                        !_selectionMode && def.orderable && !hasFilter && shownCats.length > 1;
-                    return CallbackShortcuts(
-                      bindings: {
-                        if (_selectionMode)
-                          const SingleActivator(LogicalKeyboardKey.escape): _exitSelectionMode,
-                      },
-                      child: Focus(
-                        child: Column(
-                          children: [
-                            if (_selectionMode) _selectionBar(context, shownCats),
-                            Expanded(
-                              child: AdminCenteredScrollView(
-                                maxWidth: _pageMaxWidth,
-                                slivers: [
-                                  _headerSliver(context),
-                                SliverToBoxAdapter(
-                                  child: _toolbar(
-                                    context,
-                                    visible.length + builtInWithPages,
-                                    shownCats.length + shownBuiltIns.length,
-                                    canReorder,
-                                    showUnconfirmed: entriesDef.hasSample,
-                                    hasItems: shownCats.isNotEmpty,
-                                    trashedCount: catTrashedCount,
-                                  ),
-                                ),
-                                SliverToBoxAdapter(
-                                  child: _categoriesBody(
-                                    context,
-                                    entriesDef: entriesDef,
-                                    pagesDef: pagesDef,
-                                    allVisibleCats: visible,
-                                    shownCats: shownCats,
-                                    entriesByCat: entriesByCat,
-                                    allEntriesByCat: allEntriesByCat,
-                                    sectionPagesByCat: sectionPagesByCat,
-                                    allSectionPagesByCat: allSectionPagesByCat,
-                                    shownBuiltIns: shownBuiltIns,
-                                    hasAnyBuiltInPages: hasAnyBuiltInPages,
-                                    hasFilter: hasFilter,
-                                    unassigned: unassigned,
-                                    unassignedPages: unassignedPages,
-                                    canReorder: canReorder,
-                                    emptyCatIds: emptyCatIds,
-                                  ),
-                                ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                );
-              },
-            );
-          }
-
-          if (inTrash) {
-            _cancelScheduleTimer();
-          } else {
-            final nowUtc = _now().toUtc();
-            _syncScheduleTimer(nearestAdminScheduleBoundaryUtc(def.name, visible, nowUtc), nowUtc);
-          }
-
-          final canReorder = !_selectionMode &&
-              !inTrash &&
-              def.orderable &&
-              _search.text.trim().isEmpty &&
-              _filter == ListFilter.all &&
-              docs.length > 1;
-          final bottomPad = _listBottomPadding(context);
-          return CallbackShortcuts(
-            bindings: {
-              if (_selectionMode)
-                const SingleActivator(LogicalKeyboardKey.escape): _exitSelectionMode,
-            },
-            child: Focus(
-              child: Column(
-                children: [
-                  if (_selectionMode) _selectionBar(context, docs),
-                  Expanded(
-                    child: AdminCenteredScrollView(
-                      maxWidth: _pageMaxWidth,
-                      slivers: [
-                        _headerSliver(context),
-                      SliverToBoxAdapter(
-                        child: _toolbar(
-                          context,
-                          inTrash ? trashed.length : visible.length,
-                          docs.length,
-                          canReorder,
-                          hasItems: !inTrash && docs.isNotEmpty,
-                          trashedCount: trashed.length,
-                        ),
-                      ),
-                      if (inTrash && docs.isNotEmpty)
-                        SliverToBoxAdapter(child: _trashHintBanner(context)),
-                      if (docs.isEmpty)
-                        SliverFillRemaining(
-                          hasScrollBody: false,
-                          child: Center(
-                            child: Padding(
-                              padding: EdgeInsets.fromLTRB(12, 24, 12, bottomPad),
-                              child: Text(context.tr(inTrash
-                                  ? (trashed.isEmpty ? 'noTrashedItems' : 'noMatches')
-                                  : (visible.isEmpty ? 'noItems' : 'noMatches'))),
-                            ),
-                          ),
-                        )
-                      else if (inTrash)
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(12, 4, 12, bottomPad),
-                          sliver: SliverList.builder(
-                            itemCount: docs.length,
-                            itemBuilder: (context, i) => _trashedTile(context, docs[i]),
-                          ),
-                        )
-                      else if (canReorder)
-                        SliverToBoxAdapter(
-                          child: ReorderableListView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            buildDefaultDragHandles: false,
-                            padding: EdgeInsets.fromLTRB(12, 4, 12, bottomPad),
-                            itemCount: docs.length,
-                            onReorderItem: (from, to) => _reorder(context, docs, from, to),
-                            itemBuilder: (context, i) => _tile(context, docs[i], dragIndex: i, docs: docs),
-                          ),
-                        )
-                      else
-                        _buildResponsiveDocsSliver(docs, bottomPad),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+              // A new stream (another backend) gets a fresh StreamBuilder: a reused
+              // one keeps the old backend's list while the new one loads.
+              key: ObjectKey(_stream),
+              stream: _stream,
+              builder: _buildActiveCollectionContent,
             ),
-          );
-        },
-      ),
             if (_undoTapShieldTimer != null && !_undo.hasActiveBar)
               Positioned(
                 left: 0,
@@ -1064,7 +1349,152 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               ),
           ],
         ),
-    ),
+      ),
+    );
+  }
+
+  Widget _buildCategoriesTrash(BuildContext context, CollectionDef entriesDef, CollectionDef pagesDef) {
+    final catsS = _deletedStream ??= widget.repo.watchDeleted(widget.def.name, limit: _deletedLimit);
+    final entriesS = _deletedEntriesStream ??= widget.repo.watchDeleted('entries', limit: _deletedLimit);
+    final pagesS = _deletedPagesStream ??= widget.repo.watchDeleted('pages', limit: _deletedLimit);
+    Widget err(AsyncSnapshot<List<AdminDoc>> s, String src) => AdminStreamErrorView(
+        error: s.error!, stackTrace: s.stackTrace, section: 'admin_categories', source: src, onRetry: _retryDeleted);
+    List<AdminDoc> filt(CollectionDef d, List<AdminDoc> list) =>
+        filterAdminDocs(d, list, query: _search.text, filter: ListFilter.deleted, filterSoftDeleted: false);
+    return StreamBuilder<List<AdminDoc>>(
+      key: ObjectKey(catsS),
+      stream: catsS,
+      builder: (context, cSnap) {
+        if (!cSnap.hasData && cSnap.hasError) return err(cSnap, 'deleted_categories_stream');
+        return StreamBuilder<List<AdminDoc>>(
+          key: ObjectKey(entriesS),
+          stream: entriesS,
+          builder: (context, eSnap) {
+            if (!eSnap.hasData && eSnap.hasError) return err(eSnap, 'deleted_entries_stream');
+            return StreamBuilder<List<AdminDoc>>(
+              key: ObjectKey(pagesS),
+              stream: pagesS,
+              builder: (context, pSnap) {
+                if (!pSnap.hasData && pSnap.hasError) return err(pSnap, 'deleted_pages_stream');
+                if (cSnap.hasData) _undo.checkLazyPurge(widget.repo, def, cSnap.data!);
+                if (eSnap.hasData) _undo.checkLazyPurge(widget.repo, entriesDef, eSnap.data!);
+                if (pSnap.hasData) _undo.checkLazyPurge(widget.repo, pagesDef, pSnap.data!);
+                final tCats = _sortTrashedDocs((cSnap.data ?? const []).where((d) => def.matches(d.data) && _undo.isTrashed(d)));
+                final tEntries = _sortTrashedDocs((eSnap.data ?? const []).where(_undo.isTrashed));
+                final tPages = _sortTrashedDocs((pSnap.data ?? const []).where(_undo.isTrashed));
+                final pairs = <({CollectionDef targetDef, AdminDoc doc})>[
+                  for (final c in filt(def, tCats)) (targetDef: def, doc: c),
+                  for (final e in filt(entriesDef, tEntries)) (targetDef: entriesDef, doc: e),
+                  for (final p in filt(pagesDef, tPages)) (targetDef: pagesDef, doc: p),
+                ]..sort((a, b) => _compareTrashedDocs(a.doc, b.doc));
+                return _buildTrashView(
+                  context,
+                  totalCount: tCats.length + tEntries.length + tPages.length,
+                  shownCount: pairs.length,
+                  loading: !cSnap.hasData || !eSnap.hasData || !pSnap.hasData,
+                  showUnconfirmed: entriesDef.hasSample,
+                  canLoadMore: (cSnap.data?.length ?? 0) >= _deletedLimit ||
+                      (eSnap.data?.length ?? 0) >= _deletedLimit ||
+                      (pSnap.data?.length ?? 0) >= _deletedLimit,
+                  onLoadMore: _loadMoreDeleted,
+                  itemBuilder: (ctx, i) => _trashedTile(ctx, pairs[i].doc, targetDef: pairs[i].targetDef, showTypeTag: true),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _loadMoreFooter(
+    BuildContext context, {
+    required Key buttonKey,
+    required VoidCallback onPressed,
+    double bottomPadding = 24,
+  }) =>
+      Padding(
+        padding: EdgeInsets.fromLTRB(12, 12, 12, bottomPadding),
+        child: Center(
+          child: OutlinedButton.icon(
+            key: buttonKey,
+            onPressed: onPressed,
+            icon: const Icon(Icons.expand_more),
+            label: Text(context.tr('loadMore')),
+          ),
+        ),
+      );
+
+  Widget _buildTrashView(
+    BuildContext context, {
+    required int totalCount,
+    required int shownCount,
+    required bool loading,
+    bool showUnconfirmed = false,
+    bool canLoadMore = false,
+    VoidCallback? onLoadMore,
+    required IndexedWidgetBuilder itemBuilder,
+  }) {
+    final bottomPad = _listBottomPadding(context);
+    return AdminCenteredScrollView(
+      maxWidth: _pageMaxWidth,
+      slivers: [
+        _headerSliver(context),
+        SliverToBoxAdapter(
+          child: _toolbar(
+            context,
+            totalCount,
+            shownCount,
+            false,
+            showUnconfirmed: showUnconfirmed,
+            hasItems: false,
+            trashedCount: totalCount,
+            trashedHasMore: canLoadMore,
+          ),
+        ),
+        if (shownCount > 0) SliverToBoxAdapter(child: _trashHintBanner(context)),
+        if (loading && shownCount == 0)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (shownCount == 0)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(12, 24, 12, bottomPad),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(context.tr(totalCount == 0 ? 'noTrashedItems' : 'noMatches')),
+                    if (canLoadMore && onLoadMore != null)
+                      _loadMoreFooter(
+                        context,
+                        buttonKey: const Key('trash-load-more'),
+                        onPressed: onLoadMore,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        else ...[
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(12, 4, 12, canLoadMore ? 8 : bottomPad),
+            sliver: SliverList.builder(itemCount: shownCount, itemBuilder: itemBuilder),
+          ),
+          if (canLoadMore && onLoadMore != null)
+            SliverToBoxAdapter(
+              child: _loadMoreFooter(
+                context,
+                buttonKey: const Key('trash-load-more'),
+                onPressed: onLoadMore,
+                bottomPadding: bottomPad,
+              ),
+            ),
+        ],
+      ],
     );
   }
 
@@ -1076,6 +1506,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     bool showUnconfirmed = false,
     bool hasItems = false,
     int trashedCount = 0,
+    bool trashedHasMore = false,
   }) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
@@ -1087,9 +1518,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 key: const Key('admin-collectionNote'),
                 style: TextStyle(color: context.pal.ink, fontSize: 15, height: 1.6)),
           ),
-        Row(children: [
-          Expanded(
-            child: TextField(
+        AdminResponsiveRow(
+          flexes: const [1, null],
+          horizontalSpacing: 4,
+          verticalSpacing: 8,
+          children: [
+            TextField(
               key: const Key('admin-search'),
               controller: _search,
               onChanged: (_) => setState(() {}),
@@ -1106,29 +1540,36 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                       ),
               ),
             ),
-          ),
-          const SizedBox(width: 4),
-          if (!_selectionMode)
-            BulkSelectButton(
-              key: const Key('admin-selectMode'),
-              onPressed: hasItems ? _enterSelectionMode : null,
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (!_selectionMode)
+                  BulkSelectButton(
+                    key: const Key('admin-selectMode'),
+                    onPressed: hasItems ? _enterSelectionMode : null,
+                  ),
+                // The public page that shows this collection (CollectionDef.publicPath).
+                if (def.name == 'liturgies')
+                  IconButton(
+                    key: const Key('admin-previewScheduleDate'),
+                    tooltip: context.tr('previewScheduleDate'),
+                    style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                    icon: const Icon(Icons.visibility_outlined),
+                    onPressed: () => showScheduleDatePreview(context, repo: widget.repo),
+                  ),
+                IconButton(
+                  key: const Key('admin-openOnSite'),
+                  tooltip: context.tr('openOnSite'),
+                  style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                  icon: const Icon(Icons.open_in_new_rounded),
+                  onPressed: () => _openOnSite(context),
+                ),
+              ],
             ),
-          // The public page that shows this collection (CollectionDef.publicPath).
-          if (def.name == 'liturgies')
-            IconButton(
-              key: const Key('admin-previewScheduleDate'),
-              tooltip: context.tr('previewScheduleDate'),
-              style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-              icon: const Icon(Icons.visibility_outlined),
-              onPressed: () => showScheduleDatePreview(context, repo: widget.repo),
-            ),
-          IconButton(
-            key: const Key('admin-openOnSite'),
-            tooltip: context.tr('openOnSite'),
-            icon: const Icon(Icons.open_in_new_rounded),
-            onPressed: () => _openOnSite(context),
-          ),
-        ]),
+          ],
+        ),
         if (def.name == 'priests') ...[
           const SizedBox(height: 8),
           Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -1151,25 +1592,20 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
           for (final f in ListFilter.values)
             if ((f != ListFilter.unconfirmed || def.hasSample || showUnconfirmed) &&
-                ((f != ListFilter.visible && f != ListFilter.hidden) || def.hasVisible) &&
-                (f != ListFilter.deleted || trashedCount > 0 || _filter == ListFilter.deleted))
+                ((f != ListFilter.visible && f != ListFilter.hidden) || def.hasVisible))
               ChoiceChip(
                 key: ValueKey('filter-${f.name}'),
                 label: Text(
                   f == ListFilter.deleted && trashedCount > 0
-                      ? context.tr('filter_deleted_count', {'n': '$trashedCount'})
+                      ? context.tr('filter_deleted_count', {
+                          'n': trashedHasMore ? '$trashedCount+' : '$trashedCount',
+                        })
                       : context.tr('filter_${f.name}'),
                 ),
                 selected: _filter == f,
                 showCheckmark: false,
                 labelStyle: TextStyle(color: _filter == f ? context.pal.onBar : context.pal.primary),
-                onSelected: (_) => setState(() {
-                  _filter = f;
-                  if (f == ListFilter.deleted && _selectionMode) {
-                    _selectionMode = false;
-                    _selectedIds.clear();
-                  }
-                }),
+                onSelected: (_) => _setFilter(f),
               ),
           Text('  ${context.tr('showingCount', {'n': '$shown', 't': '$total'})}',
               style: TextStyle(color: context.pal.muted, fontSize: 12)),
@@ -1219,6 +1655,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     List<AdminDoc> unassignedPages = const [],
     required bool canReorder,
     Set<String> emptyCatIds = const {},
+    bool categoryChildrenCapped = false,
   }) {
     final hasUnassigned = unassigned.isNotEmpty || unassignedPages.isNotEmpty;
     if (allVisibleCats.isEmpty && !hasUnassigned && !hasAnyBuiltInPages) {
@@ -1267,6 +1704,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           dragIndex: i,
           docs: shownCats,
           isEmptyHidden: emptyCatIds.contains(shownCats[i].id),
+          categoryChildrenCapped: categoryChildrenCapped,
         ),
       );
     }
@@ -1314,6 +1752,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               dragIndex: i,
               docs: shownCats,
               isEmptyHidden: emptyCatIds.contains(shownCats[i].id),
+              categoryChildrenCapped: categoryChildrenCapped,
             ),
           )
         else
@@ -1329,6 +1768,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               hasAnyPages: allSectionPagesByCat[c.id]?.isNotEmpty ?? false,
               hasFilter: hasFilter,
               isEmptyHidden: emptyCatIds.contains(c.id),
+              categoryChildrenCapped: categoryChildrenCapped,
             ),
         for (final b in shownBuiltIns)
           _builtInCategoryTile(
@@ -1351,15 +1791,32 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
   }
 
-  Widget _namedDeleteButton(BuildContext context, {required Key key, required VoidCallback onPressed}) => Tooltip(
-        message: context.tr('delete'),
-        child: TextButton.icon(
-          key: key,
-          onPressed: onPressed,
-          icon: Icon(Icons.delete_outline, color: context.pal.alert, size: 18),
-          label: Text(context.tr('delete'), style: TextStyle(color: context.pal.alert)),
-        ),
-      );
+  bool _isNonOwnerDonationsSlugPage(CollectionDef targetDef, AdminDoc d) =>
+      !widget.isOwner &&
+      targetDef.name == 'pages' &&
+      '${d.data['slug'] ?? ''}'.trim() == 'donations';
+
+  bool _isOwnerLockedDonationPage(CollectionDef targetDef, AdminDoc d) =>
+      _isNonOwnerDonationsSlugPage(targetDef, d) ||
+      (!widget.isOwner && targetDef.name == 'pages' && pageDataHasDonationBlock(d.data));
+
+  Widget _namedDeleteButton(
+    BuildContext context, {
+    required Key key,
+    required VoidCallback? onPressed,
+    String? tooltip,
+  }) {
+    final color = onPressed == null ? Theme.of(context).disabledColor : context.pal.alert;
+    return Tooltip(
+      message: tooltip ?? context.tr('delete'),
+      child: TextButton.icon(
+        key: key,
+        onPressed: onPressed,
+        icon: Icon(Icons.delete_outline, color: color, size: 18),
+        label: Text(context.tr('delete'), style: TextStyle(color: color)),
+      ),
+    );
+  }
 
   Widget _openOnSiteButton(BuildContext context, AdminDoc d, String itemPath) => Tooltip(
         message: context.tr('openItemOnSite'),
@@ -1477,12 +1934,16 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     AdminDoc d, {
     required Key key,
     CollectionDef? targetDef,
+    bool? parentCategoryVisible,
   }) {
     final activeDef = targetDef ?? def;
+    final ownerLocked = _isOwnerLockedDonationPage(activeDef, d);
     final k = _visKey(activeDef.name, d.id);
     final saving = _togglingVisibility.contains(k);
     final hidden = _effectiveHidden(d, targetDef: activeDef);
-    final label = saving ? context.tr('savingVisibility') : context.tr(hidden ? 'show' : 'hide');
+    final label = ownerLocked
+        ? context.tr('donationPageOwnerOnlyTooltip')
+        : (saving ? context.tr('savingVisibility') : context.tr(hidden ? 'show' : 'hide'));
     // Keep a constant >=48x48 hit target and always-active TapGestureRecognizer
     // so rapid taps (even if a write completes mid-press) never leak to ListTile.onTap.
     return ConstrainedBox(
@@ -1499,7 +1960,15 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             minimumSize: const Size(48, 48),
             tapTargetSize: MaterialTapTargetSize.padded,
           ),
-          onPressed: saving ? null : () => _setVisible(context, d, hidden, targetDef: activeDef),
+          onPressed: ownerLocked || saving
+              ? null
+              : () => _setVisible(
+                    context,
+                    d,
+                    hidden,
+                    targetDef: activeDef,
+                    parentCategoryVisible: parentCategoryVisible,
+                  ),
           icon: SizedBox.square(
             dimension: 24,
             child: Center(
@@ -1511,7 +1980,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     )
                   : Icon(
                       hidden ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                      color: hidden ? context.pal.muted : context.pal.success,
+                      color: ownerLocked
+                          ? Theme.of(context).disabledColor
+                          : (hidden ? context.pal.muted : context.pal.success),
                     ),
             ),
           ),
@@ -1533,11 +2004,31 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     int? dragIndex,
     List<AdminDoc>? docs,
     bool isEmptyHidden = false,
+    bool categoryChildrenCapped = false,
   }) {
     final hidden = _effectiveHidden(d);
+    final vis = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: def.name,
+        data: d.data,
+        features: _features,
+        now: _now(),
+        itemVisibleOverride: !hidden,
+      ),
+    );
+    final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
+    final muted = !vis.isLive;
     final updated = d.updatedAt;
     final narrow = MediaQuery.sizeOf(context).width < 600;
-    final itemPath = itemPublicPathFor(def, d.id, d.data, english: !context.isAr);
+    final itemPath = itemPublicPathFor(
+      def,
+      d.id,
+      d.data,
+      english: !context.isAr,
+      features: vis.effectiveFeatures,
+      isEmptyCategory: isEmptyHidden,
+      nowUtc: _now().toUtc(),
+    );
     final moves = <Widget>[
       if (dragIndex != null && docs != null) ...[
         IconButton(
@@ -1554,12 +2045,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         ),
       ],
     ];
+    final bool? categoryHasContent =
+        !isEmptyHidden ? true : (categoryChildrenCapped ? null : false);
     final openItem = itemPath == null ? null : _openOnSiteButton(context, d, itemPath);
     final selected = _selectionMode && _selectedIds.contains(d.id);
     return Card(
       key: ValueKey(d.id),
       margin: const EdgeInsets.only(bottom: 10),
-      color: hidden ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
+      color: muted ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _splitActionRow(
           leading: _selectionMode
@@ -1579,9 +2072,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             children: [
               Text(_title(d),
                   style: TextStyle(
-                      fontWeight: FontWeight.w800, color: hidden ? context.pal.muted : context.pal.ink)),
-              _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
-                  hidden ? context.pal.muted : context.pal.success),
+                      fontWeight: FontWeight.w800, color: muted ? context.pal.muted : context.pal.ink)),
+              _Tag(context.tr(badge.labelKey), badge.color),
               if (isEmptyHidden)
                 _Tag(context.tr('emptyHiddenFromVisitors'), context.pal.muted),
             ],
@@ -1621,6 +2113,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               entries[i],
               index: (!hasFilter && !_selectionMode && entries.length > 1) ? i : null,
               siblings: entries,
+              parentHidden: hidden,
             ),
           for (var i = 0; i < sectionPages.length; i++)
             _sectionPageRow(
@@ -1629,6 +2122,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               sectionPages[i],
               index: (!hasFilter && !_selectionMode && sectionPages.length > 1) ? i : null,
               siblings: sectionPages,
+              parentHidden: hidden,
             ),
         ],
         if (!_selectionMode)
@@ -1656,11 +2150,44 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                   runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    if (_pendingRecoveryByCategory.containsKey(d.id))
+                      TextButton.icon(
+                        key: ValueKey('retryCategoryRestore-${d.id}'),
+                        onPressed: (_restoringTrashKeys.contains(_visKey(def.name, d.id)) ||
+                                _actionGuard.isKeyBusy(_visKey(def.name, d.id)) ||
+                                _bulkBusy)
+                            ? null
+                            : () => _retryCategoryChildrenRestore(d),
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: Text(context.tr('catRetryRecovery')),
+                      ),
                     ?openItem,
+                    if (adminSectionShareUrl(
+                          vis.effectiveFeatures,
+                          AdminShareItem(
+                            collection: def.name,
+                            docId: d.id,
+                            data: d.data,
+                            now: _now(),
+                            categoryHasContent: categoryHasContent,
+                          ),
+                        ) !=
+                        null)
+                      CopyWhatsAppButton(
+                        key: ValueKey('copy-wa-${d.id}'),
+                        onPressed: _isShareDisabled(def.name, d.id)
+                            ? null
+                            : () => _shareDocWhatsApp(
+                                  context,
+                                  d,
+                                  hidden: hidden,
+                                  categoryHasContent: categoryHasContent,
+                                ),
+                      ),
                     _namedDeleteButton(
                       context,
                       key: ValueKey('delete-${d.id}'),
-                      onPressed: () => _deleteCategory(d),
+                      onPressed: _isDeleteDisabled(def.name, d.id) ? null : () => _deleteCategory(d),
                     ),
                   ],
                 ),
@@ -1677,6 +2204,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     required CollectionDef entriesDef,
     required CollectionDef pagesDef,
   }) async {
+    final customPagesEnabled = _canAddFullPage;
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
@@ -1696,13 +2224,26 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           ),
           SimpleDialogOption(
             key: ValueKey('addFullPage-${category.id}'),
-            onPressed: () => Navigator.pop(ctx, 'page'),
+            onPressed: customPagesEnabled ? () => Navigator.pop(ctx, 'page') : null,
             child: ListTile(
+              enabled: customPagesEnabled,
               contentPadding: EdgeInsets.zero,
               minTileHeight: 48,
-              leading: Icon(Icons.article_outlined, color: ctx.pal.primary),
-              title: Text(ctx.tr('addFullPage'), style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(ctx.tr('addFullPageHint')),
+              leading: Icon(
+                Icons.article_outlined,
+                color: customPagesEnabled ? ctx.pal.primary : ctx.pal.muted,
+              ),
+              title: Text(
+                ctx.tr('addFullPage'),
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: customPagesEnabled ? null : ctx.pal.muted,
+                ),
+              ),
+              subtitle: Text(
+                ctx.tr(customPagesEnabled ? 'addFullPageHint' : 'addFullPageDisabledHint'),
+                style: customPagesEnabled ? null : TextStyle(color: ctx.pal.muted),
+              ),
             ),
           ),
         ],
@@ -1710,6 +2251,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
     if (!context.mounted || choice == null) return;
     if (choice == 'page') {
+      if (!_canAddFullPage) return;
       await _openEditor(
         context,
         null,
@@ -1734,6 +2276,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     bool hasAnyPages = false,
     bool hasFilter = false,
   }) {
+    final showAddPage = _canAddFullPage && !_selectionMode;
     return Card(
       key: ValueKey(b.id),
       margin: const EdgeInsets.only(bottom: 10),
@@ -1771,13 +2314,38 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-          child: Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: _openOnSiteButton(
-              context,
-              AdminDoc(b.id, const {}),
-              !context.isAr ? '/${b.slug}?lang=en' : '/${b.slug}',
-            ),
+          child: Wrap(
+            alignment: showAddPage ? WrapAlignment.spaceBetween : WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              if (showAddPage)
+                OutlinedButton.icon(
+                  key: ValueKey('addPageIn-${b.id}'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                  ),
+                  onPressed: () => _openEditor(
+                    context,
+                    null,
+                    targetDef: pagesDef,
+                    extraDefaults: {
+                      'placement': PagePlacements.section,
+                      'categoryId': b.id,
+                    },
+                  ),
+                  icon: const Icon(Icons.add),
+                  label: Text(context.tr('addFullPage')),
+                ),
+              if (_effectiveFeatures.routeEnabled('/${b.slug}'))
+                _openOnSiteButton(
+                  context,
+                  AdminDoc(b.id, const {}),
+                  !context.isAr ? '/${b.slug}?lang=en' : '/${b.slug}',
+                ),
+            ],
           ),
         ),
       ]),
@@ -1825,10 +2393,22 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     AdminDoc p, {
     int? index,
     List<AdminDoc>? siblings,
+    bool parentHidden = false,
   }) {
+    final customPagesOff = !_features.enabled(Sections.customPages);
     final hidden = _effectiveHidden(p, targetDef: pagesDef);
-    final expired = _isExpired(pagesDef, p.data);
-    final scheduled = !expired && _isScheduled(pagesDef, p.data);
+    final vis = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: pagesDef.name,
+        data: p.data,
+        features: _features,
+        now: _now(),
+        itemVisibleOverride: !hidden,
+        parentCategoryVisible: !parentHidden,
+      ),
+    );
+    final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
+    final muted = !vis.isLive || customPagesOff;
     final sub = _subtitle(context, p, pagesDef);
     final moves = _sectionMoveButtons(
       context,
@@ -1838,6 +2418,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       siblings: siblings,
       keyPrefix: 'moveSectionPage',
     );
+    final ownerLocked = _isOwnerLockedDonationPage(pagesDef, p);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _splitActionRow(
         tileKey: Key('sectionPageRow-${p.id}'),
@@ -1850,17 +2431,25 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           runSpacing: 4,
           children: [
             Text(_title(p, pagesDef),
-                style: TextStyle(fontWeight: FontWeight.w600, color: hidden ? context.pal.muted : context.pal.ink)),
+                style: TextStyle(fontWeight: FontWeight.w600, color: muted ? context.pal.muted : context.pal.ink)),
             _Tag(context.tr('pageTag'), context.pal.primary),
-            _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
-                hidden ? context.pal.muted : context.pal.success),
-            if (scheduled) _Tag(context.tr('scheduledTag'), context.pal.goldText),
-            if (expired) _Tag(context.tr('expiredTag'), context.pal.muted),
+            if (customPagesOff) ...[
+              if (vis.state != AdminEffectiveVisibility.hiddenBySection)
+                _Tag(context.tr(badge.labelKey), badge.color),
+              _Tag(context.tr('customPagesOffTag'), context.pal.muted),
+            ] else
+              _Tag(context.tr(badge.labelKey), badge.color),
           ],
         ),
         subtitle: sub.isEmpty ? null : Text(sub),
         onTap: () => _openEditor(context, p, targetDef: pagesDef),
-        trailing: _visibilityButton(context, p, key: ValueKey('visibilitySectionPage-${p.id}'), targetDef: pagesDef),
+        trailing: _visibilityButton(
+          context,
+          p,
+          key: ValueKey('visibilitySectionPage-${p.id}'),
+          targetDef: pagesDef,
+          parentCategoryVisible: !parentHidden,
+        ),
       ),
       Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(44, 0, 8, 4),
@@ -1882,7 +2471,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               _namedDeleteButton(
                 context,
                 key: ValueKey('deleteSectionPage-${p.id}'),
-                onPressed: () => _confirmDelete(p, targetDef: pagesDef),
+                tooltip: ownerLocked ? context.tr('donationPageOwnerOnlyTooltip') : null,
+                onPressed: ownerLocked || _isDeleteDisabled(pagesDef.name, p.id)
+                    ? null
+                    : () => _confirmDelete(p, targetDef: pagesDef),
               ),
             ],
           ),
@@ -1921,10 +2513,21 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     AdminDoc e, {
     int? index,
     List<AdminDoc>? siblings,
+    bool parentHidden = false,
   }) {
     final hidden = _effectiveHidden(e, targetDef: entriesDef);
-    final expired = _isExpired(entriesDef, e.data);
-    final scheduled = !expired && _isScheduled(entriesDef, e.data);
+    final vis = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: entriesDef.name,
+        data: e.data,
+        features: _features,
+        now: _now(),
+        itemVisibleOverride: !hidden,
+        parentCategoryVisible: !parentHidden,
+      ),
+    );
+    final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
+    final muted = !vis.isLive;
     final unconfirmed = e.data['sample'] == true;
     final sub = _subtitle(context, e, entriesDef);
     final moves = _sectionMoveButtons(
@@ -1951,17 +2554,20 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           runSpacing: 4,
           children: [
             Text(_title(e, entriesDef),
-                style: TextStyle(fontWeight: FontWeight.w600, color: hidden ? context.pal.muted : context.pal.ink)),
-            _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
-                hidden ? context.pal.muted : context.pal.success),
-            if (scheduled) _Tag(context.tr('scheduledTag'), context.pal.goldText),
-            if (expired) _Tag(context.tr('expiredTag'), context.pal.muted),
+                style: TextStyle(fontWeight: FontWeight.w600, color: muted ? context.pal.muted : context.pal.ink)),
+            _Tag(context.tr(badge.labelKey), badge.color),
             if (unconfirmed) _Tag(context.tr('sampleTag'), context.pal.goldText),
           ],
         ),
         subtitle: sub.isEmpty ? null : Text(sub),
         onTap: () => _openEditor(context, e, targetDef: entriesDef),
-        trailing: _visibilityButton(context, e, key: ValueKey('visibilityEntry-${e.id}'), targetDef: entriesDef),
+        trailing: _visibilityButton(
+          context,
+          e,
+          key: ValueKey('visibilityEntry-${e.id}'),
+          targetDef: entriesDef,
+          parentCategoryVisible: !parentHidden,
+        ),
       ),
       Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(44, 0, 8, 4),
@@ -1983,7 +2589,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               _namedDeleteButton(
                 context,
                 key: ValueKey('deleteEntry-${e.id}'),
-                onPressed: () => _confirmDelete(e, targetDef: entriesDef),
+                onPressed: _isDeleteDisabled(entriesDef.name, e.id) ? null : () => _confirmDelete(e, targetDef: entriesDef),
               ),
             ],
           ),
@@ -2004,10 +2610,26 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   Widget _tile(BuildContext context, AdminDoc d, {int? dragIndex, List<AdminDoc>? docs, bool inGrid = false}) {
     final hidden = def.hasVisible ? _effectiveHidden(d) : d.data['visible'] == false;
+    final vis = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: def.name,
+        data: d.data,
+        features: _features,
+        now: _now(),
+        itemVisibleOverride: !hidden,
+      ),
+    );
+    final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
+    final muted = !vis.isLive;
     final unconfirmed = d.data['sample'] == true;
     final stopped = d.data.containsKey('active') && d.data['active'] == false;
     final expired = _isExpired(def, d.data);
     final scheduled = !expired && _isScheduled(def, d.data);
+    final showStoppedExtra = stopped &&
+        vis.state != AdminEffectiveVisibility.inactiveAlert &&
+        vis.state != AdminEffectiveVisibility.inactiveSeason;
+    final showScheduledExtra = scheduled && vis.state != AdminEffectiveVisibility.scheduled;
+    final showExpiredExtra = expired && vis.state != AdminEffectiveVisibility.expired;
     final draftUpcoming = def.name == 'seasons' && _isDraftUpcomingSeason(d.id, d.data);
     final isDepartedPriest = def.name == 'priests' && priestStatus(d.data) == 'departed';
     final sub = _subtitle(context, d);
@@ -2015,7 +2637,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final narrow = MediaQuery.sizeOf(context).width < 600;
     // Missing = on (PR #14), but only collections with detail routes have pages.
     final details = detailKindForCollection(def.name) != null && d.data['detailsEnabled'] != false;
-    final itemPath = itemPublicPathFor(def, d.id, d.data, english: !context.isAr);
+    final itemPath = itemPublicPathFor(
+      def,
+      d.id,
+      d.data,
+      english: !context.isAr,
+      features: vis.effectiveFeatures,
+      nowUtc: _now().toUtc(),
+    );
     final sameGroupUp = dragIndex != null &&
         docs != null &&
         dragIndex > 0 &&
@@ -2025,30 +2654,36 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         dragIndex < docs.length - 1 &&
         (def.name != 'priests' || priestStatus(docs[dragIndex + 1].data) == priestStatus(d.data));
     // Single-tap alternative to dragging (WCAG 2.5.7).
+    final ownerLocked = _isOwnerLockedDonationPage(def, d);
+    final reorderSelfLocked = _isNonOwnerDonationsSlugPage(def, d);
+    final reorderUpLocked = reorderSelfLocked ||
+        (sameGroupUp && _isNonOwnerDonationsSlugPage(def, docs[dragIndex - 1]));
+    final reorderDownLocked = reorderSelfLocked ||
+        (sameGroupDown && _isNonOwnerDonationsSlugPage(def, docs[dragIndex + 1]));
     final moves = <Widget>[
       if (dragIndex != null && docs != null) ...[
         IconButton(
           key: ValueKey('moveUp-${d.id}'),
           tooltip: context.tr('moveUp'),
           icon: const Icon(Icons.arrow_upward),
-          onPressed: !sameGroupUp ? null : () => _reorder(context, docs, dragIndex, dragIndex - 1),
+          onPressed: (!sameGroupUp || reorderUpLocked) ? null : () => _reorder(context, docs, dragIndex, dragIndex - 1),
         ),
         IconButton(
           key: ValueKey('moveDown-${d.id}'),
           tooltip: context.tr('moveDown'),
           icon: const Icon(Icons.arrow_downward),
-          onPressed: !sameGroupDown ? null : () => _reorder(context, docs, dragIndex, dragIndex + 1),
+          onPressed: (!sameGroupDown || reorderDownLocked) ? null : () => _reorder(context, docs, dragIndex, dragIndex + 1),
         ),
       ],
     ];
     // The item's own detail page when it has one (else the toolbar's
     // "open on site" shows the collection page).
     final openItem = itemPath == null ? null : _openOnSiteButton(context, d, itemPath);
-    final selected = _selectionMode && _selectedIds.contains(d.id);
+    final selected = _selectionMode && !ownerLocked && _selectedIds.contains(d.id);
     return Card(
       key: ValueKey(d.id),
       margin: inGrid ? EdgeInsets.zero : const EdgeInsets.only(bottom: 8),
-      color: hidden ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
+      color: muted ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _splitActionRow(
           leading: _selectionMode
@@ -2056,9 +2691,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                   key: ValueKey('select-${d.id}'),
                   value: selected,
                   semanticLabel: context.tr('selectItemLabel', {'n': _title(d)}),
-                  onChanged: _bulkBusy ? null : (_) => _toggleSelected(d.id),
+                  onChanged: _bulkBusy || ownerLocked ? null : (_) => _toggleSelected(d.id),
                 )
-              : (dragIndex != null
+              : (dragIndex != null && !reorderSelfLocked
                   ? ReorderableDragStartListener(index: dragIndex, child: const Icon(Icons.drag_indicator))
                   : null),
           title: Wrap(
@@ -2068,19 +2703,18 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             children: [
               Text(_title(d),
                   style: TextStyle(
-                      fontWeight: FontWeight.w700, color: hidden ? context.pal.muted : context.pal.ink)),
-              if (def.hasVisible)
-                _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
-                    hidden ? context.pal.muted : context.pal.success),
+                      fontWeight: FontWeight.w700, color: muted ? context.pal.muted : context.pal.ink)),
+              if (def.hasVisible || vis.isParentBlocked || !vis.isLive)
+                _Tag(context.tr(badge.labelKey), badge.color),
               if (isDepartedPriest)
                 _Tag(context.tr('opt_departed'), context.pal.muted),
-              if (stopped)
+              if (showStoppedExtra)
                 _Tag(context.tr('stoppedTag'), context.pal.alert),
               if (draftUpcoming)
                 _Tag(context.tr('draftUpcomingTag'), context.pal.goldText),
-              if (scheduled)
+              if (showScheduledExtra)
                 _Tag(context.tr('scheduledTag'), context.pal.goldText),
-              if (expired)
+              if (showExpiredExtra)
                 _Tag(context.tr('expiredTag'), context.pal.muted),
               if (unconfirmed)
                 _Tag(context.tr('sampleTag'), context.pal.goldText),
@@ -2105,8 +2739,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             // Phones: the move buttons get their own row so the title keeps its width.
             if (!_selectionMode && narrow && moves.isNotEmpty) Wrap(children: moves),
           ]),
-          onTap: _selectionMode ? () => _toggleSelected(d.id) : () => _openEditor(context, d),
-          onLongPress: _selectionMode ? null : () => _enterSelectionMode(initialId: d.id),
+          onTap: _selectionMode
+              ? () {
+                  if (!ownerLocked) _toggleSelected(d.id);
+                }
+              : () => _openEditor(context, d),
+          onLongPress: _selectionMode || ownerLocked ? null : () => _enterSelectionMode(initialId: d.id),
           trailing: _selectionMode
               ? null
               : ((!narrow && moves.isNotEmpty) || def.hasVisible
@@ -2130,24 +2768,17 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 children: [
                   ?openItem,
                   if (adminSectionShareUrl(
-                        _features,
-                        AdminShareItem(collection: def.name, docId: d.id, data: d.data),
+                        vis.effectiveFeatures,
+                        AdminShareItem(collection: def.name, docId: d.id, data: d.data, now: _now()),
                       ) !=
                       null)
                     CopyWhatsAppButton(
                       key: ValueKey('copy-wa-${d.id}'),
-                      onPressed: () {
-                        showAdminWhatsAppShareSheet(
-                          context,
-                          features: _features,
-                          item: AdminShareItem(
-                            collection: def.name,
-                            docId: d.id,
-                            data: d.data,
-                            arabic: context.isAr,
-                          ),
-                        );
-                      },
+                      onPressed: _isShareDisabled(def.name, d.id)
+                          ? null
+                          : () => def.name == 'seasons'
+                              ? _shareSeasonWhatsApp(context, d, hidden: hidden)
+                              : _shareDocWhatsApp(context, d, hidden: hidden),
                     ),
                   if (duplicatableCollections.contains(def.name))
                     TextButton.icon(
@@ -2159,7 +2790,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                   _namedDeleteButton(
                     context,
                     key: ValueKey('delete-${d.id}'),
-                    onPressed: () => _confirmDelete(d),
+                    tooltip: ownerLocked ? context.tr('donationPageOwnerOnlyTooltip') : null,
+                    onPressed: ownerLocked || _isDeleteDisabled(def.name, d.id) ? null : () => _confirmDelete(d),
                   ),
                 ],
               ),
@@ -2191,7 +2823,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   void _toggleSelected(String id) {
-    if (_bulkBusy) return;
+    if (_bulkBusy || _actionGuard.isAnyBusy) return;
     setState(() {
       if (!_selectedIds.add(id)) {
         _selectedIds.remove(id);
@@ -2200,7 +2832,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   void _toggleSelectAll(List<AdminDoc> visibleList) {
-    final visibleIds = {for (final d in visibleList) d.id};
+    final visibleIds = {
+      for (final d in visibleList)
+        if (!_isOwnerLockedDonationPage(def, d)) d.id,
+    };
     final allSelected = visibleIds.isNotEmpty && visibleIds.every(_selectedIds.contains);
     setState(() {
       if (allSelected) {
@@ -2214,22 +2849,30 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   Widget _selectionBar(BuildContext context, List<AdminDoc> selectableDocs) {
-    final activeIds = _selectedIds.intersection({for (final d in selectableDocs) d.id});
+    final eligibleDocs = <AdminDoc>[];
+    for (final d in selectableDocs) {
+      if (_isOwnerLockedDonationPage(def, d)) {
+        _selectedIds.remove(d.id);
+      } else {
+        eligibleDocs.add(d);
+      }
+    }
+    final activeIds = _selectedIds.intersection({for (final d in eligibleDocs) d.id});
     final selectedDocs = [
-      for (final d in selectableDocs)
+      for (final d in eligibleDocs)
         if (activeIds.contains(d.id)) d,
     ];
-    final disabled = selectedDocs.isEmpty || _bulkBusy;
+    final disabled = selectedDocs.isEmpty || _bulkBusy || _actionGuard.isAnyBusy;
     final btnStyle = OutlinedButton.styleFrom(
       minimumSize: const Size(48, 48),
       tapTargetSize: MaterialTapTargetSize.padded,
     );
     return BulkSelectionBar(
       selectedCount: selectedDocs.length,
-      totalCount: selectableDocs.length,
+      totalCount: eligibleDocs.length,
       busy: _bulkBusy,
       selectAllFocusNode: _selectAllFocusNode,
-      onToggleSelectAll: () => _toggleSelectAll(selectableDocs),
+      onToggleSelectAll: () => _toggleSelectAll(eligibleDocs),
       onCancel: _exitSelectionMode,
       actions: [
         if (def.hasVisible) ...[
@@ -2371,40 +3014,48 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
   }
 
-  Future<void> _bulkDelete(List<AdminDoc> targets) async {
-    if (targets.isEmpty || _bulkBusy) return;
+  Future<void> _bulkDelete(List<AdminDoc> targets) {
+    if (targets.isEmpty || _bulkBusy) return Future.value();
     if (def.name == 'categories') {
-      await _bulkDeleteCategories(targets);
-      return;
+      return _bulkDeleteCategories(targets);
     }
-    final repo = widget.repo;
-    final epoch = _screenEpoch;
-    final ok = await confirmNamedAction(
-      context,
-      summary: context.tr('deleteSelectedConfirm', {'n': '${targets.length}'}),
-      actionLabel: context.tr('delete'),
-      destructive: true,
-    );
-    if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-    final items = [for (final d in targets) (doc: d, title: _title(d))];
-    final messenger = _messenger;
-    final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
-    final undoLabel = context.tr('undo');
-    final undoAllLabel = context.tr('undoAll');
-    setState(() {
-      _selectionMode = false;
-      _selectedIds.clear();
-      _bulkBusy = false;
+    return _actionGuard.runExclusive(() async {
+      final repo = widget.repo;
+      final epoch = _screenEpoch;
+      setState(() => _bulkBusy = true);
+      try {
+        final ok = await confirmNamedAction(
+          context,
+          summary: context.tr('deleteSelectedConfirm', {'n': '${targets.length}'}),
+          actionLabel: context.tr('delete'),
+          destructive: true,
+        );
+        if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        final items = [for (final d in targets) (doc: d, title: _title(d))];
+        final messenger = _messenger;
+        final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
+        final undoLabel = context.tr('undo');
+        final undoAllLabel = context.tr('undoAll');
+        await _undo.deleteBatch(
+          repo: repo,
+          collection: def.name,
+          items: items,
+          messenger: messenger,
+          failedMsg: failedMsg,
+          undoLabel: undoLabel,
+          undoAllLabel: undoAllLabel,
+        );
+        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        setState(() {
+          _selectionMode = false;
+          _selectedIds.clear();
+        });
+      } finally {
+        if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+          setState(() => _bulkBusy = false);
+        }
+      }
     });
-    await _undo.deleteBatch(
-      repo: repo,
-      collection: def.name,
-      items: items,
-      messenger: messenger,
-      failedMsg: failedMsg,
-      undoLabel: undoLabel,
-      undoAllLabel: undoAllLabel,
-    );
   }
 
   Future<void> _softDeleteCategories(
@@ -2422,11 +3073,48 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     ];
     final extraUpdates = <(String, String), Map<String, dynamic>>{};
     final rollbackById = <String, Map<(String, String), Map<String, dynamic>>>{};
+    final prevInMemory = <String, ({Set<String> hiddenEntryIds, Set<String> unlinkedPageIds, int? deletedAtMs})?>{};
+    final prevPendingByCat = <String, ({Set<String> hiddenEntryIds, Set<String> unlinkedPageIds})?>{};
+    final manifestsToSave = <String,
+        ({
+          Iterable<String> hiddenEntryIds,
+          Iterable<String> unlinkedPageIds,
+          DateTime? deletedAt,
+          bool pendingRecovery,
+        })>{};
     for (final c in targets) {
+      prevInMemory[c.id] = _inMemoryTrashManifests[c.id];
+      prevPendingByCat[c.id] = _pendingRecoveryByCategory[c.id];
       final hiddenEntries = entryIdsToHide(c.id, entryData);
       final unlinkedPages = pageIdsToUnlink(c.id, pageData);
       final wasVisible = c.data['visible'] != false;
-      _hiddenEntriesByCategory[c.id] = hiddenEntries.toSet();
+      final prevPending = _pendingRecoveryByCategory.remove(c.id) ??
+          (() {
+            final cached = _trashManifestStore.readCached(c.id);
+            return cached.pendingRecovery
+                ? (
+                    hiddenEntryIds: cached.hiddenEntryIds ?? const <String>{},
+                    unlinkedPageIds: cached.unlinkedPageIds ?? const <String>{},
+                  )
+                : null;
+          })();
+      final manifestHiddenEntries = prevPending == null
+          ? hiddenEntries
+          : <String>{...prevPending.hiddenEntryIds, ...hiddenEntries}.toList();
+      final manifestUnlinkedPages = prevPending == null
+          ? unlinkedPages
+          : <String>{...prevPending.unlinkedPageIds, ...unlinkedPages}.toList();
+      _inMemoryTrashManifests[c.id] = (
+        hiddenEntryIds: manifestHiddenEntries.toSet(),
+        unlinkedPageIds: manifestUnlinkedPages.toSet(),
+        deletedAtMs: null,
+      );
+      manifestsToSave[c.id] = (
+        hiddenEntryIds: manifestHiddenEntries,
+        unlinkedPageIds: manifestUnlinkedPages,
+        deletedAt: null,
+        pendingRecovery: false,
+      );
       for (final id in hiddenEntries) {
         extraUpdates[('entries', id)] = {'visible': false};
       }
@@ -2450,72 +3138,135 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       extraUpdates: extraUpdates,
       rollbackById: rollbackById,
       docPatch: (_, now) => {'deletedAt': now, 'visible': false},
+      onBatchCommitted: manifestsToSave.isEmpty
+          ? null
+          : () {
+              final committed = <String,
+                  ({
+                    Iterable<String> hiddenEntryIds,
+                    Iterable<String> unlinkedPageIds,
+                    DateTime? deletedAt,
+                    bool pendingRecovery,
+                  })>{
+                for (final e in manifestsToSave.entries)
+                  e.key: (
+                    hiddenEntryIds: e.value.hiddenEntryIds,
+                    unlinkedPageIds: e.value.unlinkedPageIds,
+                    deletedAt: _inMemoryTrashManifests[e.key]?.deletedAtMs == null
+                        ? e.value.deletedAt
+                        : DateTime.fromMillisecondsSinceEpoch(
+                            _inMemoryTrashManifests[e.key]!.deletedAtMs!,
+                            isUtc: true,
+                          ),
+                    pendingRecovery: e.value.pendingRecovery,
+                  ),
+              };
+              unawaited(_trashManifestStore.saveAll(committed));
+            },
+      onBatchRollback: () {
+        for (final e in prevInMemory.entries) {
+          if (e.value == null) {
+            _inMemoryTrashManifests.remove(e.key);
+          } else {
+            _inMemoryTrashManifests[e.key] = e.value!;
+          }
+        }
+        for (final e in prevPendingByCat.entries) {
+          if (e.value == null) {
+            _pendingRecoveryByCategory.remove(e.key);
+          } else {
+            _pendingRecoveryByCategory[e.key] = e.value!;
+          }
+        }
+      },
     );
   }
 
-  Future<void> _bulkDeleteCategories(List<AdminDoc> targets) async {
-    final repo = widget.repo;
-    final epoch = _screenEpoch;
-    final messenger = _messenger;
-    final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
-    final actionLabel = context.tr('delete');
-    final isAr = context.isAr;
-    setState(() => _bulkBusy = true);
-    late final List<AdminDoc> entries;
-    late final List<AdminDoc> pages;
-    try {
-      final results = await Future.wait([
-        repo.watch('entries').first.timeout(const Duration(seconds: 15)),
-        repo.watch('pages').first.timeout(const Duration(seconds: 15)),
-      ]);
-      entries = results[0];
-      pages = results[1];
-    } catch (e) {
-      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-      setState(() => _bulkBusy = false);
-      _undo.showSnack(messenger, SnackBar(content: Text(failedMsg.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
-      return;
-    }
-    if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-    final catIds = {for (final c in targets) c.id};
-    final inCats = entries.where((e) => !isSoftDeleted(e.data) && catIds.contains(e.data['categoryId'])).length;
-    final linkedPages = [
-      for (final p in pages)
-        if (!isSoftDeleted(p.data) &&
-            p.data['placement'] == PagePlacements.section &&
-            catIds.contains(p.data['categoryId']))
-          p,
-    ];
-    final summary = [
-      context.tr('deleteSelectedCatsConfirm', {'n': '${targets.length}', 'c': '$inCats'}),
-      if (linkedPages.isNotEmpty) context.tr('catDeletePagesWarn', {'p': '${linkedPages.length}'}),
-    ].join('\n\n');
-    final ok = await confirmNamedAction(
-      context,
-      summary: summary,
-      actionLabel: actionLabel,
-      destructive: true,
-    );
-    if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) {
-      if (mounted) setState(() => _bulkBusy = false);
-      return;
-    }
-    setState(() {
-      _bulkBusy = false;
-      _selectionMode = false;
-      _selectedIds.clear();
-    });
-    await _softDeleteCategories(targets, entries: entries, pages: pages);
-  }
+  Future<void> _bulkDeleteCategories(List<AdminDoc> targets) => _actionGuard.runExclusive(() async {
+        final repo = widget.repo;
+        final epoch = _screenEpoch;
+        final messenger = _messenger;
+        final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
+        final actionLabel = context.tr('delete');
+        final isAr = context.isAr;
+        setState(() => _bulkBusy = true);
+        try {
+          late final List<AdminDoc> entries;
+          late final List<AdminDoc> pages;
+          try {
+            final results = await Future.wait([
+              repo.getActiveOnce('entries').timeout(const Duration(seconds: 15)),
+              repo.getActiveOnce('pages').timeout(const Duration(seconds: 15)),
+            ]);
+            entries = results[0];
+            pages = results[1];
+          } catch (e) {
+            if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+            _undo.showSnack(messenger, SnackBar(content: Text(failedMsg.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
+            return;
+          }
+          if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          final catIds = {for (final c in targets) c.id};
+          final inCats = entries.where((e) => !isSoftDeleted(e.data) && catIds.contains(e.data['categoryId'])).length;
+          final linkedPages = [
+            for (final p in pages)
+              if (!isSoftDeleted(p.data) &&
+                  p.data['placement'] == PagePlacements.section &&
+                  catIds.contains(p.data['categoryId']))
+                p,
+          ];
+          final summary = [
+            context.tr('deleteSelectedCatsConfirm', {'n': '${targets.length}', 'c': '$inCats'}),
+            if (linkedPages.isNotEmpty) context.tr('catDeletePagesWarn', {'p': '${linkedPages.length}'}),
+          ].join('\n\n');
+          final ok = await confirmNamedAction(
+            context,
+            summary: summary,
+            actionLabel: actionLabel,
+            destructive: true,
+          );
+          if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          await _softDeleteCategories(targets, entries: entries, pages: pages);
+          if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          setState(() {
+            _selectionMode = false;
+            _selectedIds.clear();
+          });
+        } finally {
+          if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+            setState(() => _bulkBusy = false);
+          }
+        }
+      });
 
-  Future<void> _setVisible(BuildContext context, AdminDoc d, bool visible, {CollectionDef? targetDef}) async {
+  Future<void> _setVisible(
+    BuildContext context,
+    AdminDoc d,
+    bool visible, {
+    CollectionDef? targetDef,
+    bool? parentCategoryVisible,
+  }) async {
     final activeDef = targetDef ?? def;
     final k = _visKey(activeDef.name, d.id);
     if (_togglingVisibility.contains(k)) return;
     final repo = widget.repo;
     final epoch = _screenEpoch;
     final messenger = _messenger;
-    final msg = context.tr(visible ? 'nowVisible' : 'nowHidden');
+    final msgKey = visible
+        ? adminToggleVisibleSnackKey(
+            evaluateAdminVisibility(
+              AdminVisibilityInput(
+                collection: activeDef.name,
+                data: d.data,
+                features: _features,
+                now: _now(),
+                itemVisibleOverride: true,
+                parentCategoryVisible: parentCategoryVisible,
+              ),
+            ).state,
+          )
+        : 'nowHidden';
+    final msg = context.tr(msgKey);
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
     setState(() {
@@ -2618,25 +3369,27 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
   }
 
-  Future<void> _confirmDelete(AdminDoc d, {CollectionDef? targetDef}) async {
+  Future<void> _confirmDelete(AdminDoc d, {CollectionDef? targetDef}) {
     final activeDef = targetDef ?? widget.def;
     if (targetDef == null && activeDef.name == 'categories') {
-      await _deleteCategory(d);
-      return;
+      return _deleteCategory(d);
     }
-    final repo = widget.repo;
-    final epoch = _screenEpoch;
-    final title = _title(d, activeDef);
-    final ok = await confirmNamedAction(
-      context,
-      title: title,
-      summary: context.tr('deleteItemConfirm', {'n': title}),
-      actionLabel: context.tr('delete'),
-      destructive: true,
-    );
-    if (ok && mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
-      await _deleteItem(d, targetDef: activeDef);
-    }
+    final lockKey = _visKey(activeDef.name, d.id);
+    return _actionGuard.runForKey(lockKey, () async {
+      final repo = widget.repo;
+      final epoch = _screenEpoch;
+      final title = _title(d, activeDef);
+      final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+            context,
+            title: title,
+            summary: context.tr('deleteItemConfirm', {'n': title}),
+            actionLabel: context.tr('delete'),
+            destructive: true,
+          ));
+      if (ok == true && mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+        await _deleteItem(d, targetDef: activeDef);
+      }
+    });
   }
 
   Future<void> _deleteItem(AdminDoc d, {CollectionDef? targetDef}) {
@@ -2656,78 +3409,84 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   /// Deleting a custom category hides its items (visible: false), detaches
   /// section-placed pages back to `'link'`, and deletes the category in one
   /// atomic WriteBatch (ADR-027); items and pages are never deleted.
-  Future<void> _deleteCategory(AdminDoc d) async {
-    final messenger = _messenger;
-    final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
-    final isAr = context.isAr;
-    late final List<AdminDoc> entries;
-    late final List<AdminDoc> pages;
-    try {
-      final results = await Future.wait([
-        widget.repo.watch('entries').first.timeout(const Duration(seconds: 15)),
-        widget.repo.watch('pages').first.timeout(const Duration(seconds: 15)),
-      ]);
-      entries = results[0];
-      pages = results[1];
-    } catch (e) {
-      if (!mounted) return;
-      _undo.showSnack(messenger, SnackBar(content: Text(failedMsg.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
-      return;
-    }
-    final inCat = entries.where((e) => !isSoftDeleted(e.data) && e.data['categoryId'] == d.id).length;
-    final linkedPages = [
-      for (final p in pages)
-        if (!isSoftDeleted(p.data) && p.data['placement'] == PagePlacements.section && p.data['categoryId'] == d.id) p,
-    ];
-    final pagesDef = collectionById('pages') ?? def;
-    if (!mounted) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        key: const Key('deleteCategoryDialog'),
-        title: Text(_title(d)),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(context.tr('catDeleteConfirm', {'n': _title(d), 'c': '$inCat'})),
-              if (linkedPages.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(context.tr('catDeletePagesWarn', {'p': '${linkedPages.length}'})),
-                const SizedBox(height: 6),
-                for (final p in linkedPages)
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(start: 8, bottom: 2),
-                    child: Text('• ${_title(p, pagesDef)}', key: ValueKey('deleteCatPage-${p.id}')),
+  Future<void> _deleteCategory(AdminDoc d) {
+    final lockKey = _visKey(def.name, d.id);
+    return _actionGuard.runForKey(lockKey, () async {
+      final repo = widget.repo;
+      final epoch = _screenEpoch;
+      final messenger = _messenger;
+      final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
+      final isAr = context.isAr;
+      late final List<AdminDoc> entries;
+      late final List<AdminDoc> pages;
+      try {
+        final results = await Future.wait([
+          repo.getActiveOnce('entries').timeout(const Duration(seconds: 15)),
+          repo.getActiveOnce('pages').timeout(const Duration(seconds: 15)),
+        ]);
+        entries = results[0];
+        pages = results[1];
+      } catch (e) {
+        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        _undo.showSnack(messenger, SnackBar(content: Text(failedMsg.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
+        return;
+      }
+      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+      final inCat = entries.where((e) => !isSoftDeleted(e.data) && e.data['categoryId'] == d.id).length;
+      final linkedPages = [
+        for (final p in pages)
+          if (!isSoftDeleted(p.data) && p.data['placement'] == PagePlacements.section && p.data['categoryId'] == d.id) p,
+      ];
+      final pagesDef = collectionById('pages') ?? def;
+      final ok = await _actionGuard.runDialog(() => showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              key: const Key('deleteCategoryDialog'),
+              title: Text(_title(d)),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(context.tr('catDeleteConfirm', {'n': _title(d), 'c': '$inCat'})),
+                    if (linkedPages.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(context.tr('catDeletePagesWarn', {'p': '${linkedPages.length}'})),
+                      const SizedBox(height: 6),
+                      for (final p in linkedPages)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 8, bottom: 2),
+                          child: Text('• ${_title(p, pagesDef)}', key: ValueKey('deleteCatPage-${p.id}')),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.tr('cancel'))),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: context.pal.alert,
+                    foregroundColor: context.pal.onAlert,
                   ),
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(context.tr('delete')),
+                ),
               ],
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.tr('cancel'))),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: context.pal.alert,
-              foregroundColor: context.pal.onAlert,
             ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(context.tr('delete')),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    await _softDeleteCategories([d], entries: entries, pages: pages);
+          ));
+      if (ok != true || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+      await _softDeleteCategories([d], entries: entries, pages: pages);
+    });
   }
 
   /// Categories and custom pages for the editor's run-time choices and link
   /// picker (best effort: an unreadable list just offers fewer choices).
-  Future<List<AdminDoc>> _read(String collection) async {
+  Future<List<AdminDoc>> _read(String collection, {void Function()? onError}) async {
     try {
-      return await widget.repo.watch(collection).first.timeout(const Duration(seconds: 10));
+      return await widget.repo.getActiveOnce(collection).timeout(const Duration(seconds: 10));
     } catch (_) {
+      onError?.call();
       return const [];
     }
   }
@@ -2887,48 +3646,86 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final needsCats = editDef.fields.any((f) => f.dynamicOptions == 'categories');
     final needsProgram = editDef.fields.any((f) => f.dynamicOptions == 'venues' || f.dynamicOptions == 'audiences');
     final needsLinks = usesLinks(editDef.fields);
-    final cats = needsCats || needsLinks ? await _read('categories') : const <AdminDoc>[];
-    final cachedPages = def.name == 'categories' ? _lastPages : null;
-    final pages = needsLinks || (editDef.name == 'pages' && editDef.name != def.name)
-        ? (cachedPages ?? await _read('pages'))
+    final cappedActive = _lastDocs.length >= _activeLimit;
+    var catsOk = needsCats || needsLinks || (editDef.name == 'categories' && cappedActive);
+    final cats = catsOk ? await _read('categories', onError: () => catsOk = false) : const <AdminDoc>[];
+    final cachedPages = (def.name == 'categories' && _lastPages != null && _lastPages!.length < _activeLimit)
+        ? _lastPages
+        : null;
+    final needsPages = needsLinks || editDef.name == 'pages';
+    var pagesOk = needsPages;
+    final pages = needsPages
+        ? (cachedPages ?? await _read('pages', onError: () => pagesOk = false))
         : const <AdminDoc>[];
+    var entriesOk = editDef.name == 'pages' || (editDef.name == 'entries' && (editDef.name != def.name || cappedActive));
+    final entries = entriesOk ? await _read('entries', onError: () => entriesOk = false) : const <AdminDoc>[];
     final seasonDocs = editDef.name == 'liturgies' ? await _read('seasons') : const <AdminDoc>[];
     final liturgyDocs = editDef.name == 'seasons' ? await _read('liturgies') : const <AdminDoc>[];
-    // Venues / audiences (ADR-041): the admin lists in settings/features
-    // (defaults when none), read once when the editor opens.
-    final settings = needsProgram ? await _read('settings') : const <AdminDoc>[];
-    final features = settings.where((x) => x.id == 'features').firstOrNull;
-    final programOpts = ProgramOptions.fromMap(features?.data ?? const {});
+    final List<AdminDoc> rawEditDocs = (editDef.name == def.name && !cappedActive)
+        ? _lastDocs
+        : switch (editDef.name) {
+            'categories' => cats,
+            'pages' => pages,
+            'entries' => entries,
+            _ => await _read(editDef.name),
+          };
+    // Venues / audiences (ADR-041): wait for the initial settings/features
+    // snapshot if it hasn't arrived yet so custom options aren't replaced by defaults.
+    if (needsProgram && !_featuresReady.isCompleted) {
+      try {
+        await _featuresReady.future.timeout(const Duration(seconds: 5));
+      } catch (_) {}
+      if (!mounted) return;
+    }
+    final programOpts = needsProgram ? _features.programOptions : ProgramOptions.defaults;
+    final currentCatId = '${d?.data['categoryId'] ?? ''}';
+    var catDocs = cats;
+    if (needsCats &&
+        currentCatId.isNotEmpty &&
+        !BuiltInSections.isBuiltIn(currentCatId) &&
+        !catDocs.any((c) => c.id == currentCatId)) {
+      try {
+        final missingCat = await widget.repo
+            .watchDoc('categories/$currentCatId')
+            .first
+            .timeout(const Duration(seconds: 10));
+        if (missingCat != null) catDocs = [...catDocs, missingCat];
+      } catch (_) {}
+    }
     if (!mounted) return;
     String name(AdminDoc x, String ar, String en) {
       final v = context.pick('${x.data[ar] ?? ''}', '${x.data[en] ?? ''}');
       return x.data['visible'] == false ? '$v ${context.tr('hiddenTag')}' : v;
     }
 
-    final currentCatId = '${d?.data['categoryId'] ?? ''}';
     final catDef = collectionById('categories') ?? editDef;
     final catChoices = [
       if (editDef.name == 'pages')
         for (final b in BuiltInSections.all)
           (b.id, context.pick(b.nameAr, b.nameEn)),
-      for (final c in sortAdminDocs(catDef, cats))
+      for (final c in sortAdminDocs(catDef, catDocs))
         if (!isSoftDeleted(c.data) || c.id == currentCatId)
           (c.id, name(c, 'nameAr', 'nameEn')),
     ];
-    final previewPageSlugs = editDef.name == 'pages'
-        ? {
-            for (final p in pages)
-              if (!isSoftDeleted(p.data) && p.data['visible'] != false && '${p.data['slug'] ?? ''}'.isNotEmpty)
-                '${p.data['slug']}',
-          }
+    final previewContent = editDef.name == 'pages'
+        ? CustomContentIndex.build(
+            categories: [
+              for (final c in cats)
+                if (!isSoftDeleted(c.data)) CustomCategory.fromMap(c.id, c.data),
+            ],
+            entries: [
+              for (final e in entries)
+                if (!isSoftDeleted(e.data)) CategoryEntry.fromMap(e.id, e.data),
+            ],
+            pages: [
+              for (final p in pages)
+                if (!isSoftDeleted(p.data)) CustomPage.fromMap(p.id, p.data),
+            ],
+            now: _now().toUtc(),
+          )
         : null;
-    final previewCategorySlugs = editDef.name == 'pages'
-        ? {
-            for (final c in cats)
-              if (!isSoftDeleted(c.data) && c.data['visible'] != false && '${c.data['slug'] ?? ''}'.isNotEmpty)
-                '${c.data['slug']}',
-          }
-        : null;
+    final previewPageSlugs = pagesOk ? previewContent?.publicPageSlugs : null;
+    final previewCategorySlugs = (catsOk && entriesOk && pagesOk) ? previewContent?.publicCategorySlugs : null;
     final targets = [
       for (final t in linkTargets(
         pages: [
@@ -2944,30 +3741,33 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       ))
         (t.path, context.pick(t.labelAr, t.labelEn)),
     ];
-    final taken = switch (editDef.name) {
-      _ when editDef.name == def.name => collectTakenSlugs(
-          _lastDocs,
-          excludeId: d?.id,
-          isPendingDelete: _undo.isPending,
-        ),
-      'pages' => collectTakenSlugs(
-          pages,
-          excludeId: d?.id,
-          isPendingDelete: _undo.isPending,
-        ),
-      'categories' => collectTakenSlugs(
-          cats,
-          excludeId: d?.id,
-          isPendingDelete: _undo.isPending,
-        ),
-      _ => const <String>{},
-    };
+    final taken = (editDef.name == 'pages' || editDef.name == 'categories')
+        ? collectTakenSlugs(
+            rawEditDocs,
+            excludeId: d?.id,
+            isPendingDelete: _undo.isPending,
+          )
+        : const <String>{};
     var resolvedExtra = extraDefaults;
     var resolvedNotice = initialNotice;
     if (duplicateSource != null) {
-      final dup = buildDuplicateDocDefaults(editDef.name, duplicateSource.data, takenSlugs: taken);
+      final dup = buildDuplicateDocDefaults(
+        editDef.name,
+        duplicateSource.data,
+        takenSlugs: taken,
+        stripDonationBlocks: !widget.isOwner,
+      );
       resolvedExtra = {...extraDefaults, ...dup.defaults};
-      if (dup.droppedOwnedImage) resolvedNotice = context.tr('duplicateDroppedImage');
+      final notices = <String>[
+        if (dup.droppedOwnedImage) context.tr('duplicateDroppedImage'),
+        if (dup.droppedDonationBlocks) context.tr('duplicateDroppedDonationBlocks'),
+      ];
+      if (notices.isNotEmpty) resolvedNotice = notices.join('\n');
+      if (dup.droppedDonationBlocks) {
+        _messenger?.showSnackBar(
+          SnackBar(content: Text(context.tr('duplicateDroppedDonationBlocks'))),
+        );
+      }
     }
     final seasons = [
       for (final s in seasonDocs)
@@ -2978,6 +3778,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         if (!isSoftDeleted(l.data)) l,
     ];
     List<(String, String)> optChoices(List<ProgramOption> l) => [for (final o in l) (o.key, context.pick(o.labelAr, o.labelEn))];
+    final hiddenCategoryIds = {
+      for (final c in catDocs)
+        if (c.data['visible'] == false || isSoftDeleted(c.data)) c.id,
+    };
     _pushEditor(
       context,
       d,
@@ -2994,12 +3798,19 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       },
       linkTargets: needsLinks ? targets : const [],
       takenSlugs: taken,
+      existingDocs: [
+        for (final x in rawEditDocs)
+          if (_isVisibleDoc(x)) x,
+      ],
       seasons: seasons,
       linkedServices: linkedServices,
       titleOverride: titleOverride,
       initialNotice: resolvedNotice,
       previewPageSlugs: previewPageSlugs,
       previewCategorySlugs: previewCategorySlugs,
+      categoryHasContentById:
+          editDef.name == 'categories' && def.name == 'categories' ? _lastCategoryHasContent : null,
+      hiddenCategoryIds: hiddenCategoryIds,
     );
   }
 
@@ -3011,12 +3822,15 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     Map<String, List<(String, String)>> dynamicChoices = const {},
     List<(String, String)> linkTargets = const [],
     Set<String> takenSlugs = const {},
+    List<AdminDoc> existingDocs = const [],
     List<Season> seasons = const [],
     List<AdminDoc> linkedServices = const [],
     String? titleOverride,
     String? initialNotice,
     Set<String>? previewPageSlugs,
     Set<String>? previewCategorySlugs,
+    Map<String, bool?>? categoryHasContentById,
+    Set<String> hiddenCategoryIds = const {},
   }) {
     final label = context.pick(editDef.labelAr, editDef.labelEn);
     final editorTitle = titleOverride ?? '${context.tr(d == null ? 'add' : 'edit')} — $label';
@@ -3031,12 +3845,6 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final repo = widget.repo;
     final popMessenger = _messenger;
     final englishEnabled = _englishEnabled;
-    final List<AdminDoc> existingDocs = editDef.name == def.name
-        ? [
-            for (final x in _lastDocs)
-              if (_isVisibleDoc(x)) x,
-          ]
-        : const [];
     Future<String> saveDoc(Map<String, dynamic> data) async {
       try {
         return id = await repo.save(editDef.name, id, data);
@@ -3082,41 +3890,6 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         existingDocs: existingDocs,
         seasons: seasons,
         linkedServices: linkedServices,
-        onSaveWithMovedServices: editDef.name == 'seasons' && d != null
-            ? (seasonData, fromKey, toKey, serviceIds, {expectedUpdatedAt}) async {
-                final seasonId = id!;
-                final seasonPath = '${editDef.name}/$seasonId';
-                final servicePaths = [for (final sid in serviceIds) 'liturgies/$sid'];
-                await repo.saveDocsFresh(
-                  [seasonPath, ...servicePaths],
-                  (current) {
-                    if (isStaleDoc(
-                      current[seasonPath],
-                      expectedExists: true,
-                      expectedUpdatedAt: expectedUpdatedAt,
-                    )) {
-                      throw StaleDocumentException(seasonPath);
-                    }
-                    return {
-                      seasonPath: seasonData,
-                      for (final p in servicePaths)
-                        if (current[p] != null) p: {'seasonKey': toKey},
-                    };
-                  },
-                );
-                final stamp = await readFreshUpdatedAt(
-                  repo,
-                  seasonPath,
-                  previousUpdatedAt: expectedUpdatedAt,
-                  expectedFields: seasonData,
-                  expectedUpdatedBy: repo.actor,
-                );
-                if (stamp.mismatched) {
-                  throw StaleDocumentException(seasonPath);
-                }
-                return stamp.updatedAt;
-              }
-            : null,
         englishEnabled: englishEnabled,
         initialNotice: initialNotice,
         popMessenger: popMessenger,
@@ -3127,6 +3900,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         now: widget.now,
         previewPageSlugs: previewPageSlugs,
         previewCategorySlugs: previewCategorySlugs,
+        categoryHasContentById: categoryHasContentById,
+        hiddenCategoryIds: hiddenCategoryIds,
       ),
     );
   }
@@ -3168,14 +3943,20 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     bool showTypeTag = false,
   }) {
     final activeDef = targetDef ?? def;
-    final nowUtc = DateTime.now().toUtc();
+    final nowUtc = _now().toUtc();
     final deletedAt = parseDate(d.data['deletedAt']);
     final daysLeft = trashDaysRemaining(d.data, nowUtc);
     final daysLabel = daysLeft > 0
         ? context.tr('trashDaysLeft', {'n': '$daysLeft'})
         : context.tr('trashDueSoon');
     final sub = _subtitle(context, d, activeDef);
-    final restoring = _restoringTrashKeys.contains(_visKey(activeDef.name, d.id));
+    final ownerLocked = _isOwnerLockedDonationPage(activeDef, d);
+    final lockKey = _visKey(activeDef.name, d.id);
+    final restoring = _restoringTrashKeys.contains(lockKey);
+    final deleteDisabled = ownerLocked || restoring || _isDeleteDisabled(activeDef.name, d.id);
+    final restoreDisabled = ownerLocked || restoring || _actionGuard.isKeyBusy(lockKey) || _actionGuard.isDialogOpen;
+    final deleteColor = deleteDisabled ? Theme.of(context).disabledColor : context.pal.alert;
+    final ownerLockTip = ownerLocked ? context.tr('donationPageOwnerOnlyTooltip') : '';
     return Card(
       key: ValueKey('trash-${activeDef.name}-${d.id}'),
       margin: const EdgeInsets.only(bottom: 8),
@@ -3224,19 +4005,25 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 spacing: 8,
                 runSpacing: 4,
                 children: [
-                  TextButton.icon(
-                    key: ValueKey('restore-${activeDef.name}-${d.id}'),
-                    onPressed: restoring ? null : () => _restoreFromTrash(d, targetDef: activeDef),
-                    icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
-                    label: Text(context.tr('restore')),
+                  Tooltip(
+                    message: ownerLockTip,
+                    child: TextButton.icon(
+                      key: ValueKey('restore-${activeDef.name}-${d.id}'),
+                      onPressed: restoreDisabled ? null : () => _restoreFromTrash(d, targetDef: activeDef),
+                      icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
+                      label: Text(context.tr('restore')),
+                    ),
                   ),
-                  TextButton.icon(
-                    key: ValueKey('permDelete-${activeDef.name}-${d.id}'),
-                    onPressed: restoring ? null : () => _permanentDelete(d, targetDef: activeDef),
-                    icon: Icon(Icons.delete_forever_outlined, color: context.pal.alert, size: 18),
-                    label: Text(
-                      context.tr('permanentDelete'),
-                      style: TextStyle(color: context.pal.alert),
+                  Tooltip(
+                    message: ownerLockTip,
+                    child: TextButton.icon(
+                      key: ValueKey('permDelete-${activeDef.name}-${d.id}'),
+                      onPressed: deleteDisabled ? null : () => _permanentDelete(d, targetDef: activeDef),
+                      icon: Icon(Icons.delete_forever_outlined, color: deleteColor, size: 18),
+                      label: Text(
+                        context.tr('permanentDelete'),
+                        style: TextStyle(color: deleteColor),
+                      ),
                     ),
                   ),
                 ],
@@ -3253,39 +4040,201 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           ? (_lastPages ?? const <AdminDoc>[])
           : _lastDocs;
 
-  Future<int?> _restoreCategoryEntries(
+  Future<({int entries, int pages})?> _restoreCategoryChildren(
     AdminBackend repo,
     AdminDoc categoryDoc,
-    List<String> toShow, {
+    List<String> toShow,
+    List<String> toReattach, {
     required int epoch,
     required ScaffoldMessengerState? messenger,
     required String catEntriesFailedTpl,
+    required String catChildrenFailedTpl,
+    required String retryLabel,
     required bool isAr,
   }) async {
-    if (toShow.isEmpty) {
-      _hiddenEntriesByCategory.remove(categoryDoc.id);
-      return 0;
-    }
-    try {
-      await batchWriteChunked(
-        repo,
-        updates: {for (final id in toShow) ('entries', id): {'visible': true}},
-        existingOnly: true,
-      );
-      _hiddenEntriesByCategory.remove(categoryDoc.id);
-      return toShow.length;
-    } catch (e) {
-      if (e is PartialBatchException && _hiddenEntriesByCategory.containsKey(categoryDoc.id)) {
-        _hiddenEntriesByCategory[categoryDoc.id] = toShow.sublist(e.committed.clamp(0, toShow.length)).toSet();
+    if (toShow.isEmpty && toReattach.isEmpty) {
+      _inMemoryTrashManifests.remove(categoryDoc.id);
+      final hadPending = _pendingRecoveryByCategory.remove(categoryDoc.id) != null;
+      unawaited(_trashManifestStore.remove(categoryDoc.id));
+      if (hadPending && mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+        setState(() {});
       }
+      return (entries: 0, pages: 0);
+    }
+    var entriesDone = false;
+    var pageChunkStart = 0;
+    try {
+      if (toShow.isNotEmpty) {
+        await batchWriteChunked(
+          repo,
+          updates: {
+            for (final id in toShow) ('entries', id): {'visible': true},
+          },
+          existingOnly: true,
+        );
+      }
+      entriesDone = true;
+      var reattachedPages = 0;
+      const pageTxChunkSize = 200;
+      for (var start = 0; start < toReattach.length; start += pageTxChunkSize) {
+        pageChunkStart = start;
+        final end = (start + pageTxChunkSize < toReattach.length) ? start + pageTxChunkSize : toReattach.length;
+        final chunk = toReattach.sublist(start, end);
+        final chunkSet = chunk.toSet();
+        final paths = [for (final id in chunk) 'pages/$id'];
+        var chunkReattached = 0;
+        await repo.saveDocsFresh(paths, (current) {
+          final writes = <String, Map<String, dynamic>>{};
+          for (final id in chunk) {
+            final data = current['pages/$id'];
+            if (data == null) continue;
+            if (!isPageEligibleForCategoryRestore(id, data, chunkSet)) continue;
+            writes['pages/$id'] = {
+              'placement': PagePlacements.section,
+              'categoryId': categoryDoc.id,
+            };
+          }
+          chunkReattached = writes.length;
+          return writes;
+        });
+        reattachedPages += chunkReattached;
+      }
+      _inMemoryTrashManifests.remove(categoryDoc.id);
+      final hadPending = _pendingRecoveryByCategory.remove(categoryDoc.id) != null;
+      unawaited(_trashManifestStore.remove(categoryDoc.id));
+      if (hadPending && mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+        setState(() {});
+      }
+      return (entries: toShow.length, pages: reattachedPages);
+    } catch (e) {
+      final Set<String> remainingEntries;
+      final Set<String> remainingPages;
+      if (!entriesDone) {
+        final committed = e is PartialBatchException ? e.committed.clamp(0, toShow.length) : 0;
+        remainingEntries = toShow.sublist(committed).toSet();
+        remainingPages = toReattach.toSet();
+      } else {
+        remainingEntries = const <String>{};
+        remainingPages = toReattach.sublist(pageChunkStart).toSet();
+      }
+      _inMemoryTrashManifests.remove(categoryDoc.id);
+      _pendingRecoveryByCategory[categoryDoc.id] = (
+        hiddenEntryIds: remainingEntries,
+        unlinkedPageIds: remainingPages,
+      );
+      unawaited(_trashManifestStore.save(
+        categoryDoc.id,
+        hiddenEntryIds: remainingEntries,
+        unlinkedPageIds: remainingPages,
+        pendingRecovery: true,
+      ));
       if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return null;
+      setState(() {});
+      final tpl = remainingPages.isNotEmpty ? catChildrenFailedTpl : catEntriesFailedTpl;
       _undo.showSnack(
         messenger,
-        SnackBar(content: Text(catEntriesFailedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+        SnackBar(
+          content: Text(tpl.replaceAll('{e}', formatAdminError(e, isAr: isAr))),
+          action: SnackBarAction(
+            label: retryLabel,
+            onPressed: () => _retryCategoryChildrenRestore(categoryDoc),
+          ),
+        ),
         deferWhileUndo: true,
       );
       return null;
     }
+  }
+
+  Future<void> _retryCategoryChildrenRestore(AdminDoc categoryDoc) {
+    final lockKey = _visKey('categories', categoryDoc.id);
+    if (_restoringTrashKeys.contains(lockKey) || _actionGuard.isKeyBusy(lockKey)) {
+      return Future<void>.value();
+    }
+    return _actionGuard.runForKey(lockKey, () async {
+      final repo = widget.repo;
+      final epoch = _screenEpoch;
+      final messenger = _messenger;
+      final isAr = context.isAr;
+      final catEntriesFailedTpl = context.tr('catRestoredEntriesFailed', {'e': '{e}'});
+      final catChildrenFailedTpl = context.tr('catRestoredChildrenFailed', {'e': '{e}'});
+      final retryLabel = context.tr('retry');
+      final failedTpl = context.tr('restoreFailed', {'e': '{e}'});
+      setState(() => _restoringTrashKeys.add(lockKey));
+      try {
+        final inMem = _pendingRecoveryByCategory[categoryDoc.id];
+        final persisted = inMem == null ? await _trashManifestStore.loadPendingRecovery(categoryDoc.id) : null;
+        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        final recordedEntries = inMem?.hiddenEntryIds ?? persisted?.hiddenEntryIds;
+        final recordedPages = inMem?.unlinkedPageIds ?? persisted?.unlinkedPageIds;
+        if (recordedEntries == null && recordedPages == null) {
+          if (_pendingRecoveryByCategory.remove(categoryDoc.id) != null) {
+            setState(() {});
+          }
+          return;
+        }
+        final results = await Future.wait([
+          repo.getActiveOnce('entries').timeout(const Duration(seconds: 15)),
+          repo.getActiveOnce('pages').timeout(const Duration(seconds: 15)),
+        ]);
+        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        final toShow = entryIdsToRestore(
+          categoryDoc.id,
+          [for (final e in results[0]) (id: e.id, data: e.data, updatedAt: e.updatedAt)],
+          recordedEntryIds: recordedEntries ?? const <String>{},
+          categoryUpdatedAt: categoryDoc.updatedAt,
+        );
+        final toReattach = pageIdsToRestore(
+          [for (final p in results[1]) (id: p.id, data: p.data)],
+          recordedPageIds: recordedPages ?? const <String>{},
+        );
+        final counts = await _restoreCategoryChildren(
+          repo,
+          categoryDoc,
+          toShow,
+          toReattach,
+          epoch: epoch,
+          messenger: messenger,
+          catEntriesFailedTpl: catEntriesFailedTpl,
+          catChildrenFailedTpl: catChildrenFailedTpl,
+          retryLabel: retryLabel,
+          isAr: isAr,
+        );
+        if (counts == null || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        final msg = _categoryRestoreMessage(counts.entries, counts.pages, hasPageManifest: true);
+        _undo.showSnack(
+          messenger,
+          SnackBar(content: Text(msg), duration: const Duration(seconds: 4)),
+          deferWhileUndo: true,
+        );
+      } catch (e) {
+        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        _undo.showSnack(
+          messenger,
+          SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+          deferWhileUndo: true,
+        );
+      } finally {
+        if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+          setState(() => _restoringTrashKeys.remove(lockKey));
+        }
+      }
+    });
+  }
+
+  void _onDeletedAtAssigned(String collection, Map<String, DateTime> deletedAtById) {
+    if (collection != 'categories' || deletedAtById.isEmpty) return;
+    for (final entry in deletedAtById.entries) {
+      final existing = _inMemoryTrashManifests[entry.key];
+      if (existing != null) {
+        _inMemoryTrashManifests[entry.key] = (
+          hiddenEntryIds: existing.hiddenEntryIds,
+          unlinkedPageIds: existing.unlinkedPageIds,
+          deletedAtMs: entry.value.toUtc().millisecondsSinceEpoch,
+        );
+      }
+    }
+    unawaited(_trashManifestStore.updateDeletedAt(deletedAtById));
   }
 
   bool _hasOtherActiveDonation(CollectionDef activeDef, String excludeId) =>
@@ -3298,180 +4247,270 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     return _hasOtherActiveDonation(def, id) ? context.tr('restoreDonationsConflict') : null;
   }
 
-  Future<void> _restoreFromTrash(AdminDoc d, {CollectionDef? targetDef}) async {
-    final activeDef = targetDef ?? def;
-    final lockKey = _visKey(activeDef.name, d.id);
-    if (_restoringTrashKeys.contains(lockKey)) return;
-    final repo = widget.repo;
-    final epoch = _screenEpoch;
-    final messenger = _messenger;
-    final title = _title(d, activeDef);
-    final isAr = context.isAr;
-    final restoredMsg = context.tr('restored');
-    final failedTpl = context.tr('restoreFailed', {'e': '{e}'});
-    final catEntriesFailedTpl = context.tr('catRestoredEntriesFailed', {'e': '{e}'});
-    final undoFailedMsg = context.tr('deleteFailed', {'e': '{e}'});
-    final undoLabel = context.tr('undo');
-    final undoAllLabel = context.tr('undoAll');
-    setState(() => _restoringTrashKeys.add(lockKey));
-    try {
-      if (_hasOtherActiveDonation(activeDef, d.id)) {
-        _undo.showSnack(
-          messenger,
-          SnackBar(content: Text(context.tr('restoreDonationsConflict'))),
-          deferWhileUndo: true,
-        );
-        return;
-      }
-      String? newSlug;
-      if (activeDef.name == 'pages' || activeDef.name == 'categories') {
-        while (true) {
-          final taken = collectTakenSlugs(
-            _liveSlugDocs(activeDef),
-            excludeId: d.id,
-            isPendingDelete: _undo.isPending,
-          );
-          final resolution = resolveRestoreSlug(d.data, takenSlugs: taken);
-          if (!resolution.collided) {
-            newSlug = null;
-            break;
-          }
-          final proposed = resolution.proposedSlug;
-          final ok = await confirmNamedAction(
-            context,
-            title: context.tr('restoreSlugCollisionTitle'),
-            summary: context.tr('restoreSlugCollisionBody', {
-              'old': resolution.originalSlug,
-              'title': title,
-              'newSlug': proposed,
-            }),
-            actionLabel: context.tr('restore'),
-          );
-          if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-          // Re-check against live docs after confirmation in case another doc
-          // claimed the proposed slug while the dialog was open.
-          final latestTaken = collectTakenSlugs(
-            _liveSlugDocs(activeDef),
-            excludeId: d.id,
-            isPendingDelete: _undo.isPending,
-          );
-          if (!latestTaken.contains(proposed)) {
-            newSlug = proposed;
-            break;
-          }
-        }
-      }
-
-      List<String> toShow = const [];
-      if (activeDef.name == 'categories') {
-        final entries = await repo.watch('entries').first.timeout(const Duration(seconds: 15));
-        final recorded = _hiddenEntriesByCategory[d.id];
-        toShow = [
-          for (final e in entries)
-            if (_entryHiddenByCategoryDelete(d, e, recorded)) e.id,
-        ];
-        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-      }
-      // Restore the parent document first so child entries are never published
-      // under a still-deleted category if the parent restore fails.
-      final restored = await _undo.restoreFromTrash(
-        repo: repo,
-        collection: activeDef.name,
-        id: d.id,
-        newSlug: newSlug,
-        restoreVisible: activeDef.name == 'categories',
-        messenger: messenger,
-        undoFailedMsg: undoFailedMsg,
-        undoLabel: undoLabel,
-        undoAllLabel: undoAllLabel,
-      );
-      if (!restored || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-
-      var restoredEntries = 0;
-      if (activeDef.name == 'categories') {
-        final count = await _restoreCategoryEntries(
-          repo,
-          d,
-          toShow,
-          epoch: epoch,
-          messenger: messenger,
-          catEntriesFailedTpl: catEntriesFailedTpl,
-          isAr: isAr,
-        );
-        if (count == null || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-        restoredEntries = count;
-      }
-      final msg = restoredEntries > 0
-          ? context.tr('catRestoredWithItems', {'n': '$restoredEntries'})
-          : restoredMsg;
-      _undo.showSnack(
-        messenger,
-        SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
-        deferWhileUndo: true,
-      );
-    } catch (e) {
-      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-      _undo.showSnack(
-        messenger,
-        SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
-        deferWhileUndo: true,
-      );
-    } finally {
-      if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
-        setState(() => _restoringTrashKeys.remove(lockKey));
-      }
+  void _onUndoSuccess(String collection, List<String> ids) {
+    if (collection != 'categories' || ids.isEmpty) return;
+    for (final id in ids) {
+      _inMemoryTrashManifests.remove(id);
+      _pendingRecoveryByCategory.remove(id);
     }
+    unawaited(_trashManifestStore.removeAll(ids));
   }
 
-  Future<void> _permanentDelete(AdminDoc d, {CollectionDef? targetDef}) async {
-    final activeDef = targetDef ?? def;
-    final repo = widget.repo;
-    final epoch = _screenEpoch;
-    final messenger = _messenger;
-    final title = _title(d, activeDef);
-    final isAr = context.isAr;
-    final deletedMsg = context.tr('permanentlyDeleted');
-    final failedTpl = context.tr('deleteFailed', {'e': '{e}'});
-    final undoLabel = context.tr('undo');
-    final undoAllLabel = context.tr('undoAll');
-
-    final ok = await confirmNamedAction(
-      context,
-      title: title,
-      summary: context.tr('permanentDeleteConfirm', {'n': title}),
-      actionLabel: context.tr('permanentDelete'),
-      destructive: true,
-    );
-    if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-
-    try {
-      await _undo.permanentDeleteFromTrash(
-        repo: repo,
-        collection: activeDef.name,
-        id: d.id,
-        docData: d.data,
-        messenger: messenger,
-        undoFailedMsg: failedTpl,
-        undoLabel: undoLabel,
-        undoAllLabel: undoAllLabel,
-      );
-      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-      _undo.showSnack(
-        messenger,
-        SnackBar(content: Text(deletedMsg), duration: const Duration(seconds: 2)),
-        deferWhileUndo: true,
-      );
-    } catch (e) {
-      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-      _undo.showSnack(
-        messenger,
-        SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
-        deferWhileUndo: true,
-      );
+  String _categoryRestoreMessage(
+    int restoredEntries,
+    int restoredPages, {
+    required bool hasPageManifest,
+  }) {
+    if (!hasPageManifest) {
+      if (restoredEntries > 0) {
+        return context.tr('catRestoredWithItemsAndPagesNotice', {'n': '$restoredEntries'});
+      }
+      return context.tr('catRestoredPagesNotice');
     }
+    if (restoredEntries > 0 && restoredPages > 0) {
+      return context.tr('catRestoredWithItemsAndPages', {
+        'n': '$restoredEntries',
+        'p': '$restoredPages',
+      });
+    }
+    if (restoredEntries > 0) {
+      return context.tr('catRestoredWithItems', {'n': '$restoredEntries'});
+    }
+    if (restoredPages > 0) {
+      return context.tr('catRestoredWithPages', {'p': '$restoredPages'});
+    }
+    return context.tr('restored');
+  }
+
+  Future<void> _restoreFromTrash(AdminDoc d, {CollectionDef? targetDef}) {
+    final activeDef = targetDef ?? def;
+    final lockKey = _visKey(activeDef.name, d.id);
+    if (_restoringTrashKeys.contains(lockKey) || _actionGuard.isKeyBusy(lockKey)) {
+      return Future<void>.value();
+    }
+    return _actionGuard.runForKey(lockKey, () async {
+      final repo = widget.repo;
+      final epoch = _screenEpoch;
+      final messenger = _messenger;
+      final title = _title(d, activeDef);
+      final isAr = context.isAr;
+      final restoredMsg = context.tr('restored');
+      final failedTpl = context.tr('restoreFailed', {'e': '{e}'});
+      final catEntriesFailedTpl = context.tr('catRestoredEntriesFailed', {'e': '{e}'});
+      final catChildrenFailedTpl = context.tr('catRestoredChildrenFailed', {'e': '{e}'});
+      final retryLabel = context.tr('retry');
+      final undoFailedMsg = context.tr('deleteFailed', {'e': '{e}'});
+      final undoLabel = context.tr('undo');
+      final undoAllLabel = context.tr('undoAll');
+      setState(() => _restoringTrashKeys.add(lockKey));
+      try {
+        if (_hasOtherActiveDonation(activeDef, d.id)) {
+          _undo.showSnack(
+            messenger,
+            SnackBar(content: Text(context.tr('restoreDonationsConflict'))),
+            deferWhileUndo: true,
+          );
+          return;
+        }
+        String? newSlug;
+        if (activeDef.name == 'pages' || activeDef.name == 'categories') {
+          while (true) {
+            final cachedSlugs = _liveSlugDocs(activeDef);
+            var slugDocs = cachedSlugs;
+            if (cachedSlugs.length >= _activeLimit ||
+                (activeDef.name == 'pages' && def.name == 'categories' && _lastPages == null)) {
+              try {
+                slugDocs = await repo.getActiveOnce(activeDef.name).timeout(const Duration(seconds: 10));
+              } catch (_) {
+                slugDocs = cachedSlugs;
+              }
+              if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+            }
+            final taken = collectTakenSlugs(
+              slugDocs,
+              excludeId: d.id,
+              isPendingDelete: _undo.isPending,
+            );
+            final resolution = resolveRestoreSlug(d.data, takenSlugs: taken);
+            if (!resolution.collided) {
+              newSlug = null;
+              break;
+            }
+            final proposed = resolution.proposedSlug;
+            final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+                  context,
+                  title: context.tr('restoreSlugCollisionTitle'),
+                  summary: context.tr('restoreSlugCollisionBody', {
+                    'old': resolution.originalSlug,
+                    'title': title,
+                    'newSlug': proposed,
+                  }),
+                  actionLabel: context.tr('restore'),
+                ));
+            if (ok != true || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+            // Re-check against live docs after confirmation in case another doc
+            // claimed the proposed slug while the dialog was open.
+            final latestTaken = collectTakenSlugs(
+              _liveSlugDocs(activeDef),
+              excludeId: d.id,
+              isPendingDelete: _undo.isPending,
+            );
+            if (!latestTaken.contains(proposed)) {
+              newSlug = proposed;
+              break;
+            }
+          }
+        }
+
+        final isCategory = activeDef.name == 'categories';
+        List<String> toShow = const [];
+        List<String> toReattach = const [];
+        var hasPageManifest = false;
+        if (isCategory) {
+          final deletedAt = d.data['deletedAt'] is DateTime ? d.data['deletedAt'] as DateTime : null;
+          final resultsFuture = Future.wait([
+            repo.getActiveOnce('entries').timeout(const Duration(seconds: 15)),
+            repo.getActiveOnce('pages').timeout(const Duration(seconds: 15)),
+          ]);
+          final manifestFuture = _trashManifestStore.load(d.id, expectedDeletedAt: deletedAt);
+          final results = await resultsFuture;
+          final manifest = await manifestFuture;
+          if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          final inMem = _inMemoryTrashManifests[d.id];
+          final inMemMatches = inMem != null &&
+              (deletedAt == null ||
+                  (inMem.deletedAtMs != null && inMem.deletedAtMs == deletedAt.toUtc().millisecondsSinceEpoch));
+          final recordedEntries = inMemMatches ? inMem.hiddenEntryIds : manifest.hiddenEntryIds;
+          final recordedPages = inMemMatches ? inMem.unlinkedPageIds : manifest.unlinkedPageIds;
+          hasPageManifest = recordedPages != null;
+          toShow = entryIdsToRestore(
+            d.id,
+            [for (final e in results[0]) (id: e.id, data: e.data, updatedAt: e.updatedAt)],
+            recordedEntryIds: recordedEntries,
+            categoryUpdatedAt: d.updatedAt,
+          );
+          toReattach = pageIdsToRestore(
+            [for (final p in results[1]) (id: p.id, data: p.data)],
+            recordedPageIds: recordedPages,
+          );
+        }
+        // Restore the parent document first so child entries/pages are never
+        // published under a still-deleted category if the parent restore fails.
+        final restored = await _undo.restoreFromTrash(
+          repo: repo,
+          collection: activeDef.name,
+          id: d.id,
+          newSlug: newSlug,
+          restoreVisible: isCategory,
+          messenger: messenger,
+          undoFailedMsg: undoFailedMsg,
+          undoLabel: undoLabel,
+          undoAllLabel: undoAllLabel,
+        );
+        if (!restored || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+
+        var restoredEntries = 0;
+        var restoredPages = 0;
+        if (isCategory) {
+          final counts = await _restoreCategoryChildren(
+            repo,
+            d,
+            toShow,
+            toReattach,
+            epoch: epoch,
+            messenger: messenger,
+            catEntriesFailedTpl: catEntriesFailedTpl,
+            catChildrenFailedTpl: catChildrenFailedTpl,
+            retryLabel: retryLabel,
+            isAr: isAr,
+          );
+          if (counts == null || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          restoredEntries = counts.entries;
+          restoredPages = counts.pages;
+        }
+        final msg = isCategory
+            ? _categoryRestoreMessage(restoredEntries, restoredPages, hasPageManifest: hasPageManifest)
+            : restoredMsg;
+        _undo.showSnack(
+          messenger,
+          SnackBar(content: Text(msg), duration: Duration(seconds: isCategory ? 4 : 2)),
+          deferWhileUndo: true,
+        );
+      } catch (e) {
+        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        _undo.showSnack(
+          messenger,
+          SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+          deferWhileUndo: true,
+        );
+      } finally {
+        if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+          setState(() => _restoringTrashKeys.remove(lockKey));
+        }
+      }
+    });
+  }
+
+  Future<void> _permanentDelete(AdminDoc d, {CollectionDef? targetDef}) {
+    final activeDef = targetDef ?? def;
+    final lockKey = _visKey(activeDef.name, d.id);
+    if (_restoringTrashKeys.contains(lockKey)) return Future.value();
+    return _actionGuard.runForKey(lockKey, () async {
+      final repo = widget.repo;
+      final epoch = _screenEpoch;
+      final messenger = _messenger;
+      final title = _title(d, activeDef);
+      final isAr = context.isAr;
+      final deletedMsg = context.tr('permanentlyDeleted');
+      final failedTpl = context.tr('deleteFailed', {'e': '{e}'});
+      final undoLabel = context.tr('undo');
+      final undoAllLabel = context.tr('undoAll');
+
+      final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+            context,
+            title: title,
+            summary: context.tr('permanentDeleteConfirm', {'n': title}),
+            actionLabel: context.tr('permanentDelete'),
+            destructive: true,
+          ));
+      if (ok != true || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+
+      try {
+        await _undo.permanentDeleteFromTrash(
+          repo: repo,
+          collection: activeDef.name,
+          id: d.id,
+          docData: d.data,
+          messenger: messenger,
+          undoFailedMsg: failedTpl,
+          undoLabel: undoLabel,
+          undoAllLabel: undoAllLabel,
+        );
+        if (activeDef.name == 'categories') {
+          _inMemoryTrashManifests.remove(d.id);
+          _pendingRecoveryByCategory.remove(d.id);
+          unawaited(_trashManifestStore.remove(d.id));
+        }
+        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        _undo.showSnack(
+          messenger,
+          SnackBar(content: Text(deletedMsg), duration: const Duration(seconds: 2)),
+          deferWhileUndo: true,
+        );
+      } catch (e) {
+        if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+        _undo.showSnack(
+          messenger,
+          SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+          deferWhileUndo: true,
+        );
+      }
+    });
   }
 
   DateTime _now() => widget.now == null ? CairoTime.now() : CairoTime.fromInstant(widget.now!());
+
+  FeatureSettings get _effectiveFeatures => _features.effectiveAt(_now());
 
   bool _isExpired(CollectionDef def, Map<String, dynamic> data) =>
       isExpiredAdminDoc(def.name, data, _now());
@@ -3497,11 +4536,27 @@ String publicPathFor(CollectionDef def, {required bool english}) {
 /// none: its collection has no detail pages, `detailsEnabled` is explicitly
 /// false (missing = on, PR #14), or the item is hidden.
 /// (not listed publicly, so its page shows "not available"). `?lang=en` when the dashboard is in English.
-String? itemPublicPathFor(CollectionDef def, String id, Map<String, dynamic> data, {required bool english}) {
+String? itemPublicPathFor(
+  CollectionDef def,
+  String id,
+  Map<String, dynamic> data, {
+  required bool english,
+  FeatureSettings? features,
+  bool isEmptyCategory = false,
+  DateTime? nowUtc,
+}) {
   // Custom categories / pages (ADR-027): their own page by slug.
   if (def.name == 'categories' || def.name == 'pages') {
     final slug = '${data['slug'] ?? ''}';
     if (!isValidSlug(slug) || data['visible'] == false) return null;
+    if (def.name == 'pages') {
+      if (features != null && !features.enabled(Sections.customPages)) return null;
+      final page = CustomPage.fromMap(id, data);
+      if (!isWithinSchedule(page.startsAt, page.endsAt, nowUtc)) return null;
+    } else {
+      if (features != null && !features.enabled(Sections.customSections)) return null;
+      if (isEmptyCategory) return null;
+    }
     final path = def.name == 'pages' ? customPagePath(slug) : categoryPath(slug);
     return english ? '$path?lang=en' : path;
   }

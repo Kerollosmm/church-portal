@@ -337,6 +337,14 @@ class SoftDeleteUndo {
   /// pending delete. Returning a non-null message skips restoring that item
   /// (leaving it soft-deleted) and displays the message after the Undo bar closes.
   final String? Function(String collection, String id)? undoConflict;
+  /// Optional hook invoked after one or more pending soft-deletes are
+  /// successfully rolled back by the 10-second Undo action.
+  final void Function(String collection, List<String> ids)? onUndoSuccess;
+  /// Optional hook invoked when soft-delete `deletedAt` timestamps are
+  /// assigned (or renewed while queued/batched) for pending items.
+  final void Function(String collection, Map<String, DateTime> deletedAtById)? onDeletedAtAssigned;
+  /// Optional UTC/local clock override for deterministic tests.
+  final DateTime Function()? clock;
 
   final Map<String, _UndoEntry> _entries = {};
   final Map<String, DateTime> _pendingDeletedAt = {};
@@ -361,8 +369,13 @@ class SoftDeleteUndo {
     this.onBarChanged,
     this.removeMedia = true,
     this.undoConflict,
+    this.onUndoSuccess,
+    this.onDeletedAtAssigned,
+    this.clock,
     Duration window = const Duration(seconds: 10),
   }) : _pending = PendingDelete(window: window);
+
+  DateTime _nowUtc() => (clock?.call() ?? DateTime.now()).toUtc();
 
   bool get hasPending => _pending.hasPending;
   bool get hasActiveBar => _controller != null;
@@ -397,7 +410,7 @@ class SoftDeleteUndo {
     CollectionDef def,
     List<AdminDoc> docs,
   ) {
-    final now = DateTime.now().toUtc();
+    final now = _nowUtc();
     if (docs.any((d) => isExpiredSoftDelete(d.data, now) && !isProtectedFromPurge(d.id, d.data))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (isMounted()) {
@@ -405,6 +418,7 @@ class SoftDeleteUndo {
             repo,
             def,
             docs,
+            clock: clock,
             shouldSkip: (d) => isProtectedFromPurge(d.id, d.data),
             purging: _purging,
             removeMedia: removeMedia,
@@ -594,7 +608,7 @@ class SoftDeleteUndo {
     if (_pending.isPending(id)) return;
     final docData = doc.data;
     final prevCutoff = _undoneCutoffs[id];
-    var deleteNow = DateTime.now().toUtc();
+    var deleteNow = _nowUtc();
     if (prevCutoff != null && !deleteNow.isAfter(prevCutoff)) {
       deleteNow = prevCutoff.add(const Duration(milliseconds: 1));
     }
@@ -712,6 +726,8 @@ class SoftDeleteUndo {
     Map<(String, String), Map<String, dynamic>> extraUpdates = const {},
     Map<String, Map<(String, String), Map<String, dynamic>>> rollbackById = const {},
     Map<String, dynamic> Function(String id, DateTime deleteNow)? docPatch,
+    VoidCallback? onBatchCommitted,
+    VoidCallback? onBatchRollback,
   }) async {
     final batchItems = [
       for (final item in items)
@@ -719,7 +735,7 @@ class SoftDeleteUndo {
     ];
     if (batchItems.isEmpty) return;
 
-    var deleteNow = DateTime.now().toUtc();
+    var deleteNow = _nowUtc();
     for (final item in batchItems) {
       final prevCutoff = _undoneCutoffs[item.doc.id];
       if (prevCutoff != null && !deleteNow.isAfter(prevCutoff)) {
@@ -813,8 +829,11 @@ class SoftDeleteUndo {
           }
         } else {
           written = true;
+          onDeletedAtAssigned?.call(collection, {for (final id in batchIds) id: deleteNow});
+          onBatchCommitted?.call();
         }
       } catch (e) {
+        onBatchRollback?.call();
         if (isMounted()) {
           var anyRolledBack = false;
           for (final id in batchIds) {
@@ -932,6 +951,7 @@ class SoftDeleteUndo {
         try {
           await p.info.repo.update(p.info.collection, p.id, {'deletedAt': deleteNow});
           renewed = true;
+          onDeletedAtAssigned?.call(p.info.collection, {p.id: deleteNow});
         } catch (_) {}
         if (!isMounted()) return priorWritten || renewed;
         if (_gen[p.id] == priorGen) {
@@ -1010,7 +1030,7 @@ class SoftDeleteUndo {
     if (_queuedBarHolds.isEmpty) return;
     final holds = Map<String, Object>.from(_queuedBarHolds);
     _queuedBarHolds.clear();
-    final mountNow = DateTime.now().toUtc();
+    final mountNow = _nowUtc();
     final delayedIds = delayed
         ? [
             for (final pid in holds.keys)
@@ -1059,6 +1079,7 @@ class SoftDeleteUndo {
         try {
           await info.repo.update(info.collection, pid, {'deletedAt': renewedAt});
           renewed = true;
+          onDeletedAtAssigned?.call(info.collection, {pid: renewedAt});
         } catch (_) {}
         if (!isMounted()) return priorWritten || renewed;
         if (_gen[pid] == gen) {
@@ -1231,6 +1252,7 @@ class SoftDeleteUndo {
           } else {
             await item.repo.update(item.collection, item.id, {'deletedAt': null});
           }
+          onUndoSuccess?.call(item.collection, [item.id]);
           return false;
         } catch (e) {
           if (isMounted()) {
@@ -1317,6 +1339,15 @@ class SoftDeleteUndo {
             updates: updates,
             existingOnly: true,
           );
+          if (onUndoSuccess != null) {
+            final byCol = <String, List<String>>{};
+            for (final item in group) {
+              (byCol[item.collection] ??= []).add(item.id);
+            }
+            for (final e in byCol.entries) {
+              onUndoSuccess!(e.key, e.value);
+            }
+          }
           return false;
         } catch (e) {
           if (isMounted()) {

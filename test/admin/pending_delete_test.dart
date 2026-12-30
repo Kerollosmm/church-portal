@@ -17,10 +17,12 @@ import 'package:church_portal/ui/admin/pending_delete.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'admin_test_helpers.dart';
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
+  setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('PendingDelete', () {
     test('schedule, undo within window, expiry and dispose', () async {
@@ -118,7 +120,8 @@ void main() {
       failHold.completeError(StateError('delete failed'));
       await tester.pumpAndSettle();
       expect(find.text('تراجع'), findsNothing);
-      expect(find.textContaining('delete failed'), findsOneWidget);
+      expect(find.textContaining('حدث خطأ غير متوقع — حاول مرة أخرى بعد قليل'), findsOneWidget);
+      expect(find.textContaining('delete failed'), findsNothing);
       expect(find.text('مارجرجس'), findsOneWidget);
     });
 
@@ -172,7 +175,8 @@ void main() {
       expect(repo.deletedIds, isEmpty);
       expect(isSoftDeleted(repo.collections['saints']!.firstWhere((d) => d.id == 's1').data), isTrue);
       expect(isSoftDeleted(repo.collections['saints']!.firstWhere((d) => d.id == 's2').data), isTrue);
-      expect(find.textContaining('permission-denied'), findsOneWidget);
+      expect(find.textContaining('صلاحيات غير كافية لتنفيذ هذه العملية'), findsOneWidget);
+      expect(find.textContaining('permission-denied'), findsNothing);
     });
 
     testWidgets('deferred visibility error flushes immediately when Undo closes even if restore write stalls',
@@ -205,14 +209,15 @@ void main() {
       await tester.pump();
       visFail.completeError(FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'Denied'));
       await tester.pump();
-      expect(find.textContaining('permission-denied'), findsNothing);
+      expect(find.textContaining('صلاحيات غير كافية لتنفيذ هذه العملية'), findsNothing);
 
       final restoreHold = repo.hold('saints', 's1');
       await tester.tap(find.text('تراجع'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(find.textContaining('permission-denied'), findsOneWidget);
+      expect(find.textContaining('صلاحيات غير كافية لتنفيذ هذه العملية'), findsOneWidget);
+      expect(find.textContaining('permission-denied'), findsNothing);
 
       restoreHold.complete();
       await tester.pumpAndSettle();
@@ -275,7 +280,8 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
       }
       expect(repo.deletedIds, isEmpty);
-      expect(find.textContaining('aborted'), findsOneWidget);
+      expect(find.textContaining('تعارض في التعديل — حدّث الصفحة وحاول مرة أخرى'), findsOneWidget);
+      expect(find.textContaining('aborted'), findsNothing);
     });
 
     testWidgets('CollectionListScreen multi-delete extends batch window so undoAll at 12s restores both items', (tester) async {

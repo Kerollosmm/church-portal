@@ -294,6 +294,90 @@ Future<void> _testRevivalFlow(WidgetTester tester) async {
   );
 }
 
+Future<void> _testManualPrayerServiceType(WidgetTester tester) async {
+  final repo = _holyWeekRepo();
+  await _openExistingSeason(tester, repo, seasonTitle: 'أسبوع الآلام ٢٠٢٧');
+
+  await _tapKey(tester, const Key('sp-add-btn'));
+
+  final typeFinder = find.byWidgetPredicate(
+    (w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('sp-type-'),
+  );
+  expect(typeFinder, findsOneWidget);
+
+  final nameFinder = find.byWidgetPredicate(
+    (w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('sp-name-'),
+  );
+  await tester.enterText(nameFinder, 'قداس عيد البشارة');
+  await tester.pumpAndSettle();
+
+  await tester.ensureVisible(typeFinder);
+  await tester.tap(typeFinder);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('قداس').last);
+  await tester.pumpAndSettle();
+
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  final liturgySaves = [
+    for (final e in repo.docSaves)
+      if (e.$1.startsWith('liturgies/')) e.$2,
+  ];
+  expect(liturgySaves, hasLength(1));
+  expect(liturgySaves.single['type'], 'mass');
+  expect(liturgySaves.single['nameAr'], 'قداس عيد البشارة');
+}
+
+Future<void> _testEditExistingRowServiceType(WidgetTester tester) async {
+  final repo = _holyWeekRepo(withInitialPrayer: true);
+  await _openExistingSeason(tester, repo, seasonTitle: 'أسبوع الآلام ٢٠٢٧');
+
+  expect(find.byKey(const ValueKey('unsaved-bar-save')), findsNothing);
+  const typeKey = Key('sp-type-doc_old1');
+  expect(find.byKey(typeKey), findsOneWidget);
+
+  await _tapKey(tester, typeKey);
+  await tester.tap(find.text('تسبحة / بصخة').last);
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const ValueKey('unsaved-bar-save')), findsOneWidget);
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  final saved = repo.docSaves.where((e) => e.$1 == 'liturgies/old1').map((e) => e.$2).toList();
+  expect(saved, hasLength(1));
+  expect(saved.single['type'], 'praise');
+}
+
+Future<void> _testUnknownLegacyServiceTypeFallback(WidgetTester tester) async {
+  final repo = TestAdminBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('hw27', {
+          'key': 'holy_week',
+          'nameAr': 'أسبوع الآلام ٢٠٢٧',
+          'startsAt': _start,
+          'endsAt': _end,
+          'active': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('legacy1', {
+          'type': 'legacy_unknown_type',
+          'nameAr': 'صلاة قديمة',
+          'date': DateTime.utc(2027, 4, 24),
+          'start': '18:00',
+          'seasonKey': 'holy_week',
+          'order': 10,
+          'visible': true,
+        }),
+      ],
+    },
+  );
+  await _openExistingSeason(tester, repo, seasonTitle: 'أسبوع الآلام ٢٠٢٧');
+  expect(find.byKey(const Key('sp-type-doc_legacy1')), findsOneWidget);
+  expect(find.text('صلاة أخرى'), findsOneWidget);
+  expect(tester.takeException(), isNull);
+}
+
 Future<void> _testRtlLayout(WidgetTester tester, double width) async {
   final repo = _holyWeekRepo();
   await _openExistingSeason(tester, repo, seasonTitle: 'أسبوع الآلام ٢٠٢٧', size: Size(width, 2600));
@@ -301,6 +385,12 @@ Future<void> _testRtlLayout(WidgetTester tester, double width) async {
 
   expect(Directionality.of(tester.element(find.byKey(const Key('season-program-panel')))), TextDirection.rtl);
   expect(find.text('أحد الشعانين'), findsOneWidget);
+  expect(
+    find.byWidgetPredicate(
+      (w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('sp-type-'),
+    ),
+    findsWidgets,
+  );
   expect(tester.takeException(), isNull);
 }
 
@@ -313,7 +403,10 @@ void main() {
     testWidgets('1-Click Jonah\'s Fast generator creates Mon-Wed afternoon liturgies and Thu Passover', _testJonahFastFlow);
     testWidgets('1-Click St. Mary\'s Revival toolbar button and zero-prayer recovery dialog generate 16 rows', _testMarianFlow);
     testWidgets('Bulk Revival generator creates 10 daily rows with inline speaker & topic fields', _testRevivalFlow);
-    for (final width in [320.0, 390.0, 1366.0]) {
+    testWidgets('Manual prayer row allows switching service type to mass and persists it on save', _testManualPrayerServiceType);
+    testWidgets('Changing an existing saved row service type alone marks form dirty and persists new type', _testEditExistingRowServiceType);
+    testWidgets('Legacy unknown service type falls back safely to other without assertion error', _testUnknownLegacyServiceTypeFallback);
+    for (final width in [320.0, 390.0, 840.0, 1366.0]) {
       testWidgets('Arabic RTL layout renders populated schedule cleanly at ${width.toInt()}px with zero overflow', (t) => _testRtlLayout(t, width));
     }
   });
