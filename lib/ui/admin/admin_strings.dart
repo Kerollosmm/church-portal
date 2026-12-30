@@ -1,6 +1,7 @@
 import '../../core/l10n.dart';
 import 'admin_season_strings.dart';
 import 'admin_settings_strings.dart';
+import 'admin_visibility_strings.dart';
 
 /// Localization strings used exclusively by the deferred `/admin` chunk.
 /// Registering via [registerAdminStrings] keeps admin-only copy out of
@@ -1486,6 +1487,7 @@ const Map<String, List<String>> adminStrings = {
   'draftRestore': ['استرجاع المسودة', 'Restore draft'],
   'draftDiscard': ['تجاهل المسودة', 'Discard draft'],
   ...adminSettingsStrings,
+  ...adminVisibilityStrings,
 };
 
 

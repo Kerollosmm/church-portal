@@ -728,7 +728,7 @@ void main() {
           ],
           nowUtc,
         ),
-        nowUtc.add(const Duration(seconds: 20)),
+        nowUtc.add(const Duration(seconds: 2)),
       );
     });
   });

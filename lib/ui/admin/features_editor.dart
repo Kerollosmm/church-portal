@@ -7,6 +7,7 @@ import '../../core/media_url.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/admin_serialization.dart';
+import '../../domain/cairo_time.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
 import '../../domain/media.dart' show isRelativeMediaPath;
@@ -16,6 +17,7 @@ import 'admin_draft_store.dart';
 import 'admin_form_draft.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
+import 'admin_visibility_ui.dart';
 import 'confirm_named.dart';
 import 'features_doc_shell.dart';
 import 'save_diff.dart';
@@ -38,12 +40,16 @@ class FeaturesScreen extends StatefulWidget {
   /// Optional admin navigation callback (e.g., to open `'banner'`, `'today'`, `'pages'`).
   final void Function(String sectionId)? onOpen;
 
+  /// Optional clock override for deterministic tests.
+  final DateTime Function()? now;
+
   const FeaturesScreen({
     super.key,
     required this.repo,
     this.activeSeasonKeys = const [],
     this.isOwner = true,
     this.onOpen,
+    this.now,
   });
 
   @override
@@ -198,6 +204,7 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
             onClean();
           },
           onOpen: widget.onOpen,
+          now: widget.now,
         );
       },
     );
@@ -308,6 +315,7 @@ class FeaturesEditor extends StatefulWidget {
   final AdminActionGuard? actionGuard;
   final AdminDraftStore? draftStore;
   final String? draftUid;
+  final DateTime Function()? now;
 
   const FeaturesEditor({
     super.key,
@@ -328,6 +336,7 @@ class FeaturesEditor extends StatefulWidget {
     this.actionGuard,
     this.draftStore,
     this.draftUid,
+    this.now,
   });
 
   /// Kept for backward compatibility; themes now live in `AppearanceScreen`.
@@ -842,6 +851,8 @@ class FeaturesEditorState extends State<FeaturesEditor>
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
+    final nowCairo = widget.now == null ? CairoTime.now() : CairoTime.fromInstant(widget.now!());
+    final effective = f.effectiveAt(nowCairo);
     final order = f.homeOrder;
     return UnsavedGuard(
       dirty: _dirty,
@@ -935,6 +946,8 @@ class FeaturesEditorState extends State<FeaturesEditor>
                         offLabel: context.tr('switch_disabled'),
                         onChanged: (v) => _set(f.copyWith(sections: {...f.sections, s: v})),
                       ),
+                      if (s == Sections.meetings && effective.isMeetingsPausedByPresetAt(nowCairo))
+                        SectionSeasonOverrideNotice(sectionKey: s),
                       // Where the milestones show (ADR-052): also on the About
                       // page; the home block has its own switch in the home layout.
                       if (s == Sections.milestones)

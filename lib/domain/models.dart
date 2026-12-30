@@ -108,9 +108,9 @@ bool isExpiredAdminDoc(
   return false;
 }
 
-/// Whether a scheduled custom page, category entry, or alert has not yet
-/// reached its `startsAt` instant relative to [nowCairo] (used for the admin
-/// «مجدول» / "Scheduled" status tag).
+/// Whether a scheduled custom page, category entry, alert, regular liturgy, or
+/// weekly meeting has not yet reached its start window relative to [nowCairo]
+/// (used for the admin «مجدول» / "Scheduled" status tag).
 bool isScheduledAdminDoc(
   String collectionName,
   Map<String, dynamic> data,
@@ -119,11 +119,25 @@ bool isScheduledAdminDoc(
   if (collectionName == 'alerts') {
     return isAlertStartsAtScheduled(data['startsAt'], now: nowCairo);
   }
-  if (!const {'pages', 'entries'}.contains(collectionName)) return false;
-  final start = parseDate(data['startsAt']);
-  if (start == null) return false;
   final now = CairoTime.fromInstant(nowCairo);
-  return now.isBefore(start);
+  if (const {'pages', 'entries'}.contains(collectionName)) {
+    final start = parseDate(data['startsAt']);
+    return start != null && now.isBefore(start);
+  }
+  final appliesValidity = (collectionName == 'liturgies' &&
+          data['date'] == null &&
+          _ns(data['seasonKey']) == null) ||
+      (collectionName == 'meetings' && _ni(data['weekday']) != null);
+  if (appliesValidity && data['validFrom'] != null) {
+    final from = parseDate(data['validFrom']);
+    if (from != null) {
+      final cal = CairoTime.calendarDate(from);
+      final calStart = CairoTime.at(cal.year, cal.month, cal.day);
+      final todayStart = CairoTime.startOfDay(now);
+      if (todayStart.isBefore(calStart)) return true;
+    }
+  }
+  return false;
 }
 
 String _s(Object? v) => v == null ? '' : v.toString();

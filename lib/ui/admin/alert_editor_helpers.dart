@@ -143,6 +143,7 @@ String _statusNoticeKey(AlertScheduleStatus status) => switch (status) {
 class AlertPublishStatusNotice extends StatelessWidget {
   final bool active;
   final bool visible;
+  final bool sectionEnabled;
   final Object? startsAt;
   final Object? endsAt;
   final bool invalidEndsAt;
@@ -152,6 +153,7 @@ class AlertPublishStatusNotice extends StatelessWidget {
     super.key,
     required this.active,
     required this.visible,
+    this.sectionEnabled = true,
     this.startsAt,
     this.endsAt,
     this.invalidEndsAt = false,
@@ -187,6 +189,38 @@ class AlertPublishStatusNotice extends StatelessWidget {
     };
   }
 
+  Widget _buildBox(
+    BuildContext context, {
+    required Key key,
+    required Color bg,
+    required Color accent,
+    required IconData icon,
+    required String label,
+  }) =>
+      Container(
+        key: key,
+        margin: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: accent.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 18, color: accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.w700, height: 1.35),
+              ),
+            ),
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final parsedStart = parseAlertScheduleBoundary(startsAt);
@@ -202,6 +236,17 @@ class AlertPublishStatusNotice extends StatelessWidget {
       ),
       now: now,
     );
+    if (!sectionEnabled && status != AlertScheduleStatus.expired && status != AlertScheduleStatus.hidden) {
+      final pal = context.pal;
+      return _buildBox(
+        context,
+        key: const ValueKey('alert-publish-status-section-off'),
+        bg: pal.notice,
+        accent: pal.noticeInk,
+        icon: Icons.visibility_off_outlined,
+        label: '${context.tr('alertPublishSectionOffTag')} — ${context.tr('alertPublishSectionOffDetail')}',
+      );
+    }
     final style = _statusStyle(context.pal, status);
     final message = _message(
       context,
@@ -212,28 +257,13 @@ class AlertPublishStatusNotice extends StatelessWidget {
     final label = status == AlertScheduleStatus.live
         ? message
         : '${context.tr(style.tagKey)} — $message';
-    return Container(
+    return _buildBox(
+      context,
       key: ValueKey(_statusNoticeKey(status)),
-      margin: const EdgeInsets.only(bottom: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-      decoration: BoxDecoration(
-        color: style.bg,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: style.accent.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(style.icon, size: 18, color: style.accent),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(color: style.accent, fontSize: 13, fontWeight: FontWeight.w700, height: 1.35),
-            ),
-          ),
-        ],
-      ),
+      bg: style.bg,
+      accent: style.accent,
+      icon: style.icon,
+      label: label,
     );
   }
 }

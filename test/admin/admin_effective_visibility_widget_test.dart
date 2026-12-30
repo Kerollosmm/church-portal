@@ -1,0 +1,280 @@
+import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/season_preset.dart';
+import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/alert_editor_helpers.dart';
+import 'package:church_portal/ui/admin/collection_list.dart';
+import 'package:church_portal/ui/admin/doc_editor.dart';
+import 'package:church_portal/ui/admin/features_editor.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'admin_test_helpers.dart';
+
+final _presetStart = CairoTime.at(2026, 4, 5, 0).toUtc();
+final _presetEnd = CairoTime.at(2026, 4, 12, 23 * 60).toUtc();
+final _duringPreset = CairoTime.at(2026, 4, 7, 12 * 60).toUtc();
+
+Map<String, dynamic> _stagedPresetFeaturesMap() => {
+      'sections': {Sections.meetings: true},
+      'seasonPreset': {
+        'seasonId': 'hw-2026',
+        'seasonKey': 'holy_week',
+        'appliedAt': _presetStart.subtract(const Duration(days: 1)),
+        'startsAt': _presetStart,
+        'endsAt': _presetEnd,
+        'options': const [PresetOption.hideMeetings],
+        'previous': const {'seasonActive': false},
+        'staged': const {'liveUrl': ''},
+      },
+    };
+
+FeatureSettings _stagedPresetFeatures() => FeatureSettings.fromMap(_stagedPresetFeaturesMap());
+
+CollectionDef _def(String name) => adminCollections.firstWhere((c) => c.name == name);
+
+void _setPhoneViewport(WidgetTester tester) {
+  tester.view.physicalSize = const Size(390, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+}
+
+void _testListBadgesAndWhatsApp() {
+  testWidgets('meetings list hides green visible badge and WhatsApp share during staged hideMeetings preset',
+      (tester) async {
+    _setPhoneViewport(tester);
+    final repo = TestAdminBackend(
+      initialDocs: {'settings/features': _stagedPresetFeaturesMap()},
+      initialCollections: {
+        'meetings': [
+          const AdminDoc('m1', {
+            'titleAr': 'اجتماع الشباب',
+            'weekday': 5,
+            'start': '19:00',
+            'visible': true,
+          }),
+        ],
+      },
+    );
+
+    await tester.pumpWidget(adminTestApp(
+      CollectionListScreen(repo: repo, def: _def('meetings'), now: () => _duringPreset),
+      locale: const Locale('ar'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('موقوف بالموسم'), findsOneWidget);
+    expect(find.text('ظاهر'), findsNothing);
+    expect(find.byKey(const ValueKey('copy-wa-m1')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hidden custom category marks nested entries and section pages as parent-hidden and shows contextual toggle snackbar',
+      (tester) async {
+    _setPhoneViewport(tester);
+    final repo = TestAdminBackend(
+      initialCollections: {
+        'categories': [
+          AdminDoc('cat1', {'nameAr': 'قسم مخفي', 'slug': 'hidden-cat', 'visible': false}),
+        ],
+        'entries': [
+          AdminDoc('e1', {'titleAr': 'عنصر ظاهر', 'categoryId': 'cat1', 'visible': true}),
+          AdminDoc('e2', {'titleAr': 'عنصر مخفي', 'categoryId': 'cat1', 'visible': false}),
+        ],
+        'pages': [
+          AdminDoc('p1', {
+            'titleAr': 'صفحة القسم',
+            'slug': 'cat-page',
+            'placement': 'section',
+            'categoryId': 'cat1',
+            'visible': true,
+          }),
+        ],
+      },
+    );
+
+    await tester.pumpWidget(adminTestApp(
+      CollectionListScreen(repo: repo, def: _def('categories'), now: () => _duringPreset),
+      locale: const Locale('ar'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('القسم الأب مخفي'), findsNWidgets(2));
+    expect(find.text('ظاهر'), findsNothing);
+
+    final toggleBtn = find.byKey(const ValueKey('visibilityEntry-e2'));
+    await tester.ensureVisible(toggleBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(toggleBtn);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(
+      find.text('تم حفظ إظهار العنصر، لكنه ما زال مخفيًا عن الزوار لأن القسم الأب مخفي'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('regular liturgy with future validFrom shows scheduled badge and refreshes at Cairo midnight',
+      (tester) async {
+    _setPhoneViewport(tester);
+    var clock = CairoTime.at(2026, 5, 10, 23 * 60 + 59).add(const Duration(seconds: 55)).toUtc();
+    final repo = TestAdminBackend(
+      initialCollections: {
+        'liturgies': [
+          const AdminDoc('l1', {
+            'nameAr': 'قداس الجمعة',
+            'weekday': 5,
+            'start': '07:00',
+            'validFrom': '2026-05-11',
+            'visible': true,
+          }),
+        ],
+      },
+    );
+
+    await tester.pumpWidget(adminTestApp(
+      CollectionListScreen(repo: repo, def: _def('liturgies'), now: () => clock),
+      locale: const Locale('ar'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('مجدول'), findsOneWidget);
+    expect(find.text('ظاهر'), findsNothing);
+
+    clock = CairoTime.at(2026, 5, 11, 0).add(const Duration(seconds: 2)).toUtc();
+    await tester.pump(const Duration(seconds: 7));
+    await tester.pumpAndSettle();
+
+    expect(find.text('ظاهر'), findsOneWidget);
+    expect(find.text('مجدول'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+void _testEditorAndAlertNotices() {
+  testWidgets('AlertPublishStatusNotice and DocEditor warn when Sections.alerts is disabled', (tester) async {
+    _setPhoneViewport(tester);
+    final offFeatures = const FeatureSettings(sections: {Sections.alerts: false});
+    final alertsDef = _def('alerts');
+
+    await tester.pumpWidget(adminTestApp(
+      DocEditor(
+        title: 'تعديل تنبيه',
+        fields: alertsDef.fields,
+        def: alertsDef,
+        data: const {'titleAr': 'تغيير موعد القداس', 'active': true, 'visible': true},
+        docId: 'a1',
+        features: offFeatures,
+        now: () => _duringPreset,
+        onSave: (_) async {},
+      ),
+      locale: const Locale('ar'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('doc-editor-parent-visibility-warning')), findsOneWidget);
+    expect(find.byKey(const ValueKey('alert-publish-status-section-off')), findsOneWidget);
+    expect(find.byKey(const ValueKey('alert-publish-status-ready')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('DocEditor shows non-blocking hidden-parent warning for hidden custom category and allows save',
+      (tester) async {
+    _setPhoneViewport(tester);
+    var saved = false;
+    final entriesDef = _def('entries');
+
+    await tester.pumpWidget(adminTestApp(
+      DocEditor(
+        title: 'تعديل عنصر',
+        fields: entriesDef.fields,
+        def: entriesDef,
+        data: const {'titleAr': 'عنصر جديد', 'categoryId': 'cat-hidden', 'visible': true},
+        docId: 'e1',
+        hiddenCategoryIds: const {'cat-hidden'},
+        dynamicChoices: const {
+          'categories': [('cat-hidden', 'قسم مخفي')],
+        },
+        now: () => _duringPreset,
+        onSave: (_) async => saved = true,
+      ),
+      locale: const Locale('ar'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('doc-editor-parent-visibility-warning')), findsOneWidget);
+    expect(
+      find.textContaining('القسم الأب المختار مخفي حاليًا'),
+      findsOneWidget,
+    );
+    expect(saved, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AlertPublishStatusNotice renders section-off key in English too', (tester) async {
+    await tester.pumpWidget(adminTestApp(
+      const Scaffold(
+        body: AlertPublishStatusNotice(
+          active: true,
+          visible: true,
+          sectionEnabled: false,
+        ),
+      ),
+      locale: const Locale('en'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('alert-publish-status-section-off')), findsOneWidget);
+    expect(find.textContaining('Alerts section off'), findsOneWidget);
+  });
+}
+
+void _testFeaturesEditorOverride() {
+  testWidgets('FeaturesEditor shows seasonal override notice for meetings and preserves baseline on unrelated save',
+      (tester) async {
+    _setPhoneViewport(tester);
+    FeatureSettings? saved;
+    final initial = _stagedPresetFeatures();
+
+    await tester.pumpWidget(adminTestApp(
+      Scaffold(
+        body: FeaturesEditor(
+          initial: initial,
+          now: () => _duringPreset,
+          onSave: (f) async => saved = f,
+        ),
+      ),
+      locale: const Locale('ar'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('section-preset-override-meetings')), findsOneWidget);
+    expect(find.text('مخفي مؤقتًا بالموسم'), findsOneWidget);
+
+    // Toggle an unrelated section and save.
+    final activitiesSwitch = find.byKey(const ValueKey('section-activities'));
+    await tester.ensureVisible(activitiesSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(activitiesSwitch);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('features-save')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+
+    expect(saved, isNotNull);
+    expect(saved!.enabled(Sections.meetings), isTrue);
+    expect(saved!.enabled(Sections.activities), isFalse);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+void main() {
+  _testListBadgesAndWhatsApp();
+  _testEditorAndAlertNotices();
+  _testFeaturesEditorOverride();
+}
