@@ -58,7 +58,8 @@ import '../widgets/common.dart' show localDigits;
 import '../widgets/item_image.dart';
 import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
-import 'admin_schedule_boundaries.dart' show SeasonPresetBoundaryTimer;
+import 'admin_schedule_boundaries.dart'
+    show SeasonPresetBoundaryTimer, nextPageScheduleBoundaryUtc;
 import 'admin_schema.dart';
 import 'admin_strings.dart';
 import 'admin_validation_feedback.dart';
@@ -234,6 +235,11 @@ class DocEditor extends StatefulWidget {
   final Set<String>? previewPageSlugs;
   final Set<String>? previewCategorySlugs;
 
+  /// Optional map from category ID to whether that category currently has
+  /// visible public content (`true`), is confirmed empty (`false`), or is
+  /// unknown because child snapshots were capped (`null`).
+  final Map<String, bool?>? categoryHasContentById;
+
   /// IDs of custom categories that are currently hidden (or soft-deleted) so
   /// entries and section-placed pages can warn when their parent category is
   /// hidden without issuing extra Firestore reads.
@@ -295,6 +301,7 @@ class DocEditor extends StatefulWidget {
     this.features = const FeatureSettings(),
     this.previewPageSlugs,
     this.previewCategorySlugs,
+    this.categoryHasContentById,
     this.hiddenCategoryIds = const {},
     this.now,
     this.onClean,
@@ -574,6 +581,7 @@ class DocEditorState extends State<DocEditor> {
       _remoteSub = widget.watchDoc!().listen(_onRemoteDoc, onError: (_) {});
     }
     _bindFeaturesWatch();
+    _syncPageScheduleBoundaryTimer();
     _initDraftAutosave();
     if (_persisted && widget.docExists && widget.repo != null && _revisionTarget != null) {
       _loadRevision();
@@ -754,6 +762,7 @@ class DocEditorState extends State<DocEditor> {
       }
     }
     setState(() => _dirty = _computeDirty);
+    _syncPageScheduleBoundaryTimer();
   }
 
   void _discardPendingDraft() {
@@ -791,6 +800,26 @@ class DocEditorState extends State<DocEditor> {
 
   void _syncPresetBoundaryTimer() {
     _presetBoundaryTimer.sync(_liveFeatures.seasonPreset, _wsNow().toUtc());
+  }
+
+  late final SeasonPresetBoundaryTimer _pageScheduleBoundaryTimer = SeasonPresetBoundaryTimer(
+    onBoundary: () {
+      if (!mounted) return;
+      setState(() => _lastCanCopyWhatsApp = _canCopyWhatsApp);
+      _syncPageScheduleBoundaryTimer();
+    },
+  );
+
+  void _syncPageScheduleBoundaryTimer() {
+    if (widget.def?.name != 'pages') {
+      _pageScheduleBoundaryTimer.cancel();
+      return;
+    }
+    final nowUtc = _wsNow().toUtc();
+    _pageScheduleBoundaryTimer.syncTarget(
+      nextPageScheduleBoundaryUtc(collect(), nowUtc),
+      nowUtc,
+    );
   }
 
   Future<void> _loadRevision() async {
@@ -947,6 +976,7 @@ class DocEditorState extends State<DocEditor> {
       _initializing = false;
     }
     setState(() => _dirty = false);
+    _syncPageScheduleBoundaryTimer();
     if (refreshRevision && _persisted && widget.docExists && widget.repo != null && _revisionTarget != null) {
       _loadRevision();
     }
@@ -965,6 +995,9 @@ class DocEditorState extends State<DocEditor> {
       _syncPresetBoundaryTimer();
     } else if (oldWidget.now != widget.now) {
       _syncPresetBoundaryTimer();
+    }
+    if (oldWidget.now != widget.now || oldWidget.def?.name != widget.def?.name) {
+      _syncPageScheduleBoundaryTimer();
     }
   }
 
@@ -1282,6 +1315,7 @@ class DocEditorState extends State<DocEditor> {
             nowCairo: now,
             unsaved: _dirty || !_persisted,
             isHiddenOverride: null,
+            categoryHasContent: null,
           ),
         );
         await showAdminWhatsAppShareSheet(
@@ -1546,6 +1580,9 @@ class DocEditorState extends State<DocEditor> {
     if (liveUrlChanged) _lastWsLiveUrlText = curLiveUrl;
     final clearLiveUrlErr = liveUrlChanged && _wsLiveUrlError != null;
     final nextDirty = _computeDirty;
+    if (widget.def?.name == 'pages') {
+      _syncPageScheduleBoundaryTimer();
+    }
     final nextCanCopy = _canCopyWhatsApp;
     if (nextDirty != _dirty ||
         nextCanCopy != _lastCanCopyWhatsApp ||
@@ -1592,6 +1629,7 @@ class DocEditorState extends State<DocEditor> {
     _remoteSub?.cancel();
     _featuresSub?.cancel();
     _presetBoundaryTimer.cancel();
+    _pageScheduleBoundaryTimer.cancel();
     _errorFocusTimer?.cancel();
     _draftTimer?.cancel();
     _removeDraftFlush?.call();
@@ -5960,12 +5998,29 @@ class DocEditorState extends State<DocEditor> {
 
   bool get _canPreviewPage => widget.def?.name == 'pages' && widget.popOnSave;
 
+  bool? _categoryHasContent(String collection) {
+    if (collection != 'categories') return null;
+    final id = _effectiveDocId;
+    final map = widget.categoryHasContentById;
+    if (id == null || map == null || !map.containsKey(id)) return null;
+    return map[id];
+  }
+
   bool get _canCopyWhatsApp {
     final def = widget.def;
     if (def == null) return false;
+    final isSlugDoc = def.name == 'pages' || def.name == 'categories';
+    if (isSlugDoc && !_persisted) return false;
+    final collected = collect();
     return adminSectionShareUrl(
           _effectiveFeatures,
-          AdminShareItem(collection: def.name, docId: _effectiveDocId, data: collect()),
+          AdminShareItem(
+            collection: def.name,
+            docId: _effectiveDocId,
+            data: collected,
+            now: _wsNow(),
+            categoryHasContent: _categoryHasContent(def.name),
+          ),
         ) !=
         null;
   }
@@ -5979,15 +6034,18 @@ class DocEditorState extends State<DocEditor> {
       if (def == null) return;
       final collected = collect();
       final effectiveFeatures = _effectiveFeatures;
+      final now = _wsNow();
+      final catHasContent = _categoryHasContent(def.name);
       final warnings = adminDocShareWarnings(
         context,
         (
           collection: def.name,
           data: collected,
           features: effectiveFeatures,
-          nowCairo: _wsNow(),
+          nowCairo: now,
           unsaved: _dirty || !_persisted,
           isHiddenOverride: null,
+          categoryHasContent: catHasContent,
         ),
       );
       await showAdminWhatsAppShareSheet(
@@ -5998,7 +6056,10 @@ class DocEditorState extends State<DocEditor> {
           docId: _effectiveDocId,
           data: collected,
           arabic: context.isAr,
+          now: now,
+          categoryHasContent: catHasContent,
         ),
+        now: now,
         options: AdminWhatsAppShareOptions(warnings: warnings),
       );
     });

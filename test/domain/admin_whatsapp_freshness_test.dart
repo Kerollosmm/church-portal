@@ -104,6 +104,124 @@ void main() {
         'https://maximos-domadios-church.web.app/?src=wa',
       );
     });
+
+    test('enforces isValidSlug and visible != false for pages and categories', () {
+      const features = FeatureSettings();
+      final invalidSlugs = ['', 'Upper', 'has space', 'عربي', 'a' * 61];
+      for (final slug in invalidSlugs) {
+        expect(
+          adminSectionShareUrl(features, AdminShareItem(collection: 'pages', data: {'slug': slug, 'visible': true})),
+          isNull,
+          reason: 'Expected invalid page slug "$slug" to be rejected',
+        );
+        expect(
+          adminSectionShareUrl(
+            features,
+            AdminShareItem(collection: 'categories', data: {'slug': slug, 'visible': true}),
+          ),
+          isNull,
+          reason: 'Expected invalid category slug "$slug" to be rejected',
+        );
+      }
+
+      expect(
+        adminSectionShareUrl(
+          features,
+          const AdminShareItem(collection: 'pages', data: {'slug': 'easter-2026', 'visible': false}),
+        ),
+        isNull,
+      );
+      expect(
+        adminSectionShareUrl(
+          features,
+          const AdminShareItem(collection: 'categories', data: {'slug': 'youth-group', 'visible': false}),
+        ),
+        isNull,
+      );
+      expect(
+        adminSectionShareUrl(
+          features,
+          const AdminShareItem(collection: 'pages', data: {'slug': 'easter-2026', 'visible': true}),
+        ),
+        'https://maximos-domadios-church.web.app/page/easter-2026?src=wa',
+      );
+      expect(
+        formatAdminWhatsAppMessage(
+          const AdminShareItem(
+            collection: 'pages',
+            data: {'titleAr': 'صفحة غير صالحة', 'slug': 'Bad Slug', 'visible': true},
+          ),
+          features: features,
+        ),
+        allOf(contains('صفحة غير صالحة'), isNot(contains('https://'))),
+      );
+    });
+
+    test('enforces inclusive startsAt/endsAt schedule window on pages when now is supplied', () {
+      const features = FeatureSettings();
+      final startsAt = CairoTime.at(2026, 12, 10, 8 * 60).toUtc();
+      final endsAt = CairoTime.at(2026, 12, 20, 18 * 60).toUtc();
+      final pageData = {'slug': 'nativity-vigil', 'visible': true, 'startsAt': startsAt, 'endsAt': endsAt};
+
+      expect(
+        adminSectionShareUrl(
+          features,
+          AdminShareItem(collection: 'pages', data: pageData, now: startsAt.subtract(const Duration(seconds: 1))),
+        ),
+        isNull,
+      );
+      expect(
+        adminSectionShareUrl(
+          features,
+          AdminShareItem(collection: 'pages', data: pageData, now: endsAt.add(const Duration(seconds: 1))),
+        ),
+        isNull,
+      );
+      expect(
+        adminSectionShareUrl(features, AdminShareItem(collection: 'pages', data: pageData, now: startsAt)),
+        'https://maximos-domadios-church.web.app/page/nativity-vigil?src=wa',
+      );
+      expect(
+        adminSectionShareUrl(features, AdminShareItem(collection: 'pages', data: pageData, now: endsAt)),
+        'https://maximos-domadios-church.web.app/page/nativity-vigil?src=wa',
+      );
+      // Backward compatibility: omitting now does not reject scheduled pages.
+      expect(
+        adminSectionShareUrl(features, AdminShareItem(collection: 'pages', data: pageData)),
+        'https://maximos-domadios-church.web.app/page/nativity-vigil?src=wa',
+      );
+    });
+
+    test('enforces categoryHasContent on categories while keeping omitted state backward-compatible', () {
+      const features = FeatureSettings();
+      const catData = {'nameAr': 'اجتماعات الشباب', 'slug': 'youth-meetings', 'visible': true};
+
+      expect(
+        adminSectionShareUrl(
+          features,
+          const AdminShareItem(collection: 'categories', data: catData, categoryHasContent: false),
+        ),
+        isNull,
+      );
+      expect(
+        formatAdminWhatsAppMessage(
+          const AdminShareItem(collection: 'categories', data: catData, categoryHasContent: false),
+          features: features,
+        ),
+        allOf(contains('اجتماعات الشباب'), isNot(contains('https://'))),
+      );
+      expect(
+        adminSectionShareUrl(
+          features,
+          const AdminShareItem(collection: 'categories', data: catData, categoryHasContent: true),
+        ),
+        'https://maximos-domadios-church.web.app/section/youth-meetings?src=wa',
+      );
+      expect(
+        adminSectionShareUrl(features, const AdminShareItem(collection: 'categories', data: catData)),
+        'https://maximos-domadios-church.web.app/section/youth-meetings?src=wa',
+      );
+    });
   });
 
   group('formatAdminWhatsAppMessage', () {
