@@ -11,6 +11,7 @@ import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
 import 'admin_form_draft.dart';
 import 'admin_strings.dart';
+import 'admin_validation_feedback.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'features_doc_shell.dart';
@@ -114,10 +115,13 @@ class AppearanceEditorState extends State<AppearanceEditor>
   late FeatureSettings _f = widget.initial;
   late FeatureSettings _savedBaseline = widget.initial;
   final _formKey = GlobalKey<FormState>();
+  final _scroll = ScrollController();
+  GlobalKey<OccasionThemeEditorState> _occasionKey = GlobalKey<OccasionThemeEditorState>();
   int _resetGen = 0;
   bool _dirty = false;
   bool _saving = false;
   bool _pendingReset = false;
+  bool _showErrorSummary = false;
   AdminActionGuard? _ownedGuard;
   AdminActionGuard? _listenedGuard;
   late final AdminFormDraftHelper _draftHelper;
@@ -148,6 +152,8 @@ class AppearanceEditorState extends State<AppearanceEditor>
     final merged = <String, dynamic>{..._savedBaseline.toMap(), ...values};
     _f = FeatureSettings.fromMap(merged);
     _resetGen++;
+    _occasionKey = GlobalKey<OccasionThemeEditorState>();
+    _showErrorSummary = false;
     _dirty = _computeDirty(_f);
   }
 
@@ -183,6 +189,7 @@ class AppearanceEditorState extends State<AppearanceEditor>
 
   @override
   void dispose() {
+    _scroll.dispose();
     _draftHelper.dispose();
     _listenedGuard?.removeListener(_onGuardChanged);
     _ownedGuard?.dispose();
@@ -198,8 +205,37 @@ class AppearanceEditorState extends State<AppearanceEditor>
   @override
   FeatureSettings collect() => _f;
 
+  bool get _hasInvalidColors => _occasionKey.currentState?.hasInvalidHex ?? false;
+
+  List<AdminFormErrorItem> _collectErrors(BuildContext context) =>
+      _occasionKey.currentState?.collectErrors(context) ?? const [];
+
   bool _computeDirty(FeatureSettings current) =>
-      !sameValue(current.toMap(), _savedBaseline.toMap());
+      !sameValue(current.toMap(), _savedBaseline.toMap()) || _hasInvalidColors;
+
+  void _onOccasionValidationChanged() {
+    if (!mounted) return;
+    final nextDirty = _computeDirty(_f);
+    final becameClean = _dirty && !nextDirty;
+    final clearSummary = _showErrorSummary && !_hasInvalidColors;
+    if (nextDirty != _dirty || clearSummary || _showErrorSummary) {
+      setState(() {
+        _dirty = nextDirty;
+        if (clearSummary) _showErrorSummary = false;
+      });
+    }
+    if (becameClean && !_saving) {
+      widget.onClean?.call();
+    }
+  }
+
+  void _jumpToError(AdminFormErrorItem item) {
+    jumpToAdminFormError(
+      item,
+      isMounted: () => mounted,
+      onAfterReveal: () => _formKey.currentState?.validate(),
+    );
+  }
 
   void _set(FeatureSettings next) {
     final wasDirty = _dirty;
@@ -215,7 +251,15 @@ class AppearanceEditorState extends State<AppearanceEditor>
 
   Future<void> _save() => _guard.runExclusive(() async {
         if (_saving) return;
-        if (!_formKey.currentState!.validate()) return;
+        final errors = _collectErrors(context);
+        final valid = _formKey.currentState!.validate();
+        if (!valid || errors.isNotEmpty) {
+          _occasionKey.currentState?.expandColorsPanel();
+          setState(() => _showErrorSummary = true);
+          scrollAdminFormToTop(_scroll);
+          return;
+        }
+        if (_showErrorSummary) setState(() => _showErrorSummary = false);
         final collected = collect();
         final diff = buildFeaturesSaveDiffRows(
           _savedBaseline,
@@ -268,6 +312,8 @@ class AppearanceEditorState extends State<AppearanceEditor>
     setState(() {
       _f = _savedBaseline;
       _resetGen++;
+      _occasionKey = GlobalKey<OccasionThemeEditorState>();
+      _showErrorSummary = false;
       _dirty = false;
     });
     widget.onClean?.call();
@@ -311,6 +357,7 @@ class AppearanceEditorState extends State<AppearanceEditor>
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
+    final summaryErrors = _showErrorSummary ? _collectErrors(context) : const <AdminFormErrorItem>[];
     return UnsavedGuard(
       dirty: _dirty,
       handlePop: false,
@@ -331,8 +378,12 @@ class AppearanceEditorState extends State<AppearanceEditor>
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 820),
               child: ListView(
+                controller: _scroll,
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
                 children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                   AdminScreenHeader(
                     title: context.tr('appearanceTitle'),
                     help: context.tr('help_appearance'),
@@ -373,15 +424,24 @@ class AppearanceEditorState extends State<AppearanceEditor>
                       onRestore: _draftHelper.restorePending,
                       onDiscard: _draftHelper.discardPending,
                     ),
+                  if (summaryErrors.isNotEmpty)
+                    AdminErrorSummaryBanner(
+                      errors: summaryErrors,
+                      onSelect: _jumpToError,
+                    ),
                   _card(
                     context.tr('themeColor'),
                     Icons.palette_outlined,
                     [
-                      OccasionThemeEditor(
+                      KeyedSubtree(
                         key: ValueKey('theme-editor-$_resetGen'),
-                        value: _f,
-                        onChanged: (edit) => _set(edit(_f)),
-                        activeSeasonKeys: widget.activeSeasonKeys,
+                        child: OccasionThemeEditor(
+                          key: _occasionKey,
+                          value: _f,
+                          onChanged: (edit) => _set(edit(_f)),
+                          activeSeasonKeys: widget.activeSeasonKeys,
+                          onValidationChanged: _onOccasionValidationChanged,
+                        ),
                       ),
                       AdminStateSwitch(
                         key: const ValueKey('features-heroSeasonTint'),
@@ -431,6 +491,8 @@ class AppearanceEditorState extends State<AppearanceEditor>
                         ),
                     ],
                     hint: context.tr('imageDisplayHint'),
+                  ),
+                    ],
                   ),
                 ],
               ),

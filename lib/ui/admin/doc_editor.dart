@@ -52,6 +52,7 @@ import 'admin_draft_store.dart';
 import 'admin_schedule_boundaries.dart' show SeasonPresetBoundaryTimer;
 import 'admin_schema.dart';
 import 'admin_strings.dart';
+import 'admin_validation_feedback.dart';
 import 'admin_validators.dart';
 import 'admin_visibility_ui.dart';
 import 'alert_editor_helpers.dart';
@@ -2556,70 +2557,21 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Widget _errorSummaryCard(BuildContext context, List<_FieldErrorEntry> errors) {
-    final n = errors.length;
-    final title = switch (n) {
-      1 => context.tr('errSummaryOne'),
-      2 => context.tr('errSummaryTwo'),
-      >= 3 && <= 10 => context.tr('errSummaryFew', {'n': '$n'}),
-      _ => context.tr('errSummaryMany', {'n': '$n'}),
-    };
-    return Semantics(
-      liveRegion: true,
-      child: Card(
-        key: const Key('editor-error-summary'),
-        color: context.pal.alert.withValues(alpha: 0.08),
-        margin: const EdgeInsets.only(bottom: 14),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: context.pal.alert.withValues(alpha: 0.5)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.error_outline, color: context.pal.alert, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              for (final e in errors)
-                InkWell(
-                  key: ValueKey('error-summary-${e.id}'),
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => _focusErrorEntry(e),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                    child: Row(
-                      children: [
-                        Icon(Icons.arrow_forward_rounded, size: 16, color: context.pal.alert),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            e.label,
-                            style: TextStyle(
-                              color: context.pal.ink,
-                              fontWeight: FontWeight.w600,
-                              decoration: TextDecoration.underline,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
+    final byId = <String, _FieldErrorEntry>{for (final e in errors) e.id: e};
+    return AdminErrorSummaryBanner(
+      errors: [
+        for (final e in errors)
+          AdminFormErrorItem(
+            id: e.id,
+            label: e.label,
+            targetKey: e.fieldKey,
+            focusNode: e.focusNode,
           ),
-        ),
-      ),
+      ],
+      onSelect: (item) {
+        final entry = byId[item.id];
+        if (entry != null) _focusErrorEntry(entry);
+      },
     );
   }
 
@@ -5201,6 +5153,33 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  bool _collapsibleRowHasError(FieldDef f, _Row r, int i, List<_Row> rows) {
+    final rowMap = {for (final e in r.text.entries) e.key: e.value.text};
+    for (final sf in f.subFields) {
+      if (!_isShown(sf, r.values)) continue;
+      if (sf.type == FieldType.choice) {
+        if (sf.required && (r.values[sf.key] == null || '${r.values[sf.key]}'.isEmpty)) return true;
+      } else if (sf.type == FieldType.image) {
+        if (_blockSubFieldError(f, sf, r) != null) return true;
+      } else if (sf.type != FieldType.boolean && sf.type != FieldType.imageList) {
+        final rc = r.text[sf.key];
+        if (rc != null && validateFieldValue(sf, rc.text) != null) return true;
+        if (f.rowRequireAnyOf.isNotEmpty && f.rowRequireAnyOf.first == sf.key && validateRowAnyOf(f, rowMap) != null) {
+          return true;
+        }
+        if (f.rowNotBefore?.key == sf.key && validateRowOrder(f, rowMap) != null) return true;
+        if (f.rowUniqueKey == sf.key &&
+            validateRowUnique(f, [for (final x in rows) x.text[sf.key]?.text ?? ''], i) != null) {
+          return true;
+        }
+        if (_blockSubFieldError(f, sf, r) != null || _methodSubFieldError(f, sf, r) != null) return true;
+      }
+    }
+    if (f.key == 'blocks' && r.values['type'] == BlockTypes.list && _listIssuesForRow(r).isNotEmpty) return true;
+    if (f.key == 'blocks' && r.values['type'] == BlockTypes.details && _detailsIssuesForRow(r).isNotEmpty) return true;
+    return false;
+  }
+
   Widget _objectList(FieldDef f) {
     if (f.key == 'faqs') return _faqListEditor(f);
     final rows = _rows[f.key]!;
@@ -5209,111 +5188,121 @@ class DocEditorState extends State<DocEditor> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (var i = 0; i < rows.length; i++)
           if (f.collapsibleRows && _expandedRow[f.key] != i)
-            Card(
-              key: ObjectKey(rows[i]),
-              color: context.pal.background,
-              margin: const EdgeInsets.only(bottom: 8),
-              shape: f.key == 'methods' && _methodRowErrorText(context, rows[i], i) != null
-                  ? RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(color: context.pal.alert),
-                    )
-                  : null,
-              child: InkWell(
-                onTap: () => setState(() => _expandedRow[f.key] = i),
-                borderRadius: BorderRadius.circular(12),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            '${i + 1}.',
-                            style: TextStyle(fontWeight: FontWeight.bold, color: context.pal.muted),
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: context.pal.surfaceAlt,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                choiceLabel(context, _collapsibleRowType(f, rows[i])),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12, color: context.pal.primary, fontWeight: FontWeight.w600),
+            Builder(builder: (context) {
+              final methodErr = f.key == 'methods' ? _methodRowErrorText(context, rows[i], i) : null;
+              final rowHasError = methodErr != null || _collapsibleRowHasError(f, rows[i], i, rows);
+              return Card(
+                key: ObjectKey(rows[i]),
+                color: context.pal.background,
+                margin: const EdgeInsets.only(bottom: 8),
+                shape: rowHasError
+                    ? RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: context.pal.alert),
+                      )
+                    : null,
+                child: InkWell(
+                  onTap: () => setState(() => _expandedRow[f.key] = i),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              '${i + 1}.',
+                              style: TextStyle(fontWeight: FontWeight.bold, color: context.pal.muted),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: context.pal.surfaceAlt,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  choiceLabel(context, _collapsibleRowType(f, rows[i])),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, color: context.pal.primary, fontWeight: FontWeight.w600),
+                                ),
                               ),
                             ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Builder(builder: (context) {
+                                final snippet = f.key == 'methods' ? _methodSnippet(rows[i]) : _blockSnippet(rows[i]);
+                                if (snippet == null) return const SizedBox.shrink();
+                                final isEmpty = snippet.isEmpty;
+                                return Text(
+                                  isEmpty ? context.tr('emptyBlockSnippet') : '· $snippet',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: isEmpty ? context.pal.muted : context.pal.ink,
+                                    fontStyle: isEmpty ? FontStyle.italic : FontStyle.normal,
+                                  ),
+                                );
+                              }),
+                            ),
+                          ],
+                        ),
+                        if (rowHasError)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: AdminPanelErrorBadge(key: ValueKey('collapsed-row-error-${f.key}-$i')),
+                            ),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Builder(builder: (context) {
-                              final snippet = f.key == 'methods' ? _methodSnippet(rows[i]) : _blockSnippet(rows[i]);
-                              if (snippet == null) return const SizedBox.shrink();
-                              final isEmpty = snippet.isEmpty;
-                              return Text(
-                                isEmpty ? context.tr('emptyBlockSnippet') : '· $snippet',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: isEmpty ? context.pal.muted : context.pal.ink,
-                                  fontStyle: isEmpty ? FontStyle.italic : FontStyle.normal,
+                        const SizedBox(height: 4),
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: context.tr('moveUp'),
+                                  icon: const Icon(Icons.arrow_upward, size: 20),
+                                  onPressed: i == 0 ? null : () => _moveObjectRow(f, i, -1),
                                 ),
-                              );
-                            }),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: context.tr('moveUp'),
-                                icon: const Icon(Icons.arrow_upward, size: 20),
-                                onPressed: i == 0 ? null : () => _moveObjectRow(f, i, -1),
-                              ),
-                              IconButton(
-                                tooltip: context.tr('moveDown'),
-                                icon: const Icon(Icons.arrow_downward, size: 20),
-                                onPressed: i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
-                              ),
-                            ],
-                          ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: context.tr('remove'),
-                                icon: Icon(Icons.delete_outline, color: context.pal.alert, size: 20),
-                                onPressed: () => _removeObjectRow(f, i),
-                              ),
-                              IconButton(
-                                tooltip: context.tr(f.key == 'methods' ? 'expandMethod' : 'expandBlock'),
-                                icon: const Icon(Icons.expand_more, size: 20),
-                                onPressed: () => setState(() => _expandedRow[f.key] = i),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      if (f.key == 'methods')
-                        if (_methodRowErrorText(context, rows[i], i) case final String err)
-                          _collapsedMethodErrorBanner(context, i, err),
-                    ],
+                                IconButton(
+                                  tooltip: context.tr('moveDown'),
+                                  icon: const Icon(Icons.arrow_downward, size: 20),
+                                  onPressed: i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: context.tr('remove'),
+                                  icon: Icon(Icons.delete_outline, color: context.pal.alert, size: 20),
+                                  onPressed: () => _removeObjectRow(f, i),
+                                ),
+                                IconButton(
+                                  tooltip: context.tr(f.key == 'methods' ? 'expandMethod' : 'expandBlock'),
+                                  icon: const Icon(Icons.expand_more, size: 20),
+                                  onPressed: () => setState(() => _expandedRow[f.key] = i),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        if (methodErr != null) _collapsedMethodErrorBanner(context, i, methodErr),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            )
+              );
+            })
           else
             Card(
               key: ObjectKey(rows[i]),

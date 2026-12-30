@@ -32,6 +32,7 @@ import 'admin_env_guard.dart';
 import 'admin_form_draft.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
+import 'admin_validation_feedback.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'freshness_stamp.dart';
@@ -220,6 +221,13 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   bool _pushEnabled = false;
   final TextEditingController _vapidCtrl = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+  final ExpansibleController _advancedCtl = ExpansibleController();
+  final Map<NotifyType, ExpansibleController> _typeTileCtl = {
+    for (final t in NotifyType.values) t: ExpansibleController(),
+  };
+  final Map<String, GlobalKey> _settingsFieldKeys = {};
+  final Map<String, FocusNode> _settingsFocusNodes = {};
   final Set<NotifyType> _offeredTypes = Set.of(NotifyType.values);
   final Set<int> _reminderLeads = Set.of(PushSettings.defaultReminderLeads);
   int _reminderDefaultLead = 60;
@@ -515,6 +523,14 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   @override
   void dispose() {
+    _scroll.dispose();
+    _advancedCtl.dispose();
+    for (final ctl in _typeTileCtl.values) {
+      ctl.dispose();
+    }
+    for (final node in _settingsFocusNodes.values) {
+      node.dispose();
+    }
     _draftHelper.dispose();
     _actionGuard.removeListener(_onGuardChanged);
     _actionGuard.dispose();
@@ -609,6 +625,101 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     };
   }
 
+  GlobalKey _settingsFieldKey(String id) => _settingsFieldKeys.putIfAbsent(id, GlobalKey.new);
+
+  FocusNode _settingsFocusNode(String id) => _settingsFocusNodes.putIfAbsent(id, FocusNode.new);
+
+  void _expandTypeTile(NotifyType type) {
+    final ctl = _typeTileCtl[type];
+    if (ctl != null && !ctl.isExpanded) ctl.expand();
+  }
+
+  void _expandAdvancedTile() {
+    if (!_advancedCtl.isExpanded) _advancedCtl.expand();
+  }
+
+  bool _typeHasError(NotifyType type) {
+    final c = _typeCtrls[type];
+    if (c == null) return false;
+    final timeText = _normNumText(c['time']!.text);
+    if (!isValidHm(timeText)) return true;
+    if (type == NotifyType.seasons && isWorkerQuietHours(timeText)) return true;
+    for (final k in const ['titleAr', 'titleEn', 'bodyAr', 'bodyEn']) {
+      final t = c[k]!.text;
+      if (unknownPlaceholders(type.name, t).isNotEmpty || t.contains('\u001f') || t.contains('\u001e')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  String _tplFieldLabel(BuildContext context, String fieldKey) => switch (fieldKey) {
+        'titleAr' => context.tr('nm_tplTitleAr'),
+        'bodyAr' => context.tr('nm_tplBodyAr'),
+        'titleEn' => context.tr('nm_tplTitleEn'),
+        'bodyEn' => context.tr('nm_tplBodyEn'),
+        _ => fieldKey,
+      };
+
+  List<AdminFormErrorItem> _collectSettingsErrors(BuildContext context) {
+    final out = <AdminFormErrorItem>[];
+    for (final type in NotifyType.values) {
+      final c = _typeCtrls[type];
+      if (c == null) continue;
+      final typeLabel = context.pick(type.labelAr, type.labelEn);
+      final timeText = _normNumText(c['time']!.text);
+      if (!isValidHm(timeText) || (type == NotifyType.seasons && isWorkerQuietHours(timeText))) {
+        final id = 'notify-${type.name}-time';
+        out.add(AdminFormErrorItem(
+          id: id,
+          label: '$typeLabel — ${context.tr('nm_pickTime')}',
+          targetKey: _settingsFieldKey(id),
+          onReveal: () => _expandTypeTile(type),
+        ));
+      }
+      for (final k in const ['titleAr', 'bodyAr', 'titleEn', 'bodyEn']) {
+        final t = c[k]!.text;
+        if (unknownPlaceholders(type.name, t).isEmpty && !t.contains('\u001f') && !t.contains('\u001e')) continue;
+        final id = 'notify-${type.name}-$k';
+        out.add(AdminFormErrorItem(
+          id: id,
+          label: '$typeLabel — ${_tplFieldLabel(context, k)}',
+          targetKey: _settingsFieldKey(id),
+          focusNode: _settingsFocusNode(id),
+          onReveal: () {
+            if (k.endsWith('En') && !_englishTemplatesRevealed.contains(type)) {
+              setState(() => _englishTemplatesRevealed.add(type));
+            }
+            _expandTypeTile(type);
+          },
+        ));
+      }
+    }
+    if (widget.showTechnical && !isValidVapidKey(_vapidCtrl.text.trim())) {
+      out.add(AdminFormErrorItem(
+        id: 'vapid',
+        label: '${context.tr('nm_advanced')} — ${context.tr('nm_vapidLabel')}',
+        targetKey: _settingsFieldKey('vapid'),
+        focusNode: _settingsFocusNode('vapid'),
+        onReveal: _expandAdvancedTile,
+      ));
+    }
+    return out;
+  }
+
+  void _expandInvalidTiles() {
+    for (final type in NotifyType.values) {
+      if (_hasTemplate(type) && _typeHasError(type)) _expandTypeTile(type);
+    }
+    if (widget.showTechnical && !isValidVapidKey(_vapidCtrl.text.trim())) {
+      _expandAdvancedTile();
+    }
+  }
+
+  void _jumpToSettingsError(AdminFormErrorItem item) {
+    jumpToAdminFormError(item, isMounted: () => mounted);
+  }
+
   /// First problem in the settings form (l10n key), or null.
   String? _settingsProblem() {
     if (widget.showTechnical && !isValidVapidKey(_vapidCtrl.text.trim())) return 'nm_errVapid';
@@ -630,8 +741,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     await _actionGuard.runExclusive(() async {
       final problem = _settingsProblem();
       if (problem != null) {
+        _expandInvalidTiles();
         setState(() => _showErrors = true);
         _snack(context.tr(problem), error: true);
+        scrollAdminFormToTop(_scroll);
         return;
       }
       final currentPush = _collectPushMap();
@@ -1350,6 +1463,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             final notifLoading = notifSnap.connectionState == ConnectionState.waiting && !notifSnap.hasData;
             if (!notifLoading && !_saving) _shownNotifications = notifSnap.data;
             _schedule = NotifySchedule.fromDoc(notifSnap.data?.data);
+            final summaryErrors = _showErrors ? _collectSettingsErrors(context) : const <AdminFormErrorItem>[];
             return UnsavedGuard(
               dirty: _dirty || _isDraftDirty,
               handlePop: false,
@@ -1382,6 +1496,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                           constraints: const BoxConstraints(maxWidth: 760),
                           child: SingleChildScrollView(
                             key: const ValueKey('notifications-admin-list'),
+                            controller: _scroll,
                             padding: const EdgeInsets.fromLTRB(12, 16, 12, 40),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1390,6 +1505,11 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                                   const NonProdAdminBanner(scopedToNotifications: true),
                                   const SizedBox(height: 12),
                                 ],
+                                if (summaryErrors.isNotEmpty)
+                                  AdminErrorSummaryBanner(
+                                    errors: summaryErrors,
+                                    onSelect: _jumpToSettingsError,
+                                  ),
                                 _statusCard(context, loading: notifLoading),
                                 const SizedBox(height: 16),
                                 _scheduledSection(context, loading: notifLoading),
@@ -2237,10 +2357,20 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
             child: ExpansionTile(
               key: ValueKey('customize-${type.name}'),
+              controller: _typeTileCtl[type],
+              maintainState: true,
               tilePadding: const EdgeInsetsDirectional.only(start: 16, end: 12),
               childrenPadding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 12),
-              title: Text(context.tr(_timedTypes.contains(type) ? 'nm_customizeTimeText' : 'nm_customizeText'),
-                  style: TextStyle(fontSize: 13.5, color: context.pal.primary, fontWeight: FontWeight.w600)),
+              title: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(context.tr(_timedTypes.contains(type) ? 'nm_customizeTimeText' : 'nm_customizeText'),
+                      style: TextStyle(fontSize: 13.5, color: context.pal.primary, fontWeight: FontWeight.w600)),
+                  if (_typeHasError(type)) AdminPanelErrorBadge(key: ValueKey('notify-error-badge-${type.name}')),
+                ],
+              ),
               children: [_typeEditor(context, type)],
             ),
           ),
@@ -2265,7 +2395,12 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     if (hasUnknown) _englishTemplatesRevealed.add(type);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (_timedTypes.contains(type)) ...[
-        Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Wrap(
+          key: _settingsFieldKey('notify-${type.name}-time'),
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
           OutlinedButton.icon(
             key: ValueKey('time-${type.name}'),
             icon: const Icon(Icons.access_time, size: 18),
@@ -2316,11 +2451,11 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           ),
         ),
       ],
-      _templateField(context, type, ctrls['titleAr']!, context.tr('nm_tplTitleAr'), 120),
-      _templateField(context, type, ctrls['bodyAr']!, context.tr('nm_tplBodyAr'), 300, multiline: true),
+      _templateField(context, type, 'titleAr', ctrls['titleAr']!, context.tr('nm_tplTitleAr'), 120),
+      _templateField(context, type, 'bodyAr', ctrls['bodyAr']!, context.tr('nm_tplBodyAr'), 300, multiline: true),
       if (_englishEnabled || _englishTemplatesRevealed.contains(type)) ...[
-        _templateField(context, type, ctrls['titleEn']!, context.tr('nm_tplTitleEn'), 120, ltr: true),
-        _templateField(context, type, ctrls['bodyEn']!, context.tr('nm_tplBodyEn'), 300, multiline: true, ltr: true),
+        _templateField(context, type, 'titleEn', ctrls['titleEn']!, context.tr('nm_tplTitleEn'), 120, ltr: true),
+        _templateField(context, type, 'bodyEn', ctrls['bodyEn']!, context.tr('nm_tplBodyEn'), 300, multiline: true, ltr: true),
       ],
       _templateSample(context, type),
       Align(
@@ -2349,52 +2484,58 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     ]);
   }
 
-  Widget _templateField(BuildContext context, NotifyType type, TextEditingController c, String label, int max,
+  Widget _templateField(
+      BuildContext context, NotifyType type, String fieldKey, TextEditingController c, String label, int max,
       {bool multiline = false, bool ltr = false}) {
     final placeholders = NotifyTypeSpec.builtInDefaults[type]!.allowedPlaceholders;
     final unknown = unknownPlaceholders(type.name, c.text);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        TextField(
-          controller: c,
-          maxLength: max,
-          minLines: multiline ? 2 : 1,
-          maxLines: multiline ? 4 : 1,
-          textDirection: ltr ? TextDirection.ltr : null,
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            labelText: label,
-            helperText: context.tr('nm_tplEmptyHint'),
-            errorText: unknown.isEmpty ? null : context.tr('nm_errUnknownPh', {'ph': unknown.join('، ')}),
-            errorMaxLines: 3,
+    final errorId = 'notify-${type.name}-$fieldKey';
+    return KeyedSubtree(
+      key: _settingsFieldKey(errorId),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(
+            controller: c,
+            focusNode: _settingsFocusNode(errorId),
+            maxLength: max,
+            minLines: multiline ? 2 : 1,
+            maxLines: multiline ? 4 : 1,
+            textDirection: ltr ? TextDirection.ltr : null,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: label,
+              helperText: context.tr('nm_tplEmptyHint'),
+              errorText: unknown.isEmpty ? null : context.tr('nm_errUnknownPh', {'ph': unknown.join('، ')}),
+              errorMaxLines: 3,
+            ),
           ),
-        ),
-        if (placeholders.isNotEmpty)
-          Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text(context.tr('nm_insert'), style: TextStyle(fontSize: 12, color: context.pal.muted)),
-            for (final ph in placeholders)
-              ActionChip(
-                key: ValueKey('ph-${type.name}-$ph'),
-                avatar: Icon(Icons.add, size: 14, color: context.pal.primary),
-                label: Text(context.pick(placeholderLabel(ph).$1, placeholderLabel(ph).$2), style: const TextStyle(fontSize: 12)),
-                tooltip: ph,
-                onPressed: () {
-                  final text = c.text;
-                  final sel = c.selection;
-                  if (sel.isValid && sel.start >= 0) {
-                    c.value = TextEditingValue(
-                      text: text.replaceRange(sel.start, sel.end, ph),
-                      selection: TextSelection.collapsed(offset: sel.start + ph.length),
-                    );
-                  } else {
-                    c.text = '$text$ph';
-                  }
-                  setState(() {});
-                },
-              ),
-          ]),
-      ]),
+          if (placeholders.isNotEmpty)
+            Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(context.tr('nm_insert'), style: TextStyle(fontSize: 12, color: context.pal.muted)),
+              for (final ph in placeholders)
+                ActionChip(
+                  key: ValueKey('ph-${type.name}-$ph'),
+                  avatar: Icon(Icons.add, size: 14, color: context.pal.primary),
+                  label: Text(context.pick(placeholderLabel(ph).$1, placeholderLabel(ph).$2), style: const TextStyle(fontSize: 12)),
+                  tooltip: ph,
+                  onPressed: () {
+                    final text = c.text;
+                    final sel = c.selection;
+                    if (sel.isValid && sel.start >= 0) {
+                      c.value = TextEditingValue(
+                        text: text.replaceRange(sel.start, sel.end, ph),
+                        selection: TextSelection.collapsed(offset: sel.start + ph.length),
+                      );
+                    } else {
+                      c.text = '$text$ph';
+                    }
+                    setState(() {});
+                  },
+                ),
+            ]),
+        ]),
+      ),
     );
   }
 
@@ -2578,26 +2719,40 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
+          controller: _advancedCtl,
+          maintainState: true,
           initiallyExpanded: bad && _showErrors,
           leading: Icon(Icons.settings_outlined, color: context.pal.muted),
-          title: Text(context.tr('nm_advanced'), style: const TextStyle(fontWeight: FontWeight.bold)),
+          title: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(context.tr('nm_advanced'), style: const TextStyle(fontWeight: FontWeight.bold)),
+              if (bad) const AdminPanelErrorBadge(key: ValueKey('notify-error-badge-advanced')),
+            ],
+          ),
           subtitle: Text(context.tr('nm_advancedHint'), style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           children: [
-            TextField(
-              key: const ValueKey('vapid'),
-              controller: _vapidCtrl,
-              textDirection: TextDirection.ltr,
-              onChanged: (_) {
-                setState(() {});
-                _markDirty();
-              },
-              decoration: InputDecoration(
-                labelText: context.tr('nm_vapidLabel'),
-                helperText: context.tr('nm_vapidHint'),
-                helperMaxLines: 4,
-                errorText: bad ? context.tr('nm_errVapid') : null,
-                errorMaxLines: 3,
+            KeyedSubtree(
+              key: _settingsFieldKey('vapid'),
+              child: TextField(
+                key: const ValueKey('vapid'),
+                controller: _vapidCtrl,
+                focusNode: _settingsFocusNode('vapid'),
+                textDirection: TextDirection.ltr,
+                onChanged: (_) {
+                  setState(() {});
+                  _markDirty();
+                },
+                decoration: InputDecoration(
+                  labelText: context.tr('nm_vapidLabel'),
+                  helperText: context.tr('nm_vapidHint'),
+                  helperMaxLines: 4,
+                  errorText: bad ? context.tr('nm_errVapid') : null,
+                  errorMaxLines: 3,
+                ),
               ),
             ),
           ],
