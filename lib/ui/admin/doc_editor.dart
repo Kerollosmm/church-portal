@@ -1914,7 +1914,7 @@ class DocEditorState extends State<DocEditor> {
         action: SnackBarAction(
           label: context.tr('undo'),
           onPressed: () {
-            if (disposed || !mounted || _saving) return;
+            if (disposed || !mounted || _saving || _reverting) return;
             restored = true;
             if (identical(_pendingUndoDispose, disposeOnce)) _pendingUndoDispose = null;
             onUndo();
