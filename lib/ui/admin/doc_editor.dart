@@ -1696,8 +1696,7 @@ class DocEditorState extends State<DocEditor> {
         case FieldType.multiline:
           out[f.key] = _text[f.key]!.text.trim();
         case FieldType.url:
-          final rawUrl = _text[f.key]!.text.trim();
-          out[f.key] = f.allowMediaPath ? normalizeMediaUrlForStorage(rawUrl) : rawUrl;
+          out[f.key] = parseFieldValue(f, _text[f.key]!.text);
         case FieldType.time:
           final cur = _text[f.key]!.text.trim();
           final rawInitial = _rawInitialTimeText[f.key];
@@ -6290,6 +6289,7 @@ class _Row {
           : switch (f.type) {
               FieldType.boolean || FieldType.choice => values[f.key],
               FieldType.phone => normalizePhoneInput(text[f.key]!.text.trim()),
+              FieldType.url => parseFieldValue(f, text[f.key]!.text),
               FieldType.time => parseFieldValue(f, text[f.key]!.text),
               FieldType.date => () {
                   final raw = normalizeDigits(stripBidiMarks(text[f.key]!.text)).trim();
