@@ -121,9 +121,7 @@ class _NearestFutureBoundary {
   bool _isPresetRelevant(SeasonPreset preset) {
     if (collectionName == 'seasons') return true;
     if (!preset.has(PresetOption.hideMeetings)) return false;
-    return collectionName == 'meetings' ||
-        collectionName == 'pages' ||
-        collectionName == 'categories';
+    return const {'meetings', 'pages', 'categories'}.contains(collectionName);
   }
 
   void addSeasonPreset(SeasonPreset? preset) {
@@ -159,15 +157,10 @@ const Duration _maxPresetBoundaryDelay = Duration(hours: 24);
 /// of [preset] relative to [nowUtc], or `null` when none remains.
 DateTime? nextSeasonPresetBoundaryUtc(SeasonPreset? preset, DateTime nowUtc) {
   if (preset == null) return null;
-  DateTime? nearest;
-  for (final dt in [preset.startsAt, preset.endsAt]) {
-    if (dt == null) continue;
-    final utc = dt.toUtc();
-    if (utc.isAfter(nowUtc) && (nearest == null || utc.isBefore(nearest))) {
-      nearest = utc;
-    }
-  }
-  return nearest;
+  final boundary = _NearestFutureBoundary('', nowUtc);
+  boundary.addAfter(preset.startsAt);
+  boundary.addAfter(preset.endsAt);
+  return boundary.nearest;
 }
 
 /// Schedules a one-shot [Timer] for the next [SeasonPreset] start/end
@@ -181,6 +174,12 @@ class SeasonPresetBoundaryTimer {
   DateTime? _targetUtc;
   bool _capped = false;
 
+  bool _isAlreadyScheduled(DateTime nextUtc, bool isCapped) {
+    if (_timer == null) return false;
+    if (_targetUtc != nextUtc) return false;
+    return _capped == isCapped;
+  }
+
   void sync(SeasonPreset? preset, DateTime nowUtc) {
     final nextUtc = nextSeasonPresetBoundaryUtc(preset, nowUtc);
     if (nextUtc == null) {
@@ -192,9 +191,7 @@ class SeasonPresetBoundaryTimer {
         rawDelay < const Duration(seconds: 1) ? const Duration(seconds: 1) : rawDelay;
     final isCapped = clampedDelay > _maxPresetBoundaryDelay;
     final delay = isCapped ? _maxPresetBoundaryDelay : clampedDelay;
-    if (_timer != null && _targetUtc == nextUtc && _capped == isCapped) {
-      return;
-    }
+    if (_isAlreadyScheduled(nextUtc, isCapped)) return;
     cancel();
     _targetUtc = nextUtc;
     _capped = isCapped;

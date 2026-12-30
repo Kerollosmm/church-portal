@@ -17,21 +17,29 @@ final _presetStart = CairoTime.at(2026, 4, 5, 0).toUtc();
 final _presetEnd = CairoTime.at(2026, 4, 12, 23 * 60).toUtc();
 final _duringPreset = CairoTime.at(2026, 4, 7, 12 * 60).toUtc();
 
-Map<String, dynamic> _stagedPresetFeaturesMap() => {
-      'sections': {Sections.meetings: true},
-      'seasonPreset': {
-        'seasonId': 'hw-2026',
-        'seasonKey': 'holy_week',
-        'appliedAt': _presetStart.subtract(const Duration(days: 1)),
-        'startsAt': _presetStart,
-        'endsAt': _presetEnd,
-        'options': const [PresetOption.hideMeetings],
-        'previous': const {'seasonActive': false},
-        'staged': const {'liveUrl': ''},
-      },
-    };
+Map<String, dynamic> _presetFeaturesMap({
+  DateTime? start,
+  DateTime? end,
+  String seasonId = 'hw-2026',
+}) {
+  final s = start ?? _presetStart;
+  final e = end ?? _presetEnd;
+  return {
+    'sections': {Sections.meetings: true},
+    'seasonPreset': {
+      'seasonId': seasonId,
+      'seasonKey': 'holy_week',
+      'appliedAt': s.subtract(const Duration(minutes: 1)),
+      'startsAt': s,
+      'endsAt': e,
+      'options': const [PresetOption.hideMeetings],
+      'previous': const {'seasonActive': false},
+      'staged': const {'liveUrl': ''},
+    },
+  };
+}
 
-FeatureSettings _stagedPresetFeatures() => FeatureSettings.fromMap(_stagedPresetFeaturesMap());
+FeatureSettings _stagedPresetFeatures() => FeatureSettings.fromMap(_presetFeaturesMap());
 
 CollectionDef _def(String name) => adminCollections.firstWhere((c) => c.name == name);
 
@@ -46,7 +54,7 @@ void _testMeetingsPresetListBadge() {
       (tester) async {
     _setPhoneViewport(tester);
     final repo = TestAdminBackend(
-      initialDocs: {'settings/features': _stagedPresetFeaturesMap()},
+      initialDocs: {'settings/features': _presetFeaturesMap()},
       initialCollections: {
         'meetings': [
           const AdminDoc('m1', {
@@ -377,20 +385,6 @@ void _testDisabledBuiltInSectionPageRow() {
   });
 }
 
-Map<String, dynamic> _shortPresetFeaturesMap(DateTime start, DateTime end) => {
-      'sections': {Sections.meetings: true},
-      'seasonPreset': {
-        'seasonId': 'hw-short',
-        'seasonKey': 'holy_week',
-        'appliedAt': start.subtract(const Duration(minutes: 1)),
-        'startsAt': start,
-        'endsAt': end,
-        'options': const [PresetOption.hideMeetings],
-        'previous': const {'seasonActive': false},
-        'staged': const {'liveUrl': ''},
-      },
-    };
-
 void _testFeaturesEditorPresetBoundaries() {
   testWidgets('FeaturesEditor updates seasonal notice at preset start and end without marking dirty', (tester) async {
     _setPhoneViewport(tester);
@@ -398,7 +392,7 @@ void _testFeaturesEditorPresetBoundaries() {
     final end = start.add(const Duration(seconds: 15));
     var clock = start.subtract(const Duration(seconds: 5));
     final editorKey = GlobalKey<FeaturesEditorState>();
-    final initial = FeatureSettings.fromMap(_shortPresetFeaturesMap(start, end));
+    final initial = FeatureSettings.fromMap(_presetFeaturesMap(start: start, end: end, seasonId: 'hw-short'));
 
     await tester.pumpWidget(adminTestApp(
       Scaffold(body: FeaturesEditor(key: editorKey, initial: initial, now: () => clock, onSave: (_) async {})),
@@ -431,7 +425,9 @@ void _testDocEditorPresetBoundaries() {
     final start = CairoTime.at(2026, 4, 5, 12 * 60).add(const Duration(seconds: 5)).toUtc();
     final end = start.add(const Duration(seconds: 15));
     var clock = start.subtract(const Duration(seconds: 5));
-    final repo = TestAdminBackend(initialDocs: {'settings/features': _shortPresetFeaturesMap(start, end)});
+    final repo = TestAdminBackend(
+      initialDocs: {'settings/features': _presetFeaturesMap(start: start, end: end, seasonId: 'hw-short')},
+    );
     final meetingsDef = _def('meetings');
 
     await tester.pumpWidget(adminTestApp(

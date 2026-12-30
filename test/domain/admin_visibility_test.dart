@@ -24,46 +24,63 @@ FeatureSettings _stagedHideMeetings({
     );
 
 void _testScheduledValidity() {
-  test('isScheduledAdminDoc detects future validFrom for regular liturgies and weekly meetings in Cairo time', () {
-    // 2026-04-24 is EET (+02:00); 2026-04-24 23:30 Cairo is 21:30 UTC (still April 24 in Cairo).
-    final beforeMidnightCairo = CairoTime.at(2026, 4, 24, 23 * 60 + 30);
-    // 2026-04-25 00:00 Cairo (DST spring-forward day, EEST +03:00).
-    final onStartDayCairo = CairoTime.at(2026, 4, 25, 0);
+  // 2026-04-24 is EET (+02:00); 2026-04-24 23:30 Cairo is 21:30 UTC (still April 24 in Cairo).
+  final beforeMidnightCairo = CairoTime.at(2026, 4, 24, 23 * 60 + 30);
+  // 2026-04-25 00:00 Cairo (DST spring-forward day, EEST +03:00).
+  final onStartDayCairo = CairoTime.at(2026, 4, 25, 0);
 
+  test('isScheduledAdminDoc detects future validFrom for regular liturgies in Cairo time', () {
     final liturgy = {'weekday': 6, 'validFrom': '2026-04-25', 'visible': true};
-    final meeting = {'weekday': 5, 'validFrom': '2026-04-25', 'visible': true};
     final seasonalLiturgy = {'weekday': 6, 'seasonKey': 'holy_week', 'validFrom': '2026-04-25'};
 
     expect(isScheduledAdminDoc('liturgies', liturgy, beforeMidnightCairo), isTrue);
     expect(isScheduledAdminDoc('liturgies', liturgy, onStartDayCairo), isFalse);
+    expect(isScheduledAdminDoc('liturgies', seasonalLiturgy, beforeMidnightCairo), isFalse);
+  });
+
+  test('isScheduledAdminDoc detects future validFrom for weekly meetings in Cairo time', () {
+    final meeting = {'weekday': 5, 'validFrom': '2026-04-25', 'visible': true};
+
     expect(isScheduledAdminDoc('meetings', meeting, beforeMidnightCairo), isTrue);
     expect(isScheduledAdminDoc('meetings', meeting, onStartDayCairo), isFalse);
-    expect(isScheduledAdminDoc('liturgies', seasonalLiturgy, beforeMidnightCairo), isFalse);
   });
 }
 
-void _testParentVisibilityStates() {
-  test('evaluateAdminVisibility reports hiddenBySeasonPreset while staged preset hides meetings', () {
-    final start = CairoTime.at(2026, 4, 5, 0).toUtc();
-    final end = CairoTime.at(2026, 4, 12, 23 * 60).toUtc();
-    final features = _stagedHideMeetings(start: start, end: end);
-    final doc = {'weekday': 5, 'visible': true};
+void _testSeasonPresetVisibility() {
+  final start = CairoTime.at(2026, 4, 5, 0).toUtc();
+  final end = CairoTime.at(2026, 4, 12, 23 * 60).toUtc();
 
+  test('evaluateAdminVisibility reports hiddenBySeasonPreset while staged preset hides meetings', () {
+    final features = _stagedHideMeetings(start: start, end: end);
+    final during = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: 'meetings',
+        data: const {'weekday': 5, 'visible': true},
+        features: features,
+        now: start.add(const Duration(hours: 1)),
+      ),
+    );
+
+    expect(during.state, AdminEffectiveVisibility.hiddenBySeasonPreset);
+    expect(during.parentBlocker, AdminEffectiveVisibility.hiddenBySeasonPreset);
+  });
+
+  test('evaluateAdminVisibility reports live before and after staged hideMeetings preset window', () {
+    final features = _stagedHideMeetings(start: start, end: end);
+    const doc = {'weekday': 5, 'visible': true};
     final before = evaluateAdminVisibility(
       AdminVisibilityInput(collection: 'meetings', data: doc, features: features, now: start.subtract(const Duration(hours: 1))),
-    );
-    final during = evaluateAdminVisibility(
-      AdminVisibilityInput(collection: 'meetings', data: doc, features: features, now: start.add(const Duration(hours: 1))),
     );
     final after = evaluateAdminVisibility(
       AdminVisibilityInput(collection: 'meetings', data: doc, features: features, now: end.add(const Duration(minutes: 1))),
     );
 
     expect(before.state, AdminEffectiveVisibility.live);
-    expect(during.state, AdminEffectiveVisibility.hiddenBySeasonPreset);
-    expect(during.parentBlocker, AdminEffectiveVisibility.hiddenBySeasonPreset);
     expect(after.state, AdminEffectiveVisibility.live);
   });
+}
+
+void _testManualSectionAndCategoryVisibility() {
 
   test('evaluateAdminVisibility reports hiddenBySection when section is manually disabled', () {
     final now = CairoTime.at(2026, 5, 1, 12 * 60);
@@ -106,18 +123,23 @@ void _testParentVisibilityStates() {
 }
 
 void _testItemPrecedence() {
-  test('item-level hidden, inactiveAlert, expired, and scheduled states preserve parentBlocker metadata', () {
-    final now = CairoTime.at(2026, 5, 10, 12 * 60);
-    final offFeatures = const FeatureSettings(sections: {Sections.alerts: false});
+  final now = CairoTime.at(2026, 5, 10, 12 * 60);
 
+  test('hidden item preserves parentBlocker metadata when section is off', () {
     final hiddenItem = evaluateAdminVisibility(
       AdminVisibilityInput(
         collection: 'alerts',
         data: const {'active': true, 'visible': false},
-        features: offFeatures,
+        features: const FeatureSettings(sections: {Sections.alerts: false}),
         now: now,
       ),
     );
+
+    expect(hiddenItem.state, AdminEffectiveVisibility.hiddenByItem);
+    expect(hiddenItem.parentBlocker, AdminEffectiveVisibility.hiddenBySection);
+  });
+
+  test('inactiveAlert, expired, and scheduled alert states take precedence over live', () {
     final inactive = evaluateAdminVisibility(
       AdminVisibilityInput(
         collection: 'alerts',
@@ -143,20 +165,27 @@ void _testItemPrecedence() {
       ),
     );
 
-    expect(hiddenItem.state, AdminEffectiveVisibility.hiddenByItem);
-    expect(hiddenItem.parentBlocker, AdminEffectiveVisibility.hiddenBySection);
     expect(inactive.state, AdminEffectiveVisibility.inactiveAlert);
     expect(expired.state, AdminEffectiveVisibility.expired);
     expect(scheduled.state, AdminEffectiveVisibility.scheduled);
   });
+}
 
-  test('inactive season resolves to inactiveSeason instead of live and preserves parentBlocker', () {
-    final now = CairoTime.at(2026, 5, 10, 12 * 60);
-    final doc = const {'nameAr': 'موسم متوقف', 'active': false, 'visible': true};
+void _testInactiveSeasonVisibility() {
+  final now = CairoTime.at(2026, 5, 10, 12 * 60);
+  const doc = {'nameAr': 'موسم متوقف', 'active': false, 'visible': true};
 
+  test('inactive season resolves to inactiveSeason instead of live', () {
     final inactive = evaluateAdminVisibility(
       AdminVisibilityInput(collection: 'seasons', data: doc, features: FeatureSettings.defaults, now: now),
     );
+
+    expect(inactive.state, AdminEffectiveVisibility.inactiveSeason);
+    expect(inactive.isLive, isFalse);
+    expect(inactive.parentBlocker, isNull);
+  });
+
+  test('inactive season preserves hiddenBySection parentBlocker when schedule section is off', () {
     final inactiveWithSectionOff = evaluateAdminVisibility(
       AdminVisibilityInput(
         collection: 'seasons',
@@ -166,27 +195,18 @@ void _testItemPrecedence() {
       ),
     );
 
-    expect(inactive.state, AdminEffectiveVisibility.inactiveSeason);
-    expect(inactive.isLive, isFalse);
-    expect(inactive.parentBlocker, isNull);
     expect(inactiveWithSectionOff.state, AdminEffectiveVisibility.inactiveSeason);
     expect(inactiveWithSectionOff.parentBlocker, AdminEffectiveVisibility.hiddenBySection);
   });
 }
 
-void _testBuiltInMultiSectionPages() {
-  test('section-placed page in built-in /about and /contact follows routeSections any-enabled rule', () {
+void _testBuiltInAboutSectionPage() {
+  test('section-placed page in built-in /about follows routeSections any-enabled rule', () {
     final now = CairoTime.at(2026, 5, 10, 12 * 60);
     const aboutPage = {
       'slug': 'about-note',
       'placement': PagePlacements.section,
       'categoryId': BuiltInSections.about,
-      'visible': true,
-    };
-    const contactPage = {
-      'slug': 'contact-note',
-      'placement': PagePlacements.section,
-      'categoryId': BuiltInSections.contact,
       'visible': true,
     };
     const allAboutOff = FeatureSettings(
@@ -208,12 +228,6 @@ void _testBuiltInMultiSectionPages() {
         Sections.milestones: false,
       },
     );
-    const allContactOff = FeatureSettings(
-      sections: {Sections.contactInfo: false, Sections.socials: false, Sections.contactForm: false},
-    );
-    const oneContactOn = FeatureSettings(
-      sections: {Sections.contactInfo: false, Sections.socials: false, Sections.contactForm: true},
-    );
 
     final aboutBlocked = evaluateAdminVisibility(
       AdminVisibilityInput(collection: 'pages', data: aboutPage, features: allAboutOff, now: now),
@@ -221,6 +235,29 @@ void _testBuiltInMultiSectionPages() {
     final aboutLive = evaluateAdminVisibility(
       AdminVisibilityInput(collection: 'pages', data: aboutPage, features: oneAboutOn, now: now),
     );
+
+    expect(aboutBlocked.state, AdminEffectiveVisibility.hiddenBySection);
+    expect(aboutBlocked.parentBlocker, AdminEffectiveVisibility.hiddenBySection);
+    expect(aboutLive.state, AdminEffectiveVisibility.live);
+  });
+}
+
+void _testBuiltInContactSectionPage() {
+  test('section-placed page in built-in /contact follows routeSections any-enabled rule', () {
+    final now = CairoTime.at(2026, 5, 10, 12 * 60);
+    const contactPage = {
+      'slug': 'contact-note',
+      'placement': PagePlacements.section,
+      'categoryId': BuiltInSections.contact,
+      'visible': true,
+    };
+    const allContactOff = FeatureSettings(
+      sections: {Sections.contactInfo: false, Sections.socials: false, Sections.contactForm: false},
+    );
+    const oneContactOn = FeatureSettings(
+      sections: {Sections.contactInfo: false, Sections.socials: false, Sections.contactForm: true},
+    );
+
     final contactBlocked = evaluateAdminVisibility(
       AdminVisibilityInput(collection: 'pages', data: contactPage, features: allContactOff, now: now),
     );
@@ -228,9 +265,6 @@ void _testBuiltInMultiSectionPages() {
       AdminVisibilityInput(collection: 'pages', data: contactPage, features: oneContactOn, now: now),
     );
 
-    expect(aboutBlocked.state, AdminEffectiveVisibility.hiddenBySection);
-    expect(aboutBlocked.parentBlocker, AdminEffectiveVisibility.hiddenBySection);
-    expect(aboutLive.state, AdminEffectiveVisibility.live);
     expect(contactBlocked.state, AdminEffectiveVisibility.hiddenBySection);
     expect(contactLive.state, AdminEffectiveVisibility.live);
   });
@@ -273,9 +307,12 @@ void _testBuiltInMeetingsPresetPage() {
 void main() {
   group('Admin effective visibility domain logic', () {
     _testScheduledValidity();
-    _testParentVisibilityStates();
+    _testSeasonPresetVisibility();
+    _testManualSectionAndCategoryVisibility();
     _testItemPrecedence();
-    _testBuiltInMultiSectionPages();
+    _testInactiveSeasonVisibility();
+    _testBuiltInAboutSectionPage();
+    _testBuiltInContactSectionPage();
     _testBuiltInMeetingsPresetPage();
   });
 }
