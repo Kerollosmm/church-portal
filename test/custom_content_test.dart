@@ -2129,7 +2129,14 @@ void main() {
 
       entriesCtrl.addError('entries load boom');
       await tester.pump();
-      expect(find.textContaining('entries load boom'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(CollectionListScreen),
+          matching: find.text(adminStrings['adminErrGeneric']![1]),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('entries load boom'), findsNothing);
 
       // 3. collection_list: Unconfirmed filter chip shown for entries.hasSample &
       // filter-hidden entries render noMatches instead of sectionEmptyItems.
