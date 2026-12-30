@@ -328,10 +328,23 @@ service cloud.firestore {
       return d.slug is string && d.slug.size() <= 60 && d.slug.matches('[a-z0-9]+(-[a-z0-9]+)*');
     }
 
+    // Bounded list of unique Firestore document IDs persisted on a soft-deleted
+    // category so Trash restore recovers cascade-hidden entries and detached
+    // section pages across reloads (null/absent when cleared or active).
+    function validTrashIdList(d, k) {
+      let v = d.get(k, null);
+      return v == null
+        || (v is list && v.size() <= 500 && v.toSet().size() == v.size()
+            && (v.size() == 0
+                || (v.join(',').split(',') == v
+                    && v.join(',').matches('[A-Za-z0-9_-]{1,128}(,[A-Za-z0-9_-]{1,128})*'))));
+    }
+
     // categories/{id}: name (Arabic required) <= 120, intros <= 1500, a known
     // icon, showInNav bool. Small documents: every write is fully checked.
     function validCategory(d, changed) {
-      return changed.hasOnly(['slug', 'nameAr', 'nameEn', 'introAr', 'introEn', 'icon', 'showInNav', 'imageStyle']
+      return changed.hasOnly(['slug', 'nameAr', 'nameEn', 'introAr', 'introEn', 'icon', 'showInNav', 'imageStyle',
+                              'trashedHiddenEntryIds', 'trashedUnlinkedPageIds']
                              .concat(meta()))
         && slugOk(d)
         && d.get('icon', 'star') in ['star', 'church', 'people', 'heart', 'book', 'music', 'medical', 'school', 'event',
@@ -340,7 +353,9 @@ service cloud.firestore {
         && (d.nameAr + '\u001f' + d.get('nameEn', '') + '\u001f' + d.get('introAr', '') + '\u001f' + d.get('introEn', ''))
              .matches('[^\\x1f]*[^\\s\\x1f][^\\x1f]*\\x1f[\\s\\S]*')
         && (d.nameAr + '\u001f' + d.get('nameEn', '') + '\u001f' + d.get('introAr', '') + '\u001f' + d.get('introEn', ''))
-             .matches('[^\\x1f]{1,120}\\x1f[^\\x1f]{0,120}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,500}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,500}');
+             .matches('[^\\x1f]{1,120}\\x1f[^\\x1f]{0,120}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,500}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,500}')
+        && (!('trashedHiddenEntryIds' in changed) || validTrashIdList(d, 'trashedHiddenEntryIds'))
+        && (!('trashedUnlinkedPageIds' in changed) || validTrashIdList(d, 'trashedUnlinkedPageIds'));
     }
 
     // Enforce startsAt < endsAt whenever either date key is written.

@@ -519,16 +519,21 @@ Future<void> _testCategoryRestoreWithDetachedCount(WidgetTester tester) async {
     await tester.pump(const Duration(seconds: 12));
     await tester.pumpAndSettle();
 
-    // Restore from Trash -> snackbar reports 1 restored item AND 2 detached section pages.
+    // Restore from Trash -> snackbar reports 1 restored item AND 2 re-attached section pages.
     await tester.tap(find.byKey(const ValueKey('filter-deleted')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('restore-categories-c-det')));
     await tester.pumpAndSettle();
 
     final expected = isAr
-        ? 'تمت استعادة القسم وإظهار 1 عنصر. تم فصل 2 صفحة قسم عند الحذف ولا يُعاد ربطها تلقائيًا، ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.'
-        : 'Restored section and showed 1 item(s). 2 section page(s) were detached during deletion and are not re-attached automatically; you can re-attach them manually if needed.';
+        ? 'تمت استعادة القسم وإظهار 1 عنصر وإعادة ربط 2 صفحة'
+        : 'Restored section, showed 1 item(s), and re-attached 2 page(s)';
     expect(find.text(expected), findsOneWidget);
+    for (final pid in ['p-1', 'p-2']) {
+      final p = repo.collections['pages']!.firstWhere((d) => d.id == pid).data;
+      expect(p['placement'], PagePlacements.section);
+      expect(p['categoryId'], 'c-det');
+    }
   }
 }
 

@@ -419,6 +419,138 @@ List<String> pageIdsToUnlink(String categoryId, Iterable<({String id, Map<String
         if (p.data['placement'] == PagePlacements.section && p.data['categoryId'] == categoryId) p.id,
     ];
 
+/// Temporary cascade manifest fields persisted on a soft-deleted
+/// `categories/{id}` document alongside `deletedAt` so Trash restore recovers
+/// the exact cascade-hidden entries and detached section pages across reloads.
+class CategoryTrashManifestFields {
+  CategoryTrashManifestFields._();
+  static const hiddenEntryIds = 'trashedHiddenEntryIds';
+  static const unlinkedPageIds = 'trashedUnlinkedPageIds';
+  static const maxIds = 500;
+}
+
+/// Persisted cascade manifest read from a soft-deleted `categories/{id}` doc.
+///
+/// A `null` set means the field was absent or `null` (legacy trashed category
+/// created before manifest persistence); a non-null set (possibly empty) means
+/// an explicit manifest was recorded at delete time.
+typedef CategoryTrashManifest = ({
+  Set<String>? hiddenEntryIds,
+  Set<String>? unlinkedPageIds,
+});
+
+/// Parses [CategoryTrashManifestFields] from a `categories/{id}` document map.
+CategoryTrashManifest parseCategoryTrashManifest(Map<String, dynamic> data) {
+  Set<String>? parseList(String key) {
+    final raw = data[key];
+    if (raw is! List) return null;
+    return {
+      for (final item in raw)
+        if (item is String && item.isNotEmpty) item,
+    };
+  }
+
+  return (
+    hiddenEntryIds: parseList(CategoryTrashManifestFields.hiddenEntryIds),
+    unlinkedPageIds: parseList(CategoryTrashManifestFields.unlinkedPageIds),
+  );
+}
+
+/// Builds the bounded, deduplicated manifest patch to persist alongside
+/// `deletedAt` when soft-deleting a custom category.
+Map<String, dynamic> categoryTrashManifestPatch({
+  required Iterable<String> hiddenEntryIds,
+  required Iterable<String> unlinkedPageIds,
+}) {
+  List<String> bound(Iterable<String> ids) {
+    final out = <String>[];
+    final seen = <String>{};
+    for (final id in ids) {
+      if (id.isEmpty || !seen.add(id)) continue;
+      out.add(id);
+      if (out.length >= CategoryTrashManifestFields.maxIds) break;
+    }
+    return out;
+  }
+
+  return {
+    CategoryTrashManifestFields.hiddenEntryIds: bound(hiddenEntryIds),
+    CategoryTrashManifestFields.unlinkedPageIds: bound(unlinkedPageIds),
+  };
+}
+
+/// Patch that clears temporary cascade manifest fields when a category is
+/// restored (either via 10-second Undo or from Trash).
+Map<String, dynamic> clearCategoryTrashManifestPatch() => const {
+      CategoryTrashManifestFields.hiddenEntryIds: null,
+      CategoryTrashManifestFields.unlinkedPageIds: null,
+    };
+
+/// Whether a page [data] is eligible to be automatically re-attached when
+/// restoring a trashed category whose manifest recorded [pageId].
+///
+/// Only non-soft-deleted pages that are still detached (`placement == 'link'`
+/// and empty `categoryId`) are eligible. Pages that have since been
+/// soft-deleted, moved to top-level navigation (`placement == 'nav'`), or
+/// manually attached to another section are left untouched.
+bool isPageEligibleForCategoryRestore(
+  String pageId,
+  Map<String, dynamic> data,
+  Set<String> recordedPageIds,
+) {
+  if (!recordedPageIds.contains(pageId)) return false;
+  if (data['deletedAt'] != null) return false;
+  final rawPlacement = _s(data['placement']).trim();
+  final placement = rawPlacement.isEmpty ? PagePlacements.link : rawPlacement;
+  final categoryId = _s(data['categoryId']).trim();
+  return placement == PagePlacements.link && categoryId.isEmpty;
+}
+
+/// Entry ids belonging to [categoryId] that should be unhidden when restoring
+/// a trashed category.
+///
+/// When [recordedEntryIds] is non-null (persisted manifest or same-session
+/// cache), only non-soft-deleted hidden entries in [recordedEntryIds] are
+/// returned. When [recordedEntryIds] is null (legacy trashed category without
+/// a manifest), falls back to matching hidden entries whose `updatedAt` is
+/// within ±5 seconds of [categoryUpdatedAt].
+List<String> entryIdsToRestore(
+  String categoryId,
+  Iterable<({String id, Map<String, dynamic> data, DateTime? updatedAt})> entries, {
+  Set<String>? recordedEntryIds,
+  DateTime? categoryUpdatedAt,
+}) {
+  final out = <String>[];
+  for (final e in entries) {
+    if (e.data['deletedAt'] != null || e.data['categoryId'] != categoryId || e.data['visible'] != false) {
+      continue;
+    }
+    if (recordedEntryIds != null) {
+      if (recordedEntryIds.contains(e.id)) out.add(e.id);
+      continue;
+    }
+    if (categoryUpdatedAt != null &&
+        e.updatedAt != null &&
+        e.updatedAt!.difference(categoryUpdatedAt).abs() <= const Duration(seconds: 5)) {
+      out.add(e.id);
+    }
+  }
+  return out;
+}
+
+/// Page ids that should be automatically re-attached (`placement: 'section'`)
+/// when restoring a trashed category whose manifest recorded [recordedPageIds].
+List<String> pageIdsToRestore(
+  Iterable<({String id, Map<String, dynamic> data})> pages, {
+  required Set<String>? recordedPageIds,
+}) {
+  if (recordedPageIds == null || recordedPageIds.isEmpty) return const [];
+  return [
+    for (final p in pages)
+      if (isPageEligibleForCategoryRestore(p.id, p.data, recordedPageIds)) p.id,
+  ];
+}
+
 // ------------------------------------------------------------ custom pages
 
 /// Block types of a custom page body.

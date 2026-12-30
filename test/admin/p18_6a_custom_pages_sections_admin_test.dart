@@ -411,6 +411,8 @@ void main() {
         ...afterDelete,
         'catRestored': !isSoftDeleted(repo.collections['categories']!.first.data) &&
             repo.collections['categories']!.first.data['visible'] == true,
+        'manifestCleared': repo.collections['categories']!.first.data[CategoryTrashManifestFields.hiddenEntryIds] == null &&
+            repo.collections['categories']!.first.data[CategoryTrashManifestFields.unlinkedPageIds] == null,
         'entryRestored': repo.collections['entries']!.first.data['visible'] == true,
         'pageReattached': repo.collections['pages']!.first.data['placement'] == PagePlacements.section &&
             repo.collections['pages']!.first.data['categoryId'] == 'c1',
@@ -420,8 +422,277 @@ void main() {
         'pageDetached': true,
         'undoVisible': true,
         'catRestored': true,
+        'manifestCleared': true,
         'entryRestored': true,
         'pageReattached': true,
+      });
+    });
+
+    testWidgets('single delete -> simulated reload -> Trash restore re-attaches pages, unhides only cascade entries, clears manifest, and shows EN/AR counts',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        final repo = TestAdminBackend(initialCollections: {
+          'categories': [
+            AdminDoc('c1', {'nameAr': 'قسم الرحلات', 'slug': 'trips', 'visible': true, 'order': 0}),
+          ],
+          'entries': [
+            AdminDoc('e-vis', {'titleAr': 'رحلة دير', 'categoryId': 'c1', 'visible': true, 'order': 0}),
+            AdminDoc('e-pre', {'titleAr': 'رحلة مخفية', 'categoryId': 'c1', 'visible': false, 'order': 1}),
+          ],
+          'pages': [
+            AdminDoc('p-stay', {
+              'titleAr': 'تعليمات الرحلة',
+              'slug': 'trip-guide',
+              'placement': PagePlacements.section,
+              'categoryId': 'c1',
+              'visible': true,
+              'order': 0,
+            }),
+            AdminDoc('p-moved', {
+              'titleAr': 'صفحة ستنقل',
+              'slug': 'moved-page',
+              'placement': PagePlacements.section,
+              'categoryId': 'c1',
+              'visible': true,
+              'order': 1,
+            }),
+            AdminDoc('p-trashed', {
+              'titleAr': 'صفحة ستحذف',
+              'slug': 'trashed-page',
+              'placement': PagePlacements.section,
+              'categoryId': 'c1',
+              'visible': true,
+              'order': 2,
+            }),
+          ],
+        });
+
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(key: ValueKey('before-reload-${locale.languageCode}'), def: _col('categories'), repo: repo),
+          locale: locale,
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('delete-c1')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(of: find.byKey(const Key('deleteCategoryDialog')), matching: find.byType(FilledButton)),
+        );
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 12));
+        await tester.pumpAndSettle();
+
+        // Verify manifest persisted on trashed category doc.
+        final trashedCat = repo.collections['categories']!.first;
+        expect(trashedCat.data[CategoryTrashManifestFields.hiddenEntryIds], ['e-vis']);
+        expect(trashedCat.data[CategoryTrashManifestFields.unlinkedPageIds], ['p-stay', 'p-moved', 'p-trashed']);
+
+        // Simulate edits happening while section is in Trash:
+        // p-moved is manually attached to another section; p-trashed is soft-deleted.
+        await repo.update('pages', 'p-moved', {'placement': PagePlacements.section, 'categoryId': 'c-other'});
+        await repo.update('pages', 'p-trashed', {'deletedAt': DateTime.now().toUtc()});
+
+        // Simulate full browser reload by mounting a fresh CollectionListScreen with empty in-memory maps.
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(key: ValueKey('after-reload-${locale.languageCode}'), def: _col('categories'), repo: repo),
+          locale: locale,
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('restore-categories-c1')));
+        await tester.pumpAndSettle();
+
+        final catAfter = repo.collections['categories']!.first.data;
+        final entries = repo.collections['entries']!;
+        final pages = repo.collections['pages']!;
+        final pStay = pages.firstWhere((p) => p.id == 'p-stay').data;
+        final pMoved = pages.firstWhere((p) => p.id == 'p-moved').data;
+        final pTrashed = pages.firstWhere((p) => p.id == 'p-trashed').data;
+
+        final expectedSnack = locale.languageCode == 'ar'
+            ? 'تمت استعادة القسم وإظهار 1 عنصر وإعادة ربط 1 صفحة'
+            : 'Restored section, showed 1 item(s), and re-attached 1 page(s)';
+
+        expect({
+          'catRestored': !isSoftDeleted(catAfter) && catAfter['visible'] == true,
+          'manifestCleared': catAfter[CategoryTrashManifestFields.hiddenEntryIds] == null &&
+              catAfter[CategoryTrashManifestFields.unlinkedPageIds] == null,
+          'eVisShown': entries.firstWhere((e) => e.id == 'e-vis').data['visible'],
+          'ePreStillHidden': entries.firstWhere((e) => e.id == 'e-pre').data['visible'],
+          'pStayReattached': pStay['placement'] == PagePlacements.section && pStay['categoryId'] == 'c1',
+          'pMovedUntouched': pMoved['placement'] == PagePlacements.section && pMoved['categoryId'] == 'c-other',
+          'pTrashedUntouched': isSoftDeleted(pTrashed) && pTrashed['placement'] == PagePlacements.link,
+          'snackShown': find.text(expectedSnack).evaluate().isNotEmpty,
+        }, {
+          'catRestored': true,
+          'manifestCleared': true,
+          'eVisShown': true,
+          'ePreStillHidden': false,
+          'pStayReattached': true,
+          'pMovedUntouched': true,
+          'pTrashedUntouched': true,
+          'snackShown': true,
+        });
+      }
+    });
+
+    testWidgets('bulk category delete -> reload -> Trash restore recovers each section manifest independently',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': [
+          AdminDoc('c1', {'nameAr': 'قسم ١', 'slug': 'sec-1', 'visible': true, 'order': 0}),
+          AdminDoc('c2', {'nameAr': 'قسم ٢', 'slug': 'sec-2', 'visible': true, 'order': 1}),
+        ],
+        'entries': [
+          AdminDoc('e1', {'titleAr': 'عنصر ١', 'categoryId': 'c1', 'visible': true, 'order': 0}),
+          AdminDoc('e2', {'titleAr': 'عنصر ٢', 'categoryId': 'c2', 'visible': true, 'order': 0}),
+        ],
+        'pages': [
+          AdminDoc('p1', {
+            'titleAr': 'صفحة ١',
+            'slug': 'page-1',
+            'placement': PagePlacements.section,
+            'categoryId': 'c1',
+            'visible': true,
+            'order': 0,
+          }),
+          AdminDoc('p2', {
+            'titleAr': 'صفحة ٢',
+            'slug': 'page-2',
+            'placement': PagePlacements.section,
+            'categoryId': 'c2',
+            'visible': true,
+            'order': 0,
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(key: const ValueKey('bulk-before-reload'), def: _col('categories'), repo: repo),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('admin-selectMode')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('select-c1')));
+      await tester.tap(find.byKey(const ValueKey('select-c2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('bulk-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 12));
+      await tester.pumpAndSettle();
+
+      // Reload screen and restore c2 only.
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(key: const ValueKey('bulk-after-reload'), def: _col('categories'), repo: repo),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('restore-categories-c2')));
+      await tester.pumpAndSettle();
+
+      final c1 = repo.collections['categories']!.firstWhere((c) => c.id == 'c1').data;
+      final c2 = repo.collections['categories']!.firstWhere((c) => c.id == 'c2').data;
+      final e1 = repo.collections['entries']!.firstWhere((e) => e.id == 'e1').data;
+      final e2 = repo.collections['entries']!.firstWhere((e) => e.id == 'e2').data;
+      final p1 = repo.collections['pages']!.firstWhere((p) => p.id == 'p1').data;
+      final p2 = repo.collections['pages']!.firstWhere((p) => p.id == 'p2').data;
+
+      expect({
+        'c1StillTrashed': isSoftDeleted(c1),
+        'c2Restored': !isSoftDeleted(c2) && c2['visible'] == true,
+        'e1StillHidden': e1['visible'] == false,
+        'e2Shown': e2['visible'] == true,
+        'p1StillDetached': p1['placement'] == PagePlacements.link && p1['categoryId'] == '',
+        'p2Reattached': p2['placement'] == PagePlacements.section && p2['categoryId'] == 'c2',
+      }, {
+        'c1StillTrashed': true,
+        'c2Restored': true,
+        'e1StillHidden': true,
+        'e2Shown': true,
+        'p1StillDetached': true,
+        'p2Reattached': true,
+      });
+    });
+
+    testWidgets('legacy trashed category without manifest falls back gracefully and leaves detached pages untouched',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final deletedAt = DateTime.now().toUtc().subtract(const Duration(days: 2));
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': [
+          AdminDoc('c-legacy', {
+            'nameAr': 'قسم قديم',
+            'slug': 'legacy-sec',
+            'visible': false,
+            'deletedAt': deletedAt,
+            'updatedAt': deletedAt,
+          }),
+        ],
+        'entries': [
+          AdminDoc('e-near', {'titleAr': 'عنصر قديم', 'categoryId': 'c-legacy', 'visible': false, 'updatedAt': deletedAt}),
+          AdminDoc('e-older', {
+            'titleAr': 'عنصر مخفي مسبقًا',
+            'categoryId': 'c-legacy',
+            'visible': false,
+            'updatedAt': deletedAt.subtract(const Duration(hours: 2)),
+          }),
+        ],
+        'pages': [
+          AdminDoc('p-link', {
+            'titleAr': 'صفحة رابط',
+            'slug': 'link-page',
+            'placement': PagePlacements.link,
+            'categoryId': '',
+            'visible': true,
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('categories'), repo: repo),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('restore-categories-c-legacy')));
+      await tester.pumpAndSettle();
+
+      final entries = repo.collections['entries']!;
+      final page = repo.collections['pages']!.first.data;
+      expect({
+        'catRestored': !isSoftDeleted(repo.collections['categories']!.first.data),
+        'eNearRestored': entries.firstWhere((e) => e.id == 'e-near').data['visible'],
+        'eOlderHidden': entries.firstWhere((e) => e.id == 'e-older').data['visible'],
+        'pageNotHijacked': page['placement'] == PagePlacements.link && page['categoryId'] == '',
+        'legacyNoticeShown': find.textContaining('not re-attached automatically').evaluate().isNotEmpty,
+      }, {
+        'catRestored': true,
+        'eNearRestored': true,
+        'eOlderHidden': false,
+        'pageNotHijacked': true,
+        'legacyNoticeShown': true,
       });
     });
   });

@@ -475,15 +475,17 @@ class SoftDeleteUndo {
   }
 
   /// Restores [id] from «المحذوفات مؤخرًا» (`deletedAt: null`, plus optional
-  /// [newSlug] on slug collision and `visible: true` when [restoreVisible] is
-  /// true), cancelling any active 10s Undo entry and serializing after any
-  /// in-flight soft-delete write.
+  /// [newSlug] on slug collision, `visible: true` when [restoreVisible] is
+  /// true, and any [extraPatch] fields such as clearing category trash
+  /// manifest metadata), cancelling any active 10s Undo entry and serializing
+  /// after any in-flight soft-delete write.
   Future<bool> restoreFromTrash({
     required AdminBackend repo,
     required String collection,
     required String id,
     String? newSlug,
     bool restoreVisible = false,
+    Map<String, dynamic>? extraPatch,
     ScaffoldMessengerState? messenger,
     String undoFailedMsg = '',
     String undoLabel = '',
@@ -519,6 +521,7 @@ class SoftDeleteUndo {
           'deletedAt': null,
           if (restoreVisible) 'visible': true,
           'slug': ?newSlug,
+          ...?extraPatch,
         });
         ok = true;
         return false;
