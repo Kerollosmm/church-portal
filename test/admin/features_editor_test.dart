@@ -506,5 +506,74 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsNothing);
     });
+
+    testWidgets('BannerScreen avoids false-positive section warning when reading entries fails', (tester) async {
+      registerAdminStrings();
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = _FailGetActiveOnceBackend(
+        failCollections: const {'entries'},
+        initialDocs: const {
+          'settings/features': {
+            'bannerEnabled': true,
+            'bannerAr': 'إعلان هام',
+            'bannerLink': '/section/live-sec',
+          },
+        },
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-expired', {
+              'slug': 'expired-page',
+              'titleAr': 'صفحة منتهية',
+              'visible': true,
+              'endsAt': now.subtract(const Duration(hours: 1)),
+            }),
+          ],
+          'categories': const [
+            AdminDoc('c-live', {'slug': 'live-sec', 'nameAr': 'قسم نشط', 'visible': true}),
+          ],
+          'entries': const [
+            AdminDoc('e-live', {'titleAr': 'عنصر', 'categoryId': 'c-live', 'visible': true}),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        Scaffold(body: BannerScreen(repo: repo, now: () => now)),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Entries read failed -> category availability is unknown, so no false-positive warning.
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsNothing);
+
+      // Pages read still succeeded -> expired page link still warns.
+      final linkField = find.byKey(const ValueKey('features-bannerLink'));
+      await tester.enterText(linkField, '/page/expired-page');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
+      expect(find.text(adminStrings['bannerLinkUnavailablePage']![1]), findsOneWidget);
+    });
   });
+}
+
+class _FailGetActiveOnceBackend extends TestAdminBackend {
+  _FailGetActiveOnceBackend({
+    super.initialDocs,
+    super.initialCollections,
+    required this.failCollections,
+  });
+
+  final Set<String> failCollections;
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) async {
+    if (failCollections.contains(collection)) {
+      throw StateError('$collection read failed');
+    }
+    return super.getActiveOnce(collection);
+  }
 }

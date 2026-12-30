@@ -975,6 +975,52 @@ void main() {
       final editor = tester.widget<DocEditor>(find.byType(DocEditor));
       expect(editor.previewPageSlugs, containsAll(['host-page', 'live-page']));
       expect(editor.previewCategorySlugs, isNull);
+
+      await tester.tap(find.byKey(const Key('editor-preview-top')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PagePreviewScreen), findsOneWidget);
+      expect(find.text('قسم بعنصر'), findsOneWidget);
+    });
+
+    testWidgets('CollectionListScreen leaves both preview slug sets null when reading pages fails', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final repo = _FailGetActiveOnceBackend(
+        failCollections: const {'pages'},
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-host', {
+              'slug': 'host-page',
+              'titleAr': 'صفحة رئيسية للمعاينة',
+              'visible': true,
+              'order': 0,
+            }),
+          ],
+          'categories': const [
+            AdminDoc('c-entry', {'slug': 'cat-entry', 'nameAr': 'قسم بعنصر', 'visible': true, 'order': 0}),
+          ],
+          'entries': const [
+            AdminDoc('e-live', {'titleAr': 'عنصر نشط', 'categoryId': 'c-entry', 'visible': true, 'order': 0}),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('pages'), repo: repo, now: () => now),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('صفحة رئيسية للمعاينة'));
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<DocEditor>(find.byType(DocEditor));
+      expect(editor.previewPageSlugs, isNull);
+      expect(editor.previewCategorySlugs, isNull);
     });
   });
 
