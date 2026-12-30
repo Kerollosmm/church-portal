@@ -1109,4 +1109,109 @@ void main() {
     final enPreview = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
     expect(enPreview, contains('Special Liturgy Notice'));
   });
+
+  testWidgets(
+      'CollectionListScreen season WhatsApp share surfaces liturgy read error with retry instead of empty sheet',
+      (tester) async {
+    final nowUtc = CairoTime.at(2027, 8, 7, 10 * 60).toUtc();
+    final seasonsDef = adminCollections.firstWhere((c) => c.name == 'seasons');
+    final repo = _FlakyLiturgiesBackend(
+      initialCollections: {
+        'seasons': [_sampleSeasonDoc()],
+        'liturgies': [_sampleSeasonLiturgy()],
+      },
+      liturgiesRead: () => Future.error(Exception('network-down')),
+    );
+
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        CollectionListScreen(repo: repo, def: seasonsDef, now: () => nowUtc),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('copy-wa-s1')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('admin-wa-share-sheet')), findsNothing);
+    expect(find.byKey(const Key('season-wa-load-error')), findsOneWidget);
+    expect(find.textContaining('تعذّر تحميل البيانات'), findsOneWidget);
+
+    repo.liturgiesRead = null;
+    final retryAction = find.byType(SnackBarAction);
+    expect(retryAction, findsOneWidget);
+    await tester.tap(retryAction);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('admin-wa-share-sheet')), findsOneWidget);
+    expect(find.byKey(const Key('wa-sheet-empty-window')), findsNothing);
+    final preview = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
+    expect(preview, contains('قداس اليوم الأول'));
+  });
+
+  testWidgets(
+      'CollectionListScreen season WhatsApp share surfaces liturgy read timeout with retry instead of empty sheet',
+      (tester) async {
+    final nowUtc = CairoTime.at(2027, 8, 7, 10 * 60).toUtc();
+    final seasonsDef = adminCollections.firstWhere((c) => c.name == 'seasons');
+    final stuck = Completer<List<AdminDoc>>();
+    final repo = _FlakyLiturgiesBackend(
+      initialCollections: {
+        'seasons': [_sampleSeasonDoc()],
+        'liturgies': [_sampleSeasonLiturgy()],
+      },
+      liturgiesRead: () => stuck.future,
+    );
+
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        CollectionListScreen(repo: repo, def: seasonsDef, now: () => nowUtc),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('copy-wa-s1')));
+    await tester.pump(const Duration(seconds: 11));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('admin-wa-share-sheet')), findsNothing);
+    expect(find.byKey(const Key('season-wa-load-error')), findsOneWidget);
+    expect(find.byType(SnackBarAction), findsOneWidget);
+  });
+}
+
+AdminDoc _sampleSeasonDoc() => AdminDoc('s1', {
+      'key': 'st_mary_fast',
+      'nameAr': 'نهضة السيدة العذراء',
+      'startsAt': CairoTime.at(2027, 8, 7).toUtc(),
+      'endsAt': CairoTime.at(2027, 8, 21).toUtc(),
+      'active': true,
+    });
+
+AdminDoc _sampleSeasonLiturgy() => AdminDoc('l_today', {
+      'seasonKey': 'st_mary_fast',
+      'nameAr': 'قداس اليوم الأول',
+      'date': CairoTime.at(2027, 8, 7).toUtc(),
+      'start': '07:00',
+      'end': '09:00',
+      'order': 10,
+    });
+
+class _FlakyLiturgiesBackend extends TestAdminBackend {
+  Future<List<AdminDoc>> Function()? liturgiesRead;
+
+  _FlakyLiturgiesBackend({
+    super.initialCollections,
+    this.liturgiesRead,
+  });
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) {
+    if (collection == 'liturgies' && liturgiesRead != null) {
+      return liturgiesRead!();
+    }
+    return super.getActiveOnce(collection);
+  }
 }
