@@ -248,37 +248,78 @@ void _registerHeroAndVerseWidgetTests() {
   });
 }
 
-void _registerAdminAndRtlTests() {
-  group('Admin preview & Arabic RTL layout', () {
-    testWidgets('OccasionThemeEditor uses liturgicalDayProvider and omits kiahk default on save', (tester) async {
-      tester.view.physicalSize = const Size(1000, 3000);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      FeatureSettings current = FeatureSettings.defaults.copyWith(
-        occasions: const OccasionConfig(auto: true, easter: true, seasonThemes: {'kiahk': ThemePresets.marian}),
-      );
-      await tester.pumpWidget(ProviderScope(
-        overrides: [
-          // Palm Sunday Eve after Vespers: 24 Apr 2027 18:05 Cairo (16:05 UTC).
-          nowProvider.overrideWithValue(AsyncData(DateTime.utc(2027, 4, 24, 16, 5))),
-        ],
-        child: MaterialApp(
-          locale: const Locale('en'),
-          supportedLocales: const [Locale('ar'), Locale('en')],
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: StatefulBuilder(
-                builder: (context, setState) => OccasionThemeEditor(
-                  value: current,
-                  onChanged: (edit) => setState(() => current = edit(current)),
-                ),
-              ),
+Future<void> _pumpOccasionEditor(
+  WidgetTester tester, {
+  required FeatureSettings Function() readCurrent,
+  required void Function(FeatureSettings Function(FeatureSettings) edit) onEdit,
+  Locale locale = const Locale('en'),
+  Size size = const Size(1000, 3000),
+  DateTime? nowUtc,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(ProviderScope(
+    overrides: [
+      if (nowUtc != null) nowProvider.overrideWithValue(AsyncData(nowUtc)),
+    ],
+    child: MaterialApp(
+      locale: locale,
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: StatefulBuilder(
+            builder: (context, setState) => OccasionThemeEditor(
+              value: readCurrent(),
+              today: nowUtc == null ? DateTime(2026, 12, 15) : null,
+              onChanged: (edit) => setState(() => onEdit(edit)),
             ),
           ),
         ),
-      ));
-      await tester.pump();
+      ),
+    ),
+  ));
+  await tester.pump();
+}
+
+void _expectKiahkPreviewActive(WidgetTester tester, {required bool isArabic}) {
+  final kiahk = ThemePresets.palettes[ThemePresets.kiahk]!;
+  final accents = SceneAccents.of(ThemePresets.kiahk, kiahk);
+  final previewBox = tester.widget<Container>(find.byKey(const Key('themePreview'))).decoration! as BoxDecoration;
+  expect(previewBox.color, Color(kiahk.background));
+  final bandBox = tester.widget<Container>(find.byKey(const Key('themePreviewBand'))).decoration! as BoxDecoration;
+  expect((bandBox.gradient! as LinearGradient).colors, [Color(accents.bar), Color(accents.barDeep)]);
+  expect(find.byKey(const Key('themeKiahkPreviewNote')), findsOneWidget);
+  expect(
+    find.descendant(
+      of: find.byKey(const Key('themeKiahkPreviewNote')),
+      matching: find.textContaining(isArabic ? 'يُطبَّق افتراضيًا خلال شهر كيهك' : 'activates by default during Kiahk'),
+    ),
+    findsOneWidget,
+  );
+  expect(find.textContaining(isArabic ? 'معاينة فقط' : 'Preview only'), findsOneWidget);
+  expect(find.byKey(const ValueKey('occasions-resetColors')), findsNothing);
+  for (final k in ThemePalette.keys) {
+    final field = tester.widget<TextFormField>(find.byKey(ValueKey('occasions-hex-$k')));
+    expect(field.enabled, isFalse, reason: k);
+    expect(field.controller!.text, colorToHex(kiahk[k]), reason: k);
+  }
+}
+
+void _registerAdminAndRtlTests() {
+  group('Admin preview & Arabic RTL layout', () {
+    testWidgets('OccasionThemeEditor uses liturgicalDayProvider and omits kiahk default on save', (tester) async {
+      FeatureSettings current = FeatureSettings.defaults.copyWith(
+        occasions: const OccasionConfig(auto: true, easter: true, seasonThemes: {'kiahk': ThemePresets.marian}),
+      );
+      await _pumpOccasionEditor(
+        tester,
+        readCurrent: () => current,
+        onEdit: (edit) => current = edit(current),
+        // Palm Sunday Eve after Vespers: 24 Apr 2027 18:05 Cairo (16:05 UTC).
+        nowUtc: DateTime.utc(2027, 4, 24, 16, 5),
+      );
       expect(find.textContaining('In force today: Holy Week'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('occasions-seasonMap')));
       await tester.pumpAndSettle();
@@ -289,6 +330,101 @@ void _registerAdminAndRtlTests() {
       expect(current.occasions.seasonThemes, isEmpty);
       expect(current.occasions.toMap()['seasonThemes'], isEmpty);
     });
+
+    testWidgets('OccasionThemeEditor previews Kiahk read-only via chip & dropdown and restores editable preset',
+        (tester) async {
+      FeatureSettings current = FeatureSettings.defaults.copyWith(
+        occasions: const OccasionConfig(
+          custom: {
+            ThemePresets.goldenHour: {'ink': '#2A1D12'},
+            // Malformed legacy in-memory entry must be ignored during read-only preview.
+            ThemePresets.kiahk: {'primary': '#111111'},
+          },
+        ),
+      );
+      var onChangedCalls = 0;
+      await _pumpOccasionEditor(
+        tester,
+        readCurrent: () => current,
+        onEdit: (edit) {
+          onChangedCalls++;
+          current = edit(current);
+        },
+      );
+      await tester.tap(find.byKey(const ValueKey('occasions-colors')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextFormField>(find.byKey(const ValueKey('occasions-hex-ink'))).controller!.text, '#2A1D12');
+
+      // Toggle Kiahk preview via chip.
+      await tester.tap(find.byKey(const ValueKey('occasions-preview-kiahk')));
+      await tester.pumpAndSettle();
+      _expectKiahkPreviewActive(tester, isArabic: false);
+
+      // Hex inputs are disabled and never call onChanged or persist 'kiahk'.
+      await tester.enterText(find.byKey(const ValueKey('occasions-hex-primary')), '#ABCDEF');
+      await tester.pump();
+      expect(onChangedCalls, 0);
+      expect(current.toMap()['theme'], isNot(ThemePresets.kiahk));
+      expect(current.occasions.colorsToMap().containsKey(ThemePresets.kiahk), isFalse);
+      expect(current.occasions.toMap().toString().contains(ThemePresets.kiahk), isFalse);
+
+      // Toggle chip off: restores goldenHour with stored override and re-enables hex editing.
+      await tester.tap(find.byKey(const ValueKey('occasions-preview-kiahk')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('themeKiahkPreviewNote')), findsNothing);
+      final inkField = tester.widget<TextFormField>(find.byKey(const ValueKey('occasions-hex-ink')));
+      expect(inkField.enabled, isTrue);
+      expect(inkField.controller!.text, '#2A1D12');
+      expect(find.byKey(const ValueKey('occasions-resetColors')), findsOneWidget);
+
+      await tester.enterText(find.byKey(const ValueKey('occasions-hex-ink')), '#3B2614');
+      await tester.pump();
+      expect(onChangedCalls, 1);
+      expect(current.occasions.custom[ThemePresets.goldenHour]?['ink'], '#3B2614');
+
+      // Select Kiahk directly from occasions-editing dropdown, then switch back via dropdown.
+      await tester.tap(find.byKey(const ValueKey('occasions-editing')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kiahk (midnight & gold) (Preview only)').last);
+      await tester.pumpAndSettle();
+      _expectKiahkPreviewActive(tester, isArabic: false);
+      expect(onChangedCalls, 1);
+
+      await tester.tap(find.byKey(const ValueKey('occasions-editing')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Golden hour (default)').last);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('themeKiahkPreviewNote')), findsNothing);
+      expect(tester.widget<TextFormField>(find.byKey(const ValueKey('occasions-hex-ink'))).controller!.text, '#3B2614');
+    });
+
+    for (final size in const [Size(390, 1400), Size(1366, 1000)]) {
+      testWidgets('Arabic RTL OccasionThemeEditor Kiahk preview has zero RenderFlex overflow at ${size.width.toInt()}px',
+          (tester) async {
+        final errors = <FlutterErrorDetails>[];
+        final prev = FlutterError.onError;
+        FlutterError.onError = errors.add;
+        try {
+          FeatureSettings current = FeatureSettings.defaults;
+          await _pumpOccasionEditor(
+            tester,
+            readCurrent: () => current,
+            onEdit: (edit) => current = edit(current),
+            locale: const Locale('ar'),
+            size: size,
+          );
+          await tester.tap(find.byKey(const ValueKey('occasions-colors')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('occasions-preview-kiahk')));
+          await tester.pumpAndSettle();
+        } finally {
+          FlutterError.onError = prev;
+        }
+        expect(Directionality.of(tester.element(find.byType(Scaffold).first)), TextDirection.rtl);
+        _expectKiahkPreviewActive(tester, isArabic: true);
+        expect(errors, isEmpty);
+      });
+    }
 
     for (final entry in const [
       ('Kiahk', ThemePresets.kiahk, Size(390, 900)),
