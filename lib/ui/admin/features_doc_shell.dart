@@ -121,19 +121,23 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
         final messenger = ScaffoldMessenger.maybeOf(context);
         final isAr = context.isAr;
         final currentF = FeatureSettings.fromMap(doc.data);
+        final revertedRawMap = applyRevisionPatch(doc.data, rev);
         final revertedF = FeatureSettings.fromMap(applyRevisionPatch(currentF.toMap(), rev));
+        final hasHero = doc.data.containsKey('heroImageUrl') || revertedRawMap.containsKey('heroImageUrl');
         var diff = buildFeaturesSaveDiffRows(
           currentF,
           revertedF,
           isAr: isAr,
           tr: context.tr,
+          beforeHeroImageUrl: hasHero ? (doc.data['heroImageUrl'] ?? '').toString().trim() : null,
+          afterHeroImageUrl: hasHero ? (revertedRawMap['heroImageUrl'] ?? '').toString().trim() : null,
         );
         if (diff.isEmpty) {
-          final fallbackRows = [
-            for (final k in rev.affectedKeys.take(maxSaveDiffRows)) SaveDiffRow(label: k, changedOnly: true),
-          ];
-          final overflow = rev.affectedKeys.length > maxSaveDiffRows ? rev.affectedKeys.length - maxSaveDiffRows : 0;
-          diff = SaveDiffSummary(rows: fallbackRows, overflowCount: overflow);
+          diff = buildFallbackRevertDiffRows(
+            rev.affectedKeys,
+            isAr: isAr,
+            tr: context.tr,
+          );
         }
         final metaLine = (rev.savedBy.isNotEmpty || rev.savedAt != null)
             ? context.tr('revertSavedMeta', {

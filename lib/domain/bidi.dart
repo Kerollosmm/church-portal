@@ -21,6 +21,17 @@ String ltrIsolate(String value) {
   return '\u2066$trimmed\u2069';
 }
 
+/// Wraps a non-empty value in Unicode First-Strong Isolate (`\u2068`…`\u2069`)
+/// marks idempotently so pure-Arabic, pure-LTR (English, URLs, emails, phone
+/// numbers, 12-hour times), and mixed value pairs each resolve their own base
+/// direction without reordering surrounding diff arrows (`←` / `→`).
+String firstStrongIsolate(String value) {
+  final trimmed = value.trim();
+  if (trimmed.isEmpty) return '';
+  if (trimmed.startsWith('\u2068') && trimmed.endsWith('\u2069')) return trimmed;
+  return '\u2068$trimmed\u2069';
+}
+
 /// Formats a numeric/date/time display token with Western ASCII digits (`0–9`)
 /// and Unicode Left-to-Right Isolate (`\u2066`…`\u2069`) marks so numerals
 /// never reorder inside Arabic RTL text. Display-only — keep [normalizeDigits]

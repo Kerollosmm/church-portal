@@ -1,4 +1,5 @@
 import 'package:church_portal/domain/admin_serialization.dart';
+import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart' show BlockTypes;
 import 'package:church_portal/domain/season_preset.dart';
@@ -172,7 +173,7 @@ void _testWidgets() {
     expect(find.byKey(const ValueKey('save-diff-list')), findsOneWidget);
     expect(find.byKey(const ValueKey('revert-meta-line')), findsOneWidget);
     expect(find.byKey(const ValueKey('save-diff-more')), findsOneWidget);
-    expect(find.text('Old → New'), findsOneWidget);
+    expect(find.text('${firstStrongIsolate('Old')} → ${firstStrongIsolate('New')}'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('confirm-ok')));
     await tester.pumpAndSettle();

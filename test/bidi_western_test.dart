@@ -21,4 +21,20 @@ void main() {
       expect(formatWesternBidi('   '), '');
     });
   });
+
+  group('firstStrongIsolate', () {
+    test('wraps Arabic, LTR, URL, and time values in FSI/PDI marks', () {
+      expect(firstStrongIsolate('Old Church'), '\u2068Old Church\u2069');
+      expect(firstStrongIsolate('كنيسة قديمة'), '\u2068كنيسة قديمة\u2069');
+      expect(firstStrongIsolate('https://ex.co/a.jpg'), '\u2068https://ex.co/a.jpg\u2069');
+      expect(firstStrongIsolate('06:00 م'), '\u206806:00 م\u2069');
+    });
+
+    test('trims whitespace, is idempotent, and returns empty string for blank input', () {
+      expect(firstStrongIsolate('  07:00 PM  '), '\u206807:00 PM\u2069');
+      expect(firstStrongIsolate('\u206807:00 PM\u2069'), '\u206807:00 PM\u2069');
+      expect(firstStrongIsolate(''), '');
+      expect(firstStrongIsolate('   '), '');
+    });
+  });
 }
