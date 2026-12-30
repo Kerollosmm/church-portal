@@ -1684,6 +1684,122 @@ void main() {
       expect(find.byKey(const ValueKey('openItem-c-nonempty')), findsNothing);
       expect(find.byKey(const ValueKey('openItem-c-empty')), findsNothing);
     });
+
+    testWidgets(
+        'categories list does not hide Open on site when entries snapshot is truncated, and hides empty sections after loading all items',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      // 200 entries fill the initial _activeLimit for c-first; c-late's only live
+      // entry is the 201st doc and falls outside the initial snapshot.
+      final entries = [
+        for (var i = 0; i < 200; i++)
+          AdminDoc('e-$i', {'titleAr': 'عنصر $i', 'categoryId': 'c-first', 'visible': true, 'order': i}),
+        const AdminDoc('e-200', {'titleAr': 'عنصر متأخر', 'categoryId': 'c-late', 'visible': true, 'order': 200}),
+      ];
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': const [
+          AdminDoc('c-first', {'nameAr': 'قسم أول', 'slug': 'first-sec', 'visible': true, 'order': 0}),
+          AdminDoc('c-late', {'nameAr': 'قسم لاحق', 'slug': 'late-sec', 'visible': true, 'order': 1}),
+          AdminDoc('c-empty', {'nameAr': 'قسم فارغ', 'slug': 'empty-sec', 'visible': true, 'order': 2}),
+        ],
+        'entries': entries,
+        'pages': const [],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('categories'), repo: repo, now: () => now),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // While entries are truncated at 200, c-late must NOT lose Open on site.
+      expect(find.byKey(const ValueKey('openItem-c-late'), skipOffstage: false), findsOneWidget);
+      expect(find.byKey(const Key('collection-load-more'), skipOffstage: false), findsOneWidget);
+
+      // Load more -> _activeLimit becomes 400, so all 201 entries are loaded.
+      final loadMore = find.byKey(const Key('collection-load-more'));
+      await tester.dragUntilVisible(loadMore, find.byType(CustomScrollView).first, const Offset(0, -1200));
+      await tester.tap(loadMore);
+      await tester.pumpAndSettle();
+
+      // Now child snapshots are complete: c-late keeps Open on site, c-empty hides it.
+      expect(find.byKey(const ValueKey('openItem-c-late'), skipOffstage: false), findsOneWidget);
+      expect(find.byKey(const ValueKey('openItem-c-empty'), skipOffstage: false), findsNothing);
+    });
+
+    testWidgets(
+        'categories list does not hide Open on site when pages snapshot is truncated and customPages is enabled, but still hides empty categories when customPages is disabled',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      final pages = [
+        for (var i = 0; i < 200; i++)
+          AdminDoc('p-$i', {
+            'titleAr': 'صفحة $i',
+            'slug': 'page-$i',
+            'placement': PagePlacements.section,
+            'categoryId': 'c-first',
+            'visible': true,
+            'order': i,
+          }),
+        const AdminDoc('p-200', {
+          'titleAr': 'صفحة لاحقة',
+          'slug': 'late-page',
+          'placement': PagePlacements.section,
+          'categoryId': 'c-late',
+          'visible': true,
+          'order': 200,
+        }),
+      ];
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': const [
+          AdminDoc('c-first', {'nameAr': 'قسم أول', 'slug': 'first-sec', 'visible': true, 'order': 0}),
+          AdminDoc('c-late', {'nameAr': 'قسم لاحق', 'slug': 'late-sec', 'visible': true, 'order': 1}),
+          AdminDoc('c-empty', {'nameAr': 'قسم فارغ', 'slug': 'empty-sec', 'visible': true, 'order': 2}),
+        ],
+        'entries': const [],
+        'pages': pages,
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('categories'), repo: repo, now: () => now),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Pages snapshot is truncated at 200 while customPages is enabled -> keep Open on site for c-late.
+      expect(find.byKey(const ValueKey('openItem-c-late'), skipOffstage: false), findsOneWidget);
+
+      // With customPages disabled, pages cannot populate a category and entries (0 < 200)
+      // are complete, so c-empty is definitively empty and hides Open on site.
+      final repoPagesOff = TestAdminBackend(
+        initialCollections: repo.collections,
+        initialDocs: {
+          'settings/features': {
+            'sections': {Sections.customPages: false},
+          },
+        },
+      );
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(
+          key: const ValueKey('cats-pages-off-truncated'),
+          def: _col('categories'),
+          repo: repoPagesOff,
+          now: () => now,
+        ),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('openItem-c-empty'), skipOffstage: false), findsNothing);
+    });
   });
 }
 

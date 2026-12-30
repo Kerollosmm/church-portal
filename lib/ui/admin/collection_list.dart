@@ -1053,14 +1053,20 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                       nowUtc,
                     );
                     final customPagesEnabled = _features.enabled(Sections.customPages);
+                    // Only treat a category as empty when every child stream that can
+                    // contribute a live item is complete (below `_activeLimit`);
+                    // truncated snapshots cannot prove a category has no live child.
+                    final childSnapshotsComplete = rawEntries.length < _activeLimit &&
+                        (!customPagesEnabled || rawPages.length < _activeLimit);
                     final emptyCatIds = <String>{
-                      for (final c in visible)
-                        if (!isCategoryNonEmpty(
-                            CustomCategory.fromMap(c.id, c.data),
-                            domainEntries,
-                            customPagesEnabled ? domainPages : const <CustomPage>[],
-                            now: nowCairo))
-                          c.id,
+                      if (childSnapshotsComplete)
+                        for (final c in visible)
+                          if (!isCategoryNonEmpty(
+                              CustomCategory.fromMap(c.id, c.data),
+                              domainEntries,
+                              customPagesEnabled ? domainPages : const <CustomPage>[],
+                              now: nowCairo))
+                            c.id,
                     };
                     final shownCats = hasFilter
                         ? [
