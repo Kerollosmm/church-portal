@@ -640,6 +640,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('admin-clear-expiry-ed1')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('admin-clear-expiry-ed1')), findsNothing);
       expect(repo.updates, isNotEmpty);
       expect(repo.updates.last.data.containsKey('active'), isFalse);
@@ -688,6 +690,8 @@ void main() {
       await tester.ensureVisible(find.byKey(const ValueKey('admin-clear-expiry-own3')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('admin-clear-expiry-own3')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('admin-expiry-own3')), findsNothing);
       expect(repo.updates.last.data.containsKey('active'), isFalse);

@@ -21,11 +21,12 @@ class SeasonProgramPanel extends StatelessWidget {
   final bool busy;
   final String? errorText;
   final ValueChanged<List<SeasonPrayerDraft>> onChanged;
+  final ValueChanged<int>? onRemoveRow;
   final VoidCallback? onShareWhatsApp;
 
   const SeasonProgramPanel({
     super.key, required this.seasonKey, required this.startsAt, required this.endsAt,
-    required this.now, required this.items, required this.onChanged, this.busy = false, this.errorText, this.onShareWhatsApp,
+    required this.now, required this.items, required this.onChanged, this.onRemoveRow, this.busy = false, this.errorText, this.onShareWhatsApp,
   });
 
   int get _nextSeed => now.microsecondsSinceEpoch ^ items.length;
@@ -361,7 +362,20 @@ class SeasonProgramPanel extends StatelessWidget {
     final controls = Row(mainAxisSize: MainAxisSize.min, children: [
       IconButton(key: Key('sp-up-$i'), tooltip: context.tr('moveUp'), icon: const Icon(Icons.arrow_upward_rounded, size: 18), onPressed: busy || i == 0 ? null : () => _moveRow(i, i - 1)),
       IconButton(key: Key('sp-down-$i'), tooltip: context.tr('moveDown'), icon: const Icon(Icons.arrow_downward_rounded, size: 18), onPressed: busy || i == items.length - 1 ? null : () => _moveRow(i, i + 1)),
-      IconButton(key: Key('sp-del-$i'), tooltip: context.tr('delete'), icon: Icon(Icons.delete_outline_rounded, size: 18, color: context.pal.alert), onPressed: busy ? null : () => onChanged(reindexSeasonDrafts(List.of(items)..removeAt(i)))),
+      IconButton(
+        key: Key('sp-del-$i'),
+        tooltip: context.tr('delete'),
+        icon: Icon(Icons.delete_outline_rounded, size: 18, color: context.pal.alert),
+        onPressed: busy
+            ? null
+            : () {
+                if (onRemoveRow != null) {
+                  onRemoveRow!(i);
+                } else {
+                  onChanged(reindexSeasonDrafts(List.of(items)..removeAt(i)));
+                }
+              },
+      ),
     ]);
     final nameF = _input('sp-name-${d.uid}', d.nameAr, context.tr('spPrayerName'), (v) => _updateRow(i, d.withPatch(SeasonPrayerPatch(nameAr: v))));
     final typeValue = _serviceTypes.contains(d.type) ? d.type : 'other';
