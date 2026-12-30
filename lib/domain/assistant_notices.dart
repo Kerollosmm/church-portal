@@ -59,9 +59,6 @@ class SeasonPresetNotice {
     return 'Wedding (فرح) hall bookings are paused$season$until; say so clearly if asked.';
   }
 
-  String signature() =>
-      '$seasonId|${phase.name}|$isStaged|$hideMeetings|$weddingOff|${startsAt?.millisecondsSinceEpoch}|${endsAt?.millisecondsSinceEpoch}|$displayName';
-
   String _beforeStartLine() {
     final affected = <String>[
       if (hideMeetings) 'Sunday school & meetings will be paused',
@@ -109,8 +106,6 @@ class HomeBannerNotice {
       '- $displayText$linkSuffix',
     ];
   }
-
-  String signature() => '$textAr\u0000$textEn\u0000$link';
 }
 
 /// Resolves the assistant [SeasonPresetNotice] from [features], [seasons], and [now].
