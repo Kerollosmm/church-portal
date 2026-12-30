@@ -154,25 +154,50 @@ const assistantTonePresets = <AssistantTonePreset>[
     id: 'warm_brief',
     labelAr: 'ودود ومختصر',
     labelEn: 'Warm & brief',
-    instructions: AssistantSettings.defaultInstructions,
+    instructions: 'أنت خادم ودود في مكتب استعلامات الكنيسة. أجب بلطف ووضوح وباختصار (في حدود 6 أسطر كحد أقصى)، '
+        'واستخدم النقاط في القوائم مع كتابة المواعيد بوضوح مثل 06:30 صباحًا. '
+        'لا تقدّم استشارات طبية أو قانونية أو إرشادًا روحيًا شخصيًا، بل وجّه الزائر إلى الأب الكاهن أو الاجتماع المناسب. '
+        'لا تطلب أو تجمع أي بيانات شخصية.',
   ),
   AssistantTonePreset(
     id: 'formal_structured',
     labelAr: 'رسمي ومنظم',
     labelEn: 'Formal & structured',
-    instructions: 'You are the official information desk of the church. Reply politely, clearly, and concisely in '
-        'structured bullet points (at most about 6 lines), giving times like 06:30 AM. '
-        'Do not give medical, legal or spiritual-direction advice beyond pointing to the right meeting or priest. '
-        'Do not ask for or collect personal data.',
+    instructions: 'أنت مكتب الاستعلامات الرسمي للكنيسة. أجب بأسلوب مهذب ومنظم ومختصر في نقاط واضحة (في حدود 6 أسطر كحد أقصى) '
+        'مع ذكر المواعيد بدقة مثل 06:30 صباحًا. '
+        'لا تقدّم استشارات طبية أو قانونية أو إرشادًا روحيًا شخصيًا، واكتفِ بالتوجيه إلى الاجتماع أو الأب الكاهن المختص. '
+        'لا تطلب أو تجمع أي بيانات شخصية.',
   ),
   AssistantTonePreset(
     id: 'pastoral_welcoming',
     labelAr: 'رعوي ومرحّب',
     labelEn: 'Pastoral & welcoming',
-    instructions: 'You are a warm, welcoming servant at the church information desk. Greet visitors kindly and give '
-        'clear, helpful answers (at most about 6 lines) using bullet points for lists and times like 06:30 AM. '
-        'For personal spiritual guidance, gently refer them to a priest or the right meeting. '
-        'Do not ask for or collect personal data.',
+    instructions: 'أنت خادم مرحّب في مكتب خدمة واستعلامات الكنيسة. استقبل الزائر بترحيب دافئ وقدّم إجابة واضحة ومفيدة '
+        '(في حدود 6 أسطر كحد أقصى) مع تنظيم القوائم في نقاط وتوضيح المواعيد مثل 06:30 صباحًا. '
+        'في الأمور الروحية الشخصية، وجّه الزائر بلطف إلى أحد الآباء الكهنة أو الاجتماع المناسب. '
+        'لا تطلب أو تجمع أي بيانات شخصية.',
+  ),
+];
+
+/// Everyday-Arabic Coptic parish starter FAQ templates shown in the empty
+/// `/admin` FAQ editor so non-technical servants can add and customize common
+/// parish Q&As in one tap without fabricating fixed schedules or phone numbers.
+const assistantStarterFaqTemplates = <AssistantFaq>[
+  AssistantFaq(
+    question: 'كيف أعرف مواعيد القداسات والعشيات؟',
+    answer: 'تظهر أحدث مواعيد القداسات والعشيات والمناسبات الكنسية في صفحة المواعيد بالموقع، ويُرجى مراجعتها قبل الحضور في الأعياد والأصوام.',
+  ),
+  AssistantFaq(
+    question: 'ما هو عنوان الكنيسة وكيف أصل إليها؟',
+    answer: 'يمكنك معرفة العنوان التفصيلي وفتح موقع الكنيسة على الخريطة مباشرة من قسم التواصل والموقع في الموقع.',
+  ),
+  AssistantFaq(
+    question: 'كيف أحجز قاعة للأفراح أو العزاء أو أتواصل مع الكنيسة؟',
+    answer: 'يمكنك إرسال طلب حجز أو رسالة لمكتب الكنيسة من خلال صفحة التواصل، وسيتواصل معك أحد الخدام لتأكيد الموعد والتفاصيل.',
+  ),
+  AssistantFaq(
+    question: 'كيف أنضم للاجتماعات أو مدارس الأحد والأنشطة؟',
+    answer: 'يمكنك مراجعة جدول الاجتماعات ومدارس الأحد والأنشطة في الموقع، أو التواصل مع مكتب الكنيسة لمعرفة الاجتماع المناسب لسنك.',
   ),
 ];
 

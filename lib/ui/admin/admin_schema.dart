@@ -1220,7 +1220,7 @@ const assistantSettingsDoc = DocDef(
         hintEn: 'Add up to 15 common questions and answers for the assistant to answer visitors directly.',
         subFields: [
           FieldDef('q', 'السؤال', 'Question', FieldType.text, required: true, maxLength: AssistantLimits.faqQuestionMax),
-          FieldDef('a', 'الإجابة', 'Answer', FieldType.text, required: true, maxLength: AssistantLimits.faqAnswerMax),
+          FieldDef('a', 'الإجابة', 'Answer', FieldType.multiline, required: true, maxLength: AssistantLimits.faqAnswerMax),
         ]),
     // Card 3 (collapsed): أسلوب الرد والموضوعات
     FieldDef('instructions', 'تعليمات أسلوب الرد', 'Response style instructions', FieldType.multiline,
