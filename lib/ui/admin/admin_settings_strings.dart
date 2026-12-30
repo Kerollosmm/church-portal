@@ -34,6 +34,26 @@ const Map<String, List<String>> adminSettingsStrings = {
     'البث غير ظاهر للزوار لأن مفتاح البث متوقف أو انتهى وقته. تعديل رابط البث أو وقت إيقافه هنا يُلغي الإعداد الموسمي ويستبدله بإعداد يدوي.',
     'The stream is not live for visitors because the broadcast switch is off or its stop time has passed. Editing the stream link or stop time here overrides the seasonal setting with a manual one.',
   ],
+  'todayStagedLiveDiffLabel': [
+    'البث الموسمي المُعلَّق',
+    'Staged seasonal live stream',
+  ],
+  'todayStagedLiveDiffUrl': [
+    'رابط البث الموسمي',
+    'Staged live-stream link',
+  ],
+  'todayStagedLiveDiffEnd': [
+    'وقت إيقاف البث الموسمي',
+    'Staged live-stream stop time',
+  ],
+  'todayStagedLiveDiffBoth': [
+    'رابط البث الموسمي ووقت إيقافه',
+    'Staged live-stream link and stop time',
+  ],
+  'todayStagedLiveDiffCleared': [
+    'سيُمسح',
+    'Cleared',
+  ],
   'themeSrc_stagedPreset': [
     'من تجهيز الموسم الجاري',
     'from the running season preset',

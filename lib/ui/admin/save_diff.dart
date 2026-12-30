@@ -113,6 +113,7 @@ SaveDiffSummary buildSaveDiffRows(
   required bool isAr,
   String Function(String key)? tr,
   int maxRows = maxSaveDiffRows,
+  List<SaveDiffRow> extraRows = const [],
 }) {
   final all = <SaveDiffRow>[];
   for (final f in fields) {
@@ -162,6 +163,7 @@ SaveDiffSummary buildSaveDiffRows(
       all.add(SaveDiffRow(label: label, oldValue: oldStr, newValue: newStr));
     }
   }
+  if (extraRows.isNotEmpty) all.addAll(extraRows);
   return _capRows(all, maxRows);
 }
 

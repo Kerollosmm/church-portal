@@ -562,6 +562,10 @@ void _registerValidateDocumentTests() {
 void _registerEditorAndNotifyTests() {
   test('sameValue, isEchoOfEditor, changedFields, and searchableText track diffs cleanly', () {
     expect((sameValue({'a': [1, 2]}, {'a': [1, 2]}), sameValue({'a': [1]}, {'a': [2]})), (true, false));
+    final utcInstant = DateTime.utc(2027, 5, 1, 22);
+    final cairoInstant = CairoTime.fromInstant(utcInstant);
+    expect(sameValue(cairoInstant, utcInstant), isTrue);
+    expect(isEchoOfEditor({'liveEndsAt': DateTime.utc(2027, 5, 1, 20)}, {'liveEndsAt': utcInstant}, {'liveEndsAt': cairoInstant}), isTrue);
     final shown = {'titleAr': 'قديم', 'updatedBy': 'a@x'};
     expect((isEchoOfEditor(shown, {'titleAr': 'جديد', 'updatedBy': 'b@x'}, {'titleAr': 'جديد'}), isEchoOfEditor(shown, {'titleAr': 'غيره'}, {'titleAr': 'جديد'})),
         (true, false));
