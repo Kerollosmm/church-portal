@@ -2,9 +2,12 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
+import 'package:church_portal/ui/admin/block_editors.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
+import 'package:church_portal/ui/admin/screen_header.dart';
 import 'package:church_portal/ui/admin/state_switch.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -78,6 +81,7 @@ Future<void> _pumpPageEditor(
   required bool isOwner,
   required Locale locale,
   Size size = const Size(390, 900),
+  Map<String, dynamic>? data,
 }) async {
   _setViewport(tester, size);
   await _pumpAdmin(
@@ -87,7 +91,7 @@ Future<void> _pumpPageEditor(
       fields: _pagesDef.fields,
       def: _pagesDef,
       docId: 'p-don',
-      data: _multiBlockDonationPageData(),
+      data: data ?? _multiBlockDonationPageData(),
       isOwner: isOwner,
       englishEnabled: true,
       onSave: (_) async {},
@@ -373,6 +377,174 @@ Future<void> _testTrashedDonationPageActions(WidgetTester tester) async {
   );
 }
 
+Map<String, dynamic> _listAndDetailsDonationPageData() => {
+      'slug': 'list-details-don',
+      'titleAr': 'صفحة قوائم وتفاصيل',
+      'titleEn': 'List and details page',
+      'visible': true,
+      'placement': PagePlacements.link,
+      'categoryId': '',
+      'order': 1,
+      'blocks': [
+        PageBlock.list(
+          style: ListStyles.bullet,
+          items: const [(ar: 'عنصر أول', en: 'First item')],
+        ).encode(),
+        PageBlock.details(
+          summaryAr: 'سؤال',
+          summaryEn: 'Question',
+          bodyAr: 'إجابة',
+          bodyEn: 'Answer',
+        ).encode(),
+        const PageBlock(
+          type: BlockTypes.donation,
+          textAr: 'تبرعات',
+          account: '1234567890',
+        ).encode(),
+      ],
+    };
+
+Future<void> _expandNextBlock(WidgetTester tester) async {
+  final btn = find.byTooltip(adminStrings['expandBlock']![1]).first;
+  await tester.ensureVisible(btn);
+  await tester.tap(btn);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tabAndAttemptKeyboardInput(WidgetTester tester, Finder fieldFinder, String text) async {
+  await tester.ensureVisible(fieldFinder);
+  await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+  await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+  tester.testTextInput.enterText(text);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _testLockedListAndDetailsBlockKeyboardEditing(WidgetTester tester) async {
+  await _pumpPageEditor(
+    tester,
+    isOwner: false,
+    locale: const Locale('en'),
+    size: const Size(1280, 900),
+    data: _listAndDetailsDonationPageData(),
+  );
+
+  // Expand block 0 (ListBlockEditor) and verify inputs/actions are locked against keyboard editing.
+  await _expandNextBlock(tester);
+  final listAr = find.byKey(const Key('listItemAr-0-0'));
+  await _tabAndAttemptKeyboardInput(tester, listAr, 'hacked item');
+  final listField = tester.widget<TextField>(listAr);
+  final listSnapshot = (
+    readOnly: tester.widget<ListBlockEditor>(find.byType(ListBlockEditor)).readOnly,
+    styleDisabled: tester.widget<ChoiceChip>(find.byKey(const Key('listStyle-0-numbered'))).onSelected == null,
+    addDisabled: tester.widget<OutlinedButton>(find.byKey(const Key('addListItem-0'))).onPressed == null,
+    removeDisabled: tester.widget<TextButton>(find.byKey(const Key('listItemRemove-0-0'))).onPressed == null,
+    fieldDisabled: listField.enabled == false && listField.focusNode?.hasFocus != true,
+    text: listField.controller!.text,
+  );
+
+  // Expand block 1 (DetailsBlockEditor) and verify inputs are locked against keyboard editing.
+  await _expandNextBlock(tester);
+  final detailsSummary = find.byKey(const Key('detailsSummaryAr-1'));
+  await _tabAndAttemptKeyboardInput(tester, detailsSummary, 'hacked summary');
+  final detailsField = tester.widget<TextField>(detailsSummary);
+  final detailsSnapshot = (
+    readOnly: tester.widget<DetailsBlockEditor>(find.byType(DetailsBlockEditor)).readOnly,
+    fieldDisabled: detailsField.enabled == false && detailsField.focusNode?.hasFocus != true,
+    summary: detailsField.controller!.text,
+    body: tester.widget<TextField>(find.byKey(const Key('detailsBodyAr-1'))).controller!.text,
+  );
+
+  expect(
+    (list: listSnapshot, details: detailsSnapshot),
+    (
+      list: (
+        readOnly: true,
+        styleDisabled: true,
+        addDisabled: true,
+        removeDisabled: true,
+        fieldDisabled: true,
+        text: 'عنصر أول',
+      ),
+      details: (readOnly: true, fieldDisabled: true, summary: 'سؤال', body: 'إجابة'),
+    ),
+  );
+
+  // Owner retains full keyboard editing on both ListBlockEditor and DetailsBlockEditor.
+  await _pumpPageEditor(
+    tester,
+    isOwner: true,
+    locale: const Locale('en'),
+    size: const Size(1280, 900),
+    data: _listAndDetailsDonationPageData(),
+  );
+  await _expandNextBlock(tester);
+  await tester.enterText(find.byKey(const Key('listItemAr-0-0')), 'عنصر معدل');
+  await tester.pumpAndSettle();
+  final ownerListText = tester.widget<TextField>(find.byKey(const Key('listItemAr-0-0'))).controller!.text;
+
+  await _expandNextBlock(tester);
+  await tester.enterText(find.byKey(const Key('detailsSummaryAr-1')), 'سؤال معدل');
+  await tester.pumpAndSettle();
+  final ownerDetailsText = tester.widget<TextField>(find.byKey(const Key('detailsSummaryAr-1'))).controller!.text;
+
+  expect((ownerListText, ownerDetailsText), ('عنصر معدل', 'سؤال معدل'));
+}
+
+Future<void> _testBulkSelectionReconcilesNewlyLockedPage(WidgetTester tester) async {
+  _setViewport(tester);
+  final repo = ControlledUpdateBackend(
+    initialCollections: {
+      'pages': [
+        AdminDoc('p-live', _normalPageData(slug: 'live-page', titleAr: 'صفحة أولى')),
+        AdminDoc('p-other', _normalPageData(slug: 'other-page', titleAr: 'صفحة ثانية')),
+      ],
+    },
+  );
+  addTearDown(repo.dispose);
+
+  await _pumpAdmin(tester, CollectionListScreen(repo: repo, def: _pagesDef, isOwner: false));
+  await tester.longPress(find.text('صفحة أولى'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('select-p-other')));
+  await tester.pumpAndSettle();
+
+  // Owner adds a donation block while non-owner has p-live selected.
+  repo.collections['pages']![0] = AdminDoc('p-live', _multiBlockDonationPageData(slug: 'live-page', titleAr: 'صفحة أولى'));
+  repo.emitSnapshot('pages');
+  await tester.pumpAndSettle();
+
+  final lockedBox = tester.widget<BulkRowCheckbox>(find.byKey(const ValueKey('select-p-live')));
+  final barAfterLock = tester.widget<BulkSelectionBar>(find.byType(BulkSelectionBar));
+
+  // If owner later removes the donation block, p-live stays deselected (reconciled out of _selectedIds).
+  repo.collections['pages']![0] = AdminDoc('p-live', _normalPageData(slug: 'live-page', titleAr: 'صفحة أولى'));
+  repo.emitSnapshot('pages');
+  await tester.pumpAndSettle();
+  final unlockedBox = tester.widget<BulkRowCheckbox>(find.byKey(const ValueKey('select-p-live')));
+
+  await tester.tap(find.byKey(const Key('bulk-hide')));
+  await tester.pumpAndSettle();
+
+  expect(
+    (
+      lockedChecked: lockedBox.value,
+      lockedDisabled: lockedBox.onChanged == null,
+      selectedAfterLock: barAfterLock.selectedCount,
+      totalAfterLock: barAfterLock.totalCount,
+      stayedUncheckedAfterUnlock: unlockedBox.value,
+      updatedIds: repo.batchCalls.single.updates.keys.map((k) => k.$2).join(','),
+    ),
+    (
+      lockedChecked: false,
+      lockedDisabled: true,
+      selectedAfterLock: 1,
+      totalAfterLock: 1,
+      stayedUncheckedAfterUnlock: false,
+      updatedIds: 'p-other',
+    ),
+  );
+}
+
 void main() {
   setUpAll(registerAdminStrings);
 
@@ -384,6 +556,10 @@ void main() {
     testWidgets(
       'owner retains full editing, block deletion, slug, and visible controls on donation-block pages',
       _testOwnerDocEditorControls,
+    );
+    testWidgets(
+      'disables keyboard editing in locked ListBlockEditor and DetailsBlockEditor while preserving owner editing',
+      _testLockedListAndDetailsBlockKeyboardEditing,
     );
   });
 
@@ -403,6 +579,10 @@ void main() {
     testWidgets(
       'disables Restore and Permanent Delete in Trash for non-owners on donation-block pages',
       _testTrashedDonationPageActions,
+    );
+    testWidgets(
+      'reconciles bulk selection when a selected page gains a donation block and excludes it from bulk actions',
+      _testBulkSelectionReconcilesNewlyLockedPage,
     );
   });
 }

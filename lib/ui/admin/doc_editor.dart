@@ -5745,15 +5745,12 @@ class DocEditorState extends State<DocEditor> {
                       key: rows[i].keyFor('list'),
                       child: Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: ExcludeFocus(
-                          excluding: lockBlocks,
-                          child: IgnorePointer(
-                            ignoring: lockBlocks,
-                            child: ListBlockEditor(
+                        child: ListBlockEditor(
                           blockIndex: i,
                           style: rows[i].listStyle,
                           items: rows[i].listItems,
                           englishEnabled: widget.englishEnabled,
+                          readOnly: lockBlocks,
                           onStyleChanged: (style) => setState(() {
                             rows[i].listStyle = style;
                             _markFieldEdited(syncErrorSummary: true);
@@ -5818,8 +5815,6 @@ class DocEditorState extends State<DocEditor> {
                               : null,
                           blockErrorText: _showErrorSummary ? _listBlockErrorText(rows[i]) : null,
                         ),
-                          ),
-                        ),
                       ),
                     ),
                   if (f.key == 'blocks' &&
@@ -5829,14 +5824,11 @@ class DocEditorState extends State<DocEditor> {
                       key: rows[i].keyFor('details'),
                       child: Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: ExcludeFocus(
-                          excluding: lockBlocks,
-                          child: IgnorePointer(
-                            ignoring: lockBlocks,
-                            child: DetailsBlockEditor(
+                        child: DetailsBlockEditor(
                           blockIndex: i,
                           draft: rows[i].detailsDraft!,
                           englishEnabled: widget.englishEnabled,
+                          readOnly: lockBlocks,
                           onChanged: _markDirty,
                           fieldErrorText: _showErrorSummary
                               ? (field, isEn) {
@@ -5848,8 +5840,6 @@ class DocEditorState extends State<DocEditor> {
                                   return null;
                                 }
                               : null,
-                        ),
-                          ),
                         ),
                       ),
                     ),

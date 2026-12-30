@@ -2654,9 +2654,17 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   Widget _selectionBar(BuildContext context, List<AdminDoc> selectableDocs) {
-    final activeIds = _selectedIds.intersection({for (final d in selectableDocs) d.id});
+    final eligibleDocs = <AdminDoc>[];
+    for (final d in selectableDocs) {
+      if (_isOwnerLockedDonationPage(def, d)) {
+        _selectedIds.remove(d.id);
+      } else {
+        eligibleDocs.add(d);
+      }
+    }
+    final activeIds = _selectedIds.intersection({for (final d in eligibleDocs) d.id});
     final selectedDocs = [
-      for (final d in selectableDocs)
+      for (final d in eligibleDocs)
         if (activeIds.contains(d.id)) d,
     ];
     final disabled = selectedDocs.isEmpty || _bulkBusy || _actionGuard.isAnyBusy;
@@ -2666,10 +2674,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
     return BulkSelectionBar(
       selectedCount: selectedDocs.length,
-      totalCount: selectableDocs.length,
+      totalCount: eligibleDocs.length,
       busy: _bulkBusy,
       selectAllFocusNode: _selectAllFocusNode,
-      onToggleSelectAll: () => _toggleSelectAll(selectableDocs),
+      onToggleSelectAll: () => _toggleSelectAll(eligibleDocs),
       onCancel: _exitSelectionMode,
       actions: [
         if (def.hasVisible) ...[
