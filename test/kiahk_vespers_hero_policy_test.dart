@@ -294,7 +294,7 @@ void _expectKiahkPreviewActive(WidgetTester tester, {required bool isArabic}) {
   expect(
     find.descendant(
       of: find.byKey(const Key('themeKiahkPreviewNote')),
-      matching: find.textContaining(isArabic ? 'طابع كيهك الموسمي' : 'activates automatically during Kiahk'),
+      matching: find.textContaining(isArabic ? 'يُطبَّق افتراضيًا خلال شهر كيهك' : 'activates by default during Kiahk'),
     ),
     findsOneWidget,
   );
@@ -404,23 +404,25 @@ void _registerAdminAndRtlTests() {
         final errors = <FlutterErrorDetails>[];
         final prev = FlutterError.onError;
         FlutterError.onError = errors.add;
-        addTearDown(() => FlutterError.onError = prev);
-        FeatureSettings current = FeatureSettings.defaults;
-        await _pumpOccasionEditor(
-          tester,
-          readCurrent: () => current,
-          onEdit: (edit) => current = edit(current),
-          locale: const Locale('ar'),
-          size: size,
-        );
-        await tester.tap(find.byKey(const ValueKey('occasions-colors')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('occasions-preview-kiahk')));
-        await tester.pumpAndSettle();
+        try {
+          FeatureSettings current = FeatureSettings.defaults;
+          await _pumpOccasionEditor(
+            tester,
+            readCurrent: () => current,
+            onEdit: (edit) => current = edit(current),
+            locale: const Locale('ar'),
+            size: size,
+          );
+          await tester.tap(find.byKey(const ValueKey('occasions-colors')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('occasions-preview-kiahk')));
+          await tester.pumpAndSettle();
+        } finally {
+          FlutterError.onError = prev;
+        }
         expect(Directionality.of(tester.element(find.byType(Scaffold).first)), TextDirection.rtl);
         _expectKiahkPreviewActive(tester, isArabic: true);
-        final overflows = errors.where((e) => e.exceptionAsString().contains('RenderFlex overflowed')).toList();
-        expect(overflows, isEmpty);
+        expect(errors, isEmpty);
       });
     }
 

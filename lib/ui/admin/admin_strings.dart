@@ -746,7 +746,7 @@ const Map<String, List<String>> adminStrings = {
   'themePreview': ['معاينة', 'Preview'],
   'themePreviewKiahk': ['معاينة طابع كيهك الموسمي', 'Preview Kiahk seasonal theme'],
   'themePreviewOnlyTag': ['معاينة فقط', 'Preview only'],
-  'themeKiahkPreviewNote': ['طابع كيهك الموسمي يُطبَّق تلقائيًا خلال شهر كيهك عند تفعيل «الثيم يتبع الموسم»، ولا يمكن حفظه يدويًا أو تعديل ألوانه من هنا.', 'The Kiahk seasonal theme activates automatically during Kiahk when "The theme follows the season" is enabled, and cannot be manually saved or color-edited here.'],
+  'themeKiahkPreviewNote': ['طابع كيهك الموسمي يُطبَّق افتراضيًا خلال شهر كيهك عند تفعيل «الثيم يتبع الموسم» (ما لم يُغيَّر في «ثيم كل موسم» أو تتقدّمه فترة في جدول المناسبات)، ولا يمكن حفظه يدويًا أو تعديل ألوانه من هنا.', 'The Kiahk seasonal theme activates by default during Kiahk when "The theme follows the season" is enabled, subject to the season mapping and higher-priority schedule date ranges, and cannot be manually saved or color-edited here.'],
   'featuresDefaultsNote': ['لم تُحفظ إعدادات بعد: كل الأقسام مُفعّلة افتراضيًا.', 'Nothing saved yet: every section is on by default.'],
   'msg_new': ['محتاجة رد', 'Needs reply'],
   'msg_handled': ['تمت متابعتها', 'Handled'],
