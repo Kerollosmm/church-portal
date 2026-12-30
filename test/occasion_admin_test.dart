@@ -7,6 +7,7 @@ import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/occasion_theme.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:church_portal/ui/admin/occasion_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -136,6 +137,67 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('occasions-resetColors')));
       await tester.pump();
       expect(last!.occasions.custom, isEmpty);
+    });
+
+    testWidgets('themeInForce reflects running staged preset even when followSeason is off, and reverts outside window',
+        (tester) async {
+      await tall(tester);
+      final start = DateTime.utc(2027, 4, 25, 4);
+      final end = DateTime.utc(2027, 5, 1, 22);
+      final base = FeatureSettings.defaults.copyWith(
+        theme: ThemePresets.goldenHour,
+        occasions: const OccasionConfig(followSeason: false, auto: false),
+      ).withSeasonPreset(SeasonPreset(
+        seasonId: 'hw',
+        seasonKey: 'holy_week',
+        appliedAt: start.subtract(const Duration(days: 2)),
+        startsAt: start,
+        endsAt: end,
+        options: const [PresetOption.theme],
+        isStaged: true,
+      ));
+
+      FeatureSettings? last;
+      await tester.pumpWidget(_app(_Host(
+        base,
+        (f, on) => OccasionThemeEditor(
+          value: f,
+          onChanged: on,
+          today: DateTime(2027, 4, 26),
+          now: () => start.add(const Duration(hours: 12)),
+        ),
+        (f) => last = f,
+      )));
+      final inForce = find.byKey(const Key('themeInForce'));
+      expect(find.descendant(of: inForce, matching: find.textContaining('In force today: Holy Week')), findsOneWidget);
+      expect(find.descendant(of: inForce, matching: find.textContaining('from the running season preset')), findsOneWidget);
+      // Manual ChoiceChip remains bound to raw f.theme (goldenHour) and edits raw f.theme.
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('theme-goldenHour'))).selected, isTrue);
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('theme-holyWeek'))).selected, isFalse);
+      await tester.tap(find.byKey(const ValueKey('theme-marian')));
+      await tester.pump();
+      expect(last!.theme, ThemePresets.marian);
+      expect(find.descendant(of: inForce, matching: find.textContaining('In force today: Holy Week')), findsOneWidget);
+
+      // beforeStart reverts to manual theme.
+      await tester.pumpWidget(_app(OccasionThemeEditor(
+        value: base,
+        onChanged: (_) {},
+        today: DateTime(2027, 4, 24),
+        now: () => start.subtract(const Duration(hours: 2)),
+      )));
+      expect(find.descendant(of: inForce, matching: find.textContaining('In force today: Golden hour')), findsOneWidget);
+      expect(find.descendant(of: inForce, matching: find.textContaining('manual choice')), findsOneWidget);
+
+      // expired reverts to manual theme.
+      await tester.pumpWidget(_app(OccasionThemeEditor(
+        value: base,
+        onChanged: (_) {},
+        today: DateTime(2027, 5, 2),
+        now: () => end.add(const Duration(hours: 1)),
+      )));
+      expect(find.descendant(of: inForce, matching: find.textContaining('In force today: Golden hour')), findsOneWidget);
+      expect(find.descendant(of: inForce, matching: find.textContaining('manual choice')), findsOneWidget);
     });
   });
 

@@ -6,6 +6,38 @@ const Map<String, List<String>> adminSettingsStrings = {
     'يوجد بث مُعلَّق من تجهيز الموسم سيُفعَّل عند بداية الموسم دون تغيير الإعدادات الحالية الآن. تعديل رابط البث أو وقت إيقافه هنا يُلغي الجزء المُعلَّق المقابل.',
     'A staged live stream from the season preparation will activate when the season starts, without changing the current settings now. Editing the stream link or its end time here cancels the matching staged part.',
   ],
+  'todayStagedLiveRunningTitle': [
+    'البث الموسمي مُفعَّل الآن',
+    'Seasonal live stream is active now',
+  ],
+  'todayStagedLiveRunningUrlSet': [
+    'رابط بث موسمي مُفعَّل',
+    'Seasonal stream link active',
+  ],
+  'todayStagedLiveRunningEnds': [
+    'ينتهي تلقائيًا: {t}',
+    'Ends automatically: {t}',
+  ],
+  'todayStagedLiveRunningWarn': [
+    'تعديل رابط البث أو وقت إيقافه هنا يُلغي البث الموسمي الجاري ويستبدله بإعداد يدوي.',
+    'Editing the stream link or stop time here overrides the active seasonal broadcast with a manual setting.',
+  ],
+  'todayStagedLiveConfiguredTitle': [
+    'إعدادات البث الموسمي مُطبَّقة (البث متوقف)',
+    'Seasonal stream settings applied (broadcast off)',
+  ],
+  'todayStagedLiveConfiguredUrlSet': [
+    'رابط بث موسمي مُعدّ',
+    'Seasonal stream link configured',
+  ],
+  'todayStagedLiveConfiguredWarn': [
+    'البث غير ظاهر للزوار لأن مفتاح البث متوقف أو انتهى وقته. تعديل رابط البث أو وقت إيقافه هنا يُلغي الإعداد الموسمي ويستبدله بإعداد يدوي.',
+    'The stream is not live for visitors because the broadcast switch is off or its stop time has passed. Editing the stream link or stop time here overrides the seasonal setting with a manual one.',
+  ],
+  'themeSrc_stagedPreset': [
+    'من تجهيز الموسم الجاري',
+    'from the running season preset',
+  ],
   'role': ['الصلاحية', 'Role'],
   'password': ['كلمة المرور', 'Password'],
   'updatedBy': ['آخر تعديل {t} — {u}', 'Updated {t} — {u}'],
