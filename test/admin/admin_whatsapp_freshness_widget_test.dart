@@ -1180,6 +1180,244 @@ void main() {
     expect(find.byKey(const Key('season-wa-load-error')), findsOneWidget);
     expect(find.byType(SnackBarAction), findsOneWidget);
   });
+
+  testWidgets('DocEditor hides CopyWhatsAppButton on unpersisted page/category drafts and shows it after save',
+      (tester) async {
+    final pagesDef = adminCollections.firstWhere((c) => c.name == 'pages');
+    final catsDef = adminCollections.firstWhere((c) => c.name == 'categories');
+    await tester.binding.setSurfaceSize(const Size(1280, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        DocEditor(
+          key: const ValueKey('new-page-editor'),
+          title: 'صفحة جديدة',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          newDefaults: pagesDef.newDefaults,
+          popOnSave: false,
+          onSave: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'برنامج أسبوع الآلام');
+    await tester.ensureVisible(find.byKey(const ValueKey('group-advanced')));
+    await tester.tap(find.byKey(const ValueKey('group-advanced')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('field-slug')), 'holy-week-program');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('editor-copy-whatsapp')), findsNothing);
+
+    final saveBtn = find.byKey(const ValueKey('unsaved-bar-save'));
+    await tester.ensureVisible(saveBtn);
+    await tester.tap(saveBtn);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('editor-copy-whatsapp')), findsOneWidget);
+
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        DocEditor(
+          key: const ValueKey('new-cat-editor'),
+          title: 'قسم جديد',
+          fields: catsDef.fields,
+          def: catsDef,
+          newDefaults: catsDef.newDefaults,
+          popOnSave: false,
+          onSave: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'اجتماع الشباب');
+    final catAdv = find.byKey(const ValueKey('group-advanced'));
+    if (catAdv.evaluate().isNotEmpty) {
+      await tester.ensureVisible(catAdv);
+      await tester.tap(catAdv);
+      await tester.pumpAndSettle();
+    }
+    await tester.enterText(find.byKey(const ValueKey('field-slug')), 'youth-meeting');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('editor-copy-whatsapp')), findsNothing);
+  });
+
+  testWidgets('DocEditor preserves waWarnUnsaved on persisted page title edit and hides share on invalid slug',
+      (tester) async {
+    final pagesDef = adminCollections.firstWhere((c) => c.name == 'pages');
+    final nowUtc = CairoTime.at(2026, 12, 15, 12 * 60).toUtc();
+    await tester.binding.setSurfaceSize(const Size(1280, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        DocEditor(
+          title: 'صفحة مخصصة',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          docId: 'p1',
+          now: () => nowUtc,
+          data: const {'titleAr': 'نهضة العذراء', 'slug': 'st-mary-revival', 'visible': true},
+          onSave: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'نهضة العذراء المعدلة');
+    await tester.pumpAndSettle();
+
+    final waBtn = find.byKey(const Key('editor-copy-whatsapp'));
+    expect(waBtn, findsOneWidget);
+    await tester.ensureVisible(waBtn);
+    await tester.tap(waBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('wa-sheet-warning-0')), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(find.byKey(const Key('wa-sheet-copy-btn'))).onPressed, isNotNull);
+    await tester.tap(find.byKey(const Key('wa-sheet-close-btn')));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const ValueKey('group-advanced')));
+    await tester.tap(find.byKey(const ValueKey('group-advanced')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('field-slug')), 'INVALID SLUG');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('editor-copy-whatsapp')), findsNothing);
+  });
+
+  testWidgets('CollectionListScreen hides CopyWhatsAppButton on scheduled, expired, invalid-slug pages and empty categories',
+      (tester) async {
+    final nowUtc = CairoTime.at(2026, 12, 15, 12 * 60).toUtc();
+    final pagesDef = adminCollections.firstWhere((c) => c.name == 'pages');
+    final catsDef = adminCollections.firstWhere((c) => c.name == 'categories');
+    await tester.binding.setSurfaceSize(const Size(1280, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final pagesRepo = TestAdminBackend(
+      initialCollections: {
+        'pages': [
+          AdminDoc('p_live', {
+            'titleAr': 'صفحة مباشرة',
+            'slug': 'live-page',
+            'visible': true,
+            'startsAt': CairoTime.at(2026, 12, 10).toUtc(),
+            'endsAt': CairoTime.at(2026, 12, 20).toUtc(),
+          }),
+          AdminDoc('p_sched', {
+            'titleAr': 'صفحة مجدولة',
+            'slug': 'future-page',
+            'visible': true,
+            'startsAt': CairoTime.at(2026, 12, 25).toUtc(),
+          }),
+          AdminDoc('p_exp', {
+            'titleAr': 'صفحة منتهية',
+            'slug': 'expired-page',
+            'visible': true,
+            'endsAt': CairoTime.at(2026, 12, 10).toUtc(),
+          }),
+          const AdminDoc('p_bad', {'titleAr': 'رابط غير صالح', 'slug': 'Bad Slug', 'visible': true}),
+        ],
+      },
+    );
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        CollectionListScreen(repo: pagesRepo, def: pagesDef, now: () => nowUtc),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('copy-wa-p_live')), findsOneWidget);
+    expect(find.byKey(const ValueKey('copy-wa-p_sched')), findsNothing);
+    expect(find.byKey(const ValueKey('copy-wa-p_exp')), findsNothing);
+    expect(find.byKey(const ValueKey('copy-wa-p_bad')), findsNothing);
+
+    final catsRepo = TestAdminBackend(
+      initialCollections: {
+        'categories': [
+          const AdminDoc('c_live', {'nameAr': 'قسم به محتوى', 'slug': 'active-section', 'visible': true}),
+          const AdminDoc('c_empty', {'nameAr': 'قسم فارغ', 'slug': 'empty-section', 'visible': true}),
+          const AdminDoc('c_bad', {'nameAr': 'قسم برابط خاطئ', 'slug': 'Bad Section', 'visible': true}),
+        ],
+        'entries': [
+          const AdminDoc('e1', {'categoryId': 'c_live', 'titleAr': 'عنصر ظاهر', 'visible': true}),
+          const AdminDoc('e2', {'categoryId': 'c_bad', 'titleAr': 'عنصر آخر', 'visible': true}),
+        ],
+      },
+    );
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        CollectionListScreen(repo: catsRepo, def: catsDef, now: () => nowUtc),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('copy-wa-c_live')), findsOneWidget);
+    expect(find.byKey(const ValueKey('copy-wa-c_empty')), findsNothing);
+    expect(find.byKey(const ValueKey('copy-wa-c_bad')), findsNothing);
+  });
+
+  testWidgets('AdminWhatsAppShareSheet renders new Arabic/English warnings and disables actions when blockSharing is true',
+      (tester) async {
+    final nowCairo = CairoTime.at(2026, 12, 15, 12 * 60);
+    final futureStart = CairoTime.at(2026, 12, 20, 8 * 60).toUtc();
+
+    Future<void> pumpSheet({required Locale locale, required bool blockSharing, required bool emptyCategory}) async {
+      await tester.pumpWidget(
+        adminTestApp(
+          locale: locale,
+          Scaffold(
+            body: Builder(
+              builder: (ctx) {
+                final warnings = emptyCategory
+                    ? adminDocShareWarnings(ctx, (
+                        collection: 'categories',
+                        data: const {'nameAr': 'قسم فارغ', 'slug': 'empty-sec', 'visible': true},
+                        features: FeatureSettings.defaults,
+                        nowCairo: nowCairo,
+                        unsaved: false,
+                        isHiddenOverride: null,
+                        categoryHasContent: false,
+                      ))
+                    : adminDocShareWarnings(ctx, (
+                        collection: 'pages',
+                        data: {'titleAr': 'صفحة مجدولة', 'slug': 'Bad Slug', 'visible': true, 'startsAt': futureStart},
+                        features: FeatureSettings.defaults,
+                        nowCairo: nowCairo,
+                        unsaved: false,
+                        isHiddenOverride: null,
+                        categoryHasContent: null,
+                      ));
+                return AdminWhatsAppShareSheet(
+                  features: FeatureSettings.defaults,
+                  item: const AdminShareItem(collection: 'alerts', data: {'titleAr': 'معاينة', 'active': true}),
+                  options: AdminWhatsAppShareOptions(warnings: warnings, blockSharing: blockSharing),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await pumpSheet(locale: const Locale('ar'), blockSharing: true, emptyCategory: false);
+    expect(find.textContaining('رابط الصفحة أو القسم غير صالح'), findsOneWidget);
+    expect(find.textContaining('مجدولة لموعد لاحق'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(find.byKey(const Key('wa-sheet-copy-btn'))).onPressed, isNull);
+    expect(tester.widget<FilledButton>(find.byKey(const Key('wa-sheet-open-btn'))).onPressed, isNull);
+
+    await pumpSheet(locale: const Locale('en'), blockSharing: false, emptyCategory: true);
+    expect(find.textContaining('currently empty with no visible items'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(find.byKey(const Key('wa-sheet-copy-btn'))).onPressed, isNotNull);
+    expect(tester.widget<FilledButton>(find.byKey(const Key('wa-sheet-open-btn'))).onPressed, isNotNull);
+  });
 }
 
 AdminDoc _sampleSeasonDoc() => AdminDoc('s1', {

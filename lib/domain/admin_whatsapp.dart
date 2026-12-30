@@ -1,4 +1,5 @@
 import 'cairo_time.dart';
+import 'custom_content.dart' show isValidSlug, isWithinSchedule;
 import 'features.dart';
 import 'models.dart';
 import 'season_mode.dart' show inclusiveSeasonEndDate;
@@ -38,6 +39,8 @@ class AdminShareItem {
   final String? docId;
   final bool arabic;
   final String origin;
+  final DateTime? now;
+  final bool? categoryHasContent;
 
   const AdminShareItem({
     required this.collection,
@@ -45,6 +48,8 @@ class AdminShareItem {
     this.docId,
     this.arabic = true,
     this.origin = kCanonicalOrigin,
+    this.now,
+    this.categoryHasContent,
   });
 
   bool get english => !arabic;
@@ -109,9 +114,15 @@ String? _alertShareUrl(FeatureSettings features, AdminShareItem item) {
 
 String? _slugShareUrl(FeatureSettings features, AdminShareItem item) {
   final slug = '${item.data['slug'] ?? ''}'.trim();
-  if (slug.isEmpty || item.data['visible'] == false) return null;
-  final prefix = item.collection == 'pages' ? '/page/' : '/section/';
-  return _attributedPath(features, '$prefix$slug', item);
+  if (!isValidSlug(slug) || item.data['visible'] == false) return null;
+  if (item.collection == 'pages') {
+    final startsAt = parseDate(item.data['startsAt']);
+    final endsAt = parseDate(item.data['endsAt']);
+    if (!isWithinSchedule(startsAt, endsAt, item.now)) return null;
+    return _attributedPath(features, '/page/$slug', item);
+  }
+  if (item.categoryHasContent == false) return null;
+  return _attributedPath(features, '/section/$slug', item);
 }
 
 /// Returns the `?src=wa` canonical URL for [item], or `null` when its section

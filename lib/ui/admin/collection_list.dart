@@ -380,6 +380,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             nowCairo: _now(),
             unsaved: false,
             isHiddenOverride: hidden,
+            categoryHasContent: null,
           ),
         );
         final liturgies = key.isEmpty
@@ -422,21 +423,23 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   Future<void> _shareDocWhatsApp(
     BuildContext context,
-    CollectionDef def,
     AdminDoc d, {
     required bool hidden,
+    bool? categoryHasContent,
   }) =>
       _actionGuard.runDialog(() async {
         final effectiveFeatures = _effectiveFeatures;
+        final now = _now();
         final warnings = adminDocShareWarnings(
           context,
           (
             collection: def.name,
             data: d.data,
             features: effectiveFeatures,
-            nowCairo: _now(),
+            nowCairo: now,
             unsaved: false,
             isHiddenOverride: hidden,
+            categoryHasContent: categoryHasContent,
           ),
         );
         await showAdminWhatsAppShareSheet(
@@ -447,7 +450,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             docId: d.id,
             data: d.data,
             arabic: context.isAr,
+            now: now,
+            categoryHasContent: categoryHasContent,
           ),
+          now: now,
           options: AdminWhatsAppShareOptions(warnings: warnings),
         );
       });
@@ -2094,6 +2100,28 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                         label: Text(context.tr('catRetryRecovery')),
                       ),
                     ?openItem,
+                    if (adminSectionShareUrl(
+                          vis.effectiveFeatures,
+                          AdminShareItem(
+                            collection: def.name,
+                            docId: d.id,
+                            data: d.data,
+                            now: _now(),
+                            categoryHasContent: !isEmptyHidden,
+                          ),
+                        ) !=
+                        null)
+                      CopyWhatsAppButton(
+                        key: ValueKey('copy-wa-${d.id}'),
+                        onPressed: _isShareDisabled(def.name, d.id)
+                            ? null
+                            : () => _shareDocWhatsApp(
+                                  context,
+                                  d,
+                                  hidden: hidden,
+                                  categoryHasContent: !isEmptyHidden,
+                                ),
+                      ),
                     _namedDeleteButton(
                       context,
                       key: ValueKey('delete-${d.id}'),
@@ -2666,7 +2694,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                   ?openItem,
                   if (adminSectionShareUrl(
                         vis.effectiveFeatures,
-                        AdminShareItem(collection: def.name, docId: d.id, data: d.data),
+                        AdminShareItem(collection: def.name, docId: d.id, data: d.data, now: _now()),
                       ) !=
                       null)
                     CopyWhatsAppButton(
@@ -2675,7 +2703,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                           ? null
                           : () => def.name == 'seasons'
                               ? _shareSeasonWhatsApp(context, d, hidden: hidden)
-                              : _shareDocWhatsApp(context, def, d, hidden: hidden),
+                              : _shareDocWhatsApp(context, d, hidden: hidden),
                     ),
                   if (duplicatableCollections.contains(def.name))
                     TextButton.icon(

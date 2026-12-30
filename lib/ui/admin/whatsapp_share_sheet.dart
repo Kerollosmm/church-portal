@@ -7,9 +7,9 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/cairo_time.dart';
-import '../../domain/custom_content.dart' show canonicalRoute;
+import '../../domain/custom_content.dart' show canonicalRoute, isValidSlug;
 import '../../domain/features.dart';
-import '../../domain/models.dart' show isExpiredAdminDoc;
+import '../../domain/models.dart' show isExpiredAdminDoc, parseDate;
 import '../../domain/season_schedule_templates.dart';
 import 'admin_strings.dart';
 
@@ -29,15 +29,17 @@ typedef AdminDocShareWarningInput = ({
   DateTime nowCairo,
   bool unsaved,
   bool? isHiddenOverride,
+  bool? categoryHasContent,
 });
 
-/// Builds non-blocking pre-share warning messages for an admin document in
+/// Builds pre-share warning messages for an admin document in
 /// Document Editor or Collection List.
 List<String> adminDocShareWarnings(
   BuildContext context,
   AdminDocShareWarningInput input,
 ) {
   final warnings = <String>[];
+  final nowCairo = CairoTime.fromInstant(input.nowCairo);
   if (input.unsaved) {
     warnings.add(context.tr('waWarnUnsaved'));
   }
@@ -47,11 +49,20 @@ List<String> adminDocShareWarnings(
   if (hiddenOrInactive) {
     warnings.add(context.tr('waWarnHiddenOrInactive'));
   }
-  if (isExpiredAdminDoc(
-    input.collection,
-    input.data,
-    CairoTime.fromInstant(input.nowCairo),
-  )) {
+  final isSlugCollection = input.collection == 'pages' || input.collection == 'categories';
+  if (isSlugCollection && !isValidSlug('${input.data['slug'] ?? ''}'.trim())) {
+    warnings.add(context.tr('waWarnInvalidSlug'));
+  }
+  if (input.collection == 'pages') {
+    final startsAt = parseDate(input.data['startsAt']);
+    if (startsAt != null && nowCairo.isBefore(startsAt)) {
+      warnings.add(context.tr('waWarnScheduled'));
+    }
+  }
+  if (input.collection == 'categories' && input.categoryHasContent == false) {
+    warnings.add(context.tr('waWarnEmptySection'));
+  }
+  if (isExpiredAdminDoc(input.collection, input.data, nowCairo)) {
     warnings.add(context.tr('waWarnExpired'));
   }
   if (input.collection == 'alerts') {
@@ -65,16 +76,18 @@ List<String> adminDocShareWarnings(
 }
 
 /// Optional customization for [AdminWhatsAppShareSheet] (custom message
-/// formatter, initial language override, and non-blocking warning notices).
+/// formatter, initial language override, warning notices, and share blocking).
 class AdminWhatsAppShareOptions {
   final String Function(bool arabic)? messageBuilder;
   final List<String> warnings;
   final bool? initialArabic;
+  final bool blockSharing;
 
   const AdminWhatsAppShareOptions({
     this.messageBuilder,
     this.warnings = const [],
     this.initialArabic,
+    this.blockSharing = false,
   });
 }
 
@@ -221,6 +234,8 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
         docId: item.docId,
         arabic: _arabic,
         origin: item.origin,
+        now: item.now ?? widget.now,
+        categoryHasContent: item.categoryHasContent,
       ),
       features: widget.features,
     );
@@ -299,9 +314,11 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
     }
   }
 
+  bool get _sharingBlocked => widget.options?.blockSharing ?? false;
+
   Future<void> _copyText() async {
     final text = _controller.text.trim();
-    if (text.isEmpty || _actionBusy) return;
+    if (_sharingBlocked || text.isEmpty || _actionBusy) return;
     setState(() {
       _actionBusy = true;
       _feedback = null;
@@ -340,7 +357,7 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
 
   Future<void> _openInWhatsApp(WhatsAppLaunchCheck check) async {
     final text = _controller.text.trim();
-    if (text.isEmpty || _actionBusy) return;
+    if (_sharingBlocked || text.isEmpty || _actionBusy) return;
     setState(() {
       _actionBusy = true;
       _feedback = null;
@@ -688,14 +705,14 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
                   style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
                   icon: const Icon(Icons.copy_rounded, size: 18),
                   label: Text(context.tr('waCopyText')),
-                  onPressed: text.isEmpty || _actionBusy ? null : _copyText,
+                  onPressed: _sharingBlocked || text.isEmpty || _actionBusy ? null : _copyText,
                 ),
                 FilledButton.icon(
                   key: const Key('wa-sheet-open-btn'),
                   style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
                   icon: const Icon(Icons.open_in_new_rounded, size: 18),
                   label: Text(context.tr('waOpenInWhatsApp')),
-                  onPressed: text.isEmpty || _actionBusy ? null : () => _openInWhatsApp(check),
+                  onPressed: _sharingBlocked || text.isEmpty || _actionBusy ? null : () => _openInWhatsApp(check),
                 ),
               ],
             ),

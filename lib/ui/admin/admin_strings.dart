@@ -1334,6 +1334,18 @@ const Map<String, List<String>> adminStrings = {
     'انتهى وقت هذا العنصر بتوقيت القاهرة — لن يظهر للزوار على الموقع.',
     'This item has already expired (Cairo time) — it is no longer shown to visitors.',
   ],
+  'waWarnInvalidSlug': [
+    'رابط الصفحة أو القسم غير صالح بعد — اكتب رابطًا بحروف إنجليزية صغيرة وأرقام وشرطات فقط (مثل: easter-program) واحفظه أولًا.',
+    'This page or section link is not valid yet — use lowercase English letters, digits, and hyphens only (e.g. easter-program) and save first.',
+  ],
+  'waWarnScheduled': [
+    'هذه الصفحة مجدولة لموعد لاحق بتوقيت القاهرة — لن تظهر للزوار حتى يحين موعد بدايتها.',
+    'This page is scheduled for a future time (Cairo time) — visitors will not see it until its start time.',
+  ],
+  'waWarnEmptySection': [
+    'هذا القسم فارغ حاليًا ولا يحتوي على عناصر ظاهرة — أضف عنصرًا أو صفحة ظاهرة بداخله حتى يفتح للزوار.',
+    'This section is currently empty with no visible items — add a visible item or page before sharing it with visitors.',
+  ],
   'waWarnDisabledRoute': [
     'الرابط يشير إلى قسم مقفول حاليًا في الإعدادات — لن يعمل مع الزوار حتى يُفعّل.',
     'The link points to a section that is currently disabled — visitors cannot open it until enabled.',

@@ -1282,6 +1282,7 @@ class DocEditorState extends State<DocEditor> {
             nowCairo: now,
             unsaved: _dirty || !_persisted,
             isHiddenOverride: null,
+            categoryHasContent: null,
           ),
         );
         await showAdminWhatsAppShareSheet(
@@ -5960,12 +5961,29 @@ class DocEditorState extends State<DocEditor> {
 
   bool get _canPreviewPage => widget.def?.name == 'pages' && widget.popOnSave;
 
+  bool? _categoryHasContent(String collection, Map<String, dynamic> data) {
+    if (collection != 'categories') return null;
+    final slugs = widget.previewCategorySlugs;
+    if (slugs == null) return null;
+    final slug = '${data['slug'] ?? ''}'.trim();
+    return slug.isNotEmpty && slugs.contains(slug);
+  }
+
   bool get _canCopyWhatsApp {
     final def = widget.def;
     if (def == null) return false;
+    final isSlugDoc = def.name == 'pages' || def.name == 'categories';
+    if (isSlugDoc && !_persisted) return false;
+    final collected = collect();
     return adminSectionShareUrl(
           _effectiveFeatures,
-          AdminShareItem(collection: def.name, docId: _effectiveDocId, data: collect()),
+          AdminShareItem(
+            collection: def.name,
+            docId: _effectiveDocId,
+            data: collected,
+            now: _wsNow(),
+            categoryHasContent: _categoryHasContent(def.name, collected),
+          ),
         ) !=
         null;
   }
@@ -5979,15 +5997,18 @@ class DocEditorState extends State<DocEditor> {
       if (def == null) return;
       final collected = collect();
       final effectiveFeatures = _effectiveFeatures;
+      final now = _wsNow();
+      final catHasContent = _categoryHasContent(def.name, collected);
       final warnings = adminDocShareWarnings(
         context,
         (
           collection: def.name,
           data: collected,
           features: effectiveFeatures,
-          nowCairo: _wsNow(),
+          nowCairo: now,
           unsaved: _dirty || !_persisted,
           isHiddenOverride: null,
+          categoryHasContent: catHasContent,
         ),
       );
       await showAdminWhatsAppShareSheet(
@@ -5998,7 +6019,10 @@ class DocEditorState extends State<DocEditor> {
           docId: _effectiveDocId,
           data: collected,
           arabic: context.isAr,
+          now: now,
+          categoryHasContent: catHasContent,
         ),
+        now: now,
         options: AdminWhatsAppShareOptions(warnings: warnings),
       );
     });
