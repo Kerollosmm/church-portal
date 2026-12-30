@@ -127,23 +127,26 @@ List<Season> carryoverSeasonsForPriorDay(
 
 /// [s] with [Season.active] forced on, so a not-yet-enabled season can be
 /// previewed on a date inside its window. The window itself is unchanged.
-Season seasonForcedActive(Season s) => Season(
-      id: s.id,
-      key: s.key,
-      nameAr: s.nameAr,
-      nameEn: s.nameEn,
-      startsAt: s.startsAt,
-      endsAt: s.endsAt,
-      active: true,
-      replacesRegular: s.replacesRegular,
-      replaceDates: s.replaceDates,
-      replaceWeekdays: s.replaceWeekdays,
-      image: s.image,
-      imageStyle: s.imageStyle,
-      program: s.program,
-      announceUpcoming: s.announceUpcoming,
-      announceFrom: s.announceFrom,
-    );
+Season seasonForcedActive(Season s) => s.active
+    ? s
+    : Season(
+        id: s.id,
+        key: s.key,
+        nameAr: s.nameAr,
+        nameEn: s.nameEn,
+        startsAt: s.startsAt,
+        endsAt: s.endsAt,
+        active: true,
+        replacesRegular: s.replacesRegular,
+        replaceDates: s.replaceDates,
+        replaceWeekdays: s.replaceWeekdays,
+        image: s.image,
+        imageStyle: s.imageStyle,
+        program: s.program,
+        announceUpcoming: s.announceUpcoming,
+        announceFrom: s.announceFrom,
+        updatedAt: s.updatedAt,
+      );
 
 /// Seasons as a visitor would see them, optionally treating inactive seasons
 /// as enabled (start/end still apply).
@@ -633,7 +636,9 @@ bool _isListedSeason(Season s, DateTime? now) {
   return !seasonEndedBeforeToday(s, now) && isSeasonAnnounced(s, now);
 }
 
-int _compareSeasonStart(Season a, Season b) =>
+/// Orders seasons chronologically by [Season.startsAt], placing undated
+/// seasons (`startsAt == null`) last.
+int compareSeasonStart(Season a, Season b) =>
     (a.startsAt ?? DateTime(9999)).compareTo(b.startsAt ?? DateTime(9999));
 
 /// Seasonal liturgies grouped by season, for active seasons only, seasons
@@ -646,7 +651,7 @@ Map<Season, List<Liturgy>> seasonalSchedule(
   ScheduleIndex? index,
 }) {
   final ctx = (context ?? seasons).where((s) => _isContextSeason(s, now)).toList();
-  final sorted = seasons.where((s) => _isListedSeason(s, now)).toList()..sort(_compareSeasonStart);
+  final sorted = seasons.where((s) => _isListedSeason(s, now)).toList()..sort(compareSeasonStart);
   if (sorted.isEmpty) return {};
 
   final idx = index ?? ScheduleIndex(liturgies: all, seasons: context ?? seasons);
