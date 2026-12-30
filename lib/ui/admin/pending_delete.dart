@@ -337,6 +337,9 @@ class SoftDeleteUndo {
   /// pending delete. Returning a non-null message skips restoring that item
   /// (leaving it soft-deleted) and displays the message after the Undo bar closes.
   final String? Function(String collection, String id)? undoConflict;
+  /// Optional hook invoked after one or more pending soft-deletes are
+  /// successfully rolled back by the 10-second Undo action.
+  final void Function(String collection, List<String> ids)? onUndoSuccess;
 
   final Map<String, _UndoEntry> _entries = {};
   final Map<String, DateTime> _pendingDeletedAt = {};
@@ -361,6 +364,7 @@ class SoftDeleteUndo {
     this.onBarChanged,
     this.removeMedia = true,
     this.undoConflict,
+    this.onUndoSuccess,
     Duration window = const Duration(seconds: 10),
   }) : _pending = PendingDelete(window: window);
 
@@ -475,17 +479,15 @@ class SoftDeleteUndo {
   }
 
   /// Restores [id] from «المحذوفات مؤخرًا» (`deletedAt: null`, plus optional
-  /// [newSlug] on slug collision, `visible: true` when [restoreVisible] is
-  /// true, and any [extraPatch] fields such as clearing category trash
-  /// manifest metadata), cancelling any active 10s Undo entry and serializing
-  /// after any in-flight soft-delete write.
+  /// [newSlug] on slug collision and `visible: true` when [restoreVisible] is
+  /// true), cancelling any active 10s Undo entry and serializing after any
+  /// in-flight soft-delete write.
   Future<bool> restoreFromTrash({
     required AdminBackend repo,
     required String collection,
     required String id,
     String? newSlug,
     bool restoreVisible = false,
-    Map<String, dynamic>? extraPatch,
     ScaffoldMessengerState? messenger,
     String undoFailedMsg = '',
     String undoLabel = '',
@@ -521,7 +523,6 @@ class SoftDeleteUndo {
           'deletedAt': null,
           if (restoreVisible) 'visible': true,
           'slug': ?newSlug,
-          ...?extraPatch,
         });
         ok = true;
         return false;
@@ -1234,6 +1235,7 @@ class SoftDeleteUndo {
           } else {
             await item.repo.update(item.collection, item.id, {'deletedAt': null});
           }
+          onUndoSuccess?.call(item.collection, [item.id]);
           return false;
         } catch (e) {
           if (isMounted()) {
@@ -1320,6 +1322,15 @@ class SoftDeleteUndo {
             updates: updates,
             existingOnly: true,
           );
+          if (onUndoSuccess != null) {
+            final byCol = <String, List<String>>{};
+            for (final item in group) {
+              (byCol[item.collection] ??= []).add(item.id);
+            }
+            for (final e in byCol.entries) {
+              onUndoSuccess!(e.key, e.value);
+            }
+          }
           return false;
         } catch (e) {
           if (isMounted()) {

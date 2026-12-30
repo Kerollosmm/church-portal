@@ -334,10 +334,7 @@ serving**), `bioAr/En` (≤5000), meta. Two admin screens over one collection: `
 public page `/section/<slug>`), `nameAr` (**req**, ≤ 120, not blank), `nameEn` (≤ 120), `introAr/En` (≤ 1500),
 `icon` (`star, church, people, heart, book, music, medical, school, event, volunteer, donate, info`; missing =
 star), `imageStyle` (default style of its items, ADR-023), `showInNav` (bool, missing = **true**), `visible`,
-`order`, plus temporary Trash cascade manifest lists `trashedHiddenEntryIds` and `trashedUnlinkedPageIds`
-(optional unique doc-id lists `≤ 500` items each, `[A-Za-z0-9_-]{1,128}`, persisted alongside `deletedAt` on
-soft-delete and cleared to `null` on Undo or Trash restore). Not seeded. Deleting one hides its visible entries
-(`visible: false`) and detaches section-placed pages (`placement: 'link'`, `categoryId: ''`) without deleting them.
+`order`. Not seeded. Deleting one first sets `visible: false` on its visible entries (never deletes them).
 
 ### `entries/{auto-id}` — `CategoryEntry` (PR #18; Hideable, orderable)
 `categoryId` (**req**, the category's doc id; an entry whose category is gone is never public), `titleAr`

@@ -419,27 +419,29 @@ List<String> pageIdsToUnlink(String categoryId, Iterable<({String id, Map<String
         if (p.data['placement'] == PagePlacements.section && p.data['categoryId'] == categoryId) p.id,
     ];
 
-/// Temporary cascade manifest fields persisted on a soft-deleted
-/// `categories/{id}` document alongside `deletedAt` so Trash restore recovers
-/// the exact cascade-hidden entries and detached section pages across reloads.
+/// Client-side cascade manifest fields persisted in local browser/device
+/// storage when a custom `categories/{id}` document is soft-deleted so Trash
+/// restore recovers the exact cascade-hidden entries and detached section
+/// pages across reloads without changing Firestore document schemas.
 class CategoryTrashManifestFields {
   CategoryTrashManifestFields._();
   static const hiddenEntryIds = 'trashedHiddenEntryIds';
   static const unlinkedPageIds = 'trashedUnlinkedPageIds';
+  static const savedAtMs = 'savedAtMs';
   static const maxIds = 500;
 }
 
-/// Persisted cascade manifest read from a soft-deleted `categories/{id}` doc.
+/// Persisted cascade manifest for a soft-deleted `categories/{id}` doc.
 ///
-/// A `null` set means the field was absent or `null` (legacy trashed category
-/// created before manifest persistence); a non-null set (possibly empty) means
+/// A `null` set means no manifest was recorded (legacy trashed category or
+/// deleted from another browser/device); a non-null set (possibly empty) means
 /// an explicit manifest was recorded at delete time.
 typedef CategoryTrashManifest = ({
   Set<String>? hiddenEntryIds,
   Set<String>? unlinkedPageIds,
 });
 
-/// Parses [CategoryTrashManifestFields] from a `categories/{id}` document map.
+/// Parses [CategoryTrashManifestFields] from a JSON map.
 CategoryTrashManifest parseCategoryTrashManifest(Map<String, dynamic> data) {
   Set<String>? parseList(String key) {
     final raw = data[key];
@@ -456,11 +458,12 @@ CategoryTrashManifest parseCategoryTrashManifest(Map<String, dynamic> data) {
   );
 }
 
-/// Builds the bounded, deduplicated manifest patch to persist alongside
-/// `deletedAt` when soft-deleting a custom category.
-Map<String, dynamic> categoryTrashManifestPatch({
+/// Builds a bounded, deduplicated JSON-encodable manifest entry to persist
+/// client-side when soft-deleting a custom category.
+Map<String, dynamic> categoryTrashManifestEntry({
   required Iterable<String> hiddenEntryIds,
   required Iterable<String> unlinkedPageIds,
+  DateTime? savedAt,
 }) {
   List<String> bound(Iterable<String> ids) {
     final out = <String>[];
@@ -476,15 +479,9 @@ Map<String, dynamic> categoryTrashManifestPatch({
   return {
     CategoryTrashManifestFields.hiddenEntryIds: bound(hiddenEntryIds),
     CategoryTrashManifestFields.unlinkedPageIds: bound(unlinkedPageIds),
+    if (savedAt != null) CategoryTrashManifestFields.savedAtMs: savedAt.toUtc().millisecondsSinceEpoch,
   };
 }
-
-/// Patch that clears temporary cascade manifest fields when a category is
-/// restored (either via 10-second Undo or from Trash).
-Map<String, dynamic> clearCategoryTrashManifestPatch() => const {
-      CategoryTrashManifestFields.hiddenEntryIds: null,
-      CategoryTrashManifestFields.unlinkedPageIds: null,
-    };
 
 /// Whether a page [data] is eligible to be automatically re-attached when
 /// restoring a trashed category whose manifest recorded [pageId].

@@ -1845,46 +1845,14 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
     }, { mergeFields: ['introAr', 'imageStyle', 'order', 'showInNav', 'visible', 'updatedAt', 'updatedBy'] }));
     await assertSucceeds(setDoc(createdRef, {
       deletedAt: serverTimestamp(),
-      visible: false,
-      trashedHiddenEntryIds: ['e1', 'e_2', 'e-3'],
-      trashedUnlinkedPageIds: ['p1'],
       updatedAt: serverTimestamp(),
       updatedBy: `${EDITOR}@x.test`,
-    }, { mergeFields: ['deletedAt', 'visible', 'trashedHiddenEntryIds', 'trashedUnlinkedPageIds', 'updatedAt', 'updatedBy'] }));
-    // Worst-case 500 unique IDs fits within the 1,000-expression budget.
-    const maxIds = Array.from({ length: 500 }, (_, i) => `id_${i}`);
-    await assertSucceeds(setDoc(createdRef, {
-      trashedHiddenEntryIds: maxIds,
-      trashedUnlinkedPageIds: [],
-      updatedAt: serverTimestamp(),
-      updatedBy: `${EDITOR}@x.test`,
-    }, { mergeFields: ['trashedHiddenEntryIds', 'trashedUnlinkedPageIds', 'updatedAt', 'updatedBy'] }));
-    // Invalid manifest payloads are rejected.
-    for (const badManifest of [
-      { trashedHiddenEntryIds: Array.from({ length: 501 }, (_, i) => `id_${i}`) },
-      { trashedHiddenEntryIds: ['dup', 'dup'] },
-      { trashedHiddenEntryIds: [''] },
-      { trashedHiddenEntryIds: ['bad id'] },
-      { trashedHiddenEntryIds: ['bad,id'] },
-      { trashedHiddenEntryIds: ['a'.repeat(129)] },
-      { trashedHiddenEntryIds: [123] },
-      { trashedHiddenEntryIds: 'e1' },
-      { trashedUnlinkedPageIds: ['bad/slash'] },
-    ]) {
-      await assertFails(
-        setDoc(createdRef, { ...badManifest, updatedAt: serverTimestamp(), updatedBy: `${EDITOR}@x.test` },
-               { mergeFields: [...Object.keys(badManifest), 'updatedAt', 'updatedBy'] }),
-        JSON.stringify(badManifest).slice(0, 60),
-      );
-    }
+    }, { mergeFields: ['deletedAt', 'updatedAt', 'updatedBy'] }));
     await assertSucceeds(setDoc(createdRef, {
       deletedAt: null,
-      visible: true,
-      trashedHiddenEntryIds: null,
-      trashedUnlinkedPageIds: null,
       updatedAt: serverTimestamp(),
       updatedBy: `${EDITOR}@x.test`,
-    }, { mergeFields: ['deletedAt', 'visible', 'trashedHiddenEntryIds', 'trashedUnlinkedPageIds', 'updatedAt', 'updatedBy'] }));
+    }, { mergeFields: ['deletedAt', 'updatedAt', 'updatedBy'] }));
     await assertSucceeds(deleteDoc(createdRef));
   });
 

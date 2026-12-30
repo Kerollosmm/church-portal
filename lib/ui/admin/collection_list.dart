@@ -34,6 +34,7 @@ import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'admin_visibility_ui.dart';
 export 'admin_validators.dart' show collectTakenSlugs;
+import 'category_trash_manifest_store.dart';
 import 'confirm_named.dart';
 import 'doc_editor.dart';
 import 'freshness_stamp.dart';
@@ -239,7 +240,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     },
     onBarChanged: (active) => active ? _cancelUndoTapShield() : _startUndoTapShield(),
     undoConflict: _undoConflict,
+    onUndoSuccess: _onUndoSuccess,
   );
+  late final _trashManifestStore = CategoryTrashManifestStore(now: _now);
   final Set<String> _togglingVisibility = {};
   final Set<String> _restoringTrashKeys = {};
   final Set<String> _reorderingCollections = {};
@@ -447,6 +450,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     super.initState();
     _actionGuard.addListener(_onActionGuardChanged);
     _bindFeatures();
+    if (widget.def.name == 'categories') {
+      unawaited(_trashManifestStore.preload());
+    }
   }
 
   void _bindFeatures() {
@@ -513,6 +519,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           ? _trackStream('pages', widget.repo.watchActive('pages', limit: _activeLimit))
           : null;
       _clearDeletedStreams();
+      if (widget.def.name == 'categories') {
+        unawaited(_trashManifestStore.preload());
+      }
     }
     if (old.repo != widget.repo) {
       _hiddenEntriesByCategory.clear();
@@ -2834,17 +2843,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     ];
     final extraUpdates = <(String, String), Map<String, dynamic>>{};
     final rollbackById = <String, Map<(String, String), Map<String, dynamic>>>{};
-    final manifestPatchById = <String, Map<String, dynamic>>{};
+    final manifestsToSave = <String, ({Iterable<String> hiddenEntryIds, Iterable<String> unlinkedPageIds})>{};
     for (final c in targets) {
       final hiddenEntries = entryIdsToHide(c.id, entryData);
       final unlinkedPages = pageIdsToUnlink(c.id, pageData);
       final wasVisible = c.data['visible'] != false;
       _hiddenEntriesByCategory[c.id] = hiddenEntries.toSet();
       _unlinkedPagesByCategory[c.id] = unlinkedPages.toSet();
-      manifestPatchById[c.id] = categoryTrashManifestPatch(
-        hiddenEntryIds: hiddenEntries,
-        unlinkedPageIds: unlinkedPages,
-      );
+      manifestsToSave[c.id] = (hiddenEntryIds: hiddenEntries, unlinkedPageIds: unlinkedPages);
       for (final id in hiddenEntries) {
         extraUpdates[('entries', id)] = {'visible': false};
       }
@@ -2852,11 +2858,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         extraUpdates[('pages', id)] = {'placement': PagePlacements.link, 'categoryId': ''};
       }
       rollbackById[c.id] = {
-        (def.name, c.id): {'deletedAt': null, 'visible': wasVisible, ...clearCategoryTrashManifestPatch()},
+        (def.name, c.id): {'deletedAt': null, 'visible': wasVisible},
         for (final id in hiddenEntries) ('entries', id): {'visible': true},
         for (final id in unlinkedPages) ('pages', id): {'placement': PagePlacements.section, 'categoryId': c.id},
       };
     }
+    unawaited(_trashManifestStore.saveAll(manifestsToSave));
     await _undo.deleteBatch(
       repo: widget.repo,
       collection: def.name,
@@ -2867,7 +2874,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       undoAllLabel: context.tr('undoAll'),
       extraUpdates: extraUpdates,
       rollbackById: rollbackById,
-      docPatch: (id, now) => {'deletedAt': now, 'visible': false, ...?manifestPatchById[id]},
+      docPatch: (_, now) => {'deletedAt': now, 'visible': false},
     );
   }
 
@@ -3707,6 +3714,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     if (toShow.isEmpty && toReattach.isEmpty) {
       _hiddenEntriesByCategory.remove(categoryDoc.id);
       _unlinkedPagesByCategory.remove(categoryDoc.id);
+      unawaited(_trashManifestStore.remove(categoryDoc.id));
       return (entries: 0, pages: 0);
     }
     try {
@@ -3720,17 +3728,25 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       );
       _hiddenEntriesByCategory.remove(categoryDoc.id);
       _unlinkedPagesByCategory.remove(categoryDoc.id);
+      unawaited(_trashManifestStore.remove(categoryDoc.id));
       return (entries: toShow.length, pages: toReattach.length);
     } catch (e) {
       if (e is PartialBatchException) {
         final committed = e.committed.clamp(0, toShow.length + toReattach.length);
+        final remainingEntries = toShow.sublist(committed.clamp(0, toShow.length)).toSet();
+        final committedPages = (committed - toShow.length).clamp(0, toReattach.length);
+        final remainingPages = toReattach.sublist(committedPages).toSet();
         if (_hiddenEntriesByCategory.containsKey(categoryDoc.id)) {
-          _hiddenEntriesByCategory[categoryDoc.id] = toShow.sublist(committed.clamp(0, toShow.length)).toSet();
+          _hiddenEntriesByCategory[categoryDoc.id] = remainingEntries;
         }
         if (_unlinkedPagesByCategory.containsKey(categoryDoc.id)) {
-          final committedPages = (committed - toShow.length).clamp(0, toReattach.length);
-          _unlinkedPagesByCategory[categoryDoc.id] = toReattach.sublist(committedPages).toSet();
+          _unlinkedPagesByCategory[categoryDoc.id] = remainingPages;
         }
+        unawaited(_trashManifestStore.save(
+          categoryDoc.id,
+          hiddenEntryIds: remainingEntries,
+          unlinkedPageIds: remainingPages,
+        ));
       }
       if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return null;
       final tpl = toReattach.isNotEmpty ? catChildrenFailedTpl : catEntriesFailedTpl;
@@ -3751,6 +3767,15 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   String? _undoConflict(String collection, String id) {
     if (!mounted || collection != 'donations' || def.name != 'donations') return null;
     return _hasOtherActiveDonation(def, id) ? context.tr('restoreDonationsConflict') : null;
+  }
+
+  void _onUndoSuccess(String collection, List<String> ids) {
+    if (collection != 'categories' || ids.isEmpty) return;
+    for (final id in ids) {
+      _hiddenEntriesByCategory.remove(id);
+      _unlinkedPagesByCategory.remove(id);
+    }
+    unawaited(_trashManifestStore.removeAll(ids));
   }
 
   String _categoryRestoreMessage(
@@ -3854,9 +3879,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           repo.getActiveOnce('pages').timeout(const Duration(seconds: 15)),
         ]);
         if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-        final manifest = parseCategoryTrashManifest(d.data);
-        final recordedEntries = manifest.hiddenEntryIds ?? _hiddenEntriesByCategory[d.id];
-        final recordedPages = manifest.unlinkedPageIds ?? _unlinkedPagesByCategory[d.id];
+        final manifest = _trashManifestStore.readCached(d.id);
+        final recordedEntries = _hiddenEntriesByCategory[d.id] ?? manifest.hiddenEntryIds;
+        final recordedPages = _unlinkedPagesByCategory[d.id] ?? manifest.unlinkedPageIds;
         hasPageManifest = recordedPages != null;
         toShow = entryIdsToRestore(
           d.id,
@@ -3877,7 +3902,6 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         id: d.id,
         newSlug: newSlug,
         restoreVisible: isCategory,
-        extraPatch: isCategory ? clearCategoryTrashManifestPatch() : null,
         messenger: messenger,
         undoFailedMsg: undoFailedMsg,
         undoLabel: undoLabel,
@@ -3960,6 +3984,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           undoLabel: undoLabel,
           undoAllLabel: undoAllLabel,
         );
+        if (activeDef.name == 'categories') {
+          _hiddenEntriesByCategory.remove(d.id);
+          _unlinkedPagesByCategory.remove(d.id);
+          unawaited(_trashManifestStore.remove(d.id));
+        }
         if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
         _undo.showSnack(
           messenger,

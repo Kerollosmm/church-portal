@@ -7,12 +7,14 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
+import 'package:church_portal/ui/admin/category_trash_manifest_store.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/page_preview.dart';
 import 'package:church_portal/ui/admin/pending_delete.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'admin_test_helpers.dart';
 
@@ -361,6 +363,7 @@ void main() {
   group('P18-6a: 8942ec3b — category delete 10s Undo cascade rollback', () {
     testWidgets('deleting a custom category supports 10s Undo restoring category, entries, and section pages',
         (tester) async {
+      SharedPreferences.setMockInitialValues({});
       tester.view.physicalSize = const Size(1200, 1600);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -399,6 +402,9 @@ void main() {
 
       final afterDelete = {
         'catDeleted': isSoftDeleted(repo.collections['categories']!.first.data),
+        'noExtraFirestoreFields':
+            !repo.collections['categories']!.first.data.containsKey(CategoryTrashManifestFields.hiddenEntryIds) &&
+                !repo.collections['categories']!.first.data.containsKey(CategoryTrashManifestFields.unlinkedPageIds),
         'entryHidden': repo.collections['entries']!.first.data['visible'] == false,
         'pageDetached': repo.collections['pages']!.first.data['placement'] == PagePlacements.link,
         'undoVisible': find.text('Undo').evaluate().isNotEmpty,
@@ -407,17 +413,18 @@ void main() {
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
 
+      final manifestAfterUndo = await CategoryTrashManifestStore().load('c1');
       expect({
         ...afterDelete,
         'catRestored': !isSoftDeleted(repo.collections['categories']!.first.data) &&
             repo.collections['categories']!.first.data['visible'] == true,
-        'manifestCleared': repo.collections['categories']!.first.data[CategoryTrashManifestFields.hiddenEntryIds] == null &&
-            repo.collections['categories']!.first.data[CategoryTrashManifestFields.unlinkedPageIds] == null,
+        'manifestCleared': manifestAfterUndo.hiddenEntryIds == null && manifestAfterUndo.unlinkedPageIds == null,
         'entryRestored': repo.collections['entries']!.first.data['visible'] == true,
         'pageReattached': repo.collections['pages']!.first.data['placement'] == PagePlacements.section &&
             repo.collections['pages']!.first.data['categoryId'] == 'c1',
       }, {
         'catDeleted': true,
+        'noExtraFirestoreFields': true,
         'entryHidden': true,
         'pageDetached': true,
         'undoVisible': true,
@@ -428,13 +435,14 @@ void main() {
       });
     });
 
-    testWidgets('single delete -> simulated reload -> Trash restore re-attaches pages, unhides only cascade entries, clears manifest, and shows EN/AR counts',
+    testWidgets('single delete -> simulated reload -> Trash restore re-attaches pages, unhides only cascade entries, clears local manifest, and shows EN/AR counts',
         (tester) async {
       tester.view.physicalSize = const Size(1200, 1600);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
       for (final locale in const [Locale('en'), Locale('ar')]) {
+        SharedPreferences.setMockInitialValues({});
         final repo = TestAdminBackend(initialCollections: {
           'categories': [
             AdminDoc('c1', {'nameAr': 'قسم الرحلات', 'slug': 'trips', 'visible': true, 'order': 0}),
@@ -486,10 +494,13 @@ void main() {
         await tester.pump(const Duration(seconds: 12));
         await tester.pumpAndSettle();
 
-        // Verify manifest persisted on trashed category doc.
+        // Verify Firestore doc stays schema-clean while local manifest is persisted.
         final trashedCat = repo.collections['categories']!.first;
-        expect(trashedCat.data[CategoryTrashManifestFields.hiddenEntryIds], ['e-vis']);
-        expect(trashedCat.data[CategoryTrashManifestFields.unlinkedPageIds], ['p-stay', 'p-moved', 'p-trashed']);
+        expect(trashedCat.data.containsKey(CategoryTrashManifestFields.hiddenEntryIds), isFalse);
+        expect(trashedCat.data.containsKey(CategoryTrashManifestFields.unlinkedPageIds), isFalse);
+        final persistedManifest = await CategoryTrashManifestStore().load('c1');
+        expect(persistedManifest.hiddenEntryIds, {'e-vis'});
+        expect(persistedManifest.unlinkedPageIds, {'p-stay', 'p-moved', 'p-trashed'});
 
         // Simulate edits happening while section is in Trash:
         // p-moved is manually attached to another section; p-trashed is soft-deleted.
@@ -509,6 +520,7 @@ void main() {
         await tester.pumpAndSettle();
 
         final catAfter = repo.collections['categories']!.first.data;
+        final manifestAfterRestore = await CategoryTrashManifestStore().load('c1');
         final entries = repo.collections['entries']!;
         final pages = repo.collections['pages']!;
         final pStay = pages.firstWhere((p) => p.id == 'p-stay').data;
@@ -521,8 +533,8 @@ void main() {
 
         expect({
           'catRestored': !isSoftDeleted(catAfter) && catAfter['visible'] == true,
-          'manifestCleared': catAfter[CategoryTrashManifestFields.hiddenEntryIds] == null &&
-              catAfter[CategoryTrashManifestFields.unlinkedPageIds] == null,
+          'manifestCleared':
+              manifestAfterRestore.hiddenEntryIds == null && manifestAfterRestore.unlinkedPageIds == null,
           'eVisShown': entries.firstWhere((e) => e.id == 'e-vis').data['visible'],
           'ePreStillHidden': entries.firstWhere((e) => e.id == 'e-pre').data['visible'],
           'pStayReattached': pStay['placement'] == PagePlacements.section && pStay['categoryId'] == 'c1',
@@ -544,6 +556,7 @@ void main() {
 
     testWidgets('bulk category delete -> reload -> Trash restore recovers each section manifest independently',
         (tester) async {
+      SharedPreferences.setMockInitialValues({});
       tester.view.physicalSize = const Size(1200, 1600);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -633,6 +646,7 @@ void main() {
 
     testWidgets('legacy trashed category without manifest falls back gracefully and leaves detached pages untouched',
         (tester) async {
+      SharedPreferences.setMockInitialValues({});
       tester.view.physicalSize = const Size(1200, 1600);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);

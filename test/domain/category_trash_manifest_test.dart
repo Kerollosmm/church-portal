@@ -1,21 +1,26 @@
 import 'package:church_portal/domain/custom_content.dart';
+import 'package:church_portal/ui/admin/category_trash_manifest_store.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('CategoryTrashManifest helpers', () {
-    test('categoryTrashManifestPatch deduplicates, skips empties, and caps at maxIds', () {
+    test('categoryTrashManifestEntry deduplicates, skips empties, stamps savedAtMs, and caps at maxIds', () {
       final overLimit = [for (var i = 0; i < CategoryTrashManifestFields.maxIds + 25; i++) 'e$i'];
-      final patch = categoryTrashManifestPatch(
+      final savedAt = DateTime.utc(2026, 12, 20, 12, 0, 0);
+      final entry = categoryTrashManifestEntry(
         hiddenEntryIds: ['', 'e0', ...overLimit],
         unlinkedPageIds: const ['p1', 'p1', '', 'p2'],
+        savedAt: savedAt,
       );
 
-      final hidden = patch[CategoryTrashManifestFields.hiddenEntryIds] as List<String>;
-      final unlinked = patch[CategoryTrashManifestFields.unlinkedPageIds] as List<String>;
+      final hidden = entry[CategoryTrashManifestFields.hiddenEntryIds] as List<String>;
+      final unlinked = entry[CategoryTrashManifestFields.unlinkedPageIds] as List<String>;
       expect(hidden.length, CategoryTrashManifestFields.maxIds);
       expect(hidden.first, 'e0');
       expect(hidden.toSet().length, CategoryTrashManifestFields.maxIds);
       expect(unlinked, ['p1', 'p2']);
+      expect(entry[CategoryTrashManifestFields.savedAtMs], savedAt.millisecondsSinceEpoch);
     });
 
     test('parseCategoryTrashManifest distinguishes absent/null (legacy) from explicit empty list', () {
@@ -23,12 +28,8 @@ void main() {
       expect(legacy.hiddenEntryIds, isNull);
       expect(legacy.unlinkedPageIds, isNull);
 
-      final cleared = parseCategoryTrashManifest(clearCategoryTrashManifestPatch());
-      expect(cleared.hiddenEntryIds, isNull);
-      expect(cleared.unlinkedPageIds, isNull);
-
       final empty = parseCategoryTrashManifest(
-        categoryTrashManifestPatch(hiddenEntryIds: const [], unlinkedPageIds: const []),
+        categoryTrashManifestEntry(hiddenEntryIds: const [], unlinkedPageIds: const []),
       );
       expect(empty.hiddenEntryIds, isEmpty);
       expect(empty.unlinkedPageIds, isEmpty);
@@ -126,6 +127,70 @@ void main() {
 
       expect(result, ['p-detached', 'p-default-link']);
       expect(pageIdsToRestore(pages, recordedPageIds: null), isEmpty);
+    });
+  });
+
+  group('CategoryTrashManifestStore', () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    test('persists across store instances (simulated reload) and removes cleanly', () async {
+      var now = DateTime.utc(2026, 12, 20, 12, 0, 0);
+      final store1 = CategoryTrashManifestStore(now: () => now);
+      await store1.saveAll({
+        'c1': (hiddenEntryIds: const ['e1', 'e2'], unlinkedPageIds: const ['p1']),
+        'c2': (hiddenEntryIds: const [], unlinkedPageIds: const []),
+      });
+
+      // Fresh instance simulates a full browser reload.
+      final store2 = CategoryTrashManifestStore(now: () => now);
+      final m1 = await store2.load('c1');
+      final m2 = await store2.load('c2');
+      final missing = await store2.load('c-missing');
+
+      expect(m1.hiddenEntryIds, {'e1', 'e2'});
+      expect(m1.unlinkedPageIds, {'p1'});
+      expect(m2.hiddenEntryIds, isEmpty);
+      expect(m2.unlinkedPageIds, isEmpty);
+      expect(missing.hiddenEntryIds, isNull);
+      expect(missing.unlinkedPageIds, isNull);
+
+      await store2.remove('c1');
+      final afterRemove = await store2.load('c1');
+      expect(afterRemove.hiddenEntryIds, isNull);
+      expect(afterRemove.unlinkedPageIds, isNull);
+      expect((await store2.load('c2')).hiddenEntryIds, isEmpty);
+
+      await store2.remove('c2');
+      final sp = await SharedPreferences.getInstance();
+      expect(sp.getString(CategoryTrashManifestStore.storageKey), isNull);
+    });
+
+    test('prunes entries older than retention window', () async {
+      var now = DateTime.utc(2026, 11, 1, 12, 0, 0);
+      final store = CategoryTrashManifestStore(now: () => now);
+      await store.save('c-old', hiddenEntryIds: const ['e1'], unlinkedPageIds: const ['p1']);
+
+      now = now.add(const Duration(days: 31));
+      final loaded = await store.load('c-old');
+      expect(loaded.hiddenEntryIds, isNull);
+      expect(loaded.unlinkedPageIds, isNull);
+    });
+
+    test('degrades gracefully when SharedPreferences throws or holds corrupt JSON', () async {
+      SharedPreferences.setMockInitialValues({CategoryTrashManifestStore.storageKey: '{not valid json'});
+      final corruptStore = CategoryTrashManifestStore();
+      final corruptLoaded = await corruptStore.load('c1');
+      expect(corruptLoaded.hiddenEntryIds, isNull);
+      expect(corruptLoaded.unlinkedPageIds, isNull);
+
+      final failingStore = CategoryTrashManifestStore(
+        loadPrefs: () => Future.error(StateError('storage unavailable')),
+      );
+      await failingStore.save('c1', hiddenEntryIds: const ['e1'], unlinkedPageIds: const ['p1']);
+      final failedLoad = await failingStore.load('c1');
+      expect(failedLoad.hiddenEntryIds, isNull);
+      expect(failedLoad.unlinkedPageIds, isNull);
+      await failingStore.remove('c1');
     });
   });
 }

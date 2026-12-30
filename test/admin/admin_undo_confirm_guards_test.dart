@@ -13,6 +13,7 @@ import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'admin_test_helpers.dart';
 
@@ -477,6 +478,7 @@ Future<void> _testAdminClearExpiryConfirm(WidgetTester tester) async {
 }
 
 Future<void> _testCategoryRestoreWithDetachedCount(WidgetTester tester) async {
+  SharedPreferences.setMockInitialValues({});
   _setViewport(tester);
   for (final isAr in [false, true]) {
     final repo = TestAdminBackend(initialCollections: {
