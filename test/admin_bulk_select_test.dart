@@ -11,6 +11,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Widget _app(Widget child, {Locale locale = const Locale('en')}) => MaterialApp(
       locale: locale,
@@ -600,6 +601,7 @@ void main() {
   });
 
   group('PR-24.4 collection list freshness, restore ordering & locks', () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
     testWidgets('_setVisible calls updateFresh with expectedUpdatedAt', (tester) async {
       final t0 = DateTime.utc(2026, 12, 26, 9);
       final repo = _UpdateFreshBackend({

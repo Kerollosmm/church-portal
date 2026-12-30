@@ -119,21 +119,29 @@ const Map<String, List<String>> adminSettingsStrings = {
     'إزالة تاريخ انتهاء صلاحية هذا المشرف؟ ستصبح صلاحيته دائمة حتى يتم إيقافها أو إزالتها يدويًا.',
     'Clear this admin\'s expiry date? Their access will remain permanent until manually paused or removed.',
   ],
+  'catRestoredWithPages': [
+    'تمت استعادة القسم وإعادة ربط {p} صفحة',
+    'Restored section and re-attached {p} page(s)',
+  ],
+  'catRestoredWithItemsAndPages': [
+    'تمت استعادة القسم وإظهار {n} عنصر وإعادة ربط {p} صفحة',
+    'Restored section, showed {n} item(s), and re-attached {p} page(s)',
+  ],
+  'catRestoredChildrenFailed': [
+    'تمت استعادة القسم، لكن تعذّر استعادة بعض العناصر أو الصفحات: {e}',
+    'Section restored, but some items or pages could not be restored: {e}',
+  ],
+  'catRetryRecovery': [
+    'استكمال الاستعادة',
+    'Retry recovery',
+  ],
   'catRestoredPagesNotice': [
     'تمت استعادة القسم. أي صفحات قسم فُصلت عند الحذف لا يُعاد ربطها تلقائيًا ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
     'Section restored. Any section pages detached during deletion are not re-attached automatically and can be re-attached manually if needed.',
   ],
-  'catRestoredWithDetachedPages': [
-    'تمت استعادة القسم. تم فصل {p} صفحة قسم عند الحذف ولا يُعاد ربطها تلقائيًا، ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
-    'Section restored. {p} section page(s) were detached during deletion and are not re-attached automatically; you can re-attach them manually if needed.',
-  ],
   'catRestoredWithItemsAndPagesNotice': [
     'تمت استعادة القسم وإظهار {n} عنصر. أي صفحات قسم فُصلت عند الحذف لا يُعاد ربطها تلقائيًا ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
     'Restored section and showed {n} item(s). Any section pages detached during deletion are not re-attached automatically and can be re-attached manually if needed.',
-  ],
-  'catRestoredWithItemsAndDetachedPages': [
-    'تمت استعادة القسم وإظهار {n} عنصر. تم فصل {p} صفحة قسم عند الحذف ولا يُعاد ربطها تلقائيًا، ويمكنك إعادة ربطها يدويًا إذا لزم الأمر.',
-    'Restored section and showed {n} item(s). {p} section page(s) were detached during deletion and are not re-attached automatically; you can re-attach them manually if needed.',
   ],
   // Assistant FAQ live combined budget meter & 1-tap Arabic starter templates
   'assistantBudgetLabel': [
