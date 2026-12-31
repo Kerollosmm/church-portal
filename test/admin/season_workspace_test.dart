@@ -6,6 +6,7 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/domain/season_preset.dart';
+import 'package:church_portal/ui/admin/admin_draft_store.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart' show formatAdminError;
@@ -2231,6 +2232,7 @@ void _registerRekeyKeepRebindTests() {
     testWidgets('rekey-keep zero-prayers dialog unhides only destination hidden prayers', _testRekeyKeepUnhidesDestOnly);
     testWidgets('rekey-keep live-end and preview reflect destination staged prayers', _testRekeyKeepLiveEndAndPreview);
     testWidgets('reverting Season Type clears rekey-keep banner and restores old prayers', _testRekeyKeepRevertKeyRestoresOld);
+    testWidgets('restoring local draft preserves rekey-keep binding and destination baseline', _testRekeyKeepDraftRestorePreservesBinding);
   });
 }
 
@@ -2505,4 +2507,69 @@ Future<void> _testRekeyKeepRevertKeyRestoresOld(WidgetTester tester) async {
 
   expect((find.byKey(const Key('sp-rekey-keep-banner')).evaluate().length, find.byKey(const Key('sp-row-doc_l1')).evaluate().length), (0, 1));
   expect((tester.widget<SeasonBehaviorPanel>(find.byType(SeasonBehaviorPanel)).config.linkedServiceCount, repo.atomicBatches.isEmpty), (1, true));
+}
+
+class _MemDraftStorage implements DraftKeyValueStorage {
+  final Map<String, String> _m = {};
+  @override
+  String? getItem(String key) => _m[key];
+  @override
+  void setItem(String key, String value) => _m[key] = value;
+  @override
+  void removeItem(String key) => _m.remove(key);
+  @override
+  List<String> keys() => _m.keys.toList();
+}
+
+Future<void> _testRekeyKeepDraftRestorePreservesBinding(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1366, 2600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final store = AdminDraftStore(storage: _MemDraftStorage());
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'holy_week', 'nameAr': 'أسبوع الآلام',
+          'startsAt': _start, 'endsAt': _start.add(const Duration(days: 2)), 'active': true, 'replacesRegular': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l_old', {'nameAr': 'بصخة قديمة', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': true}),
+        AdminDoc('l_dest', {'nameAr': 'قداس الرسل المخفي', 'seasonKey': 'apostles', 'weekday': 1, 'start': '08:00', 'visible': false}),
+      ],
+    },
+    initialDocs: const {'settings/features': {'theme': 'goldenHour'}},
+  );
+  final def = collectionById('seasons')!;
+  Widget buildEditor(Key key) => adminTestApp(
+        DocEditor(
+          key: key, title: 'أسبوع الآلام', fields: def.fields, def: def, docId: 's1',
+          data: repo.collections['seasons']!.single.data, linkedServices: repo.collections['liturgies']!,
+          repo: repo, features: FeatureSettings.fromMap(repo.docs['settings/features']),
+          draftStore: store, draftUid: 'u1', now: () => _before, popOnSave: false, onSave: (_) async {},
+        ),
+        locale: const Locale('en'),
+      );
+
+  await tester.pumpWidget(buildEditor(const ValueKey('e1')));
+  await tester.pumpAndSettle();
+  await _selectSeasonKey(tester, 'Apostles');
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+  await _tapKey(tester, const Key('seasonZeroPrayersUnhide'));
+  await tester.pump(const Duration(seconds: 2));
+
+  await tester.pumpWidget(buildEditor(const ValueKey('e2')));
+  await tester.pumpAndSettle();
+  await _tapKey(tester, const ValueKey('draft-restore-btn'));
+  expect(find.byKey(const Key('sp-rekey-keep-banner')), findsOneWidget);
+
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+
+  final batch = repo.atomicBatches.single;
+  expect((batch['seasons/s1']?['key'], batch.containsKey('liturgies/l_old')), ('apostles', false));
+  expect((batch['liturgies/l_dest']?['seasonKey'], batch['liturgies/l_dest']?['visible']), ('apostles', true));
 }

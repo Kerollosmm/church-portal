@@ -632,6 +632,8 @@ class DocEditorState extends State<DocEditor> {
       'customized': _wsCustomized.toList(),
       'programManualEdit': _wsProgramManualEdit,
       'liveUrl': _wsLiveUrl?.text ?? '',
+      if (_isRekeyKeepBound) 'rekeyKeepOldKey': _wsRekeyKeepOldKey,
+      if (_isRekeyKeepBound) 'rekeyKeepDestKey': _wsRekeyKeepDestKey,
     };
   }
 
@@ -735,6 +737,18 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
+  bool _restoreRekeyKeepState(Map<String, dynamic>? ws, Map<String, dynamic> baseline) {
+    final oldKey = (ws?['rekeyKeepOldKey'] as String?)?.trim() ?? '';
+    final destKey = (ws?['rekeyKeepDestKey'] as String?)?.trim() ?? '';
+    if (oldKey.isEmpty || destKey.isEmpty) return false;
+    if (oldKey != '${baseline['key'] ?? ''}'.trim()) return false;
+    if (destKey != '${_values['key'] ?? ''}'.trim()) return false;
+    _wsRekeyKeepOldKey = oldKey;
+    _wsRekeyKeepDestKey = destKey;
+    _wsProgramInitial = _persistedProgramForKey(destKey);
+    return true;
+  }
+
   void _restorePendingDraft() {
     final draft = _pendingDraft;
     if (draft == null) return;
@@ -755,7 +769,7 @@ class DocEditorState extends State<DocEditor> {
     if (_isSeasonWorkspace) {
       _wsInitialOptions = wsInitialOptionsBefore;
       _wsInitialLiveUrl = wsInitialLiveUrlBefore;
-      if (draft.workspace?['programDrafts'] is List) {
+      if (!_restoreRekeyKeepState(draft.workspace, baseline) && draft.workspace?['programDrafts'] is List) {
         _wsProgramInitial = wsProgramInitialBefore;
       }
       _applyRestoredSeasonWorkspace(draft.workspace);
