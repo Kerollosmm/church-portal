@@ -160,75 +160,40 @@ Future<void> _testAdminSearchField(WidgetTester tester) async {
   expect(seen.last, '');
 }
 
-class _GuardHarness {
-  int changes = 0;
-  bool blocked = false;
-  late final AdminSelectionController ctrl = AdminSelectionController(
+Future<void> _testControllerBusyExitAndLeaveSelection(WidgetTester tester) async {
+  var changes = 0;
+  var blocked = false;
+  final ctrl = AdminSelectionController(
     onChanged: () => changes++,
     isMounted: () => true,
     isBlocked: () => blocked,
   );
+  addTearDown(ctrl.dispose);
 
-  static _GuardHarness create() {
-    final h = _GuardHarness();
-    addTearDown(h.ctrl.dispose);
-    return h;
-  }
-}
+  // exit() while busy is a no-op (e.g. Escape during a pending bulk write).
+  ctrl.enter(initialId: 'a');
+  ctrl.busy = true;
+  ctrl.exit();
+  expect((ctrl.active, ctrl.selectedIds.join(','), ctrl.busy, changes), (true, 'a', true, 1));
 
-Future<void> _testExitIgnoresBusy(WidgetTester tester) async {
-  final h = _GuardHarness.create();
-  h.ctrl.enter(initialId: 'a');
-  h.ctrl.busy = true;
-  final beforeExit = h.changes;
+  // leaveSelection() drops UI selection without clearing busy or notifying.
+  ctrl.leaveSelection();
+  expect((ctrl.active, ctrl.selectedIds.join(','), ctrl.busy, changes), (false, '', true, 1));
 
-  h.ctrl.exit();
-  expect(h.ctrl.active, isTrue);
-  expect(h.ctrl.selectedIds, {'a'});
-  expect(h.ctrl.busy, isTrue);
-  expect(h.changes, beforeExit);
-}
+  // enter() stays blocked while busy or externally blocked.
+  ctrl.enter(initialId: 'b');
+  expect((ctrl.active, ctrl.selectedIds.join(',')), (false, ''));
+  ctrl.busy = false;
+  blocked = true;
+  ctrl.enter(initialId: 'c');
+  expect((ctrl.active, ctrl.selectedIds.join(',')), (false, ''));
 
-Future<void> _testLeaveSelectionPreservesBusy(WidgetTester tester) async {
-  final h = _GuardHarness.create();
-  h.ctrl.enter(initialId: 'a');
-  h.ctrl.busy = true;
-  final beforeLeave = h.changes;
-
-  h.ctrl.leaveSelection();
-  expect(h.ctrl.active, isFalse);
-  expect(h.ctrl.selectedIds, isEmpty);
-  expect(h.ctrl.busy, isTrue);
-  expect(h.changes, beforeLeave);
-}
-
-Future<void> _testEnterRespectsBusyAndExternalBlock(WidgetTester tester) async {
-  final h = _GuardHarness.create();
-
-  h.ctrl.busy = true;
-  h.ctrl.enter(initialId: 'b');
-  expect(h.ctrl.active, isFalse);
-  expect(h.ctrl.selectedIds, isEmpty);
-
-  h.ctrl.busy = false;
-  h.blocked = true;
-  h.ctrl.enter(initialId: 'c');
-  expect(h.ctrl.active, isFalse);
-  expect(h.ctrl.selectedIds, isEmpty);
-}
-
-Future<void> _testEnterAndExitRecoverWhenUnblocked(WidgetTester tester) async {
-  final h = _GuardHarness.create();
-
-  h.blocked = true;
-  h.ctrl.enter(initialId: 'c');
-  h.blocked = false;
-  h.ctrl.enter(initialId: 'c');
-  expect(h.ctrl.active, isTrue);
-  expect(h.ctrl.selectedIds, {'c'});
-
-  h.ctrl.exit();
-  expect(h.ctrl.active, isFalse);
+  // Once unblocked, enter() and exit() work normally again.
+  blocked = false;
+  ctrl.enter(initialId: 'c');
+  expect((ctrl.active, ctrl.selectedIds.join(',')), (true, 'c'));
+  ctrl.exit();
+  expect(ctrl.active, isFalse);
 }
 
 void main() {
@@ -244,20 +209,8 @@ void main() {
       _testControllerBulkAndLifecycle,
     );
     testWidgets(
-      'exit() ignores busy without resetting state or notifying',
-      _testExitIgnoresBusy,
-    );
-    testWidgets(
-      'leaveSelection() drops selection without clearing busy or notifying',
-      _testLeaveSelectionPreservesBusy,
-    );
-    testWidgets(
-      'enter() stays blocked while busy or externally blocked',
-      _testEnterRespectsBusyAndExternalBlock,
-    );
-    testWidgets(
-      'enter() and exit() recover once unblocked',
-      _testEnterAndExitRecoverWhenUnblocked,
+      'exit() ignores busy, leaveSelection() preserves busy, and enter() respects busy/blocked',
+      _testControllerBusyExitAndLeaveSelection,
     );
   });
 
