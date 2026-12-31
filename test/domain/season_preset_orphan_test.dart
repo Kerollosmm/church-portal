@@ -23,12 +23,12 @@ PresetRequest _replacementRequest() => const PresetRequest(
       options: {PresetOption.hideMeetings, PresetOption.weddingOff, PresetOption.heroMotionOff, PresetOption.theme},
     );
 
-SeasonPreset _stagedOrphan({DateTime? endsAt}) => SeasonPreset(
+SeasonPreset _stagedOrphan() => SeasonPreset(
       seasonId: 'lent27',
       seasonKey: 'great_lent',
       appliedAt: DateTime.utc(2027, 2, 20),
       startsAt: _start,
-      endsAt: endsAt ?? _end,
+      endsAt: _end,
       options: const [PresetOption.hideMeetings, PresetOption.weddingOff, PresetOption.theme],
       previous: const {PresetPrev.seasonActive: false, PresetPrev.replacesRegular: false},
       isStaged: true,
@@ -59,57 +59,61 @@ SeasonPreset _legacyOrphan() => SeasonPreset(
       isStaged: false,
     );
 
-void main() {
+PresetWrites _applyOverOrphan({
+  required SeasonPreset existing,
+  required DateTime now,
+  bool legacyLive = false,
+}) {
+  final sections = {Sections.meetings: !legacyLive};
+  final applied = planApply(
+    r: _replacementRequest(),
+    season: _replacementSeason(),
+    sections: sections,
+    sectionKeys: Sections.all,
+    heroMotion: !legacyLive,
+    weddingBookingOff: legacyLive,
+    liveUrl: legacyLive ? 'https://youtu.be/old' : '',
+    liveEndsAt: legacyLive ? _end : null,
+    now: now,
+    seasonTheme: ThemePresets.holyWeek,
+  );
+  return planApplyOverExpired(
+    applied,
+    existing,
+    now: now,
+    sections: sections,
+    existingOrphaned: true,
+  );
+}
+
+WorkspaceSavePlan _planOrphanWorkspaceSave({
+  required SeasonPreset existing,
+  required bool orphaned,
+  bool meetingsVisible = true,
+}) =>
+    planWorkspaceSave(
+      _replacementSeason(),
+      _replacementRequest(),
+      WorkspaceSaveContext(
+        seasonPayload: const {'nameAr': 'أسبوع الآلام', 'active': true},
+        now: _during,
+        existingPreset: existing,
+        existingPresetOrphaned: orphaned,
+        seasonTheme: ThemePresets.holyWeek,
+        sections: {for (final k in Sections.all) k: k != Sections.meetings || meetingsVisible},
+      ),
+    );
+
+void _testPlanApplyOverExpired() {
   group('planApplyOverExpired orphan replacement', () {
     test('replaces unexpired staged orphaned preset without recreating deleted season doc', () {
-      final replacement = _replacementSeason();
-      final applied = planApply(
-        r: _replacementRequest(),
-        season: replacement,
-        sections: {Sections.meetings: true},
-        sectionKeys: Sections.all,
-        heroMotion: true,
-        weddingBookingOff: false,
-        liveUrl: '',
-        liveEndsAt: null,
-        now: _during,
-        seasonTheme: ThemePresets.holyWeek,
-      );
-      final merged = planApplyOverExpired(
-        applied,
-        _stagedOrphan(),
-        now: _during,
-        sections: {Sections.meetings: true},
-        existingOrphaned: true,
-      );
+      final merged = _applyOverOrphan(existing: _stagedOrphan(), now: _during);
       final nextPreset = SeasonPreset.fromMap(merged.features['seasonPreset']);
-      expect(
-        (nextPreset?.seasonId, merged.restoredSeasons.isEmpty),
-        ('hw27', true),
-      );
+      expect((nextPreset?.seasonId, merged.restoredSeasons.isEmpty), ('hw27', true));
     });
 
     test('restores legacy live switches underneath new preset and omits deleted season doc', () {
-      final replacement = _replacementSeason();
-      final applied = planApply(
-        r: _replacementRequest(),
-        season: replacement,
-        sections: {Sections.meetings: false},
-        sectionKeys: Sections.all,
-        heroMotion: false,
-        weddingBookingOff: true,
-        liveUrl: 'https://youtu.be/old',
-        liveEndsAt: _end,
-        now: _during,
-        seasonTheme: ThemePresets.holyWeek,
-      );
-      final merged = planApplyOverExpired(
-        applied,
-        _legacyOrphan(),
-        now: _during,
-        sections: {Sections.meetings: false},
-        existingOrphaned: true,
-      );
+      final merged = _applyOverOrphan(existing: _legacyOrphan(), now: _during, legacyLive: true);
       final nextPreset = SeasonPreset.fromMap(merged.features['seasonPreset']);
       expect(
         (
@@ -125,68 +129,25 @@ void main() {
     });
 
     test('never recreates deleted season doc even when orphaned preset is also expired', () {
-      final replacement = _replacementSeason();
-      final applied = planApply(
-        r: _replacementRequest(),
-        season: replacement,
-        sections: {Sections.meetings: true},
-        sectionKeys: Sections.all,
-        heroMotion: true,
-        weddingBookingOff: false,
-        liveUrl: '',
-        liveEndsAt: null,
-        now: _after,
-        seasonTheme: ThemePresets.holyWeek,
-      );
-      final merged = planApplyOverExpired(
-        applied,
-        _stagedOrphan(),
-        now: _after,
-        sections: {Sections.meetings: true},
-        existingOrphaned: true,
-      );
+      final merged = _applyOverOrphan(existing: _stagedOrphan(), now: _after);
       expect(merged.restoredSeasons, isEmpty);
     });
   });
+}
 
+void _testPlanWorkspaceSave() {
   group('planWorkspaceSave orphan handling', () {
     test('unblocks replacement season when existing preset is orphaned (staged)', () {
-      final plan = planWorkspaceSave(
-        _replacementSeason(),
-        _replacementRequest(),
-        WorkspaceSaveContext(
-          seasonPayload: const {'nameAr': 'أسبوع الآلام', 'active': true},
-          now: _during,
-          existingPreset: _stagedOrphan(),
-          existingPresetOrphaned: true,
-          seasonTheme: ThemePresets.holyWeek,
-          sections: {for (final k in Sections.all) k: true},
-        ),
-      );
+      final plan = _planOrphanWorkspaceSave(existing: _stagedOrphan(), orphaned: true);
       final writtenPreset = SeasonPreset.fromMap(plan.docs['settings/features']?['seasonPreset']);
       expect(
-        (
-          plan.blockedByOtherPreset,
-          writtenPreset?.seasonId,
-          plan.docs.containsKey('seasons/lent27'),
-        ),
+        (plan.blockedByOtherPreset, writtenPreset?.seasonId, plan.docs.containsKey('seasons/lent27')),
         (false, 'hw27', false),
       );
     });
 
     test('unblocks replacement season and restores legacy switches when orphaned preset is legacy', () {
-      final plan = planWorkspaceSave(
-        _replacementSeason(),
-        _replacementRequest(),
-        WorkspaceSaveContext(
-          seasonPayload: const {'nameAr': 'أسبوع الآلام', 'active': true},
-          now: _during,
-          existingPreset: _legacyOrphan(),
-          existingPresetOrphaned: true,
-          seasonTheme: ThemePresets.holyWeek,
-          sections: {for (final k in Sections.all) k: k != Sections.meetings},
-        ),
-      );
+      final plan = _planOrphanWorkspaceSave(existing: _legacyOrphan(), orphaned: true, meetingsVisible: false);
       final features = plan.docs['settings/features']!;
       expect(
         (
@@ -203,22 +164,13 @@ void main() {
     });
 
     test('continues blocking unexpired non-orphaned preset owned by another live season', () {
-      final plan = planWorkspaceSave(
-        _replacementSeason(),
-        _replacementRequest(),
-        WorkspaceSaveContext(
-          seasonPayload: const {'nameAr': 'أسبوع الآلام', 'active': true},
-          now: _during,
-          existingPreset: _stagedOrphan(),
-          existingPresetOrphaned: false,
-          seasonTheme: ThemePresets.holyWeek,
-          sections: {for (final k in Sections.all) k: true},
-        ),
-      );
-      expect(
-        (plan.blockedByOtherPreset, plan.docs.containsKey('settings/features')),
-        (true, false),
-      );
+      final plan = _planOrphanWorkspaceSave(existing: _stagedOrphan(), orphaned: false);
+      expect((plan.blockedByOtherPreset, plan.docs.containsKey('settings/features')), (true, false));
     });
   });
+}
+
+void main() {
+  _testPlanApplyOverExpired();
+  _testPlanWorkspaceSave();
 }
