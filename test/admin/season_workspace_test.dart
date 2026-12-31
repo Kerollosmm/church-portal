@@ -180,6 +180,7 @@ void main() {
   setUpAll(CairoTime.ensureInitialized);
   _registerPlanWorkspaceTests();
   _registerWorkspaceWidgetTests();
+  _registerRekeyKeepRebindTests();
 }
 
 void _registerPlanWorkspaceTests() {
@@ -1458,10 +1459,8 @@ Future<void> _testRekeyKeepPreservesOldProgramGroupingAndReloads(WidgetTester te
   );
   expect(preset.stagedLiveEndsAt, expectedLiveEnd);
 
-  // Edited l1 stays under oldSeasonKey ('fast') with zero key split; unchanged l2 is not rewritten.
-  expect(batch['liturgies/l1']!['seasonKey'], 'fast');
-  expect(batch['liturgies/l1']!['nameAr'], 'قداس قديم ١ معدّل');
-  expect(batch.containsKey('liturgies/l2'), isFalse);
+  // Persisted oldSeasonKey ('fast') liturgies remain completely untouched on rekey-keep.
+  expect((batch.containsKey('liturgies/l1'), batch.containsKey('liturgies/l2')), (false, false));
 
   // Since popOnSave == false, the inline program panel reloaded prayers for 'apostles'.
   expect(find.byKey(const Key('sp-row-doc_l_new')), findsOneWidget);
@@ -2221,4 +2220,289 @@ Future<void> _testBlockedActivationOnlyPdfPresetStaysDirtyAndRetries(WidgetTeste
   final staged = SeasonPreset.fromMap(retryBatch['settings/features']?['seasonPreset'])!;
   expect((retryBatch['seasons/f1']?.containsKey('active') ?? false, staged.seasonId, staged.options.contains(PresetOption.pdf)), (false, 'f1', true));
   expect((find.byType(DocEditor).evaluate().isEmpty, find.text('لا توجد تغييرات للحفظ').evaluate().isEmpty), (true, true));
+}
+
+void _registerRekeyKeepRebindTests() {
+  group('Season Workspace rekey-keep rebinding', () {
+    testWidgets('Scenario A1: replacing rekey-keep recovers via Apply template', _testRekeyKeepReplacingApplyTemplate);
+    testWidgets('Scenario A2: replacing rekey-keep recovers via Jump to program', _testRekeyKeepReplacingJumpAdd);
+    testWidgets('Scenario B: non-replacing rekey-keep commits new prayer under destination key', _testRekeyKeepNonReplacingNewPrayer);
+    testWidgets('rekey-keep zero-prayers dialog hides oldSeasonKey hidden prayers', _testRekeyKeepHidesOldHiddenCount);
+    testWidgets('rekey-keep zero-prayers dialog unhides only destination hidden prayers', _testRekeyKeepUnhidesDestOnly);
+    testWidgets('rekey-keep live-end and preview reflect destination staged prayers', _testRekeyKeepLiveEndAndPreview);
+    testWidgets('reverting Season Type clears rekey-keep banner and restores old prayers', _testRekeyKeepRevertKeyRestoresOld);
+  });
+}
+
+Future<void> _addAndNameSeasonPrayer(WidgetTester tester, String name) async {
+  await _tapKey(tester, const Key('sp-add-btn'));
+  final field = find.byWidgetPredicate(
+    (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('sp-name-add_'),
+  ).last;
+  await tester.ensureVisible(field);
+  await tester.enterText(field, name);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _testRekeyKeepReplacingApplyTemplate(WidgetTester tester) async {
+  final satStart = DateTime.utc(2027, 5, 1, 4);
+  final sunEnd = DateTime.utc(2027, 5, 2, 20);
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'holy_week', 'nameAr': 'أسبوع الآلام',
+          'startsAt': satStart, 'endsAt': sunEnd, 'active': true, 'replacesRegular': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'بصخة مسائية', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': true}),
+      ],
+    },
+    initialDocs: const {'settings/features': {'theme': 'goldenHour'}},
+  );
+  await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام', locale: const Locale('en'));
+
+  await _selectSeasonKey(tester, 'Kiahk');
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+  await _tapKey(tester, const Key('seasonZeroPrayersApplyTemplate'));
+  expect(find.byKey(const Key('sp-rekey-keep-banner')), findsOneWidget);
+
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final batch = repo.atomicBatches.single;
+  final created = batch.keys.where((k) => k.startsWith('liturgies/sp_s1_')).toList();
+  expect((batch['seasons/s1']?['key'], batch.containsKey('liturgies/l1'), created.isNotEmpty), ('kiahk', false, true));
+  expect(created.every((k) => batch[k]?['seasonKey'] == 'kiahk'), isTrue);
+}
+
+Future<void> _testRekeyKeepReplacingJumpAdd(WidgetTester tester) async {
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'holy_week', 'nameAr': 'أسبوع الآلام',
+          'startsAt': _start, 'endsAt': _start.add(const Duration(days: 2)), 'active': true, 'replacesRegular': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'بصخة مسائية', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': true}),
+      ],
+    },
+    initialDocs: const {'settings/features': {'theme': 'goldenHour'}},
+  );
+  await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام', locale: const Locale('en'));
+
+  await _selectSeasonKey(tester, 'Apostles');
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+
+  await _tapKey(tester, const Key('seasonZeroPrayersJumpProgram'));
+  expect(find.byKey(const Key('sp-rekey-keep-banner')), findsOneWidget);
+  await _addAndNameSeasonPrayer(tester, 'قداس صوم الرسل');
+
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final batch = repo.atomicBatches.single;
+  final created = batch.keys.where((k) => k.startsWith('liturgies/sp_s1_')).single;
+  expect((batch['seasons/s1']?['key'], batch.containsKey('liturgies/l1')), ('apostles', false));
+  expect((batch[created]?['seasonKey'], batch[created]?['nameAr']), ('apostles', 'قداس صوم الرسل'));
+}
+
+Future<void> _testRekeyKeepNonReplacingNewPrayer(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1366, 2600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'fast', 'nameAr': 'صوم',
+          'startsAt': _start, 'endsAt': _start.add(const Duration(days: 2)), 'active': true, 'replacesRegular': false,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'قداس الصوم', 'seasonKey': 'fast', 'weekday': 1, 'start': '08:00', 'visible': true}),
+      ],
+    },
+    initialDocs: const {'settings/features': {'theme': 'goldenHour'}},
+  );
+  final def = collectionById('seasons')!;
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: 'صوم', fields: def.fields, def: def, docId: 's1',
+      data: repo.collections['seasons']!.single.data, linkedServices: repo.collections['liturgies']!,
+      repo: repo, features: FeatureSettings.fromMap(repo.docs['settings/features']),
+      now: () => _before, popOnSave: false, onSave: (_) async {},
+    ),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  await _selectSeasonKey(tester, 'Kiahk');
+  await _addAndNameSeasonPrayer(tester, 'تسبحة كيهك');
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final batch = repo.atomicBatches.single;
+  final created = batch.keys.where((k) => k.startsWith('liturgies/sp_s1_')).single;
+  expect((batch['seasons/s1']?['key'], batch.containsKey('liturgies/l1')), ('kiahk', false));
+  expect((batch[created]?['seasonKey'], batch[created]?['nameAr']), ('kiahk', 'تسبحة كيهك'));
+  expect((find.byKey(const Key('sp-row-doc_l1')).evaluate().isEmpty, find.byKey(const Key('sp-rekey-keep-banner')).evaluate().isEmpty), (true, true));
+}
+
+Future<void> _testRekeyKeepHidesOldHiddenCount(WidgetTester tester) async {
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'holy_week', 'nameAr': 'أسبوع الآلام',
+          'startsAt': _start, 'endsAt': _start.add(const Duration(days: 2)), 'active': true, 'replacesRegular': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'بصخة مخفية', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': false}),
+      ],
+    },
+    initialDocs: const {'settings/features': {'theme': 'goldenHour'}},
+  );
+  await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام', locale: const Locale('en'));
+
+  await _selectSeasonKey(tester, 'Apostles');
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+  expect(find.byKey(const Key('seasonZeroPrayersUnhide')), findsNothing);
+  expect(repo.atomicBatches, isEmpty);
+}
+
+Future<void> _testRekeyKeepUnhidesDestOnly(WidgetTester tester) async {
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'holy_week', 'nameAr': 'أسبوع الآلام',
+          'startsAt': _start, 'endsAt': _start.add(const Duration(days: 2)), 'active': true, 'replacesRegular': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l_old1', {'nameAr': 'بصخة مخفية ١', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': false}),
+        AdminDoc('l_old2', {'nameAr': 'بصخة مخفية ٢', 'seasonKey': 'holy_week', 'weekday': 2, 'start': '18:00', 'visible': false}),
+        AdminDoc('l_dest', {'nameAr': 'قداس الرسل المخفي', 'seasonKey': 'apostles', 'weekday': 1, 'start': '08:00', 'visible': false}),
+      ],
+    },
+    initialDocs: const {'settings/features': {'theme': 'goldenHour'}},
+  );
+  await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام', locale: const Locale('en'));
+
+  await _selectSeasonKey(tester, 'Apostles');
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+
+  final unhideBtn = find.byKey(const Key('seasonZeroPrayersUnhide'));
+  expect((unhideBtn.evaluate().length, find.descendant(of: unhideBtn, matching: find.textContaining('1')).evaluate().length), (1, 1));
+  await _tapKey(tester, const Key('seasonZeroPrayersUnhide'));
+
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final batch = repo.atomicBatches.single;
+  expect((batch.containsKey('liturgies/l_old1'), batch.containsKey('liturgies/l_old2')), (false, false));
+  expect((batch['liturgies/l_dest']?['seasonKey'], batch['liturgies/l_dest']?['visible']), ('apostles', true));
+}
+
+Future<void> _testRekeyKeepLiveEndAndPreview(WidgetTester tester) async {
+  final duringDay = DateTime.utc(2027, 4, 26, 8); // Monday (weekday 1)
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'fast', 'nameAr': 'صوم',
+          'startsAt': _start, 'endsAt': _start.add(const Duration(days: 2)), 'active': true, 'replacesRegular': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'قداس الصوم', 'seasonKey': 'fast', 'weekday': 1, 'start': '07:00', 'end': '09:00', 'visible': true}),
+      ],
+    },
+    initialDocs: const {'settings/features': {'theme': 'goldenHour'}},
+  );
+  await _openExistingSeasonWorkspace(tester, repo, 'صوم', locale: const Locale('en'), now: duringDay);
+
+  await _selectSeasonKey(tester, 'Apostles');
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+  await _tapKey(tester, const Key('seasonZeroPrayersJumpProgram'));
+
+  expect(tester.widget<SeasonBehaviorPanel>(find.byType(SeasonBehaviorPanel)).config.linkedServiceCount, 0);
+  await _addAndNameSeasonPrayer(tester, 'عشية الرسل');
+  final endField = find.byWidgetPredicate(
+    (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('sp-end-add_'),
+  ).last;
+  await tester.ensureVisible(endField);
+  await tester.enterText(endField, '20:00');
+  await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/apostles-rebind');
+  await tester.pumpAndSettle();
+
+  expect(tester.widget<SeasonBehaviorPanel>(find.byType(SeasonBehaviorPanel)).config.linkedServiceCount, 1);
+  await _tapKey(tester, const Key('ws-visitor-preview'));
+  expect(find.byType(ScheduleDatePreviewSheet), findsOneWidget);
+  expect((find.textContaining('عشية الرسل').evaluate().isNotEmpty, find.textContaining('قداس الصوم').evaluate().isEmpty), (true, true));
+  Navigator.of(tester.element(find.byType(ScheduleDatePreviewSheet))).pop();
+  await tester.pumpAndSettle();
+
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+
+  final batch = repo.atomicBatches.single;
+  final preset = SeasonPreset.fromMap(batch['settings/features']!['seasonPreset'])!;
+  final expectedLiveEnd = presetLiveEnd(
+    season: Season.fromMap('s1', {...repo.collections['seasons']!.single.data, 'key': 'apostles'}),
+    liturgies: [Liturgy.fromMap('new1', {'nameAr': 'عشية الرسل', 'seasonKey': 'apostles', 'date': CairoTime.at(2027, 4, 25), 'start': '18:00', 'end': '20:00', 'visible': true})],
+    now: duringDay,
+  );
+  expect((batch.containsKey('liturgies/l1'), preset.stagedLiveEndsAt), (false, expectedLiveEnd));
+}
+
+Future<void> _testRekeyKeepRevertKeyRestoresOld(WidgetTester tester) async {
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'holy_week', 'nameAr': 'أسبوع الآلام',
+          'startsAt': _start, 'endsAt': _start.add(const Duration(days: 2)), 'active': true, 'replacesRegular': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'بصخة مسائية', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': true}),
+      ],
+    },
+    initialDocs: const {'settings/features': {'theme': 'goldenHour'}},
+  );
+  await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام', locale: const Locale('ar'));
+
+  await _selectSeasonKey(tester, 'صوم الرسل');
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  await _tapKey(tester, const Key('seasonKeyChange-keep'));
+  await _tapKey(tester, const Key('seasonZeroPrayersBlockedClose'));
+
+  final banner = find.byKey(const Key('sp-rekey-keep-banner'));
+  expect((banner.evaluate().length, find.byKey(const Key('sp-row-doc_l1')).evaluate().length), (1, 0));
+  expect(find.descendant(of: banner, matching: find.textContaining('أسبوع الآلام')), findsOneWidget);
+  await _selectSeasonKey(tester, 'أسبوع الآلام');
+
+  expect((find.byKey(const Key('sp-rekey-keep-banner')).evaluate().length, find.byKey(const Key('sp-row-doc_l1')).evaluate().length), (0, 1));
+  expect((tester.widget<SeasonBehaviorPanel>(find.byType(SeasonBehaviorPanel)).config.linkedServiceCount, repo.atomicBatches.isEmpty), (1, true));
 }

@@ -422,10 +422,17 @@ class DocEditorState extends State<DocEditor> {
   bool _wsProgramAutoUnrebased = false;
   bool _wsBlockedPresetPending = false;
   String? _wsProgramError;
+  String? _wsRekeyKeepOldKey;
+  String? _wsRekeyKeepDestKey;
   final GlobalKey _wsProgramPanelKey = GlobalKey();
   final GlobalKey _wsBehaviorPanelKey = GlobalKey();
 
   bool get _isSeasonWorkspace => widget.def?.name == 'seasons' && widget.repo != null;
+  bool get _isRekeyKeepBound =>
+      _isSeasonWorkspace &&
+      _wsRekeyKeepOldKey != null &&
+      _wsRekeyKeepDestKey != null &&
+      '${_values['key'] ?? ''}'.trim() == _wsRekeyKeepDestKey;
   DateTime _wsNow() => widget.now != null ? CairoTime.fromInstant(widget.now!()) : CairoTime.now();
 
   bool get isNew => widget.data == null;
@@ -961,6 +968,8 @@ class DocEditorState extends State<DocEditor> {
     _wsProgramAutoUnrebased = false;
     _wsBlockedPresetPending = false;
     _wsProgramError = null;
+    _wsRekeyKeepOldKey = null;
+    _wsRekeyKeepDestKey = null;
     _rawInitialTimeText.clear();
     _saveBaseline = null;
     _remoteStale = false;
@@ -1092,6 +1101,42 @@ class DocEditorState extends State<DocEditor> {
     _loadSeasonProgramDrafts(key);
   }
 
+  List<SeasonPrayerDraft> _persistedProgramForKey(String key) {
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) return const [];
+    final committed = _wsCommittedPrograms[trimmed];
+    if (committed != null) return List<SeasonPrayerDraft>.of(committed);
+    return [
+      for (final d in widget.linkedServices)
+        if (!isSoftDeleted(d.data) && d.data['seasonKey'] == trimmed) SeasonPrayerDraft.fromDoc(d.id, d.data),
+    ]..sort((a, b) => a.order.compareTo(b.order));
+  }
+
+  void _rebindSeasonProgramForRekeyKeep({required String oldKey, required String destKey}) {
+    final trimmedOld = oldKey.trim();
+    final trimmedDest = destKey.trim();
+    final destBaseline = _persistedProgramForKey(trimmedDest);
+    final stagedNew = [for (final d in _wsProgramDrafts) if (d.docId == null) d];
+    _wsRekeyKeepOldKey = trimmedOld;
+    _wsRekeyKeepDestKey = trimmedDest;
+    _wsProgramInitial = destBaseline;
+    _wsProgramDrafts = stagedNew.isEmpty ? List<SeasonPrayerDraft>.of(destBaseline) : reindexSeasonDrafts([...destBaseline, ...stagedNew]);
+    _wsProgramAutoUnrebased = false;
+    _wsProgramError = null;
+    if (stagedNew.isNotEmpty) _wsProgramManualEdit = true;
+  }
+
+  void _restoreOldProgramForMove(String oldKey) {
+    final oldBaseline = _persistedProgramForKey(oldKey);
+    final stagedNew = [for (final d in _wsProgramDrafts) if (d.docId == null) d];
+    _wsRekeyKeepOldKey = null;
+    _wsRekeyKeepDestKey = null;
+    _wsProgramInitial = oldBaseline;
+    _wsProgramDrafts = stagedNew.isEmpty ? List<SeasonPrayerDraft>.of(oldBaseline) : reindexSeasonDrafts([...oldBaseline, ...stagedNew]);
+    _wsProgramAutoUnrebased = false;
+    _wsProgramError = null;
+  }
+
   void _loadSeasonProgramDrafts(String key) {
     final trimmed = key.trim();
     if (trimmed.isEmpty) {
@@ -1101,13 +1146,7 @@ class DocEditorState extends State<DocEditor> {
       _wsProgramError = null;
       return;
     }
-    final committed = _wsCommittedPrograms[trimmed];
-    final loaded = committed != null
-        ? List<SeasonPrayerDraft>.of(committed)
-        : ([
-            for (final d in widget.linkedServices)
-              if (!isSoftDeleted(d.data) && d.data['seasonKey'] == trimmed) SeasonPrayerDraft.fromDoc(d.id, d.data),
-          ]..sort((a, b) => a.order.compareTo(b.order)));
+    final loaded = _persistedProgramForKey(trimmed);
     if (isNew && !_persisted && loaded.isNotEmpty) {
       final draft = _draftSeason(collect());
       final res = rebaseSeasonDraftsToWindow(loaded, SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt, fallbackAnchor: _wsNow()));
@@ -1157,7 +1196,8 @@ class DocEditorState extends State<DocEditor> {
     }
     final keyChanged = _persisted && trimmed != '${_initialValues['key'] ?? ''}'.trim();
     final programIds = {for (final p in [..._wsProgramInitial, ..._wsProgramDrafts]) if (p.docId != null) p.docId!};
-    bool replacedByDraft(AdminDoc d) => d.data['seasonKey'] == trimmed && (!keyChanged || programIds.contains(d.id));
+    bool replacedByDraft(AdminDoc d) =>
+        d.data['seasonKey'] == trimmed && (!keyChanged || _isRekeyKeepBound || programIds.contains(d.id));
     return [
       for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && !replacedByDraft(d)) d,
       for (var i = 0; i < _wsProgramDrafts.length; i++) AdminDoc(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, _wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: trimmed, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null))),
@@ -1177,7 +1217,17 @@ class DocEditorState extends State<DocEditor> {
   }
 
   void _applySeasonWorkspaceDefaults(String key) {
-    if (isNew && !_persisted && !_wsProgramManualEdit) {
+    final trimmed = key.trim();
+    if (_wsRekeyKeepOldKey != null) {
+      if (trimmed == _wsRekeyKeepOldKey) {
+        _wsRekeyKeepOldKey = null;
+        _wsRekeyKeepDestKey = null;
+        _wsProgramManualEdit = false;
+        _loadSeasonProgramDrafts(trimmed);
+      } else if (trimmed != _wsRekeyKeepDestKey) {
+        _rebindSeasonProgramForRekeyKeep(oldKey: _wsRekeyKeepOldKey!, destKey: trimmed);
+      }
+    } else if (isNew && !_persisted && !_wsProgramManualEdit) {
       _loadSeasonProgramDrafts(key);
     }
     final defaults = PresetRequest.workspaceDefaultsFor(key, seasonTheme: _liveFeatures.occasions.themeForSeason(key));
@@ -1407,10 +1457,17 @@ class DocEditorState extends State<DocEditor> {
   Widget _buildSeasonProgramPanel(BuildContext context) {
     final collected = collect();
     final draft = _draftSeason(collected);
+    final rekeyKeepNotice = _isRekeyKeepBound
+        ? context.tr('spRekeyKeepBanner', {
+            'old': choiceLabel(context, _wsRekeyKeepOldKey!),
+            'new': choiceLabel(context, _wsRekeyKeepDestKey!),
+          })
+        : null;
     return SeasonProgramPanel(
       key: ValueKey('ws-program-panel-$_resetEpoch'),
       seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
-      items: _wsProgramDrafts, busy: _saving || _reverting || _actionGuard.isBusy, errorText: _wsProgramError,
+      items: _wsProgramDrafts, busy: _saving || _reverting || _actionGuard.isBusy,
+      errorText: _wsProgramError, rekeyKeepNotice: rekeyKeepNotice,
       onChanged: (next) {
         _flushPendingUndoDispose(hideSnack: true);
         setState(() {
@@ -2851,6 +2908,16 @@ class DocEditorState extends State<DocEditor> {
 
     final moveChoice = await _resolveSeasonKeyMoveChoice(data);
     if (moveChoice == null || !mounted) return false;
+    if (_isSeasonWorkspace) {
+      final trimmedOld = moveChoice.oldSeasonKey.trim();
+      final trimmedNew = moveChoice.newSeasonKey.trim();
+      if (moveChoice.keptOldServices &&
+          (_wsRekeyKeepOldKey != trimmedOld || _wsRekeyKeepDestKey != trimmedNew)) {
+        setState(() => _rebindSeasonProgramForRekeyKeep(oldKey: trimmedOld, destKey: trimmedNew));
+      } else if (moveChoice.moveServices && _isRekeyKeepBound) {
+        setState(() => _restoreOldProgramForMove(trimmedOld));
+      }
+    }
     if (!await _confirmStandardSaveDiff(storedBeforeSave: storedBeforeSave, data: data) || !mounted) {
       return false;
     }
@@ -2914,6 +2981,8 @@ class DocEditorState extends State<DocEditor> {
         attachCommittedChunkRefs: attachRefs,
       );
 
+      _wsRekeyKeepOldKey = null;
+      _wsRekeyKeepDestKey = null;
       if (_isSeasonWorkspace && moveChoice.keptOldServices && (commitOutcome.blockedByOtherPreset || !widget.popOnSave)) {
         _loadSeasonProgramDrafts(moveChoice.newSeasonKey);
       }
@@ -3157,7 +3226,7 @@ class DocEditorState extends State<DocEditor> {
     if (!draft.active) return true;
     final prayerCount = countEffectiveSeasonPrayers(
       draft,
-      _effectivePrayerCandidates(draft.key.trim(), useStagedProgram: !keptOldServices),
+      _effectivePrayerCandidates(draft.key.trim(), useStagedProgram: _isSeasonWorkspace || !keptOldServices),
     );
     final guard = evaluateSeasonReplaceGuardrails(
       season: draft,
@@ -3355,8 +3424,10 @@ class DocEditorState extends State<DocEditor> {
     var remoteMismatched = false;
     final targetId = _effectiveDocId ?? 'season_${_wsNow().millisecondsSinceEpoch}';
     final draft = _draftSeason(data, id: targetId);
-    final programSeasonKey = moveChoice.keptOldServices ? moveChoice.oldSeasonKey : draft.key;
-    final previousProgramSeasonKey = moveChoice.oldSeasonKey.isNotEmpty ? moveChoice.oldSeasonKey : draft.key;
+    final programSeasonKey = draft.key;
+    final previousProgramSeasonKey = moveChoice.keptOldServices
+        ? draft.key
+        : (moveChoice.oldSeasonKey.isNotEmpty ? moveChoice.oldSeasonKey : draft.key);
     final programPlan = (_seasonProgramDirty || moveChoice.moveServices)
         ? buildSeasonProgramBatch(
             SeasonProgramBatchRequest(
@@ -3381,7 +3452,7 @@ class DocEditorState extends State<DocEditor> {
       seasonPayload: !_persisted ? withPresenceKeys('seasons', payload) : payload,
       liveEnd: _workspaceLiveEnd(
         draft,
-        useStagedProgram: !moveChoice.keptOldServices,
+        useStagedProgram: true,
         includeExistingDestinationServices: includeExistingDestination,
       ),
       now: _wsNow(),
@@ -3863,7 +3934,14 @@ class DocEditorState extends State<DocEditor> {
         _wsLiveUrl = _ctrl(_wsInitialLiveUrl);
         _lastWsLiveUrlText = _wsInitialLiveUrl;
         _wsLiveUrlError = null;
-        _wsProgramDrafts = List.of(_wsProgramInitial);
+        final wasRekeyKeep = _wsRekeyKeepOldKey != null;
+        _wsRekeyKeepOldKey = null;
+        _wsRekeyKeepDestKey = null;
+        if (wasRekeyKeep) {
+          _loadSeasonProgramDrafts('${_initialValues['key'] ?? ''}');
+        } else {
+          _wsProgramDrafts = List.of(_wsProgramInitial);
+        }
         _wsProgramManualEdit = false;
         _wsProgramAutoUnrebased = false;
         _wsBlockedPresetPending = false;

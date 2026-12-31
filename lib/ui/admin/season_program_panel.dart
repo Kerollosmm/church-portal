@@ -20,13 +20,14 @@ class SeasonProgramPanel extends StatelessWidget {
   final List<SeasonPrayerDraft> items;
   final bool busy;
   final String? errorText;
+  final String? rekeyKeepNotice;
   final ValueChanged<List<SeasonPrayerDraft>> onChanged;
   final ValueChanged<int>? onRemoveRow;
   final VoidCallback? onShareWhatsApp;
 
   const SeasonProgramPanel({
     super.key, required this.seasonKey, required this.startsAt, required this.endsAt,
-    required this.now, required this.items, required this.onChanged, this.onRemoveRow, this.busy = false, this.errorText, this.onShareWhatsApp,
+    required this.now, required this.items, required this.onChanged, this.onRemoveRow, this.busy = false, this.errorText, this.rekeyKeepNotice, this.onShareWhatsApp,
   });
 
   int get _nextSeed => now.microsecondsSinceEpoch ^ items.length;
@@ -59,6 +60,7 @@ class SeasonProgramPanel extends StatelessWidget {
           ]),
           const SizedBox(height: 8),
           _toolbar(context),
+          if (rekeyKeepNotice != null) _banner(context, const Key('sp-rekey-keep-banner'), rekeyKeepNotice!, context.pal.primary),
           if (errorText != null) _banner(context, const Key('sp-error-banner'), errorText!, context.pal.alert),
           if (countOutOfRangeSeasonDrafts(items, startsAt, endsAt) case final outOfRange when outOfRange > 0)
             _banner(
