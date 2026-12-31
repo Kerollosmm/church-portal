@@ -1524,7 +1524,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     tooltip: context.tr('previewScheduleDate'),
                     style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
                     icon: const Icon(Icons.visibility_outlined),
-                    onPressed: () => showScheduleDatePreview(context, repo: widget.repo),
+                    onPressed: (_actionGuard.isBusy || _actionGuard.isDialogOpen)
+                        ? null
+                        : () => _actionGuard.runDialog(
+                              () => showScheduleDatePreview(context, repo: widget.repo),
+                            ),
                   ),
                 IconButton(
                   key: const Key('admin-openOnSite'),

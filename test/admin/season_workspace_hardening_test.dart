@@ -1,13 +1,17 @@
 import 'dart:async';
 
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/data/firestore_timeout.dart';
 import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/domain/season_schedule_templates.dart';
 import 'package:church_portal/ui/admin/admin_draft_store.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
+import 'package:church_portal/ui/admin/season_behavior_panel.dart';
 import 'package:church_portal/ui/admin/season_program_panel.dart';
 import 'package:church_portal/ui/admin/state_switch.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -849,5 +853,114 @@ void main() {
       expect(key.currentState!.dirty, isFalse);
       expect(readStartField().controller.text, '18:00');
     });
+  });
+
+  group('Req 7: Bounded settings/features read timeout in season workspace save', () {
+    test('commitSeasonWorkspaceSave throws TimeoutException when settings/features stream never emits', () async {
+      final stalledFeatures = StreamController<AdminDoc?>.broadcast();
+      addTearDown(stalledFeatures.close);
+
+      final repo = SilentOverviewBackend(
+        initialCollections: {
+          'seasons': [
+            AdminDoc('hw27', {
+              'key': 'holy_week',
+              'nameAr': 'أسبوع الآلام',
+              'startsAt': _start,
+              'endsAt': _end,
+              'active': true,
+              'replacesRegular': true,
+            }),
+          ],
+        },
+        onWatchDoc: (path) => path == 'settings/features' ? stalledFeatures.stream : null,
+      );
+      final season = Season(
+        id: 'hw27',
+        key: 'holy_week',
+        nameAr: 'أسبوع الآلام',
+        nameEn: 'Holy Week',
+        startsAt: _start,
+        endsAt: _end,
+        active: true,
+        replacesRegular: true,
+      );
+
+      await expectLater(
+        commitSeasonWorkspaceSave(
+          repo,
+          season,
+          const PresetRequest(options: {}),
+          seasonPayload: const {'nameEn': 'Holy Week Updated'},
+          now: _now,
+          expectedExists: true,
+          featuresReadTimeout: const Duration(milliseconds: 50),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(repo.docSaves, isEmpty);
+    });
+
+    testWidgets(
+      'DocEditor surfaces localized Arabic timeout error, resets saving, and unlocks for retry when settings/features stalls',
+      (tester) async {
+        final stalledFeatures = StreamController<AdminDoc?>.broadcast();
+        addTearDown(stalledFeatures.close);
+        var stallFeatures = true;
+
+        final repo = SilentOverviewBackend(
+          initialCollections: {
+            'seasons': [
+              AdminDoc('hw27', {
+                'key': 'holy_week',
+                'nameAr': 'أسبوع الآلام',
+                'nameEn': 'Holy Week',
+                'startsAt': _start,
+                'endsAt': _end,
+                'active': true,
+                'replacesRegular': true,
+              }),
+            ],
+          },
+          initialDocs: {
+            'settings/features': const <String, dynamic>{},
+          },
+          onWatchDoc: (path) => path == 'settings/features' && stallFeatures ? stalledFeatures.stream : null,
+        );
+
+        final key = await _pumpSeasonEditor(
+          tester,
+          repo: repo,
+          data: Map<String, dynamic>.from(repo.collections['seasons']!.single.data),
+          locale: const Locale('ar'),
+        );
+
+        // Dirty the form so save triggers commitSeasonWorkspaceSave.
+        await _tapKey(tester, const ValueKey('field-replacesRegular'));
+        expect(key.currentState!.dirty, isTrue);
+
+        // First save stalls on settings/features and times out cleanly.
+        await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
+        await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+        await tester.pump();
+
+        // Advance fake clock past defaultFirestoreOperationTimeout (15s).
+        await tester.pump(defaultFirestoreOperationTimeout + const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+
+        final arabicTimeoutMsg = adminStrings['adminTimeoutError']![0];
+        expect(find.textContaining(arabicTimeoutMsg), findsWidgets);
+        expect(repo.docSaves, isEmpty);
+        expect(key.currentState!.dirty, isTrue);
+
+        // Unblock settings/features and retry save: _saving and _actionGuard must be unlocked.
+        stallFeatures = false;
+        await triggerDocEditorSave(tester);
+        await tester.pumpAndSettle();
+
+        expect(repo.docSaves.any((e) => e.$1 == 'seasons/hw27'), isTrue);
+        expect(key.currentState!.dirty, isFalse);
+      },
+    );
   });
 }

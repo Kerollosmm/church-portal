@@ -4,6 +4,7 @@ import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
+import '../../data/firestore_timeout.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
@@ -654,10 +655,17 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   Map<(String, String), Map<String, dynamic>> liturgyUpdates = const {},
   List<(String, String)> liturgyDeletes = const [],
   Map<(String, String), Map<String, dynamic>> liturgyRollbackUpdates = const {},
+  Duration? featuresReadTimeout,
 }) async {
   final seasonPath = 'seasons/${season.id}';
   final hasLiturgies = liturgyUpdates.isNotEmpty || liturgyDeletes.isNotEmpty;
-  final currentFeatures = (await repo.watchDoc('settings/features').first)?.data;
+  final readTimeout = featuresReadTimeout ??
+      (repo is AdminRepository ? repo.readTimeout : defaultFirestoreOperationTimeout);
+  final currentFeatures = (await withFirestoreReadTimeout(
+    repo.watchDoc('settings/features').first,
+    timeout: readTimeout,
+  ))
+      ?.data;
   final existing = SeasonPreset.fromMap(currentFeatures?['seasonPreset']);
   final ownsPreset = existing?.seasonId == season.id;
   final isUnownedDraft = !season.active && !ownsPreset;

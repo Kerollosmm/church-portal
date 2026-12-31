@@ -682,6 +682,18 @@ void _registerWorkspaceWidgetTests() {
 
     testWidgets('rekeying an active replacing season with Keep blocks activation when newSeasonKey has zero prayers', _testRekeyKeepBlocksZeroPrayerReplacement);
 
+    testWidgets('blocked preset save on existing active season preserves dirty state and retries after clearing other preset', _testBlockedPresetExistingSeasonStaysDirtyAndRetries);
+
+    testWidgets('blocked preset save when activating inactive season draft preserves default options as dirty and retries', _testBlockedPresetActivatingInactiveSeasonStaysDirtyAndRetries);
+
+    testWidgets('blocked preset save on new active season preserves dirty state and retries without duplicate doc', _testBlockedPresetNewSeasonStaysDirtyAndRetries);
+
+    testWidgets('reverting blocked preset toggle back off clears unsaved state', _testBlockedPresetRevertToggleClearsDirty);
+
+    testWidgets('blocked first save on new season prompts move-or-keep for session-created prayer on rekey', _testBlockedFirstSaveNewSeasonRekeyPromptsMoveForSessionPrayer);
+
+    testWidgets('blocked activation-only save with PDF attachment keeps Save bar visible and retries preset', _testBlockedActivationOnlyPdfPresetStaysDirtyAndRetries);
+
     for (final width in [390.0, 1366.0]) {
       testWidgets('RTL Arabic layout renders draft-only notice without overflow at ${width.toInt()}px', (tester) async {
         final repo = _AtomicBackend();
@@ -1961,4 +1973,241 @@ Future<void> _testDocEditorSurfacesPresetConflictOnSoftDeletedSeason(WidgetTeste
   await _tapKey(tester, const ValueKey('unsaved-bar-save'));
   expect(repo.atomicBatches, isEmpty);
   expect(find.text(adminStrings['presetConflict']![0]), findsWidgets);
+}
+
+const _blockedPresetWarnAr = 'يوجد تجهيز نشط لموسم آخر حاليًا؛ سيُحفظ هذا الموسم دون تغيير التجهيز النشط.';
+
+Future<void> _testBlockedPresetExistingSeasonStaysDirtyAndRetries(WidgetTester tester) async {
+  final t1 = DateTime.utc(2027, 4, 1, 9);
+  final t2 = DateTime.utc(2027, 4, 1, 10);
+  final t3 = DateTime.utc(2027, 4, 1, 11);
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('hw', {
+          'key': 'holy_week',
+          'nameAr': 'أسبوع الآلام',
+          'startsAt': _start,
+          'endsAt': _start.add(const Duration(days: 2)),
+          'active': true,
+          'replacesRegular': false,
+          'updatedAt': t1,
+        }),
+      ],
+    },
+    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+  )..stampSequence = [t2, t3];
+
+  await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام');
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'أسبوع الآلام المحدث');
+  await _tapKey(tester, const ValueKey('ws-opt-hideMeetings'));
+  await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/hw-live');
+  await tester.pumpAndSettle();
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final firstBatch = repo.atomicBatches.single;
+  expect((firstBatch.containsKey('settings/features'), firstBatch['seasons/hw']?['nameAr']), (false, 'أسبوع الآلام المحدث'));
+  expect(find.descendant(of: find.byType(SnackBar), matching: find.text(_blockedPresetWarnAr)), findsOneWidget);
+  expect((find.descendant(of: find.byType(SnackBar), matching: find.text('تم الحفظ')).evaluate().isEmpty, find.byType(DocEditor).evaluate().length, find.byKey(const ValueKey('unsaved-bar-save')).evaluate().length),
+      (true, 1, 1));
+
+  await repo.saveDoc('settings/features', {'seasonPreset': null});
+  await tester.pumpAndSettle();
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(repo.atomicBatches, hasLength(2));
+  final retryBatch = repo.atomicBatches.last;
+  final staged = SeasonPreset.fromMap(retryBatch['settings/features']?['seasonPreset'])!;
+  expect((retryBatch['seasons/hw']?.containsKey('nameAr') ?? false, staged.seasonId, staged.stagedLiveUrl), (false, 'hw', 'https://youtu.be/hw-live'));
+  expect(staged.options, containsAll([PresetOption.hideMeetings, PresetOption.live]));
+  expect((find.byType(DocEditor).evaluate().isEmpty, find.text('لا توجد تغييرات للحفظ').evaluate().isEmpty), (true, true));
+}
+
+Future<void> _testBlockedPresetNewSeasonStaysDirtyAndRetries(WidgetTester tester) async {
+  final t1 = DateTime.utc(2027, 4, 1, 10);
+  final t2 = DateTime.utc(2027, 4, 1, 11);
+  final repo = _AtomicBackend(
+    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+  )..stampSequence = [t1, t2];
+
+  await _openNewSeasonWorkspace(tester, repo, locale: const Locale('ar'));
+  await _selectSeasonKey(tester, 'كيهك');
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'شهر كيهك ٢٠٢٧');
+  await _tapKey(tester, const ValueKey('field-active'));
+  await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/kiahk-live');
+  await tester.pumpAndSettle();
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final firstBatch = repo.atomicBatches.single;
+  final createdPath = firstBatch.keys.single;
+  final createdId = createdPath.substring('seasons/'.length);
+  expect((createdPath.startsWith('seasons/'), firstBatch.containsKey('settings/features')), (true, false));
+  expect(find.descendant(of: find.byType(SnackBar), matching: find.text(_blockedPresetWarnAr)), findsOneWidget);
+  expect((find.byType(DocEditor).evaluate().length, find.byKey(const ValueKey('unsaved-bar-save')).evaluate().length), (1, 1));
+
+  await repo.saveDoc('settings/features', {'seasonPreset': null});
+  await tester.pumpAndSettle();
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(repo.atomicBatches, hasLength(2));
+  final retryBatch = repo.atomicBatches.last;
+  final staged = SeasonPreset.fromMap(retryBatch['settings/features']?['seasonPreset'])!;
+  final createdSeasonPaths = repo.docs.keys.where((k) => k.startsWith('seasons/')).toList();
+  expect((createdSeasonPaths.length, createdSeasonPaths.single, staged.seasonId, staged.stagedLiveUrl), (1, createdPath, createdId, 'https://youtu.be/kiahk-live'));
+  expect(staged.options, containsAll([PresetOption.weddingOff, PresetOption.theme, PresetOption.live]));
+  expect((find.byType(DocEditor).evaluate().isEmpty, find.text('لا توجد تغييرات للحفظ').evaluate().isEmpty), (true, true));
+}
+
+Future<void> _testBlockedPresetRevertToggleClearsDirty(WidgetTester tester) async {
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('hw', {
+          'key': 'holy_week',
+          'nameAr': 'أسبوع الآلام',
+          'startsAt': _start,
+          'endsAt': _start.add(const Duration(days: 2)),
+          'active': true,
+          'replacesRegular': false,
+        }),
+      ],
+    },
+    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+  );
+
+  await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام');
+  await _tapKey(tester, const ValueKey('ws-opt-hideMeetings'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  expect(find.byKey(const ValueKey('unsaved-bar-save')), findsOneWidget);
+
+  await _tapKey(tester, const ValueKey('ws-opt-hideMeetings'));
+  expect(find.byKey(const ValueKey('unsaved-bar-save')), findsNothing);
+}
+
+Future<void> _testBlockedPresetActivatingInactiveSeasonStaysDirtyAndRetries(WidgetTester tester) async {
+  final t1 = DateTime.utc(2027, 12, 1, 9);
+  final t2 = DateTime.utc(2027, 12, 1, 10);
+  final t3 = DateTime.utc(2027, 12, 1, 11);
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('kh', {
+          'key': 'kiahk',
+          'nameAr': 'شهر كيهك',
+          'startsAt': _start,
+          'endsAt': _start.add(const Duration(days: 2)),
+          'active': false,
+          'replacesRegular': false,
+          'updatedAt': t1,
+        }),
+      ],
+    },
+    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+  )..stampSequence = [t2, t3];
+
+  await _openExistingSeasonWorkspace(tester, repo, 'شهر كيهك');
+  await _tapKey(tester, const ValueKey('field-active'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final firstBatch = repo.atomicBatches.single;
+  expect((firstBatch.containsKey('settings/features'), firstBatch['seasons/kh']?['active']), (false, true));
+  expect((find.byType(DocEditor).evaluate().length, find.byKey(const ValueKey('unsaved-bar-save')).evaluate().length), (1, 1));
+
+  await repo.saveDoc('settings/features', {'seasonPreset': null});
+  await tester.pumpAndSettle();
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(repo.atomicBatches, hasLength(2));
+  final retryBatch = repo.atomicBatches.last;
+  final staged = SeasonPreset.fromMap(retryBatch['settings/features']?['seasonPreset'])!;
+  expect((retryBatch['seasons/kh']?.containsKey('active') ?? false, staged.seasonId), (false, 'kh'));
+  expect(staged.options, containsAll([PresetOption.weddingOff, PresetOption.theme]));
+  expect((find.byType(DocEditor).evaluate().isEmpty, find.text('لا توجد تغييرات للحفظ').evaluate().isEmpty), (true, true));
+}
+
+Future<void> _testBlockedFirstSaveNewSeasonRekeyPromptsMoveForSessionPrayer(WidgetTester tester) async {
+  final t1 = DateTime.utc(2027, 4, 1, 10);
+  final t2 = DateTime.utc(2027, 4, 1, 11);
+  final repo = _AtomicBackend(
+    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+  )..stampSequence = [t1, t2];
+
+  await _openNewSeasonWorkspace(tester, repo, locale: const Locale('en'));
+  await _selectSeasonKey(tester, 'Kiahk');
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'شهر كيهك ٢٠٢٧');
+  await _tapKey(tester, const ValueKey('field-active'));
+  await _tapKey(tester, const ValueKey('ws-opt-hideMeetings'));
+  await _tapKey(tester, const Key('sp-add-btn'));
+  final addedNameField = find.byWidgetPredicate(
+    (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('sp-name-add_'),
+  );
+  await tester.ensureVisible(addedNameField);
+  await tester.enterText(addedNameField, 'قداس صوم جديد');
+  await tester.pumpAndSettle();
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final firstBatch = repo.atomicBatches.single;
+  final seasonPath = firstBatch.keys.singleWhere((k) => k.startsWith('seasons/'));
+  final prayerPath = firstBatch.keys.singleWhere((k) => k.startsWith('liturgies/sp_'));
+  expect((firstBatch.containsKey('settings/features'), firstBatch[prayerPath]?['seasonKey']), (false, 'kiahk'));
+  expect((find.byType(DocEditor).evaluate().length, find.byKey(const ValueKey('unsaved-bar-save')).evaluate().length), (1, 1));
+
+  await repo.saveDoc('settings/features', {'seasonPreset': null});
+  await tester.pumpAndSettle();
+  await _selectSeasonKey(tester, 'Apostles');
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  expect(find.byKey(const Key('seasonKeyChangeDialog')), findsOneWidget);
+  await _tapKey(tester, const Key('seasonKeyChange-move'));
+
+  expect(repo.atomicBatches, hasLength(2));
+  final retryBatch = repo.atomicBatches.last;
+  final staged = SeasonPreset.fromMap(retryBatch['settings/features']?['seasonPreset'])!;
+  expect((retryBatch[seasonPath]?['key'], retryBatch[prayerPath]?['seasonKey'], staged.seasonKey), ('apostles', 'apostles', 'apostles'));
+  expect((staged.options.contains(PresetOption.hideMeetings), find.byType(DocEditor).evaluate().isEmpty), (true, true));
+}
+
+Future<void> _testBlockedActivationOnlyPdfPresetStaysDirtyAndRetries(WidgetTester tester) async {
+  final t1 = DateTime.utc(2027, 6, 1, 9);
+  final t2 = DateTime.utc(2027, 6, 1, 10);
+  final t3 = DateTime.utc(2027, 6, 1, 11);
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('f1', {
+          'key': 'fast',
+          'nameAr': 'صوم الرسل',
+          'startsAt': _start,
+          'endsAt': _start.add(const Duration(days: 2)),
+          'active': false,
+          'replacesRegular': false,
+          'attachmentUrl': 'https://drive.google.com/file/d/fast/view',
+          'updatedAt': t1,
+        }),
+      ],
+    },
+    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+  )..stampSequence = [t2, t3];
+
+  await _openExistingSeasonWorkspace(tester, repo, 'صوم الرسل');
+  await _tapKey(tester, const ValueKey('field-active'));
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(repo.atomicBatches, hasLength(1));
+  final firstBatch = repo.atomicBatches.single;
+  expect((firstBatch.containsKey('settings/features'), firstBatch['seasons/f1']?['active']), (false, true));
+  expect((find.byType(DocEditor).evaluate().length, find.byKey(const ValueKey('unsaved-bar-save')).evaluate().length), (1, 1));
+
+  await repo.saveDoc('settings/features', {'seasonPreset': null});
+  await tester.pumpAndSettle();
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+
+  expect(repo.atomicBatches, hasLength(2));
+  final retryBatch = repo.atomicBatches.last;
+  final staged = SeasonPreset.fromMap(retryBatch['settings/features']?['seasonPreset'])!;
+  expect((retryBatch['seasons/f1']?.containsKey('active') ?? false, staged.seasonId, staged.options.contains(PresetOption.pdf)), (false, 'f1', true));
+  expect((find.byType(DocEditor).evaluate().isEmpty, find.text('لا توجد تغييرات للحفظ').evaluate().isEmpty), (true, true));
 }
