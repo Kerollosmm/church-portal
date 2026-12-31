@@ -648,7 +648,7 @@ void _registerWorkspaceWidgetTests() {
 
     testWidgets('draft to active transition enforces >3-day replace guardrail before staging preset', _testDraftToActiveLongReplaceGuardrail);
 
-    testWidgets('new season auto-loaded undated liturgy stays detached when deleted and existing season removes via soft-delete', _testDetachedNewSeasonAndSoftDelete);
+    testWidgets('new season rebased liturgy stays detached when deleted and existing season removes via soft-delete', _testDetachedNewSeasonAndSoftDelete);
 
     testWidgets('new replacing season with only detached sample weekday prayer blocks activation', _testDetachedSamplePrayerBlocksActivation);
 
@@ -869,11 +869,11 @@ Future<void> _testDraftToActiveLongReplaceGuardrail(WidgetTester tester) async {
 }
 
 Future<void> _testDetachedNewSeasonAndSoftDelete(WidgetTester tester) async {
-  // 1) New season auto-loads undated liturgy l1 detached: deleting it emits zero writes to l1.
+  // 1) New season auto-loads prior-year dated liturgy l1 rebased & detached: deleting it emits zero writes to l1.
   final newRepo = _AtomicBackend(
     initialCollections: {
       'liturgies': [
-        AdminDoc('l1', {'nameAr': 'بصخة مسائية', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00', 'visible': true}),
+        AdminDoc('l1', {'nameAr': 'بصخة مسائية', 'seasonKey': 'holy_week', 'date': DateTime.utc(2026, 4, 6), 'start': '18:00', 'visible': true}),
       ],
     },
   );

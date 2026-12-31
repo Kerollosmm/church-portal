@@ -419,7 +419,6 @@ class DocEditorState extends State<DocEditor> {
   List<SeasonPrayerDraft> _wsProgramDrafts = const [];
   final Map<String, List<SeasonPrayerDraft>> _wsCommittedPrograms = {};
   bool _wsProgramManualEdit = false;
-  bool _wsProgramAutoUnrebased = false;
   bool _wsBlockedPresetPending = false;
   String? _wsProgramError;
   final GlobalKey _wsProgramPanelKey = GlobalKey();
@@ -657,7 +656,6 @@ class DocEditorState extends State<DocEditor> {
       final manualEdit = ws['programManualEdit'];
       if (manualEdit is bool) {
         _wsProgramManualEdit = manualEdit;
-        if (manualEdit) _wsProgramAutoUnrebased = false;
       }
       final liveUrl = ws['liveUrl'];
       if (liveUrl is String) {
@@ -958,7 +956,6 @@ class DocEditorState extends State<DocEditor> {
     _wsProgramInitial = const [];
     _wsProgramDrafts = const [];
     _wsProgramManualEdit = false;
-    _wsProgramAutoUnrebased = false;
     _wsBlockedPresetPending = false;
     _wsProgramError = null;
     _rawInitialTimeText.clear();
@@ -1097,7 +1094,6 @@ class DocEditorState extends State<DocEditor> {
     if (trimmed.isEmpty) {
       _wsProgramInitial = const [];
       _wsProgramDrafts = [];
-      _wsProgramAutoUnrebased = false;
       _wsProgramError = null;
       return;
     }
@@ -1111,15 +1107,15 @@ class DocEditorState extends State<DocEditor> {
     if (isNew && !_persisted && loaded.isNotEmpty) {
       final draft = _draftSeason(collect());
       final res = rebaseSeasonDraftsToWindow(loaded, SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt, fallbackAnchor: _wsNow()));
-      _wsProgramInitial = const [];
-      _wsProgramDrafts = res.rebased ? List.of(res.items) : detachSeasonDrafts(res.items);
-      _wsProgramAutoUnrebased = !res.rebased;
-      _wsProgramError = null;
-      return;
+      if (res.rebased) {
+        _wsProgramInitial = const [];
+        _wsProgramDrafts = List.of(res.items);
+        _wsProgramError = null;
+        return;
+      }
     }
     _wsProgramInitial = loaded;
     _wsProgramDrafts = List.of(loaded);
-    _wsProgramAutoUnrebased = false;
     _wsProgramError = null;
   }
 
@@ -1651,13 +1647,7 @@ class DocEditorState extends State<DocEditor> {
     _pendingFocusSteps = 0;
   }
 
-  bool get _seasonProgramDirty {
-    if (!_isSeasonWorkspace) return false;
-    // Untouched auto-loaded new seasons stay clean so saving the draft emits
-    // zero duplicate liturgy writes.
-    if (_wsProgramAutoUnrebased && !_wsProgramManualEdit) return false;
-    return hasSeasonProgramChanges(_wsProgramInitial, _wsProgramDrafts);
-  }
+  bool get _seasonProgramDirty => _isSeasonWorkspace && hasSeasonProgramChanges(_wsProgramInitial, _wsProgramDrafts);
 
   bool get _hasPendingBlockedPreset {
     if (!_wsBlockedPresetPending || !_isSeasonWorkspace) return false;
@@ -3422,7 +3412,6 @@ class DocEditorState extends State<DocEditor> {
       _wsProgramDrafts = List.of(merged);
       if (committedKey.isNotEmpty) _wsCommittedPrograms[committedKey] = List.of(merged);
       if (movedKey) _wsCommittedPrograms[trimmedOldKey] = const [];
-      _wsProgramAutoUnrebased = false;
     }
     if (wasNewSeason) {
       _createdDocId = targetId;
@@ -3865,7 +3854,6 @@ class DocEditorState extends State<DocEditor> {
         _wsLiveUrlError = null;
         _wsProgramDrafts = List.of(_wsProgramInitial);
         _wsProgramManualEdit = false;
-        _wsProgramAutoUnrebased = false;
         _wsBlockedPresetPending = false;
         _wsProgramError = null;
       }

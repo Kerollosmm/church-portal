@@ -800,6 +800,49 @@ void _registerCairoBoundsAndValidatorTests() {
       expect(endAnchoredRebase.rebased, isTrue);
       expect(ymds(endAnchoredRebase.items), ['2026-04-20', '2026-04-23']);
     });
+
+    test('unrebased same-window drafts keep docIds for 1-update/1-create diffs while shifted windows detach', () {
+      final loaded = [
+        for (var i = 0; i < 5; i++)
+          SeasonPrayerDraft(
+            uid: 'doc_l${i + 1}',
+            docId: 'l${i + 1}',
+            nameAr: 'صلاة ${i + 1}',
+            date: CairoTime.at(2027, 4, 25 + i),
+            start: '18:00',
+            order: (i + 1) * 10,
+          ),
+      ];
+      final sameWindow = SeasonDateWindow(startsAt: CairoTime.at(2027, 4, 25), endsAt: CairoTime.at(2027, 5, 2));
+      final sameRes = rebaseSeasonDraftsToWindow(loaded, sameWindow);
+      expect((sameRes.rebased, sameRes.items.map((d) => d.docId).join(',')), (false, 'l1,l2,l3,l4,l5'));
+
+      final edited = List<SeasonPrayerDraft>.of(sameRes.items);
+      edited[1] = edited[1].withPatch(const SeasonPrayerPatch(start: '19:30'));
+      final editPlan = buildSeasonProgramBatch(
+        SeasonProgramBatchRequest(initial: sameRes.items, current: edited, seasonKey: 'holy_week', idPrefix: 'sp_edit'),
+      );
+      expect((editPlan.updates.keys.single, editPlan.updates[('liturgies', 'l2')]?['start']), (('liturgies', 'l2'), '19:30'));
+
+      final added = [
+        ...sameRes.items,
+        SeasonPrayerDraft(uid: 'new_6', nameAr: 'صلاة جديدة', date: CairoTime.at(2027, 4, 30), start: '20:00', order: 60),
+      ];
+      final addPlan = buildSeasonProgramBatch(
+        SeasonProgramBatchRequest(initial: sameRes.items, current: added, seasonKey: 'holy_week', idPrefix: 'sp_add'),
+      );
+      expect(addPlan.updates.keys.toList(), [('liturgies', 'sp_add_5')]);
+
+      final futureWindow = SeasonDateWindow(startsAt: CairoTime.at(2028, 4, 16), endsAt: CairoTime.at(2028, 4, 23));
+      final shiftedRes = rebaseSeasonDraftsToWindow(loaded, futureWindow);
+      final shiftedPlan = buildSeasonProgramBatch(
+        SeasonProgramBatchRequest(initial: const [], current: shiftedRes.items, seasonKey: 'holy_week', idPrefix: 'sp_2028'),
+      );
+      expect(
+        (shiftedRes.rebased, shiftedRes.items.every((d) => d.docId == null), shiftedPlan.updates.length, shiftedPlan.updates.keys.every((k) => k.$2.startsWith('sp_2028_'))),
+        (true, true, 5, true),
+      );
+    });
   });
 }
 
