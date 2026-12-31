@@ -68,7 +68,7 @@ lib/
                             ProgramOption / ProgramOptions (settings/features.venues / .audiences) — PR #32, ADR-041
     item_detail.dart        DetailKind (basePath/parentPath/collection), detailPathFor, parseDetailPath,
                             detailStateFor (detail-page gating), itemSocialsShown (PR #13, ADR-020),
-                            weeklyCalendarUrl, absoluteDetailUrl, pickRelated (PR #14, ADR-021)
+                            absoluteDetailUrl, pickRelated (PR #14, ADR-021)
     notify_plan.dart        PlannedNotification, notificationIdFor, buildNotificationPlan (rolling 9-day
                             window, verse/katameros/feasts, quiet hours, <= 80 alarms), needsReplenishment — ADR-058
     push.dart               NotifyTypeSpec, NotifyConfig, ScheduledNotification, TopicSendState, RowSendStatus,
@@ -96,7 +96,7 @@ lib/
                             and image_codec_io.dart (`image` package, JPEG) via conditional import
     local_notifications*.dart LocalNotifier, PlatformLocalNotifier (flutter_local_notifications wrapper, channels, exact alarms) — ADR-058
     push_messaging*.dart    PushMessaging (conditional imports: io = FirebaseMessaging background handler + 100-nid ring buffer + event:X slot sharing; stub/web = no-op) — ADR-059
-    web_push_repository.dart WebPushRepository (deferred chunk, push_queue batch writes with meta/push_rate throttle, 4-step retry with HTTP Date sync, unsubscribeAll) — ADR-060
+    web_push_repository.dart WebPushRepository (deferred chunk, push_queue batch writes with meta/push_rate throttle, 4-step retry with HTTP Date sync) — ADR-060
     readings_store.dart     ReadingsStore (shared via `readingsStoreProvider`, connectivity fail-fast, combined 8s Tier 1/Tier 2/Tier 3 timeout, lightweight `hasFreshCachedReadings` presence check, bounded parallel Cairo 11-day WorkManager `prefetchUpcomingDays` capped at 4 concurrent requests, bounded 3-day Cairo idle foreground prefetch on web/iOS via `readingsIdlePrefetchProvider`, automatic pruning) — ADR-058, ADR-091, ADR-167, ADR-168
     app_updater*.dart       AppUpdater, PlatformAppUpdater (resumable streaming download, Range resume, SHA-256 validation, FileProvider install) — ADR-058
   state/providers.dart      all Riverpod providers (see below)
@@ -116,9 +116,12 @@ lib/
                             coptic_cross, update_banner (UpdateBanner, UpdateSheet)
   ui/admin/                 admin_page (sign-in, role check, dashboard shell), admin_schema (FieldDef,
                             CollectionDef, adminCollections, churchInfoDoc), doc_editor (generic form),
-                            collection_list, features_editor, notifications_admin (NotificationsAdminSection,
-                            schedule CRUD, template preview, health card, sent log — ADR-059),
-                            admin_screens (overview, church info, messages, admins), admin_validators
+                            collection_list, features_doc_shell, features_editor, features_editor_shared,
+                            banner_editor, appearance_editor, admin_section_card, screen_header
+                            (AdminScreenHeader, AdminSelectionController, BulkSelectionShell,
+                            AdminSearchField), notifications_admin (NotificationsAdminSection, schedule
+                            CRUD, template preview, health card, sent log — ADR-059), admin_screens
+                            (overview, church info, messages, admins), admin_validators
                             (export-only barrel re-exporting validators/{admin_input_parsers,
                             admin_editor_helpers, admin_duplicate_and_slug, admin_notify_validators,
                             admin_field_validators, admin_block_validators, admin_doc_validator})

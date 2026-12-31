@@ -343,6 +343,7 @@ class AdminSelectionController {
   /// Enters bulk-selection mode, optionally pre-selecting [initialId], and
   /// focuses [selectAllFocusNode] on the next frame while mounted and active.
   void enter({String? initialId}) {
+    if (busy || (isBlocked?.call() ?? false)) return;
     active = true;
     selectedIds.clear();
     if (initialId != null) selectedIds.add(initialId);
@@ -354,11 +355,18 @@ class AdminSelectionController {
     });
   }
 
-  /// Exits bulk-selection mode and notifies listeners when currently active.
+  /// Exits bulk-selection mode and notifies listeners when currently active and idle.
   void exit() {
-    if (!active) return;
+    if (!active || busy) return;
     reset();
     onChanged?.call();
+  }
+
+  /// Leaves selection mode without changing [busy] or triggering a rebuild
+  /// callback. A pending bulk write clears [busy] on completion.
+  void leaveSelection() {
+    active = false;
+    selectedIds.clear();
   }
 
   /// Synchronously clears selection state without triggering a rebuild callback.

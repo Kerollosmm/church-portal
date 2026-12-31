@@ -621,7 +621,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           _deletedEntriesStream ??= widget.repo.watchDeleted('entries', limit: _deletedLimit);
           _deletedPagesStream ??= widget.repo.watchDeleted('pages', limit: _deletedLimit);
         }
-        if (_selection.active) _selection.reset();
+        if (_selection.active) _selection.leaveSelection();
       } else {
         _clearDeletedStreams();
       }
@@ -1515,7 +1515,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 if (!_selection.active)
                   BulkSelectButton(
                     key: const Key('admin-selectMode'),
-                    onPressed: hasItems ? _selection.enter : null,
+                    onPressed: (hasItems && !_selection.busy) ? _selection.enter : null,
                   ),
                 // The public page that shows this collection (CollectionDef.publicPath).
                 if (def.name == 'liturgies')

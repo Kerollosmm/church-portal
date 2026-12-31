@@ -160,6 +160,52 @@ Future<void> _testAdminSearchField(WidgetTester tester) async {
   expect(seen.last, '');
 }
 
+Future<void> _testControllerBusyExitAndLeaveSelection(WidgetTester tester) async {
+  var changes = 0;
+  var blocked = false;
+  final ctrl = AdminSelectionController(
+    onChanged: () => changes++,
+    isMounted: () => true,
+    isBlocked: () => blocked,
+  );
+  addTearDown(ctrl.dispose);
+
+  // exit() while busy is a no-op (e.g. Escape during a pending bulk write).
+  ctrl.enter(initialId: 'a');
+  ctrl.busy = true;
+  final beforeBlockedExit = changes;
+  ctrl.exit();
+  expect(ctrl.active, isTrue);
+  expect(ctrl.selectedIds, {'a'});
+  expect(ctrl.busy, isTrue);
+  expect(changes, beforeBlockedExit);
+
+  // leaveSelection() drops selection mode & IDs without clearing busy.
+  ctrl.leaveSelection();
+  expect(ctrl.active, isFalse);
+  expect(ctrl.selectedIds, isEmpty);
+  expect(ctrl.busy, isTrue);
+  expect(changes, beforeBlockedExit);
+
+  // enter() stays blocked while busy or externally blocked.
+  ctrl.enter(initialId: 'b');
+  expect(ctrl.active, isFalse);
+  expect(ctrl.selectedIds, isEmpty);
+  ctrl.busy = false;
+  blocked = true;
+  ctrl.enter(initialId: 'c');
+  expect(ctrl.active, isFalse);
+  expect(ctrl.selectedIds, isEmpty);
+
+  // Once unblocked, enter() and exit() work normally again.
+  blocked = false;
+  ctrl.enter(initialId: 'c');
+  expect(ctrl.active, isTrue);
+  expect(ctrl.selectedIds, {'c'});
+  ctrl.exit();
+  expect(ctrl.active, isFalse);
+}
+
 void main() {
   setUp(registerAdminStrings);
 
@@ -171,6 +217,10 @@ void main() {
     testWidgets(
       'handles toggleAll, activeSelectedIds, reset, exit, and dispose',
       _testControllerBulkAndLifecycle,
+    );
+    testWidgets(
+      'exit() ignores busy, leaveSelection() preserves busy, and enter() respects busy/blocked',
+      _testControllerBusyExitAndLeaveSelection,
     );
   });
 

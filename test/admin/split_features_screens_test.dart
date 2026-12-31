@@ -503,7 +503,127 @@ void main() {
       expect(repo.churchExpectedUpdatedAts, [t1, t2]);
       expect(repo.docSaves.where((e) => e.$1 == 'settings/church'), hasLength(1));
     });
+
+    testWidgets(
+      'AppearanceScreen reads current widget.onSave after confirmSaveDiff when matching echo advances updatedAt',
+      _testAppearanceDeferredOnSaveAfterEcho,
+    );
+    testWidgets(
+      'BannerScreen reads current widget.onSave after confirmSaveDiff when matching echo advances updatedAt',
+      _testBannerDeferredOnSaveAfterEcho,
+    );
   });
+}
+
+Future<void> _testAppearanceDeferredOnSaveAfterEcho(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 3000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final t0 = DateTime.utc(2026, 11, 1, 10);
+  final t1 = DateTime.utc(2026, 11, 1, 11);
+  final repo = _StrictFeaturesDocBackend(initialDocs: {
+    'settings/features': {
+      ...FeatureSettings.defaults.toMap(),
+      'theme': 'goldenHour',
+      'heroSeasonTint': true,
+      'updatedAt': t0,
+    },
+  });
+  addTearDown(repo.dispose);
+
+  await tester.pumpWidget(adminTestApp(Scaffold(body: AppearanceScreen(repo: repo)), locale: const Locale('ar')));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const ValueKey('theme-navy')));
+  await tester.tap(find.byKey(const ValueKey('features-heroSeasonTint')));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const Key('features-save')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('save-diff-list')), findsOneWidget);
+
+  // While confirmSaveDiff is open, another admin saves one matching edit (`heroSeasonTint: false`).
+  repo.emitDoc('settings/features', {
+    ...repo.docs['settings/features']!,
+    'heroSeasonTint': false,
+    'updatedAt': t1,
+  });
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+  await tester.pumpAndSettle();
+
+  expect(repo.saveDocFreshExpectedAts, [t1]);
+  expect(repo.docs['settings/features']!['theme'], 'navy');
+  expect(find.byType(SnackBar), findsOneWidget);
+}
+
+Future<void> _testBannerDeferredOnSaveAfterEcho(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 1400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final t0 = DateTime.utc(2026, 11, 1, 10);
+  final t1 = DateTime.utc(2026, 11, 1, 11);
+  final repo = _StrictFeaturesDocBackend(initialDocs: {
+    'settings/features': {
+      ...FeatureSettings.defaults.toMap(),
+      'bannerEnabled': false,
+      'bannerAr': '',
+      'updatedAt': t0,
+    },
+  });
+  addTearDown(repo.dispose);
+
+  await tester.pumpWidget(adminTestApp(Scaffold(body: BannerScreen(repo: repo)), locale: const Locale('ar')));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const ValueKey('features-bannerEnabled')));
+  await tester.enterText(find.byKey(const ValueKey('features-bannerAr')), 'إعلان العيد');
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const Key('features-save')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('save-diff-list')), findsOneWidget);
+
+  // While confirmSaveDiff is open, another admin saves the matching `bannerEnabled: true`.
+  repo.emitDoc('settings/features', {
+    ...repo.docs['settings/features']!,
+    'bannerEnabled': true,
+    'updatedAt': t1,
+  });
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+  await tester.pumpAndSettle();
+
+  expect(repo.saveDocFreshExpectedAts, [t1]);
+  expect(repo.docs['settings/features']!['bannerAr'], 'إعلان العيد');
+  expect(find.byType(SnackBar), findsOneWidget);
+}
+
+class _StrictFeaturesDocBackend extends StreamingDocBackend {
+  final List<DateTime?> saveDocFreshExpectedAts = [];
+
+  _StrictFeaturesDocBackend({super.initialDocs});
+
+  @override
+  Future<DateTime?> saveDocFresh(
+    String path,
+    Map<String, dynamic> data, {
+    required DateTime? expectedUpdatedAt,
+    bool allowCreate = false,
+  }) async {
+    saveDocFreshExpectedAts.add(expectedUpdatedAt);
+    final current = docs[path];
+    if (isStaleDoc(current, expectedExists: current != null, expectedUpdatedAt: expectedUpdatedAt)) {
+      throw StaleDocumentException(path);
+    }
+    final nextAt = (expectedUpdatedAt ?? DateTime.utc(2026, 11, 1)).add(const Duration(minutes: 1));
+    await super.saveDoc(path, {...data, 'updatedAt': nextAt});
+    return nextAt;
+  }
 }
 
 class _StreamingChurchBackend extends TestAdminBackend {

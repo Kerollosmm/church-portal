@@ -388,7 +388,7 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
             isAr: context.isAr,
             tr: context.tr,
           ),
-          performSave: widget.onSave,
+          performSave: (collected) => widget.onSave(collected),
           onSaveSuccess: (collected) {
             _f = collected;
             _savedBaseline = collected;

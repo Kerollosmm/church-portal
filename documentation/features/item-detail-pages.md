@@ -40,7 +40,7 @@
 ## كيف تعمل تقنيًا
 
 - الصفحة: `lib/ui/pages/item_detail_page.dart` (`ItemDetailPage`)، الأنواع في `lib/domain/item_detail.dart`
-  (`DetailKind`، `detailPathFor`، `weeklyCalendarUrl`).
+  (`DetailKind`، `detailPathFor`) ومصدّر التقويم في `lib/domain/calendar_ics.dart`.
 - لا قراءة إضافية من Firestore: العنصر يأتي من نفس قائمة القسم. صور المعرض المضمّنة (`media/{id}`) تُحمَّل في هذه
   الصفحة فقط.
 - الحقول: `detailsEnabled` (الغياب = مفعّل، ADR-021)، `detailsAr/En`، `extraFields`، `gallery`، `showDetailImages`،

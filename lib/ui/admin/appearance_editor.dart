@@ -213,7 +213,7 @@ class AppearanceEditorState extends State<AppearanceEditor> with FeaturesEditorM
             isAr: context.isAr,
             tr: context.tr,
           ),
-          performSave: widget.onSave,
+          performSave: (collected) => widget.onSave(collected),
           onSaveSuccess: (collected) {
             final saved = normalizeFeaturesForSave(collected);
             _f = saved;

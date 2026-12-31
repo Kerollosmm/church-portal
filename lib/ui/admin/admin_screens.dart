@@ -1936,6 +1936,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       if (mounted) setState(() {});
     },
     isMounted: () => mounted,
+    isBlocked: () => _actionGuard.isAnyBusy,
   );
 
   void _onGuardChanged() {
@@ -2015,7 +2016,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       _filter = filter;
       if (filter == 'deleted') {
         _deletedStream ??= widget.repo.watchDeleted('contact_messages', limit: _deletedLimit);
-        if (_selection.active) _selection.reset();
+        if (_selection.active) _selection.leaveSelection();
       } else {
         _deletedStream = null;
         _deletedLimit = MessagesFeed.pageSize;
@@ -2228,7 +2229,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       for (final d in list)
         if (activeSelectedIds.contains(d.id)) d,
     ];
-    final disabledBulk = selectedDocs.isEmpty || _selection.busy;
+    final disabledBulk = selectedDocs.isEmpty || _selection.busy || _actionGuard.isAnyBusy;
     final hasPlainSelected = selectedDocs.any((d) => bulkHandledStatusForMessage(d.data, settings: cfg) != null);
     return BulkSelectionShell(
       active: _selection.active,
@@ -2293,7 +2294,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                         const SizedBox(width: 4),
                         BulkSelectButton(
                           key: const Key('messages-selectMode'),
-                          onPressed: (!inTrash && list.isNotEmpty) ? _selection.enter : null,
+                          onPressed: (!inTrash && list.isNotEmpty && !_selection.busy) ? _selection.enter : null,
                         ),
                       ],
                     ],
@@ -2643,7 +2644,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       color: open ? context.pal.surface : context.pal.surfaceAlt.withValues(alpha: 0.6),
       child: InkWell(
         onTap: _selection.active ? () => _selection.toggle(d.id) : null,
-        onLongPress: _selection.active ? null : () => _selection.enter(initialId: d.id),
+        onLongPress: _selection.active || _selection.busy ? null : () => _selection.enter(initialId: d.id),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
