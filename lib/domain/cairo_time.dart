@@ -72,7 +72,23 @@ class CairoTime {
     return tz.TZDateTime.from(instant, _cairo);
   }
 
-  static tz.TZDateTime now() => fromInstant(DateTime.now());
+  static DateTime Function()? _clock;
+
+  /// Runs synchronous [action] with a custom [clock] backing [CairoTime.now],
+  /// restoring the previous clock on completion (including on error). Intended
+  /// for tests exercising omitted-`now` default-clock paths deterministically.
+  static T withClock<T>(DateTime Function() clock, T Function() action) {
+    final prev = _clock;
+    _clock = clock;
+    try {
+      return action();
+    } finally {
+      _clock = prev;
+    }
+  }
+
+  static tz.TZDateTime now() =>
+      fromInstant(_clock != null ? _clock!() : DateTime.now());
 
   /// Builds a Cairo wall-clock moment. Overflowing minutes (e.g. 24:30) roll
   /// into the next day.

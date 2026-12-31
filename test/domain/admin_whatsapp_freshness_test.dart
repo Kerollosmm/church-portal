@@ -782,21 +782,22 @@ void main() {
       expect(eestSelected.map((d) => d.uid).toList(), ['d1_early', 'd1_late']);
     });
 
-    test('selectSeasonProgramDrafts treats CairoTime.now() and null now identically', () {
-      final today = CairoTime.now();
-      final todayDate = DateTime(today.year, today.month, today.day);
+    test('selectSeasonProgramDrafts defaults to CairoTime.now() deterministically when now is omitted', () {
       final items = [
-        SeasonPrayerDraft(uid: 'prev', nameAr: 'أمس', date: DateTime(todayDate.year, todayDate.month, todayDate.day - 1), start: '07:00', order: 1),
-        SeasonPrayerDraft(uid: 'curr', nameAr: 'اليوم', date: todayDate, start: '08:00', order: 2),
+        SeasonPrayerDraft(uid: 'jan6', nameAr: 'قداس برمون الميلاد', date: DateTime(2027, 1, 6), start: '07:00', order: 1),
+        SeasonPrayerDraft(uid: 'jan7', nameAr: 'قداس عيد الميلاد', date: DateTime(2027, 1, 7), start: '08:00', order: 2),
       ];
-      expect(
-        selectSeasonProgramDrafts(items, upcomingDays: 1, now: today).map((d) => d.uid).toList(),
-        ['curr'],
-      );
-      expect(
-        selectSeasonProgramDrafts(items, upcomingDays: 1).map((d) => d.uid).toList(),
-        ['curr'],
-      );
+      // Step across Cairo midnight (22:00 UTC in EET): Jan 6 23:59 EET -> Jan 7 00:01 EET.
+      var clock = DateTime.utc(2027, 1, 6, 21, 59);
+      CairoTime.withClock(() => clock, () {
+        final beforeOmitted = selectSeasonProgramDrafts(items, upcomingDays: 1).map((d) => d.uid).toList();
+        final beforeExplicit = selectSeasonProgramDrafts(items, upcomingDays: 1, now: CairoTime.now()).map((d) => d.uid).toList();
+        clock = DateTime.utc(2027, 1, 6, 22, 1);
+        final afterOmitted = selectSeasonProgramDrafts(items, upcomingDays: 1).map((d) => d.uid).toList();
+        final afterExplicit = selectSeasonProgramDrafts(items, upcomingDays: 1, now: CairoTime.now()).map((d) => d.uid).toList();
+        expect([beforeOmitted, beforeExplicit], [['jan6'], ['jan6']]);
+        expect([afterOmitted, afterExplicit], [['jan7'], ['jan7']]);
+      });
     });
   });
 
