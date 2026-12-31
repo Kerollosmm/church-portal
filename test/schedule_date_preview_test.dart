@@ -481,8 +481,10 @@ void _registerVisualSummaryGroup() {
   testWidgets('preserves PR #438 unsaved-draft live preview through showSeasonWorkspacePreview', _testWorkspaceDraftPreview);
   testWidgets('showSeasonWorkspacePreview clears staged preset overrides when all options are unchecked', _testWorkspaceClearStagedPreset);
   testWidgets('showSeasonWorkspacePreview restores legacy non-staged preset baseline when all options are unchecked', _testWorkspaceClearLegacyPreset);
+  testWidgets('showSeasonWorkspacePreview restores legacy previous liveUrl matching save even when stored liveUrl is empty', _testWorkspaceClearLegacyEmptyStoredLive);
   testWidgets('showSeasonWorkspacePreview preserves another season preset when all options are unchecked', _testWorkspaceUncheckedPreservesOtherSeasonPreset);
   test('FeatureSettings.withClearedSeasonPreset handles staged, legacy, and null presets', _testWithClearedSeasonPresetUnit);
+  test('FeatureSettings.withClearedSeasonPreset restores legacy liveUrl/liveEndsAt when stored liveUrl is empty', _testWithClearedSeasonPresetEmptyStoredLive);
   testWidgets('showSeasonWorkspacePreview normalizes UTC draft startsAt and UTC now across EEST midnight', _testWorkspaceUtcMidnightPreview);
 }
 
@@ -1129,6 +1131,93 @@ void _testWithClearedSeasonPresetUnit() {
   expect(clearedLegacy.today.liveLabelEn, 'Live');
   expect(clearedLegacy.dayEvents, [dayEvent]);
   expect(clearedLegacy.programOptions, opts);
+}
+
+Future<void> _testWorkspaceClearLegacyEmptyStoredLive(WidgetTester tester) async {
+  final prevEnd = cairo(2027, 12, 10, 22, 0);
+  final draft = Season(
+    id: 'kiahk-legacy-live',
+    key: 'kiahk',
+    nameAr: 'كيهك قديم',
+    nameEn: 'Legacy Kiahk',
+    startsAt: cairo(2027, 12, 10, 0, 0),
+    endsAt: cairo(2028, 1, 6, 23, 59),
+    active: true,
+  );
+  final legacy = SeasonPreset(
+    seasonId: 'kiahk-legacy-live',
+    seasonKey: 'kiahk',
+    options: const [PresetOption.live],
+    previous: {PresetPrev.liveUrl: 'https://youtu.be/prev-live', PresetPrev.liveEndsAt: prevEnd},
+    isStaged: false,
+  );
+  final plan = planWorkspaceSave(
+    draft,
+    const PresetRequest(options: {}),
+    WorkspaceSaveContext(
+      seasonPayload: const {},
+      now: cairo(2027, 12, 10, 18, 0),
+      existingPreset: legacy,
+      sections: {for (final k in Sections.all) k: true},
+    ),
+  );
+  expect(plan.docs['settings/features']?['liveUrl'], 'https://youtu.be/prev-live');
+  expect(plan.docs['settings/features']?['liveEndsAt'], prevEnd);
+
+  await _openWorkspacePreview(
+    tester,
+    draft: draft,
+    features: FeatureSettings(
+      occasions: const OccasionConfig(auto: false, followSeason: false),
+      today: const TodaySettings(liveEnabled: true, liveUrl: '', liveLabelEn: 'Parish Live'),
+      seasonPreset: legacy,
+    ),
+    request: const PresetRequest(options: {}),
+    now: cairo(2027, 12, 10, 18, 0),
+  );
+  expect(find.byKey(const Key('preview-summary-live-active')), findsOneWidget);
+  expect(find.textContaining('https://youtu.be/prev-live'), findsOneWidget);
+  expect(find.byKey(const Key('preview-summary-live-until')), findsOneWidget);
+}
+
+void _testWithClearedSeasonPresetEmptyStoredLive() {
+  final end = cairo(2027, 12, 10, 20, 0);
+  final prevEnd = cairo(2027, 12, 10, 22, 0);
+  final legacyWithPrev = SeasonPreset(
+    seasonId: 's-live',
+    seasonKey: 'kiahk',
+    endsAt: end,
+    options: const [PresetOption.live],
+    previous: {PresetPrev.liveUrl: 'https://youtu.be/prev-live', PresetPrev.liveEndsAt: prevEnd},
+    isStaged: false,
+  );
+  final storedEmpty = FeatureSettings(
+    today: TodaySettings(liveEnabled: true, liveUrl: '', liveEndsAt: end),
+    seasonPreset: legacyWithPrev,
+  );
+  final cleared = storedEmpty.withClearedSeasonPreset();
+  expect(cleared.seasonPreset, isNull);
+  expect(cleared.today.liveUrl, 'https://youtu.be/prev-live');
+  expect(cleared.today.liveEndsAt, prevEnd);
+
+  final passiveExpired = storedEmpty.effectiveAt(end);
+  expect(passiveExpired.today.liveUrl, '');
+  expect(passiveExpired.today.liveEndsAt, end);
+
+  final legacyEmptyPrev = SeasonPreset(
+    seasonId: 's-live-empty',
+    seasonKey: 'kiahk',
+    endsAt: end,
+    options: const [PresetOption.live],
+    previous: const {PresetPrev.liveUrl: '', PresetPrev.liveEndsAt: null},
+    isStaged: false,
+  );
+  final clearedEmptyPrev = FeatureSettings(
+    today: TodaySettings(liveEnabled: true, liveUrl: '', liveEndsAt: end),
+    seasonPreset: legacyEmptyPrev,
+  ).withClearedSeasonPreset();
+  expect(clearedEmptyPrev.today.liveUrl, '');
+  expect(clearedEmptyPrev.today.liveEndsAt, isNull);
 }
 
 class _MidnightStartCase {

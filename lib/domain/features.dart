@@ -196,10 +196,13 @@ TodaySettings _todayWithLive(TodaySettings today, String liveUrl, DateTime? live
       liveBadgeHideOnHome: today.liveBadgeHideOnHome,
     );
 
-/// A legacy preset's expired live target: the previous link/end again —
-/// unless an admin already cleared the stored link, which wins.
-TodaySettings _restoredToday(SeasonPreset p, TodaySettings today) {
-  if (!p.has(PresetOption.live) || today.liveUrl.isEmpty) return today;
+/// A legacy preset's restored live target: the previous link/end again.
+/// During passive expiry ([restoreEmptyLive] = false), an admin-cleared empty
+/// stored link wins; during an explicit clear/restore ([restoreEmptyLive] = true),
+/// `planRestore` always writes the saved previous link/end.
+TodaySettings _restoredToday(SeasonPreset p, TodaySettings today, {bool restoreEmptyLive = false}) {
+  if (!p.has(PresetOption.live)) return today;
+  if (!restoreEmptyLive && today.liveUrl.isEmpty) return today;
   return _todayWithLive(today, p.prevString(PresetPrev.liveUrl), p.prevDate(PresetPrev.liveEndsAt));
 }
 
@@ -589,12 +592,14 @@ class FeatureSettings {
       );
 
   /// Returns a copy with [seasonPreset] cleared, also restoring saved baseline
-  /// fields for legacy non-staged presets while preserving non-serialized
-  /// fields such as [today], [dayEvents], and [programOptions].
+  /// fields for legacy non-staged presets (matching `planRestore`, including
+  /// `liveUrl`/`liveEndsAt` even when stored `today.liveUrl` is empty) while
+  /// preserving non-serialized fields such as [today], [dayEvents], and
+  /// [programOptions].
   FeatureSettings withClearedSeasonPreset() {
     final p = seasonPreset;
     if (p == null) return this;
-    return (p.isStaged ? this : _legacyRestored(p)).withSeasonPreset(null);
+    return (p.isStaged ? this : _legacyRestored(p, restoreEmptyLive: true)).withSeasonPreset(null);
   }
 
   /// What visitors see at [instant] (ADR-042 / ADR-133).
@@ -636,9 +641,9 @@ class FeatureSettings {
     return occasions.themeForSeason(p.seasonKey) ?? theme;
   }
 
-  /// A legacy preset's view once expired: every ticked switch reads its
-  /// saved previous value again (ADR-042).
-  FeatureSettings _legacyRestored(SeasonPreset p) {
+  /// A legacy preset's view once expired or cleared: every ticked switch reads
+  /// its saved previous value again (ADR-042).
+  FeatureSettings _legacyRestored(SeasonPreset p, {bool restoreEmptyLive = false}) {
     return copyWith(
       sections: _restoredSections(p),
       // An empty previous theme (none stored before) = the default, as
@@ -647,7 +652,7 @@ class FeatureSettings {
       heroMotion: p.has(PresetOption.heroMotionOff) ? (p.prevBool(PresetPrev.heroMotion) ?? true) : heroMotion,
       weddingBookingOff:
           p.has(PresetOption.weddingOff) ? (p.prevBool(PresetPrev.weddingBookingOff) ?? false) : weddingBookingOff,
-      today: _restoredToday(p, today),
+      today: _restoredToday(p, today, restoreEmptyLive: restoreEmptyLive),
       meetingsHiddenByPreset: false,
     );
   }
