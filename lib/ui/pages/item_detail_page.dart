@@ -16,7 +16,8 @@ import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart';
 import '../../domain/rules.dart';
-import '../../domain/schedule.dart' show ValidityWindow, isWithinValidityDates, nextValidWeeklyStart;
+import '../../domain/schedule.dart' show ValidityWindow, isMeetingsPausedAt, isWithinValidityDates, nextValidWeeklyStart;
+import '../../domain/season_preset.dart' show PresetOption, SeasonPreset;
 import '../../domain/time_format.dart';
 import '../../state/contact_providers.dart';
 import '../../state/providers.dart';
@@ -471,6 +472,9 @@ class _Unavailable extends StatelessWidget {
       ]);
 }
 
+SeasonPreset? _hideMeetingsPreset(FeatureSettings f) =>
+    f.seasonPreset?.has(PresetOption.hideMeetings) == true ? f.seasonPreset : null;
+
 class _DetailView extends ConsumerWidget {
   final _Entry entry;
   final String parent;
@@ -546,23 +550,7 @@ class _DetailView extends ConsumerWidget {
         : '';
     final links = ref.watch(featuresProvider.select((f) => itemSocialsShown(d, f))) ? _linkButtons(context, e) : const <Widget>[];
     final startMin = parseHm(e.start);
-    DateTime? nextStart;
-    var showPaused = false;
-    if (e.calendarDays.isNotEmpty) {
-      final window = ValidityWindow(validFrom: e.validFrom, validUntil: e.validUntil);
-      final hasValidity = e.validFrom != null || e.validUntil != null;
-      bool pausedAt(DateTime t, DateTime? next) =>
-          kind == DetailKind.meeting && hasValidity && next == null &&
-          (startMin != null || !isWithinValidityDates(e.validFrom, e.validUntil, CairoTime.fromInstant(t)));
-      ref.watch(nowProvider.select((n) {
-        final t = n.value ?? DateTime.now();
-        final next = nextValidWeeklyStart(e.calendarDays, startMin, t, window: window);
-        return Object.hash(next?.millisecondsSinceEpoch, pausedAt(t, next));
-      }));
-      final now = ref.read(nowProvider).value ?? DateTime.now();
-      nextStart = nextValidWeeklyStart(e.calendarDays, startMin, now, window: window);
-      showPaused = pausedAt(now, nextStart);
-    }
+    final (:nextStart, :showPaused) = _resolveSchedule(ref, e, startMin);
     final pills = [
       ...e.pills,
       if (showPaused)
@@ -745,6 +733,29 @@ class _DetailView extends ConsumerWidget {
         ],
       ],
     );
+  }
+
+  ({DateTime? nextStart, bool showPaused}) _resolveSchedule(WidgetRef ref, _Entry e, int? startMin) {
+    if (e.calendarDays.isEmpty) return (nextStart: null, showPaused: false);
+    final isMeeting = kind == DetailKind.meeting;
+    final pausePreset = isMeeting ? ref.watch(featuresProvider.select(_hideMeetingsPreset)) : null;
+    final window = ValidityWindow(validFrom: e.validFrom, validUntil: e.validUntil);
+    final hasValidity = e.validFrom != null || e.validUntil != null;
+    final isAllowed = isMeeting ? (DateTime t) => !isMeetingsPausedAt(t, preset: pausePreset) : null;
+    bool pausedAt(DateTime t, DateTime? next) =>
+        isMeeting &&
+        (isMeetingsPausedAt(t, preset: pausePreset) ||
+            (hasValidity &&
+                next == null &&
+                (startMin != null || !isWithinValidityDates(e.validFrom, e.validUntil, CairoTime.fromInstant(t)))));
+    ref.watch(nowProvider.select((n) {
+      final t = n.value ?? DateTime.now();
+      final next = nextValidWeeklyStart(e.calendarDays, startMin, t, window: window, isAllowed: isAllowed);
+      return Object.hash(next?.millisecondsSinceEpoch, pausedAt(t, next));
+    }));
+    final now = ref.read(nowProvider).value ?? DateTime.now();
+    final nextStart = nextValidWeeklyStart(e.calendarDays, startMin, now, window: window, isAllowed: isAllowed);
+    return (nextStart: nextStart, showPaused: pausedAt(now, nextStart));
   }
 
   /// Add to calendar (weekly items), directions to the church (on-site
