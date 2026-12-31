@@ -999,6 +999,8 @@ class DocEditorState extends State<DocEditor> {
       _syncErrorSummaryAfterChange();
     }
     if (oldWidget.repo != widget.repo) {
+      _otherPresetOwnerId = null;
+      _otherPresetOwnerStream = null;
       _bindFeaturesWatch();
     } else if (widget.repo == null && oldWidget.features != widget.features) {
       _liveFeatures = widget.features;
@@ -1460,7 +1462,8 @@ class DocEditorState extends State<DocEditor> {
       key: ObjectKey(_otherPresetOwnerStream),
       stream: _otherPresetOwnerStream,
       builder: (ctx, snap) {
-        final otherOrphaned = snap.connectionState != ConnectionState.waiting &&
+        final otherOrphaned = !snap.hasError &&
+            snap.connectionState != ConnectionState.waiting &&
             (snap.data == null || isSoftDeleted(snap.data!.data));
         return _seasonBehaviorPanelWidget(
           ctx,

@@ -8,6 +8,7 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
+import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/pending_delete.dart';
 import 'package:church_portal/ui/admin/season_behavior_panel.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,11 +26,13 @@ final _during = DateTime.utc(2027, 3, 15, 12);
 /// verified end-to-end.
 class _LiveSeasonBackend extends TestAdminBackend {
   final Map<String, StreamController<AdminDoc?>> _docStreams = {};
+  final Set<String> errorDocPaths;
 
-  _LiveSeasonBackend({super.initialCollections, super.initialDocs});
+  _LiveSeasonBackend({super.initialCollections, super.initialDocs, this.errorDocPaths = const {}});
 
   @override
   Stream<AdminDoc?> watchDoc(String path) {
+    if (errorDocPaths.contains(path)) return Stream<AdminDoc?>.error(Exception('transient-network-error'));
     final c = _docStreams.putIfAbsent(path, () => StreamController<AdminDoc?>.broadcast());
     Future<void>.microtask(() {
       if (c.isClosed) return;
@@ -152,6 +155,7 @@ void main() {
   _registerDeleteAndUndoTests();
   _registerTrashAndPurgeTests();
   _registerWorkspaceAndRecoveryTests();
+  _registerDocEditorStreamErrorTest();
 }
 
 void _registerDeleteAndUndoTests() {
@@ -454,5 +458,40 @@ void _registerWorkspaceAndRecoveryTests() {
     await tester.tap(find.byKey(const Key('clear-orphaned-season-preset')));
     await tester.pumpAndSettle();
     expect(tapped, isTrue);
+  });
+}
+
+void _registerDocEditorStreamErrorTest() {
+  testWidgets('DocEditor does not show orphan banner when owner watchDoc emits a stream error', (tester) async {
+    final repo = _LiveSeasonBackend(
+      initialDocs: {'settings/features': {'seasonPreset': _stagedPresetMap()}},
+      errorDocPaths: const {'seasons/lent27'},
+    );
+    addTearDown(repo.close);
+    final def = collectionById('seasons')!;
+    final hw = _seasonDoc('hw27', 'أسبوع الآلام');
+
+    await tester.pumpWidget(adminTestApp(
+      DocEditor(
+        title: 'أسبوع الآلام',
+        fields: def.fields,
+        def: def,
+        docId: hw.id,
+        data: hw.data,
+        repo: repo,
+        now: () => _during,
+        onSave: (_) async {},
+      ),
+      locale: const Locale('ar'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(
+      (
+        find.byKey(const Key('orphaned-season-preset-banner')).evaluate().isEmpty,
+        find.byKey(const Key('ws-other-preset-warn')).evaluate().isNotEmpty,
+      ),
+      (true, true),
+    );
   });
 }
