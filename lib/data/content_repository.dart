@@ -383,15 +383,11 @@ Stream<T> guardSeeded<T>({
     out.add(v);
   }
 
-  Future<void> emitFallback({bool closeAfter = false}) async {
-    if (cancelled || out.isClosed || (!closeAfter && (done || confirmed || emitted))) return;
+  Future<void> emitFallback({bool force = false}) async {
+    if (cancelled || out.isClosed || (!force && (done || confirmed || emitted))) return;
     final resolved = loadFallback != null ? await loadFallback() : fallback as T;
-    if (cancelled || out.isClosed || (!closeAfter && (done || confirmed || emitted))) return;
+    if (cancelled || out.isClosed || (!force && (done || confirmed || emitted))) return;
     emit(resolved, seed: true);
-    if (closeAfter) {
-      done = true;
-      await out.close();
-    }
   }
 
   out = StreamController<T>(
@@ -469,11 +465,13 @@ Stream<T> guardSeeded<T>({
         emit(v, seed: false);
       });
       s.onError((Object e, StackTrace st) {
+        if (cancelled || done) return;
         debugPrint('Firestore stream $label failed, serving seed: $e');
         ErrorReporting.capture(e, st, section: 'content:$label');
-        done = true; // keeps showing the seed: the "bundled content" mark stays
+        fallbackTimer?.cancel();
+        done = true;
         unawaited(s.cancel());
-        unawaited(emitFallback(closeAfter: true));
+        unawaited(emitFallback(force: true));
       });
       s.onDone(() {
         fallbackTimer?.cancel();
@@ -510,7 +508,7 @@ Stream<T> guardSeeded<T>({
       fallbackTimer?.cancel();
       // Cancelled by the listener while on the seed: this stream no longer
       // serves anything, so it must not keep the banner on.
-      if (!done && onSeedNow) onSeed(false);
+      if (onSeedNow) mark(false);
       await sub?.cancel();
     },
   );
@@ -1585,10 +1583,20 @@ class FirestoreRepository implements ContentRepository {
   }) =>
       _guard(
         key,
-        () => db
-            .doc(docPath)
-            .snapshots()
-            .map((d) => d.exists ? fromMap(normalizeDoc(d.data())) : fallback),
+        () => watchWithFallback<T>(
+          live: db
+              .doc(docPath)
+              .snapshots()
+              .map((d) => d.exists ? fromMap(normalizeDoc(d.data())) : fallback),
+          timeout: streamWatchdogTimeout,
+          readCache: () async {
+            if (!_hasLocalPersistence) return null;
+            final d = await db.doc(docPath).get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
+            return d.exists ? fromMap(normalizeDoc(d.data())) : null;
+          },
+          fallback: fallback,
+          onFallback: (onFallback) => _markFallback('${key}_watchdog', onFallback),
+        ),
         fallback: fallback,
         // A stored settings document proves itself: it replaces the code
         // defaults even while the seeding check cannot answer (PR #23).

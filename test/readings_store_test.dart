@@ -1250,4 +1250,72 @@ void main() {
       });
     });
   });
+
+  group('ReadingsStore SharedPreferences failure degradation', () {
+    test('fetchReadings falls back to network and memory cache with persisted false when prefsProvider throws',
+        () async {
+      var httpCalls = 0;
+      var offline = false;
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        isOffline: () => offline,
+        prefsProvider: () => Future<SharedPreferences>.error(StateError('prefs unavailable')),
+        client: MockClient((req) async {
+          httpCalls++;
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(utf8.encode(jsonEncode({...hostingJson, 'date': iso})), 200);
+        }),
+      );
+      var revisions = 0;
+      store.cacheRevision.addListener(() => revisions++);
+
+      final first = await store.fetchReadings('2026-07-15');
+      expect(first, isA<ReadingsLoaded>());
+      expect((first as ReadingsLoaded).fromCache, isFalse);
+      expect(first.persisted, isFalse);
+      expect(httpCalls, 1);
+      expect(revisions, 0);
+
+      final second = await store.fetchReadings('2026-07-15');
+      expect(second, isA<ReadingsLoaded>());
+      expect((second as ReadingsLoaded).fromCache, isTrue);
+      expect(second.persisted, isFalse);
+      expect(httpCalls, 1);
+      expect(await store.hasFreshCachedReadings('2026-07-15'), isTrue);
+      expect(await store.hasFreshCachedReadings('2026-07-16'), isFalse);
+
+      offline = true;
+      expect(await store.fetchReadings('2026-07-16'), isA<ReadingsNetworkError>());
+    });
+
+    test('read-only, prune, and prefetch methods degrade safely when prefsProvider throws and recover later', () async {
+      var failPrefs = true;
+      var httpCalls = 0;
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        prefsProvider: () async {
+          if (failPrefs) throw StateError('prefs unavailable');
+          return SharedPreferences.getInstance();
+        },
+        client: MockClient((req) async {
+          httpCalls++;
+          final iso = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(utf8.encode(jsonEncode({...hostingJson, 'date': iso})), 200);
+        }),
+      );
+      final today = DateTime.utc(2026, 7, 15, 10, 0);
+
+      expect(await store.countCachedWindowDays(todayCairo: today), 0);
+      expect(await store.pruneOldReadings('2026-07-14'), 0);
+      await store.prefetchUpcomingDays(todayCairo: today);
+      expect(await store.prefetchForegroundWindow(todayCairo: today), isFalse);
+      expect(httpCalls, 0);
+
+      failPrefs = false;
+      expect(await store.prefetchForegroundWindow(todayCairo: today), isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), '2026-07-15');
+      expect(await store.countCachedWindowDays(todayCairo: today), 7);
+    });
+  });
 }

@@ -743,6 +743,9 @@ class _FakeQuery implements Query<Map<String, dynamic>> {
       this;
 
   @override
+  Query<Map<String, dynamic>> limit(int limit) => this;
+
+  @override
   Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) async => _FakeQuerySnap();
 
   @override

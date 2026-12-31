@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:church_portal/core/document_lang.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/news_archive_service.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/features.dart';
@@ -51,6 +52,9 @@ class _FakeQuerySnap implements QuerySnapshot<Map<String, dynamic>> {
 
 class _QueryLog {
   final List<String> whereFields = [];
+  final List<Source?> getSources = [];
+  final List<int?> batchLimits = [];
+  final List<String?> startAfterIds = [];
   String? orderByField;
   bool? orderByDesc;
   int? limitValue;
@@ -60,11 +64,22 @@ class _QueryLog {
 // ignore: subtype_of_sealed_class
 class _FakeQuery implements Query<Map<String, dynamic>> {
   final List<_FakeDocSnap> _allDocs;
+  final List<_FakeDocSnap> cacheDocs;
   final _QueryLog _log;
-  final Object? _error;
-  final int? _limit;
+  final Object? error;
+  final Object? cacheError;
+  final int? maxDocs;
+  final String? startAfterId;
 
-  _FakeQuery(this._allDocs, this._log, [this._error, this._limit]);
+  _FakeQuery(
+    this._allDocs,
+    this._log, {
+    this.cacheDocs = const [],
+    this.error,
+    this.cacheError,
+    this.maxDocs,
+    this.startAfterId,
+  });
 
   @override
   Query<Map<String, dynamic>> where(Object field,
@@ -93,15 +108,51 @@ class _FakeQuery implements Query<Map<String, dynamic>> {
   @override
   Query<Map<String, dynamic>> limit(int limit) {
     _log.limitValue = limit;
-    return _FakeQuery(_allDocs, _log, _error, limit);
+    return _FakeQuery(
+      _allDocs,
+      _log,
+      cacheDocs: cacheDocs,
+      error: error,
+      cacheError: cacheError,
+      maxDocs: limit,
+      startAfterId: startAfterId,
+    );
+  }
+
+  @override
+  Query<Map<String, dynamic>> startAfterDocument(DocumentSnapshot<Object?> documentSnapshot) {
+    return _FakeQuery(
+      _allDocs,
+      _log,
+      cacheDocs: cacheDocs,
+      error: error,
+      cacheError: cacheError,
+      maxDocs: maxDocs,
+      startAfterId: documentSnapshot.id,
+    );
+  }
+
+  List<_FakeDocSnap> _sliceById(List<_FakeDocSnap> source) {
+    final ordered = List<_FakeDocSnap>.from(source)..sort((a, b) => a.id.compareTo(b.id));
+    final after = startAfterId == null
+        ? ordered
+        : ordered.where((d) => d.id.compareTo(startAfterId!) > 0).toList();
+    final end = maxDocs != null && maxDocs! < after.length ? maxDocs! : after.length;
+    return after.sublist(0, end);
   }
 
   @override
   Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
     _log.getCount++;
-    if (_error != null) throw _error;
-    final end = _limit != null && _limit < _allDocs.length ? _limit : _allDocs.length;
-    return _FakeQuerySnap(_allDocs.sublist(0, end));
+    _log.getSources.add(options?.source);
+    _log.batchLimits.add(maxDocs);
+    _log.startAfterIds.add(startAfterId);
+    if (options?.source == Source.cache) {
+      if (cacheError != null) throw cacheError!;
+      return _FakeQuerySnap(_sliceById(cacheDocs));
+    }
+    if (error != null) throw error!;
+    return _FakeQuerySnap(_sliceById(_allDocs));
   }
 
   @override
@@ -110,7 +161,7 @@ class _FakeQuery implements Query<Map<String, dynamic>> {
 
 // ignore: subtype_of_sealed_class
 class _FakeCollectionRef extends _FakeQuery implements CollectionReference<Map<String, dynamic>> {
-  _FakeCollectionRef(super.allDocs, super.log, [super.error]);
+  _FakeCollectionRef(super.allDocs, super.log, {super.cacheDocs, super.error, super.cacheError});
 }
 
 // ignore: subtype_of_sealed_class
@@ -137,12 +188,15 @@ class _FakeMarkerSnap implements DocumentSnapshot<Map<String, dynamic>> {
 // ignore: subtype_of_sealed_class
 class _FakeFirestore implements FirebaseFirestore {
   final List<_FakeDocSnap> docs;
+  final List<_FakeDocSnap> cacheDocs;
   final Object? queryError;
+  final Object? cacheError;
   final _QueryLog log = _QueryLog();
-  _FakeFirestore(this.docs, {this.queryError});
+  _FakeFirestore(this.docs, {this.cacheDocs = const [], this.queryError, this.cacheError});
 
   @override
-  CollectionReference<Map<String, dynamic>> collection(String path) => _FakeCollectionRef(docs, log, queryError);
+  CollectionReference<Map<String, dynamic>> collection(String path) =>
+      _FakeCollectionRef(docs, log, cacheDocs: cacheDocs, error: queryError, cacheError: cacheError);
 
   @override
   DocumentReference<Map<String, dynamic>> doc(String path) => _FakeDocRef(true);
@@ -206,11 +260,12 @@ Widget _wrapPage({
   required Widget child,
   Locale locale = const Locale('ar'),
   DateTime? now,
+  bool online = true,
 }) {
   return ProviderScope(
     overrides: [
       repositoryProvider.overrideWithValue(repo),
-      connectivityProvider.overrideWith((_) => Stream.value(true)),
+      connectivityProvider.overrideWith((_) => Stream.value(online)),
       if (now != null) nowProvider.overrideWith((_) => Stream.value(now)),
     ],
     child: MaterialApp(
@@ -318,7 +373,7 @@ void main() {
         'p1HasMore': true,
         'topTwo': ['z-newest-edited', 'z-seeded-no-updated-at'],
         'orderBy': null,
-        'limit': null,
+        'limit': newsArchiveMaxReadLimit,
         'wheres': ['visible:true', 'deletedAt:null'],
       });
       expect({
@@ -333,6 +388,59 @@ void main() {
         'p2FirstId': 'a05',
         'p2LastId': 'a01',
         'getCount': 1,
+      });
+    });
+
+    test('paginates >200 alerts in bounded batches without truncating newest or legacy IDs', () async {
+      final docs = [
+        for (var i = 0; i < 200; i++)
+          _FakeDocSnap('a${i.toString().padLeft(3, '0')}', {
+            'titleAr': 'خبر $i',
+            'active': true,
+            'visible': true,
+            'deletedAt': null,
+            'updatedAt': DateTime.utc(2025, 1, 1).add(Duration(days: i)),
+          }),
+        _FakeDocSnap('z-legacy-no-updated-at', {
+          'titleAr': 'خبر بدون updatedAt',
+          'active': true,
+          'visible': true,
+          'deletedAt': null,
+          'startsAt': DateTime.utc(2026, 12, 20),
+        }),
+        _FakeDocSnap('z-newest', {
+          'titleAr': 'أحدث خبر',
+          'active': true,
+          'visible': true,
+          'deletedAt': null,
+          'updatedAt': DateTime.utc(2026, 12, 25),
+        }),
+      ];
+      final db = _FakeFirestore(docs);
+      final service = RepositoryNewsArchiveService(FirestoreRepository(db, SeedData(const {})));
+
+      final collected = <String>[];
+      Object? cursor;
+      var hasMore = true;
+      while (hasMore) {
+        final page = await service.newsArchivePage(startAfter: cursor);
+        collected.addAll(page.items.map((a) => a.id));
+        cursor = page.lastDoc;
+        hasMore = page.hasMore;
+      }
+
+      expect({
+        'total': collected.length,
+        'topThree': collected.take(3).toList(),
+        'oldest': collected.last,
+        'batchLimits': db.log.batchLimits,
+        'startAfterIds': db.log.startAfterIds,
+      }, {
+        'total': 202,
+        'topThree': ['z-newest', 'z-legacy-no-updated-at', 'a199'],
+        'oldest': 'a000',
+        'batchLimits': [newsArchiveMaxReadLimit, newsArchiveMaxReadLimit],
+        'startAfterIds': [null, 'a199'],
       });
     });
 
@@ -570,6 +678,7 @@ void main() {
   });
 
   _registerPosterCardAndBidiTests(now);
+  _registerFallbackAndSentryTests(now);
 }
 
 void _registerPosterCardAndBidiTests(DateTime now) {
@@ -717,6 +826,159 @@ void _registerPosterCardAndBidiTests(DateTime now) {
         'errorCleared': true,
         'p2Loaded': true,
       });
+    });
+  });
+}
+
+void _registerFallbackAndSentryTests(DateTime now) {
+  final seedFallback = SeedData({
+    'alerts': {
+      'seed-newest': {'titleAr': 'خبر مبدئي', 'active': true, 'visible': true, 'startsAt': '2026-12-20T00:00:00Z'},
+      'seed-older': {'titleAr': 'خبر قديم', 'active': true, 'visible': true, 'updatedAt': '2026-12-01T00:00:00Z'},
+    },
+  });
+
+  group('News archive cache/seed fallback and connectivity Sentry filter', () {
+    test('falls back to Source.cache on TimeoutException and unavailable FirebaseException', () async {
+      final cachedDocs = [
+        _FakeDocSnap('cache-legacy', {
+          'titleAr': 'خبر مخبأ قديم',
+          'active': true,
+          'visible': true,
+          'deletedAt': null,
+          'startsAt': DateTime.utc(2026, 12, 22),
+        }),
+        _FakeDocSnap('cache-older', {
+          'titleAr': 'خبر مخبأ أقدم',
+          'active': true,
+          'visible': true,
+          'deletedAt': null,
+          'updatedAt': DateTime.utc(2026, 12, 10),
+        }),
+      ];
+      final dbTimeout = _FakeFirestore(const [], cacheDocs: cachedDocs, queryError: TimeoutException('slow'));
+      final page1 = await RepositoryNewsArchiveService(FirestoreRepository(dbTimeout, seedFallback)).newsArchivePage();
+
+      final dbUnavailable = _FakeFirestore(
+        const [],
+        cacheDocs: cachedDocs,
+        queryError: FirebaseException(plugin: 'cloud_firestore', code: 'unavailable'),
+      );
+      final page2 = await RepositoryNewsArchiveService(FirestoreRepository(dbUnavailable, seedFallback)).newsArchivePage();
+
+      expect({
+        'timeoutIds': [for (final a in page1.items) a.id],
+        'timeoutSources': dbTimeout.log.getSources,
+        'timeoutLimit': dbTimeout.log.limitValue,
+        'unavailableIds': [for (final a in page2.items) a.id],
+        'unavailableSources': dbUnavailable.log.getSources,
+      }, {
+        'timeoutIds': ['cache-legacy', 'cache-older'],
+        'timeoutSources': [null, Source.cache],
+        'timeoutLimit': newsArchiveMaxReadLimit,
+        'unavailableIds': ['cache-legacy', 'cache-older'],
+        'unavailableSources': [null, Source.cache],
+      });
+    });
+
+    test('falls back to bundled seed on empty/throwing cache and skips server when offline', () async {
+      final dbEmptyCache = _FakeFirestore(
+        const [],
+        queryError: FirebaseException(plugin: 'cloud_firestore', code: 'deadline-exceeded'),
+      );
+      final seedFromEmpty = await RepositoryNewsArchiveService(FirestoreRepository(dbEmptyCache, seedFallback)).newsArchivePage();
+
+      final dbThrowingCache = _FakeFirestore(
+        const [],
+        queryError: TimeoutException('timeout'),
+        cacheError: FirebaseException(plugin: 'cloud_firestore', code: 'unavailable'),
+      );
+      final seedFromThrow = await RepositoryNewsArchiveService(FirestoreRepository(dbThrowingCache, seedFallback)).newsArchivePage();
+
+      final dbOffline = _FakeFirestore(const [], queryError: StateError('server should not be called'));
+      final offlineRepo = FirestoreRepository(dbOffline, seedFallback, isOffline: () => true);
+      final offlinePage = await RepositoryNewsArchiveService(offlineRepo).newsArchivePage();
+
+      expect({
+        'emptyIds': [for (final a in seedFromEmpty.items) a.id],
+        'throwIds': [for (final a in seedFromThrow.items) a.id],
+        'offlineIds': [for (final a in offlinePage.items) a.id],
+        'offlineSources': dbOffline.log.getSources,
+      }, {
+        'emptyIds': ['seed-newest', 'seed-older'],
+        'throwIds': ['seed-newest', 'seed-older'],
+        'offlineIds': ['seed-newest', 'seed-older'],
+        'offlineSources': [Source.cache],
+      });
+    });
+
+    test('rethrows non-connectivity permission-denied without reading cache', () async {
+      final db = _FakeFirestore(
+        const [],
+        queryError: FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'),
+      );
+      final repo = FirestoreRepository(db, seedFallback);
+      await expectLater(
+        RepositoryNewsArchiveService(repo).newsArchivePage(),
+        throwsA(isA<FirebaseException>().having((e) => e.code, 'code', 'permission-denied')),
+      );
+      expect(db.log.getSources, [null]);
+    });
+
+    testWidgets('NewsPage suppresses Sentry on offline/connectivity errors and reports online defects', (tester) async {
+      final captured = <String>[];
+      ErrorReporting.debugSink = (_, _, tags) => captured.add(tags['section'] ?? '');
+      addTearDown(() => ErrorReporting.debugSink = null);
+
+      Future<void> pumpError(Object error, {required bool online}) async {
+        final repo = _PagedNewsRepo(onFetch: (_, _) => Future.error(error));
+        await tester.pumpWidget(KeyedSubtree(
+          key: UniqueKey(),
+          child: _wrapPage(repo: repo, now: now, online: online, child: const NewsPage()),
+        ));
+        await tester.pumpAndSettle();
+      }
+
+      await pumpError(TimeoutException('timeout'), online: true);
+      await pumpError(StateError('unexpected while offline'), online: false);
+      final suppressedCount = captured.length;
+
+      await pumpError(FirebaseException(plugin: 'cloud_firestore', code: 'failed-precondition'), online: true);
+      expect({'suppressed': suppressedCount, 'captured': captured}, {'suppressed': 0, 'captured': ['news:initial']});
+    });
+
+    testWidgets('NewsPage _loadMore suppresses Sentry on offline/connectivity errors and reports online defects', (tester) async {
+      final captured = <String>[];
+      ErrorReporting.debugSink = (_, _, tags) => captured.add(tags['section'] ?? '');
+      addTearDown(() => ErrorReporting.debugSink = null);
+
+      Future<void> pumpLoadMoreError(Object error, {required bool online}) async {
+        final repo = _PagedNewsRepo(
+          onFetch: (_, startAfter) async {
+            if (startAfter == null) {
+              return NewsArchivePage(items: [_makeAlert('p1', updatedAt: now)], lastDoc: 'c1', hasMore: true);
+            }
+            throw error;
+          },
+        );
+        await tester.pumpWidget(KeyedSubtree(
+          key: UniqueKey(),
+          child: _wrapPage(repo: repo, now: now, online: online, child: const NewsPage()),
+        ));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(find.byKey(const Key('newsLoadMoreButton')), 200);
+        await tester.ensureVisible(find.byKey(const Key('newsLoadMoreButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('newsLoadMoreButton')));
+        await tester.pumpAndSettle();
+      }
+
+      await pumpLoadMoreError(FirebaseException(plugin: 'cloud_firestore', code: 'unavailable'), online: true);
+      await pumpLoadMoreError(StateError('offline boom'), online: false);
+      final suppressedCount = captured.length;
+
+      await pumpLoadMoreError(StateError('online boom'), online: true);
+      expect({'suppressed': suppressedCount, 'captured': captured}, {'suppressed': 0, 'captured': ['news:more']});
     });
   });
 }

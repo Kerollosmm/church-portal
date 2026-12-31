@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:church_portal/core/bootstrap_cache.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/features.dart';
@@ -137,6 +138,30 @@ void main() {
       expect(marks, [true]);
       await sub.cancel();
       expect(marks, [true, false]);
+    });
+
+    test('cancelling a stream after an upstream error fallback clears its fallback mark', () async {
+      var streamDone = false;
+      final sub = guardSeeded<List<int>>(
+        gate: SeedGate(() async => true),
+        live: () => live.stream,
+        fallback: const [0],
+        confirms: (v) => v.isNotEmpty,
+        onSeed: marks.add,
+      ).listen(got.add, onDone: () => streamDone = true);
+      await _settle();
+      live.add([1]);
+      await _settle();
+      live.addError(StateError('unavailable'));
+      await _settle();
+      expect(got, [
+        [1],
+        [0],
+      ]);
+      expect(marks, [false, true]);
+      expect(streamDone, isFalse, reason: 'output stream stays open until consumer cancels');
+      await sub.cancel();
+      expect(marks, [false, true, false]);
     });
   });
 
@@ -713,6 +738,198 @@ void main() {
       });
     });
   });
+
+  group('watchGuardedDoc watchdog and error cleanup', () {
+    const defaultValue = 'code-default';
+
+    test('seeded gate + stalled listener + native persistence cache hit emits cached doc at 8s and recovers on late live', () {
+      fakeAsync((async) {
+        final db = _BootFakeFirestore()
+          ..serverDocs['settings/church'] = _BootDocSnap(exists: true, rawData: const {'nameEn': 'Live Church'})
+          ..cacheDocs['settings/contact'] = _BootDocSnap(
+            exists: true,
+            isFromCache: true,
+            rawData: const {'value': 'cached-contact'},
+          );
+        final repo = FirestoreRepository(db, null);
+        final values = <String>[];
+
+        final sub = repo
+            .watchGuardedDoc<String>(
+              'contact',
+              'settings/contact',
+              (data) => data['value'] as String,
+              fallback: defaultValue,
+            )
+            .listen(values.add);
+        async.flushMicrotasks();
+
+        // Still loading before the 8s watchdog timeout.
+        async.elapse(const Duration(seconds: 7));
+        expect(values, isEmpty);
+        expect(db.cacheGets('settings/contact'), 0);
+
+        // At 8s watchdog timeout, native persistence reads Source.cache and emits cached doc.
+        async.elapse(const Duration(seconds: 1));
+        expect(db.cacheGets('settings/contact'), 1);
+        expect(values, ['cached-contact']);
+        expect(repo.servingSeed.value, isFalse, reason: 'cache hit is real stored data, not fallback');
+        expect(db.docStream('settings/contact').hasListener, isTrue);
+
+        // Late live snapshot replaces cached value automatically.
+        db.docStream('settings/contact').add(_BootDocSnap(
+              exists: true,
+              rawData: const {'value': 'live-contact'},
+            ));
+        async.flushMicrotasks();
+        expect(values, ['cached-contact', 'live-contact']);
+        expect(repo.servingSeed.value, isFalse);
+
+        sub.cancel();
+        db.dispose();
+      });
+    });
+
+    test('seeded gate + stalled listener + native cache miss emits fallback at 8s and clears mark on late live', () {
+      fakeAsync((async) {
+        final db = _BootFakeFirestore()
+          ..serverDocs['settings/church'] = _BootDocSnap(exists: true, rawData: const {'nameEn': 'Live Church'});
+        final repo = FirestoreRepository(db, null);
+        final values = <String>[];
+
+        final sub = repo
+            .watchGuardedDoc<String>(
+              'assistant',
+              'settings/assistant',
+              (data) => data['value'] as String,
+              fallback: defaultValue,
+            )
+            .listen(values.add);
+        async.flushMicrotasks();
+
+        async.elapse(FirestoreRepository.streamWatchdogTimeout);
+        expect(db.cacheGets('settings/assistant'), 1);
+        expect(values, [defaultValue]);
+        expect(repo.servingSeed.value, isTrue);
+        expect(db.docStream('settings/assistant').hasListener, isTrue);
+
+        // Late live snapshot replaces fallback and clears assistant_watchdog mark.
+        db.docStream('settings/assistant').add(_BootDocSnap(
+              exists: true,
+              rawData: const {'value': 'live-assistant'},
+            ));
+        async.flushMicrotasks();
+        expect(values, [defaultValue, 'live-assistant']);
+        expect(repo.servingSeed.value, isFalse);
+
+        sub.cancel();
+        db.dispose();
+      });
+    });
+
+    test('seeded gate + stalled listener on web (MemoryLocalCache) skips Source.cache and emits fallback at 8s without cache delay', () {
+      fakeAsync((async) {
+        final db = _BootFakeFirestore()
+          ..serverDocs['settings/church'] = _BootDocSnap(exists: true, rawData: const {'nameEn': 'Live Church'})
+          ..cacheDelay = const Duration(seconds: 4)
+          ..cacheDocs['settings/contact'] = _BootDocSnap(
+            exists: true,
+            isFromCache: true,
+            rawData: const {'value': 'should-not-be-read-on-web'},
+          );
+        // Passing bootstrapCache sets _hasLocalPersistence = false (mirrors web MemoryLocalCache).
+        final repo = FirestoreRepository(db, null, bootstrapCache: const WebBootstrapCache());
+        final values = <String>[];
+
+        final sub = repo
+            .watchGuardedDoc<String>(
+              'contact',
+              'settings/contact',
+              (data) => data['value'] as String,
+              fallback: defaultValue,
+            )
+            .listen(values.add);
+        async.flushMicrotasks();
+
+        // Emits code default promptly at 8s with zero Source.cache probe or 4s delay.
+        async.elapse(FirestoreRepository.streamWatchdogTimeout);
+        expect(db.cacheGets('settings/contact'), 0);
+        expect(values, [defaultValue]);
+        expect(repo.servingSeed.value, isTrue);
+
+        // Late live snapshot still recovers and clears the watchdog fallback mark.
+        db.docStream('settings/contact').add(_BootDocSnap(
+              exists: true,
+              rawData: const {'value': 'live-web-contact'},
+            ));
+        async.flushMicrotasks();
+        expect(values, [defaultValue, 'live-web-contact']);
+        expect(repo.servingSeed.value, isFalse);
+
+        sub.cancel();
+        db.dispose();
+      });
+    });
+
+    test('cancelling watchGuardedDoc while on watchdog fallback clears servingSeed', () {
+      fakeAsync((async) {
+        final db = _BootFakeFirestore()
+          ..serverDocs['settings/church'] = _BootDocSnap(exists: true, rawData: const {'nameEn': 'Live Church'});
+        final repo = FirestoreRepository(db, null, bootstrapCache: const WebBootstrapCache());
+        final values = <String>[];
+
+        final sub = repo
+            .watchGuardedDoc<String>(
+              'contact',
+              'settings/contact',
+              (data) => data['value'] as String,
+              fallback: defaultValue,
+            )
+            .listen(values.add);
+        async.flushMicrotasks();
+
+        async.elapse(FirestoreRepository.streamWatchdogTimeout);
+        expect(values, [defaultValue]);
+        expect(repo.servingSeed.value, isTrue);
+
+        sub.cancel();
+        async.flushMicrotasks();
+        expect(repo.servingSeed.value, isFalse);
+
+        db.dispose();
+      });
+    });
+
+    test('cancelling watchGuardedDoc after an upstream stream error clears servingSeed', () {
+      fakeAsync((async) {
+        final db = _BootFakeFirestore()
+          ..serverDocs['settings/church'] = _BootDocSnap(exists: true, rawData: const {'nameEn': 'Live Church'});
+        final repo = FirestoreRepository(db, null, bootstrapCache: const WebBootstrapCache());
+        final values = <String>[];
+
+        final sub = repo
+            .watchGuardedDoc<String>(
+              'contact',
+              'settings/contact',
+              (data) => data['value'] as String,
+              fallback: defaultValue,
+            )
+            .listen(values.add);
+        async.flushMicrotasks();
+
+        db.docStream('settings/contact').addError(StateError('permission-denied'));
+        async.flushMicrotasks();
+        expect(values, [defaultValue]);
+        expect(repo.servingSeed.value, isTrue);
+
+        sub.cancel();
+        async.flushMicrotasks();
+        expect(repo.servingSeed.value, isFalse);
+
+        db.dispose();
+      });
+    });
+  });
 }
 
 class _BootMetadata implements SnapshotMetadata {
@@ -757,9 +974,16 @@ class _BootDocRef implements DocumentReference<Map<String, dynamic>> {
   Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
     if (options?.source == Source.server) {
       db._serverGets[path] = (db._serverGets[path] ?? 0) + 1;
-      return _BootDocSnap(exists: false);
+      return db.serverDocs[path] ?? _BootDocSnap(exists: false);
     }
-    return _BootDocSnap(exists: false, isFromCache: true);
+    if (options?.source == Source.cache) {
+      db._cacheGets[path] = (db._cacheGets[path] ?? 0) + 1;
+      if (db.cacheDelay != null) {
+        await Future<void>.delayed(db.cacheDelay!);
+      }
+      return db.cacheDocs[path] ?? _BootDocSnap(exists: false, isFromCache: true);
+    }
+    return db.cacheDocs[path] ?? _BootDocSnap(exists: false, isFromCache: true);
   }
 
   @override
@@ -769,8 +993,13 @@ class _BootDocRef implements DocumentReference<Map<String, dynamic>> {
 class _BootFakeFirestore implements FirebaseFirestore {
   final Map<String, StreamController<DocumentSnapshot<Map<String, dynamic>>>> _docStreams = {};
   final Map<String, int> _serverGets = {};
+  final Map<String, int> _cacheGets = {};
+  final Map<String, _BootDocSnap> serverDocs = {};
+  final Map<String, _BootDocSnap> cacheDocs = {};
+  Duration? cacheDelay;
 
   int serverGets(String path) => _serverGets[path] ?? 0;
+  int cacheGets(String path) => _cacheGets[path] ?? 0;
 
   StreamController<DocumentSnapshot<Map<String, dynamic>>> docStream(String path) =>
       _docStreams.putIfAbsent(path, () => StreamController<DocumentSnapshot<Map<String, dynamic>>>.broadcast());
