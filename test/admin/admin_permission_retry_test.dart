@@ -251,46 +251,6 @@ void main() {
       expect(results, {'denied': true, 'unauth': true, 'unavailable': false, 'other': false});
     });
 
-    test('adminAccess force-refreshes ID token after permission-denied retry', () {
-      fakeAsync((async) {
-        final db = _RetryFakeFirestore();
-        final user = _RetryFakeUser();
-        final auth = _RetryFakeAuth(user: user, events: db.events);
-        final repo = AdminRepository(db, auth);
-        var gets = 0;
-        db.onGet = (_) async {
-          gets++;
-          if (gets == 1) {
-            throw FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied');
-          }
-          return _RetryFakeDocSnapshot('u-admin', const {'role': 'owner', 'active': true});
-        };
-
-        AdminAccess? access;
-        repo.adminAccess('u-admin').then((v) => access = v);
-        async.elapse(const Duration(milliseconds: 500));
-
-        expect(user.tokenRefreshCalls, [false, true]);
-        expect(access?.isAllowed, isTrue);
-      });
-    });
-
-    test('adminAccess(forceRefreshToken: true) refreshes token on first attempt', () {
-      fakeAsync((async) {
-        final db = _RetryFakeFirestore();
-        final user = _RetryFakeUser();
-        final auth = _RetryFakeAuth(user: user, events: db.events);
-        final repo = AdminRepository(db, auth);
-
-        AdminAccess? access;
-        repo.adminAccess('u-admin', forceRefreshToken: true).then((v) => access = v);
-        async.flushMicrotasks();
-
-        expect(user.tokenRefreshCalls, [true]);
-        expect(access?.role, AdminRoles.owner);
-      });
-    });
-
     test('accessChanges force-refreshes ID token on permission-denied retry and forceRefreshToken', () {
       fakeAsync((async) {
         final db = _RetryFakeFirestore();

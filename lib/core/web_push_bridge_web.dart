@@ -112,9 +112,6 @@ Future<String?> enableAndGetToken(WebPushTokenRequest request) async =>
 Future<String?> getWebToken(WebPushTokenRequest request) async =>
     await _callPush('getToken', {'vapidKey': request.vapidKey, 'firebaseConfig': request.firebaseConfig}) as String?;
 
-Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async =>
-    await _callPush('deleteToken', {'firebaseConfig': firebaseConfig}) == true;
-
 Future<bool> showSwTestNotification([
   WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
 ]) async =>

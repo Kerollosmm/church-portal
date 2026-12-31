@@ -77,7 +77,6 @@ class UnsavedGuardRegistry extends ChangeNotifier {
   bool _disposed = false;
 
   bool get isDirty => _dirtyTokens.isNotEmpty;
-  int get dirtyCount => _dirtyTokens.length;
   bool get isDisposed => _disposed;
 
   @override

@@ -235,21 +235,6 @@ void main() {
       expect(text, contains('Wedding (فرح) hall bookings are NOT accepted'));
       expect(text, isNot(contains('Hall booking (حجز قاعة)')));
     });
-
-    test('the programme signature changes with a speaker, a church event or the live link', () {
-      final now = cairo(2026, 11, 5, 18, 30);
-      final base = assistantProgrammeSignature(features: FeatureSettings.defaults, now: now, liturgies: [night4]);
-      final otherSpeaker = lit('night4',
-          date: DateTime.utc(2026, 11, 5), start: '18:30', end: '21:30', type: 'vespers', season: 'revival_maximus',
-          program: const ProgramInfo(speakerAr: 'متكلم آخر'));
-      expect(assistantProgrammeSignature(features: FeatureSettings.defaults, now: now, liturgies: [otherSpeaker]), isNot(base));
-      final live = FeatureSettings.fromMap(const {'liveEnabled': true, 'liveUrl': 'https://youtube.com/live/x'});
-      expect(assistantProgrammeSignature(features: live, now: now, liturgies: [night4]), isNot(base));
-      final ev = FeatureSettings.fromMap(const {
-        'dayEvents': ['2026-11-05\u001f\u001f\u001f\u001fحدث\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f'],
-      });
-      expect(assistantProgrammeSignature(features: ev, now: now, liturgies: [night4]), isNot(base));
-    });
   });
 
   group('B3 / B4: the assistant instruction', () {

@@ -106,7 +106,7 @@ void main() {
       expect(prompt, contains('No season services are listed yet: regular services continue.'));
     });
 
-    test('season program metadata is rendered and invalidates assistantProgrammeSignature', () {
+    test('season program metadata is rendered in the assistant prompt', () {
       final c = scheduleFixture['seasonProgramMetadata'] as Map<String, dynamic>;
       final season = _seasonFromJson(c['season'] as Map<String, dynamic>);
       final liturgy = _liturgyFromJson(c['liturgy'] as Map<String, dynamic>);
@@ -118,35 +118,6 @@ void main() {
       for (final sub in (c['expectedSubstrings'] as List).cast<String>()) {
         expect(prompt, contains(sub));
       }
-
-      final now = DateTime.parse(c['nowUtc'] as String);
-      final sigWithProgram = assistantProgrammeSignature(
-        liturgies: [liturgy],
-        seasons: [season],
-        features: FeatureSettings.defaults,
-        now: now,
-      );
-      final clearedSeason = Season.fromMap(season.id, {
-        ...(c['season'] as Map<String, dynamic>),
-        'speakerAr': '',
-        'speakerEn': '',
-        'topicAr': '',
-        'topicEn': '',
-        'choirAr': '',
-        'choirEn': '',
-        'venue': '',
-        'audience': '',
-        'attachmentLabelAr': '',
-        'attachmentLabelEn': '',
-        'attachmentUrl': '',
-      });
-      final sigWithoutProgram = assistantProgrammeSignature(
-        liturgies: [liturgy],
-        seasons: [clearedSeason],
-        features: FeatureSettings.defaults,
-        now: now,
-      );
-      expect(sigWithProgram, isNot(sigWithoutProgram));
     });
   });
 

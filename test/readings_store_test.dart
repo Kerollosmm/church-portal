@@ -5,7 +5,6 @@ import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/data/synaxarium_source.dart';
 import 'package:church_portal/domain/cairo_time.dart';
-import 'package:church_portal/domain/readings.dart';
 import 'package:church_portal/state/notify_providers.dart';
 import 'package:church_portal/state/readings_providers.dart';
 import 'package:fake_async/fake_async.dart';
@@ -14,6 +13,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+Future<List<String>> _cachedReadingDates() async {
+  final prefs = await SharedPreferences.getInstance();
+  return prefs
+      .getKeys()
+      .where((k) => k.startsWith(ReadingsStore.prefix))
+      .map((k) => k.substring(ReadingsStore.prefix.length))
+      .toList()
+    ..sort();
+}
 
 class _TrackingClient extends http.BaseClient {
   final Future<http.Response> Function(http.Request) _handler;
@@ -246,7 +255,7 @@ void main() {
         client: MockClient((_) async => http.Response('Not Found', 404)),
       );
       expect(await store404.fetchReadings('2026-12-20'), isA<ReadingsNotAvailable>());
-      expect(await store404.listCachedDates(), isEmpty);
+      expect(await _cachedReadingDates(), isEmpty);
 
       final storeEmpty = ReadingsStore(
         baseUrl: 'https://hosting.example',
@@ -257,7 +266,7 @@ void main() {
         }),
       );
       expect(await storeEmpty.fetchReadings('2026-12-21'), isA<ReadingsNotAvailable>());
-      expect(await storeEmpty.listCachedDates(), isEmpty);
+      expect(await _cachedReadingDates(), isEmpty);
     });
 
     test('Hosting 404 + Katameros 500 or timeout returns ReadingsNetworkError', () async {
@@ -605,7 +614,7 @@ void main() {
 
       expect(httpCalls, 0);
       expect(decodeCalls, 0);
-      final remaining = await store.listCachedDates();
+      final remaining = await _cachedReadingDates();
       expect(remaining, hasLength(11));
       expect(remaining, isNot(contains('2026-07-12')));
       expect(remaining, isNot(contains('2026-07-13')));
@@ -634,7 +643,7 @@ void main() {
       await store.prefetchUpcomingDays(todayCairo: DateTime.utc(2026, 7, 15, 10, 0));
 
       expect(katamerosDates, unorderedEquals(['23-07-2026', '24-07-2026']));
-      expect(await store.listCachedDates(), hasLength(11));
+      expect(await _cachedReadingDates(), hasLength(11));
     });
   });
 
@@ -836,7 +845,7 @@ void main() {
       expect(secondRun, isTrue);
       expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), '2026-07-15');
       expect(await store.countCachedWindowDays(todayCairo: today), 7);
-      expect(await store.listCachedDates(), [
+      expect(await _cachedReadingDates(), [
         '2026-07-14',
         '2026-07-15',
         '2026-07-16',
@@ -933,7 +942,6 @@ void main() {
       expect(fakePrefs.get('${ReadingsStore.prefix}2026-07-17'), isNotNull);
       expect(fakePrefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
       expect(await store.countCachedWindowDays(todayCairo: today), 6);
-      expect(await store.listCachedDates(), isNot(contains('2026-07-17')));
       expect((await store.fetchReadings('2026-07-17') as ReadingsLoaded).persisted, isFalse);
 
       // Still failing -> retry keeps throttle unstamped.
@@ -948,24 +956,34 @@ void main() {
       expect((await store.fetchReadings('2026-07-17') as ReadingsLoaded).persisted, isTrue);
     });
 
-    test('saveToCache returns false and skips cacheRevision when setString returns false', () async {
+    test('fetchReadings marks persisted false and skips cacheRevision when setString returns false', () async {
       final innerPrefs = await SharedPreferences.getInstance();
       var shouldFail = true;
       final fakePrefs = _FailingSetStringPrefs(innerPrefs, shouldFailKey: (_) => shouldFail);
-      final store = ReadingsStore(prefsProvider: () async => fakePrefs);
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        prefsProvider: () async => fakePrefs,
+        client: MockClient((_) async => http.Response.bytes(
+              utf8.encode(jsonEncode({...hostingJson, 'date': '2026-07-15'})),
+              200,
+            )),
+      );
       var revisions = 0;
       store.cacheRevision.addListener(() => revisions++);
 
       final today = DateTime.utc(2026, 7, 15, 10, 0);
-      final day = DayReadings.fromJson({...hostingJson, 'date': '2026-07-15'});
 
-      expect(await store.saveToCache(day), isFalse);
+      final firstRes = await store.fetchReadings('2026-07-15');
+      expect(firstRes, isA<ReadingsLoaded>());
+      expect((firstRes as ReadingsLoaded).persisted, isFalse);
       expect(revisions, 0);
       expect(await store.countCachedWindowDays(todayCairo: today), 0);
       expect((await store.fetchReadings('2026-07-15') as ReadingsLoaded).persisted, isFalse);
 
       shouldFail = false;
-      expect(await store.saveToCache(day), isTrue);
+      final retryRes = await store.fetchReadings('2026-07-15', forceFetch: true);
+      expect(retryRes, isA<ReadingsLoaded>());
+      expect((retryRes as ReadingsLoaded).persisted, isTrue);
       expect(revisions, 1);
       expect(await store.countCachedWindowDays(todayCairo: today), 1);
       expect((await store.fetchReadings('2026-07-15') as ReadingsLoaded).persisted, isTrue);

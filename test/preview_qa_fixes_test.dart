@@ -105,8 +105,6 @@ class _FakePushEnv extends PushEnv implements WebPushBridge {
   @override
   Future<String?> getWebToken(WebPushTokenRequest request) async => 'test_token';
   @override
-  Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
-  @override
   Future<bool> showSwTestNotification([
     WebPushTestNotificationPayload payload = (title: null, body: null, link: null),
   ]) async =>

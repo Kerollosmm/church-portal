@@ -6,6 +6,7 @@ import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart' show registerAdminStrings;
 import 'package:church_portal/ui/admin/collection_list.dart';
+import 'package:church_portal/ui/admin/screen_header.dart' show BulkSelectButton;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
@@ -26,6 +27,7 @@ class _BulkTestBackend extends AdminBackend {
   final List<({Map<(String, String), Map<String, dynamic>> updates, List<(String, String)> deletes})> batchCalls = [];
   final List<bool> batchExistingOnlyFlags = [];
   final List<String> deletedIds = [];
+  Completer<void>? batchGate;
 
   _BulkTestBackend(Map<String, List<AdminDoc>> initial) {
     collections.addAll(initial);
@@ -48,6 +50,8 @@ class _BulkTestBackend extends AdminBackend {
   }) async {
     batchCalls.add((updates: Map.of(updates), deletes: List.of(deletes)));
     batchExistingOnlyFlags.add(existingOnly);
+    final gate = batchGate;
+    if (gate != null && !gate.isCompleted) await gate.future;
     await super.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
   }
 
@@ -472,6 +476,11 @@ void main() {
       expect(find.byKey(const Key('bulk-hide')), findsNothing);
       expect(find.byKey(const Key('bulk-confirm')), findsNothing);
     });
+
+    testWidgets(
+      'CollectionListScreen preserves busy guard across Escape and Deleted/All filter switches',
+      _testCollectionBulkGuardAcrossEscapeAndFilters,
+    );
   });
 
   group('MessagesScreen bulk selection mode', () {
@@ -598,6 +607,11 @@ void main() {
         expect(tester.takeException(), isNull);
       }
     });
+
+    testWidgets(
+      'MessagesScreen preserves busy guard across Escape and Deleted/All filter switches',
+      _testMessagesBulkGuardAcrossEscapeAndFilters,
+    );
   });
 
   group('PR-24.4 collection list freshness, restore ordering & locks', () {
@@ -717,4 +731,130 @@ class _UpdateFreshBackend extends _BulkTestBackend {
     if (batchError != null) throw batchError!;
     await super.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
   }
+}
+
+Future<void> _testCollectionBulkGuardAcrossEscapeAndFilters(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 1800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final gate = Completer<void>();
+  final repo = _BulkTestBackend({
+    'liturgies': [
+      AdminDoc('l1', {'nameAr': 'القداس الأول', 'weekday': 7, 'start': '07:00', 'visible': true, 'sample': true}),
+      AdminDoc('l2', {'nameAr': 'القداس الثاني', 'weekday': 7, 'start': '09:00', 'visible': true, 'sample': true}),
+    ],
+  })..batchGate = gate;
+
+  await tester.pumpWidget(_app(CollectionListScreen(repo: repo, def: collectionById('liturgies')!)));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const Key('admin-selectMode')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('select-l1')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('bulk-hide')));
+  await tester.pump();
+
+  // Escape must not exit selection mode or release busy while write is pending.
+  Focus.of(tester.element(find.byKey(const Key('bulk-selection-bar')))).requestFocus();
+  await tester.pump();
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pump();
+  expect(find.byKey(const Key('bulk-selection-bar')), findsOneWidget);
+  await tester.tap(find.byKey(const Key('bulk-hide')));
+  await tester.pump();
+  expect(repo.batchCalls.length, 1);
+
+  // Switching Deleted -> All leaves selection mode without releasing busy.
+  await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+  await tester.pump();
+  expect(find.byKey(const Key('bulk-selection-bar')), findsNothing);
+  await tester.tap(find.byKey(const ValueKey('filter-all')));
+  await tester.pump();
+
+  // Re-entering selection mode via button or long-press stays blocked while pending.
+  expect(tester.widget<BulkSelectButton>(find.byKey(const Key('admin-selectMode'))).onPressed, isNull);
+  await tester.tap(find.byKey(const Key('admin-selectMode')));
+  await tester.longPress(find.text('القداس الثاني'));
+  await tester.pump();
+  expect(find.byKey(const Key('bulk-selection-bar')), findsNothing);
+  expect(repo.batchCalls.length, 1);
+
+  gate.complete();
+  await tester.pumpAndSettle();
+  expect(tester.widget<BulkSelectButton>(find.byKey(const Key('admin-selectMode'))).onPressed, isNotNull);
+  await tester.tap(find.byKey(const Key('admin-selectMode')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('bulk-selection-bar')), findsOneWidget);
+
+  // After write completion clears busy, Escape exits selection mode again.
+  Focus.of(tester.element(find.byKey(const Key('bulk-selection-bar')))).requestFocus();
+  await tester.pump();
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('bulk-selection-bar')), findsNothing);
+}
+
+Future<void> _testMessagesBulkGuardAcrossEscapeAndFilters(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 1800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final gate = Completer<void>();
+  final repo = _BulkTestBackend({
+    'contact_messages': [
+      AdminDoc('m1', {'name': 'Sender 1', 'message': 'Hello 1', 'status': 'new', 'createdAt': DateTime.utc(2026, 11, 1)}),
+      AdminDoc('m2', {'name': 'Sender 2', 'message': 'Hello 2', 'status': 'new', 'createdAt': DateTime.utc(2026, 11, 2)}),
+    ],
+  })..batchGate = gate;
+
+  await tester.pumpWidget(_app(MessagesScreen(repo: repo)));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const Key('messages-selectMode')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('select-msg-m1')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('bulk-mark-handled')));
+  await tester.pump();
+
+  // Escape must not exit selection mode or release busy while write is pending.
+  Focus.of(tester.element(find.byKey(const Key('bulk-selection-bar')))).requestFocus();
+  await tester.pump();
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pump();
+  expect(find.byKey(const Key('bulk-selection-bar')), findsOneWidget);
+  await tester.tap(find.byKey(const Key('bulk-mark-handled')));
+  await tester.pump();
+  expect(repo.batchCalls.length, 1);
+
+  // Switching Deleted -> All leaves selection mode without releasing busy.
+  await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+  await tester.pump();
+  expect(find.byKey(const Key('bulk-selection-bar')), findsNothing);
+  await tester.tap(find.byKey(const ValueKey('filter-all')));
+  await tester.pump();
+
+  // Re-entering selection mode via button or long-press stays blocked while pending.
+  expect(tester.widget<BulkSelectButton>(find.byKey(const Key('messages-selectMode'))).onPressed, isNull);
+  await tester.tap(find.byKey(const Key('messages-selectMode')));
+  await tester.longPress(find.text('Sender 2'));
+  await tester.pump();
+  expect(find.byKey(const Key('bulk-selection-bar')), findsNothing);
+  expect(repo.batchCalls.length, 1);
+
+  gate.complete();
+  await tester.pumpAndSettle();
+  expect(tester.widget<BulkSelectButton>(find.byKey(const Key('messages-selectMode'))).onPressed, isNotNull);
+  await tester.tap(find.byKey(const Key('messages-selectMode')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('bulk-selection-bar')), findsOneWidget);
+
+  // After write completion clears busy, Escape exits selection mode again.
+  Focus.of(tester.element(find.byKey(const Key('bulk-selection-bar')))).requestFocus();
+  await tester.pump();
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('bulk-selection-bar')), findsNothing);
 }

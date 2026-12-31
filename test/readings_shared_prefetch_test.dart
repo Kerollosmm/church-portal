@@ -22,6 +22,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
+Future<List<String>> _cachedReadingDates() async {
+  final prefs = await SharedPreferences.getInstance();
+  return prefs
+      .getKeys()
+      .where((k) => k.startsWith(ReadingsStore.prefix))
+      .map((k) => k.substring(ReadingsStore.prefix.length))
+      .toList()
+    ..sort();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(CairoTime.ensureInitialized);
@@ -388,7 +398,7 @@ void _registerIdlePrefetchWindowTest() {
       '2026-12-16',
     ];
     expect(requestedDates, unorderedEquals(expectedWindow));
-    expect(await store.listCachedDates(), ['2026-12-09', ...expectedWindow]);
+    expect(await _cachedReadingDates(), ['2026-12-09', ...expectedWindow]);
 
     // Same Cairo day: throttled with zero additional HTTP calls.
     final fixedToday = CairoTime.at(2026, 12, 10, 10 * 60);
@@ -399,7 +409,7 @@ void _registerIdlePrefetchWindowTest() {
     final nextDay = CairoTime.at(2026, 12, 11, 8 * 60);
     expect(await store.prefetchForegroundWindow(todayCairo: nextDay), isTrue);
     expect(requestedDates.last, '2026-12-17');
-    expect(await store.listCachedDates(), [...expectedWindow, '2026-12-17']);
+    expect(await _cachedReadingDates(), [...expectedWindow, '2026-12-17']);
   });
 }
 
@@ -455,7 +465,7 @@ void _registerIdlePrefetchRecoveryTests() {
       expect(await store.prefetchForegroundWindow(todayCairo: fixedToday), isFalse);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
-      expect(await store.listCachedDates(), ['2026-12-08']);
+      expect(await _cachedReadingDates(), ['2026-12-08']);
     });
   });
 }
@@ -668,7 +678,7 @@ void _registerSynaxariumOfflineAndPrefetchTests() {
         () => MockClient((_) async => throw http.ClientException('network down')),
       );
       expect(okWithSynaxFailure, isTrue);
-      expect(await store2.listCachedDates(), [
+      expect(await _cachedReadingDates(), [
         '2026-12-10',
         '2026-12-11',
         '2026-12-12',

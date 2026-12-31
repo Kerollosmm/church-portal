@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
@@ -317,4 +318,169 @@ class BulkSelectionBar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Shared state controller for admin bulk-selection mode across list screens.
+class AdminSelectionController {
+  final VoidCallback? onChanged;
+  final bool Function()? isMounted;
+  final bool Function()? isBlocked;
+
+  bool active = false;
+  final Set<String> selectedIds = <String>{};
+  bool busy = false;
+  final FocusNode selectAllFocusNode = FocusNode();
+  bool _disposed = false;
+
+  AdminSelectionController({
+    this.onChanged,
+    this.isMounted,
+    this.isBlocked,
+  });
+
+  bool isSelected(String id) => active && selectedIds.contains(id);
+
+  /// Enters bulk-selection mode, optionally pre-selecting [initialId], and
+  /// focuses [selectAllFocusNode] on the next frame while mounted and active.
+  void enter({String? initialId}) {
+    if (busy || (isBlocked?.call() ?? false)) return;
+    active = true;
+    selectedIds.clear();
+    if (initialId != null) selectedIds.add(initialId);
+    onChanged?.call();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed && (isMounted?.call() ?? true) && active) {
+        selectAllFocusNode.requestFocus();
+      }
+    });
+  }
+
+  /// Exits bulk-selection mode and notifies listeners when currently active and idle.
+  void exit() {
+    if (!active || busy) return;
+    reset();
+    onChanged?.call();
+  }
+
+  /// Leaves selection mode without changing [busy] or triggering a rebuild
+  /// callback. A pending bulk write clears [busy] on completion.
+  void leaveSelection() {
+    active = false;
+    selectedIds.clear();
+  }
+
+  /// Synchronously clears selection state without triggering a rebuild callback.
+  /// Safe inside `didUpdateWidget` and existing `setState` blocks.
+  void reset() {
+    active = false;
+    selectedIds.clear();
+    busy = false;
+  }
+
+  void toggle(String id) {
+    if (busy || (isBlocked?.call() ?? false)) return;
+    if (!selectedIds.add(id)) {
+      selectedIds.remove(id);
+    }
+    onChanged?.call();
+  }
+
+  void toggleAll(Iterable<String> visibleIds) {
+    if (busy || (isBlocked?.call() ?? false)) return;
+    final ids = visibleIds is Set<String> ? visibleIds : visibleIds.toSet();
+    final allSelected = ids.isNotEmpty && ids.every(selectedIds.contains);
+    if (allSelected) {
+      selectedIds.removeAll(ids);
+    } else {
+      selectedIds
+        ..clear()
+        ..addAll(ids);
+    }
+    onChanged?.call();
+  }
+
+  Set<String> activeSelectedIds(Iterable<String> visibleIds) =>
+      selectedIds.intersection(visibleIds is Set<String> ? visibleIds : visibleIds.toSet());
+
+  void dispose() {
+    _disposed = true;
+    selectAllFocusNode.dispose();
+  }
+}
+
+/// Wraps an admin list body with Escape-key dismissal and an optional pinned
+/// [BulkSelectionBar] above the scrollable [child].
+class BulkSelectionShell extends StatelessWidget {
+  final bool active;
+  final VoidCallback onExit;
+  final Widget? bar;
+  final Widget child;
+
+  const BulkSelectionShell({
+    super.key,
+    required this.active,
+    required this.onExit,
+    this.bar,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+        bindings: {
+          if (active) const SingleActivator(LogicalKeyboardKey.escape): onExit,
+        },
+        child: Focus(
+          child: Column(
+            children: [
+              if (active && bar != null) bar!,
+              Expanded(child: child),
+            ],
+          ),
+        ),
+      );
+}
+
+/// Dense admin search input with a leading search icon and conditional clear button.
+class AdminSearchField extends StatelessWidget {
+  final TextEditingController controller;
+  final ValueChanged<String> onChanged;
+  final VoidCallback? onClear;
+  final Key? fieldKey;
+  final Key? clearButtonKey;
+
+  const AdminSearchField({
+    super.key,
+    required this.controller,
+    required this.onChanged,
+    this.onClear,
+    this.fieldKey,
+    this.clearButtonKey,
+  });
+
+  @override
+  Widget build(BuildContext context) => TextField(
+        key: fieldKey,
+        controller: controller,
+        onChanged: onChanged,
+        decoration: InputDecoration(
+          isDense: true,
+          prefixIcon: const Icon(Icons.search),
+          hintText: context.tr('searchHint'),
+          suffixIcon: controller.text.isEmpty
+              ? null
+              : IconButton(
+                  key: clearButtonKey,
+                  tooltip: context.tr('clearSearch'),
+                  icon: const Icon(Icons.clear),
+                  onPressed: () {
+                    controller.clear();
+                    if (onClear != null) {
+                      onClear!();
+                    } else {
+                      onChanged('');
+                    }
+                  },
+                ),
+        ),
+      );
 }

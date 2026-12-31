@@ -15,6 +15,16 @@ import 'package:church_portal/state/notify_providers.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/pages/readings_widgets.dart';
 
+Future<List<String>> _cachedReadingDates() async {
+  final prefs = await SharedPreferences.getInstance();
+  return prefs
+      .getKeys()
+      .where((k) => k.startsWith(ReadingsStore.prefix))
+      .map((k) => k.substring(ReadingsStore.prefix.length))
+      .toList()
+    ..sort();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -667,10 +677,12 @@ void main() {
       });
       final store = ReadingsStore();
 
-      final result = await store.getReadings('2026-11-08');
-      expect(result, isNotNull);
-      expect(result!.date, '2026-11-08');
-      expect(result.sections.length, 2);
+      final res = await store.fetchReadings('2026-11-08');
+      expect(res, isA<ReadingsLoaded>());
+      final loaded = res as ReadingsLoaded;
+      expect(loaded.fromCache, isTrue);
+      expect(loaded.readings.date, '2026-11-08');
+      expect(loaded.readings.sections.length, 2);
     });
 
     test('prunes cached dates older than yesterday', () async {
@@ -685,11 +697,11 @@ void main() {
       final removed = await store.pruneOldReadings('2026-11-07');
       expect(removed, 2); // 11-05 and 11-06 removed
 
-      final remaining = await store.listCachedDates();
+      final remaining = await _cachedReadingDates();
       expect(remaining, ['2026-11-07', '2026-11-08']);
     });
 
-    test('getReadings times out stalled HTTP request after 8 s and falls back cleanly', () async {
+    test('fetchReadings times out stalled HTTP request after 8 s and falls back cleanly', () async {
       SharedPreferences.setMockInitialValues({
         'church_portal_readings_2026-11-08': jsonEncode(sampleFixture),
       });
@@ -699,16 +711,16 @@ void main() {
         final neverCompletes = Completer<http.Response>();
         final store = ReadingsStore(client: MockClient((_) => neverCompletes.future));
 
-        DayReadings? cachedFallback;
+        ReadingsFetchResult? cachedFallback;
         var resolvedCached = false;
-        store.getReadings('2026-11-08', forceFetch: true).then((v) {
+        store.fetchReadings('2026-11-08', forceFetch: true).then((v) {
           cachedFallback = v;
           resolvedCached = true;
         });
 
-        DayReadings? missingResult;
+        ReadingsFetchResult? missingResult;
         var resolvedMissing = false;
-        store.getReadings('2026-11-09').then((v) {
+        store.fetchReadings('2026-11-09').then((v) {
           missingResult = v;
           resolvedMissing = true;
         });
@@ -719,9 +731,10 @@ void main() {
 
         async.elapse(const Duration(seconds: 1, milliseconds: 10));
         expect(resolvedCached, isTrue);
-        expect(cachedFallback?.date, '2026-11-08');
+        expect(cachedFallback, isA<ReadingsLoaded>());
+        expect((cachedFallback as ReadingsLoaded).readings.date, '2026-11-08');
         expect(resolvedMissing, isTrue);
-        expect(missingResult, isNull);
+        expect(missingResult, isA<ReadingsNetworkError>());
       });
     });
 
@@ -762,7 +775,7 @@ void main() {
         '2026-07-23',
         '2026-07-24',
       ]);
-      expect(await store.listCachedDates(), [
+      expect(await _cachedReadingDates(), [
         '2026-07-14',
         '2026-07-15',
         '2026-07-16',
@@ -783,7 +796,7 @@ void main() {
         store: store,
       );
       expect(requestedDates, ['2026-07-25']);
-      expect(await store.listCachedDates(), isNot(contains('2026-07-14')));
+      expect(await _cachedReadingDates(), isNot(contains('2026-07-14')));
     });
   });
 

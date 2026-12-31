@@ -26,6 +26,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+Future<List<String>> _cachedReadingDates() async {
+  final prefs = await SharedPreferences.getInstance();
+  return prefs
+      .getKeys()
+      .where((k) => k.startsWith(ReadingsStore.prefix))
+      .map((k) => k.substring(ReadingsStore.prefix.length))
+      .toList()
+    ..sort();
+}
+
 tz.TZDateTime _cairo(String iso) {
   final d = DateTime.parse(iso);
   return tz.TZDateTime(CairoTime.location, d.year, d.month, d.day, d.hour, d.minute, d.second);
@@ -674,7 +684,7 @@ void main() {
       expect(ok, isTrue);
       expect(decodeCalls, 0);
       expect(httpCalls, 0);
-      expect(await store.listCachedDates(), [
+      expect(await _cachedReadingDates(), [
         '2026-12-09',
         '2026-12-10',
         '2026-12-11',
@@ -752,7 +762,7 @@ void main() {
       expect(decodeCalls, 0);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
-      expect(await store.listCachedDates(), isNot(contains('2026-12-11')));
+      expect(await _cachedReadingDates(), isNot(contains('2026-12-11')));
     });
 
     test('does not prune old entries when ReadingsNetworkError aborts before any day is fetched', () async {
@@ -772,7 +782,7 @@ void main() {
       expect(decodeCalls, 0);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
-      expect(await store.listCachedDates(), ['2026-12-08', '2026-12-10']);
+      expect(await _cachedReadingDates(), ['2026-12-08', '2026-12-10']);
     });
   });
 }

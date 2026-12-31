@@ -9,6 +9,7 @@ import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/revisions.dart' show revisionDeleteField;
 import '../../domain/season_preset.dart';
+import '../../domain/season_schedule.dart';
 import '../widgets/deferred_date_localizations.dart';
 import 'admin_schema.dart';
 import 'admin_strings.dart';
@@ -713,27 +714,6 @@ Future<void> openSeasonWorkspaceSchedule(BuildContext context, AdminBackend repo
       ),
     );
 
-Season _activePreviewSeason(Season s) => s.active
-    ? s
-    : Season(
-        id: s.id,
-        key: s.key,
-        nameAr: s.nameAr,
-        nameEn: s.nameEn,
-        startsAt: s.startsAt,
-        endsAt: s.endsAt,
-        active: true,
-        replacesRegular: s.replacesRegular,
-        replaceDates: s.replaceDates,
-        replaceWeekdays: s.replaceWeekdays,
-        image: s.image,
-        imageStyle: s.imageStyle,
-        program: s.program,
-        announceUpcoming: s.announceUpcoming,
-        announceFrom: s.announceFrom,
-        updatedAt: s.updatedAt,
-      );
-
 /// Opens the high-fidelity visitor schedule preview hydrated with the unsaved draft.
 Future<void> showSeasonWorkspacePreview(
   BuildContext context, {
@@ -746,7 +726,7 @@ Future<void> showSeasonWorkspacePreview(
   DateTime? liveEnd,
 }) {
   final cairoNow = CairoTime.fromInstant(now);
-  final previewSeason = _activePreviewSeason(draftSeason);
+  final previewSeason = seasonForcedActive(draftSeason);
   final liturgies = [for (final d in linkedServices) if (!isSoftDeleted(d.data)) Liturgy.fromMap(d.id, d.data)].where((l) => l.visible).toList();
   final seasons = [previewSeason, for (final d in existingSeasons) if (!isSoftDeleted(d.data) && d.id != previewSeason.id) Season.fromMap(d.id, d.data)];
   final plan = planWorkspaceSave(

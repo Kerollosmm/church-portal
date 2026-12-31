@@ -9,8 +9,6 @@ final _urlBadCharRe = RegExp(r'[\s\\]');
 final _urlSchemePrefixRe = RegExp(r'^[^/?#]*:');
 final _urlHostPortPrefixRe = RegExp(r'^[^/:?#]+\.[A-Za-z0-9-]+:\d+(?:[/?#]|$)');
 
-final timeRe = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
-final dateTimeRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$');
 final dateRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
 final _looseDateRe = RegExp(r'^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$');
 final _flexibleDateTimeSplitRe = RegExp(r'^([^\sT]+)(?:\s+|T)([^\s]+)$');

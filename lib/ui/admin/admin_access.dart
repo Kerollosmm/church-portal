@@ -184,40 +184,6 @@ extension AdminRepositoryAccessExt on AdminRepository {
     await signIn(email, password);
   }
 
-  /// Authoritative server access check for `admins/{uid}` (`role`, `active`,
-  /// `expiresAt`). Awaits the auth ID token first, then retries transient
-  /// errors 2x with short backoff before propagating so the UI can offer retry.
-  ///
-  /// When [forceRefreshToken] is true (e.g. manual Retry) or an attempt fails
-  /// with `permission-denied`/`unauthenticated`, the next attempt forces an ID
-  /// token refresh (`getIdToken(true)`) so stale credentials recover cleanly.
-  Future<AdminAccess> adminAccess(String uid, {bool forceRefreshToken = false}) async {
-    const retryDelays = [Duration(milliseconds: 400), Duration(milliseconds: 800)];
-    var tokenReady = false;
-    var refreshToken = forceRefreshToken;
-    for (var attempt = 0; ; attempt++) {
-      try {
-        if (!tokenReady) {
-          await auth.currentUser?.getIdToken(refreshToken).timeout(const Duration(seconds: 15));
-          tokenReady = true;
-        }
-        final d = await db
-            .doc('admins/$uid')
-            .get(const GetOptions(source: Source.server))
-            .timeout(const Duration(seconds: 15));
-        if (!d.exists) return const AdminAccess(status: AdminAccountStatus.none);
-        return evaluateAdminAccess(normalizeDoc(d.data()), DateTime.now().toUtc());
-      } catch (e) {
-        if (attempt >= retryDelays.length) rethrow;
-        if (isAdminAuthError(e)) {
-          tokenReady = false;
-          refreshToken = true;
-        }
-        await Future<void>.delayed(retryDelays[attempt]);
-      }
-    }
-  }
-
   /// Live authoritative access stream of [uid]. Awaits the auth ID token first,
   /// retries transient initial errors 2x with short backoff (force-refreshing
   /// the ID token after `permission-denied`/`unauthenticated` or when

@@ -27,6 +27,8 @@ The `admin` package implements the authenticated back-office management console 
   - `ChurchInfoScreen`: Dedicated administrative form for church metadata, geographic coordinates, and social media links.
   - `MessagesScreen`: Message reader and triage viewer for incoming contact form submissions.
   - `AdminsScreen`: Administrator roster listing authorized email accounts and permission levels.
+- `admin_section_card.dart`:
+  - `AdminSectionCard`: Shared bordered section card layout used across admin settings editors (`AppearanceEditor`, `BannerEditor`, `FeaturesEditor`, `AdvancedOwnerScreen`).
 - `admin_validators.dart`: Pure re-export barrel over `validators/` (`admin_input_parsers.dart`, `admin_editor_helpers.dart`, `admin_duplicate_and_slug.dart`, `admin_notify_validators.dart`, `admin_field_validators.dart`, `admin_block_validators.dart`, `admin_doc_validator.dart`):
   - `slugFromTitle(String title, {required Set<String> taken})`: Deterministic, unique Latin slug generator from Arabic/Latin titles preserving `isValidSlug` (P1-14).
   - `isCalendarDate(int y, int m, int d)`: Pure date validation verifying calendar existence, leap years, and month boundaries.
@@ -56,7 +58,7 @@ The `admin` package implements the authenticated back-office management console 
   - `searchableText(Map<String, dynamic> data)`: Generates lower-case normalized search text for collection filtering.
   - `separatelySavedKeys`: Constant list of heavy fields (`['gallery', 'extraFields', 'blocks', 'dayEvents']`) separated during saves.
   - `splitSavePayload(Map<String, dynamic> payload)`: Splits document update payloads into sequential batches to comply with Firestore's 1,000 expression limit.
-  - `timeRe`, `dateTimeRe`, `dateRe`: Regular expressions for datetime pattern matching.
+  - `dateRe`: Regular expression for `YYYY-MM-DD` date pattern matching.
 - `assistant_admin.dart`:
   - `AssistantAdminScreen`: Administration interface for AI assistant settings, prompt templates, and system switches.
   - `AssistantSwitches`: Switch matrix controlling AI model enablement, context injection, and rate limiting.
@@ -66,6 +68,7 @@ The `admin` package implements the authenticated back-office management console 
 - `confirm_named.dart`:
   - `confirmNamedAction(BuildContext context, {String? title, required String summary, required String actionLabel, bool destructive = false, Widget? details})`: Confirmation dialog displaying explicit name of target item or action with 48 dp tap targets; destructive actions use alert palette.
   - `confirmSaveDiff(BuildContext context, SaveDiffSummary diff)`: Scrollable field-diff confirmation dialog shown before saving high-impact singleton docs (`features`, `today`, `church`).
+  - `confirmRevisionRevertDiff(BuildContext context, SaveDiffSummary diff, RevisionRevertMeta meta, {List<FieldDef> fields = const []})`: Confirmation dialog showing revision metadata and field diff before reverting a saved singleton revision.
 - `save_diff.dart`:
   - `buildSaveDiffRows` / `buildFeaturesSaveDiffRows`: Pure helpers mapping changed fields to human-readable labels (`old → new` for short values, `"Changed"` for long/complex fields, capped at 12 rows with overflow count).
 - `contact_admin.dart`:
@@ -78,12 +81,16 @@ The `admin` package implements the authenticated back-office management console 
   - `FeaturesScreen`: Management screen for global feature toggles and navigation sections.
   - `FeaturesEditor`: Configuration form for `settings/features`.
   - `FeaturesEditorState`: State handler managing feature toggle mutations.
+- `features_editor_shared.dart`:
+  - `FeaturesEditorSaveConfig`, `FeaturesEditorMixin`, `FeaturesEditorScaffold`: Shared dirty tracking, diff confirmation (`performSave` deferred closure), revert support, and sticky `UnsavedBar` scaffold shared by `FeaturesEditor`, `BannerEditor`, and `AppearanceEditor`.
 - `occasion_editor.dart`:
   - `OccasionThemeEditor`: Visual seasonal theme editor for previewing and customizing church banner artwork and color schemes.
 - `pending_delete.dart`:
   - `PendingDelete`: 10-second quick-undo timer & hold coordinator supporting overlapping batch renewals (`holdAll` / `releaseHold`) and cancellation (`undo` / `dispose`).
   - `SoftDeleteUndo`: Shared soft-delete coordinator used by `CollectionListScreen` and `MessagesScreen` for atomic batch registration, serialized per-ID `deletedAt` write/restore guards, in-place `"Undo"` / `"Undo all"` SnackBar updates, deferred non-undo SnackBars, 30-day trash transitions (without hard-deleting on 10 s expiry), `restoreFromTrash`, and `permanentDeleteFromTrash` (with optional `removeMedia`, disabled for `MessagesScreen`).
   - `isTrashed(...)` / `purgeExpiredSoftDeletes(...)`: Helper predicate (`isSoftDeleted(doc) && !pending.isPending(id)`) and retention-aware purge helper (`softDeleteRetention` = 30 days default).
+- `screen_header.dart`:
+  - `AdminScreenHeader`, `BulkSelectButton`, `BulkSelectionBar`, `BulkRowCheckbox`, `BulkSelectionShell`, `AdminSearchField`, and `AdminSelectionController` (`enter`/`exit` guarded against `busy` and optional `isBlocked`, plus `leaveSelection()` to close selection UI during filter resets without clearing `busy`).
 - `season_preset_admin.dart`:
   - `SeasonPresetScreen`: Administrative screen for selecting, previewing, and activating liturgical season presets.
 - `state_switch.dart`:

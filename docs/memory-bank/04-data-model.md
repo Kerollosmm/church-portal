@@ -466,7 +466,7 @@ Rate throttle doc for `push_queue` batch writes:
 ### `admins/{uid}`
 `{email: string (≤254, required), role: 'owner' | 'editor'}` (+ optional `updatedAt/updatedBy`, checked by
 `stampOk` since PR 1).
-Doc id = Firebase Auth **UID**. Missing/unknown role is treated as **editor** (`evaluateAdminAccess` in `lib/ui/admin/admin_access.dart`, via `AdminRepositoryAccessExt.adminAccess` / `accessChanges`; rules `isOwner` checks `role == 'owner'`). `AdminRoles` in `admin_repository.dart`.
+Doc id = Firebase Auth **UID**. Missing/unknown role is treated as **editor** (`evaluateAdminAccess` in `lib/ui/admin/admin_access.dart`, via `AdminRepositoryAccessExt.accessChanges`; rules `isOwner` checks `role == 'owner'`). `AdminRoles` in `admin_repository.dart`.
 
 ### `admin_revisions/{revId}` (`AdminRevision` in `lib/domain/revisions.dart`, #160, ADR-096)
 Admin-only collection storing **at most one previous changed-fields snapshot per edited document** (never embedded inside public docs). Deterministic document ID: `revId = '${collection}__${docId}'`.

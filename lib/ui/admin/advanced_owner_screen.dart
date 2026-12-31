@@ -10,6 +10,7 @@ import '../widgets/app_latest_release_card.dart';
 import 'admin_env_guard.dart';
 import 'admin_schema.dart';
 import 'admin_screens.dart';
+import 'admin_section_card.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -226,30 +227,6 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
     }
   }
 
-  Widget _card(BuildContext context, IconData icon, String title, List<Widget> children) => Card(
-        margin: const EdgeInsets.only(bottom: 14),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(children: [
-                Icon(icon, color: context.pal.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: context.pal.primary),
-                  ),
-                ),
-              ]),
-              const SizedBox(height: 10),
-              ...children,
-            ],
-          ),
-        ),
-      );
-
   void _resetVapid() {
     setState(() {
       _vapidCtrl.text = _storedVapid;
@@ -372,127 +349,99 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                _card(context, Icons.bug_report_outlined, context.tr('errorReportingTitle'), [
-                  AdminStateSwitch(
-                    key: const ValueKey('features-errorReporting'),
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(context.tr('errorReporting')),
-                    subtitle: Text(context.tr('errorReportingHint')),
-                    value: errorReporting,
-                    onLabel: context.tr('switch_enabled'),
-                    offLabel: context.tr('switch_disabled'),
-                    onChanged: _savingSentry ? null : _toggleErrorReporting,
-                  ),
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('features-sendTestError'),
-                      icon: const Icon(Icons.send_outlined),
-                      label: Text(context.tr('sendTestError')),
-                      onPressed: _sendTestError,
+                AdminSectionCard(
+                  title: context.tr('errorReportingTitle'),
+                  icon: Icons.bug_report_outlined,
+                  headerSpacing: 10,
+                  children: [
+                    AdminStateSwitch(
+                      key: const ValueKey('features-errorReporting'),
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(context.tr('errorReporting')),
+                      subtitle: Text(context.tr('errorReportingHint')),
+                      value: errorReporting,
+                      onLabel: context.tr('switch_enabled'),
+                      offLabel: context.tr('switch_disabled'),
+                      onChanged: _savingSentry ? null : _toggleErrorReporting,
                     ),
-                  ),
-                ]),
-                Card(
-                  key: const ValueKey('adv-app-check'),
-                  margin: const EdgeInsets.only(bottom: 14),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(children: [
-                          Icon(
-                            widget.appCheckActive ? Icons.verified_user_outlined : Icons.shield_outlined,
-                            color: widget.appCheckActive ? context.pal.success : context.pal.muted,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              context.tr('adv_appCheckTitle'),
-                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: context.pal.primary),
-                            ),
-                          ),
-                        ]),
-                        const SizedBox(height: 8),
-                        Text(
-                          context.tr(widget.appCheckActive ? 'adv_appCheckActive' : 'adv_appCheckInactive'),
-                          style: TextStyle(
-                            color: widget.appCheckActive ? context.pal.success : context.pal.muted,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('features-sendTestError'),
+                        icon: const Icon(Icons.send_outlined),
+                        label: Text(context.tr('sendTestError')),
+                        onPressed: _sendTestError,
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-                Card(
-                  key: const ValueKey('adv-vapid-queues'),
-                  margin: const EdgeInsets.only(bottom: 14),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(children: [
-                          Icon(Icons.key_outlined, color: context.pal.primary),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              context.tr('adv_vapidTitle'),
-                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: context.pal.primary),
-                            ),
-                          ),
-                        ]),
-                        const SizedBox(height: 10),
-                        TextField(
-                          key: const ValueKey('vapid'),
-                          controller: _vapidCtrl,
-                          enabled: !_savingVapid,
-                          textDirection: TextDirection.ltr,
-                          onChanged: (v) => setState(() {
-                            _vapidDirty = v.trim() != _storedVapid;
-                            _vapidError = null;
-                          }),
-                          decoration: InputDecoration(
-                            labelText: context.tr('nm_vapidLabel'),
-                            helperText: context.tr('nm_vapidHint'),
-                            helperMaxLines: 4,
-                            errorText: _vapidError,
-                            errorMaxLines: 3,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: FilledButton.icon(
-                            key: const ValueKey('adv-save-vapid'),
-                            onPressed: (_savingVapid ||
-                                    isBlockedNonProdWrite('settings/features', const ['pushVapidKey']))
-                                ? null
-                                : _saveVapid,
-                            icon: const Icon(Icons.save_outlined),
-                            label: Text(context.tr('adv_saveVapid')),
-                          ),
-                        ),
-                        if (!isProdAdminEnvironment()) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            context.tr('admin_nonProdWriteBlocked'),
-                            style: TextStyle(color: context.pal.alert, fontSize: 12),
-                          ),
-                        ],
-                        const Divider(height: 24),
-                        Text(
-                          context.tr('adv_queuesTitle'),
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: context.pal.primaryDeep),
-                        ),
-                        const SizedBox(height: 8),
-                        WebPushHealthRows(repo: widget.repo),
-                      ],
+                AdminSectionCard(
+                  cardKey: const ValueKey('adv-app-check'),
+                  title: context.tr('adv_appCheckTitle'),
+                  icon: widget.appCheckActive ? Icons.verified_user_outlined : Icons.shield_outlined,
+                  iconColor: widget.appCheckActive ? context.pal.success : context.pal.muted,
+                  children: [
+                    Text(
+                      context.tr(widget.appCheckActive ? 'adv_appCheckActive' : 'adv_appCheckInactive'),
+                      style: TextStyle(
+                        color: widget.appCheckActive ? context.pal.success : context.pal.muted,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
+                  ],
+                ),
+                AdminSectionCard(
+                  cardKey: const ValueKey('adv-vapid-queues'),
+                  title: context.tr('adv_vapidTitle'),
+                  icon: Icons.key_outlined,
+                  headerSpacing: 10,
+                  children: [
+                    TextField(
+                      key: const ValueKey('vapid'),
+                      controller: _vapidCtrl,
+                      enabled: !_savingVapid,
+                      textDirection: TextDirection.ltr,
+                      onChanged: (v) => setState(() {
+                        _vapidDirty = v.trim() != _storedVapid;
+                        _vapidError = null;
+                      }),
+                      decoration: InputDecoration(
+                        labelText: context.tr('nm_vapidLabel'),
+                        helperText: context.tr('nm_vapidHint'),
+                        helperMaxLines: 4,
+                        errorText: _vapidError,
+                        errorMaxLines: 3,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FilledButton.icon(
+                        key: const ValueKey('adv-save-vapid'),
+                        onPressed: (_savingVapid ||
+                                isBlockedNonProdWrite('settings/features', const ['pushVapidKey']))
+                            ? null
+                            : _saveVapid,
+                        icon: const Icon(Icons.save_outlined),
+                        label: Text(context.tr('adv_saveVapid')),
+                      ),
+                    ),
+                    if (!isProdAdminEnvironment()) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        context.tr('admin_nonProdWriteBlocked'),
+                        style: TextStyle(color: context.pal.alert, fontSize: 12),
+                      ),
+                    ],
+                    const Divider(height: 24),
+                    Text(
+                      context.tr('adv_queuesTitle'),
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: context.pal.primaryDeep),
+                    ),
+                    const SizedBox(height: 8),
+                    WebPushHealthRows(repo: widget.repo),
+                  ],
                 ),
                 MediaSweepCard(repo: widget.repo, clock: widget.clock),
               ],
