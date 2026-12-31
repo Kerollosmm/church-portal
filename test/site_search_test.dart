@@ -234,6 +234,7 @@ void main() {
             active: true,
             startsAt: DateTime.utc(2026, 11, 25),
             endsAt: DateTime.utc(2027, 1, 8),
+            replacesRegular: false,
           ),
         ],
         liturgies: const [
@@ -541,14 +542,17 @@ void main() {
       Locale locale = const Locale('en'),
       String route = '/search',
       Size size = const Size(900, 1400),
+      DateTime? now,
     }) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
 
+      final pinnedNow = now ?? DateTime.utc(2026, 3, 10, 10);
       final container = ProviderContainer(overrides: [
         repositoryProvider.overrideWithValue(repo),
         localeProvider.overrideWith(() => _FixedLocale(locale)),
+        nowProvider.overrideWith((_) => Stream.value(pinnedNow)),
       ]);
       addTearDown(container.dispose);
       final router = container.read(routerProvider);

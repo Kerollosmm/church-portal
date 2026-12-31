@@ -574,7 +574,123 @@ void main() {
         ),
       ], now: CairoTime.at(2027, 1, 7, 12 * 60));
       final hs = holySeasonsSection(out);
-      expect(hs, contains('2027-01-06 23:59 -> 2027-01-08 00:00'));
+      expect(hs, contains('2027-01-06 23:59 -> 2027-01-08 00:00 (exclusive)'));
+    });
+
+    test('formats exclusive midnight endsAt inclusively in Current church season including year rollback', () {
+      final holyWeek = buildWithSeasons([
+        Season(
+          id: 'hw',
+          key: 'holy_week',
+          nameAr: 'أسبوع الآلام',
+          nameEn: 'Holy Week',
+          startsAt: CairoTime.at(2026, 4, 5),
+          endsAt: CairoTime.at(2026, 4, 12),
+          replacesRegular: true,
+          active: true,
+        ),
+      ], now: CairoTime.at(2026, 4, 8, 12 * 60));
+      final yearRollback = buildWithSeasons([
+        Season(
+          id: 'yr',
+          key: 'nativity_fast',
+          nameAr: 'صوم الميلاد',
+          nameEn: 'Nativity Fast',
+          startsAt: CairoTime.at(2026, 12, 25),
+          endsAt: CairoTime.at(2027, 1, 1),
+          replacesRegular: false,
+          active: true,
+        ),
+      ], now: CairoTime.at(2026, 12, 28, 12 * 60));
+      expect(holyWeek, contains('Current church season: Holy Week (أسبوع الآلام) (2026-04-05 -> 2026-04-11).'));
+      expect(yearRollback, contains('Current church season: Nativity Fast (صوم الميلاد) (2026-12-25 -> 2026-12-31).'));
+    });
+
+    test('handles Cairo April DST spring-forward 01:00 EEST day-start for start and exclusive end bounds', () {
+      final seasons = [
+        Season(
+          id: 'dst-end',
+          key: 'bright_week',
+          nameAr: 'أسبوع القيامة',
+          nameEn: 'Bright Week',
+          startsAt: CairoTime.at(2026, 4, 20),
+          endsAt: CairoTime.at(2026, 4, 24),
+          replacesRegular: false,
+          active: true,
+        ),
+        Season(
+          id: 'dst-start',
+          key: 'pentecost',
+          nameAr: 'الخماسين',
+          nameEn: 'Holy Fifty',
+          startsAt: CairoTime.at(2026, 4, 24),
+          endsAt: CairoTime.at(2026, 4, 30, 23 * 60 + 59),
+          replacesRegular: false,
+          replaceWeekdays: const [5],
+          active: true,
+        ),
+      ];
+      final liturgies = [
+        Liturgy.fromMap('p1', {
+          'nameAr': 'قداس الجمعة',
+          'nameEn': 'Friday Liturgy',
+          'type': 'mass',
+          'seasonKey': 'pentecost',
+          'weekday': 5,
+          'start': '08:00',
+          'end': '10:00',
+        }),
+      ];
+      final beforeDst = buildWithSeasons(seasons, now: CairoTime.at(2026, 4, 22, 12 * 60), liturgies: liturgies);
+      final afterDst = buildWithSeasons(seasons, now: CairoTime.at(2026, 4, 25, 12 * 60), liturgies: liturgies);
+      expect(
+        beforeDst,
+        allOf(
+          contains('Current church season: Bright Week (أسبوع القيامة) (2026-04-20 -> 2026-04-23).'),
+          contains('Next upcoming season: Holy Fifty (الخماسين), starts 2026-04-24 (in 2 days).'),
+        ),
+      );
+      expect(
+        afterDst,
+        allOf(
+          contains('Current church season: Holy Fifty (الخماسين) (2026-04-24 -> 2026-04-30).'),
+          contains('### Holy Fifty (الخماسين) 2026-04-24 -> 2026-04-30'),
+          contains('(2026-04-24 -> 2026-04-30; weekday-shifted fast)'),
+          isNot(contains('2026-04-24 01:00')),
+        ),
+      );
+    });
+
+    test('preserves HH:mm for non-midnight feast-night and 23:59 start bounds in season summary', () {
+      final out = buildWithSeasons([
+        Season(
+          id: 'fn',
+          key: 'nayrouz',
+          nameAr: 'عيد النيروز',
+          nameEn: 'Nayrouz',
+          startsAt: CairoTime.at(2027, 9, 11, 18 * 60),
+          endsAt: CairoTime.at(2027, 9, 11, 22 * 60),
+          replacesRegular: false,
+          active: true,
+        ),
+        Season(
+          id: 'late-start',
+          key: 'cross',
+          nameAr: 'عيد الصليب',
+          nameEn: 'Feast of the Cross',
+          startsAt: CairoTime.at(2027, 9, 12, 23 * 60 + 59),
+          endsAt: CairoTime.at(2027, 9, 14, 23 * 60 + 59),
+          replacesRegular: false,
+          active: true,
+        ),
+      ], now: CairoTime.at(2027, 9, 11, 19 * 60));
+      expect(
+        out,
+        allOf(
+          contains('Current church season: Nayrouz (عيد النيروز) (2027-09-11 18:00 -> 2027-09-11 22:00).'),
+          contains('Next upcoming season: Feast of the Cross (عيد الصليب), starts 2027-09-12 23:59 (in 1 day).'),
+        ),
+      );
     });
 
     test('emits only bounded-replace rule prose when only bounded-replace seasons exist', () {

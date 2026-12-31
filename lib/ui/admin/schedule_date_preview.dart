@@ -4,6 +4,7 @@ import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
+import '../../domain/booking_policy.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
@@ -21,43 +22,66 @@ import 'visitor_visual_summary_card.dart';
 /// The quick church moments an administrator checks most (minutes of day).
 const _quickTimes = [6 * 60, 8 * 60, 18 * 60, 23 * 60 + 30];
 
+/// Bounded timeout for the non-blocking `settings/features` preview pre-read,
+/// matching sibling non-blocking `watchDoc(...).first.timeout(...)` calls.
+const _defaultPreviewFeaturesTimeout = Duration(seconds: 5);
+
+/// Per-navigator in-flight guard so rapid taps on preview buttons or the
+/// `SnackBarAction` retry button cannot overlap loads or stack bottom sheets.
+final _inFlightPreviewByNavigator = Expando<bool>('scheduleDatePreviewInFlight');
+
 /// Loads liturgies, seasons and `settings/features`, then opens
 /// [ScheduleDatePreviewSheet] (ADR-142).
-Future<void> showScheduleDatePreview(BuildContext context, {required AdminBackend repo}) async {
-  registerAdminStrings();
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  final isAr = context.isAr;
-  final retryLabel = context.tr('retry');
-  late final List<Liturgy> liturgies;
-  late final List<Season> seasons;
-  try {
-    liturgies = await _loadLiturgies(repo);
-    seasons = await _loadSeasons(repo);
-  } catch (e, st) {
-    ErrorReporting.capture(e, st, section: 'admin_schedule_preview', source: 'load');
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(formatAdminError(e, isAr: isAr)),
-        action: SnackBarAction(
-          label: retryLabel,
-          onPressed: () {
-            if (context.mounted) showScheduleDatePreview(context, repo: repo);
-          },
-        ),
-      ),
-    );
+Future<void> showScheduleDatePreview(
+  BuildContext context, {
+  required AdminBackend repo,
+  Duration featuresTimeout = _defaultPreviewFeaturesTimeout,
+}) async {
+  final navigator = Navigator.maybeOf(context);
+  if (navigator != null && _inFlightPreviewByNavigator[navigator] == true) {
     return;
   }
-  final features = await _loadFeatures(repo);
-  if (!context.mounted) return;
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (ctx) => DeferredDateLocalizationsScope(
-      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: features),
-    ),
-  );
+  if (navigator != null) _inFlightPreviewByNavigator[navigator] = true;
+  try {
+    registerAdminStrings();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final isAr = context.isAr;
+    final retryLabel = context.tr('retry');
+    late final List<Liturgy> liturgies;
+    late final List<Season> seasons;
+    try {
+      liturgies = await _loadLiturgies(repo);
+      seasons = await _loadSeasons(repo);
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'admin_schedule_preview', source: 'load');
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(formatAdminError(e, isAr: isAr)),
+          action: SnackBarAction(
+            label: retryLabel,
+            onPressed: () {
+              if (context.mounted) {
+                showScheduleDatePreview(context, repo: repo, featuresTimeout: featuresTimeout);
+              }
+            },
+          ),
+        ),
+      );
+      return;
+    }
+    final features = await _loadFeatures(repo, timeout: featuresTimeout);
+    if (!context.mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => DeferredDateLocalizationsScope(
+        child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: features),
+      ),
+    );
+  } finally {
+    if (navigator != null) _inFlightPreviewByNavigator[navigator] = null;
+  }
 }
 
 Future<List<Liturgy>> _loadLiturgies(AdminBackend repo) async => [
@@ -70,11 +94,15 @@ Future<List<Season>> _loadSeasons(AdminBackend repo) async => [
         if (!isSoftDeleted(d.data)) Season.fromMap(d.id, d.data),
     ];
 
-/// A failed read of the feature switches must never block the preview: it
-/// simply falls back to the defaults visitors get before the doc loads.
-Future<FeatureSettings> _loadFeatures(AdminBackend repo) async {
+/// A failed or timed-out read of the feature switches must never block the
+/// preview: it simply falls back to the defaults visitors get before the doc
+/// loads.
+Future<FeatureSettings> _loadFeatures(
+  AdminBackend repo, {
+  Duration timeout = _defaultPreviewFeaturesTimeout,
+}) async {
   try {
-    final doc = await repo.watchDoc('settings/features').first;
+    final doc = await repo.watchDoc('settings/features').first.timeout(timeout);
     return doc == null ? const FeatureSettings() : FeatureSettings.fromMap(doc.data);
   } catch (_) {
     return const FeatureSettings();
@@ -88,6 +116,7 @@ class ScheduleDatePreviewSheet extends StatefulWidget {
   final List<Season> seasons;
   final FeatureSettings features;
   final DateTime? initialDate;
+  final DateTime? initialInstant;
   final DateTime? now;
 
   const ScheduleDatePreviewSheet({
@@ -96,6 +125,7 @@ class ScheduleDatePreviewSheet extends StatefulWidget {
     required this.seasons,
     this.features = const FeatureSettings(),
     this.initialDate,
+    this.initialInstant,
     this.now,
   });
 
@@ -106,6 +136,7 @@ class ScheduleDatePreviewSheet extends StatefulWidget {
 class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
   late DateTime _day;
   late TimeOfDay _time;
+  DateTime? _exactInstant;
   bool _includeInactive = false;
 
   // Cached per (liturgies, seasons, includeInactive) so date/time switches reuse one ScheduleIndex.
@@ -115,9 +146,10 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
   List<Season>? _previewSeasons;
   ScheduleIndex? _scheduleIndex;
 
-  // Memoized _PreviewData per (_day, _time, _includeInactive, liturgies, seasons, features).
+  // Memoized _PreviewData per (_day, _time, _exactInstant, _includeInactive, liturgies, seasons, features).
   DateTime? _memoDay;
   TimeOfDay? _memoTime;
+  DateTime? _memoExactInstant;
   bool? _memoIncludeInactive;
   List<Liturgy>? _memoLiturgies;
   List<Season>? _memoSeasons;
@@ -129,12 +161,19 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     super.initState();
     registerAdminStrings();
     final cairoNow = widget.now != null ? CairoTime.fromInstant(widget.now!) : CairoTime.now();
-    _day = widget.initialDate != null
-        ? CairoTime.calendarDate(widget.initialDate!)
-        : DateTime(cairoNow.year, cairoNow.month, cairoNow.day);
-    // The simulated clock starts at the caller's moment (tests) or Cairo now,
-    // so «يُقام الآن» is right on the first frame.
-    _time = TimeOfDay(hour: cairoNow.hour, minute: cairoNow.minute);
+    if (widget.initialInstant != null) {
+      final initial = CairoTime.fromInstant(widget.initialInstant!);
+      _exactInstant = initial;
+      _day = DateTime(initial.year, initial.month, initial.day);
+      _time = TimeOfDay(hour: initial.hour, minute: initial.minute);
+    } else {
+      _day = widget.initialDate != null
+          ? CairoTime.calendarDate(widget.initialDate!)
+          : DateTime(cairoNow.year, cairoNow.month, cairoNow.day);
+      // The simulated clock starts at the caller's moment (tests) or Cairo now,
+      // so «يُقام الآن» is right on the first frame.
+      _time = TimeOfDay(hour: cairoNow.hour, minute: cairoNow.minute);
+    }
   }
 
   ScheduleIndex _ensureScheduleIndex() {
@@ -159,6 +198,7 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     if (cached != null &&
         _memoDay == _day &&
         _memoTime == _time &&
+        _memoExactInstant == _exactInstant &&
         _memoIncludeInactive == _includeInactive &&
         identical(_memoLiturgies, widget.liturgies) &&
         identical(_memoSeasons, widget.seasons) &&
@@ -167,7 +207,7 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     }
     final idx = _ensureScheduleIndex();
     final dayStart = CairoTime.at(_day.year, _day.month, _day.day);
-    final simInstant = CairoTime.at(_day.year, _day.month, _day.day, _time.hour * 60 + _time.minute);
+    final simInstant = _exactInstant ?? CairoTime.at(_day.year, _day.month, _day.day, _time.hour * 60 + _time.minute);
     final source = ScheduleSource(
       liturgies: widget.liturgies,
       seasons: _previewSeasons!,
@@ -182,9 +222,15 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
       index: idx,
     );
     final effectiveFeatures = widget.features.effectiveAt(simInstant);
+    final effectiveWeddingBookingOff = isWeddingBookingEffectivelyOff(
+      weddingBookingOff: effectiveFeatures.weddingBookingOff,
+      seasons: _previewSeasons!,
+      now: simInstant,
+    );
     final data = _PreviewData(
       snapshot: snapshot,
       features: effectiveFeatures,
+      effectiveWeddingBookingOff: effectiveWeddingBookingOff,
       opts: widget.features.programOptions,
       time: _time,
       visualSummary: _buildVisualSummary(
@@ -196,6 +242,7 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     );
     _memoDay = _day;
     _memoTime = _time;
+    _memoExactInstant = _exactInstant;
     _memoIncludeInactive = _includeInactive;
     _memoLiturgies = widget.liturgies;
     _memoSeasons = widget.seasons;
@@ -246,7 +293,12 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
       firstDate: DateTime(_day.year - 2),
       lastDate: DateTime(_day.year + 3),
     );
-    if (picked != null && mounted) setState(() => _day = DateTime(picked.year, picked.month, picked.day));
+    if (picked != null && mounted) {
+      setState(() {
+        _day = DateTime(picked.year, picked.month, picked.day);
+        _exactInstant = null;
+      });
+    }
   }
 
   Future<void> _pickTime() async {
@@ -258,10 +310,18 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
         child: child!,
       ),
     );
-    if (picked != null && mounted) setState(() => _time = picked);
+    if (picked != null && mounted) {
+      setState(() {
+        _time = picked;
+        _exactInstant = null;
+      });
+    }
   }
 
-  void _setQuickTime(int minutes) => setState(() => _time = TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60));
+  void _setQuickTime(int minutes) => setState(() {
+        _time = TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60);
+        _exactInstant = null;
+      });
 
   void _toggleInactive(bool value) => setState(() => _includeInactive = value);
 
@@ -297,6 +357,7 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
 class _PreviewData {
   final DayScheduleSnapshot snapshot;
   final FeatureSettings features;
+  final bool effectiveWeddingBookingOff;
   final ProgramOptions opts;
   final TimeOfDay time;
   final VisitorVisualSummary visualSummary;
@@ -304,6 +365,7 @@ class _PreviewData {
   const _PreviewData({
     required this.snapshot,
     required this.features,
+    required this.effectiveWeddingBookingOff,
     required this.opts,
     required this.time,
     required this.visualSummary,
@@ -450,7 +512,7 @@ class _FeaturePills extends StatelessWidget {
         _pill(context, const Key('preview-feature-meetings-off'), context.tr('previewFeatureMeetingsOff')),
       if (!data.visualSummary.effectiveHeroMotion)
         _pill(context, const Key('preview-feature-hero-motion-off'), context.tr('previewFeatureHeroMotionOff')),
-      if (f.weddingBookingOff)
+      if (data.effectiveWeddingBookingOff)
         _pill(context, const Key('preview-feature-wedding-off'), context.tr('previewFeatureWeddingOff')),
       if (!f.englishEnabled) _pill(context, const Key('preview-feature-english-off'), context.tr('previewFeatureEnglishOff')),
     ];

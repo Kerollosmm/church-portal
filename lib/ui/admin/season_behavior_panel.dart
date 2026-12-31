@@ -4,6 +4,8 @@ import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
+import '../../data/firestore_timeout.dart';
+import '../../domain/admin_serialization.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
@@ -28,6 +30,8 @@ class SeasonBehaviorConfig {
   final DateTime now;
   final int linkedServiceCount;
   final bool busy;
+  final bool otherPresetOrphaned;
+  final bool otherPresetOwnerError;
   final String? liveUrlError;
   final TextEditingController pdfUrlController;
   final TextEditingController liveUrlController;
@@ -43,6 +47,8 @@ class SeasonBehaviorConfig {
     required this.liveUrlController,
     this.active = true,
     this.busy = false,
+    this.otherPresetOrphaned = false,
+    this.otherPresetOwnerError = false,
     this.liveUrlError,
   });
 }
@@ -52,6 +58,8 @@ class SeasonBehaviorPanel extends StatelessWidget {
   final SeasonBehaviorConfig config;
   final void Function(String option, bool value) onToggle;
   final VoidCallback? onRestorePreset;
+  final VoidCallback? onClearOrphanedPreset;
+  final VoidCallback? onRetryOtherPresetOwner;
   final VoidCallback? onManageSchedule;
   final VoidCallback? onPreviewVisitor;
 
@@ -60,6 +68,8 @@ class SeasonBehaviorPanel extends StatelessWidget {
     required this.config,
     required this.onToggle,
     this.onRestorePreset,
+    this.onClearOrphanedPreset,
+    this.onRetryOtherPresetOwner,
     this.onManageSchedule,
     this.onPreviewVisitor,
   });
@@ -87,7 +97,16 @@ class SeasonBehaviorPanel extends StatelessWidget {
             const SizedBox(height: 6),
             Text(context.tr('wsBehaviorWindowNote'), style: TextStyle(fontSize: 12.5, color: context.pal.muted, height: 1.45)),
             if (!config.active) _draftOnlyNotice(context),
-            if (config.active && otherActive) _otherPresetWarning(context),
+            if (otherActive && config.otherPresetOrphaned)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: OrphanedSeasonPresetBanner(
+                  busy: config.busy,
+                  onClear: onClearOrphanedPreset,
+                ),
+              )
+            else if ((config.active || config.otherPresetOwnerError) && otherActive)
+              _otherPresetWarning(context),
             const SizedBox(height: 8),
             _toggle(context, const ValueKey('field-replacesRegular'), PresetOption.replaceRegular, 'wsToggleReplace', 'presetHint_replaceRegular', enabled: !config.busy),
             _toggle(context, const ValueKey('ws-opt-hideMeetings'), PresetOption.hideMeetings, 'wsToggleHideMeetings', 'presetHint_hideMeetings', enabled: siteWideEnabled),
@@ -174,12 +193,31 @@ class SeasonBehaviorPanel extends StatelessWidget {
 
   Widget _otherPresetWarning(BuildContext context) {
     final alert = context.pal.alert;
+    final showRetry = config.otherPresetOwnerError && onRetryOtherPresetOwner != null;
     return Container(
       key: const Key('ws-other-preset-warn'),
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(color: alert.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(10), border: Border.all(color: alert)),
-      child: Text(context.tr('wsOtherPresetWarn'), style: TextStyle(fontSize: 12.5, color: alert, fontWeight: FontWeight.w600, height: 1.4)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(context.tr('wsOtherPresetWarn'), style: TextStyle(fontSize: 12.5, color: alert, fontWeight: FontWeight.w600, height: 1.4)),
+          if (showRetry) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: const Key('retry-other-preset-owner'),
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: config.busy ? null : onRetryOtherPresetOwner,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(context.tr('retry')),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -308,10 +346,8 @@ class SeasonThemeSwatchPreview extends StatelessWidget {
   }
 }
 
-String? _expiredOtherSeasonId(SeasonPreset? existing, String seasonId, DateTime now) {
-  if (existing == null || existing.seasonId == seasonId) return null;
-  return existing.expiredAt(now) ? existing.seasonId : null;
-}
+String? _otherPresetSeasonId(SeasonPreset? existing, String seasonId) =>
+    existing != null && existing.seasonId != seasonId ? existing.seasonId : null;
 
 /// Result returned by [commitSeasonWorkspaceSave].
 typedef SeasonWorkspaceSaveResult = ({
@@ -526,6 +562,126 @@ Future<void> _revertCommittedLiturgyChunks(
   }
 }
 
+class _UnreadRestoreRetry implements Exception {
+  final String seasonId;
+  const _UnreadRestoreRetry(this.seasonId);
+}
+
+typedef _WorkspaceTxInput = ({
+  Season season,
+  PresetRequest request,
+  Map<String, dynamic> seasonPayload,
+  DateTime now,
+  DateTime? liveEnd,
+  bool expectedExists,
+  DateTime? expectedUpdatedAt,
+  Map<(String, String), Map<String, dynamic>> liturgyUpdates,
+  List<(String, String)> liturgyDeletes,
+  String? otherSeasonId,
+});
+
+typedef _WorkspaceTxOutput = ({
+  bool blocked,
+  bool foldLiturgies,
+  Map<String, Map<String, dynamic>?> preSave,
+  Map<String, Map<String, dynamic>> writtenDocs,
+});
+
+bool _isOtherPresetOrphaned(
+  SeasonPreset? other,
+  String seasonId,
+  Map<String, Map<String, dynamic>?> cur,
+) {
+  if (other == null || other.seasonId == seasonId) return false;
+  final path = 'seasons/${other.seasonId}';
+  return cur.containsKey(path) && (cur[path] == null || isSoftDeleted(cur[path]));
+}
+
+/// Removes planned restores for other seasons that were read as missing or
+/// soft-deleted, and throws [_UnreadRestoreRetry] if a planned restore targets
+/// a season path not read in [cur] (e.g. after a concurrent preset change).
+void _filterRestoredSeasonDocs(
+  Map<String, Map<String, dynamic>> docs,
+  Map<String, Map<String, dynamic>?> cur,
+  String seasonPath,
+) {
+  final toRemove = <String>[];
+  for (final path in docs.keys) {
+    if (path == seasonPath || !path.startsWith('seasons/')) continue;
+    if (!cur.containsKey(path)) {
+      throw _UnreadRestoreRetry(path.substring('seasons/'.length));
+    }
+    if (cur[path] == null || isSoftDeleted(cur[path])) {
+      toRemove.add(path);
+    }
+  }
+  for (final path in toRemove) {
+    docs.remove(path);
+  }
+}
+
+Future<_WorkspaceTxOutput> _commitWorkspaceTx(AdminBackend repo, _WorkspaceTxInput input) async {
+  final seasonPath = 'seasons/${input.season.id}';
+  var otherSeasonId = input.otherSeasonId;
+  const maxAttempts = 3;
+  for (var attempt = 0; attempt < maxAttempts; attempt++) {
+    final foldLiturgies = _shouldFoldSeasonLiturgies(
+      liturgyUpdates: input.liturgyUpdates,
+      liturgyDeletes: input.liturgyDeletes,
+      hasExpiredOther: otherSeasonId != null,
+    );
+    var blocked = false;
+    final preSave = <String, Map<String, dynamic>?>{};
+    final writtenDocs = <String, Map<String, dynamic>>{};
+    try {
+      await repo.saveDocsFresh(
+        ['settings/features', seasonPath, if (otherSeasonId != null) 'seasons/$otherSeasonId'],
+        (cur) {
+          if (isSoftDeleted(cur[seasonPath])) throw const PresetConflict();
+          if (isStaleDoc(cur[seasonPath], expectedExists: input.expectedExists, expectedUpdatedAt: input.expectedUpdatedAt)) {
+            throw StaleDocumentException(seasonPath);
+          }
+          final f = FeatureSettings.fromMap(cur['settings/features']);
+          final other = f.seasonPreset;
+          final plan = planWorkspaceSave(
+            input.season,
+            input.request,
+            WorkspaceSaveContext(
+              seasonPayload: input.seasonPayload,
+              now: input.now,
+              existingPreset: other,
+              existingPresetOrphaned: _isOtherPresetOrphaned(other, input.season.id, cur),
+              seasonTheme: f.occasions.themeForSeason(input.season.key),
+              liveEnd: input.liveEnd,
+              sections: {for (final k in Sections.all) k: f.enabled(k)},
+            ),
+          );
+          blocked = plan.blockedByOtherPreset;
+          final docs = Map<String, Map<String, dynamic>>.of(plan.docs);
+          _filterRestoredSeasonDocs(docs, cur, seasonPath);
+          preSave
+            ..clear()
+            ..addAll({for (final e in cur.entries) e.key: e.value == null ? null : Map<String, dynamic>.of(e.value!)});
+          writtenDocs
+            ..clear()
+            ..addAll({for (final e in docs.entries) e.key: Map<String, dynamic>.of(e.value)});
+          if (foldLiturgies) {
+            for (final e in input.liturgyUpdates.entries) {
+              docs['${e.key.$1}/${e.key.$2}'] = e.value;
+            }
+          }
+          return docs;
+        },
+      );
+      return (blocked: blocked, foldLiturgies: foldLiturgies, preSave: preSave, writtenDocs: writtenDocs);
+    } on _UnreadRestoreRetry catch (retry) {
+      if (attempt == maxAttempts - 1) throw const PresetConflict();
+      otherSeasonId = retry.seasonId;
+    }
+  }
+  throw const PresetConflict();
+}
+
 /// Commits `seasons/{id}`, staged `settings/features.seasonPreset`, and any
 /// linked `liturgies/*` writes atomically when total ops fit in
 /// [AdminRepository.maxBatchOps], or chunks `liturgies/*` with a per-document
@@ -546,60 +702,40 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   Map<(String, String), Map<String, dynamic>> liturgyUpdates = const {},
   List<(String, String)> liturgyDeletes = const [],
   Map<(String, String), Map<String, dynamic>> liturgyRollbackUpdates = const {},
+  Duration? featuresReadTimeout,
 }) async {
   final seasonPath = 'seasons/${season.id}';
   final hasLiturgies = liturgyUpdates.isNotEmpty || liturgyDeletes.isNotEmpty;
-  final currentFeatures = (await repo.watchDoc('settings/features').first)?.data;
+  final readTimeout = featuresReadTimeout ??
+      (repo is AdminRepository ? repo.readTimeout : defaultFirestoreOperationTimeout);
+  final currentFeatures = (await withFirestoreReadTimeout(
+    repo.watchDoc('settings/features').first,
+    timeout: readTimeout,
+  ))
+      ?.data;
   final existing = SeasonPreset.fromMap(currentFeatures?['seasonPreset']);
   final ownsPreset = existing?.seasonId == season.id;
   final isUnownedDraft = !season.active && !ownsPreset;
   if (isUnownedDraft && seasonPayload.isEmpty && !hasLiturgies) {
     return (blockedByOtherPreset: false, updatedAt: expectedUpdatedAt, mismatched: false);
   }
-  final expiredOther = season.active ? _expiredOtherSeasonId(existing, season.id, now) : null;
-  final foldLiturgies = _shouldFoldSeasonLiturgies(
-    liturgyUpdates: liturgyUpdates,
-    liturgyDeletes: liturgyDeletes,
-    hasExpiredOther: expiredOther != null,
+  final otherSeasonId = season.active ? _otherPresetSeasonId(existing, season.id) : null;
+  final tx = await _commitWorkspaceTx(
+    repo,
+    (
+      season: season,
+      request: request,
+      seasonPayload: seasonPayload,
+      now: now,
+      liveEnd: liveEnd,
+      expectedExists: expectedExists,
+      expectedUpdatedAt: expectedUpdatedAt,
+      liturgyUpdates: liturgyUpdates,
+      liturgyDeletes: liturgyDeletes,
+      otherSeasonId: otherSeasonId,
+    ),
   );
-  var blocked = false;
-  final preSave = <String, Map<String, dynamic>?>{};
-  final writtenDocs = <String, Map<String, dynamic>>{};
-  await repo.saveDocsFresh(
-    ['settings/features', seasonPath, if (expiredOther != null) 'seasons/$expiredOther'],
-    (cur) {
-      if (isStaleDoc(cur[seasonPath], expectedExists: expectedExists, expectedUpdatedAt: expectedUpdatedAt)) {
-        throw StaleDocumentException(seasonPath);
-      }
-      final f = FeatureSettings.fromMap(cur['settings/features']);
-      final plan = planWorkspaceSave(
-        season,
-        request,
-        WorkspaceSaveContext(
-          seasonPayload: seasonPayload,
-          now: now,
-          existingPreset: f.seasonPreset,
-          seasonTheme: f.occasions.themeForSeason(season.key),
-          liveEnd: liveEnd,
-          sections: {for (final k in Sections.all) k: f.enabled(k)},
-        ),
-      );
-      blocked = plan.blockedByOtherPreset;
-      final docs = Map<String, Map<String, dynamic>>.of(plan.docs);
-      preSave
-        ..clear()
-        ..addAll({for (final e in cur.entries) e.key: e.value == null ? null : Map<String, dynamic>.of(e.value!)});
-      writtenDocs
-        ..clear()
-        ..addAll({for (final e in docs.entries) e.key: Map<String, dynamic>.of(e.value)});
-      if (foldLiturgies) {
-        for (final e in liturgyUpdates.entries) {
-          docs['${e.key.$1}/${e.key.$2}'] = e.value;
-        }
-      }
-      return docs;
-    },
-  );
+  final (:blocked, :foldLiturgies, :preSave, :writtenDocs) = tx;
   if (!foldLiturgies && hasLiturgies) {
     final stamps = await _readCommittedStamps(repo, writtenDocs, preSave);
     if (stamps[seasonPath]?.mismatched == true) {
@@ -666,12 +802,223 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   );
 }
 
+/// Atomically clears `settings/features.seasonPreset` (and restores any
+/// legacy live switches) when [orphanedSeasonId] still owns the preset and
+/// `seasons/$orphanedSeasonId` is missing or soft-deleted. Never writes to
+/// `seasons/$orphanedSeasonId`. Returns `true` when cleared.
+Future<bool> clearOrphanedSeasonPreset(AdminBackend repo, String orphanedSeasonId) async {
+  var cleared = false;
+  final ownerPath = 'seasons/$orphanedSeasonId';
+  await repo.saveDocsFresh(['settings/features', ownerPath], (cur) {
+    final f = FeatureSettings.fromMap(cur['settings/features']);
+    final p = f.seasonPreset;
+    final ownerDoc = cur[ownerPath];
+    if (p == null || p.seasonId != orphanedSeasonId || (ownerDoc != null && !isSoftDeleted(ownerDoc))) {
+      cleared = false;
+      return const {};
+    }
+    final plan = planRestore(
+      p,
+      sections: {for (final k in Sections.all) k: f.enabled(k)},
+      sectionKeys: Sections.all,
+    );
+    cleared = true;
+    return {'settings/features': plan.features};
+  });
+  return cleared;
+}
+
+/// Atomic `settings/features` patch and 10-second Undo rollback payload when
+/// soft-deleting one or more seasons.
+typedef SeasonPresetDeletePatch = ({
+  Map<String, dynamic> restoreFeatures,
+  Map<String, dynamic> rollbackFeatures,
+  String ownerSeasonId,
+});
+
+/// Builds a [SeasonPresetDeletePatch] for [targetSeasonIds], or returns null
+/// when none of [targetSeasonIds] owns the current `seasonPreset`.
+SeasonPresetDeletePatch? buildSeasonPresetDeletePatch(
+  Map<String, dynamic>? rawFeatures,
+  Set<String> targetSeasonIds,
+) {
+  final f = FeatureSettings.fromMap(rawFeatures);
+  final p = f.seasonPreset;
+  if (p == null || !targetSeasonIds.contains(p.seasonId)) return null;
+  final sections = {for (final k in Sections.all) k: f.enabled(k)};
+  final restore = planRestore(p, sections: sections, sectionKeys: Sections.all).features;
+  final rollback = <String, dynamic>{};
+  for (final k in restore.keys) {
+    rollback[k] = _preDeleteFeatureValue(rawFeatures, f, p, k);
+  }
+  return (restoreFeatures: restore, rollbackFeatures: rollback, ownerSeasonId: p.seasonId);
+}
+
+/// Atomically soft-deletes [seasonIds] and clears `settings/features.seasonPreset`
+/// (plus legacy switches) in one `saveDocsFresh` transaction ONLY when
+/// `settings/features.seasonPreset` still names one of [seasonIds]. Returns the
+/// applied [SeasonPresetDeletePatch], or null if no preset was cleared.
+Future<SeasonPresetDeletePatch?> commitSeasonSoftDeleteAtomic(
+  AdminBackend repo,
+  List<String> seasonIds,
+  DateTime deleteNow,
+) async {
+  SeasonPresetDeletePatch? applied;
+  final targetSet = seasonIds.toSet();
+  final paths = ['settings/features', for (final id in seasonIds) 'seasons/$id'];
+  await repo.saveDocsFresh(paths, (cur) {
+    applied = null;
+    final writes = <String, Map<String, dynamic>>{};
+    for (final id in seasonIds) {
+      if (cur['seasons/$id'] != null) writes['seasons/$id'] = {'deletedAt': deleteNow};
+    }
+    final patch = buildSeasonPresetDeletePatch(cur['settings/features'], targetSet);
+    if (patch != null) {
+      applied = patch;
+      writes['settings/features'] = patch.restoreFeatures;
+    }
+    return writes;
+  });
+  return applied;
+}
+
+/// Atomically restores soft-deleted `seasons/$seasonId` and writes back
+/// [patch.rollbackFeatures] to `settings/features` ONLY IF `settings/features`
+/// still matches [patch.restoreFeatures] for every restored key (so a newer
+/// preset or newer feature edits applied during the 10-second Undo window are
+/// never overwritten).
+Future<void> undoSeasonPresetDeleteAtomic(
+  AdminBackend repo,
+  String seasonId,
+  SeasonPresetDeletePatch patch,
+) =>
+    repo.saveDocsFresh(['settings/features', 'seasons/$seasonId'], (cur) {
+      if (cur['seasons/$seasonId'] == null) return const {};
+      final writes = <String, Map<String, dynamic>>{
+        'seasons/$seasonId': {'deletedAt': null},
+      };
+      if (_featureValuesMatchExpected(cur['settings/features'], patch.restoreFeatures)) {
+        writes['settings/features'] = patch.rollbackFeatures;
+      }
+      return writes;
+    });
+
+bool _featureValuesMatchExpected(Map<String, dynamic>? current, Map<String, dynamic> expected) {
+  if (current == null) return false;
+  for (final e in expected.entries) {
+    if (!_sameFeatureValue(current[e.key], e.value)) return false;
+  }
+  return true;
+}
+
+bool _sameFeatureValue(Object? a, Object? b) {
+  if (a is DateTime && b is DateTime) return a.isAtSameMomentAs(b);
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final k in a.keys) {
+      if (!b.containsKey(k) || !_sameFeatureValue(a[k], b[k])) return false;
+    }
+    return true;
+  }
+  return a == b;
+}
+
+dynamic _preDeleteFeatureValue(
+  Map<String, dynamic>? raw,
+  FeatureSettings f,
+  SeasonPreset p,
+  String key,
+) {
+  if (key == 'seasonPreset') return p.toMap();
+  if (raw != null && raw.containsKey(key)) {
+    final v = raw[key];
+    return v is Map ? Map<String, dynamic>.from(v) : v;
+  }
+  return switch (key) {
+    'sections' => {for (final k in Sections.all) k: f.enabled(k)},
+    'heroMotion' => f.heroMotion,
+    'weddingBookingOff' => f.weddingBookingOff,
+    'liveUrl' => f.today.liveUrl,
+    'liveEndsAt' => f.today.liveEndsAt,
+    'theme' => f.theme,
+    _ => null,
+  };
+}
+
+/// Returns [preset] when it points to a season not present in [visibleSeasons]
+/// (and not currently pending-delete or restoring), or null otherwise.
+SeasonPreset? orphanedSeasonPresetFor(
+  SeasonPreset? preset, {
+  required List<AdminDoc> visibleSeasons,
+  required bool Function(String id) isPendingOrRestoring,
+}) {
+  if (preset == null || isPendingOrRestoring(preset.seasonId)) return null;
+  final hasLiveOwner = visibleSeasons.any((d) => d.id == preset.seasonId && !isSoftDeleted(d.data));
+  return hasLiveOwner ? null : preset;
+}
+
+/// Accessible warning banner offering 1-tap cleanup of an orphaned
+/// `settings/features.seasonPreset` whose owning season is deleted or missing.
+class OrphanedSeasonPresetBanner extends StatelessWidget {
+  final bool busy;
+  final VoidCallback? onClear;
+
+  const OrphanedSeasonPresetBanner({super.key, this.busy = false, this.onClear});
+
+  @override
+  Widget build(BuildContext context) {
+    registerAdminStrings();
+    final pal = context.pal;
+    return Container(
+      key: const Key('orphaned-season-preset-banner'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: pal.alert.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: pal.alert),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.warning_amber_rounded, size: 20, color: pal.alert),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  context.tr('seasonOrphanBannerBody'),
+                  style: TextStyle(fontSize: 13, color: pal.alert, fontWeight: FontWeight.w600, height: 1.45),
+                ),
+              ),
+            ],
+          ),
+          if (onClear != null) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FilledButton.tonalIcon(
+                key: const Key('clear-orphaned-season-preset'),
+                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: busy ? null : onClear,
+                icon: const Icon(Icons.restore_rounded, size: 18),
+                label: Text(context.tr('seasonOrphanClearBtn')),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// Restores an applied preset for [seasonId] atomically and returns the
 /// restored season-document fields written to `seasons/$seasonId` (empty when
 /// no matching preset existed).
 Future<Map<String, dynamic>> restoreSeasonWorkspacePreset(AdminBackend repo, String seasonId) async {
   var restoredSeason = const <String, dynamic>{};
-  await repo.saveDocsFresh(['settings/features', 'seasons/$seasonId'], (cur) {
+  final seasonPath = 'seasons/$seasonId';
+  await repo.saveDocsFresh(['settings/features', seasonPath], (cur) {
     final f = FeatureSettings.fromMap(cur['settings/features']);
     final p = f.seasonPreset;
     if (p == null || p.seasonId != seasonId) {
@@ -679,8 +1026,15 @@ Future<Map<String, dynamic>> restoreSeasonWorkspacePreset(AdminBackend repo, Str
       return const {};
     }
     final plan = planRestore(p, sections: {for (final k in Sections.all) k: f.enabled(k)}, sectionKeys: Sections.all);
-    restoredSeason = Map<String, dynamic>.of(plan.season);
-    return plan.docs;
+    final seasonDoc = cur[seasonPath];
+    final docs = Map<String, Map<String, dynamic>>.of(plan.docs);
+    if (seasonDoc == null || isSoftDeleted(seasonDoc)) {
+      docs.remove(seasonPath);
+      restoredSeason = const {};
+    } else {
+      restoredSeason = Map<String, dynamic>.of(plan.season);
+    }
+    return docs;
   });
   return restoredSeason;
 }
@@ -714,6 +1068,56 @@ Future<void> openSeasonWorkspaceSchedule(BuildContext context, AdminBackend repo
       ),
     );
 
+DateTime _floorToMinute(DateTime instant) => instant.subtract(
+      Duration(
+        seconds: instant.second,
+        milliseconds: instant.millisecond,
+        microseconds: instant.microsecond,
+      ),
+    );
+
+/// Computes the initial Cairo instant for [showSeasonWorkspacePreview] so the
+/// simulated clock starts inside `[season.startsAt, season.endsAt)` whenever a
+/// valid minute-precision instant exists in that window.
+DateTime initialSeasonPreviewInstant(Season season, DateTime now) {
+  final cairoNow = CairoTime.fromInstant(now);
+  final simNow = _floorToMinute(cairoNow);
+  final startsAt = season.startsAt != null ? CairoTime.fromInstant(season.startsAt!) : null;
+  final endsAt = season.endsAt != null ? CairoTime.fromInstant(season.endsAt!) : null;
+
+  bool inWindow(DateTime instant) =>
+      (startsAt == null || !instant.isBefore(startsAt)) &&
+      (endsAt == null || instant.isBefore(endsAt));
+
+  if (inWindow(simNow)) return simNow;
+
+  if (startsAt != null) {
+    final startFloor = _floorToMinute(startsAt);
+    final candidate = startFloor.isBefore(startsAt)
+        ? startFloor.add(const Duration(minutes: 1))
+        : startFloor;
+    return inWindow(candidate) ? candidate : startFloor;
+  }
+
+  if (endsAt != null) {
+    final endFloor = _floorToMinute(endsAt);
+    return endFloor.isBefore(endsAt) ? endFloor : endFloor.subtract(const Duration(minutes: 1));
+  }
+
+  return simNow;
+}
+
+FeatureSettings _applyWorkspacePreviewFeatures(
+  FeatureSettings features,
+  Map<String, dynamic>? featuresPatch,
+) {
+  if (featuresPatch == null || !featuresPatch.containsKey('seasonPreset')) return features;
+  final staged = SeasonPreset.fromMap(featuresPatch['seasonPreset']);
+  if (staged == null) return features.withClearedSeasonPreset();
+  final base = featuresPatch.length > 1 ? features.withClearedSeasonPreset() : features;
+  return base.withSeasonPreset(staged);
+}
+
 /// Opens the high-fidelity visitor schedule preview hydrated with the unsaved draft.
 Future<void> showSeasonWorkspacePreview(
   BuildContext context, {
@@ -724,24 +1128,39 @@ Future<void> showSeasonWorkspacePreview(
   required PresetRequest request,
   required DateTime now,
   DateTime? liveEnd,
+  bool existingPresetOrphaned = false,
 }) {
   final cairoNow = CairoTime.fromInstant(now);
   final previewSeason = seasonForcedActive(draftSeason);
+  final initialInstant = initialSeasonPreviewInstant(previewSeason, cairoNow);
   final liturgies = [for (final d in linkedServices) if (!isSoftDeleted(d.data)) Liturgy.fromMap(d.id, d.data)].where((l) => l.visible).toList();
   final seasons = [previewSeason, for (final d in existingSeasons) if (!isSoftDeleted(d.data) && d.id != previewSeason.id) Season.fromMap(d.id, d.data)];
   final plan = planWorkspaceSave(
     previewSeason,
     request,
-    WorkspaceSaveContext(seasonPayload: const {}, now: cairoNow, seasonTheme: features.occasions.themeForSeason(previewSeason.key), liveEnd: liveEnd),
+    WorkspaceSaveContext(
+      seasonPayload: const {},
+      now: cairoNow,
+      existingPreset: features.seasonPreset,
+      existingPresetOrphaned: existingPresetOrphaned,
+      seasonTheme: features.occasions.themeForSeason(previewSeason.key),
+      liveEnd: liveEnd,
+      sections: {for (final k in Sections.all) k: features.enabled(k)},
+    ),
   );
-  final staged = SeasonPreset.fromMap(plan.docs['settings/features']?['seasonPreset']);
-  final previewFeatures = staged == null ? features : features.withSeasonPreset(staged);
+  final previewFeatures = _applyWorkspacePreviewFeatures(features, plan.docs['settings/features']);
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => DeferredDateLocalizationsScope(
-      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: previewFeatures, initialDate: previewSeason.startsAt, now: cairoNow),
+      child: ScheduleDatePreviewSheet(
+        liturgies: liturgies,
+        seasons: seasons,
+        features: previewFeatures,
+        initialInstant: initialInstant,
+        now: cairoNow,
+      ),
     ),
   );
 }

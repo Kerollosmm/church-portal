@@ -15,6 +15,7 @@ import 'package:church_portal/ui/admin/whatsapp_share_sheet.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import 'admin_test_helpers.dart';
 
@@ -513,7 +514,7 @@ void main() {
             child: SeasonProgramPanel(
               seasonKey: 'st_mary_fast',
               startsAt: CairoTime.at(2027, 8, 7),
-              endsAt: CairoTime.at(2027, 8, 21),
+              endsAt: CairoTime.at(2027, 8, 22),
               now: now,
               items: const [],
               onChanged: (_) {},
@@ -536,7 +537,7 @@ void main() {
             child: SeasonProgramPanel(
               seasonKey: 'st_mary_fast',
               startsAt: CairoTime.at(2027, 8, 7),
-              endsAt: CairoTime.at(2027, 8, 21),
+              endsAt: CairoTime.at(2027, 8, 22),
               now: now,
               items: [
                 SeasonPrayerDraft(uid: 'h1', nameAr: 'مخفي', date: CairoTime.at(2027, 8, 7), visible: false),
@@ -575,7 +576,7 @@ void main() {
             child: SeasonProgramPanel(
               seasonKey: 'st_mary_fast',
               startsAt: CairoTime.at(2027, 8, 7),
-              endsAt: CairoTime.at(2027, 8, 21),
+              endsAt: CairoTime.at(2027, 8, 22),
               now: now,
               busy: true,
               items: longItems,
@@ -598,7 +599,7 @@ void main() {
             child: SeasonProgramPanel(
               seasonKey: 'st_mary_fast',
               startsAt: CairoTime.at(2027, 8, 7),
-              endsAt: CairoTime.at(2027, 8, 21),
+              endsAt: CairoTime.at(2027, 8, 22),
               now: now,
               items: longItems,
               onChanged: (_) {},
@@ -1526,6 +1527,56 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('editor-copy-whatsapp')), findsOneWidget);
   });
+
+  testWidgets('CollectionListScreen seasons WhatsApp share anchors non-UTC now on Cairo calendar day',
+      (tester) async {
+    final est = tz.Location(
+      'America/Fixed_EST',
+      [tz.minTime],
+      [0],
+      [const tz.TimeZone(Duration(hours: -5), isDst: false, abbreviation: 'EST')],
+    );
+    // 2027-01-06 17:30 EST (isUtc == false) == 2027-01-07 00:30 Africa/Cairo (EET).
+    final nonUtcAcrossCairoMidnight = tz.TZDateTime(est, 2027, 1, 6, 17, 30);
+    final seasonsDef = adminCollections.firstWhere((c) => c.name == 'seasons');
+    await tester.binding.setSurfaceSize(const Size(1280, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      adminTestApp(
+        locale: const Locale('ar'),
+        CollectionListScreen(
+          repo: _nativityRolloverRepo(),
+          def: seasonsDef,
+          now: () => nonUtcAcrossCairoMidnight,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final shareBtn = find.byKey(const ValueKey('copy-wa-s_nativity'));
+    await tester.ensureVisible(shareBtn);
+    await tester.tap(shareBtn);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('wa-sheet-scope-1')));
+    await tester.pumpAndSettle();
+    final todayPreview = tester.widget<TextField>(find.byKey(const Key('wa-sheet-preview'))).controller!.text;
+    expect(todayPreview, allOf(contains('قداس عيد الميلاد'), isNot(contains('قداس برمون الميلاد'))));
+    expect(find.byKey(const Key('wa-sheet-empty-window')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('wa-sheet-close-btn')));
+    await tester.pumpAndSettle();
+
+    final oldOnlyBtn = find.byKey(const ValueKey('copy-wa-s_paramoun_only'));
+    await tester.ensureVisible(oldOnlyBtn);
+    await tester.tap(oldOnlyBtn);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('wa-sheet-scope-1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('wa-sheet-empty-window')), findsOneWidget);
+  });
 }
 
 AdminDoc _sampleSeasonDoc() => AdminDoc('s1', {
@@ -1544,6 +1595,50 @@ AdminDoc _sampleSeasonLiturgy() => AdminDoc('l_today', {
       'end': '09:00',
       'order': 10,
     });
+
+TestAdminBackend _nativityRolloverRepo() => TestAdminBackend(
+      initialCollections: {
+        'seasons': [
+          AdminDoc('s_nativity', {
+            'key': 'nativity_2027',
+            'nameAr': 'عيد الميلاد المجيد',
+            'startsAt': CairoTime.at(2027, 1, 6).toUtc(),
+            'endsAt': CairoTime.at(2027, 1, 9).toUtc(),
+            'active': true,
+          }),
+          AdminDoc('s_paramoun_only', {
+            'key': 'paramoun_only',
+            'nameAr': 'برمون فقط',
+            'startsAt': CairoTime.at(2027, 1, 6).toUtc(),
+            'endsAt': CairoTime.at(2027, 1, 9).toUtc(),
+            'active': true,
+          }),
+        ],
+        'liturgies': [
+          AdminDoc('l_jan6', {
+            'seasonKey': 'nativity_2027',
+            'nameAr': 'قداس برمون الميلاد',
+            'date': CairoTime.at(2027, 1, 6).toUtc(),
+            'start': '07:00',
+            'order': 1,
+          }),
+          AdminDoc('l_jan7', {
+            'seasonKey': 'nativity_2027',
+            'nameAr': 'قداس عيد الميلاد',
+            'date': CairoTime.at(2027, 1, 7).toUtc(),
+            'start': '08:00',
+            'order': 2,
+          }),
+          AdminDoc('l_old_only', {
+            'seasonKey': 'paramoun_only',
+            'nameAr': 'قداس الأمس فقط',
+            'date': CairoTime.at(2027, 1, 6).toUtc(),
+            'start': '07:00',
+            'order': 1,
+          }),
+        ],
+      },
+    );
 
 class _FlakyLiturgiesBackend extends TestAdminBackend {
   Future<List<AdminDoc>> Function()? liturgiesRead;

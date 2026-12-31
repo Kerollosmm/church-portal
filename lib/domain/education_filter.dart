@@ -116,13 +116,13 @@ List<Meeting> sortEducationMeetings(Iterable<Meeting> meetings) {
 
 EducationFilterResult filterEducationMeetings(
   Iterable<Meeting> activeMeetings, {
-  required int todayWeekday,
+  required int? todayWeekday,
   String selectedFilter = EducationFilterKeys.all,
 }) {
   final sorted = sortEducationMeetings(activeMeetings);
   final available = _availableFiltersFor(sorted, todayWeekday);
   final active = _resolveActiveFilter(selectedFilter, available);
-  final filtered = active == EducationFilterKeys.today
+  final filtered = active == EducationFilterKeys.today && todayWeekday != null
       ? sorted.where((m) => m.weekday == todayWeekday).toList()
       : sorted;
   final sections = _EducationSectionBuilder(filtered, active).build();
@@ -145,14 +145,14 @@ int _compareMeetings(Meeting a, Meeting b) {
   return orderCmp != 0 ? orderCmp : a.start.compareTo(b.start);
 }
 
-List<String> _availableFiltersFor(List<Meeting> sorted, int todayWeekday) {
+List<String> _availableFiltersFor(List<Meeting> sorted, int? todayWeekday) {
   final filters = <String>[];
   for (final group in educationStageGroups) {
     if (sorted.any((m) => group.stages.contains(m.stage))) {
       filters.add(group.key);
     }
   }
-  if (sorted.any((m) => m.weekday == todayWeekday)) {
+  if (todayWeekday != null && sorted.any((m) => m.weekday == todayWeekday)) {
     filters.add(EducationFilterKeys.today);
   }
   return filters;

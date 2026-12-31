@@ -614,11 +614,13 @@ class _AdminWhatsAppShareSheetState extends State<AdminWhatsAppShareSheet> {
   Widget build(BuildContext context) {
     final text = _controller.text.trim();
     final check = checkWhatsAppShareUri(text);
+    final header = widget.seasonHeader;
     final windowEmpty = widget.isSeasonProgram &&
         selectSeasonProgramDrafts(
           widget.seasonItems!,
           upcomingDays: _upcomingDays,
           now: widget.now,
+          window: header == null ? null : SeasonDateWindow(startsAt: header.startsAt, endsAt: header.endsAt),
         ).isEmpty;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 

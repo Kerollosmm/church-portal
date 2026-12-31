@@ -5,6 +5,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/season_schedule_templates.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 void main() {
   group('appendWhatsAppAttribution', () {
@@ -660,6 +661,197 @@ void main() {
         longCheck.encodedLength,
       );
     });
+
+    test('scopes multi-year holy_week drafts to header [startsAt, endsAt) in full-season and upcoming-days modes', () {
+      final hw27Header = SeasonWhatsAppHeader(
+        nameAr: 'أسبوع الآلام 2027',
+        startsAt: CairoTime.at(2027, 4, 24),
+        endsAt: CairoTime.at(2027, 5, 2),
+      );
+      final mixedDrafts = [
+        SeasonPrayerDraft(uid: 'hw26_palm', nameAr: 'أحد الشعانين 2026', date: CairoTime.at(2026, 4, 5), start: '07:00', order: 10),
+        SeasonPrayerDraft(uid: 'hw27_laz', nameAr: 'سبت لعازر 2027', date: CairoTime.at(2027, 4, 24), start: '07:00', order: 20),
+        SeasonPrayerDraft(uid: 'hw27_easter', nameAr: 'قداس عيد القيامة 2027', date: CairoTime.at(2027, 5, 1), start: '19:00', order: 30),
+        SeasonPrayerDraft(uid: 'hw27_after', nameAr: 'شم النسيم خارج النافذة', date: CairoTime.at(2027, 5, 2), start: '08:00', order: 40),
+        const SeasonPrayerDraft(uid: 'hw_undated', nameAr: 'تسبحة البصخة الأسبوعية', weekday: 6, start: '18:00', order: 50),
+      ];
+
+      final fullMsg = formatSeasonProgramWhatsAppMessage(
+        header: hw27Header,
+        items: mixedDrafts,
+        features: const FeatureSettings(),
+        now: CairoTime.at(2027, 4, 24),
+      );
+      expect(
+        fullMsg,
+        allOf(
+          contains('سبت لعازر 2027'),
+          contains('قداس عيد القيامة 2027'),
+          contains('تسبحة البصخة الأسبوعية'),
+          isNot(contains('أحد الشعانين 2026')),
+          isNot(contains('شم النسيم خارج النافذة')),
+        ),
+      );
+
+      final upcomingMsg = formatSeasonProgramWhatsAppMessage(
+        header: hw27Header,
+        items: mixedDrafts,
+        features: const FeatureSettings(),
+        upcomingDays: 3,
+        now: CairoTime.at(2027, 4, 24),
+      );
+      expect(
+        upcomingMsg,
+        allOf(
+          contains('سبت لعازر 2027'),
+          contains('تسبحة البصخة الأسبوعية'),
+          isNot(contains('أحد الشعانين 2026')),
+          isNot(contains('قداس عيد القيامة 2027')),
+        ),
+      );
+
+      // Unbounded season (null startsAt and endsAt) preserves all visible drafts.
+      final unbounded = selectSeasonProgramDrafts(
+        mixedDrafts,
+        window: const SeasonDateWindow(),
+      );
+      expect(unbounded.map((d) => d.uid).toList(), hasLength(5));
+    });
+
+    test('anchors non-UTC, UTC, and Cairo instants on Africa/Cairo day across 1/3/7-day windows', () {
+      final est = tz.Location(
+        'America/Fixed_EST',
+        [tz.minTime],
+        [0],
+        [const tz.TimeZone(Duration(hours: -5), isDst: false, abbreviation: 'EST')],
+      );
+      // 2027-01-06 22:30 UTC == 2027-01-06 17:30 EST == 2027-01-07 00:30 EET (Nativity Feast).
+      final nativityHeader = SeasonWhatsAppHeader(
+        nameAr: 'عيد الميلاد المجيد',
+        startsAt: CairoTime.at(2027, 1, 6),
+        endsAt: CairoTime.at(2027, 1, 16),
+      );
+      final nativityDrafts = [
+        SeasonPrayerDraft(uid: 'jan6', nameAr: 'قداس برمون الميلاد', date: DateTime(2027, 1, 6), start: '07:00', order: 1),
+        SeasonPrayerDraft(uid: 'jan7', nameAr: 'قداس عيد الميلاد', date: DateTime(2027, 1, 7), start: '08:00', order: 2),
+        SeasonPrayerDraft(uid: 'jan9', nameAr: 'قداس اليوم الثالث', date: DateTime(2027, 1, 9), start: '08:00', order: 3),
+        SeasonPrayerDraft(uid: 'jan13', nameAr: 'قداس اليوم السابع', date: DateTime(2027, 1, 13), start: '08:00', order: 4),
+        SeasonPrayerDraft(uid: 'jan14', nameAr: 'قداس اليوم الثامن', date: DateTime(2027, 1, 14), start: '08:00', order: 5),
+      ];
+      final equivalents = <DateTime>[
+        tz.TZDateTime(est, 2027, 1, 6, 17, 30),
+        DateTime.utc(2027, 1, 6, 22, 30).toLocal(),
+        DateTime.utc(2027, 1, 6, 22, 30),
+        CairoTime.at(2027, 1, 7, 30),
+      ];
+      final expectedByDays = {
+        1: ['jan7'],
+        3: ['jan7', 'jan9'],
+        7: ['jan7', 'jan9', 'jan13'],
+      };
+
+      for (final entry in expectedByDays.entries) {
+        final baselineMsg = formatSeasonProgramWhatsAppMessage(
+          header: nativityHeader,
+          items: nativityDrafts,
+          features: const FeatureSettings(),
+          upcomingDays: entry.key,
+          now: CairoTime.at(2027, 1, 7, 30),
+        );
+        final selectedIds = [
+          for (final instant in equivalents)
+            selectSeasonProgramDrafts(nativityDrafts, upcomingDays: entry.key, now: instant).map((d) => d.uid).toList(),
+        ];
+        final messages = [
+          for (final instant in equivalents)
+            formatSeasonProgramWhatsAppMessage(
+              header: nativityHeader,
+              items: nativityDrafts,
+              features: const FeatureSettings(),
+              upcomingDays: entry.key,
+              now: instant,
+            ),
+        ];
+        expect(selectedIds, everyElement(equals(entry.value)));
+        expect(messages, everyElement(equals(baselineMsg)));
+      }
+
+      // Summer EEST (+03:00) crossing: 2027-08-06 21:30 UTC == 2027-08-07 00:30 EEST.
+      final eestNonCairo = tz.TZDateTime(est, 2027, 8, 6, 16, 30);
+      final eestSelected = selectSeasonProgramDrafts(drafts, upcomingDays: 1, now: eestNonCairo);
+      expect(eestSelected.map((d) => d.uid).toList(), ['d1_early', 'd1_late']);
+    });
+
+    test('selectSeasonProgramDrafts defaults to CairoTime.now() deterministically when now is omitted', () {
+      final items = [
+        SeasonPrayerDraft(uid: 'jan6', nameAr: 'قداس برمون الميلاد', date: DateTime(2027, 1, 6), start: '07:00', order: 1),
+        SeasonPrayerDraft(uid: 'jan7', nameAr: 'قداس عيد الميلاد', date: DateTime(2027, 1, 7), start: '08:00', order: 2),
+      ];
+      // Step across Cairo midnight (22:00 UTC in EET): Jan 6 23:59 EET -> Jan 7 00:01 EET.
+      var clock = DateTime.utc(2027, 1, 6, 21, 59);
+      CairoTime.withClock(() => clock, () {
+        final beforeOmitted = selectSeasonProgramDrafts(items, upcomingDays: 1).map((d) => d.uid).toList();
+        final beforeExplicit = selectSeasonProgramDrafts(items, upcomingDays: 1, now: CairoTime.now()).map((d) => d.uid).toList();
+        clock = DateTime.utc(2027, 1, 6, 22, 1);
+        final afterOmitted = selectSeasonProgramDrafts(items, upcomingDays: 1).map((d) => d.uid).toList();
+        final afterExplicit = selectSeasonProgramDrafts(items, upcomingDays: 1, now: CairoTime.now()).map((d) => d.uid).toList();
+        expect([beforeOmitted, beforeExplicit], [['jan6'], ['jan6']]);
+        expect([afterOmitted, afterExplicit], [['jan7'], ['jan7']]);
+      });
+    });
+
+    test('selectSeasonProgramDrafts & formatSeasonProgramWhatsAppMessage suppress sample drafts when visible real drafts exist (ADR-045)', () {
+      final header = SeasonWhatsAppHeader(
+        nameAr: 'أسبوع الآلام 2027',
+        startsAt: CairoTime.at(2027, 4, 24),
+        endsAt: CairoTime.at(2027, 5, 2),
+      );
+      final mixed = [
+        const SeasonPrayerDraft(uid: 's1', nameAr: 'بصخة تجريبية', weekday: 6, start: '18:00', end: '21:00', sample: true, order: 10),
+        SeasonPrayerDraft(uid: 'r1', nameAr: 'قداس عيد القيامة الحقيقي', date: CairoTime.at(2027, 5, 1), start: '19:00', end: '23:00', order: 20),
+      ];
+      final fullMsg = formatSeasonProgramWhatsAppMessage(
+        header: header,
+        items: mixed,
+        features: const FeatureSettings(),
+        now: CairoTime.at(2027, 4, 24),
+      );
+      final upcomingOnly = selectSeasonProgramDrafts(
+        mixed,
+        upcomingDays: 3,
+        now: CairoTime.at(2027, 4, 24),
+        window: SeasonDateWindow(startsAt: header.startsAt, endsAt: header.endsAt),
+      );
+      expect(
+        fullMsg,
+        allOf(contains('قداس عيد القيامة الحقيقي'), isNot(contains('بصخة تجريبية'))),
+      );
+      expect(upcomingOnly, isEmpty);
+    });
+
+    test('selectSeasonProgramDrafts keeps sample drafts when no visible in-window real drafts exist', () {
+      final window = SeasonDateWindow(startsAt: CairoTime.at(2027, 4, 24), endsAt: CairoTime.at(2027, 5, 2));
+      const sampleDraft = SeasonPrayerDraft(uid: 's1', nameAr: 'بصخة تجريبية', weekday: 6, start: '18:00', sample: true, order: 10);
+      final hiddenReal = SeasonPrayerDraft(uid: 'r_hid', nameAr: 'قداس مخفي', date: CairoTime.at(2027, 4, 24), start: '07:00', visible: false, order: 20);
+      final priorYearReal = SeasonPrayerDraft(uid: 'r_old', nameAr: 'قداس العام الماضي', date: CairoTime.at(2026, 4, 5), start: '07:00', order: 30);
+
+      final samplesOnly = selectSeasonProgramDrafts([sampleDraft], window: window);
+      final withHiddenReal = selectSeasonProgramDrafts([sampleDraft, hiddenReal], window: window);
+      final withOutOfWindowReal = selectSeasonProgramDrafts([sampleDraft, priorYearReal], window: window);
+
+      expect(
+        [
+          samplesOnly.map((d) => d.uid).toList(),
+          withHiddenReal.map((d) => d.uid).toList(),
+          withOutOfWindowReal.map((d) => d.uid).toList(),
+        ],
+        [
+          ['s1'],
+          ['s1'],
+          ['s1'],
+        ],
+      );
+    });
   });
 
   group('adminFreshnessOf & sectionFreshnessOf', () {
@@ -698,5 +890,46 @@ void main() {
       expect(staleSec.latestUpdatedAt, dOld);
       expect(staleSec.freshness, AdminFreshness.stale);
     });
+  });
+
+  test('selectSeasonProgramDrafts ignores out-of-window or invalid-start real drafts when suppressing samples', () {
+    final window = SeasonDateWindow(
+      startsAt: CairoTime.at(2026, 4, 24, 18 * 60),
+      endsAt: CairoTime.at(2026, 4, 25),
+    );
+    final earlyReal = SeasonPrayerDraft(
+      uid: 'u1',
+      docId: 'real-early',
+      date: CairoTime.at(2026, 4, 24),
+      start: '07:00',
+      nameAr: 'قداس صباحي',
+      sample: false,
+      visible: true,
+    );
+    final invalidStartReal = SeasonPrayerDraft(
+      uid: 'u2',
+      docId: 'real-bad-time',
+      date: CairoTime.at(2026, 4, 24),
+      start: '',
+      nameAr: 'بلا موعد',
+      sample: false,
+      visible: true,
+    );
+    final eveningSample = SeasonPrayerDraft(
+      uid: 'u3',
+      docId: 'sample-evening',
+      date: CairoTime.at(2026, 4, 24),
+      start: '19:00',
+      nameAr: 'عشية نموذجية',
+      sample: true,
+      visible: true,
+    );
+
+    final selected = selectSeasonProgramDrafts(
+      [earlyReal, invalidStartReal, eveningSample],
+      window: window,
+      now: CairoTime.at(2026, 4, 24, 18 * 60),
+    );
+    expect(selected.map((d) => d.docId), contains('sample-evening'));
   });
 }

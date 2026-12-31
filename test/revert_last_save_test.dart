@@ -334,6 +334,7 @@ class _RevisionAdminBackend extends AdminBackend {
     required DateTime? expectedDocUpdatedAt,
     required DateTime? expectedRevSavedAt,
     required AdminRevision? Function(Map<String, dynamic> preRevertDoc, AdminRevision currentRev) buildSwappedRevision,
+    RevertExtraPlan? extraPlan,
   }) async {
     if (docWriteChunks.isEmpty) {
       throw StateError('revertWithRevision requires at least one write chunk');
@@ -353,11 +354,28 @@ class _RevisionAdminBackend extends AdminBackend {
     if (beforeRevertCommit != null) {
       await beforeRevertCommit!();
     }
+    var projectedDoc = Map<String, dynamic>.from(preRevertDoc);
+    for (final chunk in docWriteChunks) {
+      projectedDoc = applyRevisionWriteChunk(projectedDoc, chunk);
+    }
+    Map<String, Map<String, dynamic>> extraWrites = const {};
+    if (extraPlan != null) {
+      final extraDocs = <String, Map<String, dynamic>?>{
+        for (final path in extraPlan.readPaths)
+          path: docs[path] == null ? null : Map<String, dynamic>.from(docs[path]!),
+      };
+      extraWrites = extraPlan.buildWrites(Map<String, dynamic>.from(projectedDoc), extraDocs);
+    }
     for (final chunk in docWriteChunks) {
       if (revision.collection == 'settings') {
         await saveDoc(revision.docPath, chunk);
       } else {
         await save(revision.collection, revision.docId, chunk);
+      }
+    }
+    for (final e in extraWrites.entries) {
+      if (e.value.isNotEmpty) {
+        await saveDoc(e.key, e.value);
       }
     }
     final swapped = buildSwappedRevision(preRevertDoc, curRev);

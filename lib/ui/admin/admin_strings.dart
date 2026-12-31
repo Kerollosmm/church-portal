@@ -1126,6 +1126,10 @@ const Map<String, List<String>> adminStrings = {
   ],
   'seasonKeyChangeMoveBtn': ['نقل الخدمات وحفظ', 'Move services & save'],
   'seasonKeyChangeKeepBtn': ['حفظ بدون نقل', 'Save without moving'],
+  'spRekeyKeepBanner': [
+    'ستبقى صلوات «{old}» دون تعديل تحت نوعها القديم. أي تعديلات أو صلوات جديدة هنا تُحفظ لموسم «{new}».',
+    'Prayers under "{old}" remain untouched. Edits and new prayers here apply to "{new}".',
+  ],
   'alertNoEndWarning': [
     'تنبيه: هذا التنويه مُفعّل بدون تاريخ انتهاء، وسيبقى ظاهرًا حتى توقفه يدويًا.',
     'Warning: this active alert has no end date and will stay visible until turned off manually.',

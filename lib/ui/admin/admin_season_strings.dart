@@ -1,6 +1,25 @@
 /// Admin-only Season Workspace, prayer programme, and guardrail localization
 /// strings kept in a dedicated file (Golden Rule 12) so `admin_strings.dart`
 /// stays comfortably under CodeScene's declaration-line threshold.
+///
+/// Season lifecycle behaviors covered by these strings:
+/// - **Delete & 10-second Undo**: Soft-deleting or permanently deleting a
+///   season atomically clears its owned site-wide `settings/features.seasonPreset`
+///   (and restores legacy switches); tapping Undo restores both the season and
+///   its preset.
+/// - **Orphaned preset cleanup**: When `settings/features.seasonPreset` points
+///   to a missing or soft-deleted season, admins see an orphan warning banner
+///   with a one-tap «مسح التجهيز اليتيم» ("Clear orphaned preset") action, and
+///   Visitor Preview honors the confirmed orphan status.
+/// - **Revision revert sync**: Reverting a season revision clears or re-syncs
+///   its site-wide preset dates/options to match the restored revision.
+/// - **Season-type rekey (Keep old services)**: Choosing to keep old services
+///   after changing a season's type leaves the old key's services untouched and
+///   binds the editor's programme baseline/rollback to the new season key.
+/// - **Search pause alignment**: Public site search hides regular weekly
+///   liturgies while an active `replacesRegular` season (or `replaceRegular`
+///   preset) is running, and hides meetings during Holy Week or an active
+///   `hideMeetings` preset.
 const Map<String, List<String>> adminSeasonStrings = {
   'selectSeasonType': ['اختر نوع الموسم', 'Select season type'],
   'seasonTypeRequired': ['يرجى اختيار نوع الموسم', 'Please select a season type'],
@@ -69,6 +88,38 @@ const Map<String, List<String>> adminSeasonStrings = {
   'wsOtherPresetWarn': [
     'يوجد تجهيز نشط لموسم آخر حاليًا؛ سيُحفظ هذا الموسم دون تغيير التجهيز النشط.',
     'Another season already has an active preset; this season will be saved without overwriting it.',
+  ],
+  'revertSeasonPresetClearNote': [
+    'ملاحظة: سيتم أيضًا مسح تجهيز الموسم وإعدادات الموقع العامة المرتبطة به.',
+    'Note: this will also clear this season\'s site-wide preset overrides.',
+  ],
+  'revertSeasonPresetSyncNote': [
+    'ملاحظة: ستتم أيضًا مزامنة تجهيز الموسم ومواعيده مع القيم المستعادة.',
+    'Note: this season\'s site-wide preset window and options will also sync to the reverted values.',
+  ],
+  'seasonDeletePresetConfirm': [
+    'حذف الموسم «{n}» سيمسح أيضًا إعدادات الموقع العامة المرتبطة به (إخفاء الاجتماعات، إيقاف حجز الأفراح، تهدئة الواجهة، الثيم، ورابط البث المباشر) ويعيدها للوضع العادي. يمكنك التراجع خلال 10 ثوانٍ.',
+    'Deleting "{n}" will also clear its active or staged site-wide overrides (meetings, wedding bookings, calm hero, theme, and live-stream URL) and restore normal settings. You can undo within 10 seconds.',
+  ],
+  'seasonBulkDeletePresetWarn': [
+    'أحد المواسم المحددة يملك تجهيزًا نشطًا أو مجدولًا؛ سيتم مسح إعدادات الموقع العامة المرتبطة به (الاجتماعات، حجز الأفراح، تهدئة الواجهة، الثيم، والبث المباشر) وإعادتها للوضع العادي تلقائيًا.',
+    'One of the selected seasons owns an active or staged preset; its site-wide overrides (meetings, wedding bookings, calm hero, theme, and live stream) will be cleared automatically.',
+  ],
+  'seasonPermanentDeletePresetWarn': [
+    'هذا الموسم المحذوف ما زال يملك تجهيزًا مرتبطًا بإعدادات الموقع العامة؛ سيُمسح هذا التجهيز تلقائيًا عند الحذف النهائي.',
+    'This trashed season still owns a site-wide preset; the preset will be cleared automatically upon permanent deletion.',
+  ],
+  'seasonOrphanBannerBody': [
+    'توجد إعدادات موسمية عامة مرتبطة بموسم محذوف أو غير موجود؛ امسح التجهيز اليتيم لاستعادة الوضع العادي فورًا.',
+    'Site-wide seasonal overrides still reference a deleted or missing season. Clear the orphaned preset to restore normal settings immediately.',
+  ],
+  'seasonOrphanClearBtn': [
+    'مسح التجهيز اليتيم',
+    'Clear orphaned preset',
+  ],
+  'seasonOrphanCleared': [
+    'تم مسح التجهيز اليتيم واسترجاع الإعدادات العامة.',
+    'Orphaned preset cleared and site-wide settings restored.',
   ],
   'wsScheduleEntry': ['صلوات وعظات الموسم ({n})', 'Seasonal prayers & sermons ({n})'],
   'wsManageSchedule': ['إدارة صلوات الموسم', 'Manage seasonal prayers'],

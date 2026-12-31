@@ -325,6 +325,7 @@ class _TimeoutWidgetBackend extends AdminBackend {
     required DateTime? expectedDocUpdatedAt,
     required DateTime? expectedRevSavedAt,
     required AdminRevision? Function(Map<String, dynamic> preRevertDoc, AdminRevision currentRev) buildSwappedRevision,
+    RevertExtraPlan? extraPlan,
   }) async {
     if (failRevert) throw TimeoutException('revert timed out');
     return super.revertWithRevision(
@@ -334,6 +335,7 @@ class _TimeoutWidgetBackend extends AdminBackend {
       expectedDocUpdatedAt: expectedDocUpdatedAt,
       expectedRevSavedAt: expectedRevSavedAt,
       buildSwappedRevision: buildSwappedRevision,
+      extraPlan: extraPlan,
     );
   }
 

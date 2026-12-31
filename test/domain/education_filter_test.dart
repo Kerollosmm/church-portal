@@ -64,6 +64,10 @@ void _registerFilterTests() {
     'keeps custom stages under otherStages for all and today, hides for specific group',
     _testCustomStages,
   );
+  test(
+    'omits today chip, falls back to all, and ignores null weekdays when todayWeekday is null',
+    _testNullTodayWeekday,
+  );
 }
 
 void _testAvailableChips() {
@@ -179,6 +183,20 @@ void _testCustomStages() {
     selectedFilter: 'sundaySchool',
   );
   expect(groupRes.sections.map((s) => s.key).toList(), ['sundaySchool']);
+}
+
+void _testNullTodayWeekday() {
+  const withUndated = [
+    ..._sampleMeetings,
+    Meeting(id: 'u1', stage: 'youth', nameAr: 'بدون يوم', nameEn: 'Undated', start: '18:00'),
+  ];
+  final res = filterEducationMeetings(
+    withUndated,
+    todayWeekday: null,
+    selectedFilter: EducationFilterKeys.today,
+  );
+  expect(res.availableFilters, ['sundaySchool', 'youthGraduates', 'specialMeetings']);
+  expect((res.activeFilter, res.sections.expand((s) => s.meetings).length), (EducationFilterKeys.all, withUndated.length));
 }
 
 void _registerValidityTests() {

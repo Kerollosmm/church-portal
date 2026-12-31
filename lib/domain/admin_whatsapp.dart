@@ -319,20 +319,47 @@ int _compareSeasonDrafts((int, SeasonPrayerDraft) a, (int, SeasonPrayerDraft) b)
   return orderCmp != 0 ? orderCmp : a.$1.compareTo(b.$1);
 }
 
-/// Filters hidden entries (`visible == false`), optionally restricts to
-/// [upcomingDays] starting on [now]'s Cairo calendar date (`1` = today,
-/// `3` = today + next 2 days, `7` = next 7 days), and orders entries
-/// chronologically by date/weekday and start time.
+bool _isEligibleRealDraft(SeasonPrayerDraft item, SeasonDateWindow? window) {
+  if (item.sample || !item.visible) return false;
+  final startMinutes = parseHm(normalizeSeasonHm(item.start));
+  if (startMinutes == null) return false;
+  if (window == null) return true;
+  if (!isSeasonDraftInWindow(item, window.startsAt, window.endsAt)) return false;
+  if (item.date == null) return true;
+  final cal = CairoTime.calendarDate(item.date!);
+  final startInstant = CairoTime.at(cal.year, cal.month, cal.day, startMinutes);
+  final startsAt = window.startsAt == null ? null : CairoTime.fromInstant(window.startsAt!);
+  final endsAt = window.endsAt == null ? null : CairoTime.fromInstant(window.endsAt!);
+  if (startsAt != null && startInstant.isBefore(startsAt)) return false;
+  if (endsAt != null && !startInstant.isBefore(endsAt)) return false;
+  return true;
+}
+
+bool _hasVisibleRealDraft(List<SeasonPrayerDraft> items, SeasonDateWindow? window) =>
+    items.any((item) => _isEligibleRealDraft(item, window));
+
+/// Filters hidden entries (`visible == false`), suppresses `sample: true`
+/// seed drafts whenever a visible real (non-sample) draft exists in [window]
+/// (ADR-045), optionally restricts dated entries to [window] (`[startsAt, endsAt)`
+/// in Cairo time) and/or to [upcomingDays] starting on [now]'s Cairo calendar
+/// date (`1` = today, `3` = today + next 2 days, `7` = next 7 days), and orders
+/// entries chronologically by date/weekday and start time.
 List<SeasonPrayerDraft> selectSeasonProgramDrafts(
   List<SeasonPrayerDraft> items, {
   int? upcomingDays,
   DateTime? now,
+  SeasonDateWindow? window,
 }) {
-  final todayCairo = CairoTime.calendarDate(now ?? CairoTime.now());
+  final nowCairo = now == null ? CairoTime.now() : CairoTime.fromInstant(now);
+  final todayCairo = DateTime(nowCairo.year, nowCairo.month, nowCairo.day);
+  final suppressSamples = _hasVisibleRealDraft(items, window);
   final indexed = <(int, SeasonPrayerDraft)>[];
   for (var i = 0; i < items.length; i++) {
     final item = items[i];
-    if (!item.visible) continue;
+    if (!item.visible || (suppressSamples && item.sample)) continue;
+    if (window != null && !isSeasonDraftInWindow(item, window.startsAt, window.endsAt)) {
+      continue;
+    }
     if (upcomingDays != null && upcomingDays > 0 && !_inDayWindow(item, todayCairo, upcomingDays)) {
       continue;
     }
@@ -394,7 +421,12 @@ String formatSeasonProgramWhatsAppMessage({
   final range = _seasonDateRange(header.startsAt, header.endsAt, arabic: arabic);
   final summary = _pickText(headerMap, 'summaryAr', 'summaryEn', arabic: arabic);
   final headerProgram = _speakerTopicFromMap(headerMap, arabic: arabic);
-  final selected = selectSeasonProgramDrafts(items, upcomingDays: upcomingDays, now: now);
+  final selected = selectSeasonProgramDrafts(
+    items,
+    upcomingDays: upcomingDays,
+    now: now,
+    window: SeasonDateWindow(startsAt: header.startsAt, endsAt: header.endsAt),
+  );
   final entries = [
     for (final d in selected) _formatSeasonDraftEntry(d, arabic: arabic),
   ].where((e) => e.isNotEmpty).join('\n');

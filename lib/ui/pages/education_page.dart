@@ -106,7 +106,7 @@ class _EducationPageState extends ConsumerState<EducationPage> {
         ]),
       );
 
-  Widget _buildTimelineRow(List<Meeting> meetings, int i, int todayWeekday) => HighlightTarget(
+  Widget _buildTimelineRow(List<Meeting> meetings, int i, int? todayWeekday) => HighlightTarget(
         highlighted: widget.highlightId != null && widget.highlightId == meetings[i].id,
         child: _TimelineItem(
           meeting: meetings[i],
@@ -118,7 +118,7 @@ class _EducationPageState extends ConsumerState<EducationPage> {
   List<Widget> _buildSectionSlivers(
     BuildContext context,
     EducationSection section, {
-    required int todayWeekday,
+    required int? todayWeekday,
     required double maxWidth,
     required bool eager,
   }) {
@@ -181,6 +181,7 @@ class _EducationPageState extends ConsumerState<EducationPage> {
   List<Meeting>? _lastMeetings;
   DateTime? _lastCairoDate;
   String? _lastFilterKey;
+  int? _lastTodayWeekday;
   bool _lastHasCurrentMeetings = false;
   EducationFilterResult? _lastFilterResult;
 
@@ -188,13 +189,17 @@ class _EducationPageState extends ConsumerState<EducationPage> {
     List<Meeting> list,
     DateTime cairoDate,
     DateTime cairoNow,
-    int todayWeekday,
+    int? todayWeekday,
   ) {
-    if (!identical(list, _lastMeetings) || _lastCairoDate != cairoDate || _lastFilterKey != _filter) {
+    if (!identical(list, _lastMeetings) ||
+        _lastCairoDate != cairoDate ||
+        _lastFilterKey != _filter ||
+        _lastTodayWeekday != todayWeekday) {
       final current = list.where((m) => isMeetingCurrent(m, cairoNow)).toList();
       _lastMeetings = list;
       _lastCairoDate = cairoDate;
       _lastFilterKey = _filter;
+      _lastTodayWeekday = todayWeekday;
       _lastHasCurrentMeetings = current.isNotEmpty;
       _lastFilterResult = filterEducationMeetings(
         current,
@@ -211,14 +216,14 @@ class _EducationPageState extends ConsumerState<EducationPage> {
     final cairoNow = CairoTime.fromInstant(cairoDate);
     final meetingsAsync = ref.watch(meetingsProvider);
     final meetings = meetingsAsync.value;
-    // FR-E-03: meetings held today (Cairo calendar) get a "Today" badge.
-    final todayWeekday = cairoNow.weekday;
+    final holyWeek = isHolyWeekDate(cairoNow);
+    // FR-E-03: meetings held today (Cairo calendar) get a "Today" badge, except during Holy Week when meetings pause.
+    final int? todayWeekday = holyWeek ? null : cairoNow.weekday;
     final eager = (widget.highlightId ?? '').isNotEmpty;
     final computed = meetings != null ? _memoizedEducation(meetings, cairoDate, cairoNow, todayWeekday) : null;
     final linked = computed != null && !computed.hasCurrent
         ? linkedBuiltInState(ref, BuiltInSections.meetings)
         : (waiting: false, hasPages: false);
-    final holyWeek = isHolyWeekDate(cairoNow);
     return PageBody(
       eager: eager,
       header: CustomizablePageHeader(
@@ -261,8 +266,8 @@ class _TimelineItem extends StatelessWidget {
   final Meeting meeting;
   final bool isLast;
 
-  /// ISO weekday (1-7) of "today" in Cairo.
-  final int todayWeekday;
+  /// ISO weekday (1-7) of "today" in Cairo, or null when meetings are paused (Holy Week).
+  final int? todayWeekday;
   const _TimelineItem({required this.meeting, required this.isLast, required this.todayWeekday});
 
   @override
@@ -300,8 +305,8 @@ class _TimelineItem extends StatelessWidget {
 class _MeetingCard extends ConsumerWidget {
   final Meeting meeting;
 
-  /// ISO weekday (1-7) of "today" in Cairo.
-  final int todayWeekday;
+  /// ISO weekday (1-7) of "today" in Cairo, or null when meetings are paused (Holy Week).
+  final int? todayWeekday;
   const _MeetingCard({required this.meeting, required this.todayWeekday});
 
   @override
@@ -364,7 +369,7 @@ class _MeetingCard extends ConsumerWidget {
               // to the next line on narrow screens instead of overflowing.
               Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (label != null) Pill(context.pick(label[0], label[1]), color: context.pal.primary),
-                if (m.weekday == todayWeekday) Pill(context.tr('today'), icon: Icons.today_rounded),
+                if (todayWeekday != null && m.weekday == todayWeekday) Pill(context.tr('today'), icon: Icons.today_rounded),
               ]),
               const SizedBox(height: Space.s),
               Row(children: [

@@ -139,6 +139,16 @@ typedef RevertResult = ({
   AdminRevision? swappedRevision,
 });
 
+/// Additional documents to read and conditionally write inside the final
+/// atomic transaction of [AdminBackend.revertWithRevision].
+typedef RevertExtraPlan = ({
+  List<String> readPaths,
+  Map<String, Map<String, dynamic>> Function(
+    Map<String, dynamic> revertedDoc,
+    Map<String, Map<String, dynamic>?> extraDocs,
+  ) buildWrites,
+});
+
 /// Result of a batched optimistic save (`AdminBackend.saveFreshWithRevision`).
 typedef SaveFreshResult = ({
   DateTime? updatedAt,
@@ -352,6 +362,7 @@ abstract class AdminBackend {
     required DateTime? expectedDocUpdatedAt,
     required DateTime? expectedRevSavedAt,
     required AdminRevision? Function(Map<String, dynamic> preRevertDoc, AdminRevision currentRev) buildSwappedRevision,
+    RevertExtraPlan? extraPlan,
   }) async {
     if (docWriteChunks.isEmpty) {
       throw StateError('revertWithRevision requires at least one write chunk');
@@ -367,6 +378,15 @@ abstract class AdminBackend {
         ? reconstructPreRevertDoc(currentDocData, revision)
         : currentDocData;
     final revertedDoc = applyRevisionPatch(preRevertDoc, revision);
+    if (extraPlan != null) {
+      final extraDocs = <String, Map<String, dynamic>?>{
+        for (final path in extraPlan.readPaths) path: (await watchDoc(path).first)?.data,
+      };
+      final extraWrites = extraPlan.buildWrites(revertedDoc, extraDocs);
+      if (extraWrites.isNotEmpty) {
+        await saveDocs(extraWrites);
+      }
+    }
     final swapped = buildSwappedRevision(preRevertDoc, revision);
     AdminRevision? savedRev;
     if (swapped != null) {
@@ -1081,6 +1101,7 @@ class AdminRepository implements AdminBackend {
     required DateTime? expectedDocUpdatedAt,
     required DateTime? expectedRevSavedAt,
     required AdminRevision? Function(Map<String, dynamic> preRevertDoc, AdminRevision currentRev) buildSwappedRevision,
+    RevertExtraPlan? extraPlan,
   }) async {
     if (docWriteChunks.isEmpty) {
       throw StateError('revertWithRevision requires at least one write chunk');
@@ -1108,6 +1129,14 @@ class AdminRepository implements AdminBackend {
           final revUpdated = curRev?.savedAt;
           if (curRev == null || !sameTimestamp(revUpdated, expectedRevSavedAt)) {
             throw StaleDocumentException('$adminRevisionsCollection/${revision.id}');
+          }
+
+          final extraDocs = <String, Map<String, dynamic>?>{};
+          if (isLast && extraPlan != null) {
+            for (final path in extraPlan.readPaths) {
+              final extraSnap = await tx.get(db.doc(path));
+              extraDocs[path] = extraSnap.exists ? normalizeDoc(extraSnap.data()) : null;
+            }
           }
 
           // Non-final chunks leave `updatedAt` untouched so `curDocUpdatedAt`
@@ -1141,6 +1170,14 @@ class AdminRepository implements AdminBackend {
               tx.delete(revRef);
             }
             expectedFinalDoc = _expectedPostWriteDoc(curDoc, chunk);
+            if (extraPlan != null) {
+              final extraWrites = extraPlan.buildWrites(expectedFinalDoc, extraDocs);
+              for (final e in extraWrites.entries) {
+                if (e.value.isEmpty) continue;
+                final extraStamped = _stamp(e.value);
+                tx.set(db.doc(e.key), extraStamped, SetOptions(mergeFields: extraStamped.keys.toList()));
+              }
+            }
           }
         },
         operationId: revision.docPath,

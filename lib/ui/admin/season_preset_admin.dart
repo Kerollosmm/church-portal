@@ -26,11 +26,35 @@ import 'unsaved_guard.dart';
 /// Unified «المواسم» screen: renders a single Seasons list where creating or
 /// editing any season opens the unified Season Workspace with inline behavior
 /// toggles, theme swatch preview, and atomic save.
-class SeasonsHubScreen extends StatelessWidget {
+class SeasonsHubScreen extends StatefulWidget {
   final AdminBackend repo;
   final int initialTab;
   final DateTime Function()? now;
   const SeasonsHubScreen({super.key, required this.repo, this.initialTab = 0, this.now});
+
+  @override
+  State<SeasonsHubScreen> createState() => _SeasonsHubScreenState();
+}
+
+class _SeasonsHubScreenState extends State<SeasonsHubScreen> {
+  final AdminActionGuard _actionGuard = AdminActionGuard();
+
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _actionGuard.addListener(_onGuardChanged);
+  }
+
+  @override
+  void dispose() {
+    _actionGuard.removeListener(_onGuardChanged);
+    _actionGuard.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -53,17 +77,21 @@ class SeasonsHubScreen extends StatelessWidget {
               style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
               icon: const Icon(Icons.visibility_outlined),
               label: Text(context.tr('previewScheduleDate')),
-              onPressed: () => showScheduleDatePreview(context, repo: repo),
+              onPressed: (_actionGuard.isBusy || _actionGuard.isDialogOpen)
+                  ? null
+                  : () => _actionGuard.runDialog(
+                        () => showScheduleDatePreview(context, repo: widget.repo),
+                      ),
             ),
           ),
         ),
         Expanded(
           child: CollectionListScreen(
             key: const ValueKey('seasons-list'),
-            repo: repo,
+            repo: widget.repo,
             def: def,
             showHeader: false,
-            now: now,
+            now: widget.now,
           ),
         ),
       ],
@@ -348,11 +376,12 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
         final w = plan(cur['settings/features'], cur[seasonPath]);
         return {
           'settings/features': w.features,
-          // Never create a deleted season (its rules need a key and a name).
-          if (w.season.isNotEmpty && cur[seasonPath] != null) seasonPath: w.season,
+          // Never create or mutate a deleted season (its rules need a key and a name).
+          if (w.season.isNotEmpty && cur[seasonPath] != null && !isSoftDeleted(cur[seasonPath])) seasonPath: w.season,
           // ADR-141: an expired preset's season restored by the same batch.
           for (final e in w.restoredSeasons.entries)
-            if (e.value.isNotEmpty && cur['seasons/${e.key}'] != null) 'seasons/${e.key}': e.value,
+            if (e.value.isNotEmpty && cur['seasons/${e.key}'] != null && !isSoftDeleted(cur['seasons/${e.key}']))
+              'seasons/${e.key}': e.value,
         };
       });
       if (mounted) {
@@ -433,6 +462,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
               existing.seasonId == existingOnScreen.seasonId &&
               existing.appliedAt == existingOnScreen.appliedAt;
           if (seasonDoc == null ||
+              isSoftDeleted(seasonDoc) ||
               (existing != null && (!sameExpiredTarget || existing.seasonId == season.id || !existing.expiredAt(now)))) {
             throw const PresetConflict();
           }
@@ -475,7 +505,8 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
   /// live end in, see [planSyncDates]).
   Future<void> _syncDates(SeasonPreset p) => _actionGuard.runExclusive(() => _write(p.seasonId, (stored, seasonDoc) {
         final freshPreset = SeasonPreset.fromMap(stored?['seasonPreset']);
-        final freshSeason = seasonDoc == null ? null : Season.fromMap(p.seasonId, seasonDoc);
+        final freshSeason =
+            seasonDoc == null || isSoftDeleted(seasonDoc) ? null : Season.fromMap(p.seasonId, seasonDoc);
         if (freshPreset == null ||
             freshPreset.seasonId != p.seasonId ||
             freshPreset.appliedAt != p.appliedAt ||

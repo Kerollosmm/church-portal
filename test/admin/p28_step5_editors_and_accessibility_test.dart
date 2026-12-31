@@ -55,6 +55,7 @@ class _DelayedRevertBackend extends TestAdminBackend {
     required DateTime? expectedDocUpdatedAt,
     required DateTime? expectedRevSavedAt,
     required AdminRevision? Function(Map<String, dynamic> preRevertDoc, AdminRevision currentRev) buildSwappedRevision,
+    RevertExtraPlan? extraPlan,
   }) async {
     await revertGate.future;
     return super.revertWithRevision(
@@ -64,6 +65,7 @@ class _DelayedRevertBackend extends TestAdminBackend {
       expectedDocUpdatedAt: expectedDocUpdatedAt,
       expectedRevSavedAt: expectedRevSavedAt,
       buildSwappedRevision: buildSwappedRevision,
+      extraPlan: extraPlan,
     );
   }
 }

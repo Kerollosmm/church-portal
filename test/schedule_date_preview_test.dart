@@ -1,22 +1,30 @@
 // ADR-142: the admin date preview draws one Cairo day exactly as a visitor
 // would see it at a simulated moment — running/next service, parallel halls,
 // the announced season badge, effective FeatureSettings and suppressed masses.
+import 'dart:async';
+
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/occasion_theme.dart';
+import 'package:church_portal/domain/season_keys.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/domain/today.dart';
+import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
+import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/schedule_date_preview.dart';
 import 'package:church_portal/ui/admin/season_behavior_panel.dart';
+import 'package:church_portal/ui/admin/season_preset_admin.dart';
 import 'package:church_portal/ui/admin/visitor_visual_summary_card.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:timezone/timezone.dart' as tz;
+
+import 'admin/admin_test_helpers.dart';
 
 tz.TZDateTime cairo(int y, int m, int d, [int h = 0, int min = 0]) => CairoTime.at(y, m, d, h * 60 + min);
 
@@ -26,6 +34,7 @@ void main() {
 
   group('ScheduleDatePreviewSheet simulated time', _registerSimulatedTimeGroup);
   group('VisitorVisualSummaryCard in ScheduleDatePreviewSheet', _registerVisualSummaryGroup);
+  group('showScheduleDatePreview timeout fallback & re-entry guard', _registerTimeoutAndGuardGroup);
 }
 
 const _regular = Liturgy(
@@ -104,6 +113,8 @@ void _registerSimulatedTimeGroup() {
   testWidgets('suppressed regular masses stay inside a collapsed ExpansionTile', _testCollapsedSuppressed);
   testWidgets('the unannounced badge is judged at the simulated moment, not at real now', _testUnannouncedAtSimInstant);
   testWidgets('effective feature pills follow a staged preset inside its window', _testStagedFeaturePills);
+  testWidgets('wedding-off pill reflects Coptic multi-day fasts and skips ordinary and weekly Wed/Fri days', _testWeddingOffCalendarFasts);
+  testWidgets('wedding-off pill reflects active fasting seasons and respects preview-include-inactive toggle', _testWeddingOffFastingSeasons);
   testWidgets('a next service on a future Cairo day shows its formatted date (#289)', _testFutureDayNextDate);
   testWidgets('normalizes EET (UTC+2) and EEST (UTC+3) UTC midnight-start initialDate and now to Cairo time', _testUtcMidnightStartCairoTime);
   testWidgets('preserves local date-only initialDate while converting UTC now to Cairo time', _testLocalDateOnlyPreserved);
@@ -350,6 +361,84 @@ Future<void> _testStagedFeaturePills(WidgetTester tester) async {
       expect(find.byKey(const Key('preview-feature-hero-motion-off')), findsOneWidget);
     }
 
+Future<void> _testWeddingOffCalendarFasts(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  // Great Lent (2027-03-15, Coptic Easter 2027 is May 2): pill appears automatically.
+  await tester.pumpWidget(_wrap(ScheduleDatePreviewSheet(
+    key: const ValueKey('preview-lent'),
+    liturgies: const [_regular],
+    seasons: const [],
+    initialDate: DateTime(2027, 3, 15),
+    now: cairo(2027, 3, 15, 8, 0),
+  )));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsOneWidget);
+
+  // Ordinary Tuesday (2027-10-05) and standalone weekly Wed/Fri fasts (2027-10-06, 2027-10-08): pill stays absent.
+  for (final day in [DateTime(2027, 10, 5), DateTime(2027, 10, 6), DateTime(2027, 10, 8)]) {
+    await tester.pumpWidget(_wrap(ScheduleDatePreviewSheet(
+      key: ValueKey('preview-${day.toIso8601String()}'),
+      liturgies: const [_regular],
+      seasons: const [],
+      initialDate: day,
+      now: cairo(day.year, day.month, day.day, 8, 0),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('preview-feature-wedding-off')), findsNothing, reason: 'day=$day');
+  }
+}
+
+Future<void> _testWeddingOffFastingSeasons(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final activeFast = Season(
+    id: 'active-fast',
+    key: SeasonKeys.marian,
+    nameAr: 'صوم العذراء',
+    nameEn: 'St. Mary Fast',
+    startsAt: cairo(2027, 10, 1),
+    endsAt: cairo(2027, 10, 15),
+    active: true,
+  );
+  await tester.pumpWidget(_wrap(ScheduleDatePreviewSheet(
+    key: const ValueKey('preview-active-fast'),
+    liturgies: const [_regular],
+    seasons: [activeFast],
+    initialDate: DateTime(2027, 10, 5),
+    now: cairo(2027, 10, 5, 8, 0),
+  )));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsOneWidget);
+
+  final inactiveFast = Season(
+    id: 'inactive-fast',
+    key: SeasonKeys.marian,
+    nameAr: 'صوم العذراء',
+    nameEn: 'St. Mary Fast',
+    startsAt: cairo(2027, 10, 1),
+    endsAt: cairo(2027, 10, 15),
+    active: false,
+  );
+  await tester.pumpWidget(_wrap(ScheduleDatePreviewSheet(
+    key: const ValueKey('preview-inactive-fast'),
+    liturgies: const [_regular],
+    seasons: [inactiveFast],
+    initialDate: DateTime(2027, 10, 5),
+    now: cairo(2027, 10, 5, 8, 0),
+  )));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsNothing);
+
+  await tester.tap(find.byKey(const Key('preview-include-inactive')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsOneWidget);
+}
+
 Future<void> _testResponsiveWidths(WidgetTester tester) async {
   const regular = _regular;
   final revivalSeason = _revivalSeason;
@@ -471,7 +560,14 @@ void _registerVisualSummaryGroup() {
   testWidgets('renders /media/... and https:// PDF buttons >= 48x48 and hides malformed or empty links', _testProgramPdfLinks);
   testWidgets('reflects active and expired/off live-stream banner state including staged preset live URL', _testLiveStreamSummary);
   testWidgets('preserves PR #438 unsaved-draft live preview through showSeasonWorkspacePreview', _testWorkspaceDraftPreview);
+  testWidgets('showSeasonWorkspacePreview clears staged preset overrides when all options are unchecked', _testWorkspaceClearStagedPreset);
+  testWidgets('showSeasonWorkspacePreview restores legacy non-staged preset baseline when all options are unchecked', _testWorkspaceClearLegacyPreset);
+  testWidgets('showSeasonWorkspacePreview restores legacy previous liveUrl matching save even when stored liveUrl is empty', _testWorkspaceClearLegacyEmptyStoredLive);
+  testWidgets('showSeasonWorkspacePreview preserves another season preset when all options are unchecked', _testWorkspaceUncheckedPreservesOtherSeasonPreset);
+  test('FeatureSettings.withClearedSeasonPreset handles staged, legacy, and null presets', _testWithClearedSeasonPresetUnit);
+  test('FeatureSettings.withClearedSeasonPreset restores legacy liveUrl/liveEndsAt when stored liveUrl is empty', _testWithClearedSeasonPresetEmptyStoredLive);
   testWidgets('showSeasonWorkspacePreview normalizes UTC draft startsAt and UTC now across EEST midnight', _testWorkspaceUtcMidnightPreview);
+  testWidgets('showSeasonWorkspacePreview replaces orphaned preset when existingPresetOrphaned is true and preserves live-owner blocking', _testWorkspaceOrphanedPresetPreview);
 }
 
 void _expectSwatchesMatch(WidgetTester tester, ThemePalette expected) {
@@ -893,6 +989,320 @@ Future<void> _testWorkspaceDraftPreview(WidgetTester tester) async {
   expect(find.textContaining('تسبحة كيهك'), findsWidgets);
 }
 
+Future<void> _openWorkspacePreview(
+  WidgetTester tester, {
+  required Season draft,
+  required FeatureSettings features,
+  required PresetRequest request,
+  required DateTime now,
+}) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  await tester.pumpWidget(_wrap(
+    Builder(
+      builder: (ctx) => Center(
+        child: ElevatedButton(
+          key: const Key('open-draft-preview'),
+          onPressed: () => showSeasonWorkspacePreview(
+            ctx,
+            draftSeason: draft,
+            existingSeasons: const [],
+            linkedServices: const [],
+            features: features,
+            request: request,
+            now: now,
+          ),
+          child: const Text('Open'),
+        ),
+      ),
+    ),
+  ));
+  await tester.tap(find.byKey(const Key('open-draft-preview')));
+  await tester.pumpAndSettle();
+}
+
+void _expectNormalVisitorPreview() {
+  expect(find.byKey(const Key('preview-feature-theme')), findsNothing);
+  expect(find.byKey(const Key('preview-feature-meetings-off')), findsNothing);
+  expect(find.byKey(const Key('preview-feature-hero-motion-off')), findsNothing);
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsNothing);
+  expect(find.byKey(const Key('preview-summary-live-off')), findsOneWidget);
+  expect(find.text('هادئ / ثابت'), findsNothing);
+}
+
+Future<void> _testWorkspaceClearStagedPreset(WidgetTester tester) async {
+  // Non-fasting window (Oct 2027) so wedding-off pill reflects only preset state.
+  final startsAt = cairo(2027, 10, 14, 0, 0);
+  final endsAt = cairo(2027, 10, 20, 23, 59);
+  final draft = Season(
+    id: 'revival-2027',
+    key: 'revival_maximus',
+    nameAr: 'نهضة ٢٠٢٧',
+    nameEn: 'Revival 2027',
+    startsAt: startsAt,
+    endsAt: endsAt,
+    active: true,
+  );
+  final existing = SeasonPreset(
+    seasonId: 'revival-2027',
+    seasonKey: 'revival_maximus',
+    startsAt: startsAt,
+    endsAt: endsAt,
+    options: const [
+      PresetOption.heroMotionOff,
+      PresetOption.theme,
+      PresetOption.hideMeetings,
+      PresetOption.weddingOff,
+      PresetOption.live,
+    ],
+    stagedLiveUrl: 'https://youtu.be/kiahk-vigil',
+    isStaged: true,
+  );
+  await _openWorkspacePreview(
+    tester,
+    draft: draft,
+    features: FeatureSettings(
+      occasions: const OccasionConfig(auto: false, followSeason: false),
+      seasonPreset: existing,
+      today: const TodaySettings(liveEnabled: true),
+    ),
+    request: const PresetRequest(options: {}),
+    now: cairo(2027, 10, 15, 18, 0),
+  );
+  _expectNormalVisitorPreview();
+}
+
+Future<void> _testWorkspaceClearLegacyPreset(WidgetTester tester) async {
+  final draft = Season(
+    id: 'revival-legacy',
+    key: 'revival_maximus',
+    nameAr: 'نهضة قديمة',
+    nameEn: 'Legacy Revival',
+    startsAt: cairo(2027, 10, 14, 0, 0),
+    endsAt: cairo(2027, 10, 20, 23, 59),
+    active: true,
+  );
+  const legacy = SeasonPreset(
+    seasonId: 'revival-legacy',
+    seasonKey: 'revival_maximus',
+    options: [
+      PresetOption.heroMotionOff,
+      PresetOption.theme,
+      PresetOption.hideMeetings,
+      PresetOption.weddingOff,
+      PresetOption.live,
+    ],
+    previous: {
+      PresetPrev.theme: ThemePresets.goldenHour,
+      PresetPrev.heroMotion: true,
+      PresetPrev.meetings: true,
+      PresetPrev.weddingBookingOff: false,
+      PresetPrev.liveUrl: '',
+      PresetPrev.liveEndsAt: null,
+    },
+    isStaged: false,
+  );
+  await _openWorkspacePreview(
+    tester,
+    draft: draft,
+    features: const FeatureSettings(
+      theme: ThemePresets.kiahk,
+      heroMotion: false,
+      sections: {Sections.meetings: false},
+      weddingBookingOff: true,
+      occasions: OccasionConfig(auto: false, followSeason: false),
+      today: TodaySettings(liveEnabled: true, liveUrl: 'https://youtu.be/legacy-kiahk'),
+      seasonPreset: legacy,
+    ),
+    request: const PresetRequest(options: {}),
+    now: cairo(2027, 10, 15, 18, 0),
+  );
+  _expectNormalVisitorPreview();
+}
+
+Future<void> _testWorkspaceUncheckedPreservesOtherSeasonPreset(WidgetTester tester) async {
+  final startsAt = cairo(2027, 12, 10, 0, 0);
+  final endsAt = cairo(2028, 1, 6, 23, 59);
+  final draft = Season(
+    id: 'other-season',
+    key: 'great_lent',
+    nameAr: 'موسم آخر',
+    nameEn: 'Other season',
+    startsAt: startsAt,
+    endsAt: endsAt,
+    active: true,
+  );
+  final otherPreset = SeasonPreset(
+    seasonId: 'kiahk-2027',
+    seasonKey: 'kiahk',
+    startsAt: startsAt,
+    endsAt: endsAt,
+    options: const [
+      PresetOption.heroMotionOff,
+      PresetOption.hideMeetings,
+      PresetOption.weddingOff,
+      PresetOption.live,
+    ],
+    stagedLiveUrl: 'https://youtu.be/other-live',
+    isStaged: true,
+  );
+  await _openWorkspacePreview(
+    tester,
+    draft: draft,
+    features: FeatureSettings(
+      occasions: const OccasionConfig(auto: false),
+      seasonPreset: otherPreset,
+      today: const TodaySettings(liveEnabled: true),
+    ),
+    request: const PresetRequest(options: {}),
+    now: cairo(2027, 12, 10, 18, 0),
+  );
+  expect(find.byKey(const Key('preview-feature-meetings-off')), findsOneWidget);
+  expect(find.byKey(const Key('preview-feature-hero-motion-off')), findsOneWidget);
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsOneWidget);
+  expect(find.byKey(const Key('preview-summary-live-active')), findsOneWidget);
+}
+
+void _testWithClearedSeasonPresetUnit() {
+  final dayEvent = DayEvent(id: 'e1', titleAr: 'اجتماع', titleEn: 'Event', date: DateTime(2027, 12, 10));
+  const opts = ProgramOptions(venues: [ProgramOption('main', 'الكنيسة', 'Main')]);
+  final base = FeatureSettings(
+    today: const TodaySettings(liveEnabled: true, liveLabelEn: 'Live'),
+    dayEvents: [dayEvent],
+    programOptions: opts,
+  );
+  expect(identical(base.withClearedSeasonPreset(), base), isTrue);
+
+  const staged = SeasonPreset(seasonId: 's1', seasonKey: 'kiahk', options: [PresetOption.heroMotionOff], isStaged: true);
+  final clearedStaged = base.withSeasonPreset(staged).withClearedSeasonPreset();
+  expect(clearedStaged.seasonPreset, isNull);
+  expect(clearedStaged.dayEvents, [dayEvent]);
+  expect(clearedStaged.programOptions, opts);
+
+  const legacy = SeasonPreset(
+    seasonId: 's2',
+    seasonKey: 'kiahk',
+    options: [PresetOption.heroMotionOff, PresetOption.theme, PresetOption.hideMeetings, PresetOption.weddingOff, PresetOption.live],
+    previous: {
+      PresetPrev.theme: ThemePresets.goldenHour,
+      PresetPrev.heroMotion: true,
+      PresetPrev.meetings: true,
+      PresetPrev.weddingBookingOff: false,
+      PresetPrev.liveUrl: 'https://youtu.be/prev',
+    },
+    isStaged: false,
+  );
+  final withLegacy = FeatureSettings(
+    theme: ThemePresets.kiahk,
+    heroMotion: false,
+    sections: const {Sections.meetings: false},
+    weddingBookingOff: true,
+    today: const TodaySettings(liveEnabled: true, liveLabelEn: 'Live', liveUrl: 'https://youtu.be/season'),
+    dayEvents: [dayEvent],
+    programOptions: opts,
+    seasonPreset: legacy,
+  );
+  final clearedLegacy = withLegacy.withClearedSeasonPreset();
+  expect(clearedLegacy.seasonPreset, isNull);
+  expect(clearedLegacy.theme, ThemePresets.goldenHour);
+  expect(clearedLegacy.heroMotion, isTrue);
+  expect(clearedLegacy.enabled(Sections.meetings), isTrue);
+  expect(clearedLegacy.weddingBookingOff, isFalse);
+  expect(clearedLegacy.today.liveUrl, 'https://youtu.be/prev');
+  expect(clearedLegacy.today.liveLabelEn, 'Live');
+  expect(clearedLegacy.dayEvents, [dayEvent]);
+  expect(clearedLegacy.programOptions, opts);
+}
+
+Future<void> _testWorkspaceClearLegacyEmptyStoredLive(WidgetTester tester) async {
+  final prevEnd = cairo(2027, 12, 10, 22, 0);
+  final draft = Season(
+    id: 'kiahk-legacy-live',
+    key: 'kiahk',
+    nameAr: 'كيهك قديم',
+    nameEn: 'Legacy Kiahk',
+    startsAt: cairo(2027, 12, 10, 0, 0),
+    endsAt: cairo(2028, 1, 6, 23, 59),
+    active: true,
+  );
+  final legacy = SeasonPreset(
+    seasonId: 'kiahk-legacy-live',
+    seasonKey: 'kiahk',
+    options: const [PresetOption.live],
+    previous: {PresetPrev.liveUrl: 'https://youtu.be/prev-live', PresetPrev.liveEndsAt: prevEnd},
+    isStaged: false,
+  );
+  final plan = planWorkspaceSave(
+    draft,
+    const PresetRequest(options: {}),
+    WorkspaceSaveContext(
+      seasonPayload: const {},
+      now: cairo(2027, 12, 10, 18, 0),
+      existingPreset: legacy,
+      sections: {for (final k in Sections.all) k: true},
+    ),
+  );
+  expect(plan.docs['settings/features']?['liveUrl'], 'https://youtu.be/prev-live');
+  expect(plan.docs['settings/features']?['liveEndsAt'], prevEnd);
+
+  await _openWorkspacePreview(
+    tester,
+    draft: draft,
+    features: FeatureSettings(
+      occasions: const OccasionConfig(auto: false, followSeason: false),
+      today: const TodaySettings(liveEnabled: true, liveUrl: '', liveLabelEn: 'Parish Live'),
+      seasonPreset: legacy,
+    ),
+    request: const PresetRequest(options: {}),
+    now: cairo(2027, 12, 10, 18, 0),
+  );
+  expect(find.byKey(const Key('preview-summary-live-active')), findsOneWidget);
+  expect(find.textContaining('https://youtu.be/prev-live'), findsOneWidget);
+  expect(find.byKey(const Key('preview-summary-live-until')), findsOneWidget);
+}
+
+void _testWithClearedSeasonPresetEmptyStoredLive() {
+  final end = cairo(2027, 12, 10, 20, 0);
+  final prevEnd = cairo(2027, 12, 10, 22, 0);
+  final legacyWithPrev = SeasonPreset(
+    seasonId: 's-live',
+    seasonKey: 'kiahk',
+    endsAt: end,
+    options: const [PresetOption.live],
+    previous: {PresetPrev.liveUrl: 'https://youtu.be/prev-live', PresetPrev.liveEndsAt: prevEnd},
+    isStaged: false,
+  );
+  final storedEmpty = FeatureSettings(
+    today: TodaySettings(liveEnabled: true, liveUrl: '', liveEndsAt: end),
+    seasonPreset: legacyWithPrev,
+  );
+  final cleared = storedEmpty.withClearedSeasonPreset();
+  expect(cleared.seasonPreset, isNull);
+  expect(cleared.today.liveUrl, 'https://youtu.be/prev-live');
+  expect(cleared.today.liveEndsAt, prevEnd);
+
+  final passiveExpired = storedEmpty.effectiveAt(end);
+  expect(passiveExpired.today.liveUrl, '');
+  expect(passiveExpired.today.liveEndsAt, end);
+
+  final legacyEmptyPrev = SeasonPreset(
+    seasonId: 's-live-empty',
+    seasonKey: 'kiahk',
+    endsAt: end,
+    options: const [PresetOption.live],
+    previous: const {PresetPrev.liveUrl: '', PresetPrev.liveEndsAt: null},
+    isStaged: false,
+  );
+  final clearedEmptyPrev = FeatureSettings(
+    today: TodaySettings(liveEnabled: true, liveUrl: '', liveEndsAt: end),
+    seasonPreset: legacyEmptyPrev,
+  ).withClearedSeasonPreset();
+  expect(clearedEmptyPrev.today.liveUrl, '');
+  expect(clearedEmptyPrev.today.liveEndsAt, isNull);
+}
+
 class _MidnightStartCase {
   final Season season;
   final DateTime initialDate;
@@ -1045,4 +1455,356 @@ Future<void> _testWorkspaceUtcMidnightPreview(WidgetTester tester) async {
   expect(find.byKey(const ValueKey('preview-season-draft-eest')), findsOneWidget);
   expect(find.descendant(of: timeBtn, matching: find.textContaining(formatTimeLatin('00:30'))), findsOneWidget);
   expect(find.descendant(of: timeBtn, matching: find.textContaining(formatTimeLatin('21:30'))), findsNothing);
+}
+
+Future<void> _testWorkspaceOrphanedPresetPreview(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  // Non-fasting date (Oct 15, 2026) and non-fasting season key so wedding-off
+  // pill reflects only preset/switch state.
+  final now = cairo(2026, 10, 15, 10, 0);
+  final draft = Season(
+    id: 'draft-revival',
+    key: 'revival_maximus',
+    nameAr: 'نهضة',
+    nameEn: 'Parish Revival',
+    startsAt: cairo(2026, 10, 14),
+    endsAt: cairo(2026, 10, 20),
+    active: true,
+  );
+  final orphanPreset = SeasonPreset(
+    seasonId: 'deleted-owner',
+    seasonKey: 'holy_week',
+    options: const [PresetOption.weddingOff],
+    appliedAt: cairo(2026, 10, 10),
+    startsAt: cairo(2026, 10, 10),
+    endsAt: cairo(2026, 10, 25),
+    previous: const {},
+    isStaged: true,
+  );
+  final featuresWithOrphan = FeatureSettings(seasonPreset: orphanPreset);
+
+  Future<void> openPreview({
+    required FeatureSettings features,
+    required PresetRequest request,
+    required bool existingPresetOrphaned,
+    required String btnKey,
+  }) async {
+    await tester.pumpWidget(_wrap(
+      Builder(
+        builder: (ctx) => Center(
+          child: ElevatedButton(
+            key: Key(btnKey),
+            onPressed: () => showSeasonWorkspacePreview(
+              ctx,
+              draftSeason: draft,
+              existingSeasons: const [],
+              linkedServices: const [],
+              features: features,
+              request: request,
+              now: now,
+              existingPresetOrphaned: existingPresetOrphaned,
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+      locale: const Locale('en'),
+    ));
+    await tester.tap(find.byKey(Key(btnKey)));
+    await tester.pumpAndSettle();
+  }
+
+  // 1. Confirmed orphan: draft's hideMeetings replaces orphan's weddingOff.
+  await openPreview(
+    features: featuresWithOrphan,
+    request: const PresetRequest(options: {PresetOption.hideMeetings}),
+    existingPresetOrphaned: true,
+    btnKey: 'open-orphan-confirmed',
+  );
+  expect(find.byKey(const Key('preview-feature-meetings-off')), findsOneWidget);
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsNothing);
+  expect(find.byKey(const Key('preview-feature-english-off')), findsNothing);
+  Navigator.of(tester.element(find.byType(ScheduleDatePreviewSheet))).pop();
+  await tester.pumpAndSettle();
+
+  // 2. Live owner (existingPresetOrphaned: false): blocking preserved.
+  await openPreview(
+    features: featuresWithOrphan,
+    request: const PresetRequest(options: {PresetOption.hideMeetings}),
+    existingPresetOrphaned: false,
+    btnKey: 'open-live-owner',
+  );
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsOneWidget);
+  expect(find.byKey(const Key('preview-feature-meetings-off')), findsNothing);
+  Navigator.of(tester.element(find.byType(ScheduleDatePreviewSheet))).pop();
+  await tester.pumpAndSettle();
+
+  // 3. After clearing the orphaned preset, previewing with all switches off
+  // shows neither wedding-off nor english-off chips.
+  await openPreview(
+    features: featuresWithOrphan.withClearedSeasonPreset(),
+    request: const PresetRequest(options: {}),
+    existingPresetOrphaned: false,
+    btnKey: 'open-after-clear',
+  );
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsNothing);
+  expect(find.byKey(const Key('preview-feature-english-off')), findsNothing);
+  expect(find.byKey(const Key('preview-feature-meetings-off')), findsNothing);
+}
+
+class _PreviewGuardBackend extends TestAdminBackend {
+  final Stream<AdminDoc?>? Function(String path)? onWatchDoc;
+  final Future<List<AdminDoc>> Function(String collection, int callNumber)? onGetActiveOnce;
+  int liturgiesLoads = 0;
+
+  _PreviewGuardBackend({
+    super.initialCollections,
+    super.initialDocs,
+    this.onWatchDoc,
+    this.onGetActiveOnce,
+  });
+
+  @override
+  Stream<AdminDoc?> watchDoc(String path) => onWatchDoc?.call(path) ?? super.watchDoc(path);
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) {
+    final callNumber = collection == 'liturgies' ? ++liturgiesLoads : 0;
+    if (onGetActiveOnce != null) {
+      return onGetActiveOnce!(collection, callNumber);
+    }
+    return super.getActiveOnce(collection);
+  }
+}
+
+void _registerTimeoutAndGuardGroup() {
+  testWidgets(
+    'falls back to const FeatureSettings() and opens ScheduleDatePreviewSheet when settings/features stalls',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final stalledFeatures = StreamController<AdminDoc?>.broadcast();
+      addTearDown(stalledFeatures.close);
+
+      final repo = _PreviewGuardBackend(
+        initialCollections: {
+          'liturgies': [
+            AdminDoc('regular-sun', {
+              'type': 'mass',
+              'nameAr': 'القداس الأسبوعي',
+              'nameEn': 'Weekly liturgy',
+              'weekday': 7,
+              'start': '07:00',
+              'end': '09:00',
+              'visible': true,
+            }),
+          ],
+          'seasons': const [],
+        },
+        onWatchDoc: (path) => path == 'settings/features' ? stalledFeatures.stream : null,
+      );
+
+      await tester.pumpWidget(_wrap(
+        Builder(
+          builder: (ctx) => Center(
+            child: ElevatedButton(
+              key: const Key('open-stalled-preview'),
+              onPressed: () => showScheduleDatePreview(
+                ctx,
+                repo: repo,
+                featuresTimeout: const Duration(milliseconds: 50),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ));
+
+      await tester.tap(find.byKey(const Key('open-stalled-preview')));
+      await tester.pump();
+      expect(find.byType(ScheduleDatePreviewSheet), findsNothing);
+
+      // Advance past featuresTimeout so _loadFeatures falls back to const FeatureSettings().
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ScheduleDatePreviewSheet), findsOneWidget);
+      final sheet = tester.widget<ScheduleDatePreviewSheet>(find.byType(ScheduleDatePreviewSheet));
+      expect(identical(sheet.features, const FeatureSettings()), isTrue);
+    },
+  );
+
+  testWidgets(
+    'rapid repeated taps on SeasonsHubScreen preview button do not overlap loads or stack sheets',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final pendingLiturgies = Completer<List<AdminDoc>>();
+      final repo = _PreviewGuardBackend(
+        initialCollections: {
+          'liturgies': const [],
+          'seasons': const [],
+        },
+        initialDocs: {
+          'settings/features': const <String, dynamic>{},
+        },
+        onGetActiveOnce: (collection, callNumber) {
+          if (collection == 'liturgies' && callNumber == 1) {
+            return pendingLiturgies.future;
+          }
+          return Future.value(const <AdminDoc>[]);
+        },
+      );
+
+      await tester.pumpWidget(_wrap(
+        SeasonsHubScreen(
+          repo: repo,
+          now: () => cairo(2027, 4, 25, 8, 0),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final btnFinder = find.byKey(const Key('admin-previewScheduleDate'));
+      await tester.tap(btnFinder);
+      await tester.pump();
+      expect(tester.widget<ButtonStyleButton>(btnFinder).onPressed, isNull);
+
+      // Subsequent taps while in-flight are ignored.
+      await tester.tap(btnFinder, warnIfMissed: false);
+      await tester.tap(btnFinder, warnIfMissed: false);
+      await tester.pump();
+      expect(repo.liturgiesLoads, 1);
+
+      pendingLiturgies.complete(const <AdminDoc>[]);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ScheduleDatePreviewSheet), findsOneWidget);
+
+      // Dismissing releases the guard so the button is usable again.
+      Navigator.of(tester.element(find.byType(ScheduleDatePreviewSheet))).pop();
+      await tester.pumpAndSettle();
+      expect(tester.widget<ButtonStyleButton>(btnFinder).onPressed, isNotNull);
+    },
+  );
+
+  testWidgets(
+    'rapid repeated taps on CollectionListScreen preview button do not overlap loads or stack sheets',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final pendingLiturgies = Completer<List<AdminDoc>>();
+      final repo = _PreviewGuardBackend(
+        initialCollections: {
+          'liturgies': const [],
+          'seasons': const [],
+        },
+        initialDocs: {
+          'settings/features': const <String, dynamic>{},
+        },
+        onGetActiveOnce: (collection, callNumber) {
+          if (collection == 'liturgies' && callNumber == 1) {
+            return pendingLiturgies.future;
+          }
+          return Future.value(const <AdminDoc>[]);
+        },
+      );
+
+      await tester.pumpWidget(_wrap(
+        CollectionListScreen(
+          repo: repo,
+          def: collectionById('liturgies')!,
+          now: () => cairo(2027, 4, 25, 8, 0),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final btnFinder = find.byKey(const Key('admin-previewScheduleDate'));
+      await tester.tap(btnFinder);
+      await tester.pump();
+      expect(tester.widget<IconButton>(btnFinder).onPressed, isNull);
+
+      await tester.tap(btnFinder, warnIfMissed: false);
+      await tester.tap(btnFinder, warnIfMissed: false);
+      await tester.pump();
+      expect(repo.liturgiesLoads, 1);
+
+      pendingLiturgies.complete(const <AdminDoc>[]);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ScheduleDatePreviewSheet), findsOneWidget);
+
+      Navigator.of(tester.element(find.byType(ScheduleDatePreviewSheet))).pop();
+      await tester.pumpAndSettle();
+      expect(tester.widget<IconButton>(btnFinder).onPressed, isNotNull);
+    },
+  );
+
+  testWidgets(
+    'in-flight guard clears on load error so SnackBarAction retry works and blocks overlapping retries',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final retryCompleter = Completer<List<AdminDoc>>();
+      final repo = _PreviewGuardBackend(
+        initialCollections: {
+          'liturgies': const [],
+          'seasons': const [],
+        },
+        initialDocs: {
+          'settings/features': const <String, dynamic>{},
+        },
+        onGetActiveOnce: (collection, callNumber) {
+          if (collection == 'liturgies') {
+            if (callNumber == 1) return Future<List<AdminDoc>>.error(StateError('offline'));
+            if (callNumber == 2) return retryCompleter.future;
+          }
+          return Future.value(const <AdminDoc>[]);
+        },
+      );
+
+      late BuildContext hostContext;
+      await tester.pumpWidget(_wrap(
+        Builder(
+          builder: (ctx) {
+            hostContext = ctx;
+            return Center(
+              child: ElevatedButton(
+                key: const Key('open-retry-preview'),
+                onPressed: () => showScheduleDatePreview(ctx, repo: repo),
+                child: const Text('Open'),
+              ),
+            );
+          },
+        ),
+      ));
+
+      await tester.tap(find.byKey(const Key('open-retry-preview')));
+      await tester.pumpAndSettle();
+
+      expect(repo.liturgiesLoads, 1);
+      expect(find.byType(SnackBarAction), findsOneWidget);
+
+      // Tap SnackBarAction retry; while retry is in-flight, another launch is ignored.
+      await tester.tap(find.byType(SnackBarAction));
+      await tester.pump();
+      unawaited(showScheduleDatePreview(hostContext, repo: repo));
+      await tester.pump();
+      expect(repo.liturgiesLoads, 2);
+
+      retryCompleter.complete(const <AdminDoc>[]);
+      await tester.pumpAndSettle();
+      expect(find.byType(ScheduleDatePreviewSheet), findsOneWidget);
+    },
+  );
 }
