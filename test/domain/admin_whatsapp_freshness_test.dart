@@ -5,6 +5,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/season_schedule_templates.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 void main() {
   group('appendWhatsAppAttribution', () {
@@ -715,6 +716,87 @@ void main() {
         window: const SeasonDateWindow(),
       );
       expect(unbounded.map((d) => d.uid).toList(), hasLength(5));
+    });
+
+    test('anchors non-UTC, UTC, and Cairo instants on Africa/Cairo day across 1/3/7-day windows', () {
+      final est = tz.Location(
+        'America/Fixed_EST',
+        [tz.minTime],
+        [0],
+        [const tz.TimeZone(Duration(hours: -5), isDst: false, abbreviation: 'EST')],
+      );
+      // 2027-01-06 22:30 UTC == 2027-01-06 17:30 EST == 2027-01-07 00:30 EET (Nativity Feast).
+      final nativityHeader = SeasonWhatsAppHeader(
+        nameAr: 'عيد الميلاد المجيد',
+        startsAt: CairoTime.at(2027, 1, 6),
+        endsAt: CairoTime.at(2027, 1, 16),
+      );
+      final nativityDrafts = [
+        SeasonPrayerDraft(uid: 'jan6', nameAr: 'قداس برمون الميلاد', date: DateTime(2027, 1, 6), start: '07:00', order: 1),
+        SeasonPrayerDraft(uid: 'jan7', nameAr: 'قداس عيد الميلاد', date: DateTime(2027, 1, 7), start: '08:00', order: 2),
+        SeasonPrayerDraft(uid: 'jan9', nameAr: 'قداس اليوم الثالث', date: DateTime(2027, 1, 9), start: '08:00', order: 3),
+        SeasonPrayerDraft(uid: 'jan13', nameAr: 'قداس اليوم السابع', date: DateTime(2027, 1, 13), start: '08:00', order: 4),
+        SeasonPrayerDraft(uid: 'jan14', nameAr: 'قداس اليوم الثامن', date: DateTime(2027, 1, 14), start: '08:00', order: 5),
+      ];
+      final equivalents = <DateTime>[
+        tz.TZDateTime(est, 2027, 1, 6, 17, 30),
+        DateTime.utc(2027, 1, 6, 22, 30).toLocal(),
+        DateTime.utc(2027, 1, 6, 22, 30),
+        CairoTime.at(2027, 1, 7, 30),
+      ];
+      final expectedByDays = {
+        1: ['jan7'],
+        3: ['jan7', 'jan9'],
+        7: ['jan7', 'jan9', 'jan13'],
+      };
+
+      for (final entry in expectedByDays.entries) {
+        final baselineMsg = formatSeasonProgramWhatsAppMessage(
+          header: nativityHeader,
+          items: nativityDrafts,
+          features: const FeatureSettings(),
+          upcomingDays: entry.key,
+          now: CairoTime.at(2027, 1, 7, 30),
+        );
+        final selectedIds = [
+          for (final instant in equivalents)
+            selectSeasonProgramDrafts(nativityDrafts, upcomingDays: entry.key, now: instant).map((d) => d.uid).toList(),
+        ];
+        final messages = [
+          for (final instant in equivalents)
+            formatSeasonProgramWhatsAppMessage(
+              header: nativityHeader,
+              items: nativityDrafts,
+              features: const FeatureSettings(),
+              upcomingDays: entry.key,
+              now: instant,
+            ),
+        ];
+        expect(selectedIds, everyElement(equals(entry.value)));
+        expect(messages, everyElement(equals(baselineMsg)));
+      }
+
+      // Summer EEST (+03:00) crossing: 2027-08-06 21:30 UTC == 2027-08-07 00:30 EEST.
+      final eestNonCairo = tz.TZDateTime(est, 2027, 8, 6, 16, 30);
+      final eestSelected = selectSeasonProgramDrafts(drafts, upcomingDays: 1, now: eestNonCairo);
+      expect(eestSelected.map((d) => d.uid).toList(), ['d1_early', 'd1_late']);
+    });
+
+    test('selectSeasonProgramDrafts treats CairoTime.now() and null now identically', () {
+      final today = CairoTime.now();
+      final todayDate = DateTime(today.year, today.month, today.day);
+      final items = [
+        SeasonPrayerDraft(uid: 'prev', nameAr: 'أمس', date: DateTime(todayDate.year, todayDate.month, todayDate.day - 1), start: '07:00', order: 1),
+        SeasonPrayerDraft(uid: 'curr', nameAr: 'اليوم', date: todayDate, start: '08:00', order: 2),
+      ];
+      expect(
+        selectSeasonProgramDrafts(items, upcomingDays: 1, now: today).map((d) => d.uid).toList(),
+        ['curr'],
+      );
+      expect(
+        selectSeasonProgramDrafts(items, upcomingDays: 1).map((d) => d.uid).toList(),
+        ['curr'],
+      );
     });
   });
 

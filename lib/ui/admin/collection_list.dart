@@ -435,7 +435,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             topicEn: season.program.topicEn,
           ),
           seasonItems: seasonItems,
-          now: (widget.now ?? DateTime.now)(),
+          now: _now(),
           options: AdminWhatsAppShareOptions(warnings: warnings),
         );
       });
