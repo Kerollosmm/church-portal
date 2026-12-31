@@ -2819,10 +2819,9 @@ class DocEditorState extends State<DocEditor> {
         candidateRev: candidateRev,
         priorRev: priorRev,
         attachCommittedChunkRefs: attachRefs,
-        targetMessenger: targetMessenger,
       );
 
-      if (_isSeasonWorkspace && moveChoice.keptOldServices && !widget.popOnSave) {
+      if (_isSeasonWorkspace && moveChoice.keptOldServices && (commitOutcome.blockedByOtherPreset || !widget.popOnSave)) {
         _loadSeasonProgramDrafts(moveChoice.newSeasonKey);
       }
       _initialValues = data;
@@ -2855,12 +2854,19 @@ class DocEditorState extends State<DocEditor> {
         activeRevAfterSave: activeRevAfterSave,
         attachCommittedChunkRefs: attachRefs,
       );
+      final blockedByOtherPreset = commitOutcome.blockedByOtherPreset;
       _saveBaseline = null;
-      _clearCurrentDraft();
-      targetMessenger()?.showSnackBar(SnackBar(content: Text(savedMsg)));
+      if (blockedByOtherPreset) {
+        if (mounted) {
+          messenger?.showSnackBar(SnackBar(content: Text(context.tr('wsOtherPresetWarn'))));
+        }
+      } else {
+        _clearCurrentDraft();
+        targetMessenger()?.showSnackBar(SnackBar(content: Text(savedMsg)));
+      }
       if (!mounted) return true;
-      _completeSuccessfulSaveState();
-      if (willPop()) nav.pop();
+      _completeSuccessfulSaveState(preserveDirty: blockedByOtherPreset);
+      if (!blockedByOtherPreset && willPop()) nav.pop();
       return true;
     } catch (e) {
       _rollbackFailedSaveMedia(
@@ -3150,7 +3156,7 @@ class DocEditorState extends State<DocEditor> {
     ]);
   }
 
-  Future<({bool skipFreshCheck, bool remoteMismatched, bool revSavedInBatch, AdminRevision? activeRevAfterSave})>
+  Future<({bool skipFreshCheck, bool remoteMismatched, bool revSavedInBatch, AdminRevision? activeRevAfterSave, bool blockedByOtherPreset})>
       _commitDocOrWorkspaceSave({
     required Map<String, dynamic> data,
     required Map<String, dynamic> payload,
@@ -3165,11 +3171,11 @@ class DocEditorState extends State<DocEditor> {
     required AdminRevision? candidateRev,
     required AdminRevision? priorRev,
     required Future<void> Function() attachCommittedChunkRefs,
-    required ScaffoldMessengerState? Function() targetMessenger,
   }) async {
     var skipFreshCheck = false;
     var remoteMismatched = false;
     var revSavedInBatch = false;
+    var blockedByOtherPreset = false;
     AdminRevision? activeRevAfterSave = priorRev;
 
     if (_shouldCommitSeasonWorkspace(payload, moveServices: moveChoice.moveServices)) {
@@ -3178,10 +3184,10 @@ class DocEditorState extends State<DocEditor> {
         payload: payload,
         moveChoice: moveChoice,
         attachCommittedChunkRefs: attachCommittedChunkRefs,
-        targetMessenger: targetMessenger,
       );
       skipFreshCheck = wsOutcome.skipFreshCheck;
       remoteMismatched = wsOutcome.remoteMismatched;
+      blockedByOtherPreset = wsOutcome.blockedByOtherPreset;
     } else if (moveChoice.moveServices && widget.onSaveWithMovedServices != null) {
       final nextUpdatedAt = await widget.onSaveWithMovedServices!(
         payload,
@@ -3226,10 +3232,11 @@ class DocEditorState extends State<DocEditor> {
       remoteMismatched: remoteMismatched,
       revSavedInBatch: revSavedInBatch,
       activeRevAfterSave: activeRevAfterSave,
+      blockedByOtherPreset: blockedByOtherPreset,
     );
   }
 
-  Future<({bool skipFreshCheck, bool remoteMismatched})> _commitSeasonWorkspacePayload({
+  Future<({bool skipFreshCheck, bool remoteMismatched, bool blockedByOtherPreset})> _commitSeasonWorkspacePayload({
     required Map<String, dynamic> data,
     required Map<String, dynamic> payload,
     required ({
@@ -3240,7 +3247,6 @@ class DocEditorState extends State<DocEditor> {
       List<String> affectedServiceIds,
     }) moveChoice,
     required Future<void> Function() attachCommittedChunkRefs,
-    required ScaffoldMessengerState? Function() targetMessenger,
   }) async {
     var skipFreshCheck = false;
     var remoteMismatched = false;
@@ -3293,8 +3299,10 @@ class DocEditorState extends State<DocEditor> {
     final wasNewSeason = !_persisted;
     _persisted = true;
     _initialValues = {..._initialValues, ...payload};
-    _wsInitialOptions = Set.of(_wsOptions);
-    _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
+    if (!result.blockedByOtherPreset) {
+      _wsInitialOptions = Set.of(_wsOptions);
+      _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
+    }
     if (programPlan != null) {
       final committedKey = programSeasonKey.trim();
       final trimmedOldKey = moveChoice.oldSeasonKey.trim();
@@ -3314,10 +3322,11 @@ class DocEditorState extends State<DocEditor> {
       _rekeyDraftToCreatedId(targetId);
     }
     await attachCommittedChunkRefs();
-    if (result.blockedByOtherPreset && mounted) {
-      targetMessenger()?.showSnackBar(SnackBar(content: Text(context.tr('wsOtherPresetWarn'))));
-    }
-    return (skipFreshCheck: skipFreshCheck, remoteMismatched: remoteMismatched);
+    return (
+      skipFreshCheck: skipFreshCheck,
+      remoteMismatched: remoteMismatched,
+      blockedByOtherPreset: result.blockedByOtherPreset,
+    );
   }
 
   Future<bool> _saveStandardDocChunks(
@@ -3414,10 +3423,11 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
-  void _completeSuccessfulSaveState() {
+  void _completeSuccessfulSaveState({bool preserveDirty = false}) {
+    final nextDirty = preserveDirty ? _computeDirty : false;
     setState(() {
       _saving = false;
-      _dirty = false;
+      _dirty = nextDirty;
       _showErrorSummary = false;
       _saveError = null;
     });
