@@ -106,6 +106,7 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
   bool _inSyncSnap = false;
   Future<Uint8List?>? _bytes;
   String? _failedRemoteUrl;
+  String? _failedInlineMediaId;
   String? _activeRemoteUrl;
   bool _fallbackToOriginalUrl = false;
   bool _fallbackScheduled = false;
@@ -203,18 +204,27 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
     final cacheTargetChanged = old.cacheWidth != widget.cacheWidth ||
         old.cacheHeight != widget.cacheHeight ||
         old.coverCacheSize != widget.coverCacheSize;
+    final ownedId = widget.image.ownedMediaId;
+    final retryFailedInline = !widget.image.isRemote && ownedId != null && _failedInlineMediaId == ownedId;
     if (old.image != widget.image ||
         old.loader != widget.loader ||
         old.urlLoader != widget.urlLoader) {
+      if (retryFailedInline) _retryNonce++;
       _resolve();
     } else if (cacheTargetChanged) {
       _resetFallbackState();
       if (widget.image.isRemote && _activeRemoteUrl != _resolvedRemoteUrl) {
         _resolve();
+      } else if (retryFailedInline) {
+        _retryNonce++;
+        _resolve();
       } else {
         _resetFade();
       }
     } else if (widget.image.isRemote && _failedRemoteUrl == _resolvedRemoteUrl) {
+      _resolve();
+    } else if (retryFailedInline) {
+      _retryNonce++;
       _resolve();
     }
   }
@@ -236,6 +246,7 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
   void _resolve({bool preserveFallback = false}) {
     if (!preserveFallback) _resetFallbackState();
     _failedRemoteUrl = null;
+    _failedInlineMediaId = null;
     _timedOut = false;
     _resetFade();
     _startLoadTimerIfNeeded();
@@ -364,6 +375,12 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
     _cancelLoadTimer();
     if (widget.image.isRemote && !kIsWeb) {
       unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(_resolvedRemoteUrl));
+    } else if (!widget.image.isRemote) {
+      final id = widget.image.ownedMediaId;
+      if (id != null) {
+        (widget.cache ?? MediaCache.instance).evict(id);
+        _failedInlineMediaId = id;
+      }
     }
     if (widget.image.isRemote && _isUsingDownscaledUrl) {
       _triggerOriginalUrlFallback();
@@ -414,8 +431,11 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
     }
     final future = _bytes;
     if (future == null) return ExcludeSemantics(child: widget.placeholder);
+    final mediaKey = widget.image.isRemote
+        ? 'r:${_activeRemoteUrl ?? ''}'
+        : 'i:${widget.image.ownedMediaId ?? ''}';
     return FutureBuilder<Uint8List?>(
-      key: ValueKey('bytes-${_activeRemoteUrl ?? ''}-$_retryNonce'),
+      key: ValueKey('bytes-$mediaKey-$_retryNonce'),
       future: future,
       builder: (context, snap) {
         final data = snap.data;
@@ -426,7 +446,12 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
               _triggerOriginalUrlFallback();
               return ExcludeSemantics(child: widget.placeholder);
             }
-            if (widget.image.isRemote) _failedRemoteUrl = _resolvedRemoteUrl;
+            if (widget.image.isRemote) {
+              _failedRemoteUrl = _resolvedRemoteUrl;
+            } else {
+              final id = widget.image.ownedMediaId;
+              if (id != null) _failedInlineMediaId = id;
+            }
             _notifyError(true);
             return _buildErrorWidget(context);
           }
@@ -434,6 +459,7 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
         }
         _cancelLoadTimer();
         _failedRemoteUrl = null;
+        _failedInlineMediaId = null;
         return Image(
           image: _sizedProvider(MemoryImage(data)),
           key: widget.keyed ? const Key('itemImage') : null,
