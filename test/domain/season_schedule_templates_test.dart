@@ -801,6 +801,88 @@ void _registerCairoBoundsAndValidatorTests() {
       expect(ymds(endAnchoredRebase.items), ['2026-04-20', '2026-04-23']);
     });
 
+    test('unrebased same-window drafts keep docIds for 1-update/1-create diffs while shifted windows detach', () {
+      final loaded = [
+        for (var i = 0; i < 5; i++)
+          SeasonPrayerDraft(
+            uid: 'doc_l${i + 1}',
+            docId: 'l${i + 1}',
+            nameAr: 'صلاة ${i + 1}',
+            date: CairoTime.at(2027, 4, 25 + i),
+            start: '18:00',
+            order: (i + 1) * 10,
+          ),
+      ];
+      final sameWindow = SeasonDateWindow(startsAt: CairoTime.at(2027, 4, 25), endsAt: CairoTime.at(2027, 5, 2));
+      final sameRes = rebaseSeasonDraftsToWindow(loaded, sameWindow);
+      expect((sameRes.rebased, sameRes.items.map((d) => d.docId).join(',')), (false, 'l1,l2,l3,l4,l5'));
+
+      final edited = List<SeasonPrayerDraft>.of(sameRes.items);
+      edited[1] = edited[1].withPatch(const SeasonPrayerPatch(start: '19:30'));
+      final editPlan = buildSeasonProgramBatch(
+        SeasonProgramBatchRequest(initial: sameRes.items, current: edited, seasonKey: 'holy_week', idPrefix: 'sp_edit'),
+      );
+      expect((editPlan.updates.keys.single, editPlan.updates[('liturgies', 'l2')]?['start']), (('liturgies', 'l2'), '19:30'));
+
+      final added = [
+        ...sameRes.items,
+        SeasonPrayerDraft(uid: 'new_6', nameAr: 'صلاة جديدة', date: CairoTime.at(2027, 4, 30), start: '20:00', order: 60),
+      ];
+      final addPlan = buildSeasonProgramBatch(
+        SeasonProgramBatchRequest(initial: sameRes.items, current: added, seasonKey: 'holy_week', idPrefix: 'sp_add'),
+      );
+      expect(addPlan.updates.keys.toList(), [('liturgies', 'sp_add_5')]);
+
+      final futureWindow = SeasonDateWindow(startsAt: CairoTime.at(2028, 4, 16), endsAt: CairoTime.at(2028, 4, 23));
+      final shiftedRes = rebaseSeasonDraftsToWindow(loaded, futureWindow);
+      final shiftedPlan = buildSeasonProgramBatch(
+        SeasonProgramBatchRequest(initial: const [], current: shiftedRes.items, seasonKey: 'holy_week', idPrefix: 'sp_2028'),
+      );
+      expect(
+        (shiftedRes.rebased, shiftedRes.items.every((d) => d.docId == null), shiftedPlan.updates.length, shiftedPlan.updates.keys.every((k) => k.$2.startsWith('sp_2028_'))),
+        (true, true, 5, true),
+      );
+    });
+
+    test('reconcileRestoredSeasonDrafts restores legacy detached docIds and leaves new or shifted rows detached', () {
+      final initial = [
+        for (var i = 0; i < 3; i++)
+          SeasonPrayerDraft(
+            uid: 'doc_l${i + 1}',
+            docId: 'l${i + 1}',
+            nameAr: 'صلاة ${i + 1}',
+            date: CairoTime.at(2027, 4, 25 + i),
+            start: '18:00',
+            order: (i + 1) * 10,
+          ),
+      ];
+      final legacyDetached = detachSeasonDrafts(initial);
+      final reconciled = reconcileRestoredSeasonDrafts(legacyDetached, initial);
+      expect(
+        (hasSeasonProgramChanges(initial, reconciled), reconciled.map((d) => d.docId).join(','), reconciled.map((d) => d.uid).join(',')),
+        (false, 'l1,l2,l3', 'doc_l1,doc_l2,doc_l3'),
+      );
+
+      final editedAndAdded = [
+        legacyDetached[0],
+        legacyDetached[1].withPatch(const SeasonPrayerPatch(start: '19:30')),
+        legacyDetached[2],
+        SeasonPrayerDraft(uid: 'add_1', nameAr: 'جديدة', date: CairoTime.at(2027, 4, 28), start: '20:00', order: 40),
+      ];
+      final reconciledEdits = reconcileRestoredSeasonDrafts(editedAndAdded, initial);
+      final plan = buildSeasonProgramBatch(
+        SeasonProgramBatchRequest(initial: initial, current: reconciledEdits, seasonKey: 'holy_week', idPrefix: 'sp_rec'),
+      );
+      expect(
+        (
+          plan.updates.keys.map((k) => '${k.$1}/${k.$2}').join(','),
+          plan.updates[('liturgies', 'l2')]?['start'],
+          reconcileRestoredSeasonDrafts(legacyDetached, const []).every((d) => d.docId == null),
+        ),
+        ('liturgies/l2,liturgies/sp_rec_3', '19:30', true),
+      );
+    });
+
     test('isSeasonDraftInWindow scopes dated drafts to Cairo [startsAt, endsAt) and preserves undated or unbounded', () {
       final start = CairoTime.at(2027, 4, 24);
       final endMid = CairoTime.at(2027, 5, 2); // exclusive midnight -> inclusive May 1

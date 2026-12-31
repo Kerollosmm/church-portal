@@ -422,7 +422,6 @@ class DocEditorState extends State<DocEditor> {
   DateTime? _wsProgramWindowEndsAt;
   final Map<String, List<SeasonPrayerDraft>> _wsCommittedPrograms = {};
   bool _wsProgramManualEdit = false;
-  bool _wsProgramAutoUnrebased = false;
   bool _wsBlockedPresetPending = false;
   String? _wsProgramError;
   String? _wsRekeyKeepOldKey;
@@ -640,18 +639,28 @@ class DocEditorState extends State<DocEditor> {
     };
   }
 
+  void _restoreSeasonProgramDrafts(Object? rawDrafts, {Object? manualEdit}) {
+    if (rawDrafts is! List) return;
+    _wsProgramError = null;
+    if (isNew && !_persisted && manualEdit == false) return;
+    final restored = [
+      for (final item in rawDrafts)
+        if (item is Map) SeasonPrayerDraft.fromDraftMap(Map<String, dynamic>.from(item)),
+    ];
+    _wsProgramDrafts = isNew && !_persisted
+        ? reconcileRestoredSeasonDrafts(restored, _wsProgramInitial)
+        : restored;
+  }
+
   void _applyRestoredSeasonWorkspace(Map<String, dynamic>? ws) {
     if (!_isSeasonWorkspace || ws == null) return;
     _initializing = true;
     try {
-      final rawDrafts = ws['programDrafts'];
-      if (rawDrafts is List) {
-        _wsProgramDrafts = [
-          for (final item in rawDrafts)
-            if (item is Map) SeasonPrayerDraft.fromDraftMap(Map<String, dynamic>.from(item)),
-        ];
-        _wsProgramError = null;
+      final manualEdit = ws['programManualEdit'];
+      if (manualEdit is bool) {
+        _wsProgramManualEdit = manualEdit;
       }
+      _restoreSeasonProgramDrafts(ws['programDrafts'], manualEdit: manualEdit);
       final rawOptions = ws['options'];
       if (rawOptions is List) {
         _wsOptions = {
@@ -665,11 +674,6 @@ class DocEditorState extends State<DocEditor> {
         _wsCustomized
           ..clear()
           ..addAll(rawCustomized.whereType<String>().where(PresetOption.all.contains));
-      }
-      final manualEdit = ws['programManualEdit'];
-      if (manualEdit is bool) {
-        _wsProgramManualEdit = manualEdit;
-        if (manualEdit) _wsProgramAutoUnrebased = false;
       }
       final liveUrl = ws['liveUrl'];
       if (liveUrl is String) {
@@ -776,7 +780,9 @@ class DocEditorState extends State<DocEditor> {
     if (_isSeasonWorkspace) {
       _wsInitialOptions = wsInitialOptionsBefore;
       _wsInitialLiveUrl = wsInitialLiveUrlBefore;
-      if (!_restoreRekeyKeepState(draft.workspace, baseline) && draft.workspace?['programDrafts'] is List) {
+      if ((!isNew || _persisted) &&
+          !_restoreRekeyKeepState(draft.workspace, baseline) &&
+          draft.workspace?['programDrafts'] is List) {
         _wsProgramInitial = wsProgramInitialBefore;
       }
       _applyRestoredSeasonWorkspace(draft.workspace);
@@ -989,7 +995,6 @@ class DocEditorState extends State<DocEditor> {
     _wsProgramWindowStartsAt = null;
     _wsProgramWindowEndsAt = null;
     _wsProgramManualEdit = false;
-    _wsProgramAutoUnrebased = false;
     _wsBlockedPresetPending = false;
     _wsProgramError = null;
     _wsRekeyKeepOldKey = null;
@@ -1155,7 +1160,6 @@ class DocEditorState extends State<DocEditor> {
     _wsProgramLoadedKey = trimmedDest;
     _wsProgramWindowStartsAt = draft.startsAt;
     _wsProgramWindowEndsAt = draft.endsAt;
-    _wsProgramAutoUnrebased = false;
     _wsProgramError = null;
     if (stagedNew.isNotEmpty) _wsProgramManualEdit = true;
   }
@@ -1173,7 +1177,6 @@ class DocEditorState extends State<DocEditor> {
     _wsProgramLoadedKey = trimmedOld;
     _wsProgramWindowStartsAt = draft.startsAt;
     _wsProgramWindowEndsAt = draft.endsAt;
-    _wsProgramAutoUnrebased = false;
     _wsProgramError = null;
     if (stagedNew.isNotEmpty) _wsProgramManualEdit = true;
   }
@@ -1220,7 +1223,6 @@ class DocEditorState extends State<DocEditor> {
       _wsProgramLoadedKey = '';
       _wsProgramWindowStartsAt = null;
       _wsProgramWindowEndsAt = null;
-      _wsProgramAutoUnrebased = false;
       _wsProgramError = null;
       return;
     }
@@ -1232,11 +1234,12 @@ class DocEditorState extends State<DocEditor> {
     if (isNew && !_persisted && allForKey.isNotEmpty) {
       final source = latestSeasonProgramDrafts(allForKey);
       final res = rebaseSeasonDraftsToWindow(source, SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt, fallbackAnchor: _wsNow()));
-      _wsProgramInitial = const [];
-      _wsProgramDrafts = res.rebased ? List.of(res.items) : detachSeasonDrafts(res.items);
-      _wsProgramAutoUnrebased = !res.rebased;
-      _wsProgramError = null;
-      return;
+      if (res.rebased) {
+        _wsProgramInitial = const [];
+        _wsProgramDrafts = List.of(res.items);
+        _wsProgramError = null;
+        return;
+      }
     }
     final loaded = [
       for (final d in allForKey)
@@ -1244,7 +1247,6 @@ class DocEditorState extends State<DocEditor> {
     ];
     _wsProgramInitial = loaded;
     _wsProgramDrafts = List.of(loaded);
-    _wsProgramAutoUnrebased = false;
     _wsProgramError = null;
   }
 
@@ -1348,7 +1350,6 @@ class DocEditorState extends State<DocEditor> {
           if (p.docId == null || !touchedIds.contains(p.docId)) p,
       ];
     }
-    _wsProgramAutoUnrebased = false;
   }
 
   void _applySeasonWorkspaceDefaults(String key) {
@@ -1844,13 +1845,7 @@ class DocEditorState extends State<DocEditor> {
     _pendingFocusSteps = 0;
   }
 
-  bool get _seasonProgramDirty {
-    if (!_isSeasonWorkspace) return false;
-    // Untouched auto-loaded new seasons stay clean so saving the draft emits
-    // zero duplicate liturgy writes.
-    if (_wsProgramAutoUnrebased && !_wsProgramManualEdit) return false;
-    return hasSeasonProgramChanges(_wsProgramInitial, _wsProgramDrafts);
-  }
+  bool get _seasonProgramDirty => _isSeasonWorkspace && hasSeasonProgramChanges(_wsProgramInitial, _wsProgramDrafts);
 
   bool get _hasPendingBlockedPreset {
     if (!_wsBlockedPresetPending || !_isSeasonWorkspace) return false;
@@ -4067,7 +4062,6 @@ class DocEditorState extends State<DocEditor> {
           _wsProgramDrafts = List.of(_wsProgramInitial);
         }
         _wsProgramManualEdit = false;
-        _wsProgramAutoUnrebased = false;
         _wsBlockedPresetPending = false;
         _wsProgramError = null;
       }
