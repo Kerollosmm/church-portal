@@ -667,6 +667,11 @@ class WorkspaceSavePlan {
   const WorkspaceSavePlan(this.docs, {this.blockedByOtherPreset = false});
 }
 
+/// Whether [r] carries at least one workspace option that would stage a preset
+/// for [seasonTheme] when the season is active.
+bool hasStagedWorkspaceOptions(PresetRequest r, {String? seasonTheme}) =>
+    _stagedWorkspaceOptions(r, seasonTheme).isNotEmpty;
+
 Set<String> _stagedWorkspaceOptions(PresetRequest r, String? seasonTheme) => {
   for (final o in r.options)
     if ((o != PresetOption.theme || seasonTheme != null) &&
