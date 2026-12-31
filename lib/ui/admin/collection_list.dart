@@ -22,7 +22,7 @@ import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/revisions.dart' show RevisionDeleteField, sameRevisionValue;
 import '../../domain/season_preset.dart' show SeasonPresetPhase;
-import '../../domain/season_schedule_templates.dart' show SeasonPrayerDraft;
+import '../../domain/season_schedule_templates.dart' show SeasonPrayerDraft, isSeasonDraftInWindow;
 import '../../domain/schedule.dart' show isSeasonAnnounced;
 import '../../domain/site_search.dart' show normalizeSearchText;
 import 'admin_action_guard.dart';
@@ -416,7 +416,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 for (final l in liturgies)
                   if (!isSoftDeleted(l.data) && l.data['seasonKey'] == key)
                     SeasonPrayerDraft.fromDoc(l.id, l.data),
-              ]..sort((a, b) => a.order.compareTo(b.order)));
+              ]
+                ..retainWhere((draft) => isSeasonDraftInWindow(draft, season.startsAt, season.endsAt))
+                ..sort((a, b) => a.order.compareTo(b.order)));
         await showAdminWhatsAppShareSheet(
           context,
           features: effectiveFeatures,

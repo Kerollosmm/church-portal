@@ -417,6 +417,9 @@ class DocEditorState extends State<DocEditor> {
   String? _wsLiveUrlError;
   List<SeasonPrayerDraft> _wsProgramInitial = const [];
   List<SeasonPrayerDraft> _wsProgramDrafts = const [];
+  String _wsProgramLoadedKey = '';
+  DateTime? _wsProgramWindowStartsAt;
+  DateTime? _wsProgramWindowEndsAt;
   final Map<String, List<SeasonPrayerDraft>> _wsCommittedPrograms = {};
   bool _wsProgramManualEdit = false;
   bool _wsProgramAutoUnrebased = false;
@@ -957,6 +960,9 @@ class DocEditorState extends State<DocEditor> {
     _wsLiveUrlError = null;
     _wsProgramInitial = const [];
     _wsProgramDrafts = const [];
+    _wsProgramLoadedKey = '';
+    _wsProgramWindowStartsAt = null;
+    _wsProgramWindowEndsAt = null;
     _wsProgramManualEdit = false;
     _wsProgramAutoUnrebased = false;
     _wsBlockedPresetPending = false;
@@ -1092,42 +1098,81 @@ class DocEditorState extends State<DocEditor> {
     _loadSeasonProgramDrafts(key);
   }
 
+  List<SeasonPrayerDraft> _programsForKey(String key) {
+    final committed = _wsCommittedPrograms[key];
+    if (committed != null) return List<SeasonPrayerDraft>.of(committed);
+    return [
+      for (final d in widget.linkedServices)
+        if (!isSoftDeleted(d.data) && d.data['seasonKey'] == key) SeasonPrayerDraft.fromDoc(d.id, d.data),
+    ]..sort((a, b) => a.order.compareTo(b.order));
+  }
+
   void _loadSeasonProgramDrafts(String key) {
     final trimmed = key.trim();
     if (trimmed.isEmpty) {
       _wsProgramInitial = const [];
       _wsProgramDrafts = [];
+      _wsProgramLoadedKey = '';
+      _wsProgramWindowStartsAt = null;
+      _wsProgramWindowEndsAt = null;
       _wsProgramAutoUnrebased = false;
       _wsProgramError = null;
       return;
     }
-    final committed = _wsCommittedPrograms[trimmed];
-    final loaded = committed != null
-        ? List<SeasonPrayerDraft>.of(committed)
-        : ([
-            for (final d in widget.linkedServices)
-              if (!isSoftDeleted(d.data) && d.data['seasonKey'] == trimmed) SeasonPrayerDraft.fromDoc(d.id, d.data),
-          ]..sort((a, b) => a.order.compareTo(b.order)));
-    if (isNew && !_persisted && loaded.isNotEmpty) {
-      final draft = _draftSeason(collect());
-      final res = rebaseSeasonDraftsToWindow(loaded, SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt, fallbackAnchor: _wsNow()));
+    final draft = _draftSeason(collect());
+    final allForKey = _programsForKey(trimmed);
+    _wsProgramLoadedKey = trimmed;
+    _wsProgramWindowStartsAt = draft.startsAt;
+    _wsProgramWindowEndsAt = draft.endsAt;
+    if (isNew && !_persisted && allForKey.isNotEmpty) {
+      final source = latestSeasonProgramDrafts(allForKey);
+      final res = rebaseSeasonDraftsToWindow(source, SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt, fallbackAnchor: _wsNow()));
       _wsProgramInitial = const [];
       _wsProgramDrafts = res.rebased ? List.of(res.items) : detachSeasonDrafts(res.items);
       _wsProgramAutoUnrebased = !res.rebased;
       _wsProgramError = null;
       return;
     }
+    final loaded = [
+      for (final d in allForKey)
+        if (isSeasonDraftInWindow(d, draft.startsAt, draft.endsAt)) d,
+    ];
     _wsProgramInitial = loaded;
     _wsProgramDrafts = List.of(loaded);
     _wsProgramAutoUnrebased = false;
     _wsProgramError = null;
   }
 
-  void _syncAutoSeasonProgramDates() {
-    if (!isNew || _persisted || !_isSeasonWorkspace || _wsProgramManualEdit) return;
-    final key = '${_values['key'] ?? ''}'.trim();
-    if (key.isEmpty) return;
-    _loadSeasonProgramDrafts(key);
+  bool _syncAutoSeasonProgramDates() {
+    if (!_isSeasonWorkspace) return false;
+    if (isNew && !_persisted) {
+      if (_wsProgramManualEdit) return false;
+      final key = '${_values['key'] ?? ''}'.trim();
+      if (key.isEmpty) return false;
+      _loadSeasonProgramDrafts(key);
+      return true;
+    }
+    final rawStartsAt = (_text['startsAt']?.text ?? '').trim();
+    final rawEndsAt = (_text['endsAt']?.text ?? '').trim();
+    final draft = _draftSeason(collect());
+    if ((rawStartsAt.isNotEmpty && draft.startsAt == null) || (rawEndsAt.isNotEmpty && draft.endsAt == null)) {
+      return false;
+    }
+    if (draft.startsAt == _wsProgramWindowStartsAt && draft.endsAt == _wsProgramWindowEndsAt) return false;
+    final initialKey = '${_initialValues['key'] ?? ''}'.trim();
+    final sourceKey = initialKey.isNotEmpty ? initialKey : draft.key.trim();
+    if (sourceKey.isEmpty) return false;
+    final reconciled = reconcileSeasonProgramWindow(
+      allCandidates: _programsForKey(sourceKey),
+      previousInitial: _wsProgramInitial,
+      currentDrafts: _wsProgramDrafts,
+      window: SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt),
+    );
+    _wsProgramInitial = reconciled.initial;
+    _wsProgramDrafts = reconciled.current;
+    _wsProgramWindowStartsAt = draft.startsAt;
+    _wsProgramWindowEndsAt = draft.endsAt;
+    return true;
   }
 
   List<Liturgy> _effectivePrayerCandidates(String key, {bool useStagedProgram = true}) {
@@ -1164,16 +1209,38 @@ class DocEditorState extends State<DocEditor> {
     ];
   }
 
-  /// Services already filed under [key] (committed cache or linked docs) that
-  /// are not part of [moved], so a key move never hides them.
-  List<SeasonPrayerDraft> _destinationProgramsExcluding(String key, List<SeasonPrayerDraft> moved) {
-    final movedIds = {for (final p in moved) if (p.docId != null) p.docId!};
-    final existing = _wsCommittedPrograms[key] ??
-        [
-          for (final d in widget.linkedServices)
-            if (!isSoftDeleted(d.data) && d.data['seasonKey'] == key) SeasonPrayerDraft.fromDoc(d.id, d.data),
-        ];
-    return [for (final p in existing) if (p.docId == null || !movedIds.contains(p.docId)) p];
+  void _recordCommittedSeasonProgram({
+    required String committedKey,
+    required List<SeasonPrayerDraft> committed,
+    required SeasonDateWindow window,
+    String? movedFromKey,
+  }) {
+    final touchedIds = {
+      for (final p in _wsProgramInitial) if (p.docId != null) p.docId!,
+      for (final p in committed) if (p.docId != null) p.docId!,
+    };
+    final preservedDest = committedKey.isEmpty
+        ? const <SeasonPrayerDraft>[]
+        : [for (final p in _programsForKey(committedKey)) if (p.docId == null || !touchedIds.contains(p.docId)) p];
+    final fullCommitted = [...preservedDest, ...committed];
+    final scoped = [
+      for (final p in fullCommitted)
+        if (isSeasonDraftInWindow(p, window.startsAt, window.endsAt)) p,
+    ];
+    _wsProgramInitial = scoped;
+    _wsProgramDrafts = List.of(scoped);
+    _wsProgramLoadedKey = committedKey;
+    _wsProgramWindowStartsAt = window.startsAt;
+    _wsProgramWindowEndsAt = window.endsAt;
+    if (committedKey.isNotEmpty) _wsCommittedPrograms[committedKey] = fullCommitted;
+    final oldKey = movedFromKey?.trim() ?? '';
+    if (oldKey.isNotEmpty && oldKey != committedKey) {
+      _wsCommittedPrograms[oldKey] = [
+        for (final p in _programsForKey(oldKey))
+          if (p.docId == null || !touchedIds.contains(p.docId)) p,
+      ];
+    }
+    _wsProgramAutoUnrebased = false;
   }
 
   void _applySeasonWorkspaceDefaults(String key) {
@@ -1337,7 +1404,7 @@ class DocEditorState extends State<DocEditor> {
         final latest = collect();
         final latestDraft = _draftSeason(latest);
         final key = latestDraft.key.trim();
-        final seasonItems = _isSeasonWorkspace
+        final rawSeasonItems = _isSeasonWorkspace
             ? _wsProgramDrafts
             : key.isEmpty
                 ? const <SeasonPrayerDraft>[]
@@ -1346,6 +1413,10 @@ class DocEditorState extends State<DocEditor> {
                       if (!isSoftDeleted(d.data) && d.data['seasonKey'] == key)
                         SeasonPrayerDraft.fromDoc(d.id, d.data),
                   ]..sort((a, b) => a.order.compareTo(b.order)));
+        final seasonItems = [
+          for (final item in rawSeasonItems)
+            if (isSeasonDraftInWindow(item, latestDraft.startsAt, latestDraft.endsAt)) item,
+        ];
         final effectiveFeatures = _effectiveFeatures;
         final warnings = adminDocShareWarnings(
           context,
@@ -1694,8 +1765,9 @@ class DocEditorState extends State<DocEditor> {
     if (widget.def?.name == 'facilities') {
       _facilityDraftTick.value++;
     }
+    var programChanged = false;
     if (widget.def?.name == 'seasons') {
-      _syncAutoSeasonProgramDates();
+      programChanged = _syncAutoSeasonProgramDates();
       _seasonDraftTick.value++;
     }
     final curLiveUrl = _wsLiveUrl?.text ?? '';
@@ -1711,7 +1783,8 @@ class DocEditorState extends State<DocEditor> {
         nextCanCopy != _lastCanCopyWhatsApp ||
         _showErrorSummary ||
         _saveError != null ||
-        clearLiveUrlErr) {
+        clearLiveUrlErr ||
+        programChanged) {
       if (_saveError != null) {
         ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
       }
@@ -3025,19 +3098,18 @@ class DocEditorState extends State<DocEditor> {
     return payload;
   }
 
-  List<String> _affectedSeasonServiceIds(String oldSeasonKey) {
+  List<String> _affectedSeasonServiceIds(String oldSeasonKey, {DateTime? startsAt, DateTime? endsAt}) {
     final trimmed = oldSeasonKey.trim();
     if (trimmed.isEmpty) return const [];
-    final committed = _wsCommittedPrograms[trimmed];
-    if (committed != null) {
+    if (_isSeasonWorkspace && _wsProgramLoadedKey == trimmed) {
       return [
-        for (final p in committed)
+        for (final p in _wsProgramInitial)
           if (p.docId != null) p.docId!,
       ];
     }
     return [
-      for (final s in widget.linkedServices)
-        if (!isSoftDeleted(s.data) && s.data['seasonKey'] == trimmed) s.id,
+      for (final p in _programsForKey(trimmed))
+        if (p.docId != null && isSeasonDraftInWindow(p, startsAt, endsAt)) p.docId!,
     ];
   }
 
@@ -3051,7 +3123,8 @@ class DocEditorState extends State<DocEditor> {
       oldSeasonKey = _initialValues['key']?.toString() ?? '';
       newSeasonKey = data['key']?.toString() ?? '';
       if (oldSeasonKey.isNotEmpty && newSeasonKey.isNotEmpty && newSeasonKey != oldSeasonKey) {
-        affectedServiceIds = _affectedSeasonServiceIds(oldSeasonKey);
+        final draft = _draftSeason(data);
+        affectedServiceIds = _affectedSeasonServiceIds(oldSeasonKey, startsAt: draft.startsAt, endsAt: draft.endsAt);
         if (affectedServiceIds.isNotEmpty) {
           final canMoveServices = _isSeasonWorkspace || widget.onSaveWithMovedServices != null;
           final choice = await showDialog<bool>(
@@ -3411,18 +3484,12 @@ class DocEditorState extends State<DocEditor> {
       _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
     }
     if (programPlan != null) {
-      final committedKey = programSeasonKey.trim();
-      final trimmedOldKey = moveChoice.oldSeasonKey.trim();
-      final movedKey = moveChoice.moveServices && trimmedOldKey.isNotEmpty && trimmedOldKey != committedKey;
-      final merged = [
-        if (movedKey && committedKey.isNotEmpty) ..._destinationProgramsExcluding(committedKey, programPlan.committed),
-        ...programPlan.committed,
-      ];
-      _wsProgramInitial = merged;
-      _wsProgramDrafts = List.of(merged);
-      if (committedKey.isNotEmpty) _wsCommittedPrograms[committedKey] = List.of(merged);
-      if (movedKey) _wsCommittedPrograms[trimmedOldKey] = const [];
-      _wsProgramAutoUnrebased = false;
+      _recordCommittedSeasonProgram(
+        committedKey: programSeasonKey.trim(),
+        committed: programPlan.committed,
+        window: SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt),
+        movedFromKey: moveChoice.moveServices ? moveChoice.oldSeasonKey : null,
+      );
     }
     if (wasNewSeason) {
       _createdDocId = targetId;
@@ -3863,7 +3930,11 @@ class DocEditorState extends State<DocEditor> {
         _wsLiveUrl = _ctrl(_wsInitialLiveUrl);
         _lastWsLiveUrlText = _wsInitialLiveUrl;
         _wsLiveUrlError = null;
-        _wsProgramDrafts = List.of(_wsProgramInitial);
+        if (!isNew || _persisted) {
+          _loadSeasonProgramDrafts('${_initialValues['key'] ?? ''}');
+        } else {
+          _wsProgramDrafts = List.of(_wsProgramInitial);
+        }
         _wsProgramManualEdit = false;
         _wsProgramAutoUnrebased = false;
         _wsBlockedPresetPending = false;
