@@ -12,6 +12,7 @@ import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/item_detail.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/rules.dart';
 import 'package:church_portal/domain/season_keys.dart';
@@ -21,6 +22,7 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
+import 'package:church_portal/ui/pages/item_detail_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -408,6 +410,158 @@ void _registerCtaAndQueryTests() {
   });
 }
 
+const _weddingOnlySettings = ContactSettings([
+  ContactCategory(
+    slot: 'c2',
+    labelAr: 'حجز أفراح',
+    labelEn: 'Wedding hall',
+    kind: ContactKinds.booking,
+    order: 10,
+    subtypes: [ContactSubtype('wedding', 'فرح', 'Wedding')],
+  ),
+]);
+
+class _DetailPolicyConfig {
+  final String facilityId;
+  final Stream<DateTime> nowStream;
+  final Stream<List<Season>> seasonsStream;
+  final ContactSettings contactSettings;
+
+  const _DetailPolicyConfig({
+    this.facilityId = 'halls',
+    required this.nowStream,
+    required this.seasonsStream,
+    this.contactSettings = _weddingOnlySettings,
+  });
+}
+
+Future<(ProviderContainer, GoRouter)> _pumpDetailPolicyApp(
+  WidgetTester tester,
+  _DetailPolicyConfig config,
+) async {
+  tester.view.physicalSize = const Size(400, 1400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  MediaCache.instance.clear();
+  final container = ProviderContainer(overrides: [
+    repositoryProvider.overrideWithValue(_FakeHallRepo(_seedWithHalls())),
+    mediaRepositoryProvider.overrideWithValue(null),
+    nowProvider.overrideWith((_) => config.nowStream),
+    seasonsProvider.overrideWith((_) => config.seasonsStream),
+    contactSettingsProvider.overrideWith((_) => Stream.value(config.contactSettings)),
+    featuresProvider.overrideWithValue(FeatureSettings.defaults),
+    localeProvider.overrideWith(() => _FixedLocale(const Locale('ar'))),
+  ]);
+  addTearDown(container.dispose);
+  final router = GoRouter(
+    initialLocation: '/public-services/${config.facilityId}',
+    routes: [
+      GoRoute(
+        path: '/public-services/:id',
+        builder: (_, s) => ItemDetailPage(kind: DetailKind.facility, id: s.pathParameters['id']!),
+      ),
+      GoRoute(path: '/contact', builder: (_, _) => const Scaffold(body: SizedBox.shrink())),
+    ],
+  );
+  addTearDown(router.dispose);
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: appLocalizationsDelegates,
+        theme: buildTheme(const Locale('ar')),
+        routerConfig: router,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return (container, router);
+}
+
+Future<void> _testDetailGreatLentHidesWedding(WidgetTester tester) async {
+  // 2026-03-15 is inside Great Lent (Coptic Easter 2026 is April 12).
+  final lentNow = CairoTime.at(2026, 3, 15, 12 * 60).toUtc();
+  await _pumpDetailPolicyApp(
+    tester,
+    _DetailPolicyConfig(nowStream: Stream.value(lentNow), seasonsStream: Stream.value(const [])),
+  );
+  expect(find.byKey(const Key('detailBookHall')), findsNothing);
+}
+
+Future<void> _testDetailActiveFastAnd30sTicks(WidgetTester tester) async {
+  final nowCtrl = StreamController<DateTime>.broadcast();
+  addTearDown(nowCtrl.close);
+  final fastNow = CairoTime.at(2026, 10, 8, 12 * 60).toUtc();
+  final activeMarian = Season(
+    id: 'marian-detail',
+    key: SeasonKeys.marian,
+    nameAr: 'صوم العذراء',
+    nameEn: 'St. Mary Fast',
+    startsAt: CairoTime.at(2026, 10, 1).toUtc(),
+    endsAt: CairoTime.at(2026, 10, 15).toUtc(),
+    active: true,
+  );
+  final (container, _) = await _pumpDetailPolicyApp(
+    tester,
+    _DetailPolicyConfig(nowStream: nowCtrl.stream, seasonsStream: Stream.value([activeMarian])),
+  );
+  nowCtrl.add(fastNow);
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const Key('detailBookHall')), findsNothing);
+  final beforeKey = container.read(seasonsScheduleNowProvider);
+  nowCtrl.add(fastNow.add(const Duration(seconds: 30)));
+  await tester.pumpAndSettle();
+  expect(container.read(seasonsScheduleNowProvider), beforeKey);
+  expect(tester.takeException(), isNull);
+}
+
+Future<void> _testDetailCondolenceDuringLent(WidgetTester tester) async {
+  final lentNow = CairoTime.at(2026, 3, 15, 12 * 60).toUtc();
+  final (_, router) = await _pumpDetailPolicyApp(
+    tester,
+    _DetailPolicyConfig(
+      nowStream: Stream.value(lentNow),
+      seasonsStream: Stream.value(const []),
+      contactSettings: ContactSettings.defaults,
+    ),
+  );
+  expect(find.byKey(const Key('detailBookHall')), findsOneWidget);
+  await tester.tap(find.byKey(const Key('detailBookHall')));
+  await tester.pumpAndSettle();
+  expect(router.routeInformationProvider.value.uri.toString(), '/contact?category=c2&subtype=condolence');
+}
+
+Future<void> _testNonHallDetailSkipsSeasonsWatch(WidgetTester tester) async {
+  var seasonsListens = 0;
+  final seasonsCtrl = StreamController<List<Season>>.broadcast(onListen: () => seasonsListens++);
+  addTearDown(seasonsCtrl.close);
+  await _pumpDetailPolicyApp(
+    tester,
+    _DetailPolicyConfig(
+      facilityId: 'nursery',
+      nowStream: Stream.value(_cairoNoon),
+      seasonsStream: seasonsCtrl.stream,
+    ),
+  );
+  expect(find.byKey(const Key('detailBookHall')), findsNothing);
+  expect(seasonsListens, 0);
+}
+
+void _registerItemDetailPolicyTests() {
+  group('ItemDetailPage liturgical booking policy', () {
+    testWidgets('hides wedding-only CTA during Great Lent multi-day fast when weddingBookingOff is false',
+        _testDetailGreatLentHidesWedding);
+    testWidgets('hides wedding-only CTA during active fasting season and stays stable across 30s ticks',
+        _testDetailActiveFastAnd30sTicks);
+    testWidgets('keeps condolence booking CTA reachable during Great Lent multi-day fast',
+        _testDetailCondolenceDuringLent);
+    testWidgets('non-hall detail page does not watch seasonsProvider', _testNonHallDetailSkipsSeasonsWatch);
+  });
+}
+
 void _registerDraftAndLayoutTests() {
   group('Hall booking offline draft & responsive layout', () {
     testWidgets('offline draft preserves preferredTime and deceasedName on queue failure', (tester) async {
@@ -534,6 +688,7 @@ void main() {
   _registerBookingTimeValidationTests();
   _registerDeceasedAndNonBookingTests();
   _registerCtaAndQueryTests();
+  _registerItemDetailPolicyTests();
   _registerDraftAndLayoutTests();
   _registerAdminInboxTests();
 }
