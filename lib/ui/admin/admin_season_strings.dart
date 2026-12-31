@@ -70,6 +70,30 @@ const Map<String, List<String>> adminSeasonStrings = {
     'يوجد تجهيز نشط لموسم آخر حاليًا؛ سيُحفظ هذا الموسم دون تغيير التجهيز النشط.',
     'Another season already has an active preset; this season will be saved without overwriting it.',
   ],
+  'seasonDeletePresetConfirm': [
+    'حذف الموسم «{n}» سيمسح أيضًا إعدادات الموقع العامة المرتبطة به (إخفاء الاجتماعات، إيقاف حجز الأفراح، تهدئة الواجهة، الثيم، ورابط البث المباشر) ويعيدها للوضع العادي. يمكنك التراجع خلال 10 ثوانٍ.',
+    'Deleting "{n}" will also clear its active or staged site-wide overrides (meetings, wedding bookings, calm hero, theme, and live-stream URL) and restore normal settings. You can undo within 10 seconds.',
+  ],
+  'seasonBulkDeletePresetWarn': [
+    'أحد المواسم المحددة يملك تجهيزًا نشطًا أو مجدولًا؛ سيتم مسح إعدادات الموقع العامة المرتبطة به (الاجتماعات، حجز الأفراح، تهدئة الواجهة، الثيم، والبث المباشر) وإعادتها للوضع العادي تلقائيًا.',
+    'One of the selected seasons owns an active or staged preset; its site-wide overrides (meetings, wedding bookings, calm hero, theme, and live stream) will be cleared automatically.',
+  ],
+  'seasonPermanentDeletePresetWarn': [
+    'هذا الموسم المحذوف ما زال يملك تجهيزًا مرتبطًا بإعدادات الموقع العامة؛ سيُمسح هذا التجهيز تلقائيًا عند الحذف النهائي.',
+    'This trashed season still owns a site-wide preset; the preset will be cleared automatically upon permanent deletion.',
+  ],
+  'seasonOrphanBannerBody': [
+    'توجد إعدادات موسمية عامة مرتبطة بموسم محذوف أو غير موجود؛ امسح التجهيز اليتيم لاستعادة الوضع العادي فورًا.',
+    'Site-wide seasonal overrides still reference a deleted or missing season. Clear the orphaned preset to restore normal settings immediately.',
+  ],
+  'seasonOrphanClearBtn': [
+    'مسح التجهيز اليتيم',
+    'Clear orphaned preset',
+  ],
+  'seasonOrphanCleared': [
+    'تم مسح التجهيز اليتيم واسترجاع الإعدادات العامة.',
+    'Orphaned preset cleared and site-wide settings restored.',
+  ],
   'wsScheduleEntry': ['صلوات وعظات الموسم ({n})', 'Seasonal prayers & sermons ({n})'],
   'wsManageSchedule': ['إدارة صلوات الموسم', 'Manage seasonal prayers'],
   'wsPreviewVisitor': ['معاينة تجربة الزائر', 'Preview as visitor'],

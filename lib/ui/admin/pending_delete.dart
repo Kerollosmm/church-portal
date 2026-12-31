@@ -6,9 +6,11 @@ import '../../core/l10n.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
 import '../../data/media_repository.dart';
+import '../../domain/features.dart';
 import '../../domain/media.dart';
 import '../../domain/models.dart';
 import '../../domain/revisions.dart';
+import '../../domain/season_preset.dart';
 import 'admin_schema.dart';
 import 'admin_validators.dart';
 
@@ -253,6 +255,22 @@ Future<void> _cleanupDeletedDocExtras(
   }
 }
 
+/// Atomically clears `settings/features.seasonPreset` (and restores legacy
+/// live switches) when [seasonId] still owns the preset, without touching
+/// `seasons/$seasonId`.
+Future<void> _clearSeasonPresetForDeletedSeason(AdminBackend repo, String seasonId) =>
+    repo.saveDocsFresh(['settings/features'], (cur) {
+      final f = FeatureSettings.fromMap(cur['settings/features']);
+      final p = f.seasonPreset;
+      if (p == null || p.seasonId != seasonId) return const {};
+      final plan = planRestore(
+        p,
+        sections: {for (final k in Sections.all) k: f.enabled(k)},
+        sectionKeys: Sections.all,
+      );
+      return {'settings/features': plan.features};
+    });
+
 /// Purges soft-deleted documents whose grace window has expired.
 ///
 /// Runs lazily on admin open or collection snapshot updates. Batches inline
@@ -275,6 +293,9 @@ Future<void> purgeExpiredSoftDeletes(
     if (!isExpiredSoftDelete(d.data, now)) continue;
     if (purging != null && !purging.add(d.id)) continue;
     try {
+      if (def.name == 'seasons') {
+        await _clearSeasonPresetForDeletedSeason(repo, d.id);
+      }
       await repo.delete(def.name, d.id);
       final ids = await _deleteDocRevisionAndCollectMedia(
         repo,
@@ -569,6 +590,9 @@ class SoftDeleteUndo {
           try {
             await prev;
           } catch (_) {}
+        }
+        if (collection == 'seasons') {
+          await _clearSeasonPresetForDeletedSeason(repo, id);
         }
         await repo.delete(collection, id);
         await _cleanupDeletedDocExtras(repo, collection, id, docData, removeMedia: removeMedia);

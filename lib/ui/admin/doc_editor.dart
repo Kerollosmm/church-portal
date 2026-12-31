@@ -352,6 +352,8 @@ class DocEditorState extends State<DocEditor> {
   AdminDraftRecord? _pendingDraft;
   String? _saveError;
   late String? _notice = widget.initialNotice;
+  String? _otherPresetOwnerId;
+  Stream<AdminDoc?>? _otherPresetOwnerStream;
 
   /// Image fields with a picked, compressed file waiting to be uploaded on save.
   final Map<String, EncodedImage> _pending = {};
@@ -1414,7 +1416,66 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  Future<void> _clearOrphanedSeasonPreset(String orphanedSeasonId) => _actionGuard.runExclusive(() async {
+        final repo = widget.repo;
+        if (repo == null) return;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final isAr = context.isAr;
+        final clearedMsg = context.tr('seasonOrphanCleared');
+        final failedTpl = context.tr('saveFailed', {'e': '{e}'});
+        setState(() {
+          _saving = true;
+          _saveError = null;
+        });
+        try {
+          final cleared = await clearOrphanedSeasonPreset(repo, orphanedSeasonId);
+          if (!mounted) return;
+          if (cleared) {
+            messenger?.showSnackBar(SnackBar(content: Text(clearedMsg)));
+          }
+        } catch (e) {
+          if (!mounted) return;
+          final errText = failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr));
+          messenger?.showSnackBar(SnackBar(content: Text(errText)));
+          setState(() => _saveError = errText);
+        } finally {
+          if (mounted) setState(() => _saving = false);
+        }
+      });
+
   Widget _buildSeasonBehaviorPanel(BuildContext context) {
+    final preset = _liveFeatures.seasonPreset;
+    final now = _wsNow();
+    final otherActive = preset != null && preset.seasonId != _effectiveDocId && !preset.expiredAt(now);
+    if (!otherActive || widget.repo == null) {
+      _otherPresetOwnerId = null;
+      _otherPresetOwnerStream = null;
+      return _seasonBehaviorPanelWidget(context, otherPresetOrphaned: false, orphanedSeasonId: null);
+    }
+    if (_otherPresetOwnerId != preset.seasonId) {
+      _otherPresetOwnerId = preset.seasonId;
+      _otherPresetOwnerStream = widget.repo!.watchDoc('seasons/${preset.seasonId}');
+    }
+    return StreamBuilder<AdminDoc?>(
+      key: ObjectKey(_otherPresetOwnerStream),
+      stream: _otherPresetOwnerStream,
+      builder: (ctx, snap) {
+        final otherOrphaned = snap.connectionState != ConnectionState.waiting &&
+            (snap.data == null || isSoftDeleted(snap.data!.data));
+        return _seasonBehaviorPanelWidget(
+          ctx,
+          otherPresetOrphaned: otherOrphaned,
+          orphanedSeasonId: otherOrphaned ? preset.seasonId : null,
+        );
+      },
+    );
+  }
+
+  Widget _seasonBehaviorPanelWidget(
+    BuildContext context, {
+    required bool otherPresetOrphaned,
+    required String? orphanedSeasonId,
+  }) {
     final key = '${_values['key'] ?? ''}';
     return SeasonBehaviorPanel(
       config: SeasonBehaviorConfig(
@@ -1428,6 +1489,7 @@ class DocEditorState extends State<DocEditor> {
         pdfUrlController: _text['attachmentUrl'] ??= _ctrl(''),
         liveUrlController: _wsLiveUrl ??= _ctrl(''),
         busy: _saving || _reverting || _actionGuard.isBusy,
+        otherPresetOrphaned: otherPresetOrphaned,
         liveUrlError: _wsLiveUrlError,
       ),
       onToggle: (opt, val) => setState(() {
@@ -1441,6 +1503,7 @@ class DocEditorState extends State<DocEditor> {
         _markFieldEdited();
       }),
       onRestorePreset: _restoreSeasonPreset,
+      onClearOrphanedPreset: orphanedSeasonId == null ? null : () => _clearOrphanedSeasonPreset(orphanedSeasonId),
       onManageSchedule: () => openSeasonWorkspaceSchedule(context, widget.repo!),
       onPreviewVisitor: () {
         final data = collect();

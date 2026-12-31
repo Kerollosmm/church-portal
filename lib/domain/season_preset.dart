@@ -557,26 +557,30 @@ List<String> _optionsAfterStagedLiveClear(List<String> options, String url, Date
   return options.where((o) => o != PresetOption.live).toList();
 }
 
-/// Applying [applied] when [existing] is an expired preset of another
-/// season (ADR-133): the new preset is written as-is and the expired one is
-/// restored in the same batch — its season document via
-/// [PresetWrites.restoredSeasons], plus (for a legacy preset only) the live
-/// `settings/features` fields it had replaced. A running preset, the same
-/// season, or no existing preset returns [applied] unchanged.
+/// Applying [applied] when [existing] is an expired or orphaned preset of
+/// another season (ADR-133): the new preset is written as-is and the prior one
+/// is restored in the same batch — its season document via
+/// [PresetWrites.restoredSeasons] (omitted when [existingOrphaned] is true so
+/// a deleted season document is never recreated), plus (for a legacy preset
+/// only) the live `settings/features` fields it had replaced. A running
+/// non-orphaned preset, the same season, or no existing preset returns
+/// [applied] unchanged.
 PresetWrites planApplyOverExpired(
   PresetWrites applied,
   SeasonPreset? existing, {
   required DateTime now,
   required Map<String, bool> sections,
+  bool existingOrphaned = false,
 }) {
-  if (existing == null || existing.seasonId == applied.seasonId || !existing.expiredAt(now)) return applied;
+  if (existing == null || existing.seasonId == applied.seasonId) return applied;
+  if (!existingOrphaned && !existing.expiredAt(now)) return applied;
   final keys = [for (final k in sections.keys) k, if (!sections.containsKey('meetings')) 'meetings'];
   final restore = planRestore(existing, sections: sections, sectionKeys: keys);
   return PresetWrites(
     {...restore.features, ...applied.features},
     applied.seasonId,
     applied.season,
-    restoredSeasons: {existing.seasonId: restore.season},
+    restoredSeasons: existingOrphaned ? const {} : {existing.seasonId: restore.season},
   );
 }
 
@@ -646,6 +650,7 @@ class WorkspaceSaveContext {
   final Map<String, dynamic> seasonPayload;
   final DateTime now;
   final SeasonPreset? existingPreset;
+  final bool existingPresetOrphaned;
   final String? seasonTheme;
   final DateTime? liveEnd;
   final Map<String, bool> sections;
@@ -654,6 +659,7 @@ class WorkspaceSaveContext {
     required this.seasonPayload,
     required this.now,
     this.existingPreset,
+    this.existingPresetOrphaned = false,
     this.seasonTheme,
     this.liveEnd,
     this.sections = const {},
@@ -697,21 +703,26 @@ WorkspaceSavePlan _emptyWorkspacePlan(String seasonPath, Season season, Workspac
   });
 }
 
-bool _isBlockedByOtherPreset(SeasonPreset? other, String seasonId, DateTime now) =>
-    other != null && other.seasonId != seasonId && !other.expiredAt(now);
+bool _isBlockedByOtherPreset(
+  SeasonPreset? other,
+  String seasonId,
+  DateTime now, {
+  bool existingPresetOrphaned = false,
+}) =>
+    !existingPresetOrphaned && other != null && other.seasonId != seasonId && !other.expiredAt(now);
 
 /// Plans one atomic write for the unified Season Workspace: saves
 /// `seasons/{id}` together with its staged `settings/features.seasonPreset`
 /// (bound to `[startsAt, endsAt)`) when `season.active` is true, clears its own
-/// preset when inactive or when all options are off, restores an expired preset
-/// of another season in the same batch, and avoids clobbering another season's
-/// running/staged preset.
+/// preset when inactive or when all options are off, restores an expired or
+/// orphaned preset of another season in the same batch, and avoids clobbering
+/// another live season's running/staged preset.
 WorkspaceSavePlan planWorkspaceSave(Season season, PresetRequest request, WorkspaceSaveContext ctx) {
   final seasonPath = 'seasons/${season.id}';
   final stagedOpts = _stagedWorkspaceOptions(request, ctx.seasonTheme);
   final other = ctx.existingPreset;
   if (!season.active || stagedOpts.isEmpty) return _emptyWorkspacePlan(seasonPath, season, ctx);
-  if (_isBlockedByOtherPreset(other, season.id, ctx.now)) {
+  if (_isBlockedByOtherPreset(other, season.id, ctx.now, existingPresetOrphaned: ctx.existingPresetOrphaned)) {
     return WorkspaceSavePlan(_seasonOnlyDocs(seasonPath, ctx.seasonPayload), blockedByOtherPreset: true);
   }
   final applied = planApply(
@@ -733,7 +744,13 @@ WorkspaceSavePlan planWorkspaceSave(Season season, PresetRequest request, Worksp
     seasonTheme: ctx.seasonTheme,
     liveEnd: ctx.liveEnd,
   );
-  final merged = planApplyOverExpired(applied, other, now: ctx.now, sections: ctx.sections);
+  final merged = planApplyOverExpired(
+    applied,
+    other,
+    now: ctx.now,
+    sections: ctx.sections,
+    existingOrphaned: ctx.existingPresetOrphaned,
+  );
   return WorkspaceSavePlan({
     'settings/features': merged.features,
     seasonPath: {...ctx.seasonPayload, 'replacesRegular': stagedOpts.contains(PresetOption.replaceRegular)},
