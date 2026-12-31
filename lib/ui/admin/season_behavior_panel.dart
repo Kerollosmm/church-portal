@@ -1107,6 +1107,17 @@ DateTime initialSeasonPreviewInstant(Season season, DateTime now) {
   return simNow;
 }
 
+FeatureSettings _applyWorkspacePreviewFeatures(
+  FeatureSettings features,
+  Map<String, dynamic>? featuresPatch,
+) {
+  if (featuresPatch == null || !featuresPatch.containsKey('seasonPreset')) return features;
+  final staged = SeasonPreset.fromMap(featuresPatch['seasonPreset']);
+  if (staged == null) return features.withClearedSeasonPreset();
+  final base = featuresPatch.length > 1 ? features.withClearedSeasonPreset() : features;
+  return base.withSeasonPreset(staged);
+}
+
 /// Opens the high-fidelity visitor schedule preview hydrated with the unsaved draft.
 Future<void> showSeasonWorkspacePreview(
   BuildContext context, {
@@ -1126,10 +1137,16 @@ Future<void> showSeasonWorkspacePreview(
   final plan = planWorkspaceSave(
     previewSeason,
     request,
-    WorkspaceSaveContext(seasonPayload: const {}, now: cairoNow, seasonTheme: features.occasions.themeForSeason(previewSeason.key), liveEnd: liveEnd),
+    WorkspaceSaveContext(
+      seasonPayload: const {},
+      now: cairoNow,
+      existingPreset: features.seasonPreset,
+      seasonTheme: features.occasions.themeForSeason(previewSeason.key),
+      liveEnd: liveEnd,
+      sections: {for (final k in Sections.all) k: features.enabled(k)},
+    ),
   );
-  final staged = SeasonPreset.fromMap(plan.docs['settings/features']?['seasonPreset']);
-  final previewFeatures = staged == null ? features : features.withSeasonPreset(staged);
+  final previewFeatures = _applyWorkspacePreviewFeatures(features, plan.docs['settings/features']);
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
