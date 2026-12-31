@@ -40,6 +40,14 @@ import 'freshness_stamp.dart';
 import 'pending_delete.dart';
 import 'responsive_layout.dart';
 import 'schedule_date_preview.dart';
+import 'season_behavior_panel.dart'
+    show
+        OrphanedSeasonPresetBanner,
+        SeasonPresetDeletePatch,
+        clearOrphanedSeasonPreset,
+        commitSeasonSoftDeleteAtomic,
+        orphanedSeasonPresetFor,
+        undoSeasonPresetDeleteAtomic;
 import 'whatsapp_share_sheet.dart';
 import 'screen_header.dart';
 import 'unsaved_guard.dart';
@@ -284,6 +292,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   bool _englishEnabled = true;
   FeatureSettings _features = const FeatureSettings();
   bool _openingEditor = false;
+  bool _clearingOrphanPreset = false;
   late final AdminSelectionController _selection = AdminSelectionController(
     onChanged: () {
       if (mounted) setState(() {});
@@ -1199,6 +1208,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         _filter == ListFilter.all &&
         docs.length > 1;
     final bottomPad = _listBottomPadding(context);
+    final orphanedPreset = def.name == 'seasons' && !canLoadMore
+        ? orphanedSeasonPresetFor(
+            _features.seasonPreset,
+            visibleSeasons: visible,
+            isPendingOrRestoring: (id) => _undo.isPending(id) || _undo.isRestoring(id),
+          )
+        : null;
     return BulkSelectionShell(
       active: _selection.active,
       onExit: _selection.exit,
@@ -1210,6 +1226,16 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           SliverToBoxAdapter(
             child: _toolbar(context, visible.length, docs.length, canReorder, hasItems: docs.isNotEmpty),
           ),
+          if (orphanedPreset != null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: OrphanedSeasonPresetBanner(
+                  busy: _clearingOrphanPreset || _actionGuard.isBusy,
+                  onClear: () => _clearOrphanedPreset(orphanedPreset.seasonId),
+                ),
+              ),
+            ),
           if (docs.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
@@ -2938,6 +2964,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     if (def.name == 'categories') {
       return _bulkDeleteCategories(targets);
     }
+    if (def.name == 'seasons') {
+      return _bulkDeleteSeasons(targets);
+    }
     return _actionGuard.runExclusive(() async {
       final repo = widget.repo;
       final epoch = _screenEpoch;
@@ -3287,6 +3316,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     if (targetDef == null && activeDef.name == 'categories') {
       return _deleteCategory(d);
     }
+    if (targetDef == null && activeDef.name == 'seasons') {
+      return _deleteSeason(d);
+    }
     final lockKey = _visKey(activeDef.name, d.id);
     return _actionGuard.runForKey(lockKey, () async {
       final repo = widget.repo;
@@ -3318,6 +3350,114 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       undoAllLabel: context.tr('undoAll'),
     );
   }
+
+  Future<void> _softDeleteSeasons(List<AdminDoc> targets) {
+    final repo = widget.repo;
+    SeasonPresetDeletePatch? appliedPatch;
+    return _undo.deleteBatch(
+      repo: repo,
+      collection: 'seasons',
+      items: [for (final d in targets) (doc: d, title: _title(d))],
+      messenger: _messenger,
+      failedMsg: context.tr('deleteFailed', {'e': '{e}'}),
+      undoLabel: context.tr('undo'),
+      undoAllLabel: context.tr('undoAll'),
+      customCommit: (batchIds, deleteNow) async {
+        appliedPatch = await commitSeasonSoftDeleteAtomic(repo, batchIds, deleteNow);
+      },
+      customUndo: (id) async {
+        final patch = appliedPatch;
+        if (patch != null && patch.ownerSeasonId == id) {
+          await undoSeasonPresetDeleteAtomic(repo, id, patch);
+        } else {
+          await repo.update('seasons', id, {'deletedAt': null});
+        }
+      },
+    );
+  }
+
+  Future<void> _deleteSeason(AdminDoc d) {
+    final lockKey = _visKey('seasons', d.id);
+    return _actionGuard.runForKey(lockKey, () async {
+      final repo = widget.repo;
+      final epoch = _screenEpoch;
+      final title = _title(d);
+      final ownsPreset = _features.seasonPreset?.seasonId == d.id;
+      final summary = ownsPreset
+          ? context.tr('seasonDeletePresetConfirm', {'n': title})
+          : context.tr('deleteItemConfirm', {'n': title});
+      final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+            context,
+            title: title,
+            summary: summary,
+            actionLabel: context.tr('delete'),
+            destructive: true,
+          ));
+      if (ok == true && mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+        await _softDeleteSeasons([d]);
+      }
+    });
+  }
+
+  Future<void> _bulkDeleteSeasons(List<AdminDoc> targets) => _actionGuard.runExclusive(() async {
+        final repo = widget.repo;
+        final epoch = _screenEpoch;
+        setState(() => _selection.busy = true);
+        try {
+          final targetIds = {for (final d in targets) d.id};
+          final ownsPreset = _features.seasonPreset != null && targetIds.contains(_features.seasonPreset!.seasonId);
+          final summary = [
+            context.tr('deleteSelectedConfirm', {'n': '${targets.length}'}),
+            if (ownsPreset) context.tr('seasonBulkDeletePresetWarn'),
+          ].join('\n\n');
+          final ok = await confirmNamedAction(
+            context,
+            summary: summary,
+            actionLabel: context.tr('delete'),
+            destructive: true,
+          );
+          if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          await _softDeleteSeasons(targets);
+          if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          setState(_selection.reset);
+        } finally {
+          if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+            setState(() => _selection.busy = false);
+          }
+        }
+      });
+
+  Future<void> _clearOrphanedPreset(String seasonId) => _actionGuard.runExclusive(() async {
+        final repo = widget.repo;
+        final epoch = _screenEpoch;
+        final messenger = _messenger;
+        final isAr = context.isAr;
+        final clearedMsg = context.tr('seasonOrphanCleared');
+        final failedTpl = context.tr('saveFailed', {'e': '{e}'});
+        setState(() => _clearingOrphanPreset = true);
+        try {
+          final cleared = await clearOrphanedSeasonPreset(repo, seasonId);
+          if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          if (cleared) {
+            _undo.showSnack(
+              messenger,
+              SnackBar(content: Text(clearedMsg), duration: const Duration(seconds: 3)),
+              deferWhileUndo: true,
+            );
+          }
+        } catch (e) {
+          if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
+          _undo.showSnack(
+            messenger,
+            SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+            deferWhileUndo: true,
+          );
+        } finally {
+          if (mounted) {
+            setState(() => _clearingOrphanPreset = false);
+          }
+        }
+      });
 
   /// Deleting a custom category hides its items (visible: false), detaches
   /// section-placed pages back to `'link'`, and deletes the category in one
@@ -4379,10 +4519,15 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       final undoLabel = context.tr('undo');
       final undoAllLabel = context.tr('undoAll');
 
+      final ownsPreset = activeDef.name == 'seasons' && _features.seasonPreset?.seasonId == d.id;
+      final summary = [
+        context.tr('permanentDeleteConfirm', {'n': title}),
+        if (ownsPreset) context.tr('seasonPermanentDeletePresetWarn'),
+      ].join('\n\n');
       final ok = await _actionGuard.runDialog(() => confirmNamedAction(
             context,
             title: title,
-            summary: context.tr('permanentDeleteConfirm', {'n': title}),
+            summary: summary,
             actionLabel: context.tr('permanentDelete'),
             destructive: true,
           ));
