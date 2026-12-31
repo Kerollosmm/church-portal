@@ -115,6 +115,7 @@ class ScheduleDatePreviewSheet extends StatefulWidget {
   final List<Season> seasons;
   final FeatureSettings features;
   final DateTime? initialDate;
+  final TimeOfDay? initialTime;
   final DateTime? now;
 
   const ScheduleDatePreviewSheet({
@@ -123,6 +124,7 @@ class ScheduleDatePreviewSheet extends StatefulWidget {
     required this.seasons,
     this.features = const FeatureSettings(),
     this.initialDate,
+    this.initialTime,
     this.now,
   });
 
@@ -159,9 +161,10 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     _day = widget.initialDate != null
         ? CairoTime.calendarDate(widget.initialDate!)
         : DateTime(cairoNow.year, cairoNow.month, cairoNow.day);
-    // The simulated clock starts at the caller's moment (tests) or Cairo now,
-    // so «يُقام الآن» is right on the first frame.
-    _time = TimeOfDay(hour: cairoNow.hour, minute: cairoNow.minute);
+    // The simulated clock starts at initialTime when provided, otherwise the
+    // caller's moment (tests) or Cairo now, so «يُقام الآن» is right on the
+    // first frame.
+    _time = widget.initialTime ?? TimeOfDay(hour: cairoNow.hour, minute: cairoNow.minute);
   }
 
   ScheduleIndex _ensureScheduleIndex() {

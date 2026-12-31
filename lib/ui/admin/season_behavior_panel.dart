@@ -1068,6 +1068,52 @@ Future<void> openSeasonWorkspaceSchedule(BuildContext context, AdminBackend repo
       ),
     );
 
+/// Computes the initial Cairo instant for [showSeasonWorkspacePreview] so the
+/// simulated clock starts inside `[season.startsAt, season.endsAt)` whenever a
+/// valid minute-precision instant exists in that window.
+DateTime initialSeasonPreviewInstant(Season season, DateTime now) {
+  final cairoNow = CairoTime.fromInstant(now);
+  final simNow = CairoTime.at(
+    cairoNow.year,
+    cairoNow.month,
+    cairoNow.day,
+    cairoNow.hour * 60 + cairoNow.minute,
+  );
+  final startsAt = season.startsAt != null ? CairoTime.fromInstant(season.startsAt!) : null;
+  final endsAt = season.endsAt != null ? CairoTime.fromInstant(season.endsAt!) : null;
+
+  bool inWindow(DateTime instant) =>
+      (startsAt == null || !instant.isBefore(startsAt)) &&
+      (endsAt == null || instant.isBefore(endsAt));
+
+  if (inWindow(simNow)) return simNow;
+
+  if (startsAt != null) {
+    final startFloor = CairoTime.at(
+      startsAt.year,
+      startsAt.month,
+      startsAt.day,
+      startsAt.hour * 60 + startsAt.minute,
+    );
+    final candidate = startFloor.isBefore(startsAt)
+        ? startFloor.add(const Duration(minutes: 1))
+        : startFloor;
+    return inWindow(candidate) ? candidate : startFloor;
+  }
+
+  if (endsAt != null) {
+    final endFloor = CairoTime.at(
+      endsAt.year,
+      endsAt.month,
+      endsAt.day,
+      endsAt.hour * 60 + endsAt.minute,
+    );
+    return endFloor.isBefore(endsAt) ? endFloor : endFloor.subtract(const Duration(minutes: 1));
+  }
+
+  return simNow;
+}
+
 /// Opens the high-fidelity visitor schedule preview hydrated with the unsaved draft.
 Future<void> showSeasonWorkspacePreview(
   BuildContext context, {
@@ -1081,6 +1127,7 @@ Future<void> showSeasonWorkspacePreview(
 }) {
   final cairoNow = CairoTime.fromInstant(now);
   final previewSeason = seasonForcedActive(draftSeason);
+  final initialInstant = initialSeasonPreviewInstant(previewSeason, cairoNow);
   final liturgies = [for (final d in linkedServices) if (!isSoftDeleted(d.data)) Liturgy.fromMap(d.id, d.data)].where((l) => l.visible).toList();
   final seasons = [previewSeason, for (final d in existingSeasons) if (!isSoftDeleted(d.data) && d.id != previewSeason.id) Season.fromMap(d.id, d.data)];
   final plan = planWorkspaceSave(
@@ -1095,7 +1142,14 @@ Future<void> showSeasonWorkspacePreview(
     isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => DeferredDateLocalizationsScope(
-      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: previewFeatures, initialDate: previewSeason.startsAt, now: cairoNow),
+      child: ScheduleDatePreviewSheet(
+        liturgies: liturgies,
+        seasons: seasons,
+        features: previewFeatures,
+        initialDate: initialInstant,
+        initialTime: TimeOfDay(hour: initialInstant.hour, minute: initialInstant.minute),
+        now: cairoNow,
+      ),
     ),
   );
 }
