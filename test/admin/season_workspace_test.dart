@@ -1977,6 +1977,17 @@ Future<void> _testDocEditorSurfacesPresetConflictOnSoftDeletedSeason(WidgetTeste
 
 const _blockedPresetWarnAr = 'يوجد تجهيز نشط لموسم آخر حاليًا؛ سيُحفظ هذا الموسم دون تغيير التجهيز النشط.';
 
+Map<String, Map<String, dynamic>> _otherActiveInitialDocs() => {
+      'settings/features': _otherActiveFeaturesDoc(),
+      'seasons/lent27': {
+        'key': 'great_lent',
+        'nameAr': 'الصوم الكبير',
+        'startsAt': _before.subtract(const Duration(days: 5)),
+        'endsAt': _end,
+        'active': true,
+      },
+    };
+
 Future<void> _testBlockedPresetExistingSeasonStaysDirtyAndRetries(WidgetTester tester) async {
   final t1 = DateTime.utc(2027, 4, 1, 9);
   final t2 = DateTime.utc(2027, 4, 1, 10);
@@ -1995,7 +2006,7 @@ Future<void> _testBlockedPresetExistingSeasonStaysDirtyAndRetries(WidgetTester t
         }),
       ],
     },
-    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+    initialDocs: _otherActiveInitialDocs(),
   )..stampSequence = [t2, t3];
 
   await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام');
@@ -2028,7 +2039,7 @@ Future<void> _testBlockedPresetNewSeasonStaysDirtyAndRetries(WidgetTester tester
   final t1 = DateTime.utc(2027, 4, 1, 10);
   final t2 = DateTime.utc(2027, 4, 1, 11);
   final repo = _AtomicBackend(
-    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+    initialDocs: _otherActiveInitialDocs(),
   )..stampSequence = [t1, t2];
 
   await _openNewSeasonWorkspace(tester, repo, locale: const Locale('ar'));
@@ -2054,7 +2065,7 @@ Future<void> _testBlockedPresetNewSeasonStaysDirtyAndRetries(WidgetTester tester
   expect(repo.atomicBatches, hasLength(2));
   final retryBatch = repo.atomicBatches.last;
   final staged = SeasonPreset.fromMap(retryBatch['settings/features']?['seasonPreset'])!;
-  final createdSeasonPaths = repo.docs.keys.where((k) => k.startsWith('seasons/')).toList();
+  final createdSeasonPaths = repo.docs.keys.where((k) => k.startsWith('seasons/') && k != 'seasons/lent27').toList();
   expect((createdSeasonPaths.length, createdSeasonPaths.single, staged.seasonId, staged.stagedLiveUrl), (1, createdPath, createdId, 'https://youtu.be/kiahk-live'));
   expect(staged.options, containsAll([PresetOption.weddingOff, PresetOption.theme, PresetOption.live]));
   expect((find.byType(DocEditor).evaluate().isEmpty, find.text('لا توجد تغييرات للحفظ').evaluate().isEmpty), (true, true));
@@ -2074,7 +2085,7 @@ Future<void> _testBlockedPresetRevertToggleClearsDirty(WidgetTester tester) asyn
         }),
       ],
     },
-    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+    initialDocs: _otherActiveInitialDocs(),
   );
 
   await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام');
@@ -2104,7 +2115,7 @@ Future<void> _testBlockedPresetActivatingInactiveSeasonStaysDirtyAndRetries(Widg
         }),
       ],
     },
-    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+    initialDocs: _otherActiveInitialDocs(),
   )..stampSequence = [t2, t3];
 
   await _openExistingSeasonWorkspace(tester, repo, 'شهر كيهك');
@@ -2132,7 +2143,7 @@ Future<void> _testBlockedFirstSaveNewSeasonRekeyPromptsMoveForSessionPrayer(Widg
   final t1 = DateTime.utc(2027, 4, 1, 10);
   final t2 = DateTime.utc(2027, 4, 1, 11);
   final repo = _AtomicBackend(
-    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+    initialDocs: _otherActiveInitialDocs(),
   )..stampSequence = [t1, t2];
 
   await _openNewSeasonWorkspace(tester, repo, locale: const Locale('en'));
@@ -2189,7 +2200,7 @@ Future<void> _testBlockedActivationOnlyPdfPresetStaysDirtyAndRetries(WidgetTeste
         }),
       ],
     },
-    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+    initialDocs: _otherActiveInitialDocs(),
   )..stampSequence = [t2, t3];
 
   await _openExistingSeasonWorkspace(tester, repo, 'صوم الرسل');
