@@ -1,6 +1,8 @@
 // ADR-142: the admin date preview draws one Cairo day exactly as a visitor
 // would see it at a simulated moment — running/next service, parallel halls,
 // the announced season badge, effective FeatureSettings and suppressed masses.
+import 'dart:async';
+
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -10,13 +12,18 @@ import 'package:church_portal/domain/occasion_theme.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/domain/today.dart';
+import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
+import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/schedule_date_preview.dart';
 import 'package:church_portal/ui/admin/season_behavior_panel.dart';
+import 'package:church_portal/ui/admin/season_preset_admin.dart';
 import 'package:church_portal/ui/admin/visitor_visual_summary_card.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:timezone/timezone.dart' as tz;
+
+import 'admin/admin_test_helpers.dart';
 
 tz.TZDateTime cairo(int y, int m, int d, [int h = 0, int min = 0]) => CairoTime.at(y, m, d, h * 60 + min);
 
@@ -26,6 +33,7 @@ void main() {
 
   group('ScheduleDatePreviewSheet simulated time', _registerSimulatedTimeGroup);
   group('VisitorVisualSummaryCard in ScheduleDatePreviewSheet', _registerVisualSummaryGroup);
+  group('showScheduleDatePreview timeout fallback & re-entry guard', _registerTimeoutAndGuardGroup);
 }
 
 const _regular = Liturgy(
@@ -1045,4 +1053,258 @@ Future<void> _testWorkspaceUtcMidnightPreview(WidgetTester tester) async {
   expect(find.byKey(const ValueKey('preview-season-draft-eest')), findsOneWidget);
   expect(find.descendant(of: timeBtn, matching: find.textContaining(formatTimeLatin('00:30'))), findsOneWidget);
   expect(find.descendant(of: timeBtn, matching: find.textContaining(formatTimeLatin('21:30'))), findsNothing);
+}
+
+class _PreviewGuardBackend extends TestAdminBackend {
+  final Stream<AdminDoc?>? Function(String path)? onWatchDoc;
+  final Future<List<AdminDoc>> Function(String collection, int callNumber)? onGetActiveOnce;
+  int liturgiesLoads = 0;
+
+  _PreviewGuardBackend({
+    super.initialCollections,
+    super.initialDocs,
+    this.onWatchDoc,
+    this.onGetActiveOnce,
+  });
+
+  @override
+  Stream<AdminDoc?> watchDoc(String path) => onWatchDoc?.call(path) ?? super.watchDoc(path);
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) {
+    final callNumber = collection == 'liturgies' ? ++liturgiesLoads : 0;
+    if (onGetActiveOnce != null) {
+      return onGetActiveOnce!(collection, callNumber);
+    }
+    return super.getActiveOnce(collection);
+  }
+}
+
+void _registerTimeoutAndGuardGroup() {
+  testWidgets(
+    'falls back to const FeatureSettings() and opens ScheduleDatePreviewSheet when settings/features stalls',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final stalledFeatures = StreamController<AdminDoc?>.broadcast();
+      addTearDown(stalledFeatures.close);
+
+      final repo = _PreviewGuardBackend(
+        initialCollections: {
+          'liturgies': [
+            AdminDoc('regular-sun', {
+              'type': 'mass',
+              'nameAr': 'القداس الأسبوعي',
+              'nameEn': 'Weekly liturgy',
+              'weekday': 7,
+              'start': '07:00',
+              'end': '09:00',
+              'visible': true,
+            }),
+          ],
+          'seasons': const [],
+        },
+        onWatchDoc: (path) => path == 'settings/features' ? stalledFeatures.stream : null,
+      );
+
+      await tester.pumpWidget(_wrap(
+        Builder(
+          builder: (ctx) => Center(
+            child: ElevatedButton(
+              key: const Key('open-stalled-preview'),
+              onPressed: () => showScheduleDatePreview(
+                ctx,
+                repo: repo,
+                featuresTimeout: const Duration(milliseconds: 50),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ));
+
+      await tester.tap(find.byKey(const Key('open-stalled-preview')));
+      await tester.pump();
+      expect(find.byType(ScheduleDatePreviewSheet), findsNothing);
+
+      // Advance past featuresTimeout so _loadFeatures falls back to const FeatureSettings().
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ScheduleDatePreviewSheet), findsOneWidget);
+      final sheet = tester.widget<ScheduleDatePreviewSheet>(find.byType(ScheduleDatePreviewSheet));
+      expect(identical(sheet.features, const FeatureSettings()), isTrue);
+    },
+  );
+
+  testWidgets(
+    'rapid repeated taps on SeasonsHubScreen preview button do not overlap loads or stack sheets',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final pendingLiturgies = Completer<List<AdminDoc>>();
+      final repo = _PreviewGuardBackend(
+        initialCollections: {
+          'liturgies': const [],
+          'seasons': const [],
+        },
+        initialDocs: {
+          'settings/features': const <String, dynamic>{},
+        },
+        onGetActiveOnce: (collection, callNumber) {
+          if (collection == 'liturgies' && callNumber == 1) {
+            return pendingLiturgies.future;
+          }
+          return Future.value(const <AdminDoc>[]);
+        },
+      );
+
+      await tester.pumpWidget(_wrap(
+        SeasonsHubScreen(
+          repo: repo,
+          now: () => cairo(2027, 4, 25, 8, 0),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final btnFinder = find.byKey(const Key('admin-previewScheduleDate'));
+      await tester.tap(btnFinder);
+      await tester.pump();
+      expect(tester.widget<ButtonStyleButton>(btnFinder).onPressed, isNull);
+
+      // Subsequent taps while in-flight are ignored.
+      await tester.tap(btnFinder, warnIfMissed: false);
+      await tester.tap(btnFinder, warnIfMissed: false);
+      await tester.pump();
+      expect(repo.liturgiesLoads, 1);
+
+      pendingLiturgies.complete(const <AdminDoc>[]);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ScheduleDatePreviewSheet), findsOneWidget);
+
+      // Dismissing releases the guard so the button is usable again.
+      Navigator.of(tester.element(find.byType(ScheduleDatePreviewSheet))).pop();
+      await tester.pumpAndSettle();
+      expect(tester.widget<ButtonStyleButton>(btnFinder).onPressed, isNotNull);
+    },
+  );
+
+  testWidgets(
+    'rapid repeated taps on CollectionListScreen preview button do not overlap loads or stack sheets',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final pendingLiturgies = Completer<List<AdminDoc>>();
+      final repo = _PreviewGuardBackend(
+        initialCollections: {
+          'liturgies': const [],
+          'seasons': const [],
+        },
+        initialDocs: {
+          'settings/features': const <String, dynamic>{},
+        },
+        onGetActiveOnce: (collection, callNumber) {
+          if (collection == 'liturgies' && callNumber == 1) {
+            return pendingLiturgies.future;
+          }
+          return Future.value(const <AdminDoc>[]);
+        },
+      );
+
+      await tester.pumpWidget(_wrap(
+        CollectionListScreen(
+          repo: repo,
+          def: collectionById('liturgies')!,
+          now: () => cairo(2027, 4, 25, 8, 0),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final btnFinder = find.byKey(const Key('admin-previewScheduleDate'));
+      await tester.tap(btnFinder);
+      await tester.pump();
+      expect(tester.widget<IconButton>(btnFinder).onPressed, isNull);
+
+      await tester.tap(btnFinder, warnIfMissed: false);
+      await tester.tap(btnFinder, warnIfMissed: false);
+      await tester.pump();
+      expect(repo.liturgiesLoads, 1);
+
+      pendingLiturgies.complete(const <AdminDoc>[]);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ScheduleDatePreviewSheet), findsOneWidget);
+
+      Navigator.of(tester.element(find.byType(ScheduleDatePreviewSheet))).pop();
+      await tester.pumpAndSettle();
+      expect(tester.widget<IconButton>(btnFinder).onPressed, isNotNull);
+    },
+  );
+
+  testWidgets(
+    'in-flight guard clears on load error so SnackBarAction retry works and blocks overlapping retries',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final retryCompleter = Completer<List<AdminDoc>>();
+      final repo = _PreviewGuardBackend(
+        initialCollections: {
+          'liturgies': const [],
+          'seasons': const [],
+        },
+        initialDocs: {
+          'settings/features': const <String, dynamic>{},
+        },
+        onGetActiveOnce: (collection, callNumber) {
+          if (collection == 'liturgies') {
+            if (callNumber == 1) return Future<List<AdminDoc>>.error(StateError('offline'));
+            if (callNumber == 2) return retryCompleter.future;
+          }
+          return Future.value(const <AdminDoc>[]);
+        },
+      );
+
+      late BuildContext hostContext;
+      await tester.pumpWidget(_wrap(
+        Builder(
+          builder: (ctx) {
+            hostContext = ctx;
+            return Center(
+              child: ElevatedButton(
+                key: const Key('open-retry-preview'),
+                onPressed: () => showScheduleDatePreview(ctx, repo: repo),
+                child: const Text('Open'),
+              ),
+            );
+          },
+        ),
+      ));
+
+      await tester.tap(find.byKey(const Key('open-retry-preview')));
+      await tester.pumpAndSettle();
+
+      expect(repo.liturgiesLoads, 1);
+      expect(find.byType(SnackBarAction), findsOneWidget);
+
+      // Tap SnackBarAction retry; while retry is in-flight, another launch is ignored.
+      await tester.tap(find.byType(SnackBarAction));
+      await tester.pump();
+      unawaited(showScheduleDatePreview(hostContext, repo: repo));
+      await tester.pump();
+      expect(repo.liturgiesLoads, 2);
+
+      retryCompleter.complete(const <AdminDoc>[]);
+      await tester.pumpAndSettle();
+      expect(find.byType(ScheduleDatePreviewSheet), findsOneWidget);
+    },
+  );
 }

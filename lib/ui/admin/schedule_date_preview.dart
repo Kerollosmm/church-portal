@@ -21,43 +21,66 @@ import 'visitor_visual_summary_card.dart';
 /// The quick church moments an administrator checks most (minutes of day).
 const _quickTimes = [6 * 60, 8 * 60, 18 * 60, 23 * 60 + 30];
 
+/// Bounded timeout for the non-blocking `settings/features` preview pre-read,
+/// matching sibling non-blocking `watchDoc(...).first.timeout(...)` calls.
+const _defaultPreviewFeaturesTimeout = Duration(seconds: 5);
+
+/// Per-navigator in-flight guard so rapid taps on preview buttons or the
+/// `SnackBarAction` retry button cannot overlap loads or stack bottom sheets.
+final _inFlightPreviewByNavigator = Expando<bool>('scheduleDatePreviewInFlight');
+
 /// Loads liturgies, seasons and `settings/features`, then opens
 /// [ScheduleDatePreviewSheet] (ADR-142).
-Future<void> showScheduleDatePreview(BuildContext context, {required AdminBackend repo}) async {
-  registerAdminStrings();
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  final isAr = context.isAr;
-  final retryLabel = context.tr('retry');
-  late final List<Liturgy> liturgies;
-  late final List<Season> seasons;
-  try {
-    liturgies = await _loadLiturgies(repo);
-    seasons = await _loadSeasons(repo);
-  } catch (e, st) {
-    ErrorReporting.capture(e, st, section: 'admin_schedule_preview', source: 'load');
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(formatAdminError(e, isAr: isAr)),
-        action: SnackBarAction(
-          label: retryLabel,
-          onPressed: () {
-            if (context.mounted) showScheduleDatePreview(context, repo: repo);
-          },
-        ),
-      ),
-    );
+Future<void> showScheduleDatePreview(
+  BuildContext context, {
+  required AdminBackend repo,
+  Duration featuresTimeout = _defaultPreviewFeaturesTimeout,
+}) async {
+  final navigator = Navigator.maybeOf(context);
+  if (navigator != null && _inFlightPreviewByNavigator[navigator] == true) {
     return;
   }
-  final features = await _loadFeatures(repo);
-  if (!context.mounted) return;
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (ctx) => DeferredDateLocalizationsScope(
-      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: features),
-    ),
-  );
+  if (navigator != null) _inFlightPreviewByNavigator[navigator] = true;
+  try {
+    registerAdminStrings();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final isAr = context.isAr;
+    final retryLabel = context.tr('retry');
+    late final List<Liturgy> liturgies;
+    late final List<Season> seasons;
+    try {
+      liturgies = await _loadLiturgies(repo);
+      seasons = await _loadSeasons(repo);
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'admin_schedule_preview', source: 'load');
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(formatAdminError(e, isAr: isAr)),
+          action: SnackBarAction(
+            label: retryLabel,
+            onPressed: () {
+              if (context.mounted) {
+                showScheduleDatePreview(context, repo: repo, featuresTimeout: featuresTimeout);
+              }
+            },
+          ),
+        ),
+      );
+      return;
+    }
+    final features = await _loadFeatures(repo, timeout: featuresTimeout);
+    if (!context.mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => DeferredDateLocalizationsScope(
+        child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: features),
+      ),
+    );
+  } finally {
+    if (navigator != null) _inFlightPreviewByNavigator[navigator] = null;
+  }
 }
 
 Future<List<Liturgy>> _loadLiturgies(AdminBackend repo) async => [
@@ -70,11 +93,15 @@ Future<List<Season>> _loadSeasons(AdminBackend repo) async => [
         if (!isSoftDeleted(d.data)) Season.fromMap(d.id, d.data),
     ];
 
-/// A failed read of the feature switches must never block the preview: it
-/// simply falls back to the defaults visitors get before the doc loads.
-Future<FeatureSettings> _loadFeatures(AdminBackend repo) async {
+/// A failed or timed-out read of the feature switches must never block the
+/// preview: it simply falls back to the defaults visitors get before the doc
+/// loads.
+Future<FeatureSettings> _loadFeatures(
+  AdminBackend repo, {
+  Duration timeout = _defaultPreviewFeaturesTimeout,
+}) async {
   try {
-    final doc = await repo.watchDoc('settings/features').first;
+    final doc = await repo.watchDoc('settings/features').first.timeout(timeout);
     return doc == null ? const FeatureSettings() : FeatureSettings.fromMap(doc.data);
   } catch (_) {
     return const FeatureSettings();
