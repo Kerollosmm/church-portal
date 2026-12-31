@@ -12,11 +12,14 @@ import 'rules.dart';
 import 'schedule.dart'
     show
         announcedSeasonsAt,
+        isHolyWeekDate,
+        isMeetingsPausedAt,
         isWithinValidityDates,
         scheduleTabForWeekday,
         scheduleTabQuerySlug,
         seasonalSchedule;
 import 'season_mode_banner.dart' show formatSeasonDateRange;
+import 'season_preset.dart' show PresetOption;
 import 'time_format.dart';
 
 bool _isSearchWhitespace(int c) {
@@ -655,11 +658,27 @@ bool _isBeforeToday(DateTime? date, DateTime? todayStart) {
   return CairoTime.at(cal.year, cal.month, cal.day).isBefore(todayStart);
 }
 
-bool _isRegularLiturgyVisible(Liturgy l, DateTime? todayStart, DateTime? cairoNow) {
+FeatureSettings _effectiveFeatures(SiteSearchInput input) =>
+    input.now == null ? input.features : input.features.effectiveAt(input.now!);
+
+bool _isRegularLiturgiesPausedAt(DateTime instant, FeatureSettings effectiveFeatures) {
+  if (isHolyWeekDate(instant)) return true;
+  final preset = effectiveFeatures.seasonPreset;
+  if (preset == null || !preset.has(PresetOption.replaceRegular)) return false;
+  return preset.isStaged ? preset.seasonRunningAt(instant) : !preset.expiredAt(instant);
+}
+
+bool _isRegularLiturgyVisible(
+  Liturgy l,
+  DateTime? todayStart,
+  DateTime? cairoNow, {
+  required bool regularPaused,
+}) {
   if (!l.visible || (l.seasonKey != null && l.seasonKey!.isNotEmpty)) return false;
   if (_isBeforeToday(l.date, todayStart)) return false;
-  if (l.date == null && cairoNow != null) {
-    return isWithinValidityDates(l.validFrom, l.validUntil, cairoNow);
+  if (l.date == null) {
+    if (regularPaused) return false;
+    if (cairoNow != null) return isWithinValidityDates(l.validFrom, l.validUntil, cairoNow);
   }
   return true;
 }
@@ -671,7 +690,11 @@ List<Liturgy> _visibleLiturgies(
   DateTime? cairoNow,
 ) {
   final visibleAll = [for (final l in input.liturgies) if (l.visible) l];
-  final regular = [for (final l in visibleAll) if (_isRegularLiturgyVisible(l, todayStart, cairoNow)) l];
+  final regularPaused = input.now != null && _isRegularLiturgiesPausedAt(input.now!, _effectiveFeatures(input));
+  final regular = [
+    for (final l in visibleAll)
+      if (_isRegularLiturgyVisible(l, todayStart, cairoNow, regularPaused: regularPaused)) l,
+  ];
   final seasonalMap = seasonalSchedule(announcedSeasons, visibleAll, context: input.seasons, now: input.now);
   final seenIds = <String>{for (final l in regular) l.id};
   final combined = <Liturgy>[...regular];
@@ -746,7 +769,11 @@ List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
 }
 
 List<_IndexedSearchEntry> _indexMeetings(SiteSearchInput input) {
-  if (!input.features.enabled(Sections.meetings)) return const [];
+  final features = _effectiveFeatures(input);
+  if (!features.enabled(Sections.meetings)) return const [];
+  if (input.now != null && isMeetingsPausedAt(input.now!, preset: features.seasonPreset)) {
+    return const [];
+  }
   final cairoNow = input.now == null ? null : CairoTime.fromInstant(input.now!);
   final items = <_IndexedSearchEntry>[];
   for (final m in input.meetings) {
