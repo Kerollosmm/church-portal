@@ -45,6 +45,8 @@ void main() {
   _registerSynaxariumOfflineAndPrefetchTests();
   _registerSynaxariumReconnectTests();
   _registerSynaxariumMidFlightReconnectTest();
+  _registerSynaxariumPendingSuccessTest();
+  _registerSynaxariumPendingEmptyTest();
   _registerReadingsPageCacheRetentionTest();
   _registerReadingsPageErrorActionTests();
   _registerReadingsPageErrorLayoutTest();
@@ -871,6 +873,101 @@ void _registerSynaxariumMidFlightReconnectTest() {
         return http.Response.bytes(
           utf8.encode(jsonEncode(_sampleSynaxariumJson('2026-12-10'))),
           200,
+        );
+      }),
+    );
+  });
+}
+
+ReadingsStore _makeOkReadingsStore() => _makeStore(
+      client: MockClient((req) async {
+        final date = req.url.pathSegments.last.replaceAll('.json', '');
+        return http.Response.bytes(utf8.encode(jsonEncode(_sampleReadingJson(date))), 200);
+      }),
+    );
+
+void _registerSynaxariumPendingSuccessTest() {
+  test('readingsIdlePrefetchProvider does not dispose a pending synaxariumProvider load that later succeeds', () async {
+    addTearDown(ContentReady.resetForTest);
+    ContentReady.signal();
+    final pendingSynax = Completer<http.Response>();
+    var synaxGets = 0;
+    await http.runWithClient(
+      () async {
+        final container = _makeSynaxariumContainer(
+          env: _FakeConnectivityEnv(true),
+          store: _makeOkReadingsStore(),
+          idleGate: () async {},
+        );
+        container.listen(nowProvider, (_, _) {});
+        await container.read(nowProvider.future);
+        container.listen(synaxariumProvider, (_, _) {});
+        await Future<void>.delayed(Duration.zero);
+        expect(synaxGets, 1);
+        expect(container.read(synaxariumProvider).isLoading, isTrue);
+
+        expect(await container.read(readingsIdlePrefetchProvider.future), isTrue);
+        expect(synaxGets, 2);
+        // Clear cache to simulate unavailable/failed prefs persistence; a premature
+        // replacement load would hit the 500 below instead of recovering from cache.
+        await (await SharedPreferences.getInstance()).remove(SynaxariumSource.storeKey);
+
+        pendingSynax.complete(
+          http.Response.bytes(utf8.encode(jsonEncode(_sampleSynaxariumJson('2026-12-10'))), 200),
+        );
+        final resolved = await container.read(synaxariumProvider.future);
+        await Future<void>.delayed(Duration.zero);
+        expect(resolved.dayOf(DateTime(2026, 12, 10))?.ar, ['تذكار القديس مكسيموس']);
+        expect(synaxGets, 2);
+      },
+      () => MockClient((_) {
+        synaxGets++;
+        if (synaxGets == 1) return pendingSynax.future;
+        if (synaxGets == 2) {
+          return Future.value(
+            http.Response.bytes(utf8.encode(jsonEncode(_sampleSynaxariumJson('2026-12-10'))), 200),
+          );
+        }
+        return Future.value(http.Response('error', 500));
+      }),
+    );
+  });
+}
+
+void _registerSynaxariumPendingEmptyTest() {
+  test('readingsIdlePrefetchProvider invalidates pending synaxariumProvider after it settles empty', () async {
+    addTearDown(ContentReady.resetForTest);
+    ContentReady.signal();
+    final pendingSynax = Completer<http.Response>();
+    var synaxGets = 0;
+    await http.runWithClient(
+      () async {
+        final container = _makeSynaxariumContainer(
+          env: _FakeConnectivityEnv(true),
+          store: _makeOkReadingsStore(),
+          idleGate: () async {},
+        );
+        container.listen(nowProvider, (_, _) {});
+        await container.read(nowProvider.future);
+        container.listen(synaxariumProvider, (_, _) {});
+        await Future<void>.delayed(Duration.zero);
+        expect(synaxGets, 1);
+
+        expect(await container.read(readingsIdlePrefetchProvider.future), isTrue);
+        expect(synaxGets, 2);
+
+        pendingSynax.complete(http.Response('error', 500));
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        final refreshed = await container.read(synaxariumProvider.future);
+        expect(refreshed.dayOf(DateTime(2026, 12, 10))?.ar, ['تذكار القديس مكسيموس']);
+        expect(synaxGets, 2);
+      },
+      () => MockClient((_) {
+        synaxGets++;
+        if (synaxGets == 1) return pendingSynax.future;
+        return Future.value(
+          http.Response.bytes(utf8.encode(jsonEncode(_sampleSynaxariumJson('2026-12-10'))), 200),
         );
       }),
     );

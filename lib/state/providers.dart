@@ -856,6 +856,26 @@ final readingsPrefetchIdleGateProvider = Provider<Future<void> Function()>(
   (ref) => () => ContentReady.whenIdlePriority(IdlePriority.background),
 );
 
+void _refreshSynaxariumIfEmpty(Ref ref, DateTime today) {
+  if (!ref.mounted || !ref.exists(synaxariumProvider)) return;
+  final state = ref.read(synaxariumProvider);
+  if (!state.isLoading) {
+    if (state.value?.dayOf(today) == null) ref.invalidate(synaxariumProvider);
+    return;
+  }
+  void recheckAfterSettle() {
+    if (!ref.mounted || !ref.exists(synaxariumProvider)) return;
+    final latest = ref.read(synaxariumProvider);
+    if (!latest.isLoading && latest.value?.dayOf(today) == null) {
+      ref.invalidate(synaxariumProvider);
+    }
+  }
+
+  unawaited(
+    ref.read(synaxariumProvider.future).then((_) => recheckAfterSettle(), onError: (_, _) => recheckAfterSettle()),
+  );
+}
+
 /// Bounded once-per-Cairo-day 7-day foreground readings prefetch on web, iOS,
 /// and Android after [ContentReady.whenIdle] when online (ADR-168, ADR-201).
 final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
@@ -886,11 +906,8 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
       now: () => today,
       isMounted: () => ref.mounted,
     );
-    if (ref.mounted && warmed.dayOf(today) != null && ref.exists(synaxariumProvider)) {
-      final current = ref.read(synaxariumProvider).value;
-      if (current == null || current.dayOf(today) == null) {
-        ref.invalidate(synaxariumProvider);
-      }
+    if (warmed.dayOf(today) != null) {
+      _refreshSynaxariumIfEmpty(ref, today);
     }
   } catch (_) {
     // Best-effort: never fail Katameros prefetch if Synaxarium warming fails.
