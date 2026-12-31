@@ -30,6 +30,7 @@ class SeasonBehaviorConfig {
   final int linkedServiceCount;
   final bool busy;
   final bool otherPresetOrphaned;
+  final bool otherPresetOwnerError;
   final String? liveUrlError;
   final TextEditingController pdfUrlController;
   final TextEditingController liveUrlController;
@@ -46,6 +47,7 @@ class SeasonBehaviorConfig {
     this.active = true,
     this.busy = false,
     this.otherPresetOrphaned = false,
+    this.otherPresetOwnerError = false,
     this.liveUrlError,
   });
 }
@@ -56,6 +58,7 @@ class SeasonBehaviorPanel extends StatelessWidget {
   final void Function(String option, bool value) onToggle;
   final VoidCallback? onRestorePreset;
   final VoidCallback? onClearOrphanedPreset;
+  final VoidCallback? onRetryOtherPresetOwner;
   final VoidCallback? onManageSchedule;
   final VoidCallback? onPreviewVisitor;
 
@@ -65,6 +68,7 @@ class SeasonBehaviorPanel extends StatelessWidget {
     required this.onToggle,
     this.onRestorePreset,
     this.onClearOrphanedPreset,
+    this.onRetryOtherPresetOwner,
     this.onManageSchedule,
     this.onPreviewVisitor,
   });
@@ -100,7 +104,7 @@ class SeasonBehaviorPanel extends StatelessWidget {
                   onClear: onClearOrphanedPreset,
                 ),
               )
-            else if (config.active && otherActive)
+            else if ((config.active || config.otherPresetOwnerError) && otherActive)
               _otherPresetWarning(context),
             const SizedBox(height: 8),
             _toggle(context, const ValueKey('field-replacesRegular'), PresetOption.replaceRegular, 'wsToggleReplace', 'presetHint_replaceRegular', enabled: !config.busy),
@@ -188,12 +192,31 @@ class SeasonBehaviorPanel extends StatelessWidget {
 
   Widget _otherPresetWarning(BuildContext context) {
     final alert = context.pal.alert;
+    final showRetry = config.otherPresetOwnerError && onRetryOtherPresetOwner != null;
     return Container(
       key: const Key('ws-other-preset-warn'),
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(color: alert.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(10), border: Border.all(color: alert)),
-      child: Text(context.tr('wsOtherPresetWarn'), style: TextStyle(fontSize: 12.5, color: alert, fontWeight: FontWeight.w600, height: 1.4)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(context.tr('wsOtherPresetWarn'), style: TextStyle(fontSize: 12.5, color: alert, fontWeight: FontWeight.w600, height: 1.4)),
+          if (showRetry) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: const Key('retry-other-preset-owner'),
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: config.busy ? null : onRetryOtherPresetOwner,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(context.tr('retry')),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -712,10 +735,16 @@ Future<bool> clearOrphanedSeasonPreset(AdminBackend repo, String orphanedSeasonI
 }
 
 /// Atomic `settings/features` patch and 10-second Undo rollback payload when
-/// soft-deleting one or more seasons in [targetSeasonIds]. Returns null when
-/// none of [targetSeasonIds] owns the current `seasonPreset`.
-({Map<String, dynamic> restoreFeatures, Map<String, dynamic> rollbackFeatures, String ownerSeasonId})?
-    buildSeasonPresetDeletePatch(
+/// soft-deleting one or more seasons.
+typedef SeasonPresetDeletePatch = ({
+  Map<String, dynamic> restoreFeatures,
+  Map<String, dynamic> rollbackFeatures,
+  String ownerSeasonId,
+});
+
+/// Builds a [SeasonPresetDeletePatch] for [targetSeasonIds], or returns null
+/// when none of [targetSeasonIds] owns the current `seasonPreset`.
+SeasonPresetDeletePatch? buildSeasonPresetDeletePatch(
   Map<String, dynamic>? rawFeatures,
   Set<String> targetSeasonIds,
 ) {
@@ -729,6 +758,75 @@ Future<bool> clearOrphanedSeasonPreset(AdminBackend repo, String orphanedSeasonI
     rollback[k] = _preDeleteFeatureValue(rawFeatures, f, p, k);
   }
   return (restoreFeatures: restore, rollbackFeatures: rollback, ownerSeasonId: p.seasonId);
+}
+
+/// Atomically soft-deletes [seasonIds] and clears `settings/features.seasonPreset`
+/// (plus legacy switches) in one `saveDocsFresh` transaction ONLY when
+/// `settings/features.seasonPreset` still names one of [seasonIds]. Returns the
+/// applied [SeasonPresetDeletePatch], or null if no preset was cleared.
+Future<SeasonPresetDeletePatch?> commitSeasonSoftDeleteAtomic(
+  AdminBackend repo,
+  List<String> seasonIds,
+  DateTime deleteNow,
+) async {
+  SeasonPresetDeletePatch? applied;
+  final targetSet = seasonIds.toSet();
+  final paths = ['settings/features', for (final id in seasonIds) 'seasons/$id'];
+  await repo.saveDocsFresh(paths, (cur) {
+    applied = null;
+    final writes = <String, Map<String, dynamic>>{};
+    for (final id in seasonIds) {
+      if (cur['seasons/$id'] != null) writes['seasons/$id'] = {'deletedAt': deleteNow};
+    }
+    final patch = buildSeasonPresetDeletePatch(cur['settings/features'], targetSet);
+    if (patch != null) {
+      applied = patch;
+      writes['settings/features'] = patch.restoreFeatures;
+    }
+    return writes;
+  });
+  return applied;
+}
+
+/// Atomically restores soft-deleted `seasons/$seasonId` and writes back
+/// [patch.rollbackFeatures] to `settings/features` ONLY IF `settings/features`
+/// still matches [patch.restoreFeatures] for every restored key (so a newer
+/// preset or newer feature edits applied during the 10-second Undo window are
+/// never overwritten).
+Future<void> undoSeasonPresetDeleteAtomic(
+  AdminBackend repo,
+  String seasonId,
+  SeasonPresetDeletePatch patch,
+) =>
+    repo.saveDocsFresh(['settings/features', 'seasons/$seasonId'], (cur) {
+      if (cur['seasons/$seasonId'] == null) return const {};
+      final writes = <String, Map<String, dynamic>>{
+        'seasons/$seasonId': {'deletedAt': null},
+      };
+      if (_featureValuesMatchExpected(cur['settings/features'], patch.restoreFeatures)) {
+        writes['settings/features'] = patch.rollbackFeatures;
+      }
+      return writes;
+    });
+
+bool _featureValuesMatchExpected(Map<String, dynamic>? current, Map<String, dynamic> expected) {
+  if (current == null) return false;
+  for (final e in expected.entries) {
+    if (!_sameFeatureValue(current[e.key], e.value)) return false;
+  }
+  return true;
+}
+
+bool _sameFeatureValue(Object? a, Object? b) {
+  if (a is DateTime && b is DateTime) return a.isAtSameMomentAs(b);
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final k in a.keys) {
+      if (!b.containsKey(k) || !_sameFeatureValue(a[k], b[k])) return false;
+    }
+    return true;
+  }
+  return a == b;
 }
 
 dynamic _preDeleteFeatureValue(

@@ -27,25 +27,39 @@ final _during = DateTime.utc(2027, 3, 15, 12);
 class _LiveSeasonBackend extends TestAdminBackend {
   final Map<String, StreamController<AdminDoc?>> _docStreams = {};
   final Set<String> errorDocPaths;
+  Completer<void>? saveDocsFreshGate;
+  VoidCallback? beforeSaveDocsFresh;
 
-  _LiveSeasonBackend({super.initialCollections, super.initialDocs, this.errorDocPaths = const {}});
+  _LiveSeasonBackend({
+    super.initialCollections,
+    super.initialDocs,
+    Set<String> errorDocPaths = const {},
+    this.saveDocsFreshGate,
+    this.beforeSaveDocsFresh,
+  }) : errorDocPaths = Set<String>.from(errorDocPaths);
+
+  void _emitCurrent(String path, StreamController<AdminDoc?> c) => Future<void>.microtask(() {
+        if (c.isClosed) return;
+        final d = docs[path];
+        if (d != null) {
+          c.add(AdminDoc(path.split('/').last, Map<String, dynamic>.from(d)));
+        } else if (docs.containsKey(path)) {
+          c.add(null);
+        } else {
+          final col = _collectionDoc(path);
+          c.add(col == null ? null : AdminDoc(col.id, Map<String, dynamic>.from(col.data)));
+        }
+      });
 
   @override
   Stream<AdminDoc?> watchDoc(String path) {
     if (errorDocPaths.contains(path)) return Stream<AdminDoc?>.error(Exception('transient-network-error'));
-    final c = _docStreams.putIfAbsent(path, () => StreamController<AdminDoc?>.broadcast());
-    Future<void>.microtask(() {
-      if (c.isClosed) return;
-      final d = docs[path];
-      if (d != null) {
-        c.add(AdminDoc(path.split('/').last, Map<String, dynamic>.from(d)));
-      } else if (docs.containsKey(path)) {
-        c.add(null);
-      } else {
-        final col = _collectionDoc(path);
-        c.add(col == null ? null : AdminDoc(col.id, Map<String, dynamic>.from(col.data)));
-      }
-    });
+    late final StreamController<AdminDoc?> c;
+    c = _docStreams.putIfAbsent(
+      path,
+      () => StreamController<AdminDoc?>.broadcast(onListen: () => _emitCurrent(path, c)),
+    );
+    if (c.hasListener) _emitCurrent(path, c);
     return c.stream;
   }
 
@@ -79,10 +93,23 @@ class _LiveSeasonBackend extends TestAdminBackend {
 
   @override
   Future<void> saveDoc(String path, Map<String, dynamic> data) async {
-    final merged = {...?docs[path], ...data};
+    final base = docs[path] ?? _collectionDoc(path)?.data;
+    final merged = {...?base, ...data};
     await super.saveDoc(path, merged);
-    docs[path] = merged;
+    if (docs.containsKey(path) || _collectionDoc(path) == null) {
+      docs[path] = merged;
+    }
     _emit(path, merged);
+  }
+
+  @override
+  Future<void> saveDocsFresh(
+    List<String> paths,
+    Map<String, Map<String, dynamic>> Function(Map<String, Map<String, dynamic>?> current) plan,
+  ) async {
+    if (saveDocsFreshGate != null) await saveDocsFreshGate!.future;
+    beforeSaveDocsFresh?.call();
+    return super.saveDocsFresh(paths, plan);
   }
 
   @override
@@ -150,9 +177,18 @@ Future<void> _pumpSeasonsList(WidgetTester tester, _LiveSeasonBackend repo) asyn
   await tester.pumpAndSettle();
 }
 
+Future<void> _deleteLentAndConfirm(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('delete-lent27')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
   _registerDeleteAndUndoTests();
+  _registerUndoGuardTests();
+  _registerDeleteRaceAndResetTests();
   _registerTrashAndPurgeTests();
   _registerWorkspaceAndRecoveryTests();
   _registerDocEditorStreamErrorTest();
@@ -263,6 +299,123 @@ void _registerDeleteAndUndoTests() {
     expect(
       (undone.seasonPreset?.seasonId, repo.collections['seasons']!.every((d) => d.data['deletedAt'] == null)),
       ('lent27', true),
+    );
+  });
+}
+
+void _registerUndoGuardTests() {
+  testWidgets('Undo restores deleted season without overwriting a newer preset applied during Undo window', (tester) async {
+    final repo = _LiveSeasonBackend(
+      initialCollections: {'seasons': [_seasonDoc('lent27', 'الصوم الكبير')]},
+      initialDocs: {'settings/features': {'seasonPreset': _stagedPresetMap()}},
+    );
+    await _pumpSeasonsList(tester, repo);
+    await _deleteLentAndConfirm(tester);
+
+    await repo.saveDoc('settings/features', {'seasonPreset': _stagedPresetMap(seasonId: 'hw27')});
+    await tester.tap(find.text('تراجع'));
+    await tester.pumpAndSettle();
+
+    final after = FeatureSettings.fromMap(repo.docs['settings/features']);
+    expect(
+      (repo.collections['seasons']!.first.data['deletedAt'], after.seasonPreset?.seasonId),
+      (null, 'hw27'),
+    );
+  });
+
+  testWidgets('Undo preserves newer feature switch edits made after legacy preset delete', (tester) async {
+    final repo = _LiveSeasonBackend(
+      initialCollections: {'seasons': [_seasonDoc('lent27', 'الصوم الكبير')]},
+      initialDocs: {
+        'settings/features': {
+          'sections': {'meetings': false},
+          'heroMotion': false,
+          'weddingBookingOff': true,
+          'theme': ThemePresets.fasting,
+          'seasonPreset': _legacyPresetMap(),
+        },
+      },
+    );
+    await _pumpSeasonsList(tester, repo);
+    await _deleteLentAndConfirm(tester);
+
+    await repo.saveDoc('settings/features', {'weddingBookingOff': true});
+    await tester.tap(find.text('تراجع'));
+    await tester.pumpAndSettle();
+
+    final after = FeatureSettings.fromMap(repo.docs['settings/features']);
+    expect(
+      (repo.collections['seasons']!.first.data['deletedAt'], after.seasonPreset, after.weddingBookingOff),
+      (null, null, true),
+    );
+  });
+}
+
+void _registerDeleteRaceAndResetTests() {
+  testWidgets('season delete transaction does not overwrite preset B applied concurrently before commit', (tester) async {
+    late final _LiveSeasonBackend repo;
+    var switched = false;
+    repo = _LiveSeasonBackend(
+      initialCollections: {'seasons': [_seasonDoc('lent27', 'الصوم الكبير')]},
+      initialDocs: {'settings/features': {'seasonPreset': _stagedPresetMap()}},
+      beforeSaveDocsFresh: () {
+        if (switched) return;
+        switched = true;
+        repo.docs['settings/features'] = {'seasonPreset': _stagedPresetMap(seasonId: 'hw27')};
+      },
+    );
+    await _pumpSeasonsList(tester, repo);
+    await _deleteLentAndConfirm(tester);
+
+    final afterDelete = FeatureSettings.fromMap(repo.docs['settings/features']);
+    expect(
+      (repo.collections['seasons']!.first.data['deletedAt'] != null, afterDelete.seasonPreset?.seasonId),
+      (true, 'hw27'),
+    );
+
+    await tester.tap(find.text('تراجع'));
+    await tester.pumpAndSettle();
+
+    final afterUndo = FeatureSettings.fromMap(repo.docs['settings/features']);
+    expect(
+      (repo.collections['seasons']!.first.data['deletedAt'], afterUndo.seasonPreset?.seasonId),
+      (null, 'hw27'),
+    );
+  });
+
+  testWidgets('orphan-clear busy flag resets when repo changes while cleanup is in-flight', (tester) async {
+    final gate = Completer<void>();
+    final repo1 = _LiveSeasonBackend(
+      initialCollections: {'seasons': const []},
+      initialDocs: {'settings/features': {'seasonPreset': _stagedPresetMap()}},
+      saveDocsFreshGate: gate,
+    );
+    final repo2 = _LiveSeasonBackend(
+      initialCollections: {'seasons': const []},
+      initialDocs: {'settings/features': {'seasonPreset': _stagedPresetMap(seasonId: 'old27')}},
+    );
+    addTearDown(repo2.close);
+    await _pumpSeasonsList(tester, repo1);
+
+    await tester.tap(find.byKey(const Key('clear-orphaned-season-preset')));
+    await tester.pump();
+
+    await tester.pumpWidget(adminTestApp(
+      CollectionListScreen(repo: repo2, def: collectionById('seasons')!, now: () => _during),
+      locale: const Locale('ar'),
+    ));
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('clear-orphaned-season-preset')));
+    await tester.pumpAndSettle();
+
+    expect(
+      (
+        repo2.docs['settings/features']?['seasonPreset'],
+        find.byKey(const Key('orphaned-season-preset-banner')).evaluate().isEmpty,
+      ),
+      (null, true),
     );
   });
 }
@@ -462,7 +615,7 @@ void _registerWorkspaceAndRecoveryTests() {
 }
 
 void _registerDocEditorStreamErrorTest() {
-  testWidgets('DocEditor does not show orphan banner when owner watchDoc emits a stream error', (tester) async {
+  testWidgets('DocEditor guards owner watchDoc errors and lets admin retry into orphan recovery', (tester) async {
     final repo = _LiveSeasonBackend(
       initialDocs: {'settings/features': {'seasonPreset': _stagedPresetMap()}},
       errorDocPaths: const {'seasons/lent27'},
@@ -490,6 +643,22 @@ void _registerDocEditorStreamErrorTest() {
       (
         find.byKey(const Key('orphaned-season-preset-banner')).evaluate().isEmpty,
         find.byKey(const Key('ws-other-preset-warn')).evaluate().isNotEmpty,
+        find.byKey(const Key('retry-other-preset-owner')).evaluate().isNotEmpty,
+      ),
+      (true, true, true),
+    );
+
+    repo.errorDocPaths.remove('seasons/lent27');
+    final retryBtn = find.byKey(const Key('retry-other-preset-owner'));
+    await tester.ensureVisible(retryBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(retryBtn);
+    await tester.pumpAndSettle();
+
+    expect(
+      (
+        find.byKey(const Key('orphaned-season-preset-banner')).evaluate().isNotEmpty,
+        find.byKey(const Key('ws-other-preset-warn')).evaluate().isEmpty,
       ),
       (true, true),
     );

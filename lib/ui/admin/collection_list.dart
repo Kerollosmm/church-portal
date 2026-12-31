@@ -43,9 +43,11 @@ import 'schedule_date_preview.dart';
 import 'season_behavior_panel.dart'
     show
         OrphanedSeasonPresetBanner,
-        buildSeasonPresetDeletePatch,
+        SeasonPresetDeletePatch,
         clearOrphanedSeasonPreset,
-        orphanedSeasonPresetFor;
+        commitSeasonSoftDeleteAtomic,
+        orphanedSeasonPresetFor,
+        undoSeasonPresetDeleteAtomic;
 import 'whatsapp_share_sheet.dart';
 import 'screen_header.dart';
 import 'unsaved_guard.dart';
@@ -3345,46 +3347,28 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
   }
 
-  Future<void> _softDeleteSeasons(List<AdminDoc> targets) async {
+  Future<void> _softDeleteSeasons(List<AdminDoc> targets) {
     final repo = widget.repo;
-    final epoch = _screenEpoch;
-    final messenger = _messenger;
-    final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
-    final undoLabel = context.tr('undo');
-    final undoAllLabel = context.tr('undoAll');
-    final isAr = context.isAr;
-    Map<String, dynamic>? rawFeatures;
-    try {
-      final fresh = await repo.getDocsFresh(const ['settings/features']).timeout(const Duration(seconds: 15));
-      rawFeatures = fresh['settings/features']?.data;
-    } catch (e) {
-      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-      _undo.showSnack(
-        messenger,
-        SnackBar(content: Text(failedMsg.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
-        deferWhileUndo: true,
-      );
-      return;
-    }
-    if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-    final patch = buildSeasonPresetDeletePatch(rawFeatures, {for (final t in targets) t.id});
-    await _undo.deleteBatch(
+    SeasonPresetDeletePatch? appliedPatch;
+    return _undo.deleteBatch(
       repo: repo,
       collection: 'seasons',
       items: [for (final d in targets) (doc: d, title: _title(d))],
-      messenger: messenger,
-      failedMsg: failedMsg,
-      undoLabel: undoLabel,
-      undoAllLabel: undoAllLabel,
-      extraUpdates: patch == null ? const {} : {('settings', 'features'): patch.restoreFeatures},
-      rollbackById: patch == null
-          ? const {}
-          : {
-              patch.ownerSeasonId: {
-                ('seasons', patch.ownerSeasonId): {'deletedAt': null},
-                ('settings', 'features'): patch.rollbackFeatures,
-              },
-            },
+      messenger: _messenger,
+      failedMsg: context.tr('deleteFailed', {'e': '{e}'}),
+      undoLabel: context.tr('undo'),
+      undoAllLabel: context.tr('undoAll'),
+      customCommit: (batchIds, deleteNow) async {
+        appliedPatch = await commitSeasonSoftDeleteAtomic(repo, batchIds, deleteNow);
+      },
+      customUndo: (id) async {
+        final patch = appliedPatch;
+        if (patch != null && patch.ownerSeasonId == id) {
+          await undoSeasonPresetDeleteAtomic(repo, id, patch);
+        } else {
+          await repo.update('seasons', id, {'deletedAt': null});
+        }
+      },
     );
   }
 
@@ -3465,7 +3449,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             deferWhileUndo: true,
           );
         } finally {
-          if (mounted && epoch == _screenEpoch && identical(widget.repo, repo)) {
+          if (mounted) {
             setState(() => _clearingOrphanPreset = false);
           }
         }

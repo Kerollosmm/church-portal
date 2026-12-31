@@ -1445,6 +1445,15 @@ class DocEditorState extends State<DocEditor> {
         }
       });
 
+  void _retryOtherPresetOwner(String seasonId) {
+    final repo = widget.repo;
+    if (repo == null) return;
+    setState(() {
+      _otherPresetOwnerId = seasonId;
+      _otherPresetOwnerStream = repo.watchDoc('seasons/$seasonId');
+    });
+  }
+
   Widget _buildSeasonBehaviorPanel(BuildContext context) {
     final preset = _liveFeatures.seasonPreset;
     final now = _wsNow();
@@ -1452,7 +1461,7 @@ class DocEditorState extends State<DocEditor> {
     if (!otherActive || widget.repo == null) {
       _otherPresetOwnerId = null;
       _otherPresetOwnerStream = null;
-      return _seasonBehaviorPanelWidget(context, otherPresetOrphaned: false, orphanedSeasonId: null);
+      return _seasonBehaviorPanelWidget(context);
     }
     if (_otherPresetOwnerId != preset.seasonId) {
       _otherPresetOwnerId = preset.seasonId;
@@ -1462,13 +1471,13 @@ class DocEditorState extends State<DocEditor> {
       key: ObjectKey(_otherPresetOwnerStream),
       stream: _otherPresetOwnerStream,
       builder: (ctx, snap) {
-        final otherOrphaned = !snap.hasError &&
-            snap.connectionState != ConnectionState.waiting &&
-            (snap.data == null || isSoftDeleted(snap.data!.data));
+        final hasError = snap.hasError;
+        final settled = snap.connectionState == ConnectionState.active || snap.connectionState == ConnectionState.done;
+        final otherOrphaned = !hasError && settled && (snap.data == null || isSoftDeleted(snap.data!.data));
         return _seasonBehaviorPanelWidget(
           ctx,
-          otherPresetOrphaned: otherOrphaned,
           orphanedSeasonId: otherOrphaned ? preset.seasonId : null,
+          retryOwnerSeasonId: hasError ? preset.seasonId : null,
         );
       },
     );
@@ -1476,8 +1485,8 @@ class DocEditorState extends State<DocEditor> {
 
   Widget _seasonBehaviorPanelWidget(
     BuildContext context, {
-    required bool otherPresetOrphaned,
-    required String? orphanedSeasonId,
+    String? orphanedSeasonId,
+    String? retryOwnerSeasonId,
   }) {
     final key = '${_values['key'] ?? ''}';
     return SeasonBehaviorPanel(
@@ -1492,7 +1501,8 @@ class DocEditorState extends State<DocEditor> {
         pdfUrlController: _text['attachmentUrl'] ??= _ctrl(''),
         liveUrlController: _wsLiveUrl ??= _ctrl(''),
         busy: _saving || _reverting || _actionGuard.isBusy,
-        otherPresetOrphaned: otherPresetOrphaned,
+        otherPresetOrphaned: orphanedSeasonId != null,
+        otherPresetOwnerError: retryOwnerSeasonId != null,
         liveUrlError: _wsLiveUrlError,
       ),
       onToggle: (opt, val) => setState(() {
@@ -1507,6 +1517,7 @@ class DocEditorState extends State<DocEditor> {
       }),
       onRestorePreset: _restoreSeasonPreset,
       onClearOrphanedPreset: orphanedSeasonId == null ? null : () => _clearOrphanedSeasonPreset(orphanedSeasonId),
+      onRetryOtherPresetOwner: retryOwnerSeasonId == null ? null : () => _retryOtherPresetOwner(retryOwnerSeasonId),
       onManageSchedule: () => openSeasonWorkspaceSchedule(context, widget.repo!),
       onPreviewVisitor: () {
         final data = collect();
