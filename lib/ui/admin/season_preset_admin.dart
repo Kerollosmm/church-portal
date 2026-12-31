@@ -26,11 +26,35 @@ import 'unsaved_guard.dart';
 /// Unified «المواسم» screen: renders a single Seasons list where creating or
 /// editing any season opens the unified Season Workspace with inline behavior
 /// toggles, theme swatch preview, and atomic save.
-class SeasonsHubScreen extends StatelessWidget {
+class SeasonsHubScreen extends StatefulWidget {
   final AdminBackend repo;
   final int initialTab;
   final DateTime Function()? now;
   const SeasonsHubScreen({super.key, required this.repo, this.initialTab = 0, this.now});
+
+  @override
+  State<SeasonsHubScreen> createState() => _SeasonsHubScreenState();
+}
+
+class _SeasonsHubScreenState extends State<SeasonsHubScreen> {
+  final AdminActionGuard _actionGuard = AdminActionGuard();
+
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _actionGuard.addListener(_onGuardChanged);
+  }
+
+  @override
+  void dispose() {
+    _actionGuard.removeListener(_onGuardChanged);
+    _actionGuard.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -53,17 +77,21 @@ class SeasonsHubScreen extends StatelessWidget {
               style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
               icon: const Icon(Icons.visibility_outlined),
               label: Text(context.tr('previewScheduleDate')),
-              onPressed: () => showScheduleDatePreview(context, repo: repo),
+              onPressed: (_actionGuard.isBusy || _actionGuard.isDialogOpen)
+                  ? null
+                  : () => _actionGuard.runDialog(
+                        () => showScheduleDatePreview(context, repo: widget.repo),
+                      ),
             ),
           ),
         ),
         Expanded(
           child: CollectionListScreen(
             key: const ValueKey('seasons-list'),
-            repo: repo,
+            repo: widget.repo,
             def: def,
             showHeader: false,
-            now: now,
+            now: widget.now,
           ),
         ),
       ],
