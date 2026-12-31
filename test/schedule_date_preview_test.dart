@@ -9,6 +9,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/occasion_theme.dart';
+import 'package:church_portal/domain/season_keys.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/domain/today.dart';
@@ -112,6 +113,8 @@ void _registerSimulatedTimeGroup() {
   testWidgets('suppressed regular masses stay inside a collapsed ExpansionTile', _testCollapsedSuppressed);
   testWidgets('the unannounced badge is judged at the simulated moment, not at real now', _testUnannouncedAtSimInstant);
   testWidgets('effective feature pills follow a staged preset inside its window', _testStagedFeaturePills);
+  testWidgets('wedding-off pill reflects Coptic multi-day fasts and skips ordinary and weekly Wed/Fri days', _testWeddingOffCalendarFasts);
+  testWidgets('wedding-off pill reflects active fasting seasons and respects preview-include-inactive toggle', _testWeddingOffFastingSeasons);
   testWidgets('a next service on a future Cairo day shows its formatted date (#289)', _testFutureDayNextDate);
   testWidgets('normalizes EET (UTC+2) and EEST (UTC+3) UTC midnight-start initialDate and now to Cairo time', _testUtcMidnightStartCairoTime);
   testWidgets('preserves local date-only initialDate while converting UTC now to Cairo time', _testLocalDateOnlyPreserved);
@@ -357,6 +360,84 @@ Future<void> _testStagedFeaturePills(WidgetTester tester) async {
       expect(find.byKey(const Key('preview-feature-meetings-off')), findsOneWidget);
       expect(find.byKey(const Key('preview-feature-hero-motion-off')), findsOneWidget);
     }
+
+Future<void> _testWeddingOffCalendarFasts(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  // Great Lent (2027-03-15, Coptic Easter 2027 is May 2): pill appears automatically.
+  await tester.pumpWidget(_wrap(ScheduleDatePreviewSheet(
+    key: const ValueKey('preview-lent'),
+    liturgies: const [_regular],
+    seasons: const [],
+    initialDate: DateTime(2027, 3, 15),
+    now: cairo(2027, 3, 15, 8, 0),
+  )));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsOneWidget);
+
+  // Ordinary Tuesday (2027-10-05) and standalone weekly Wed/Fri fasts (2027-10-06, 2027-10-08): pill stays absent.
+  for (final day in [DateTime(2027, 10, 5), DateTime(2027, 10, 6), DateTime(2027, 10, 8)]) {
+    await tester.pumpWidget(_wrap(ScheduleDatePreviewSheet(
+      key: ValueKey('preview-${day.toIso8601String()}'),
+      liturgies: const [_regular],
+      seasons: const [],
+      initialDate: day,
+      now: cairo(day.year, day.month, day.day, 8, 0),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('preview-feature-wedding-off')), findsNothing, reason: 'day=$day');
+  }
+}
+
+Future<void> _testWeddingOffFastingSeasons(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final activeFast = Season(
+    id: 'active-fast',
+    key: SeasonKeys.marian,
+    nameAr: 'صوم العذراء',
+    nameEn: 'St. Mary Fast',
+    startsAt: cairo(2027, 10, 1),
+    endsAt: cairo(2027, 10, 15),
+    active: true,
+  );
+  await tester.pumpWidget(_wrap(ScheduleDatePreviewSheet(
+    key: const ValueKey('preview-active-fast'),
+    liturgies: const [_regular],
+    seasons: [activeFast],
+    initialDate: DateTime(2027, 10, 5),
+    now: cairo(2027, 10, 5, 8, 0),
+  )));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsOneWidget);
+
+  final inactiveFast = Season(
+    id: 'inactive-fast',
+    key: SeasonKeys.marian,
+    nameAr: 'صوم العذراء',
+    nameEn: 'St. Mary Fast',
+    startsAt: cairo(2027, 10, 1),
+    endsAt: cairo(2027, 10, 15),
+    active: false,
+  );
+  await tester.pumpWidget(_wrap(ScheduleDatePreviewSheet(
+    key: const ValueKey('preview-inactive-fast'),
+    liturgies: const [_regular],
+    seasons: [inactiveFast],
+    initialDate: DateTime(2027, 10, 5),
+    now: cairo(2027, 10, 5, 8, 0),
+  )));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsNothing);
+
+  await tester.tap(find.byKey(const Key('preview-include-inactive')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsOneWidget);
+}
 
 Future<void> _testResponsiveWidths(WidgetTester tester) async {
   const regular = _regular;

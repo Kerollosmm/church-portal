@@ -4,6 +4,7 @@ import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
+import '../../domain/booking_policy.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
@@ -209,9 +210,15 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
       index: idx,
     );
     final effectiveFeatures = widget.features.effectiveAt(simInstant);
+    final effectiveWeddingBookingOff = isWeddingBookingEffectivelyOff(
+      weddingBookingOff: effectiveFeatures.weddingBookingOff,
+      seasons: _previewSeasons!,
+      now: simInstant,
+    );
     final data = _PreviewData(
       snapshot: snapshot,
       features: effectiveFeatures,
+      effectiveWeddingBookingOff: effectiveWeddingBookingOff,
       opts: widget.features.programOptions,
       time: _time,
       visualSummary: _buildVisualSummary(
@@ -324,6 +331,7 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
 class _PreviewData {
   final DayScheduleSnapshot snapshot;
   final FeatureSettings features;
+  final bool effectiveWeddingBookingOff;
   final ProgramOptions opts;
   final TimeOfDay time;
   final VisitorVisualSummary visualSummary;
@@ -331,6 +339,7 @@ class _PreviewData {
   const _PreviewData({
     required this.snapshot,
     required this.features,
+    required this.effectiveWeddingBookingOff,
     required this.opts,
     required this.time,
     required this.visualSummary,
@@ -477,7 +486,7 @@ class _FeaturePills extends StatelessWidget {
         _pill(context, const Key('preview-feature-meetings-off'), context.tr('previewFeatureMeetingsOff')),
       if (!data.visualSummary.effectiveHeroMotion)
         _pill(context, const Key('preview-feature-hero-motion-off'), context.tr('previewFeatureHeroMotionOff')),
-      if (f.weddingBookingOff)
+      if (data.effectiveWeddingBookingOff)
         _pill(context, const Key('preview-feature-wedding-off'), context.tr('previewFeatureWeddingOff')),
       if (!f.englishEnabled) _pill(context, const Key('preview-feature-english-off'), context.tr('previewFeatureEnglishOff')),
     ];

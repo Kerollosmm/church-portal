@@ -8,6 +8,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/bidi.dart';
+import '../../domain/booking_policy.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
@@ -758,6 +759,25 @@ class _DetailView extends ConsumerWidget {
     return (nextStart: nextStart, showPaused: pausedAt(now, nextStart));
   }
 
+  String? _resolveDetailHallRoute(WidgetRef ref) {
+    final manualWeddingOff = ref.watch(featuresProvider.select((f) => f.weddingBookingOff));
+    final stored = ref.watch(contactSettingsProvider).value ?? ContactSettings.defaults;
+    final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
+    final now = ref.watch(seasonsScheduleNowProvider);
+    final effectiveOff = isWeddingBookingEffectivelyOff(
+      weddingBookingOff: manualWeddingOff,
+      seasons: seasons,
+      now: now,
+    );
+    final effectiveCfg = effectiveContactSettings(
+      stored: stored,
+      weddingBookingOff: manualWeddingOff,
+      seasons: seasons,
+      now: now,
+    );
+    return resolveHallBookingRoute(effectiveCfg, weddingBookingOff: effectiveOff);
+  }
+
   /// Add to calendar (weekly items), directions to the church (on-site
   /// items, while the contact-info section is on) and share (every page).
   List<Widget> _quickActions(
@@ -770,13 +790,7 @@ class _DetailView extends ConsumerWidget {
     final contactInfoOn = ref.watch(sectionEnabled(Sections.contactInfo));
     final settings = contactInfoOn ? ref.watch(settingsProvider).value : null;
     final contactFormOn = e.isHall && ref.watch(sectionEnabled(Sections.contactForm));
-    final weddingBookingOff = contactFormOn && ref.watch(featuresProvider.select((f) => f.weddingBookingOff));
-    final hallRoute = contactFormOn
-        ? resolveHallBookingRoute(
-            ref.watch(contactSettingsProvider).value ?? ContactSettings.defaults,
-            weddingBookingOff: weddingBookingOff,
-          )
-        : null;
+    final hallRoute = contactFormOn ? _resolveDetailHallRoute(ref) : null;
     final english = !context.isAr;
     final url = absoluteDetailUrl(kCanonicalOrigin, kind, id, english: english);
     return [
