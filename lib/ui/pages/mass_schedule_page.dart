@@ -683,11 +683,23 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     }
 
     if (special.isNotEmpty) {
-      final specialParallel = parallelServices(special, opts);
+      final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
+      final notToday = {
+        for (final l in regularSupersededOn(liturgies: all, seasons: seasons, day: today, now: now, index: scheduleIndex))
+          l.id,
+      };
+      final specialParallel = parallelServices(special.where((l) => !notToday.contains(l.id)), opts);
       out.add(SectionTitle(context.tr('specialServices'), icon: Icons.event_available_rounded));
       out.add(_groupedLiturgies(context, now, [
         for (final l in special)
-          (l, LiturgyCard(liturgy: l, parallelText: parallelSummary(context, opts, specialParallel[l.id] ?? const []))),
+          (
+            l,
+            LiturgyCard(
+              liturgy: l,
+              parallelText: parallelSummary(context, opts, specialParallel[l.id] ?? const []),
+              notHeldToday: notToday.contains(l.id),
+            ),
+          ),
       ], groupByDay: true));
     }
 

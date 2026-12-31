@@ -24,6 +24,7 @@ void main() {
   testWidgets('/mass-schedule renders empty state cleanly and formats season dates with Western BiDi isolation', _testEmptyAndWesternBidi);
   testWidgets('groups days with Today badge, removes card day badge, and switches desktop/mobile LiturgyCard layouts', _testDayGroupingAndResponsiveCard);
   testWidgets('merges dated and weekly entries on the same Cairo day without duplicating headers or Today badges', _testMixedDatedAndWeeklyDeduplication);
+  testWidgets('seasonal tab marks superseded special liturgies not held today, omits reminders, and excludes their hall from parallel lines', _testSeasonalSpecialSuperseded);
 }
 
 Future<void> _pumpPage(
@@ -319,4 +320,114 @@ Future<void> _testMixedDatedAndWeeklyDeduplication(WidgetTester tester) async {
   for (var i = 1; i < ys.length; i++) {
     expect(ys[i], greaterThan(ys[i - 1]));
   }
+}
+
+Future<void> _testSeasonalSpecialSuperseded(WidgetTester tester) async {
+  final today = DateTime.utc(2027, 3, 12, 6);
+  final tomorrow = DateTime.utc(2027, 3, 13, 6);
+  final now = CairoTime.at(2027, 3, 12, 6 * 60); // Friday 06:00 Cairo (before 07:00 services)
+  final replacingSeason = Season(
+    id: 'holy-week',
+    key: 'holy-week',
+    nameAr: 'أسبوع الآلام',
+    nameEn: 'Holy Week',
+    startsAt: CairoTime.at(2027, 3, 10),
+    endsAt: CairoTime.at(2027, 3, 20),
+    replacesRegular: true,
+  );
+  final supersededSpecial = Liturgy(
+    id: 'special-superseded',
+    type: 'mass',
+    nameAr: 'قداس خاص ملغى',
+    nameEn: 'Superseded Special Mass',
+    date: today,
+    start: '07:00',
+    end: '09:00',
+    program: const ProgramInfo(venue: 'main'),
+  );
+  final heldSpecialA = Liturgy(
+    id: 'special-held-a',
+    type: 'mass',
+    nameAr: 'قداس خاص قائم أ',
+    nameEn: 'Held Special Mass A',
+    date: today,
+    start: '07:00',
+    end: '09:00',
+    replacesDay: true,
+    program: const ProgramInfo(venue: 'services'),
+  );
+  final heldSpecialB = Liturgy(
+    id: 'special-held-b',
+    type: 'mass',
+    nameAr: 'قداس خاص قائم ب',
+    nameEn: 'Held Special Mass B',
+    date: today,
+    start: '07:00',
+    end: '09:00',
+    replacesDay: true,
+    program: const ProgramInfo(venue: 'lower'),
+  );
+  final futureSpecial = Liturgy(
+    id: 'special-future',
+    type: 'mass',
+    nameAr: 'قداس خاص غداً',
+    nameEn: 'Future Special Mass',
+    date: tomorrow,
+    start: '08:00',
+    end: '10:00',
+    program: const ProgramInfo(venue: 'main'),
+  );
+
+  // Active replacing season auto-selects the Seasonal tab via _applySeasonDefault.
+  await _pumpPage(
+    tester,
+    liturgies: [supersededSpecial, heldSpecialA, heldSpecialB, futureSpecial],
+    seasons: [replacingSeason],
+    now: now,
+    reminders: true,
+  );
+
+  final supersededCard = find.byKey(const ValueKey('liturgy-special-superseded'));
+  final heldCardA = find.byKey(const ValueKey('liturgy-special-held-a'));
+  final heldCardB = find.byKey(const ValueKey('liturgy-special-held-b'));
+  final futureCard = find.byKey(const ValueKey('liturgy-special-future'));
+
+  expect(supersededCard, findsOneWidget);
+  expect(heldCardA, findsOneWidget);
+  expect(heldCardB, findsOneWidget);
+  expect(futureCard, findsOneWidget);
+
+  // Superseded special liturgy shows «Not held today» badge and suppresses RemindMeButton.
+  expect(find.descendant(of: supersededCard, matching: find.byKey(const Key('notHeldToday'))), findsOneWidget);
+  expect(find.descendant(of: supersededCard, matching: find.byType(RemindMeButton)), findsNothing);
+
+  // Held today and future-dated special liturgies remain active without «Not held today».
+  for (final card in [heldCardA, heldCardB, futureCard]) {
+    expect(find.descendant(of: card, matching: find.byKey(const Key('notHeldToday'))), findsNothing);
+    expect(find.descendant(of: card, matching: find.byType(RemindMeButton)), findsOneWidget);
+  }
+
+  // Parallel-service lines pair held halls with each other, never naming the superseded hall.
+  final lines = _parallelLines(tester);
+  expect(lines, isNotEmpty);
+  expect(lines.every((line) => !line.contains('Main church')), isTrue,
+      reason: 'a superseded special liturgy leaked into a parallel-hall line: $lines');
+
+  // Arabic RTL rendering: badge appears, RemindMeButton suppressed, Western numerals with BiDi isolation.
+  await _pumpPage(
+    tester,
+    liturgies: [supersededSpecial, heldSpecialA, heldSpecialB, futureSpecial],
+    seasons: [replacingSeason],
+    now: now,
+    locale: const Locale('ar'),
+    width: 390,
+    reminders: true,
+  );
+  expect(find.descendant(of: supersededCard, matching: find.byKey(const Key('notHeldToday'))), findsOneWidget);
+  expect(find.descendant(of: supersededCard, matching: find.byType(RemindMeButton)), findsNothing);
+  expect(find.descendant(of: heldCardA, matching: find.byType(RemindMeButton)), findsOneWidget);
+  final arTimeText = tester.widget<Text>(
+    find.descendant(of: find.byKey(const ValueKey('liturgyTime-special-superseded')), matching: find.byType(Text)),
+  ).data!;
+  expect(arTimeText, allOf(contains('\u206607:00\u2069'), contains('\u206609:00\u2069'), isNot(matches(RegExp(r'[\u0660-\u0669]')))));
 }
