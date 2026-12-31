@@ -367,6 +367,7 @@ class NotifyPlanner {
   bool? _lastNotificationsEnabled;
   bool _checkingResumeCapabilities = false;
   bool _hasScheduledOnce = false;
+  bool _forceFullReschedule = false;
   bool _pendingPlanPersistence = false;
   bool _isPlanning = false;
   bool _needsAnotherReplan = false;
@@ -385,6 +386,7 @@ class NotifyPlanner {
         _lifecycleListener = AppLifecycleListener(
           onResume: () {
             if (!MotionEnv.isTest) {
+              unawaited(_refreshPermissionOnResume());
               if (defaultTargetPlatform == TargetPlatform.iOS) {
                 scheduleReplan(Duration.zero);
               } else if (defaultTargetPlatform == TargetPlatform.android) {
@@ -398,6 +400,24 @@ class NotifyPlanner {
     }
   }
 
+  Future<void> _refreshPermissionOnResume() async {
+    if (_disposed) return;
+    try {
+      final next = await ref.read(pushEnvProvider).refreshPermission();
+      if (_disposed) return;
+      if (next != ref.read(pushPermissionProvider)) {
+        ref.invalidate(pushPermissionProvider);
+      }
+    } catch (_) {
+      // Ignore transient platform probe errors on resume.
+    }
+  }
+
+  bool _shouldRunFullSchedule(bool notificationsEnabled) {
+    if (!_hasScheduledOnce || _forceFullReschedule) return true;
+    return _lastNotificationsEnabled == false && notificationsEnabled;
+  }
+
   Future<void> _reconcileCapabilitiesOnResume() async {
     if (_disposed || _checkingResumeCapabilities) return;
     _checkingResumeCapabilities = true;
@@ -406,9 +426,15 @@ class NotifyPlanner {
       final exactAllowed = await notifier.canScheduleExactAlarms();
       final notificationsEnabled = await notifier.areNotificationsEnabled();
       if (_disposed) return;
-      if (!_hasScheduledOnce ||
-          _lastExactAlarmsAllowed != exactAllowed ||
-          _lastNotificationsEnabled != notificationsEnabled) {
+      final notificationsReenabled =
+          _lastNotificationsEnabled == false && notificationsEnabled;
+      if (notificationsReenabled) {
+        _forceFullReschedule = true;
+      }
+      final needsReplan = !_hasScheduledOnce || _forceFullReschedule;
+      final capabilitiesChanged = _lastExactAlarmsAllowed != exactAllowed ||
+          _lastNotificationsEnabled != notificationsEnabled;
+      if (needsReplan || capabilitiesChanged) {
         scheduleReplan(Duration.zero);
       }
     } catch (_) {
@@ -533,6 +559,7 @@ class NotifyPlanner {
 
   /// Triggers a re-planning cycle after [delay] (defaults to 2 seconds debounce).
   void scheduleReplan([Duration delay = const Duration(seconds: 2)]) {
+    if (_disposed) return;
     _debounceTimer?.cancel();
     _debounceTimer = Timer(delay, () {
       replan();
@@ -545,6 +572,7 @@ class NotifyPlanner {
     SharedPreferences? prefs,
   }) async {
     _debounceTimer?.cancel();
+    if (_disposed) return _currentPlan;
     if (_isPlanning) {
       _needsAnotherReplan = true;
       return _currentPlan;
@@ -553,13 +581,16 @@ class NotifyPlanner {
 
     try {
       final sp = prefs ?? await SharedPreferences.getInstance();
+      if (_disposed) return _currentPlan;
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
         await sp.remove(notifyPlanStorageKey);
+        if (_disposed) return const [];
         _currentPlan = const [];
         _currentLang = null;
         _lastExactAlarmsAllowed = null;
         _lastNotificationsEnabled = null;
         _hasScheduledOnce = false;
+        _forceFullReschedule = false;
         _pendingPlanPersistence = false;
         return const [];
       }
@@ -582,6 +613,7 @@ class NotifyPlanner {
 
       final exactAllowed = await notifier.canScheduleExactAlarms();
       final notificationsEnabled = await notifier.areNotificationsEnabled();
+      if (_disposed) return _currentPlan;
 
       final liturgyOccurrences = computeLiturgyOccurrences(liturgies, seasons, cNow);
       final meetingOccurrences = computeMeetingOccurrences(meetings, cNow);
@@ -613,8 +645,10 @@ class NotifyPlanner {
 
       final encodedPlanJson = jsonEncode(plan.map((n) => n.toJson()).toList());
       var osUpdated = false;
-      if (!_hasScheduledOnce) {
+      if (_shouldRunFullSchedule(notificationsEnabled)) {
         await notifier.schedulePlan(plan, lang: pushPrefs.lang);
+        if (_disposed) return _currentPlan;
+        _forceFullReschedule = false;
         _hasScheduledOnce = true;
         osUpdated = true;
       } else {
@@ -626,6 +660,7 @@ class NotifyPlanner {
         );
         if (!diff.isEmpty) {
           await notifier.applyPlanDiff(diff, lang: pushPrefs.lang);
+          if (_disposed) return _currentPlan;
           osUpdated = true;
         }
       }
@@ -655,6 +690,7 @@ class NotifyPlanner {
           initialSnapshotRaw: initialSnapshotRaw,
           saveSnapshot: writeSnapshot,
         );
+        if (_disposed) return plan;
         _pendingPlanPersistence = !persisted;
       } else {
         ++_notifyPersistSeq;
@@ -664,6 +700,7 @@ class NotifyPlanner {
         } catch (_) {
           snapshotSaved = false;
         }
+        if (_disposed) return plan;
         _pendingPlanPersistence = !snapshotSaved;
       }
 
@@ -674,7 +711,7 @@ class NotifyPlanner {
       return plan;
     } finally {
       _isPlanning = false;
-      if (_needsAnotherReplan) {
+      if (_needsAnotherReplan && !_disposed) {
         _needsAnotherReplan = false;
         scheduleReplan(Duration.zero);
       }
