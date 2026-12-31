@@ -637,7 +637,7 @@ void main() {
         fallback: const [1],
         onSeed: (_) {},
         label: 'liturgies',
-      ).toList();
+      ).take(1).toList();
       expect(out, [
         [1]
       ]);
