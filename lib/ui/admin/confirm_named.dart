@@ -168,6 +168,7 @@ Future<bool> confirmRevisionRevertDiff(
   SaveDiffSummary diff,
   RevisionRevertMeta meta, {
   List<FieldDef> fields = const [],
+  String? extraNote,
 }) {
   registerAdminStrings();
   final effectiveDiff = diff.isEmpty
@@ -184,11 +185,13 @@ Future<bool> confirmRevisionRevertDiff(
           't': meta.savedAt != null ? ltrIsolate(fmtDateTime(meta.savedAt!)) : '—',
         })
       : null;
+  final baseSummary = meta.isDirty ? context.tr('revertConfirmSummaryDiscardUnsaved') : context.tr('revertConfirmSummary');
+  final summary = (extraNote != null && extraNote.isNotEmpty) ? '$baseSummary\n$extraNote' : baseSummary;
   return confirmSaveDiff(
     context,
     effectiveDiff,
     title: context.tr('revertConfirmTitle'),
-    summary: meta.isDirty ? context.tr('revertConfirmSummaryDiscardUnsaved') : context.tr('revertConfirmSummary'),
+    summary: summary,
     actionLabel: context.tr('revertLastSave'),
     metadataLine: metaLine,
   );

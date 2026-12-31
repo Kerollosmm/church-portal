@@ -886,6 +886,78 @@ void main() {
         'admin_revisions/pages__p1',
       ]));
     });
+
+    test('revertWithRevision atomically reads and writes extraPlan docs and aborts both on stale doc', () async {
+      final db = _InMemoryFirestore();
+      final t0 = DateTime.utc(2026, 11, 1, 8, 0);
+      final s0 = DateTime.utc(2026, 11, 1, 8, 5);
+      db.store['seasons/hw'] = {
+        'key': 'holy_week',
+        'active': true,
+        'updatedAt': Timestamp.fromDate(t0),
+        'updatedBy': 'admin1@church.org',
+      };
+      db.store['settings/features'] = {
+        'seasonPreset': {'seasonId': 'hw', 'seasonKey': 'holy_week', 'options': ['hideMeetings']},
+        'updatedAt': Timestamp.fromDate(t0),
+      };
+      final rev = AdminRevision(
+        collection: 'seasons',
+        docId: 'hw',
+        docPath: 'seasons/hw',
+        previous: const {'active': false},
+        savedAt: s0,
+        savedBy: 'admin1@church.org',
+      );
+      db.store['admin_revisions/seasons__hw'] = {
+        'collection': 'seasons',
+        'docId': 'hw',
+        'docPath': 'seasons/hw',
+        'previous': rev.previous,
+        'savedAt': Timestamp.fromDate(s0),
+        'savedBy': 'admin1@church.org',
+      };
+      final repo = AdminRepository(db, _FakeAuth());
+
+      // Stale precondition leaves both seasons/hw and settings/features untouched.
+      await expectLater(
+        repo.revertWithRevision(
+          revision: rev,
+          docWriteChunks: [const {'active': false}],
+          currentDocData: Map<String, dynamic>.from(db.store['seasons/hw']!),
+          expectedDocUpdatedAt: DateTime.utc(2026, 10, 31, 8, 0),
+          expectedRevSavedAt: s0,
+          buildSwappedRevision: (pre, r) => null,
+          extraPlan: (
+            readPaths: const ['settings/features'],
+            buildWrites: (revertedDoc, extraDocs) => const {'settings/features': {'seasonPreset': null}},
+          ),
+        ),
+        throwsA(isA<StaleDocumentException>()),
+      );
+      expect(db.store['seasons/hw']!['active'], isTrue);
+      expect(db.store['settings/features']!['seasonPreset'], isNotNull);
+
+      // Matching precondition commits both seasons/hw and settings/features in one tx.
+      await repo.revertWithRevision(
+        revision: rev,
+        docWriteChunks: [const {'active': false}],
+        currentDocData: Map<String, dynamic>.from(db.store['seasons/hw']!),
+        expectedDocUpdatedAt: t0,
+        expectedRevSavedAt: s0,
+        buildSwappedRevision: (pre, r) => null,
+        extraPlan: (
+          readPaths: const ['settings/features'],
+          buildWrites: (revertedDoc, extraDocs) {
+            expect(revertedDoc['active'], isFalse);
+            expect(extraDocs['settings/features']?['seasonPreset'], isNotNull);
+            return const {'settings/features': {'seasonPreset': null}};
+          },
+        ),
+      );
+      expect(db.store['seasons/hw']!['active'], isFalse);
+      expect(db.store['settings/features']!['seasonPreset'], isNull);
+    });
   });
 
   group('Collection DocEditor concurrent-edit guard', () {

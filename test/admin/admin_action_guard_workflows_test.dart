@@ -97,6 +97,7 @@ class GatedAdminBackend extends TestAdminBackend {
     required DateTime? expectedDocUpdatedAt,
     required DateTime? expectedRevSavedAt,
     required AdminRevision? Function(Map<String, dynamic> preRevertDoc, AdminRevision currentRev) buildSwappedRevision,
+    RevertExtraPlan? extraPlan,
   }) async {
     revertCalls++;
     await _awaitGate();
@@ -107,6 +108,7 @@ class GatedAdminBackend extends TestAdminBackend {
       expectedDocUpdatedAt: expectedDocUpdatedAt,
       expectedRevSavedAt: expectedRevSavedAt,
       buildSwappedRevision: buildSwappedRevision,
+      extraPlan: extraPlan,
     );
   }
 

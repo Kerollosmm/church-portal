@@ -70,6 +70,14 @@ const Map<String, List<String>> adminSeasonStrings = {
     'يوجد تجهيز نشط لموسم آخر حاليًا؛ سيُحفظ هذا الموسم دون تغيير التجهيز النشط.',
     'Another season already has an active preset; this season will be saved without overwriting it.',
   ],
+  'revertSeasonPresetClearNote': [
+    'ملاحظة: سيتم أيضًا مسح تجهيز الموسم وإعدادات الموقع العامة المرتبطة به.',
+    'Note: this will also clear this season\'s site-wide preset overrides.',
+  ],
+  'revertSeasonPresetSyncNote': [
+    'ملاحظة: ستتم أيضًا مزامنة تجهيز الموسم ومواعيده مع القيم المستعادة.',
+    'Note: this season\'s site-wide preset window and options will also sync to the reverted values.',
+  ],
   'seasonDeletePresetConfirm': [
     'حذف الموسم «{n}» سيمسح أيضًا إعدادات الموقع العامة المرتبطة به (إخفاء الاجتماعات، إيقاف حجز الأفراح، تهدئة الواجهة، الثيم، ورابط البث المباشر) ويعيدها للوضع العادي. يمكنك التراجع خلال 10 ثوانٍ.',
     'Deleting "{n}" will also clear its active or staged site-wide overrides (meetings, wedding bookings, calm hero, theme, and live-stream URL) and restore normal settings. You can undo within 10 seconds.',
