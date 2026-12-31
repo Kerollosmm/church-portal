@@ -699,6 +699,15 @@ Map<String, dynamic> _otherActiveFeaturesDoc() => {
       ).toMap(),
     };
 
+AdminDoc _otherActiveSeasonDoc() => AdminDoc('lent27', {
+      'key': 'great_lent',
+      'nameAr': 'الصوم الكبير',
+      'startsAt': _before.subtract(const Duration(days: 5)),
+      'endsAt': _end,
+      'active': true,
+      'replacesRegular': false,
+    });
+
 Future<void> _testEditInactiveDraftPreservesOtherPreset(WidgetTester tester) async {
   final repo = _AtomicBackend(
     initialCollections: {
@@ -1762,6 +1771,7 @@ Future<void> _testBlockedPresetExistingSeasonStaysDirtyAndRetries(WidgetTester t
           'replacesRegular': false,
           'updatedAt': t1,
         }),
+        _otherActiveSeasonDoc(),
       ],
     },
     initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
@@ -1797,6 +1807,7 @@ Future<void> _testBlockedPresetNewSeasonStaysDirtyAndRetries(WidgetTester tester
   final t1 = DateTime.utc(2027, 4, 1, 10);
   final t2 = DateTime.utc(2027, 4, 1, 11);
   final repo = _AtomicBackend(
+    initialCollections: {'seasons': [_otherActiveSeasonDoc()]},
     initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
   )..stampSequence = [t1, t2];
 
@@ -1841,6 +1852,7 @@ Future<void> _testBlockedPresetRevertToggleClearsDirty(WidgetTester tester) asyn
           'active': true,
           'replacesRegular': false,
         }),
+        _otherActiveSeasonDoc(),
       ],
     },
     initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
@@ -1871,6 +1883,7 @@ Future<void> _testBlockedPresetActivatingInactiveSeasonStaysDirtyAndRetries(Widg
           'replacesRegular': false,
           'updatedAt': t1,
         }),
+        _otherActiveSeasonDoc(),
       ],
     },
     initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
@@ -1901,6 +1914,7 @@ Future<void> _testBlockedFirstSaveNewSeasonRekeyPromptsMoveForSessionPrayer(Widg
   final t1 = DateTime.utc(2027, 4, 1, 10);
   final t2 = DateTime.utc(2027, 4, 1, 11);
   final repo = _AtomicBackend(
+    initialCollections: {'seasons': [_otherActiveSeasonDoc()]},
     initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
   )..stampSequence = [t1, t2];
 
@@ -1956,6 +1970,7 @@ Future<void> _testBlockedActivationOnlyPdfPresetStaysDirtyAndRetries(WidgetTeste
           'attachmentUrl': 'https://drive.google.com/file/d/fast/view',
           'updatedAt': t1,
         }),
+        _otherActiveSeasonDoc(),
       ],
     },
     initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
