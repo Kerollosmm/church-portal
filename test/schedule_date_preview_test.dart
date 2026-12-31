@@ -567,6 +567,7 @@ void _registerVisualSummaryGroup() {
   test('FeatureSettings.withClearedSeasonPreset handles staged, legacy, and null presets', _testWithClearedSeasonPresetUnit);
   test('FeatureSettings.withClearedSeasonPreset restores legacy liveUrl/liveEndsAt when stored liveUrl is empty', _testWithClearedSeasonPresetEmptyStoredLive);
   testWidgets('showSeasonWorkspacePreview normalizes UTC draft startsAt and UTC now across EEST midnight', _testWorkspaceUtcMidnightPreview);
+  testWidgets('showSeasonWorkspacePreview replaces orphaned preset when existingPresetOrphaned is true and preserves live-owner blocking', _testWorkspaceOrphanedPresetPreview);
 }
 
 void _expectSwatchesMatch(WidgetTester tester, ThemePalette expected) {
@@ -1032,20 +1033,21 @@ void _expectNormalVisitorPreview() {
 }
 
 Future<void> _testWorkspaceClearStagedPreset(WidgetTester tester) async {
-  final startsAt = cairo(2027, 12, 10, 0, 0);
-  final endsAt = cairo(2028, 1, 6, 23, 59);
+  // Non-fasting window (Oct 2027) so wedding-off pill reflects only preset state.
+  final startsAt = cairo(2027, 10, 14, 0, 0);
+  final endsAt = cairo(2027, 10, 20, 23, 59);
   final draft = Season(
-    id: 'kiahk-2027',
-    key: 'kiahk',
-    nameAr: 'كيهك ٢٠٢٧',
-    nameEn: 'Kiahk 2027',
+    id: 'revival-2027',
+    key: 'revival_maximus',
+    nameAr: 'نهضة ٢٠٢٧',
+    nameEn: 'Revival 2027',
     startsAt: startsAt,
     endsAt: endsAt,
     active: true,
   );
   final existing = SeasonPreset(
-    seasonId: 'kiahk-2027',
-    seasonKey: 'kiahk',
+    seasonId: 'revival-2027',
+    seasonKey: 'revival_maximus',
     startsAt: startsAt,
     endsAt: endsAt,
     options: const [
@@ -1067,24 +1069,24 @@ Future<void> _testWorkspaceClearStagedPreset(WidgetTester tester) async {
       today: const TodaySettings(liveEnabled: true),
     ),
     request: const PresetRequest(options: {}),
-    now: cairo(2027, 12, 10, 18, 0),
+    now: cairo(2027, 10, 15, 18, 0),
   );
   _expectNormalVisitorPreview();
 }
 
 Future<void> _testWorkspaceClearLegacyPreset(WidgetTester tester) async {
   final draft = Season(
-    id: 'kiahk-legacy',
-    key: 'kiahk',
-    nameAr: 'كيهك قديم',
-    nameEn: 'Legacy Kiahk',
-    startsAt: cairo(2027, 12, 10, 0, 0),
-    endsAt: cairo(2028, 1, 6, 23, 59),
+    id: 'revival-legacy',
+    key: 'revival_maximus',
+    nameAr: 'نهضة قديمة',
+    nameEn: 'Legacy Revival',
+    startsAt: cairo(2027, 10, 14, 0, 0),
+    endsAt: cairo(2027, 10, 20, 23, 59),
     active: true,
   );
   const legacy = SeasonPreset(
-    seasonId: 'kiahk-legacy',
-    seasonKey: 'kiahk',
+    seasonId: 'revival-legacy',
+    seasonKey: 'revival_maximus',
     options: [
       PresetOption.heroMotionOff,
       PresetOption.theme,
@@ -1115,7 +1117,7 @@ Future<void> _testWorkspaceClearLegacyPreset(WidgetTester tester) async {
       seasonPreset: legacy,
     ),
     request: const PresetRequest(options: {}),
-    now: cairo(2027, 12, 10, 18, 0),
+    now: cairo(2027, 10, 15, 18, 0),
   );
   _expectNormalVisitorPreview();
 }
@@ -1453,6 +1455,104 @@ Future<void> _testWorkspaceUtcMidnightPreview(WidgetTester tester) async {
   expect(find.byKey(const ValueKey('preview-season-draft-eest')), findsOneWidget);
   expect(find.descendant(of: timeBtn, matching: find.textContaining(formatTimeLatin('00:30'))), findsOneWidget);
   expect(find.descendant(of: timeBtn, matching: find.textContaining(formatTimeLatin('21:30'))), findsNothing);
+}
+
+Future<void> _testWorkspaceOrphanedPresetPreview(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  // Non-fasting date (Oct 15, 2026) and non-fasting season key so wedding-off
+  // pill reflects only preset/switch state.
+  final now = cairo(2026, 10, 15, 10, 0);
+  final draft = Season(
+    id: 'draft-revival',
+    key: 'revival_maximus',
+    nameAr: 'نهضة',
+    nameEn: 'Parish Revival',
+    startsAt: cairo(2026, 10, 14),
+    endsAt: cairo(2026, 10, 20),
+    active: true,
+  );
+  final orphanPreset = SeasonPreset(
+    seasonId: 'deleted-owner',
+    seasonKey: 'holy_week',
+    options: const [PresetOption.weddingOff],
+    appliedAt: cairo(2026, 10, 10),
+    startsAt: cairo(2026, 10, 10),
+    endsAt: cairo(2026, 10, 25),
+    previous: const {},
+    isStaged: true,
+  );
+  final featuresWithOrphan = FeatureSettings(seasonPreset: orphanPreset);
+
+  Future<void> openPreview({
+    required FeatureSettings features,
+    required PresetRequest request,
+    required bool existingPresetOrphaned,
+    required String btnKey,
+  }) async {
+    await tester.pumpWidget(_wrap(
+      Builder(
+        builder: (ctx) => Center(
+          child: ElevatedButton(
+            key: Key(btnKey),
+            onPressed: () => showSeasonWorkspacePreview(
+              ctx,
+              draftSeason: draft,
+              existingSeasons: const [],
+              linkedServices: const [],
+              features: features,
+              request: request,
+              now: now,
+              existingPresetOrphaned: existingPresetOrphaned,
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+      locale: const Locale('en'),
+    ));
+    await tester.tap(find.byKey(Key(btnKey)));
+    await tester.pumpAndSettle();
+  }
+
+  // 1. Confirmed orphan: draft's hideMeetings replaces orphan's weddingOff.
+  await openPreview(
+    features: featuresWithOrphan,
+    request: const PresetRequest(options: {PresetOption.hideMeetings}),
+    existingPresetOrphaned: true,
+    btnKey: 'open-orphan-confirmed',
+  );
+  expect(find.byKey(const Key('preview-feature-meetings-off')), findsOneWidget);
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsNothing);
+  expect(find.byKey(const Key('preview-feature-english-off')), findsNothing);
+  Navigator.of(tester.element(find.byType(ScheduleDatePreviewSheet))).pop();
+  await tester.pumpAndSettle();
+
+  // 2. Live owner (existingPresetOrphaned: false): blocking preserved.
+  await openPreview(
+    features: featuresWithOrphan,
+    request: const PresetRequest(options: {PresetOption.hideMeetings}),
+    existingPresetOrphaned: false,
+    btnKey: 'open-live-owner',
+  );
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsOneWidget);
+  expect(find.byKey(const Key('preview-feature-meetings-off')), findsNothing);
+  Navigator.of(tester.element(find.byType(ScheduleDatePreviewSheet))).pop();
+  await tester.pumpAndSettle();
+
+  // 3. After clearing the orphaned preset, previewing with all switches off
+  // shows neither wedding-off nor english-off chips.
+  await openPreview(
+    features: featuresWithOrphan.withClearedSeasonPreset(),
+    request: const PresetRequest(options: {}),
+    existingPresetOrphaned: false,
+    btnKey: 'open-after-clear',
+  );
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsNothing);
+  expect(find.byKey(const Key('preview-feature-english-off')), findsNothing);
+  expect(find.byKey(const Key('preview-feature-meetings-off')), findsNothing);
 }
 
 class _PreviewGuardBackend extends TestAdminBackend {

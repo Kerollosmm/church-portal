@@ -1128,6 +1128,7 @@ Future<void> showSeasonWorkspacePreview(
   required PresetRequest request,
   required DateTime now,
   DateTime? liveEnd,
+  bool existingPresetOrphaned = false,
 }) {
   final cairoNow = CairoTime.fromInstant(now);
   final previewSeason = seasonForcedActive(draftSeason);
@@ -1141,6 +1142,7 @@ Future<void> showSeasonWorkspacePreview(
       seasonPayload: const {},
       now: cairoNow,
       existingPreset: features.seasonPreset,
+      existingPresetOrphaned: existingPresetOrphaned,
       seasonTheme: features.occasions.themeForSeason(previewSeason.key),
       liveEnd: liveEnd,
       sections: {for (final k in Sections.all) k: features.enabled(k)},

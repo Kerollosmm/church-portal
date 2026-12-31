@@ -1363,9 +1363,15 @@ class SoftDeleteUndo {
             }
           }
           if (updates.isNotEmpty) await batchWriteChunked(repo, updates: updates, existingOnly: true);
+          Object? firstError;
           for (final fn in customUndos) {
-            await fn();
+            try {
+              await fn();
+            } catch (e) {
+              firstError ??= e;
+            }
           }
+          if (firstError != null) throw firstError;
           if (onUndoSuccess != null) {
             final byCol = <String, List<String>>{};
             for (final item in group) {

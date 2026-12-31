@@ -636,6 +636,7 @@ class DocEditorState extends State<DocEditor> {
       'liveUrl': _wsLiveUrl?.text ?? '',
       if (_isRekeyKeepBound) 'rekeyKeepOldKey': _wsRekeyKeepOldKey,
       if (_isRekeyKeepBound) 'rekeyKeepDestKey': _wsRekeyKeepDestKey,
+      if (_wsBlockedPresetPending) 'blockedPresetPending': true,
     };
   }
 
@@ -680,6 +681,10 @@ class DocEditorState extends State<DocEditor> {
         (_wsLiveUrl ??= _ctrl('')).text = liveUrl;
         _lastWsLiveUrlText = liveUrl;
         _wsLiveUrlError = null;
+      }
+      final blockedPending = ws['blockedPresetPending'];
+      if (blockedPending is bool) {
+        _wsBlockedPresetPending = blockedPending;
       }
     } finally {
       _initializing = false;
@@ -1742,6 +1747,7 @@ class DocEditorState extends State<DocEditor> {
           request: _workspaceRequest(data),
           liveEnd: _workspaceLiveEnd(draft),
           now: _wsNow(),
+          existingPresetOrphaned: orphanedSeasonId != null,
         );
       },
     );
@@ -3560,7 +3566,7 @@ class DocEditorState extends State<DocEditor> {
     final targetId = _effectiveDocId ?? 'season_${_wsNow().millisecondsSinceEpoch}';
     final draft = _draftSeason(data, id: targetId);
     final programSeasonKey = draft.key;
-    final previousProgramSeasonKey = moveChoice.keptOldServices
+    final previousProgramSeasonKey = (moveChoice.keptOldServices || _isRekeyKeepBound)
         ? draft.key
         : (moveChoice.oldSeasonKey.isNotEmpty ? moveChoice.oldSeasonKey : draft.key);
     final programPlan = (_seasonProgramDirty || moveChoice.moveServices)
@@ -3579,7 +3585,8 @@ class DocEditorState extends State<DocEditor> {
         (moveChoice.oldSeasonKey.isNotEmpty &&
             moveChoice.newSeasonKey.isNotEmpty &&
             moveChoice.newSeasonKey != moveChoice.oldSeasonKey &&
-            !moveChoice.keptOldServices);
+            !moveChoice.keptOldServices &&
+            !_isRekeyKeepBound);
     final result = await commitSeasonWorkspaceSave(
       widget.repo!,
       draft,

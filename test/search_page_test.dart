@@ -46,15 +46,18 @@ Future<_TestHarness> _pumpApp(
   Locale locale = const Locale('ar'),
   String initialRoute = '/search',
   Size size = const Size(390, 844),
+  DateTime? now,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
 
   final effectiveRepo = _FixtureSearchRepo(SeedData(_loadSeedRaw()));
+  final pinnedNow = now ?? DateTime.utc(2026, 3, 10, 10);
   final container = ProviderContainer(overrides: [
     repositoryProvider.overrideWithValue(effectiveRepo),
     localeProvider.overrideWith(() => _FixedLocale(locale)),
+    nowProvider.overrideWith((_) => Stream.value(pinnedNow)),
   ]);
   addTearDown(container.dispose);
   final router = container.read(routerProvider);
@@ -561,12 +564,14 @@ class _FixtureSearchRepo extends SeedRepository {
       ]);
 
   @override
-  Stream<List<Season>> seasons() => Stream.value(const [
+  Stream<List<Season>> seasons() => Stream.value([
         Season(
           id: 'season-hw',
           key: 'holy-week',
           nameAr: 'أسبوع الآلام',
           nameEn: 'Holy Week',
+          startsAt: DateTime.utc(2026, 4, 5),
+          endsAt: DateTime.utc(2026, 4, 12),
           active: true,
           announceUpcoming: true,
         ),

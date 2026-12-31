@@ -183,6 +183,7 @@ void _testLiturgyDeepLinkRoutes() {
     nameEn: 'Great Lent',
     startsAt: DateTime.utc(2027, 3, 1),
     endsAt: DateTime.utc(2027, 4, 20),
+    replacesRegular: false,
   );
   final liturgies = [
     _weeklyLiturgy('mon', 1, '07:00'),
@@ -253,25 +254,60 @@ void _testHolyWeekLiturgySuppression() {
     ),
   ];
 
-  // Even with zero seasons passed, Cairo Holy Week suppresses undated regular liturgies
-  // while preserving future dated one-off liturgies.
+  // Without an active season that replaces regular liturgies, even during Cairo
+  // Holy Week dates, regular weekly liturgies remain searchable (matching the schedule page).
   for (final instant in [holyWeekMid, palmSundayCairoBoundary]) {
     final noSeasonHits = searchSite('mass', SiteSearchInput(now: instant, liturgies: liturgies))
         .expand((g) => g.items)
         .map((r) => r.id)
-        .toList();
-    expect(noSeasonHits, const ['dated-future']);
+        .toSet();
+    expect(noSeasonHits, const {'reg-fri', 'reg-no-day', 'dated-future'});
   }
 
-  // With Holy Week seasonal liturgies present, both seasonal and dated one-off masses stay searchable.
+  // With an active Holy Week season (replacesRegular: true), regular weekly liturgies
+  // are suppressed inside its window while seasonal and dated one-off masses stay searchable.
   final withSeasonHits = searchSite(
     'mass',
     SiteSearchInput(now: holyWeekMid, liturgies: liturgies, seasons: [holyWeekSeason]),
   ).expand((g) => g.items).map((r) => r.id).toSet();
   expect(withSeasonHits, const {'hw-pascha', 'dated-future'});
 
+  // Additive season (replacesRegular: false) does NOT hide regular weekly liturgies.
+  final additiveSeason = Season(
+    id: 'hw-additive',
+    key: 'holy_week',
+    nameAr: 'أسبوع الآلام',
+    nameEn: 'Holy Week',
+    startsAt: DateTime.utc(2026, 4, 5),
+    endsAt: DateTime.utc(2026, 4, 12),
+    active: true,
+    replacesRegular: false,
+  );
+  final additiveHits = searchSite(
+    'mass',
+    SiteSearchInput(now: holyWeekMid, liturgies: liturgies, seasons: [additiveSeason]),
+  ).expand((g) => g.items).map((r) => r.id).toSet();
+  expect(additiveHits, const {'reg-fri', 'reg-no-day', 'hw-pascha', 'dated-future'});
+
+  // Outside the active season window (e.g. season ended on Holy Saturday 18:00 Cairo),
+  // regular weekly liturgies become searchable again even though it is still Holy Saturday.
+  final shortSeason = Season(
+    id: 'hw-short',
+    key: 'holy_week',
+    nameAr: 'أسبوع الآلام',
+    nameEn: 'Holy Week',
+    startsAt: DateTime.utc(2026, 4, 5),
+    endsAt: DateTime.utc(2026, 4, 11, 16, 0), // 18:00 Cairo (UTC+2)
+    active: true,
+  );
+  final afterWindowHits = searchSite(
+    'mass',
+    SiteSearchInput(now: DateTime.utc(2026, 4, 11, 17, 0), liturgies: liturgies, seasons: [shortSeason]),
+  ).expand((g) => g.items).map((r) => r.id).toSet();
+  expect(afterWindowHits, const {'reg-fri', 'reg-no-day', 'dated-future'});
+
   // Outside Holy Week (Easter Sunday), regular weekly liturgies are searchable again.
-  final outsideHits = searchSite('mass', SiteSearchInput(now: easterSunday, liturgies: liturgies))
+  final outsideHits = searchSite('mass', SiteSearchInput(now: easterSunday, liturgies: liturgies, seasons: [holyWeekSeason]))
       .expand((g) => g.items)
       .map((r) => r.id)
       .toSet();

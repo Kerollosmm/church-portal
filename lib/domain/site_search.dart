@@ -11,8 +11,8 @@ import 'models.dart';
 import 'rules.dart';
 import 'schedule.dart'
     show
+        activeSeasonsAt,
         announcedSeasonsAt,
-        isHolyWeekDate,
         isMeetingsPausedAt,
         isWithinValidityDates,
         scheduleTabForWeekday,
@@ -661,8 +661,12 @@ bool _isBeforeToday(DateTime? date, DateTime? todayStart) {
 FeatureSettings _effectiveFeatures(SiteSearchInput input) =>
     input.now == null ? input.features : input.features.effectiveAt(input.now!);
 
-bool _isRegularLiturgiesPausedAt(DateTime instant, FeatureSettings effectiveFeatures) {
-  if (isHolyWeekDate(instant)) return true;
+bool _isRegularLiturgiesPausedAt(
+  DateTime instant,
+  FeatureSettings effectiveFeatures,
+  List<Season> seasons,
+) {
+  if (activeSeasonsAt(seasons, instant).any((s) => s.replacesRegular)) return true;
   final preset = effectiveFeatures.seasonPreset;
   if (preset == null || !preset.has(PresetOption.replaceRegular)) return false;
   return preset.isStaged ? preset.seasonRunningAt(instant) : !preset.expiredAt(instant);
@@ -690,7 +694,8 @@ List<Liturgy> _visibleLiturgies(
   DateTime? cairoNow,
 ) {
   final visibleAll = [for (final l in input.liturgies) if (l.visible) l];
-  final regularPaused = input.now != null && _isRegularLiturgiesPausedAt(input.now!, _effectiveFeatures(input));
+  final regularPaused =
+      input.now != null && _isRegularLiturgiesPausedAt(input.now!, _effectiveFeatures(input), input.seasons);
   final regular = [
     for (final l in visibleAll)
       if (_isRegularLiturgyVisible(l, todayStart, cairoNow, regularPaused: regularPaused)) l,
