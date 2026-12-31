@@ -450,6 +450,121 @@ void main() {
       await tester.pump();
       expect(calls, 2);
     });
+
+    testWidgets('inline MediaImageView without showRetryOnError retries on parent rebuild after null load',
+        (tester) async {
+      final png = base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+      final cache = MediaCache();
+      var calls = 0;
+      var shouldFail = true;
+      Future<Uint8List?> loader(String id) async {
+        calls++;
+        return shouldFail ? null : png;
+      }
+
+      late StateSetter rebuildParent;
+      var parentTick = 0;
+      await tester.pumpWidget(
+        _wrapApp(
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              rebuildParent = setState;
+              return SizedBox(
+                width: 140,
+                height: 140,
+                child: Column(
+                  children: [
+                    Text('tick-$parentTick'),
+                    Expanded(
+                      child: MediaImageView(
+                        image: const MediaImage.inline('inline-null-retry-id'),
+                        cache: cache,
+                        loader: loader,
+                        placeholder: const Center(key: Key('inlinePlaceholder'), child: Icon(Icons.image_outlined)),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      expect(find.byKey(const Key('inlinePlaceholder')), findsOneWidget);
+      expect(find.byKey(const Key('itemImage')), findsNothing);
+      expect(cache.contains('inline-null-retry-id'), isFalse);
+
+      shouldFail = false;
+      rebuildParent(() => parentTick++);
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(calls, 2);
+      expect(find.byKey(const Key('itemImage')), findsOneWidget);
+      expect(cache.contains('inline-null-retry-id'), isTrue);
+    });
+
+    testWidgets('inline MediaImageView evicts undecodable bytes from MediaCache in _error and reloads on parent rebuild',
+        (tester) async {
+      final png = base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+      final corruptBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 1, 2]);
+      final cache = MediaCache();
+      var calls = 0;
+      var returnCorrupt = true;
+      Future<Uint8List?> loader(String id) async {
+        calls++;
+        return returnCorrupt ? corruptBytes : png;
+      }
+
+      late StateSetter rebuildParent;
+      var parentTick = 0;
+      await tester.pumpWidget(
+        _wrapApp(
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              rebuildParent = setState;
+              return SizedBox(
+                width: 140,
+                height: 140,
+                child: Column(
+                  children: [
+                    Text('tick-$parentTick'),
+                    Expanded(
+                      child: MediaImageView(
+                        image: const MediaImage.inline('inline-corrupt-id'),
+                        cache: cache,
+                        loader: loader,
+                        placeholder: const Center(key: Key('corruptPlaceholder'), child: Icon(Icons.image_outlined)),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pumpAndSettle();
+
+      expect(calls, 1);
+      expect(find.byKey(const Key('corruptPlaceholder')), findsOneWidget);
+      expect(cache.contains('inline-corrupt-id'), isFalse);
+
+      returnCorrupt = false;
+      rebuildParent(() => parentTick++);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pumpAndSettle();
+
+      expect(calls, 2);
+      expect(find.byKey(const Key('itemImage')), findsOneWidget);
+      expect(cache.contains('inline-corrupt-id'), isTrue);
+    });
   });
 
   group('Search bar polish (Item 8)', () {
