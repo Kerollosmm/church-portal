@@ -92,13 +92,15 @@ Future<void> _openSeasonPreview(WidgetTester tester, _PreviewSpec spec) async {
   await tester.pumpAndSettle();
 }
 
+tz.TZDateTime _cairoUtc(String isoUtc) => CairoTime.fromInstant(DateTime.parse(isoUtc));
+
 void _expectInitialArabicClockAndOverrides(
   WidgetTester tester,
-  TimeOfDay expectedTime,
+  DateTime expectedInstant,
   String hhmm,
 ) {
   final sheet = tester.widget<ScheduleDatePreviewSheet>(find.byType(ScheduleDatePreviewSheet));
-  expect(sheet.initialTime, expectedTime);
+  expect(sheet.initialInstant, expectedInstant);
   expect(
     find.descendant(
       of: find.byKey(const Key('preview-pick-time')),
@@ -161,6 +163,24 @@ void _registerInitialInstantTests() {
         now: _cairo(4, 25, '10:00'),
         expected: _cairo(4, 25, '18:00'),
       ),
+      (
+        description: 'preserves first Cairo DST fall-back occurrence when rounding startsAt',
+        season: _season('dst-first-start', _cairoUtc('2027-10-28T20:15:00Z'), _cairoUtc('2027-10-28T20:45:00Z')),
+        now: _cairoUtc('2027-10-28T18:00:00Z'),
+        expected: _cairoUtc('2027-10-28T20:15:00Z'),
+      ),
+      (
+        description: 'preserves first Cairo DST fall-back occurrence when now is inside window',
+        season: _season('dst-first-now', _cairoUtc('2027-10-28T20:15:00Z'), _cairoUtc('2027-10-28T20:45:00Z')),
+        now: _cairoUtc('2027-10-28T20:30:45Z'),
+        expected: _cairoUtc('2027-10-28T20:30:00Z'),
+      ),
+      (
+        description: 'preserves first Cairo DST fall-back occurrence when stepping back from endsAt',
+        season: _season('dst-first-end', null, _cairoUtc('2027-10-28T20:45:00Z')),
+        now: _cairoUtc('2027-10-28T21:15:00Z'),
+        expected: _cairoUtc('2027-10-28T20:44:00Z'),
+      ),
     ];
 
     for (final c in cases) {
@@ -197,7 +217,7 @@ void _registerPreviewSheetTests() {
           ],
         ),
       );
-      _expectInitialArabicClockAndOverrides(tester, const TimeOfDay(hour: 18, minute: 0), '18:00');
+      _expectInitialArabicClockAndOverrides(tester, _cairo(4, 25, '18:00'), '18:00');
     });
 
     testWidgets('same-day season [08:00, 12:00) previewed at 16:00 Cairo clamps inside window and shows active overrides on first frame', (tester) async {
@@ -208,7 +228,20 @@ void _registerPreviewSheetTests() {
           now: _cairo(4, 25, '16:00'),
         ),
       );
-      _expectInitialArabicClockAndOverrides(tester, const TimeOfDay(hour: 8, minute: 0), '08:00');
+      _expectInitialArabicClockAndOverrides(tester, _cairo(4, 25, '08:00'), '08:00');
+    });
+
+    testWidgets('season inside first Cairo DST fall-back occurrence preserves occurrence and shows active overrides on first frame', (tester) async {
+      final dstStart = _cairoUtc('2027-10-28T20:15:00Z');
+      final dstEnd = _cairoUtc('2027-10-28T20:45:00Z');
+      await _openSeasonPreview(
+        tester,
+        _PreviewSpec(
+          draft: _season('dst-fallback', dstStart, dstEnd),
+          now: _cairoUtc('2027-10-28T18:00:00Z'),
+        ),
+      );
+      _expectInitialArabicClockAndOverrides(tester, dstStart, '23:15');
     });
 
     testWidgets('currently running season opens at cairoNow date and clock for live visitor parity', (tester) async {
@@ -228,7 +261,7 @@ void _registerPreviewSheetTests() {
       expect(find.byKey(const Key('preview-feature-theme')), findsOneWidget);
     });
 
-    testWidgets('standalone ScheduleDatePreviewSheet without initialTime continues starting at cairoNow', (tester) async {
+    testWidgets('standalone ScheduleDatePreviewSheet without initialInstant continues starting at cairoNow', (tester) async {
       tester.view.physicalSize = const Size(800, 1600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);

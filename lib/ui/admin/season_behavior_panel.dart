@@ -1068,17 +1068,20 @@ Future<void> openSeasonWorkspaceSchedule(BuildContext context, AdminBackend repo
       ),
     );
 
+DateTime _floorToMinute(DateTime instant) => instant.subtract(
+      Duration(
+        seconds: instant.second,
+        milliseconds: instant.millisecond,
+        microseconds: instant.microsecond,
+      ),
+    );
+
 /// Computes the initial Cairo instant for [showSeasonWorkspacePreview] so the
 /// simulated clock starts inside `[season.startsAt, season.endsAt)` whenever a
 /// valid minute-precision instant exists in that window.
 DateTime initialSeasonPreviewInstant(Season season, DateTime now) {
   final cairoNow = CairoTime.fromInstant(now);
-  final simNow = CairoTime.at(
-    cairoNow.year,
-    cairoNow.month,
-    cairoNow.day,
-    cairoNow.hour * 60 + cairoNow.minute,
-  );
+  final simNow = _floorToMinute(cairoNow);
   final startsAt = season.startsAt != null ? CairoTime.fromInstant(season.startsAt!) : null;
   final endsAt = season.endsAt != null ? CairoTime.fromInstant(season.endsAt!) : null;
 
@@ -1089,12 +1092,7 @@ DateTime initialSeasonPreviewInstant(Season season, DateTime now) {
   if (inWindow(simNow)) return simNow;
 
   if (startsAt != null) {
-    final startFloor = CairoTime.at(
-      startsAt.year,
-      startsAt.month,
-      startsAt.day,
-      startsAt.hour * 60 + startsAt.minute,
-    );
+    final startFloor = _floorToMinute(startsAt);
     final candidate = startFloor.isBefore(startsAt)
         ? startFloor.add(const Duration(minutes: 1))
         : startFloor;
@@ -1102,12 +1100,7 @@ DateTime initialSeasonPreviewInstant(Season season, DateTime now) {
   }
 
   if (endsAt != null) {
-    final endFloor = CairoTime.at(
-      endsAt.year,
-      endsAt.month,
-      endsAt.day,
-      endsAt.hour * 60 + endsAt.minute,
-    );
+    final endFloor = _floorToMinute(endsAt);
     return endFloor.isBefore(endsAt) ? endFloor : endFloor.subtract(const Duration(minutes: 1));
   }
 
@@ -1146,8 +1139,7 @@ Future<void> showSeasonWorkspacePreview(
         liturgies: liturgies,
         seasons: seasons,
         features: previewFeatures,
-        initialDate: initialInstant,
-        initialTime: TimeOfDay(hour: initialInstant.hour, minute: initialInstant.minute),
+        initialInstant: initialInstant,
         now: cairoNow,
       ),
     ),
