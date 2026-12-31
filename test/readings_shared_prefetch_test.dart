@@ -44,6 +44,7 @@ void main() {
   _registerIdlePrefetchRecoveryTests();
   _registerSynaxariumOfflineAndPrefetchTests();
   _registerSynaxariumReconnectTests();
+  _registerSynaxariumMidFlightReconnectTest();
   _registerReadingsPageCacheRetentionTest();
   _registerReadingsPageErrorActionTests();
   _registerReadingsPageErrorLayoutTest();
@@ -839,6 +840,40 @@ void _registerSynaxariumReconnectTests() {
         }),
       );
     });
+  });
+}
+
+void _registerSynaxariumMidFlightReconnectTest() {
+  test('synaxariumProvider recovers when reconnect fires while initial load is still in-flight', () async {
+    addTearDown(ContentReady.resetForTest);
+    ContentReady.signal();
+    final env = _FakeConnectivityEnv(false);
+    var synaxGets = 0;
+    await http.runWithClient(
+      () async {
+        final container = _makeSynaxariumContainer(env: env, prefetchSupported: false);
+        container.listen(nowProvider, (_, _) {});
+        await container.read(nowProvider.future);
+        container.listen(synaxariumProvider, (_, _) {});
+        // Flip online while initial load is in-flight; provider must not get stuck empty.
+        env.setOnline(true);
+        await Future<void>.delayed(Duration.zero);
+        final first = await container.read(synaxariumProvider.future);
+        if (first.dayOf(DateTime(2026, 12, 10)) == null) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        final refreshed = await container.read(synaxariumProvider.future);
+        expect(refreshed.dayOf(DateTime(2026, 12, 10))?.ar, ['تذكار القديس مكسيموس']);
+        expect(synaxGets, 1);
+      },
+      () => MockClient((_) async {
+        synaxGets++;
+        return http.Response.bytes(
+          utf8.encode(jsonEncode(_sampleSynaxariumJson('2026-12-10'))),
+          200,
+        );
+      }),
+    );
   });
 }
 

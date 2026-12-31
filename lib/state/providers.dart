@@ -904,13 +904,19 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
 final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
   final isLive = ref.watch(repositoryProvider).isLive;
   final date = ref.watch(liturgicalDayProvider.select((d) => d.date));
-  final initialOnline = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
+  var lastKnownOnline = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
   var resolved = SynaxariumData.empty;
   var hasResolved = false;
-  ref.listen<AsyncValue<bool>>(connectivityProvider, (previous, next) {
-    final wasOnline = previous?.value ?? initialOnline;
-    final isNowOnline = next.value ?? false;
-    if (isNowOnline && !wasOnline && hasResolved && resolved.dayOf(date) == null) {
+  var reconnectedWhilePending = false;
+  ref.listen<AsyncValue<bool>>(connectivityProvider, (_, next) {
+    if (!next.hasValue) return;
+    final wasOnline = lastKnownOnline;
+    final isNowOnline = next.requireValue;
+    lastKnownOnline = isNowOnline;
+    if (!isNowOnline || wasOnline) return;
+    if (!hasResolved) {
+      reconnectedWhilePending = true;
+    } else if (resolved.dayOf(date) == null) {
       ref.invalidateSelf();
     }
   });
@@ -930,6 +936,11 @@ final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
   );
   resolved = data;
   hasResolved = true;
+  if (reconnectedWhilePending && data.dayOf(date) == null && ref.mounted) {
+    Future<void>.microtask(() {
+      if (ref.mounted) ref.invalidateSelf();
+    });
+  }
   return data;
 });
 
