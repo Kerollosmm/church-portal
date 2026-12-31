@@ -3299,7 +3299,10 @@ class DocEditorState extends State<DocEditor> {
     final wasNewSeason = !_persisted;
     _persisted = true;
     _initialValues = {..._initialValues, ...payload};
-    if (!result.blockedByOtherPreset) {
+    if (result.blockedByOtherPreset) {
+      _wsInitialOptions = {};
+      _wsInitialLiveUrl = '';
+    } else {
       _wsInitialOptions = Set.of(_wsOptions);
       _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
     }
