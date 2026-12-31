@@ -568,6 +568,9 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
   await repo.saveDocsFresh(
     ['settings/features', seasonPath, if (expiredOther != null) 'seasons/$expiredOther'],
     (cur) {
+      if (isSoftDeleted(cur[seasonPath])) {
+        throw const PresetConflict();
+      }
       if (isStaleDoc(cur[seasonPath], expectedExists: expectedExists, expectedUpdatedAt: expectedUpdatedAt)) {
         throw StaleDocumentException(seasonPath);
       }
@@ -585,7 +588,8 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
         ),
       );
       blocked = plan.blockedByOtherPreset;
-      final docs = Map<String, Map<String, dynamic>>.of(plan.docs);
+      final docs = Map<String, Map<String, dynamic>>.of(plan.docs)
+        ..removeWhere((path, _) => path != seasonPath && path.startsWith('seasons/') && (cur[path] == null || isSoftDeleted(cur[path])));
       preSave
         ..clear()
         ..addAll({for (final e in cur.entries) e.key: e.value == null ? null : Map<String, dynamic>.of(e.value!)});
@@ -671,7 +675,8 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
 /// no matching preset existed).
 Future<Map<String, dynamic>> restoreSeasonWorkspacePreset(AdminBackend repo, String seasonId) async {
   var restoredSeason = const <String, dynamic>{};
-  await repo.saveDocsFresh(['settings/features', 'seasons/$seasonId'], (cur) {
+  final seasonPath = 'seasons/$seasonId';
+  await repo.saveDocsFresh(['settings/features', seasonPath], (cur) {
     final f = FeatureSettings.fromMap(cur['settings/features']);
     final p = f.seasonPreset;
     if (p == null || p.seasonId != seasonId) {
@@ -679,8 +684,15 @@ Future<Map<String, dynamic>> restoreSeasonWorkspacePreset(AdminBackend repo, Str
       return const {};
     }
     final plan = planRestore(p, sections: {for (final k in Sections.all) k: f.enabled(k)}, sectionKeys: Sections.all);
-    restoredSeason = Map<String, dynamic>.of(plan.season);
-    return plan.docs;
+    final seasonDoc = cur[seasonPath];
+    final docs = Map<String, Map<String, dynamic>>.of(plan.docs);
+    if (seasonDoc == null || isSoftDeleted(seasonDoc)) {
+      docs.remove(seasonPath);
+      restoredSeason = const {};
+    } else {
+      restoredSeason = Map<String, dynamic>.of(plan.season);
+    }
+    return docs;
   });
   return restoredSeason;
 }

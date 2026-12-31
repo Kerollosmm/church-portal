@@ -348,11 +348,12 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
         final w = plan(cur['settings/features'], cur[seasonPath]);
         return {
           'settings/features': w.features,
-          // Never create a deleted season (its rules need a key and a name).
-          if (w.season.isNotEmpty && cur[seasonPath] != null) seasonPath: w.season,
+          // Never create or mutate a deleted season (its rules need a key and a name).
+          if (w.season.isNotEmpty && cur[seasonPath] != null && !isSoftDeleted(cur[seasonPath])) seasonPath: w.season,
           // ADR-141: an expired preset's season restored by the same batch.
           for (final e in w.restoredSeasons.entries)
-            if (e.value.isNotEmpty && cur['seasons/${e.key}'] != null) 'seasons/${e.key}': e.value,
+            if (e.value.isNotEmpty && cur['seasons/${e.key}'] != null && !isSoftDeleted(cur['seasons/${e.key}']))
+              'seasons/${e.key}': e.value,
         };
       });
       if (mounted) {
@@ -433,6 +434,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
               existing.seasonId == existingOnScreen.seasonId &&
               existing.appliedAt == existingOnScreen.appliedAt;
           if (seasonDoc == null ||
+              isSoftDeleted(seasonDoc) ||
               (existing != null && (!sameExpiredTarget || existing.seasonId == season.id || !existing.expiredAt(now)))) {
             throw const PresetConflict();
           }
@@ -475,7 +477,8 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
   /// live end in, see [planSyncDates]).
   Future<void> _syncDates(SeasonPreset p) => _actionGuard.runExclusive(() => _write(p.seasonId, (stored, seasonDoc) {
         final freshPreset = SeasonPreset.fromMap(stored?['seasonPreset']);
-        final freshSeason = seasonDoc == null ? null : Season.fromMap(p.seasonId, seasonDoc);
+        final freshSeason =
+            seasonDoc == null || isSoftDeleted(seasonDoc) ? null : Season.fromMap(p.seasonId, seasonDoc);
         if (freshPreset == null ||
             freshPreset.seasonId != p.seasonId ||
             freshPreset.appliedAt != p.appliedAt ||

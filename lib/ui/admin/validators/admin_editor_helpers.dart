@@ -4,6 +4,7 @@ import 'dart:async' show TimeoutException;
 import 'package:firebase_core/firebase_core.dart';
 
 import '../../../data/admin_repository.dart';
+import '../../../domain/season_preset.dart' show PresetConflict;
 import '../../../domain/site_search.dart' show normalizeSearchText;
 import '../admin_strings.dart' show adminStrings;
 
@@ -136,6 +137,9 @@ String _pickAdminError(String key, bool isAr) {
 String formatAdminError(Object error, {bool isAr = true}) {
   final pairKey = _domainErrorKeys[error.runtimeType];
   if (pairKey != null) return _pickAdminError(pairKey, isAr);
+  if (error is PresetConflict) {
+    return _pickAdminError(error.replaceChanged ? 'presetReplaceChanged' : 'presetConflict', isAr);
+  }
   if (error is PartialBatchException) {
     return _pickAdminError('partialBatchError', isAr)
         .replaceAll('{done}', '${error.committed}')

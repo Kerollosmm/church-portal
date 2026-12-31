@@ -3482,9 +3482,11 @@ class DocEditorState extends State<DocEditor> {
         ..image = null;
     }
     if (mounted) {
-      final errText = cause is MediaRefLimitException
-          ? context.tr('mediaRefLimitReached')
-          : context.tr('saveFailed', {'e': formatAdminError(cause, isAr: context.isAr)});
+      final errText = switch (cause) {
+        MediaRefLimitException() => context.tr('mediaRefLimitReached'),
+        PresetConflict(:final replaceChanged) => context.tr(replaceChanged ? 'presetReplaceChanged' : 'presetConflict'),
+        _ => context.tr('saveFailed', {'e': formatAdminError(cause, isAr: context.isAr)}),
+      };
       messenger?.showSnackBar(SnackBar(content: Text(errText)));
       setState(() {
         _saving = false;
