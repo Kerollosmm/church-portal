@@ -335,7 +335,8 @@ List<SeasonPrayerDraft> selectSeasonProgramDrafts(
   DateTime? now,
   SeasonDateWindow? window,
 }) {
-  final todayCairo = CairoTime.calendarDate(now ?? CairoTime.now());
+  final nowCairo = now == null ? CairoTime.now() : CairoTime.fromInstant(now);
+  final todayCairo = DateTime(nowCairo.year, nowCairo.month, nowCairo.day);
   final suppressSamples = _hasVisibleRealDraft(items, window);
   final indexed = <(int, SeasonPrayerDraft)>[];
   for (var i = 0; i < items.length; i++) {
