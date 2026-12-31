@@ -667,3 +667,37 @@ bool hasSeasonProgramChanges(List<SeasonPrayerDraft> initial, List<SeasonPrayerD
   }
   return false;
 }
+
+/// Reconciles an existing season's loaded program baseline and staged drafts
+/// against [allCandidates] when the season's date [window] changes.
+///
+/// Newly in-window candidates are added to both `initial` and `current` so
+/// expanding a season's window immediately surfaces them, while already-loaded
+/// rows and staged edits/deletions are preserved (so narrowing dates warns
+/// non-destructively instead of silently hiding rows) and never-loaded
+/// out-of-window documents stay outside the deletion baseline.
+({List<SeasonPrayerDraft> initial, List<SeasonPrayerDraft> current}) reconcileSeasonProgramWindow({
+  required List<SeasonPrayerDraft> allCandidates,
+  required List<SeasonPrayerDraft> previousInitial,
+  required List<SeasonPrayerDraft> currentDrafts,
+  required SeasonDateWindow window,
+}) {
+  final prevInitIds = {for (final d in previousInitial) if (d.docId != null) d.docId!};
+  final curIds = {for (final d in currentDrafts) if (d.docId != null) d.docId!};
+  final newlyIncluded = [
+    for (final c in allCandidates)
+      if (c.docId != null &&
+          !prevInitIds.contains(c.docId) &&
+          isSeasonDraftInWindow(c, window.startsAt, window.endsAt))
+        c,
+  ];
+  if (newlyIncluded.isEmpty) {
+    return (initial: previousInitial, current: currentDrafts);
+  }
+  final nextInitial = [...previousInitial, ...newlyIncluded]..sort((a, b) => a.order.compareTo(b.order));
+  if (!hasSeasonProgramChanges(previousInitial, currentDrafts)) {
+    return (initial: nextInitial, current: List<SeasonPrayerDraft>.of(nextInitial));
+  }
+  final toAppend = [for (final c in newlyIncluded) if (!curIds.contains(c.docId)) c];
+  return (initial: nextInitial, current: [...currentDrafts, ...toAppend]);
+}

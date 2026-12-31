@@ -855,6 +855,59 @@ void _registerCairoBoundsAndValidatorTests() {
       ];
       expect(latestSeasonProgramDrafts(crossYearKiahk).map((d) => d.uid).toList(), ['k26_dec', 'k27_jan']);
     });
+
+    test('reconcileSeasonProgramWindow refreshes expanded/shrunk windows while preserving staged edits', () {
+      final dLaz = SeasonPrayerDraft(uid: 'doc_laz', docId: 'laz', nameAr: 'سبت لعازر', date: CairoTime.at(2027, 4, 24), order: 10);
+      final dEaster = SeasonPrayerDraft(uid: 'doc_eas', docId: 'eas', nameAr: 'عيد القيامة', date: CairoTime.at(2027, 5, 1), order: 20);
+      final dMay2 = SeasonPrayerDraft(uid: 'doc_m2', docId: 'm2', nameAr: 'شم النسيم', date: CairoTime.at(2027, 5, 2), order: 30);
+      final all = [dLaz, dEaster, dMay2];
+
+      // Expanding window with no staged edits brings in May 2.
+      final expanded = reconcileSeasonProgramWindow(
+        allCandidates: all,
+        previousInitial: [dLaz, dEaster],
+        currentDrafts: [dLaz, dEaster],
+        window: SeasonDateWindow(startsAt: CairoTime.at(2027, 4, 24), endsAt: CairoTime.at(2027, 5, 3)),
+      );
+      expect(
+        {'init': expanded.initial.map((d) => d.docId).toList(), 'cur': expanded.current.map((d) => d.docId).toList()},
+        {'init': ['laz', 'eas', 'm2'], 'cur': ['laz', 'eas', 'm2']},
+      );
+
+      // Expanding window with staged edits (edit laz, delete eas, add unsaved) preserves them and adds May 2.
+      final dLazEdited = dLaz.withPatch(const SeasonPrayerPatch(nameAr: 'سبت لعازر معدّل'));
+      final dNew = SeasonPrayerDraft(uid: 'add_1', nameAr: 'صلاة جديدة', date: CairoTime.at(2027, 4, 26), order: 30);
+      final expandedEdited = reconcileSeasonProgramWindow(
+        allCandidates: all,
+        previousInitial: [dLaz, dEaster],
+        currentDrafts: [dLazEdited, dNew],
+        window: SeasonDateWindow(startsAt: CairoTime.at(2027, 4, 24), endsAt: CairoTime.at(2027, 5, 3)),
+      );
+      expect(
+        {
+          'init': expandedEdited.initial.map((d) => d.docId).toList(),
+          'curNames': expandedEdited.current.map((d) => d.nameAr).toList(),
+        },
+        {
+          'init': ['laz', 'eas', 'm2'],
+          'curNames': ['سبت لعازر معدّل', 'صلاة جديدة', 'شم النسيم'],
+        },
+      );
+
+      // Narrowing window keeps already-loaded rows so out-of-range warnings display without auto-deleting them,
+      // while never-loaded out-of-window candidates stay outside the deletion baseline.
+      final d2026 = SeasonPrayerDraft(uid: 'doc_26', docId: 'y26', nameAr: 'بصخة 2026', date: CairoTime.at(2026, 4, 5), order: 5);
+      final narrowed = reconcileSeasonProgramWindow(
+        allCandidates: [d2026, ...all],
+        previousInitial: [dLaz, dEaster],
+        currentDrafts: [dLazEdited, dEaster],
+        window: SeasonDateWindow(startsAt: CairoTime.at(2027, 4, 24), endsAt: CairoTime.at(2027, 5, 1)),
+      );
+      expect(
+        {'init': narrowed.initial.map((d) => d.docId).toList(), 'cur': narrowed.current.map((d) => d.docId).toList()},
+        {'init': ['laz', 'eas'], 'cur': ['laz', 'eas']},
+      );
+    });
   });
 }
 
