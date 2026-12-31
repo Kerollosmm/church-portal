@@ -891,4 +891,45 @@ void main() {
       expect(staleSec.freshness, AdminFreshness.stale);
     });
   });
+
+  test('selectSeasonProgramDrafts ignores out-of-window or invalid-start real drafts when suppressing samples', () {
+    final window = SeasonDateWindow(
+      startsAt: CairoTime.at(2026, 4, 24, 18 * 60),
+      endsAt: CairoTime.at(2026, 4, 25),
+    );
+    final earlyReal = SeasonPrayerDraft(
+      uid: 'u1',
+      docId: 'real-early',
+      date: CairoTime.at(2026, 4, 24),
+      start: '07:00',
+      nameAr: 'قداس صباحي',
+      sample: false,
+      visible: true,
+    );
+    final invalidStartReal = SeasonPrayerDraft(
+      uid: 'u2',
+      docId: 'real-bad-time',
+      date: CairoTime.at(2026, 4, 24),
+      start: '',
+      nameAr: 'بلا موعد',
+      sample: false,
+      visible: true,
+    );
+    final eveningSample = SeasonPrayerDraft(
+      uid: 'u3',
+      docId: 'sample-evening',
+      date: CairoTime.at(2026, 4, 24),
+      start: '19:00',
+      nameAr: 'عشية نموذجية',
+      sample: true,
+      visible: true,
+    );
+
+    final selected = selectSeasonProgramDrafts(
+      [earlyReal, invalidStartReal, eveningSample],
+      window: window,
+      now: CairoTime.at(2026, 4, 24, 18 * 60),
+    );
+    expect(selected.map((d) => d.docId), contains('sample-evening'));
+  });
 }

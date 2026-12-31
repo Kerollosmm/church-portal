@@ -319,9 +319,24 @@ int _compareSeasonDrafts((int, SeasonPrayerDraft) a, (int, SeasonPrayerDraft) b)
   return orderCmp != 0 ? orderCmp : a.$1.compareTo(b.$1);
 }
 
-bool _hasVisibleRealDraft(List<SeasonPrayerDraft> items, SeasonDateWindow? window) => items.any(
-  (item) => !item.sample && item.visible && (window == null || isSeasonDraftInWindow(item, window.startsAt, window.endsAt)),
-);
+bool _isEligibleRealDraft(SeasonPrayerDraft item, SeasonDateWindow? window) {
+  if (item.sample || !item.visible) return false;
+  final startMinutes = parseHm(normalizeSeasonHm(item.start));
+  if (startMinutes == null) return false;
+  if (window == null) return true;
+  if (!isSeasonDraftInWindow(item, window.startsAt, window.endsAt)) return false;
+  if (item.date == null) return true;
+  final cal = CairoTime.calendarDate(item.date!);
+  final startInstant = CairoTime.at(cal.year, cal.month, cal.day, startMinutes);
+  final startsAt = window.startsAt == null ? null : CairoTime.fromInstant(window.startsAt!);
+  final endsAt = window.endsAt == null ? null : CairoTime.fromInstant(window.endsAt!);
+  if (startsAt != null && startInstant.isBefore(startsAt)) return false;
+  if (endsAt != null && !startInstant.isBefore(endsAt)) return false;
+  return true;
+}
+
+bool _hasVisibleRealDraft(List<SeasonPrayerDraft> items, SeasonDateWindow? window) =>
+    items.any((item) => _isEligibleRealDraft(item, window));
 
 /// Filters hidden entries (`visible == false`), suppresses `sample: true`
 /// seed drafts whenever a visible real (non-sample) draft exists in [window]

@@ -438,8 +438,9 @@ void _appendSingleSeason(
   final label = _seasonScheduleLabel(s, mode, hidesToday);
   final startBound = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : '';
   final endBound = s.endsAt != null ? _compactSeasonBound(s.endsAt!, isStart: false) : '';
+  final endNote = endBound.endsWith(' 00:00') ? ' (exclusive)' : '';
   b.writeln(
-    '### ${_bi(s.nameAr, s.nameEn)} $startBound -> $endBound'
+    '### ${_bi(s.nameAr, s.nameEn)} $startBound -> $endBound$endNote'
     ' $label'
     '${isSeasonActiveAt(s, d.now) ? ' [ACTIVE NOW]' : ''}',
   );

@@ -574,7 +574,7 @@ void main() {
         ),
       ], now: CairoTime.at(2027, 1, 7, 12 * 60));
       final hs = holySeasonsSection(out);
-      expect(hs, contains('2027-01-06 23:59 -> 2027-01-08 00:00'));
+      expect(hs, contains('2027-01-06 23:59 -> 2027-01-08 00:00 (exclusive)'));
     });
 
     test('formats exclusive midnight endsAt inclusively in Current church season including year rollback', () {
