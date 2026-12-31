@@ -1,6 +1,25 @@
 /// Admin-only Season Workspace, prayer programme, and guardrail localization
 /// strings kept in a dedicated file (Golden Rule 12) so `admin_strings.dart`
 /// stays comfortably under CodeScene's declaration-line threshold.
+///
+/// Season lifecycle behaviors covered by these strings:
+/// - **Delete & 10-second Undo**: Soft-deleting or permanently deleting a
+///   season atomically clears its owned site-wide `settings/features.seasonPreset`
+///   (and restores legacy switches); tapping Undo restores both the season and
+///   its preset.
+/// - **Orphaned preset cleanup**: When `settings/features.seasonPreset` points
+///   to a missing or soft-deleted season, admins see an orphan warning banner
+///   with a one-tap «مسح التجهيز اليتيم» ("Clear orphaned preset") action, and
+///   Visitor Preview honors the confirmed orphan status.
+/// - **Revision revert sync**: Reverting a season revision clears or re-syncs
+///   its site-wide preset dates/options to match the restored revision.
+/// - **Season-type rekey (Keep old services)**: Choosing to keep old services
+///   after changing a season's type leaves the old key's services untouched and
+///   binds the editor's programme baseline/rollback to the new season key.
+/// - **Search pause alignment**: Public site search hides regular weekly
+///   liturgies while an active `replacesRegular` season (or `replaceRegular`
+///   preset) is running, and hides meetings during Holy Week or an active
+///   `hideMeetings` preset.
 const Map<String, List<String>> adminSeasonStrings = {
   'selectSeasonType': ['اختر نوع الموسم', 'Select season type'],
   'seasonTypeRequired': ['يرجى اختيار نوع الموسم', 'Please select a season type'],
