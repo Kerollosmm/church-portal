@@ -209,6 +209,7 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
     if (old.image != widget.image ||
         old.loader != widget.loader ||
         old.urlLoader != widget.urlLoader) {
+      if (retryFailedInline) _retryNonce++;
       _resolve();
     } else if (cacheTargetChanged) {
       _resetFallbackState();
@@ -430,8 +431,11 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
     }
     final future = _bytes;
     if (future == null) return ExcludeSemantics(child: widget.placeholder);
+    final mediaKey = widget.image.isRemote
+        ? 'r:${_activeRemoteUrl ?? ''}'
+        : 'i:${widget.image.ownedMediaId ?? ''}';
     return FutureBuilder<Uint8List?>(
-      key: ValueKey('bytes-${_activeRemoteUrl ?? ''}-$_retryNonce'),
+      key: ValueKey('bytes-$mediaKey-$_retryNonce'),
       future: future,
       builder: (context, snap) {
         final data = snap.data;
