@@ -935,4 +935,225 @@ void main() {
       }
     });
   });
+
+  group('planSeasonRevertPresetSync', () {
+    final sStart = DateTime.utc(2027, 4, 25, 4);
+    final sEnd = DateTime.utc(2027, 5, 1, 22);
+    final earlierEnd = DateTime.utc(2027, 4, 29, 22);
+    final laterEnd = DateTime.utc(2027, 5, 4, 22);
+
+    SeasonPreset stagedPreset({
+      String seasonId = 'hw',
+      String seasonKey = 'holy_week',
+      DateTime? startsAt,
+      DateTime? endsAt,
+      List<String> options = const [
+        PresetOption.replaceRegular,
+        PresetOption.hideMeetings,
+        PresetOption.weddingOff,
+        PresetOption.live,
+        PresetOption.theme,
+      ],
+      String liveUrl = 'https://youtube.com/live/hw',
+      DateTime? stagedLiveEndsAt,
+    }) =>
+        SeasonPreset(
+          seasonId: seasonId,
+          seasonKey: seasonKey,
+          appliedAt: sStart.subtract(const Duration(days: 2)),
+          startsAt: startsAt ?? sStart,
+          endsAt: endsAt ?? sEnd,
+          options: options,
+          isStaged: true,
+          stagedLiveUrl: liveUrl,
+          stagedLiveEndsAt: stagedLiveEndsAt ?? endsAt ?? sEnd,
+        );
+
+    SeasonPreset legacyPreset({
+      String seasonId = 'hw',
+      String seasonKey = 'holy_week',
+      DateTime? startsAt,
+      DateTime? endsAt,
+      List<String> options = const [
+        PresetOption.replaceRegular,
+        PresetOption.hideMeetings,
+        PresetOption.heroMotionOff,
+        PresetOption.weddingOff,
+        PresetOption.live,
+        PresetOption.theme,
+      ],
+    }) =>
+        SeasonPreset(
+          seasonId: seasonId,
+          seasonKey: seasonKey,
+          appliedAt: sStart.subtract(const Duration(days: 2)),
+          startsAt: startsAt ?? sStart,
+          endsAt: endsAt ?? sEnd,
+          options: options,
+          previous: const {
+            PresetPrev.seasonActive: false,
+            PresetPrev.replacesRegular: false,
+            PresetPrev.meetings: true,
+            PresetPrev.heroMotion: true,
+            PresetPrev.weddingBookingOff: false,
+            PresetPrev.liveUrl: 'https://youtube.com/old',
+            PresetPrev.liveEndsAt: null,
+            PresetPrev.theme: 'goldenHour',
+          },
+          isStaged: false,
+        );
+
+    test('staged preset owned by reverted inactive season clears seasonPreset', () {
+      final plan = planSeasonRevertPresetSync(
+        _holyWeek(active: false),
+        SeasonRevertPresetContext(
+          existingPreset: stagedPreset(),
+          seasonTheme: 'holyWeek',
+        ),
+      );
+      expect(plan.action, SeasonRevertPresetAction.clear);
+      expect(plan.featuresWrites, const {'seasonPreset': null});
+    });
+
+    test('legacy preset owned by reverted inactive season restores previous switches and clears preset', () {
+      final plan = planSeasonRevertPresetSync(
+        _holyWeek(active: false),
+        SeasonRevertPresetContext(
+          existingPreset: legacyPreset(),
+          seasonTheme: 'holyWeek',
+          sections: {for (final k in Sections.all) k: k != Sections.meetings},
+        ),
+      );
+      expect(plan.action, SeasonRevertPresetAction.clear);
+      expect(plan.featuresWrites['seasonPreset'], isNull);
+      expect((plan.featuresWrites['sections'] as Map)[Sections.meetings], isTrue);
+      expect(plan.featuresWrites['heroMotion'], isTrue);
+      expect(plan.featuresWrites['weddingBookingOff'], isFalse);
+      expect(plan.featuresWrites['liveUrl'], 'https://youtube.com/old');
+      expect(plan.featuresWrites['liveEndsAt'], isNull);
+      expect(plan.featuresWrites['theme'], 'goldenHour');
+    });
+
+    test('active staged season resyncs dates and pulls in stagedLiveEndsAt when shortened, never extends', () {
+      final shorter = planSeasonRevertPresetSync(
+        _holyWeek(active: true, replaces: true, end: earlierEnd),
+        SeasonRevertPresetContext(
+          existingPreset: stagedPreset(stagedLiveEndsAt: sEnd),
+          seasonTheme: 'holyWeek',
+        ),
+      );
+      expect(shorter.action, SeasonRevertPresetAction.resync);
+      final syncedShort = SeasonPreset.fromMap(shorter.featuresWrites['seasonPreset'])!;
+      expect(syncedShort.endsAt, earlierEnd);
+      expect(syncedShort.stagedLiveEndsAt, earlierEnd);
+      expect(syncedShort.options, containsAll([PresetOption.hideMeetings, PresetOption.weddingOff, PresetOption.theme]));
+
+      final longer = planSeasonRevertPresetSync(
+        _holyWeek(active: true, replaces: true, end: laterEnd),
+        SeasonRevertPresetContext(
+          existingPreset: stagedPreset(stagedLiveEndsAt: sEnd),
+          seasonTheme: 'holyWeek',
+        ),
+      );
+      expect(longer.action, SeasonRevertPresetAction.resync);
+      final syncedLong = SeasonPreset.fromMap(longer.featuresWrites['seasonPreset'])!;
+      expect(syncedLong.endsAt, laterEnd);
+      expect(syncedLong.stagedLiveEndsAt, sEnd);
+    });
+
+    test('active legacy season pulls in storedLiveEndsAt when shortened and leaves hand-edited liveEndsAt alone', () {
+      final pulled = planSeasonRevertPresetSync(
+        _holyWeek(active: true, replaces: true, end: earlierEnd),
+        SeasonRevertPresetContext(
+          existingPreset: legacyPreset(),
+          seasonTheme: 'holyWeek',
+          storedLiveEndsAt: sEnd,
+        ),
+      );
+      expect(pulled.action, SeasonRevertPresetAction.resync);
+      expect(pulled.featuresWrites['liveEndsAt'], earlierEnd);
+
+      final customLiveEnd = DateTime.utc(2027, 4, 28, 21);
+      final kept = planSeasonRevertPresetSync(
+        _holyWeek(active: true, replaces: true, end: earlierEnd),
+        SeasonRevertPresetContext(
+          existingPreset: legacyPreset(),
+          seasonTheme: 'holyWeek',
+          storedLiveEndsAt: customLiveEnd,
+        ),
+      );
+      expect(kept.action, SeasonRevertPresetAction.resync);
+      expect(kept.featuresWrites.containsKey('liveEndsAt'), isFalse);
+    });
+
+    test('active season syncs seasonKey, drops theme when unmapped, and aligns replacesRegular', () {
+      final reverted = Season(
+        id: 'hw',
+        key: 'revival_moses',
+        nameAr: 'نهضة الأنبا موسى',
+        nameEn: 'St. Moses Revival',
+        startsAt: sStart,
+        endsAt: sEnd,
+        active: true,
+        replacesRegular: false,
+      );
+      final plan = planSeasonRevertPresetSync(
+        reverted,
+        SeasonRevertPresetContext(
+          existingPreset: stagedPreset(
+            options: const [PresetOption.replaceRegular, PresetOption.hideMeetings, PresetOption.theme],
+          ),
+          seasonTheme: null,
+        ),
+      );
+      expect(plan.action, SeasonRevertPresetAction.resync);
+      final synced = SeasonPreset.fromMap(plan.featuresWrites['seasonPreset'])!;
+      expect(synced.seasonKey, 'revival_moses');
+      expect(synced.options, const [PresetOption.hideMeetings]);
+    });
+
+    test('clears preset when removing options leaves no active options', () {
+      final reverted = Season(
+        id: 'hw',
+        key: 'revival_moses',
+        nameAr: 'نهضة الأنبا موسى',
+        nameEn: 'St. Moses Revival',
+        startsAt: sStart,
+        endsAt: sEnd,
+        active: true,
+        replacesRegular: false,
+      );
+      final plan = planSeasonRevertPresetSync(
+        reverted,
+        SeasonRevertPresetContext(
+          existingPreset: stagedPreset(options: const [PresetOption.replaceRegular, PresetOption.theme]),
+          seasonTheme: null,
+        ),
+      );
+      expect(plan.action, SeasonRevertPresetAction.clear);
+      expect(plan.featuresWrites, const {'seasonPreset': null});
+    });
+
+    test('leaves preset untouched when owned by a different season or already in sync', () {
+      final otherOwner = planSeasonRevertPresetSync(
+        _holyWeek(active: false),
+        SeasonRevertPresetContext(
+          existingPreset: stagedPreset(seasonId: 'other-season'),
+          seasonTheme: 'holyWeek',
+        ),
+      );
+      expect(otherOwner.action, SeasonRevertPresetAction.none);
+      expect(otherOwner.hasWrites, isFalse);
+
+      final alreadySynced = planSeasonRevertPresetSync(
+        _holyWeek(active: true, replaces: true),
+        SeasonRevertPresetContext(
+          existingPreset: stagedPreset(),
+          seasonTheme: 'holyWeek',
+        ),
+      );
+      expect(alreadySynced.action, SeasonRevertPresetAction.none);
+      expect(alreadySynced.hasWrites, isFalse);
+    });
+  });
 }

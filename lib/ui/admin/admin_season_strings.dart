@@ -70,6 +70,14 @@ const Map<String, List<String>> adminSeasonStrings = {
     'يوجد تجهيز نشط لموسم آخر حاليًا؛ سيُحفظ هذا الموسم دون تغيير التجهيز النشط.',
     'Another season already has an active preset; this season will be saved without overwriting it.',
   ],
+  'revertSeasonPresetClearNote': [
+    'ملاحظة: سيتم أيضًا مسح تجهيز الموسم وإعدادات الموقع العامة المرتبطة به.',
+    'Note: this will also clear this season\'s site-wide preset overrides.',
+  ],
+  'revertSeasonPresetSyncNote': [
+    'ملاحظة: ستتم أيضًا مزامنة تجهيز الموسم ومواعيده مع القيم المستعادة.',
+    'Note: this season\'s site-wide preset window and options will also sync to the reverted values.',
+  ],
   'wsScheduleEntry': ['صلوات وعظات الموسم ({n})', 'Seasonal prayers & sermons ({n})'],
   'wsManageSchedule': ['إدارة صلوات الموسم', 'Manage seasonal prayers'],
   'wsPreviewVisitor': ['معاينة تجربة الزائر', 'Preview as visitor'],

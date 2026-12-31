@@ -740,3 +740,145 @@ WorkspaceSavePlan planWorkspaceSave(Season season, PresetRequest request, Worksp
     for (final e in merged.restoredSeasons.entries) 'seasons/${e.key}': e.value,
   });
 }
+
+/// What [planSeasonRevertPresetSync] decides to do with `settings/features.seasonPreset`
+/// when a season document is reverted.
+enum SeasonRevertPresetAction { none, clear, resync }
+
+/// Contextual inputs from `settings/features` for [planSeasonRevertPresetSync].
+class SeasonRevertPresetContext {
+  final SeasonPreset? existingPreset;
+  final String? seasonTheme;
+  final Map<String, bool> sections;
+  final DateTime? storedLiveEndsAt;
+
+  const SeasonRevertPresetContext({
+    this.existingPreset,
+    this.seasonTheme,
+    this.sections = const {},
+    this.storedLiveEndsAt,
+  });
+}
+
+/// Result of [planSeasonRevertPresetSync] for `settings/features`.
+class SeasonRevertPresetPlan {
+  final SeasonRevertPresetAction action;
+  final Map<String, dynamic> featuresWrites;
+
+  const SeasonRevertPresetPlan({
+    required this.action,
+    this.featuresWrites = const {},
+  });
+
+  bool get hasWrites => featuresWrites.isNotEmpty;
+}
+
+Map<String, dynamic> _clearPresetFeatures(SeasonPreset p, Map<String, bool> sections) {
+  if (p.isStaged) return const {'seasonPreset': null};
+  final keys = [for (final k in sections.keys) k, if (!sections.containsKey('meetings')) 'meetings'];
+  return planRestore(p, sections: sections, sectionKeys: keys).features;
+}
+
+List<String> _alignRevertOptions(
+  List<String> current, {
+  required bool replacesRegular,
+  required bool hasSeasonTheme,
+}) {
+  final next = <String>[
+    for (final o in current)
+      if ((o != PresetOption.theme || hasSeasonTheme) && (o != PresetOption.replaceRegular || replacesRegular)) o,
+  ];
+  if (replacesRegular && !next.contains(PresetOption.replaceRegular)) {
+    next.insert(0, PresetOption.replaceRegular);
+  }
+  return next;
+}
+
+bool _samePresetInstant(DateTime? a, DateTime? b) {
+  if (a == null || b == null) return a == b;
+  return a.isAtSameMomentAs(b);
+}
+
+bool _sameOptionList(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+bool _presetUnchanged(SeasonPreset a, SeasonPreset b) =>
+    a.seasonKey == b.seasonKey &&
+    _samePresetInstant(a.startsAt, b.startsAt) &&
+    _samePresetInstant(a.endsAt, b.endsAt) &&
+    _samePresetInstant(a.stagedLiveEndsAt, b.stagedLiveEndsAt) &&
+    _sameOptionList(a.options, b.options);
+
+/// Plans the `settings/features` update to commit atomically when reverting
+/// `seasons/{id}` to [revertedSeason].
+///
+/// Guards every write on ownership (`existingPreset.seasonId == revertedSeason.id`):
+/// - Inactive reverted season → clears the owning preset (staged: `seasonPreset: null`;
+///   legacy: full `planRestore` feature restoration).
+/// - Active reverted season → syncs `startsAt`, `endsAt` (with shortened-live-end
+///   pull-in), `seasonKey`, theme availability, and `replacesRegular`. If removing
+///   options leaves no active preset options, clears `seasonPreset` instead.
+SeasonRevertPresetPlan planSeasonRevertPresetSync(Season revertedSeason, SeasonRevertPresetContext ctx) {
+  final p = ctx.existingPreset;
+  if (p == null || p.seasonId != revertedSeason.id) {
+    return const SeasonRevertPresetPlan(action: SeasonRevertPresetAction.none);
+  }
+  if (!revertedSeason.active) {
+    return SeasonRevertPresetPlan(
+      action: SeasonRevertPresetAction.clear,
+      featuresWrites: _clearPresetFeatures(p, ctx.sections),
+    );
+  }
+  final nextOptions = _alignRevertOptions(
+    p.options,
+    replacesRegular: revertedSeason.replacesRegular,
+    hasSeasonTheme: ctx.seasonTheme != null,
+  );
+  if (nextOptions.isEmpty) {
+    return SeasonRevertPresetPlan(
+      action: SeasonRevertPresetAction.clear,
+      featuresWrites: _clearPresetFeatures(p, ctx.sections),
+    );
+  }
+  final dateSynced = planSyncDates(
+    p,
+    startsAt: revertedSeason.startsAt,
+    endsAt: revertedSeason.endsAt,
+    storedLiveEndsAt: ctx.storedLiveEndsAt,
+  );
+  final afterDates = SeasonPreset.fromMap(dateSynced.features['seasonPreset'])!;
+  final synced = SeasonPreset(
+    seasonId: p.seasonId,
+    seasonKey: revertedSeason.key,
+    appliedAt: p.appliedAt,
+    startsAt: afterDates.startsAt,
+    endsAt: afterDates.endsAt,
+    options: nextOptions,
+    previous: p.previous,
+    isStaged: p.isStaged,
+    stagedLiveUrl: afterDates.stagedLiveUrl,
+    stagedLiveEndsAt: afterDates.stagedLiveEndsAt,
+  );
+  final restoreLegacyTheme = !p.isStaged && p.has(PresetOption.theme) && !nextOptions.contains(PresetOption.theme);
+  final pulledLiveEnd = dateSynced.features.containsKey('liveEndsAt');
+  if (!restoreLegacyTheme && !pulledLiveEnd && _presetUnchanged(p, synced)) {
+    return const SeasonRevertPresetPlan(action: SeasonRevertPresetAction.none);
+  }
+  final writes = <String, dynamic>{
+    ...dateSynced.features,
+    'seasonPreset': synced.toMap(),
+  };
+  if (restoreLegacyTheme) {
+    final prevTheme = p.prevString(PresetPrev.theme);
+    writes['theme'] = prevTheme.isEmpty ? 'goldenHour' : prevTheme;
+  }
+  return SeasonRevertPresetPlan(
+    action: SeasonRevertPresetAction.resync,
+    featuresWrites: writes,
+  );
+}

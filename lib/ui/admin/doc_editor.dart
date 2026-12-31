@@ -3502,6 +3502,55 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
+  String? _seasonRevertPresetNote(Map<String, dynamic> revertedDoc, String seasonId) {
+    if (widget.def?.name != 'seasons') return null;
+    final revertedSeason = Season.fromMap(seasonId, revertedDoc);
+    final plan = planSeasonRevertPresetSync(
+      revertedSeason,
+      SeasonRevertPresetContext(
+        existingPreset: _liveFeatures.seasonPreset,
+        seasonTheme: _liveFeatures.occasions.themeForSeason(revertedSeason.key),
+        sections: {for (final k in Sections.all) k: _liveFeatures.enabled(k)},
+        storedLiveEndsAt: _liveFeatures.today.liveEndsAt,
+      ),
+    );
+    return switch (plan.action) {
+      SeasonRevertPresetAction.clear => context.tr('revertSeasonPresetClearNote'),
+      SeasonRevertPresetAction.resync => context.tr('revertSeasonPresetSyncNote'),
+      SeasonRevertPresetAction.none => null,
+    };
+  }
+
+  RevertExtraPlan? _buildSeasonRevertExtraPlan(
+    String seasonId,
+    void Function(FeatureSettings?) onCommittedFeatures,
+  ) {
+    if (widget.def?.name != 'seasons') return null;
+    return (
+      readPaths: const ['settings/features'],
+      buildWrites: (revertedDoc, extraDocs) {
+        final curFeaturesMap = extraDocs['settings/features'];
+        final curFeatures = FeatureSettings.fromMap(curFeaturesMap);
+        final revertedSeason = Season.fromMap(seasonId, revertedDoc);
+        final plan = planSeasonRevertPresetSync(
+          revertedSeason,
+          SeasonRevertPresetContext(
+            existingPreset: curFeatures.seasonPreset,
+            seasonTheme: curFeatures.occasions.themeForSeason(revertedSeason.key),
+            sections: {for (final k in Sections.all) k: curFeatures.enabled(k)},
+            storedLiveEndsAt: curFeatures.today.liveEndsAt,
+          ),
+        );
+        if (!plan.hasWrites) {
+          onCommittedFeatures(null);
+          return const <String, Map<String, dynamic>>{};
+        }
+        onCommittedFeatures(FeatureSettings.fromMap({...?curFeaturesMap, ...plan.featuresWrites}));
+        return {'settings/features': plan.featuresWrites};
+      },
+    );
+  }
+
   Future<void> _handleRevert() => _actionGuard.runExclusive(_performRevert);
 
   Future<void> _performRevert() async {
@@ -3533,6 +3582,7 @@ class DocEditorState extends State<DocEditor> {
         isDirty: _dirty,
       ),
       fields: widget.fields,
+      extraNote: _seasonRevertPresetNote(revertedDoc, rev.docId),
     );
     if (!confirmed || !mounted) return;
 
@@ -3608,6 +3658,7 @@ class DocEditorState extends State<DocEditor> {
       final chunks = splitSavePayload(buildRevertWriteFields(rev));
       if (chunks.isEmpty) return;
 
+      FeatureSettings? committedFeatures;
       final result = await repo.revertWithRevision(
         revision: rev,
         docWriteChunks: chunks,
@@ -3624,8 +3675,13 @@ class DocEditorState extends State<DocEditor> {
             savedBy: repo.actor,
           );
         },
+        extraPlan: _buildSeasonRevertExtraPlan(rev.docId, (next) => committedFeatures = next),
       );
       if (!mounted) return;
+      if (committedFeatures != null) {
+        _liveFeatures = committedFeatures!;
+        _syncPresetBoundaryTimer();
+      }
       _loadedUpdatedAt = result.updatedAt ?? _loadedUpdatedAt;
       _revision = result.swappedRevision;
       _shown = AdminDoc(widget.docId ?? rev.docId, result.docData);
