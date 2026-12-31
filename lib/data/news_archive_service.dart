@@ -148,6 +148,12 @@ Future<NewsArchivePage> _readArchiveCacheOrSeed(
   return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: limit);
 }
 
+Query<Map<String, dynamic>> _newsArchiveQuery(FirestoreRepository repo) => publicContentQuery(
+      repo.db.collection('alerts'),
+      'alerts',
+      limit: newsArchiveMaxReadLimit,
+    );
+
 Future<NewsArchivePage> _firestoreNewsArchivePage(
   FirestoreRepository repo, {
   required int limit,
@@ -163,21 +169,17 @@ Future<NewsArchivePage> _firestoreNewsArchivePage(
   if (!repo.seedGate.isSeeded && repo.servingSeed.value) {
     return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: pageSize);
   }
-  // Equality-only bounded public query (no orderBy('updatedAt')): requires zero
-  // composite indexes, caps each Firestore read to newsArchiveMaxReadLimit via
-  // startAfterDocument batches, includes legacy alerts without updatedAt, and
-  // sorts the complete eligible archive newest-first before slicing.
-  final query = publicContentQuery(
-    repo.db.collection('alerts'),
-    'alerts',
-    limit: newsArchiveMaxReadLimit,
-  );
   if (repo.isOffline?.call() == true) {
-    return _readArchiveCacheOrSeed(repo, query, limit: pageSize);
+    return _readArchiveCacheOrSeed(repo, _newsArchiveQuery(repo), limit: pageSize);
   }
   if (!await _isSeededForArchive(repo)) {
     return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: pageSize);
   }
+  // Equality-only bounded public query (no orderBy('updatedAt')): requires zero
+  // composite indexes, caps each Firestore read to newsArchiveMaxReadLimit via
+  // startAfterDocument batches, includes legacy alerts without updatedAt, and
+  // sorts the complete eligible archive newest-first before slicing.
+  final query = _newsArchiveQuery(repo);
   try {
     final items = await _readBoundedAlertDocs(query, timeout: FirestoreRepository.streamWatchdogTimeout);
     return _sliceNewsArchive(items, limit: pageSize);
