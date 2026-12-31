@@ -588,6 +588,15 @@ class FeatureSettings {
         meetingsHiddenByPreset: preset == null ? false : meetingsHiddenByPreset,
       );
 
+  /// Returns a copy with [seasonPreset] cleared, also restoring saved baseline
+  /// fields for legacy non-staged presets while preserving non-serialized
+  /// fields such as [today], [dayEvents], and [programOptions].
+  FeatureSettings withClearedSeasonPreset() {
+    final p = seasonPreset;
+    if (p == null) return this;
+    return (p.isStaged ? this : _legacyRestored(p)).withSeasonPreset(null);
+  }
+
   /// What visitors see at [instant] (ADR-042 / ADR-133).
   ///
   /// A staged preset overlays its ticked options only inside

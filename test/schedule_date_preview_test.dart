@@ -479,6 +479,10 @@ void _registerVisualSummaryGroup() {
   testWidgets('renders /media/... and https:// PDF buttons >= 48x48 and hides malformed or empty links', _testProgramPdfLinks);
   testWidgets('reflects active and expired/off live-stream banner state including staged preset live URL', _testLiveStreamSummary);
   testWidgets('preserves PR #438 unsaved-draft live preview through showSeasonWorkspacePreview', _testWorkspaceDraftPreview);
+  testWidgets('showSeasonWorkspacePreview clears staged preset overrides when all options are unchecked', _testWorkspaceClearStagedPreset);
+  testWidgets('showSeasonWorkspacePreview restores legacy non-staged preset baseline when all options are unchecked', _testWorkspaceClearLegacyPreset);
+  testWidgets('showSeasonWorkspacePreview preserves another season preset when all options are unchecked', _testWorkspaceUncheckedPreservesOtherSeasonPreset);
+  test('FeatureSettings.withClearedSeasonPreset handles staged, legacy, and null presets', _testWithClearedSeasonPresetUnit);
   testWidgets('showSeasonWorkspacePreview normalizes UTC draft startsAt and UTC now across EEST midnight', _testWorkspaceUtcMidnightPreview);
 }
 
@@ -899,6 +903,232 @@ Future<void> _testWorkspaceDraftPreview(WidgetTester tester) async {
   expect(find.byKey(const Key('preview-summary-live-active')), findsOneWidget);
   expect(find.byKey(const ValueKey('preview-pdf-draft-kiahk')), findsOneWidget);
   expect(find.textContaining('تسبحة كيهك'), findsWidgets);
+}
+
+Future<void> _openWorkspacePreview(
+  WidgetTester tester, {
+  required Season draft,
+  required FeatureSettings features,
+  required PresetRequest request,
+  required DateTime now,
+}) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  await tester.pumpWidget(_wrap(
+    Builder(
+      builder: (ctx) => Center(
+        child: ElevatedButton(
+          key: const Key('open-draft-preview'),
+          onPressed: () => showSeasonWorkspacePreview(
+            ctx,
+            draftSeason: draft,
+            existingSeasons: const [],
+            linkedServices: const [],
+            features: features,
+            request: request,
+            now: now,
+          ),
+          child: const Text('Open'),
+        ),
+      ),
+    ),
+  ));
+  await tester.tap(find.byKey(const Key('open-draft-preview')));
+  await tester.pumpAndSettle();
+}
+
+void _expectNormalVisitorPreview() {
+  expect(find.byKey(const Key('preview-feature-theme')), findsNothing);
+  expect(find.byKey(const Key('preview-feature-meetings-off')), findsNothing);
+  expect(find.byKey(const Key('preview-feature-hero-motion-off')), findsNothing);
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsNothing);
+  expect(find.byKey(const Key('preview-summary-live-off')), findsOneWidget);
+  expect(find.text('هادئ / ثابت'), findsNothing);
+}
+
+Future<void> _testWorkspaceClearStagedPreset(WidgetTester tester) async {
+  final startsAt = cairo(2027, 12, 10, 0, 0);
+  final endsAt = cairo(2028, 1, 6, 23, 59);
+  final draft = Season(
+    id: 'kiahk-2027',
+    key: 'kiahk',
+    nameAr: 'كيهك ٢٠٢٧',
+    nameEn: 'Kiahk 2027',
+    startsAt: startsAt,
+    endsAt: endsAt,
+    active: true,
+  );
+  final existing = SeasonPreset(
+    seasonId: 'kiahk-2027',
+    seasonKey: 'kiahk',
+    startsAt: startsAt,
+    endsAt: endsAt,
+    options: const [
+      PresetOption.heroMotionOff,
+      PresetOption.theme,
+      PresetOption.hideMeetings,
+      PresetOption.weddingOff,
+      PresetOption.live,
+    ],
+    stagedLiveUrl: 'https://youtu.be/kiahk-vigil',
+    isStaged: true,
+  );
+  await _openWorkspacePreview(
+    tester,
+    draft: draft,
+    features: FeatureSettings(
+      occasions: const OccasionConfig(auto: false, followSeason: false),
+      seasonPreset: existing,
+      today: const TodaySettings(liveEnabled: true),
+    ),
+    request: const PresetRequest(options: {}),
+    now: cairo(2027, 12, 10, 18, 0),
+  );
+  _expectNormalVisitorPreview();
+}
+
+Future<void> _testWorkspaceClearLegacyPreset(WidgetTester tester) async {
+  final draft = Season(
+    id: 'kiahk-legacy',
+    key: 'kiahk',
+    nameAr: 'كيهك قديم',
+    nameEn: 'Legacy Kiahk',
+    startsAt: cairo(2027, 12, 10, 0, 0),
+    endsAt: cairo(2028, 1, 6, 23, 59),
+    active: true,
+  );
+  const legacy = SeasonPreset(
+    seasonId: 'kiahk-legacy',
+    seasonKey: 'kiahk',
+    options: [
+      PresetOption.heroMotionOff,
+      PresetOption.theme,
+      PresetOption.hideMeetings,
+      PresetOption.weddingOff,
+      PresetOption.live,
+    ],
+    previous: {
+      PresetPrev.theme: ThemePresets.goldenHour,
+      PresetPrev.heroMotion: true,
+      PresetPrev.meetings: true,
+      PresetPrev.weddingBookingOff: false,
+      PresetPrev.liveUrl: '',
+      PresetPrev.liveEndsAt: null,
+    },
+    isStaged: false,
+  );
+  await _openWorkspacePreview(
+    tester,
+    draft: draft,
+    features: const FeatureSettings(
+      theme: ThemePresets.kiahk,
+      heroMotion: false,
+      sections: {Sections.meetings: false},
+      weddingBookingOff: true,
+      occasions: OccasionConfig(auto: false, followSeason: false),
+      today: TodaySettings(liveEnabled: true, liveUrl: 'https://youtu.be/legacy-kiahk'),
+      seasonPreset: legacy,
+    ),
+    request: const PresetRequest(options: {}),
+    now: cairo(2027, 12, 10, 18, 0),
+  );
+  _expectNormalVisitorPreview();
+}
+
+Future<void> _testWorkspaceUncheckedPreservesOtherSeasonPreset(WidgetTester tester) async {
+  final startsAt = cairo(2027, 12, 10, 0, 0);
+  final endsAt = cairo(2028, 1, 6, 23, 59);
+  final draft = Season(
+    id: 'other-season',
+    key: 'great_lent',
+    nameAr: 'موسم آخر',
+    nameEn: 'Other season',
+    startsAt: startsAt,
+    endsAt: endsAt,
+    active: true,
+  );
+  final otherPreset = SeasonPreset(
+    seasonId: 'kiahk-2027',
+    seasonKey: 'kiahk',
+    startsAt: startsAt,
+    endsAt: endsAt,
+    options: const [
+      PresetOption.heroMotionOff,
+      PresetOption.hideMeetings,
+      PresetOption.weddingOff,
+      PresetOption.live,
+    ],
+    stagedLiveUrl: 'https://youtu.be/other-live',
+    isStaged: true,
+  );
+  await _openWorkspacePreview(
+    tester,
+    draft: draft,
+    features: FeatureSettings(
+      occasions: const OccasionConfig(auto: false),
+      seasonPreset: otherPreset,
+      today: const TodaySettings(liveEnabled: true),
+    ),
+    request: const PresetRequest(options: {}),
+    now: cairo(2027, 12, 10, 18, 0),
+  );
+  expect(find.byKey(const Key('preview-feature-meetings-off')), findsOneWidget);
+  expect(find.byKey(const Key('preview-feature-hero-motion-off')), findsOneWidget);
+  expect(find.byKey(const Key('preview-feature-wedding-off')), findsOneWidget);
+  expect(find.byKey(const Key('preview-summary-live-active')), findsOneWidget);
+}
+
+void _testWithClearedSeasonPresetUnit() {
+  final dayEvent = DayEvent(id: 'e1', titleAr: 'اجتماع', titleEn: 'Event', date: DateTime(2027, 12, 10));
+  const opts = ProgramOptions(venues: [ProgramOption('main', 'الكنيسة', 'Main')]);
+  final base = FeatureSettings(
+    today: const TodaySettings(liveEnabled: true, liveLabelEn: 'Live'),
+    dayEvents: [dayEvent],
+    programOptions: opts,
+  );
+  expect(identical(base.withClearedSeasonPreset(), base), isTrue);
+
+  const staged = SeasonPreset(seasonId: 's1', seasonKey: 'kiahk', options: [PresetOption.heroMotionOff], isStaged: true);
+  final clearedStaged = base.withSeasonPreset(staged).withClearedSeasonPreset();
+  expect(clearedStaged.seasonPreset, isNull);
+  expect(clearedStaged.dayEvents, [dayEvent]);
+  expect(clearedStaged.programOptions, opts);
+
+  const legacy = SeasonPreset(
+    seasonId: 's2',
+    seasonKey: 'kiahk',
+    options: [PresetOption.heroMotionOff, PresetOption.theme, PresetOption.hideMeetings, PresetOption.weddingOff, PresetOption.live],
+    previous: {
+      PresetPrev.theme: ThemePresets.goldenHour,
+      PresetPrev.heroMotion: true,
+      PresetPrev.meetings: true,
+      PresetPrev.weddingBookingOff: false,
+      PresetPrev.liveUrl: 'https://youtu.be/prev',
+    },
+    isStaged: false,
+  );
+  final withLegacy = FeatureSettings(
+    theme: ThemePresets.kiahk,
+    heroMotion: false,
+    sections: const {Sections.meetings: false},
+    weddingBookingOff: true,
+    today: const TodaySettings(liveEnabled: true, liveLabelEn: 'Live', liveUrl: 'https://youtu.be/season'),
+    dayEvents: [dayEvent],
+    programOptions: opts,
+    seasonPreset: legacy,
+  );
+  final clearedLegacy = withLegacy.withClearedSeasonPreset();
+  expect(clearedLegacy.seasonPreset, isNull);
+  expect(clearedLegacy.theme, ThemePresets.goldenHour);
+  expect(clearedLegacy.heroMotion, isTrue);
+  expect(clearedLegacy.enabled(Sections.meetings), isTrue);
+  expect(clearedLegacy.weddingBookingOff, isFalse);
+  expect(clearedLegacy.today.liveUrl, 'https://youtu.be/prev');
+  expect(clearedLegacy.today.liveLabelEn, 'Live');
+  expect(clearedLegacy.dayEvents, [dayEvent]);
+  expect(clearedLegacy.programOptions, opts);
 }
 
 class _MidnightStartCase {
