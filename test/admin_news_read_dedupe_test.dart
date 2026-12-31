@@ -285,9 +285,11 @@ class _TrackingOverviewBackend extends AdminBackend {
 
 class _WarmAlertsRepo extends SeedRepository implements NewsArchiveService {
   final List<Alert> liveAlerts;
+  final Stream<List<Alert>>? alertsStream;
+  bool failArchive;
   int archiveCalls = 0;
 
-  _WarmAlertsRepo({required this.liveAlerts})
+  _WarmAlertsRepo({required this.liveAlerts, this.alertsStream, this.failArchive = false})
       : super(SeedData(const {
           'settings': {'nameAr': 'كنيسة مكسيموس ودوماديوس', 'nameEn': 'St. Maximus & Domadius Church'},
         }));
@@ -297,12 +299,13 @@ class _WarmAlertsRepo extends SeedRepository implements NewsArchiveService {
   @override
   Stream<FeatureSettings> features() => Stream.value(FeatureSettings.defaults);
   @override
-  Stream<List<Alert>> alerts() => Stream.value(liveAlerts);
+  Stream<List<Alert>> alerts() => alertsStream ?? Stream.value(liveAlerts);
   final List<Object?> archiveCursors = [];
   @override
   Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter}) async {
     archiveCalls++;
     archiveCursors.add(startAfter);
+    if (failArchive) throw StateError('archive failed');
     final sorted = liveAlerts.where((a) => a.visible).toList()..sort(compareNewsAlerts);
     final offset = startAfter is int ? startAfter : 0;
     final slice = sorted.skip(offset).take(limit).toList();
@@ -567,6 +570,49 @@ void main() {
       expect(repo.archiveCalls, 2);
       expect(repo.archiveCursors, [null, newsArchivePageSize]);
       expect(find.byKey(const Key('newsCard-a20')), findsOneWidget);
+    });
+
+    testWidgets('Retry on newsErrorCard reuses warm alertsProvider (< 50 alerts) with 0 extra archive reads',
+        (tester) async {
+      final alertsCtrl = StreamController<List<Alert>>.broadcast();
+      addTearDown(alertsCtrl.close);
+      final alerts = List.generate(3, (i) => _alert('a$i', now.subtract(Duration(hours: i))));
+      final repo = _WarmAlertsRepo(liveAlerts: alerts, alertsStream: alertsCtrl.stream, failArchive: true);
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityProvider.overrideWith((_) => Stream.value(true)),
+          nowProvider.overrideWith((_) => Stream.value(now)),
+        ],
+      );
+      addTearDown(container.dispose);
+      final sub = container.listen(alertsProvider, (_, _) {});
+      addTearDown(sub.close);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('en')),
+            home: const Scaffold(body: NewsPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('newsErrorCard')), findsOneWidget);
+      expect(repo.archiveCalls, 1);
+
+      alertsCtrl.add(alerts);
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: find.byKey(const Key('newsErrorCard')), matching: find.byType(FilledButton)));
+      await tester.pumpAndSettle();
+
+      expect(repo.archiveCalls, 1);
+      expect(find.byKey(const Key('newsErrorCard')), findsNothing);
+      expect(find.byKey(const Key('newsCard-a0')), findsOneWidget);
     });
   });
 }
