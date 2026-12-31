@@ -526,6 +526,114 @@ Future<void> _revertCommittedLiturgyChunks(
   }
 }
 
+class _UnreadRestoreRetry implements Exception {
+  final String seasonId;
+  const _UnreadRestoreRetry(this.seasonId);
+}
+
+typedef _WorkspaceTxInput = ({
+  Season season,
+  PresetRequest request,
+  Map<String, dynamic> seasonPayload,
+  DateTime now,
+  DateTime? liveEnd,
+  bool expectedExists,
+  DateTime? expectedUpdatedAt,
+  Map<(String, String), Map<String, dynamic>> liturgyUpdates,
+  List<(String, String)> liturgyDeletes,
+  String? expiredOther,
+});
+
+typedef _WorkspaceTxOutput = ({
+  bool blocked,
+  bool foldLiturgies,
+  Map<String, Map<String, dynamic>?> preSave,
+  Map<String, Map<String, dynamic>> writtenDocs,
+});
+
+/// Removes planned restores for other seasons that were read as missing or
+/// soft-deleted, and throws [_UnreadRestoreRetry] if a planned restore targets
+/// a season path not read in [cur] (e.g. after a concurrent preset change).
+void _filterRestoredSeasonDocs(
+  Map<String, Map<String, dynamic>> docs,
+  Map<String, Map<String, dynamic>?> cur,
+  String seasonPath,
+) {
+  final toRemove = <String>[];
+  for (final path in docs.keys) {
+    if (path == seasonPath || !path.startsWith('seasons/')) continue;
+    if (!cur.containsKey(path)) {
+      throw _UnreadRestoreRetry(path.substring('seasons/'.length));
+    }
+    if (cur[path] == null || isSoftDeleted(cur[path])) {
+      toRemove.add(path);
+    }
+  }
+  for (final path in toRemove) {
+    docs.remove(path);
+  }
+}
+
+Future<_WorkspaceTxOutput> _commitWorkspaceTx(AdminBackend repo, _WorkspaceTxInput input) async {
+  final seasonPath = 'seasons/${input.season.id}';
+  var expiredOther = input.expiredOther;
+  const maxAttempts = 3;
+  for (var attempt = 0; attempt < maxAttempts; attempt++) {
+    final foldLiturgies = _shouldFoldSeasonLiturgies(
+      liturgyUpdates: input.liturgyUpdates,
+      liturgyDeletes: input.liturgyDeletes,
+      hasExpiredOther: expiredOther != null,
+    );
+    var blocked = false;
+    final preSave = <String, Map<String, dynamic>?>{};
+    final writtenDocs = <String, Map<String, dynamic>>{};
+    try {
+      await repo.saveDocsFresh(
+        ['settings/features', seasonPath, if (expiredOther != null) 'seasons/$expiredOther'],
+        (cur) {
+          if (isSoftDeleted(cur[seasonPath])) throw const PresetConflict();
+          if (isStaleDoc(cur[seasonPath], expectedExists: input.expectedExists, expectedUpdatedAt: input.expectedUpdatedAt)) {
+            throw StaleDocumentException(seasonPath);
+          }
+          final f = FeatureSettings.fromMap(cur['settings/features']);
+          final plan = planWorkspaceSave(
+            input.season,
+            input.request,
+            WorkspaceSaveContext(
+              seasonPayload: input.seasonPayload,
+              now: input.now,
+              existingPreset: f.seasonPreset,
+              seasonTheme: f.occasions.themeForSeason(input.season.key),
+              liveEnd: input.liveEnd,
+              sections: {for (final k in Sections.all) k: f.enabled(k)},
+            ),
+          );
+          blocked = plan.blockedByOtherPreset;
+          final docs = Map<String, Map<String, dynamic>>.of(plan.docs);
+          _filterRestoredSeasonDocs(docs, cur, seasonPath);
+          preSave
+            ..clear()
+            ..addAll({for (final e in cur.entries) e.key: e.value == null ? null : Map<String, dynamic>.of(e.value!)});
+          writtenDocs
+            ..clear()
+            ..addAll({for (final e in docs.entries) e.key: Map<String, dynamic>.of(e.value)});
+          if (foldLiturgies) {
+            for (final e in input.liturgyUpdates.entries) {
+              docs['${e.key.$1}/${e.key.$2}'] = e.value;
+            }
+          }
+          return docs;
+        },
+      );
+      return (blocked: blocked, foldLiturgies: foldLiturgies, preSave: preSave, writtenDocs: writtenDocs);
+    } on _UnreadRestoreRetry catch (retry) {
+      if (attempt == maxAttempts - 1) throw const PresetConflict();
+      expiredOther = retry.seasonId;
+    }
+  }
+  throw const PresetConflict();
+}
+
 /// Commits `seasons/{id}`, staged `settings/features.seasonPreset`, and any
 /// linked `liturgies/*` writes atomically when total ops fit in
 /// [AdminRepository.maxBatchOps], or chunks `liturgies/*` with a per-document
@@ -557,53 +665,22 @@ Future<SeasonWorkspaceSaveResult> commitSeasonWorkspaceSave(
     return (blockedByOtherPreset: false, updatedAt: expectedUpdatedAt, mismatched: false);
   }
   final expiredOther = season.active ? _expiredOtherSeasonId(existing, season.id, now) : null;
-  final foldLiturgies = _shouldFoldSeasonLiturgies(
-    liturgyUpdates: liturgyUpdates,
-    liturgyDeletes: liturgyDeletes,
-    hasExpiredOther: expiredOther != null,
+  final tx = await _commitWorkspaceTx(
+    repo,
+    (
+      season: season,
+      request: request,
+      seasonPayload: seasonPayload,
+      now: now,
+      liveEnd: liveEnd,
+      expectedExists: expectedExists,
+      expectedUpdatedAt: expectedUpdatedAt,
+      liturgyUpdates: liturgyUpdates,
+      liturgyDeletes: liturgyDeletes,
+      expiredOther: expiredOther,
+    ),
   );
-  var blocked = false;
-  final preSave = <String, Map<String, dynamic>?>{};
-  final writtenDocs = <String, Map<String, dynamic>>{};
-  await repo.saveDocsFresh(
-    ['settings/features', seasonPath, if (expiredOther != null) 'seasons/$expiredOther'],
-    (cur) {
-      if (isSoftDeleted(cur[seasonPath])) {
-        throw const PresetConflict();
-      }
-      if (isStaleDoc(cur[seasonPath], expectedExists: expectedExists, expectedUpdatedAt: expectedUpdatedAt)) {
-        throw StaleDocumentException(seasonPath);
-      }
-      final f = FeatureSettings.fromMap(cur['settings/features']);
-      final plan = planWorkspaceSave(
-        season,
-        request,
-        WorkspaceSaveContext(
-          seasonPayload: seasonPayload,
-          now: now,
-          existingPreset: f.seasonPreset,
-          seasonTheme: f.occasions.themeForSeason(season.key),
-          liveEnd: liveEnd,
-          sections: {for (final k in Sections.all) k: f.enabled(k)},
-        ),
-      );
-      blocked = plan.blockedByOtherPreset;
-      final docs = Map<String, Map<String, dynamic>>.of(plan.docs)
-        ..removeWhere((path, _) => path != seasonPath && path.startsWith('seasons/') && (cur[path] == null || isSoftDeleted(cur[path])));
-      preSave
-        ..clear()
-        ..addAll({for (final e in cur.entries) e.key: e.value == null ? null : Map<String, dynamic>.of(e.value!)});
-      writtenDocs
-        ..clear()
-        ..addAll({for (final e in docs.entries) e.key: Map<String, dynamic>.of(e.value)});
-      if (foldLiturgies) {
-        for (final e in liturgyUpdates.entries) {
-          docs['${e.key.$1}/${e.key.$2}'] = e.value;
-        }
-      }
-      return docs;
-    },
-  );
+  final (:blocked, :foldLiturgies, :preSave, :writtenDocs) = tx;
   if (!foldLiturgies && hasLiturgies) {
     final stamps = await _readCommittedStamps(repo, writtenDocs, preSave);
     if (stamps[seasonPath]?.mismatched == true) {

@@ -28,16 +28,28 @@ final _after = DateTime.utc(2027, 5, 2, 10);
 
 class _AtomicBackend extends TestAdminBackend {
   final List<Map<String, Map<String, dynamic>>> atomicBatches = [];
+  final List<List<String>> freshReadPaths = [];
   final List<({AdminRevision rev, DateTime? expectedDocUpdatedAt})> revisionSaves = [];
   DateTime? stampOnSaveDocs;
   List<DateTime> stampSequence = const [];
   int _stampIndex = 0;
+  void Function(List<String> paths)? onBeforeSaveDocsFresh;
   void Function(Map<String, Map<String, dynamic>> writes)? onAfterSaveDocs;
   VoidCallback? onBeforeFailBatch;
   int? failBatchAtCall;
   int _batchAttempt = 0;
 
   _AtomicBackend({super.initialCollections, super.initialDocs});
+
+  @override
+  Future<void> saveDocsFresh(
+    List<String> paths,
+    Map<String, Map<String, dynamic>> Function(Map<String, Map<String, dynamic>?> current) plan,
+  ) {
+    freshReadPaths.add(List<String>.of(paths));
+    onBeforeSaveDocsFresh?.call(paths);
+    return super.saveDocsFresh(paths, plan);
+  }
 
   @override
   Future<void> saveDocs(Map<String, Map<String, dynamic>> writes) async {
@@ -657,6 +669,8 @@ void _registerWorkspaceWidgetTests() {
     test('chunked liturgy rollback checks committed versions transactionally and preserves concurrent edits', _testChunkedLiturgyRollbackSkipsConcurrentEditsAndReports);
 
     test('commitSeasonWorkspaceSave rejects soft-deleted target and skips soft-deleted expiredOther rollover', _testSoftDeleteGuardsInWorkspaceCommit);
+
+    test('commitSeasonWorkspaceSave retries unread expiredOther after concurrent preset change and aborts on thrashing', _testConcurrentExpiredPresetChangeRetryAndConflict);
 
     test('restoreSeasonWorkspacePreset clears settings/features without mutating soft-deleted season', _testRestoreSkipsSoftDeletedSeason);
 
@@ -1803,6 +1817,72 @@ Future<void> _testSoftDeleteGuardsInWorkspaceCommit() async {
   expect(rolloverRepo.atomicBatches.single.keys, unorderedEquals(['settings/features', 'seasons/s1']));
   expect(SeasonPreset.fromMap(rolloverRepo.docs['settings/features']?['seasonPreset'])?.seasonId, 's1');
   expect(rolloverRepo.docs['seasons/old_hw']?['active'], isTrue);
+}
+
+SeasonPreset _expiredPresetFor(String id) => SeasonPreset(
+      seasonId: id,
+      seasonKey: 'holy_week',
+      startsAt: DateTime.utc(2027, 3, 1),
+      endsAt: DateTime.utc(2027, 3, 10),
+      options: const [PresetOption.weddingOff],
+      previous: const {PresetPrev.weddingBookingOff: false, PresetPrev.seasonActive: false},
+      isStaged: false,
+    );
+
+Future<void> _testConcurrentExpiredPresetChangeRetryAndConflict() async {
+  final t1 = DateTime.utc(2027, 4, 1, 9);
+  final season = _sampleActiveSeason('s1');
+  const req = PresetRequest(options: {PresetOption.weddingOff});
+
+  // 1. Live expired season Y introduced concurrently: retries with seasons/Y and restores it.
+  final liveRepo = _AtomicBackend(initialDocs: {
+    'seasons/s1': {'key': 'apostles', 'nameAr': 'صوم الرسل', 'updatedAt': t1, 'deletedAt': null},
+    'seasons/y_live': {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'active': true, 'deletedAt': null},
+    'settings/features': {'theme': 'goldenHour'},
+  });
+  liveRepo.onBeforeSaveDocsFresh = (_) {
+    if (liveRepo.freshReadPaths.length == 1) {
+      liveRepo.docs['settings/features'] = {'seasonPreset': _expiredPresetFor('y_live').toMap()};
+    }
+  };
+  await commitSeasonWorkspaceSave(liveRepo, season, req,
+      seasonPayload: const {'active': true}, now: _before, expectedExists: true, expectedUpdatedAt: t1);
+  expect((liveRepo.freshReadPaths.length, liveRepo.atomicBatches.length), (2, 1));
+  expect(liveRepo.freshReadPaths[1], contains('seasons/y_live'));
+  expect(liveRepo.atomicBatches.single.keys, unorderedEquals(['settings/features', 'seasons/s1', 'seasons/y_live']));
+  expect((liveRepo.docs['seasons/y_live']?['active'], SeasonPreset.fromMap(liveRepo.docs['settings/features']?['seasonPreset'])?.seasonId), (false, 's1'));
+
+  // 2. Soft-deleted expired season Y introduced concurrently: retries, reads it, and skips writing it.
+  final deletedRepo = _AtomicBackend(initialDocs: {
+    'seasons/s1': {'key': 'apostles', 'nameAr': 'صوم الرسل', 'updatedAt': t1, 'deletedAt': null},
+    'seasons/y_del': {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'active': true, 'deletedAt': DateTime.utc(2027, 4, 1, 10)},
+    'settings/features': {'theme': 'goldenHour'},
+  });
+  deletedRepo.onBeforeSaveDocsFresh = (_) {
+    if (deletedRepo.freshReadPaths.length == 1) {
+      deletedRepo.docs['settings/features'] = {'seasonPreset': _expiredPresetFor('y_del').toMap()};
+    }
+  };
+  await commitSeasonWorkspaceSave(deletedRepo, season, req,
+      seasonPayload: const {'active': true}, now: _before, expectedExists: true, expectedUpdatedAt: t1);
+  expect((deletedRepo.freshReadPaths.length, deletedRepo.atomicBatches.length), (2, 1));
+  expect(deletedRepo.atomicBatches.single.keys, unorderedEquals(['settings/features', 'seasons/s1']));
+  expect(deletedRepo.docs['seasons/y_del']?['active'], isTrue);
+
+  // 3. Preset changes on every retry: aborts with PresetConflict and zero writes.
+  final thrashRepo = _AtomicBackend(initialDocs: {
+    'seasons/s1': {'key': 'apostles', 'nameAr': 'صوم الرسل', 'updatedAt': t1, 'deletedAt': null},
+    'settings/features': {'theme': 'goldenHour'},
+  });
+  thrashRepo.onBeforeSaveDocsFresh = (_) {
+    thrashRepo.docs['settings/features'] = {'seasonPreset': _expiredPresetFor('y_${thrashRepo.freshReadPaths.length}').toMap()};
+  };
+  await expectLater(
+    commitSeasonWorkspaceSave(thrashRepo, season, req,
+        seasonPayload: const {'active': true}, now: _before, expectedExists: true, expectedUpdatedAt: t1),
+    throwsA(isA<PresetConflict>()),
+  );
+  expect((thrashRepo.freshReadPaths.length, thrashRepo.atomicBatches.isEmpty), (3, true));
 }
 
 Future<void> _testRestoreSkipsSoftDeletedSeason() async {
