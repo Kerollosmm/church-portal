@@ -654,6 +654,10 @@ void _registerWorkspaceWidgetTests() {
 
     testWidgets('new replacing season with only detached sample weekday prayer blocks activation', _testDetachedSamplePrayerBlocksActivation);
 
+    testWidgets('ADR-045 sample suppression hides sample drafts in Visitor Preview and ignores sample end times in stagedLiveEndsAt', _testSampleSuppressionInPreviewAndLiveEnd);
+
+    testWidgets('Visitor Preview displays sample drafts when a season has only sample services', _testSampleOnlySeasonVisibleInPreview);
+
     test('commitSeasonWorkspaceSave rejects stale season, folds <=400 liturgies, and rolls back >400 chunk failure', _testSeasonWorkspaceAtomicityAndRollback);
 
     test('season rollback guards unknown stamps, independent docs, and new-season soft-delete atomically', _testSeasonRollbackConcurrencyGuards);
@@ -2657,4 +2661,111 @@ Future<void> _testRekeyKeepRevertKeyPreservesStagedPrayers(WidgetTester tester) 
   await _selectSeasonKey(tester, 'Holy Week');
   expect((find.byKey(const Key('sp-rekey-keep-banner')).evaluate().length, find.byKey(const Key('sp-row-doc_l1')).evaluate().length), (0, 1));
   expect((find.text('صلاة مضافة').evaluate().length, tester.widget<SeasonBehaviorPanel>(find.byType(SeasonBehaviorPanel)).config.linkedServiceCount), (1, 2));
+}
+
+Future<void> _testSampleSuppressionInPreviewAndLiveEnd(WidgetTester tester) async {
+  final satStart = CairoTime.at(2027, 4, 24);
+  final tueEnd = CairoTime.at(2027, 4, 27);
+  final duringDay = CairoTime.at(2027, 4, 24, 12 * 60);
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'holy_week',
+          'nameAr': 'أسبوع الآلام',
+          'startsAt': satStart,
+          'endsAt': tueEnd,
+          'active': true,
+          'replacesRegular': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('s_sample', {
+          'nameAr': 'بصخة تجريبية متأخرة',
+          'seasonKey': 'holy_week',
+          'weekday': 6,
+          'start': '20:00',
+          'end': '23:00',
+          'visible': true,
+          'sample': true,
+        }),
+        AdminDoc('l_real', {
+          'nameAr': 'قداس حقيقي',
+          'seasonKey': 'holy_week',
+          'date': satStart,
+          'start': '18:00',
+          'end': '20:00',
+          'visible': true,
+        }),
+      ],
+    },
+    initialDocs: const {'settings/features': {'theme': 'goldenHour'}},
+  );
+  await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام', locale: const Locale('ar'), now: duringDay);
+  await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/hw-live');
+  await tester.pumpAndSettle();
+
+  await _tapKey(tester, const Key('ws-visitor-preview'));
+  final previewSheet = find.byType(ScheduleDatePreviewSheet);
+  expect(
+    (
+      previewSheet.evaluate().length,
+      find.descendant(of: previewSheet, matching: find.textContaining('قداس حقيقي')).evaluate().isNotEmpty,
+      find.descendant(of: previewSheet, matching: find.textContaining('بصخة تجريبية متأخرة')).evaluate().isEmpty,
+    ),
+    (1, true, true),
+  );
+  Navigator.of(tester.element(previewSheet)).pop();
+  await tester.pumpAndSettle();
+
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  final preset = SeasonPreset.fromMap(repo.atomicBatches.single['settings/features']!['seasonPreset'])!;
+  final expectedLiveEnd = presetLiveEnd(
+    season: Season.fromMap('s1', repo.collections['seasons']!.single.data),
+    liturgies: [Liturgy.fromMap('l_real', repo.collections['liturgies']![1].data)],
+    now: duringDay,
+  );
+  expect(preset.stagedLiveEndsAt, expectedLiveEnd);
+}
+
+Future<void> _testSampleOnlySeasonVisibleInPreview(WidgetTester tester) async {
+  final satStart = CairoTime.at(2027, 4, 24);
+  final tueEnd = CairoTime.at(2027, 4, 27);
+  final duringDay = CairoTime.at(2027, 4, 24, 12 * 60);
+  final repo = _AtomicBackend(
+    initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'holy_week',
+          'nameAr': 'أسبوع الآلام',
+          'startsAt': satStart,
+          'endsAt': tueEnd,
+          'active': false,
+          'replacesRegular': false,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('s_sample', {
+          'nameAr': 'بصخة تجريبية فقط',
+          'seasonKey': 'holy_week',
+          'weekday': 6,
+          'start': '18:00',
+          'end': '20:00',
+          'visible': true,
+          'sample': true,
+        }),
+      ],
+    },
+    initialDocs: const {'settings/features': {'theme': 'goldenHour'}},
+  );
+  await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام', locale: const Locale('ar'), now: duringDay);
+  await _tapKey(tester, const Key('ws-visitor-preview'));
+  final previewSheet = find.byType(ScheduleDatePreviewSheet);
+  expect(
+    (
+      previewSheet.evaluate().length,
+      find.descendant(of: previewSheet, matching: find.textContaining('بصخة تجريبية فقط')).evaluate().isNotEmpty,
+    ),
+    (1, true),
+  );
 }
