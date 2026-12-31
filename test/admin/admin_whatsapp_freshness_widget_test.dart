@@ -513,7 +513,7 @@ void main() {
             child: SeasonProgramPanel(
               seasonKey: 'st_mary_fast',
               startsAt: CairoTime.at(2027, 8, 7),
-              endsAt: CairoTime.at(2027, 8, 21),
+              endsAt: CairoTime.at(2027, 8, 22),
               now: now,
               items: const [],
               onChanged: (_) {},
@@ -536,7 +536,7 @@ void main() {
             child: SeasonProgramPanel(
               seasonKey: 'st_mary_fast',
               startsAt: CairoTime.at(2027, 8, 7),
-              endsAt: CairoTime.at(2027, 8, 21),
+              endsAt: CairoTime.at(2027, 8, 22),
               now: now,
               items: [
                 SeasonPrayerDraft(uid: 'h1', nameAr: 'مخفي', date: CairoTime.at(2027, 8, 7), visible: false),
@@ -575,7 +575,7 @@ void main() {
             child: SeasonProgramPanel(
               seasonKey: 'st_mary_fast',
               startsAt: CairoTime.at(2027, 8, 7),
-              endsAt: CairoTime.at(2027, 8, 21),
+              endsAt: CairoTime.at(2027, 8, 22),
               now: now,
               busy: true,
               items: longItems,
@@ -598,7 +598,7 @@ void main() {
             child: SeasonProgramPanel(
               seasonKey: 'st_mary_fast',
               startsAt: CairoTime.at(2027, 8, 7),
-              endsAt: CairoTime.at(2027, 8, 21),
+              endsAt: CairoTime.at(2027, 8, 22),
               now: now,
               items: longItems,
               onChanged: (_) {},

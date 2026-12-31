@@ -1234,10 +1234,11 @@ String _ymdHm(DateTime d) {
   return '${c.year}-${_two(c.month)}-${_two(c.day)} ${_two(c.hour)}:${_two(c.minute)}';
 }
 
-/// Formats a season boundary as `YYYY-MM-DD` when a start is `00:00` or an end
-/// is `23:59` in Cairo time, and `YYYY-MM-DD HH:mm` otherwise.
+/// Formats a season boundary as `YYYY-MM-DD` when a start is Cairo's start of
+/// day (including `01:00 EEST` on Egypt's April DST spring-forward Friday) or
+/// an end is `23:59` in Cairo time, and `YYYY-MM-DD HH:mm` otherwise.
 String _compactSeasonBound(DateTime d, {required bool isStart}) {
   final c = CairoTime.fromInstant(d);
-  final isDayBound = isStart ? (c.hour == 0 && c.minute == 0) : (c.hour == 23 && c.minute == 59);
+  final isDayBound = isStart ? c.isAtSameMomentAs(CairoTime.startOfDay(c)) : (c.hour == 23 && c.minute == 59);
   return isDayBound ? _ymd(c) : _ymdHm(c);
 }

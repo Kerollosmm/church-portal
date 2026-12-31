@@ -284,6 +284,27 @@ List<SeasonPrayerDraft> detachSeasonDrafts(List<SeasonPrayerDraft> drafts) => [
         ),
     ];
 
+/// Returns the most recent seasonal cluster of dated drafts (plus all undated
+/// drafts) so rebasing a brand-new season across multiple historical years only
+/// copies from the latest prior occurrence while keeping cross-year seasons
+/// such as Kiahk (Dec–Jan) intact.
+List<SeasonPrayerDraft> latestSeasonProgramDrafts(List<SeasonPrayerDraft> drafts) {
+  final datedDays = [for (final d in drafts) if (d.date != null) _cairoDay(d.date!)];
+  if (datedDays.length < 2) return drafts;
+  datedDays.sort();
+  var clusterStart = datedDays.first;
+  for (var i = 1; i < datedDays.length; i++) {
+    if (_calendarDayDiff(datedDays[i - 1], datedDays[i]) > 120) {
+      clusterStart = datedDays[i];
+    }
+  }
+  if (clusterStart == datedDays.first) return drafts;
+  return [
+    for (final d in drafts)
+      if (d.date == null || !_cairoDay(d.date!).isBefore(clusterStart)) d,
+  ];
+}
+
 /// Rebases auto-populated seasonal drafts into [window] whenever any dated item
 /// falls outside the current season's `[startsAt, endsAt]` range (or outside
 /// [SeasonDateWindow.fallbackAnchor]'s year before dates are entered).
@@ -304,6 +325,20 @@ List<SeasonPrayerDraft> detachSeasonDrafts(List<SeasonPrayerDraft> drafts) => [
   final firstDay = days.first;
   final anchor = _rebaseAnchor(window, endDay, _calendarDayDiff(firstDay, days.last));
   return (items: [for (final it in drafts) _rebaseSingleDraft(it, firstDay, anchor, endDay)], rebased: true);
+}
+
+/// Whether [d] belongs to the season's Cairo `[startsAt, endsAt)` date window.
+///
+/// Undated drafts (`d.date == null`) are always included. Dated drafts are
+/// compared by Cairo calendar day using [inclusiveSeasonEndDate] semantics for
+/// `endsAt`, leaving any null bound unbounded.
+bool isSeasonDraftInWindow(SeasonPrayerDraft d, DateTime? startsAt, DateTime? endsAt) {
+  final date = d.date;
+  if (date == null) return true;
+  final day = _cairoDay(date);
+  if (startsAt != null && day.isBefore(_cairoDay(startsAt))) return false;
+  if (endsAt != null && day.isAfter(_cairoInclusiveEndDay(endsAt))) return false;
+  return true;
 }
 
 bool _draftInSeasonWindow(SeasonPrayerDraft it, DateTime? startsAt, DateTime? endsAt) {
@@ -631,4 +666,38 @@ bool hasSeasonProgramChanges(List<SeasonPrayerDraft> initial, List<SeasonPrayerD
     if (initial[i].docId != current[i].docId || !initial[i].sameContentAs(current[i])) return true;
   }
   return false;
+}
+
+/// Reconciles an existing season's loaded program baseline and staged drafts
+/// against [allCandidates] when the season's date [window] changes.
+///
+/// Newly in-window candidates are added to both `initial` and `current` so
+/// expanding a season's window immediately surfaces them, while already-loaded
+/// rows and staged edits/deletions are preserved (so narrowing dates warns
+/// non-destructively instead of silently hiding rows) and never-loaded
+/// out-of-window documents stay outside the deletion baseline.
+({List<SeasonPrayerDraft> initial, List<SeasonPrayerDraft> current}) reconcileSeasonProgramWindow({
+  required List<SeasonPrayerDraft> allCandidates,
+  required List<SeasonPrayerDraft> previousInitial,
+  required List<SeasonPrayerDraft> currentDrafts,
+  required SeasonDateWindow window,
+}) {
+  final prevInitIds = {for (final d in previousInitial) if (d.docId != null) d.docId!};
+  final curIds = {for (final d in currentDrafts) if (d.docId != null) d.docId!};
+  final newlyIncluded = [
+    for (final c in allCandidates)
+      if (c.docId != null &&
+          !prevInitIds.contains(c.docId) &&
+          isSeasonDraftInWindow(c, window.startsAt, window.endsAt))
+        c,
+  ];
+  if (newlyIncluded.isEmpty) {
+    return (initial: previousInitial, current: currentDrafts);
+  }
+  final nextInitial = [...previousInitial, ...newlyIncluded]..sort((a, b) => a.order.compareTo(b.order));
+  if (!hasSeasonProgramChanges(previousInitial, currentDrafts)) {
+    return (initial: nextInitial, current: List<SeasonPrayerDraft>.of(nextInitial));
+  }
+  final toAppend = [for (final c in newlyIncluded) if (!curIds.contains(c.docId)) c];
+  return (initial: nextInitial, current: [...currentDrafts, ...toAppend]);
 }

@@ -337,6 +337,121 @@ void _registerEditorialShellTests() {
     expect(find.byKey(const Key('site-search-idle')), findsOneWidget);
     expect(seasonsReads, 0);
   });
+
+  testWidgets('Holy Week /search suppresses paused meetings with zero seasonsProvider subscriptions', (tester) async {
+    var seasonsReads = 0;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    // 2026-04-08 is Holy Wednesday in Africa/Cairo (Orthodox Easter 2026 is 2026-04-12).
+    final holyWeekNow = DateTime.utc(2026, 4, 8, 10, 0);
+    final meetingsOnly = FeatureSettings.defaults.copyWith(
+      englishEnabled: true,
+      sections: const {
+        Sections.schedule: false,
+        Sections.meetings: true,
+        Sections.activities: false,
+        Sections.services: false,
+        Sections.priests: false,
+        Sections.departedPriests: false,
+        Sections.saints: false,
+        Sections.milestones: false,
+        Sections.alerts: false,
+        Sections.contactInfo: false,
+        Sections.history: false,
+        Sections.customSections: false,
+        Sections.customPages: false,
+      },
+    );
+    final container = ProviderContainer(overrides: [
+      repositoryProvider.overrideWithValue(_FixtureSearchRepo(SeedData(_loadSeedRaw()))),
+      localeProvider.overrideWith(() => _FixedLocale(const Locale('en'))),
+      featuresProvider.overrideWithValue(meetingsOnly),
+      nowProvider.overrideWith((_) => Stream.value(holyWeekNow)),
+      seasonsProvider.overrideWith((ref) {
+        seasonsReads++;
+        return Stream.value(const <Season>[]);
+      }),
+    ]);
+    addTearDown(container.dispose);
+    final router = GoRouter(
+      initialLocation: '/search',
+      routes: [
+        GoRoute(
+          path: '/search',
+          builder: (_, state) => Scaffold(body: SearchPage(initialQuery: state.uri.queryParameters['q'] ?? '')),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(
+        locale: const Locale('en'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: buildTheme(const Locale('en')),
+        routerConfig: router,
+      ),
+    ));
+    await _pumpFrames(tester, count: 12);
+    expect(find.byKey(const Key('site-search-idle')), findsOneWidget);
+    expect(seasonsReads, 0);
+
+    await tester.enterText(find.byKey(const Key('site-search-field')), 'ZZYouthUnique');
+    await tester.pump(const Duration(milliseconds: 300));
+    await _pumpFrames(tester, count: 8);
+
+    expect(seasonsReads, 0);
+    expect(find.byKey(const ValueKey('search-hit-meeting-search-youth')), findsNothing);
+    expect(find.byKey(const Key('site-search-empty')), findsOneWidget);
+  });
+
+  testWidgets('Holy Week /search suppresses regular weekly masses while keeping seasonal services', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final holyWeekNow = DateTime.utc(2026, 4, 8, 10, 0);
+    final container = ProviderContainer(overrides: [
+      repositoryProvider.overrideWithValue(_FixtureSearchRepo(SeedData(_loadSeedRaw()))),
+      localeProvider.overrideWith(() => _FixedLocale(const Locale('en'))),
+      nowProvider.overrideWith((_) => Stream.value(holyWeekNow)),
+    ]);
+    addTearDown(container.dispose);
+    final router = GoRouter(
+      initialLocation: '/search?q=ZZFridayMass',
+      routes: [
+        GoRoute(
+          path: '/search',
+          builder: (_, state) => Scaffold(body: SearchPage(initialQuery: state.uri.queryParameters['q'] ?? '')),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(
+        locale: const Locale('en'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: buildTheme(const Locale('en')),
+        routerConfig: router,
+      ),
+    ));
+    await _pumpFrames(tester, count: 12);
+
+    expect(find.byKey(const ValueKey('search-hit-liturgy-lit-fri')), findsNothing);
+    expect(find.byKey(const Key('site-search-empty')), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('site-search-field')), 'ZZHolyWeek');
+    await tester.pump(const Duration(milliseconds: 300));
+    await _pumpFrames(tester, count: 8);
+    expect(find.byKey(const ValueKey('search-hit-liturgy-lit-hw')), findsOneWidget);
+  });
 }
 
 void _registerSuggestionsAndClampingTests() {
