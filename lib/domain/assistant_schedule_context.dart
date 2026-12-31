@@ -31,25 +31,23 @@ void _appendNextUpcomingSeason(StringBuffer b, AssistantPromptData d) {
   final days = DateTime.utc(startCal.year, startCal.month, startCal.day)
       .difference(DateTime.utc(todayCal.year, todayCal.month, todayCal.day))
       .inDays;
-  final bound = _seasonDateBound(next.startsAt!);
+  final bound = _seasonDateBound(next.startsAt!, isStart: true);
   final when = days == 0 ? 'starts today $bound (in 0 days)' : 'starts $bound (in $days ${days == 1 ? 'day' : 'days'})';
   b.writeln('Next upcoming season: ${_bi(next.nameAr, next.nameEn)}, $when.');
 }
 
 String _formatSeasonBounds(Season s) {
-  final start = s.startsAt != null ? _seasonDateBound(s.startsAt!) : 'open';
-  final end = s.endsAt != null ? _seasonDateBound(s.endsAt!) : 'open';
+  final start = s.startsAt != null ? _seasonDateBound(s.startsAt!, isStart: true) : 'open';
+  final end = s.endsAt != null ? _seasonDateBound(s.endsAt!, isStart: false) : 'open';
   return '$start -> $end';
 }
 
-String _seasonDateBound(DateTime instant) {
+String _seasonDateBound(DateTime instant, {required bool isStart}) {
   final c = CairoTime.fromInstant(instant);
-  final ymd = _ymd(c);
-  final hhmm = c.hour * 60 + c.minute;
-  if (hhmm == 0 || hhmm == 23 * 60 + 59) return ymd;
-  final hh = c.hour.toString().padLeft(2, '0');
-  final mm = c.minute.toString().padLeft(2, '0');
-  return '$ymd $hh:$mm';
+  final isStartOfDay = c.isAtSameMomentAs(CairoTime.startOfDay(c));
+  if (isStart) return isStartOfDay ? _ymd(c) : _ymdHm(c);
+  if (isStartOfDay) return _ymd(inclusiveSeasonEndDate(instant));
+  return (c.hour == 23 && c.minute == 59) ? _ymd(c) : _ymdHm(c);
 }
 
 /// Services for today and the next 7 days resolved with the exact same logic
