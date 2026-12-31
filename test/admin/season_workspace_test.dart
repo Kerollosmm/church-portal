@@ -7,6 +7,8 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/admin_strings.dart';
+import 'package:church_portal/ui/admin/admin_validators.dart' show formatAdminError;
 import 'package:church_portal/ui/admin/collection_list.dart' show readFreshUpdatedAt;
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/schedule_date_preview.dart';
@@ -26,16 +28,28 @@ final _after = DateTime.utc(2027, 5, 2, 10);
 
 class _AtomicBackend extends TestAdminBackend {
   final List<Map<String, Map<String, dynamic>>> atomicBatches = [];
+  final List<List<String>> freshReadPaths = [];
   final List<({AdminRevision rev, DateTime? expectedDocUpdatedAt})> revisionSaves = [];
   DateTime? stampOnSaveDocs;
   List<DateTime> stampSequence = const [];
   int _stampIndex = 0;
+  void Function(List<String> paths)? onBeforeSaveDocsFresh;
   void Function(Map<String, Map<String, dynamic>> writes)? onAfterSaveDocs;
   VoidCallback? onBeforeFailBatch;
   int? failBatchAtCall;
   int _batchAttempt = 0;
 
   _AtomicBackend({super.initialCollections, super.initialDocs});
+
+  @override
+  Future<void> saveDocsFresh(
+    List<String> paths,
+    Map<String, Map<String, dynamic>> Function(Map<String, Map<String, dynamic>?> current) plan,
+  ) {
+    freshReadPaths.add(List<String>.of(paths));
+    onBeforeSaveDocsFresh?.call(paths);
+    return super.saveDocsFresh(paths, plan);
+  }
 
   @override
   Future<void> saveDocs(Map<String, Map<String, dynamic>> writes) async {
@@ -654,6 +668,14 @@ void _registerWorkspaceWidgetTests() {
 
     test('chunked liturgy rollback checks committed versions transactionally and preserves concurrent edits', _testChunkedLiturgyRollbackSkipsConcurrentEditsAndReports);
 
+    test('commitSeasonWorkspaceSave rejects soft-deleted target and skips soft-deleted expiredOther rollover', _testSoftDeleteGuardsInWorkspaceCommit);
+
+    test('commitSeasonWorkspaceSave retries unread expiredOther after concurrent preset change and aborts on thrashing', _testConcurrentExpiredPresetChangeRetryAndConflict);
+
+    test('restoreSeasonWorkspacePreset clears settings/features without mutating soft-deleted season', _testRestoreSkipsSoftDeletedSeason);
+
+    testWidgets('formatAdminError and DocEditor surface localized PresetConflict on soft-deleted season save', _testDocEditorSurfacesPresetConflictOnSoftDeletedSeason);
+
     testWidgets('rekeying an existing season with Keep saves workspace under new key without splitting program rows and reloads on popOnSave=false', _testRekeyKeepPreservesOldProgramGroupingAndReloads);
 
     testWidgets('rekeying an existing season with zero linked services saves newly added inline prayer under newSeasonKey', _testRekeyZeroLinkedServicesSavesNewPrayerUnderNewKey);
@@ -698,15 +720,6 @@ Map<String, dynamic> _otherActiveFeaturesDoc() => {
         isStaged: true,
       ).toMap(),
     };
-
-AdminDoc _otherActiveSeasonDoc() => AdminDoc('lent27', {
-      'key': 'great_lent',
-      'nameAr': 'الصوم الكبير',
-      'startsAt': _before.subtract(const Duration(days: 5)),
-      'endsAt': _end,
-      'active': true,
-      'replacesRegular': false,
-    });
 
 Future<void> _testEditInactiveDraftPreservesOtherPreset(WidgetTester tester) async {
   final repo = _AtomicBackend(
@@ -1753,7 +1766,227 @@ Future<void> _testChunkedLiturgyRollbackSkipsConcurrentEditsAndReports() async {
   );
 }
 
+Season _sampleActiveSeason(String id, {String key = 'apostles'}) => Season(
+      id: id,
+      key: key,
+      nameAr: 'صوم الرسل',
+      nameEn: "Apostles' Fast",
+      startsAt: _start,
+      endsAt: _end,
+      active: true,
+      replacesRegular: false,
+    );
+
+Future<void> _testSoftDeleteGuardsInWorkspaceCommit() async {
+  final t1 = DateTime.utc(2027, 4, 1, 9);
+  final deletedAt = DateTime.utc(2027, 4, 1, 10);
+  final season = _sampleActiveSeason('s1');
+  const req = PresetRequest(options: {PresetOption.weddingOff});
+
+  for (final expectedAt in [null, t1]) {
+    final repo = _AtomicBackend(initialDocs: {
+      'seasons/s1': {'key': 'apostles', 'nameAr': 'صوم الرسل', 'updatedAt': t1, 'deletedAt': deletedAt},
+      'settings/features': {'theme': 'goldenHour'},
+    });
+    await expectLater(
+      commitSeasonWorkspaceSave(
+        repo,
+        season,
+        req,
+        seasonPayload: const {'nameAr': 'تعديل'},
+        now: _before,
+        expectedExists: true,
+        expectedUpdatedAt: expectedAt,
+      ),
+      throwsA(isA<PresetConflict>()),
+    );
+    expect(repo.atomicBatches, isEmpty);
+  }
+
+  final expiredPreset = SeasonPreset(
+    seasonId: 'old_hw',
+    seasonKey: 'holy_week',
+    startsAt: DateTime.utc(2027, 3, 1),
+    endsAt: DateTime.utc(2027, 3, 10),
+    options: const [PresetOption.weddingOff],
+    previous: const {PresetPrev.weddingBookingOff: false, PresetPrev.seasonActive: false},
+    isStaged: false,
+  );
+  final rolloverRepo = _AtomicBackend(initialDocs: {
+    'seasons/s1': {'key': 'apostles', 'nameAr': 'صوم الرسل', 'updatedAt': t1, 'deletedAt': null},
+    'seasons/old_hw': {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'active': true, 'deletedAt': deletedAt},
+    'settings/features': {'seasonPreset': expiredPreset.toMap()},
+  });
+  await commitSeasonWorkspaceSave(
+    rolloverRepo,
+    season,
+    req,
+    seasonPayload: const {'active': true},
+    now: _before,
+    expectedExists: true,
+    expectedUpdatedAt: t1,
+  );
+  expect(rolloverRepo.atomicBatches.single.keys, unorderedEquals(['settings/features', 'seasons/s1']));
+  expect(SeasonPreset.fromMap(rolloverRepo.docs['settings/features']?['seasonPreset'])?.seasonId, 's1');
+  expect(rolloverRepo.docs['seasons/old_hw']?['active'], isTrue);
+}
+
+SeasonPreset _expiredPresetFor(String id) => SeasonPreset(
+      seasonId: id,
+      seasonKey: 'holy_week',
+      startsAt: DateTime.utc(2027, 3, 1),
+      endsAt: DateTime.utc(2027, 3, 10),
+      options: const [PresetOption.weddingOff],
+      previous: const {PresetPrev.weddingBookingOff: false, PresetPrev.seasonActive: false},
+      isStaged: false,
+    );
+
+Future<void> _testConcurrentExpiredPresetChangeRetryAndConflict() async {
+  final t1 = DateTime.utc(2027, 4, 1, 9);
+  final season = _sampleActiveSeason('s1');
+  const req = PresetRequest(options: {PresetOption.weddingOff});
+
+  // 1. Live expired season Y introduced concurrently: retries with seasons/Y and restores it.
+  final liveRepo = _AtomicBackend(initialDocs: {
+    'seasons/s1': {'key': 'apostles', 'nameAr': 'صوم الرسل', 'updatedAt': t1, 'deletedAt': null},
+    'seasons/y_live': {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'active': true, 'deletedAt': null},
+    'settings/features': {'theme': 'goldenHour'},
+  });
+  liveRepo.onBeforeSaveDocsFresh = (_) {
+    if (liveRepo.freshReadPaths.length == 1) {
+      liveRepo.docs['settings/features'] = {'seasonPreset': _expiredPresetFor('y_live').toMap()};
+    }
+  };
+  await commitSeasonWorkspaceSave(liveRepo, season, req,
+      seasonPayload: const {'active': true}, now: _before, expectedExists: true, expectedUpdatedAt: t1);
+  expect((liveRepo.freshReadPaths.length, liveRepo.atomicBatches.length), (2, 1));
+  expect(liveRepo.freshReadPaths[1], contains('seasons/y_live'));
+  expect(liveRepo.atomicBatches.single.keys, unorderedEquals(['settings/features', 'seasons/s1', 'seasons/y_live']));
+  expect((liveRepo.docs['seasons/y_live']?['active'], SeasonPreset.fromMap(liveRepo.docs['settings/features']?['seasonPreset'])?.seasonId), (false, 's1'));
+
+  // 2. Soft-deleted expired season Y introduced concurrently: retries, reads it, and skips writing it.
+  final deletedRepo = _AtomicBackend(initialDocs: {
+    'seasons/s1': {'key': 'apostles', 'nameAr': 'صوم الرسل', 'updatedAt': t1, 'deletedAt': null},
+    'seasons/y_del': {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'active': true, 'deletedAt': DateTime.utc(2027, 4, 1, 10)},
+    'settings/features': {'theme': 'goldenHour'},
+  });
+  deletedRepo.onBeforeSaveDocsFresh = (_) {
+    if (deletedRepo.freshReadPaths.length == 1) {
+      deletedRepo.docs['settings/features'] = {'seasonPreset': _expiredPresetFor('y_del').toMap()};
+    }
+  };
+  await commitSeasonWorkspaceSave(deletedRepo, season, req,
+      seasonPayload: const {'active': true}, now: _before, expectedExists: true, expectedUpdatedAt: t1);
+  expect((deletedRepo.freshReadPaths.length, deletedRepo.atomicBatches.length), (2, 1));
+  expect(deletedRepo.atomicBatches.single.keys, unorderedEquals(['settings/features', 'seasons/s1']));
+  expect(deletedRepo.docs['seasons/y_del']?['active'], isTrue);
+
+  // 3. Preset changes on every retry: aborts with PresetConflict and zero writes.
+  final thrashRepo = _AtomicBackend(initialDocs: {
+    'seasons/s1': {'key': 'apostles', 'nameAr': 'صوم الرسل', 'updatedAt': t1, 'deletedAt': null},
+    'settings/features': {'theme': 'goldenHour'},
+  });
+  thrashRepo.onBeforeSaveDocsFresh = (_) {
+    thrashRepo.docs['settings/features'] = {'seasonPreset': _expiredPresetFor('y_${thrashRepo.freshReadPaths.length}').toMap()};
+  };
+  await expectLater(
+    commitSeasonWorkspaceSave(thrashRepo, season, req,
+        seasonPayload: const {'active': true}, now: _before, expectedExists: true, expectedUpdatedAt: t1),
+    throwsA(isA<PresetConflict>()),
+  );
+  expect((thrashRepo.freshReadPaths.length, thrashRepo.atomicBatches.isEmpty), (3, true));
+}
+
+Future<void> _testRestoreSkipsSoftDeletedSeason() async {
+  final preset = SeasonPreset(
+    seasonId: 'hw27',
+    seasonKey: 'holy_week',
+    startsAt: _start,
+    endsAt: _end,
+    options: const [PresetOption.weddingOff],
+    previous: const {PresetPrev.weddingBookingOff: false, PresetPrev.seasonActive: false},
+    isStaged: false,
+  );
+  final repo = _AtomicBackend(initialDocs: {
+    'settings/features': {'seasonPreset': preset.toMap(), 'weddingBookingOff': true},
+    'seasons/hw27': {'key': 'holy_week', 'active': true, 'deletedAt': DateTime.utc(2027, 4, 2)},
+  });
+
+  final restored = await restoreSeasonWorkspacePreset(repo, 'hw27');
+  expect(restored, isEmpty);
+  expect(repo.atomicBatches.single.keys, ['settings/features']);
+  expect(repo.docs['settings/features']?['seasonPreset'], isNull);
+  expect(repo.docs['seasons/hw27']?['active'], isTrue);
+}
+
+Future<void> _testDocEditorSurfacesPresetConflictOnSoftDeletedSeason(WidgetTester tester) async {
+  expect(formatAdminError(const PresetConflict(), isAr: true), adminStrings['presetConflict']![0]);
+  expect(formatAdminError(const PresetConflict(), isAr: false), adminStrings['presetConflict']![1]);
+  expect(formatAdminError(const PresetConflict(replaceChanged: true), isAr: true), adminStrings['presetReplaceChanged']![0]);
+  expect(formatAdminError(const PresetConflict(replaceChanged: true), isAr: false), adminStrings['presetReplaceChanged']![1]);
+
+  tester.view.physicalSize = const Size(1366, 2400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final t1 = DateTime.utc(2027, 4, 1, 9);
+  final initial = <String, dynamic>{
+    'key': 'apostles',
+    'nameAr': 'صوم الرسل',
+    'nameEn': "Apostles' Fast",
+    'startsAt': _start,
+    'endsAt': _end,
+    'active': true,
+    'replacesRegular': false,
+    'updatedAt': t1,
+    'deletedAt': null,
+  };
+  final repo = _AtomicBackend(
+    initialCollections: {'seasons': [AdminDoc('s1', Map<String, dynamic>.of(initial))], 'liturgies': const []},
+    initialDocs: {'seasons/s1': Map<String, dynamic>.of(initial), 'settings/features': {'theme': 'goldenHour'}},
+  );
+  final def = collectionById('seasons')!;
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: 'صوم الرسل',
+      fields: def.fields,
+      def: def,
+      docId: 's1',
+      data: initial,
+      linkedServices: const [],
+      repo: repo,
+      features: FeatureSettings.fromMap(repo.docs['settings/features']),
+      now: () => _before,
+      popOnSave: false,
+      onSave: (_) async {},
+    ),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+
+  // Another admin soft-deletes the season concurrently before save.
+  repo.docs['seasons/s1'] = {...initial, 'deletedAt': DateTime.utc(2027, 4, 1, 10)};
+  await tester.ensureVisible(find.byKey(const ValueKey('ws-live-url')));
+  await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/deleted-season');
+  await tester.pumpAndSettle();
+
+  await _tapKey(tester, const ValueKey('unsaved-bar-save'));
+  expect(repo.atomicBatches, isEmpty);
+  expect(find.text(adminStrings['presetConflict']![0]), findsWidgets);
+}
+
 const _blockedPresetWarnAr = 'يوجد تجهيز نشط لموسم آخر حاليًا؛ سيُحفظ هذا الموسم دون تغيير التجهيز النشط.';
+
+Map<String, Map<String, dynamic>> _otherActiveInitialDocs() => {
+      'settings/features': _otherActiveFeaturesDoc(),
+      'seasons/lent27': {
+        'key': 'great_lent',
+        'nameAr': 'الصوم الكبير',
+        'startsAt': _before.subtract(const Duration(days: 5)),
+        'endsAt': _end,
+        'active': true,
+      },
+    };
 
 Future<void> _testBlockedPresetExistingSeasonStaysDirtyAndRetries(WidgetTester tester) async {
   final t1 = DateTime.utc(2027, 4, 1, 9);
@@ -1771,10 +2004,9 @@ Future<void> _testBlockedPresetExistingSeasonStaysDirtyAndRetries(WidgetTester t
           'replacesRegular': false,
           'updatedAt': t1,
         }),
-        _otherActiveSeasonDoc(),
       ],
     },
-    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+    initialDocs: _otherActiveInitialDocs(),
   )..stampSequence = [t2, t3];
 
   await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام');
@@ -1807,8 +2039,7 @@ Future<void> _testBlockedPresetNewSeasonStaysDirtyAndRetries(WidgetTester tester
   final t1 = DateTime.utc(2027, 4, 1, 10);
   final t2 = DateTime.utc(2027, 4, 1, 11);
   final repo = _AtomicBackend(
-    initialCollections: {'seasons': [_otherActiveSeasonDoc()]},
-    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+    initialDocs: _otherActiveInitialDocs(),
   )..stampSequence = [t1, t2];
 
   await _openNewSeasonWorkspace(tester, repo, locale: const Locale('ar'));
@@ -1834,7 +2065,7 @@ Future<void> _testBlockedPresetNewSeasonStaysDirtyAndRetries(WidgetTester tester
   expect(repo.atomicBatches, hasLength(2));
   final retryBatch = repo.atomicBatches.last;
   final staged = SeasonPreset.fromMap(retryBatch['settings/features']?['seasonPreset'])!;
-  final createdSeasonPaths = repo.docs.keys.where((k) => k.startsWith('seasons/')).toList();
+  final createdSeasonPaths = repo.docs.keys.where((k) => k.startsWith('seasons/') && k != 'seasons/lent27').toList();
   expect((createdSeasonPaths.length, createdSeasonPaths.single, staged.seasonId, staged.stagedLiveUrl), (1, createdPath, createdId, 'https://youtu.be/kiahk-live'));
   expect(staged.options, containsAll([PresetOption.weddingOff, PresetOption.theme, PresetOption.live]));
   expect((find.byType(DocEditor).evaluate().isEmpty, find.text('لا توجد تغييرات للحفظ').evaluate().isEmpty), (true, true));
@@ -1852,10 +2083,9 @@ Future<void> _testBlockedPresetRevertToggleClearsDirty(WidgetTester tester) asyn
           'active': true,
           'replacesRegular': false,
         }),
-        _otherActiveSeasonDoc(),
       ],
     },
-    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+    initialDocs: _otherActiveInitialDocs(),
   );
 
   await _openExistingSeasonWorkspace(tester, repo, 'أسبوع الآلام');
@@ -1883,10 +2113,9 @@ Future<void> _testBlockedPresetActivatingInactiveSeasonStaysDirtyAndRetries(Widg
           'replacesRegular': false,
           'updatedAt': t1,
         }),
-        _otherActiveSeasonDoc(),
       ],
     },
-    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+    initialDocs: _otherActiveInitialDocs(),
   )..stampSequence = [t2, t3];
 
   await _openExistingSeasonWorkspace(tester, repo, 'شهر كيهك');
@@ -1914,8 +2143,7 @@ Future<void> _testBlockedFirstSaveNewSeasonRekeyPromptsMoveForSessionPrayer(Widg
   final t1 = DateTime.utc(2027, 4, 1, 10);
   final t2 = DateTime.utc(2027, 4, 1, 11);
   final repo = _AtomicBackend(
-    initialCollections: {'seasons': [_otherActiveSeasonDoc()]},
-    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+    initialDocs: _otherActiveInitialDocs(),
   )..stampSequence = [t1, t2];
 
   await _openNewSeasonWorkspace(tester, repo, locale: const Locale('en'));
@@ -1970,10 +2198,9 @@ Future<void> _testBlockedActivationOnlyPdfPresetStaysDirtyAndRetries(WidgetTeste
           'attachmentUrl': 'https://drive.google.com/file/d/fast/view',
           'updatedAt': t1,
         }),
-        _otherActiveSeasonDoc(),
       ],
     },
-    initialDocs: {'settings/features': _otherActiveFeaturesDoc()},
+    initialDocs: _otherActiveInitialDocs(),
   )..stampSequence = [t2, t3];
 
   await _openExistingSeasonWorkspace(tester, repo, 'صوم الرسل');

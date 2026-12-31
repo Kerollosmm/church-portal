@@ -4,8 +4,11 @@
 // tracking it (5cdeea5b), and replaceDates validation is skipped while a
 // season replaces every regular service (c879a923).
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
 import 'package:church_portal/ui/admin/season_preset_admin.dart';
 import 'package:church_portal/ui/admin/unsaved_guard.dart';
@@ -282,4 +285,169 @@ void main() {
       expect(find.textContaining('26 Apr 2026'), findsNothing);
     });
   });
+
+  group('legacy SeasonPresetScreen soft-delete transaction guards', () {
+    testWidgets('_apply rejects concurrently soft-deleted target season with presetConflict', _testLegacyApplyRejectsSoftDeleted);
+    testWidgets('_apply over expired preset skips mutating soft-deleted expiredOther season', _testLegacyApplySkipsSoftDeletedExpiredOther);
+    testWidgets('_syncDates rejects concurrently soft-deleted season with presetConflict', _testLegacySyncDatesRejectsSoftDeleted);
+    testWidgets('_restore clears settings/features without mutating soft-deleted season', _testLegacyRestoreSkipsSoftDeleted);
+  });
+}
+
+Future<void> _testLegacyApplyRejectsSoftDeleted(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(900, 2400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final seasonDoc = _season('hw', 'Holy Week', replacesRegular: false);
+  final repo = TestAdminBackend(
+    initialCollections: {'seasons': [seasonDoc], 'liturgies': const []},
+    initialDocs: {'seasons/hw': Map<String, dynamic>.of(seasonDoc.data), 'settings/features': <String, dynamic>{}},
+  );
+  await tester.pumpWidget(adminTestApp(
+    Scaffold(body: SeasonPresetScreen(repo: repo, now: () => _start.subtract(const Duration(days: 3)))),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const Key('presetSeason')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('presetSeasonItem-hw')).last);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('presetOpt-replaceRegular')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('presetApply')));
+  await tester.pumpAndSettle();
+
+  // Season is soft-deleted concurrently before admin confirms the dialog.
+  repo.docs['seasons/hw'] = {...seasonDoc.data, 'deletedAt': DateTime.utc(2027, 4, 20)};
+  await tester.tap(find.byKey(const Key('presetConfirm')));
+  await tester.pumpAndSettle();
+
+  expect(repo.savedPaths, isEmpty);
+  expect(find.text(adminStrings['presetConflict']![0]), findsOneWidget);
+}
+
+Future<void> _testLegacyApplySkipsSoftDeletedExpiredOther(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(900, 2400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final seasonDoc = _season('hw', 'Holy Week', replacesRegular: false);
+  final expiredPreset = SeasonPreset(
+    seasonId: 'old_lent',
+    seasonKey: 'great_lent',
+    startsAt: DateTime.utc(2027, 3, 1),
+    endsAt: DateTime.utc(2027, 3, 15),
+    options: const [PresetOption.weddingOff],
+    previous: const {PresetPrev.weddingBookingOff: false, PresetPrev.seasonActive: false},
+    isStaged: false,
+  );
+  final repo = TestAdminBackend(
+    initialCollections: {'seasons': [seasonDoc], 'liturgies': const []},
+    initialDocs: {
+      'seasons/hw': Map<String, dynamic>.of(seasonDoc.data),
+      'seasons/old_lent': {'key': 'great_lent', 'active': true, 'deletedAt': DateTime.utc(2027, 3, 20)},
+      'settings/features': {'seasonPreset': expiredPreset.toMap(), 'weddingBookingOff': true},
+    },
+  );
+  await tester.pumpWidget(adminTestApp(
+    Scaffold(body: SeasonPresetScreen(repo: repo, now: () => _start.subtract(const Duration(days: 3)))),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  await _pickHolyWeek(tester);
+  await tester.tap(find.byKey(const Key('presetOpt-replaceRegular')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('presetApply')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('presetConfirm')));
+  await tester.pumpAndSettle();
+
+  expect(repo.savedPaths, unorderedEquals(['settings/features', 'seasons/hw']));
+  expect(SeasonPreset.fromMap(repo.docs['settings/features']?['seasonPreset'])?.seasonId, 'hw');
+  expect(repo.docs['seasons/old_lent']?['active'], isTrue);
+}
+
+Future<void> _testLegacySyncDatesRejectsSoftDeleted(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(900, 2400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final shiftedEnd = _end.add(const Duration(days: 2));
+  final seasonData = <String, dynamic>{
+    'key': 'holy_week',
+    'nameAr': 'أسبوع الآلام',
+    'nameEn': 'Holy Week',
+    'startsAt': _start,
+    'endsAt': shiftedEnd,
+    'replacesRegular': false,
+  };
+  final preset = SeasonPreset(
+    seasonId: 'hw',
+    seasonKey: 'holy_week',
+    appliedAt: DateTime.utc(2027, 4, 20),
+    startsAt: _start,
+    endsAt: _end,
+    options: const [PresetOption.weddingOff],
+    previous: const {PresetPrev.weddingBookingOff: false},
+  );
+  final repo = TestAdminBackend(
+    initialCollections: {'seasons': [AdminDoc('hw', Map<String, dynamic>.of(seasonData))], 'liturgies': const []},
+    initialDocs: {
+      'seasons/hw': Map<String, dynamic>.of(seasonData),
+      'settings/features': {'seasonPreset': preset.toMap()},
+    },
+  );
+  await tester.pumpWidget(adminTestApp(
+    Scaffold(body: SeasonPresetScreen(repo: repo, now: () => _start.subtract(const Duration(days: 3)))),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+
+  repo.docs['seasons/hw'] = {...seasonData, 'deletedAt': DateTime.utc(2027, 4, 21)};
+  await tester.tap(find.byKey(const Key('presetSyncEnd')));
+  await tester.pumpAndSettle();
+
+  expect(repo.savedPaths, isEmpty);
+  expect(find.text(adminStrings['presetConflict']![0]), findsOneWidget);
+}
+
+Future<void> _testLegacyRestoreSkipsSoftDeleted(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(900, 2400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final preset = SeasonPreset(
+    seasonId: 'hw',
+    seasonKey: 'holy_week',
+    appliedAt: DateTime.utc(2027, 4, 20),
+    startsAt: _start,
+    endsAt: _end,
+    options: const [PresetOption.weddingOff],
+    previous: const {PresetPrev.weddingBookingOff: false, PresetPrev.seasonActive: false},
+    isStaged: false,
+  );
+  final repo = TestAdminBackend(
+    initialCollections: {'seasons': const [], 'liturgies': const []},
+    initialDocs: {
+      'seasons/hw': {'key': 'holy_week', 'active': true, 'deletedAt': DateTime.utc(2027, 4, 21)},
+      'settings/features': {'seasonPreset': preset.toMap(), 'weddingBookingOff': true},
+    },
+  );
+  await tester.pumpWidget(adminTestApp(
+    Scaffold(body: SeasonPresetScreen(repo: repo, now: () => _start.add(const Duration(days: 1)))),
+    locale: const Locale('en'),
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const Key('presetRestore')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('presetConfirm')));
+  await tester.pumpAndSettle();
+
+  expect(repo.savedPaths, ['settings/features']);
+  expect(repo.docs['settings/features']?['seasonPreset'], isNull);
+  expect(repo.docs['seasons/hw']?['active'], isTrue);
 }
