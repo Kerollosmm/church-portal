@@ -86,27 +86,42 @@ class _NewsPageState extends ConsumerState<NewsPage> {
 
   /// Reuses the already-warm [alertsProvider] stream when it holds live data
   /// strictly below the 50-doc stream cap, avoiding a full-collection `.get()`.
-  bool _tryLoadFromAlertsProvider() {
+  bool _tryLoadFromAlertsProvider({bool notify = false}) {
     final alertsState = ref.read(alertsProvider);
     if (!alertsState.hasValue || alertsState.hasError) return false;
     final live = alertsState.value!;
     if (live.length >= _alertsStreamCap) return false;
-    final sorted = live.where((a) => a.visible).toList()..sort(compareNewsAlerts);
-    final end = sorted.length < newsArchivePageSize ? sorted.length : newsArchivePageSize;
-    _localArchive = sorted;
-    _localOffset = end;
-    _items
-      ..clear()
-      ..addAll(sorted.sublist(0, end));
-    _lastDoc = null;
-    _hasMore = end < sorted.length;
-    _loading = false;
-    _error = false;
-    _loadMoreError = false;
+    void apply() {
+      final sorted = live.where((a) => a.visible).toList()..sort(compareNewsAlerts);
+      final end = sorted.length < newsArchivePageSize ? sorted.length : newsArchivePageSize;
+      _localArchive = sorted;
+      _localOffset = end;
+      _items
+        ..clear()
+        ..addAll(sorted.sublist(0, end));
+      _lastDoc = null;
+      _hasMore = end < sorted.length;
+      _loading = false;
+      _error = false;
+      _loadMoreError = false;
+    }
+    if (notify) {
+      if (mounted) setState(apply);
+    } else {
+      apply();
+    }
     return true;
   }
 
+  void _reportError(Object error, StackTrace stack, {required String section}) {
+    final offline = mounted && !(ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline);
+    if (!offline && !isNewsConnectivityError(error)) {
+      ErrorReporting.capture(error, stack, section: section);
+    }
+  }
+
   Future<void> _loadInitial({bool reset = true}) async {
+    if (reset && _tryLoadFromAlertsProvider(notify: true)) return;
     _localArchive = null;
     _localOffset = 0;
     if (reset) setState(() => _loading = !(_error = _loadMoreError = false));
@@ -122,7 +137,7 @@ class _NewsPageState extends ConsumerState<NewsPage> {
         _loading = false;
       });
     } catch (e, st) {
-      ErrorReporting.capture(e, st, section: 'news:initial');
+      _reportError(e, st, section: 'news:initial');
       if (mounted) setState(() => _loading = !(_error = true));
     }
   }
@@ -154,7 +169,7 @@ class _NewsPageState extends ConsumerState<NewsPage> {
         _loadingMore = false;
       });
     } catch (e, st) {
-      ErrorReporting.capture(e, st, section: 'news:more');
+      _reportError(e, st, section: 'news:more');
       if (mounted) setState(() => _loadingMore = !(_loadMoreError = true));
     }
   }
