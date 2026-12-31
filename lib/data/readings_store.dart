@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier, kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier, debugPrint, kIsWeb, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
@@ -163,10 +163,17 @@ class ReadingsStore {
     return null;
   }
 
-  Future<SharedPreferences> _getPrefs() => prefsProvider?.call() ?? SharedPreferences.getInstance();
+  Future<SharedPreferences?> _getPrefs() async {
+    try {
+      return await (prefsProvider?.call() ?? SharedPreferences.getInstance());
+    } catch (e) {
+      debugPrint('ReadingsStore SharedPreferences unavailable: $e');
+      return null;
+    }
+  }
 
-  bool _hasPersistedReading(SharedPreferences prefs, String dateIso) {
-    if (_unpersistedDates.contains(dateIso)) return false;
+  bool _hasPersistedReading(SharedPreferences? prefs, String dateIso) {
+    if (prefs == null || _unpersistedDates.contains(dateIso)) return false;
     final raw = prefs.get('$prefix$dateIso');
     return raw is String && raw.trim().isNotEmpty;
   }
@@ -188,6 +195,7 @@ class ReadingsStore {
   }) async {
     if (_memoryCache.containsKey(dateIso)) return true;
     final sp = prefs ?? await _getPrefs();
+    if (sp == null) return false;
     return _hasPersistedReading(sp, dateIso);
   }
 
@@ -202,6 +210,7 @@ class ReadingsStore {
     final base = todayCairo == null ? CairoTime.now() : CairoTime.fromInstant(todayCairo);
     final today = CairoTime.startOfDay(base);
     final sp = prefs ?? await _getPrefs();
+    if (sp == null) return 0;
     var count = 0;
     for (var i = 0; i < days; i++) {
       final dateIso = isoDate(CairoTime.at(today.year, today.month, today.day + i));
@@ -212,7 +221,11 @@ class ReadingsStore {
     return count;
   }
 
-  Future<bool> _persistCache(SharedPreferences prefs, String dateIso, String payload) async {
+  Future<bool> _persistCache(SharedPreferences? prefs, String dateIso, String payload) async {
+    if (prefs == null) {
+      _unpersistedDates.add(dateIso);
+      return false;
+    }
     try {
       final key = '$prefix$dateIso';
       final writer = cacheWriter;
@@ -239,7 +252,7 @@ class ReadingsStore {
   }
 
   Future<ReadingsLoaded> _storeAndReturn(
-    SharedPreferences prefs,
+    SharedPreferences? prefs,
     String dateIso,
     DayReadings readings,
     String rawPayload, {
@@ -261,7 +274,7 @@ class ReadingsStore {
 
   Future<ReadingsFetchResult?> _fetchHostingTier(
     String dateIso,
-    SharedPreferences prefs,
+    SharedPreferences? prefs,
     bool Function() isTimedOut,
     Duration Function() remainingBudget, {
     Future<void> Function()? beforePersist,
@@ -302,7 +315,7 @@ class ReadingsStore {
 
   Future<ReadingsFetchResult?> _fetchFirestoreTier(
     String dateIso,
-    SharedPreferences prefs,
+    SharedPreferences? prefs,
     bool Function() isTimedOut,
     Duration Function() remainingBudget, {
     Future<void> Function()? beforePersist,
@@ -330,7 +343,7 @@ class ReadingsStore {
 
   Future<ReadingsFetchResult> _fetchKatamerosTier(
     String dateIso,
-    SharedPreferences prefs,
+    SharedPreferences? prefs,
     bool Function() isTimedOut,
     Duration Function() remainingBudget, {
     Future<void> Function()? beforePersist,
@@ -372,7 +385,7 @@ class ReadingsStore {
 
   Future<ReadingsFetchResult> _fetchFromNetwork(
     String dateIso,
-    SharedPreferences prefs, {
+    SharedPreferences? prefs, {
     Future<void> Function()? beforePersist,
   }) async {
     try {
@@ -406,7 +419,7 @@ class ReadingsStore {
 
   Future<ReadingsFetchResult> _runNetworkTiers(
     String dateIso,
-    SharedPreferences prefs,
+    SharedPreferences? prefs,
     bool Function() isTimedOut,
     Duration Function() remainingBudget, {
     Future<void> Function()? beforePersist,
@@ -459,7 +472,7 @@ class ReadingsStore {
     }
 
     final prefs = await _getPrefs();
-    final rawCached = prefs.get('$prefix$dateIso');
+    final rawCached = prefs?.get('$prefix$dateIso');
     final cached = _tryDecodeCached(dateIso, rawCached is String ? rawCached : null);
     final isPersisted = !_unpersistedDates.contains(dateIso);
     if (!forceFetch && cached != null) {
@@ -489,6 +502,7 @@ class ReadingsStore {
   /// Prunes cached days older than [yesterdayIso] (YYYY-MM-DD).
   Future<int> pruneOldReadings(String yesterdayIso) async {
     final prefs = await _getPrefs();
+    if (prefs == null) return 0;
     var removed = 0;
     final keys = prefs.getKeys().where((k) => k.startsWith(prefix)).toList();
     for (final key in keys) {
@@ -611,6 +625,7 @@ class ReadingsStore {
     final base = todayCairo == null ? CairoTime.now() : CairoTime.fromInstant(todayCairo);
     final today = CairoTime.startOfDay(base);
     final prefs = await _getPrefs();
+    if (prefs == null) return;
     final missingDates = await _collectMissingPrefetchDates(
       today,
       days: days,
@@ -655,6 +670,7 @@ class ReadingsStore {
     final yesterdayIso = isoDate(CairoTime.at(today.year, today.month, today.day - 1));
 
     final prefs = await _getPrefs();
+    if (prefs == null) return false;
     if (prefs.getString(lastForegroundPrefetchKey) == todayIso) return false;
 
     final missingDates = await _collectMissingPrefetchDates(

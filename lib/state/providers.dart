@@ -876,7 +876,7 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
       await ref.read(readings_providers.readingsStoreProvider).prefetchForegroundWindow(todayCairo: today);
   if (!ref.mounted) return prefetched;
   try {
-    await loadSynaxariumData(
+    final warmed = await loadSynaxariumData(
       date: today,
       allowFirestoreFallback: true,
       isOffline: () {
@@ -886,6 +886,12 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
       now: () => today,
       isMounted: () => ref.mounted,
     );
+    if (ref.mounted && warmed.dayOf(today) != null && ref.exists(synaxariumProvider)) {
+      final current = ref.read(synaxariumProvider).value;
+      if (current == null || current.dayOf(today) == null) {
+        ref.invalidate(synaxariumProvider);
+      }
+    }
   } catch (_) {
     // Best-effort: never fail Katameros prefetch if Synaxarium warming fails.
   }
@@ -898,11 +904,21 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
 final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
   final isLive = ref.watch(repositoryProvider).isLive;
   final date = ref.watch(liturgicalDayProvider.select((d) => d.date));
+  final initialOnline = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
+  var resolved = SynaxariumData.empty;
+  var hasResolved = false;
+  ref.listen<AsyncValue<bool>>(connectivityProvider, (previous, next) {
+    final wasOnline = previous?.value ?? initialOnline;
+    final isNowOnline = next.value ?? false;
+    if (isNowOnline && !wasOnline && hasResolved && resolved.dayOf(date) == null) {
+      ref.invalidateSelf();
+    }
+  });
   if (ContentReady.isWeb) {
     await ContentReady.whenIdlePriority(IdlePriority.background);
   }
   if (!ref.mounted) return SynaxariumData.empty;
-  return loadSynaxariumData(
+  final data = await loadSynaxariumData(
     date: date,
     allowFirestoreFallback: isLive,
     isOffline: () {
@@ -912,6 +928,9 @@ final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
     now: () => ref.read(cairoDateProvider),
     isMounted: () => ref.mounted,
   );
+  resolved = data;
+  hasResolved = true;
+  return data;
 });
 
 /// The home page's top event (church event > today's programme service >

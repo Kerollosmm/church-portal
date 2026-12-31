@@ -43,6 +43,7 @@ void main() {
   _registerIdlePrefetchWindowTest();
   _registerIdlePrefetchRecoveryTests();
   _registerSynaxariumOfflineAndPrefetchTests();
+  _registerSynaxariumReconnectTests();
   _registerReadingsPageCacheRetentionTest();
   _registerReadingsPageErrorActionTests();
   _registerReadingsPageErrorLayoutTest();
@@ -687,6 +688,156 @@ void _registerSynaxariumOfflineAndPrefetchTests() {
         '2026-12-15',
         '2026-12-16',
       ]);
+    });
+  });
+}
+
+Map<String, dynamic> _sampleSynaxariumJson(String dateIso) => {
+      'days': {
+        dateIso: {
+          'ar': ['تذكار القديس مكسيموس'],
+          'en': ['Commemoration of St. Maximus'],
+        },
+      },
+    };
+
+ProviderContainer _makeSynaxariumContainer({
+  required _FakeConnectivityEnv env,
+  ReadingsStore? store,
+  bool prefetchSupported = true,
+  Future<void> Function()? idleGate,
+}) {
+  final fixedNow = CairoTime.at(2026, 12, 10, 10 * 60);
+  final container = ProviderContainer(
+    overrides: [
+      connectivityEnvProvider.overrideWithValue(env),
+      repositoryProvider.overrideWithValue(_LiveSeedRepository(_MinimalSeedData())),
+      nowProvider.overrideWith((_) => Stream.value(fixedNow.toUtc())),
+      cairoDateProvider.overrideWithValue(CairoTime.startOfDay(fixedNow)),
+      readingsPrefetchPlatformSupportedProvider.overrideWithValue(prefetchSupported),
+      if (store != null) readingsStoreProvider.overrideWithValue(store),
+      if (idleGate != null) readingsPrefetchIdleGateProvider.overrideWithValue(idleGate),
+    ],
+  );
+  addTearDown(() {
+    container.dispose();
+    env.dispose();
+  });
+  return container;
+}
+
+void _registerSynaxariumReconnectTests() {
+  group('synaxariumProvider reconnect refresh', () {
+    tearDown(ContentReady.resetForTest);
+
+    test('refreshes from empty to populated after offline cold boot reconnect with prefetch active', () async {
+      ContentReady.signal();
+      final env = _FakeConnectivityEnv(false);
+      final store = _makeStore(
+        isOffline: () => !env.isOnline,
+        client: MockClient((req) async {
+          final date = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(utf8.encode(jsonEncode(_sampleReadingJson(date))), 200);
+        }),
+      );
+
+      await http.runWithClient(
+        () async {
+          final container = _makeSynaxariumContainer(env: env, store: store, idleGate: () async {});
+          container.listen(synaxariumProvider, (_, _) {});
+          container.listen(readingsIdlePrefetchProvider, (_, _) {});
+          expect((await container.read(synaxariumProvider.future)).dayOf(DateTime(2026, 12, 10)), isNull);
+          expect(await container.read(readingsIdlePrefetchProvider.future), isFalse);
+
+          env.setOnline(true);
+          await Future<void>.delayed(Duration.zero);
+          expect(await container.read(readingsIdlePrefetchProvider.future), isTrue);
+          final refreshed = await container.read(synaxariumProvider.future);
+          expect(refreshed.dayOf(DateTime(2026, 12, 10))?.ar, ['تذكار القديس مكسيموس']);
+        },
+        () => MockClient((_) async => http.Response.bytes(
+              utf8.encode(jsonEncode(_sampleSynaxariumJson('2026-12-10'))),
+              200,
+            )),
+      );
+    });
+
+    test('readingsIdlePrefetchProvider invalidates empty synaxariumProvider without extra HTTP fetch', () async {
+      ContentReady.signal();
+      final env = _FakeConnectivityEnv(true);
+      final idleGate = Completer<void>();
+      final store = _makeStore(
+        client: MockClient((req) async {
+          final date = req.url.pathSegments.last.replaceAll('.json', '');
+          return http.Response.bytes(utf8.encode(jsonEncode(_sampleReadingJson(date))), 200);
+        }),
+      );
+
+      var synaxGets = 0;
+      await http.runWithClient(
+        () async {
+          final container = _makeSynaxariumContainer(env: env, store: store, idleGate: () => idleGate.future);
+          container.listen(synaxariumProvider, (_, _) {});
+          container.listen(readingsIdlePrefetchProvider, (_, _) {});
+
+          // Initial fetch fails so synaxariumProvider resolves empty while online.
+          expect((await container.read(synaxariumProvider.future)).dayOf(DateTime(2026, 12, 10)), isNull);
+          expect(synaxGets, 1);
+
+          // Prefetch warms today.json (2nd HTTP call) and invalidates synaxariumProvider -> reads cache (0 extra calls).
+          idleGate.complete();
+          expect(await container.read(readingsIdlePrefetchProvider.future), isTrue);
+          final refreshed = await container.read(synaxariumProvider.future);
+          expect(refreshed.dayOf(DateTime(2026, 12, 10))?.ar, ['تذكار القديس مكسيموس']);
+          expect(synaxGets, 2);
+        },
+        () => MockClient((_) async {
+          synaxGets++;
+          if (synaxGets == 1) return http.Response('error', 500);
+          return http.Response.bytes(
+            utf8.encode(jsonEncode(_sampleSynaxariumJson('2026-12-10'))),
+            200,
+          );
+        }),
+      );
+    });
+
+    test('refreshes on offline-to-online reconnect even when readingsIdlePrefetchProvider is disabled', () async {
+      ContentReady.signal();
+      final env = _FakeConnectivityEnv(false);
+
+      var synaxGets = 0;
+      await http.runWithClient(
+        () async {
+          final container = _makeSynaxariumContainer(env: env, prefetchSupported: false);
+          container.listen(synaxariumProvider, (_, _) {});
+
+          expect((await container.read(synaxariumProvider.future)).dayOf(DateTime(2026, 12, 10)), isNull);
+          expect(synaxGets, 0);
+
+          env.setOnline(true);
+          await Future<void>.delayed(Duration.zero);
+          final refreshed = await container.read(synaxariumProvider.future);
+          expect(refreshed.dayOf(DateTime(2026, 12, 10))?.ar, ['تذكار القديس مكسيموس']);
+          expect(synaxGets, 1);
+
+          // Going offline then online again must not re-fetch when date is already cached.
+          env.setOnline(false);
+          await Future<void>.delayed(Duration.zero);
+          env.setOnline(true);
+          await Future<void>.delayed(Duration.zero);
+          final afterFlap = await container.read(synaxariumProvider.future);
+          expect(afterFlap.dayOf(DateTime(2026, 12, 10))?.ar, ['تذكار القديس مكسيموس']);
+          expect(synaxGets, 1);
+        },
+        () => MockClient((_) async {
+          synaxGets++;
+          return http.Response.bytes(
+            utf8.encode(jsonEncode(_sampleSynaxariumJson('2026-12-10'))),
+            200,
+          );
+        }),
+      );
     });
   });
 }
