@@ -64,6 +64,14 @@ class PlatformAppUpdater {
   final Duration timeout;
   final Duration downloadTimeout;
 
+  /// Test hook to override how `.part` file sinks are opened during download.
+  @visibleForTesting
+  IOSink Function(File file, FileMode mode)? openFileSink;
+
+  /// Test hook to override `SharedPreferences.getInstance()` in tests.
+  @visibleForTesting
+  Future<SharedPreferences> Function()? sharedPreferencesProvider;
+
   PlatformAppUpdater({
     MethodChannel? channel,
     this.clientFactory,
@@ -447,7 +455,9 @@ class PlatformAppUpdater {
       _reportUpdateError(e, st, source: 'download_integrity');
       rethrow;
     } catch (e, st) {
-      _reportUpdateError(e, st, source: 'download');
+      if (!_isConnectivityError(e)) {
+        _reportUpdateError(e, st, source: 'download');
+      }
       rethrow;
     } finally {
       _endActiveDownload(build);
@@ -547,17 +557,19 @@ class PlatformAppUpdater {
         await for (final chunk in existingStream) {
           hashInput.add(chunk);
         }
-        fileSink = partFile.openWrite(mode: FileMode.append);
         yield UpdateDownloadProgress(
           downloadedBytes: downloadedBytes,
           totalBytes: asset.size,
           percent: asset.size > 0 ? (downloadedBytes / asset.size).clamp(0.0, 1.0) : 0.0,
         );
+        fileSink = _openPartFileSink(partFile, FileMode.append);
       } else {
         downloadedBytes = 0;
-        fileSink = partFile.openWrite(mode: FileMode.write);
+        fileSink = _openPartFileSink(partFile, FileMode.write);
       }
 
+      var streamCompleted = false;
+      ({Object error, StackTrace stackTrace})? cleanupFailure;
       try {
         await for (final chunk in response.timeout(downloadTimeout)) {
           hashInput.add(chunk);
@@ -569,10 +581,16 @@ class PlatformAppUpdater {
             percent: asset.size > 0 ? (downloadedBytes / asset.size).clamp(0.0, 1.0) : 0.0,
           );
         }
+        streamCompleted = true;
       } finally {
-        await fileSink.flush();
-        await fileSink.close();
-        hashInput.close();
+        cleanupFailure = await _closeDownloadSinks(
+          fileSink: fileSink,
+          hashInput: hashInput,
+          captureFailure: streamCompleted,
+        );
+      }
+      if (cleanupFailure != null) {
+        Error.throwWithStackTrace(cleanupFailure.error, cleanupFailure.stackTrace);
       }
 
       final fileLength = await partFile.length();
@@ -608,6 +626,39 @@ class PlatformAppUpdater {
         client.close(force: true);
       }
     }
+  }
+
+  IOSink _openPartFileSink(File partFile, FileMode mode) =>
+      openFileSink != null ? openFileSink!(partFile, mode) : partFile.openWrite(mode: mode);
+
+  static Future<({Object error, StackTrace stackTrace})?> _closeDownloadSinks({
+    required IOSink fileSink,
+    required Sink<List<int>> hashInput,
+    required bool captureFailure,
+  }) async {
+    Object? cleanupError;
+    StackTrace? cleanupStack;
+    try {
+      await fileSink.flush();
+    } catch (e, st) {
+      if (captureFailure) {
+        cleanupError = e;
+        cleanupStack = st;
+      }
+    }
+    try {
+      await fileSink.close();
+    } catch (e, st) {
+      if (captureFailure && cleanupError == null) {
+        cleanupError = e;
+        cleanupStack = st;
+      }
+    }
+    try {
+      hashInput.close();
+    } catch (_) {}
+    if (cleanupError == null) return null;
+    return (error: cleanupError, stackTrace: cleanupStack!);
   }
 
   static Future<String> _calculateFileSha256(File file) async {
@@ -665,8 +716,10 @@ class PlatformAppUpdater {
 
   /// Persists user dismissal of the given build number.
   Future<void> dismissUpdate(int build) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(dismissedKey, build);
+    try {
+      final prefs = await (sharedPreferencesProvider ?? SharedPreferences.getInstance)();
+      await prefs.setInt(dismissedKey, build);
+    } catch (_) {}
   }
 }
 
