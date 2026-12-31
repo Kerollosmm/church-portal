@@ -53,6 +53,8 @@ class _FakeQuerySnap implements QuerySnapshot<Map<String, dynamic>> {
 class _QueryLog {
   final List<String> whereFields = [];
   final List<Source?> getSources = [];
+  final List<int?> batchLimits = [];
+  final List<String?> startAfterIds = [];
   String? orderByField;
   bool? orderByDesc;
   int? limitValue;
@@ -67,6 +69,7 @@ class _FakeQuery implements Query<Map<String, dynamic>> {
   final Object? error;
   final Object? cacheError;
   final int? maxDocs;
+  final String? startAfterId;
 
   _FakeQuery(
     this._allDocs,
@@ -75,6 +78,7 @@ class _FakeQuery implements Query<Map<String, dynamic>> {
     this.error,
     this.cacheError,
     this.maxDocs,
+    this.startAfterId,
   });
 
   @override
@@ -111,21 +115,44 @@ class _FakeQuery implements Query<Map<String, dynamic>> {
       error: error,
       cacheError: cacheError,
       maxDocs: limit,
+      startAfterId: startAfterId,
     );
+  }
+
+  @override
+  Query<Map<String, dynamic>> startAfterDocument(DocumentSnapshot<Object?> documentSnapshot) {
+    return _FakeQuery(
+      _allDocs,
+      _log,
+      cacheDocs: cacheDocs,
+      error: error,
+      cacheError: cacheError,
+      maxDocs: maxDocs,
+      startAfterId: documentSnapshot.id,
+    );
+  }
+
+  List<_FakeDocSnap> _sliceById(List<_FakeDocSnap> source) {
+    final ordered = List<_FakeDocSnap>.from(source)..sort((a, b) => a.id.compareTo(b.id));
+    final after = startAfterId == null
+        ? ordered
+        : ordered.where((d) => d.id.compareTo(startAfterId!) > 0).toList();
+    final end = maxDocs != null && maxDocs! < after.length ? maxDocs! : after.length;
+    return after.sublist(0, end);
   }
 
   @override
   Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
     _log.getCount++;
     _log.getSources.add(options?.source);
+    _log.batchLimits.add(maxDocs);
+    _log.startAfterIds.add(startAfterId);
     if (options?.source == Source.cache) {
       if (cacheError != null) throw cacheError!;
-      final end = maxDocs != null && maxDocs! < cacheDocs.length ? maxDocs! : cacheDocs.length;
-      return _FakeQuerySnap(cacheDocs.sublist(0, end));
+      return _FakeQuerySnap(_sliceById(cacheDocs));
     }
     if (error != null) throw error!;
-    final end = maxDocs != null && maxDocs! < _allDocs.length ? maxDocs! : _allDocs.length;
-    return _FakeQuerySnap(_allDocs.sublist(0, end));
+    return _FakeQuerySnap(_sliceById(_allDocs));
   }
 
   @override
@@ -361,6 +388,59 @@ void main() {
         'p2FirstId': 'a05',
         'p2LastId': 'a01',
         'getCount': 1,
+      });
+    });
+
+    test('paginates >200 alerts in bounded batches without truncating newest or legacy IDs', () async {
+      final docs = [
+        for (var i = 0; i < 200; i++)
+          _FakeDocSnap('a${i.toString().padLeft(3, '0')}', {
+            'titleAr': 'خبر $i',
+            'active': true,
+            'visible': true,
+            'deletedAt': null,
+            'updatedAt': DateTime.utc(2025, 1, 1).add(Duration(days: i)),
+          }),
+        _FakeDocSnap('z-legacy-no-updated-at', {
+          'titleAr': 'خبر بدون updatedAt',
+          'active': true,
+          'visible': true,
+          'deletedAt': null,
+          'startsAt': DateTime.utc(2026, 12, 20),
+        }),
+        _FakeDocSnap('z-newest', {
+          'titleAr': 'أحدث خبر',
+          'active': true,
+          'visible': true,
+          'deletedAt': null,
+          'updatedAt': DateTime.utc(2026, 12, 25),
+        }),
+      ];
+      final db = _FakeFirestore(docs);
+      final service = RepositoryNewsArchiveService(FirestoreRepository(db, SeedData(const {})));
+
+      final collected = <String>[];
+      Object? cursor;
+      var hasMore = true;
+      while (hasMore) {
+        final page = await service.newsArchivePage(startAfter: cursor);
+        collected.addAll(page.items.map((a) => a.id));
+        cursor = page.lastDoc;
+        hasMore = page.hasMore;
+      }
+
+      expect({
+        'total': collected.length,
+        'topThree': collected.take(3).toList(),
+        'oldest': collected.last,
+        'batchLimits': db.log.batchLimits,
+        'startAfterIds': db.log.startAfterIds,
+      }, {
+        'total': 202,
+        'topThree': ['z-newest', 'z-legacy-no-updated-at', 'a199'],
+        'oldest': 'a000',
+        'batchLimits': [newsArchiveMaxReadLimit, newsArchiveMaxReadLimit],
+        'startAfterIds': [null, 'a199'],
       });
     });
 

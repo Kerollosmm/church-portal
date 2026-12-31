@@ -93,9 +93,11 @@ Future<bool> _isSeededForArchive(FirestoreRepository repo) async {
   }
 }
 
-List<Alert> _parseAlertDocs(QuerySnapshot<Map<String, dynamic>> snap) {
+List<Alert> _parseAlertDocs(Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs) {
   final items = <Alert>[];
-  for (final d in snap.docs) {
+  final seen = <String>{};
+  for (final d in docs) {
+    if (!seen.add(d.id)) continue;
     final raw = d.data();
     if (isSoftDeleted(raw)) continue;
     final alert = Alert.fromMap(d.id, normalizeDoc(raw));
@@ -105,16 +107,38 @@ List<Alert> _parseAlertDocs(QuerySnapshot<Map<String, dynamic>> snap) {
   return items;
 }
 
+Future<List<Alert>> _readBoundedAlertDocs(
+  Query<Map<String, dynamic>> query, {
+  required Duration timeout,
+  GetOptions? options,
+}) async {
+  final docs = <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+  QueryDocumentSnapshot<Map<String, dynamic>>? cursor;
+  while (true) {
+    final batchQuery = cursor == null ? query : query.startAfterDocument(cursor);
+    final future = options == null ? batchQuery.get() : batchQuery.get(options);
+    final snap = await future.timeout(timeout);
+    if (snap.docs.isEmpty) break;
+    final last = snap.docs.last;
+    if (cursor != null && last.id == cursor.id) break;
+    docs.addAll(snap.docs);
+    if (snap.docs.length < newsArchiveMaxReadLimit) break;
+    cursor = last;
+  }
+  return _parseAlertDocs(docs);
+}
+
 Future<NewsArchivePage> _readArchiveCacheOrSeed(
   FirestoreRepository repo,
   Query<Map<String, dynamic>> query, {
   required int limit,
 }) async {
   try {
-    final cached = await query
-        .get(const GetOptions(source: Source.cache))
-        .timeout(FirestoreRepository.customCacheRead);
-    final items = _parseAlertDocs(cached);
+    final items = await _readBoundedAlertDocs(
+      query,
+      timeout: FirestoreRepository.customCacheRead,
+      options: const GetOptions(source: Source.cache),
+    );
     if (items.isNotEmpty) {
       return _sliceNewsArchive(items, limit: limit);
     }
@@ -140,8 +164,9 @@ Future<NewsArchivePage> _firestoreNewsArchivePage(
     return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: pageSize);
   }
   // Equality-only bounded public query (no orderBy('updatedAt')): requires zero
-  // composite indexes, caps feast-day read bursts, includes seeded alerts that
-  // omit updatedAt, and sorts newest-first before slicing.
+  // composite indexes, caps each Firestore read to newsArchiveMaxReadLimit via
+  // startAfterDocument batches, includes legacy alerts without updatedAt, and
+  // sorts the complete eligible archive newest-first before slicing.
   final query = publicContentQuery(
     repo.db.collection('alerts'),
     'alerts',
@@ -154,8 +179,8 @@ Future<NewsArchivePage> _firestoreNewsArchivePage(
     return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: pageSize);
   }
   try {
-    final snap = await query.get().timeout(FirestoreRepository.streamWatchdogTimeout);
-    return _sliceNewsArchive(_parseAlertDocs(snap), limit: pageSize);
+    final items = await _readBoundedAlertDocs(query, timeout: FirestoreRepository.streamWatchdogTimeout);
+    return _sliceNewsArchive(items, limit: pageSize);
   } catch (e) {
     if (!isNewsConnectivityError(e) && repo.isOffline?.call() != true) rethrow;
     return _readArchiveCacheOrSeed(repo, query, limit: pageSize);
