@@ -843,6 +843,45 @@ void _registerCairoBoundsAndValidatorTests() {
         (true, true, 5, true),
       );
     });
+
+    test('reconcileRestoredSeasonDrafts restores legacy detached docIds and leaves new or shifted rows detached', () {
+      final initial = [
+        for (var i = 0; i < 3; i++)
+          SeasonPrayerDraft(
+            uid: 'doc_l${i + 1}',
+            docId: 'l${i + 1}',
+            nameAr: 'صلاة ${i + 1}',
+            date: CairoTime.at(2027, 4, 25 + i),
+            start: '18:00',
+            order: (i + 1) * 10,
+          ),
+      ];
+      final legacyDetached = detachSeasonDrafts(initial);
+      final reconciled = reconcileRestoredSeasonDrafts(legacyDetached, initial);
+      expect(
+        (hasSeasonProgramChanges(initial, reconciled), reconciled.map((d) => d.docId).join(','), reconciled.map((d) => d.uid).join(',')),
+        (false, 'l1,l2,l3', 'doc_l1,doc_l2,doc_l3'),
+      );
+
+      final editedAndAdded = [
+        legacyDetached[0],
+        legacyDetached[1].withPatch(const SeasonPrayerPatch(start: '19:30')),
+        legacyDetached[2],
+        SeasonPrayerDraft(uid: 'add_1', nameAr: 'جديدة', date: CairoTime.at(2027, 4, 28), start: '20:00', order: 40),
+      ];
+      final reconciledEdits = reconcileRestoredSeasonDrafts(editedAndAdded, initial);
+      final plan = buildSeasonProgramBatch(
+        SeasonProgramBatchRequest(initial: initial, current: reconciledEdits, seasonKey: 'holy_week', idPrefix: 'sp_rec'),
+      );
+      expect(
+        (
+          plan.updates.keys.map((k) => '${k.$1}/${k.$2}').join(','),
+          plan.updates[('liturgies', 'l2')]?['start'],
+          reconcileRestoredSeasonDrafts(legacyDetached, const []).every((d) => d.docId == null),
+        ),
+        ('liturgies/l2,liturgies/sp_rec_3', '19:30', true),
+      );
+    });
   });
 }
 

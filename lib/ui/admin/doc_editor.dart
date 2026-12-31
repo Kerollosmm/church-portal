@@ -627,18 +627,28 @@ class DocEditorState extends State<DocEditor> {
     };
   }
 
+  void _restoreSeasonProgramDrafts(Object? rawDrafts, {Object? manualEdit}) {
+    if (rawDrafts is! List) return;
+    _wsProgramError = null;
+    if (isNew && !_persisted && manualEdit == false) return;
+    final restored = [
+      for (final item in rawDrafts)
+        if (item is Map) SeasonPrayerDraft.fromDraftMap(Map<String, dynamic>.from(item)),
+    ];
+    _wsProgramDrafts = isNew && !_persisted
+        ? reconcileRestoredSeasonDrafts(restored, _wsProgramInitial)
+        : restored;
+  }
+
   void _applyRestoredSeasonWorkspace(Map<String, dynamic>? ws) {
     if (!_isSeasonWorkspace || ws == null) return;
     _initializing = true;
     try {
-      final rawDrafts = ws['programDrafts'];
-      if (rawDrafts is List) {
-        _wsProgramDrafts = [
-          for (final item in rawDrafts)
-            if (item is Map) SeasonPrayerDraft.fromDraftMap(Map<String, dynamic>.from(item)),
-        ];
-        _wsProgramError = null;
+      final manualEdit = ws['programManualEdit'];
+      if (manualEdit is bool) {
+        _wsProgramManualEdit = manualEdit;
       }
+      _restoreSeasonProgramDrafts(ws['programDrafts'], manualEdit: manualEdit);
       final rawOptions = ws['options'];
       if (rawOptions is List) {
         _wsOptions = {
@@ -652,10 +662,6 @@ class DocEditorState extends State<DocEditor> {
         _wsCustomized
           ..clear()
           ..addAll(rawCustomized.whereType<String>().where(PresetOption.all.contains));
-      }
-      final manualEdit = ws['programManualEdit'];
-      if (manualEdit is bool) {
-        _wsProgramManualEdit = manualEdit;
       }
       final liveUrl = ws['liveUrl'];
       if (liveUrl is String) {
@@ -746,7 +752,7 @@ class DocEditorState extends State<DocEditor> {
     if (_isSeasonWorkspace) {
       _wsInitialOptions = wsInitialOptionsBefore;
       _wsInitialLiveUrl = wsInitialLiveUrlBefore;
-      if (draft.workspace?['programDrafts'] is List) {
+      if ((!isNew || _persisted) && draft.workspace?['programDrafts'] is List) {
         _wsProgramInitial = wsProgramInitialBefore;
       }
       _applyRestoredSeasonWorkspace(draft.workspace);
