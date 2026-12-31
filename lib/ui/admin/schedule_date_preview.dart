@@ -116,6 +116,7 @@ class ScheduleDatePreviewSheet extends StatefulWidget {
   final List<Season> seasons;
   final FeatureSettings features;
   final DateTime? initialDate;
+  final DateTime? initialInstant;
   final DateTime? now;
 
   const ScheduleDatePreviewSheet({
@@ -124,6 +125,7 @@ class ScheduleDatePreviewSheet extends StatefulWidget {
     required this.seasons,
     this.features = const FeatureSettings(),
     this.initialDate,
+    this.initialInstant,
     this.now,
   });
 
@@ -134,6 +136,7 @@ class ScheduleDatePreviewSheet extends StatefulWidget {
 class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
   late DateTime _day;
   late TimeOfDay _time;
+  DateTime? _exactInstant;
   bool _includeInactive = false;
 
   // Cached per (liturgies, seasons, includeInactive) so date/time switches reuse one ScheduleIndex.
@@ -143,9 +146,10 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
   List<Season>? _previewSeasons;
   ScheduleIndex? _scheduleIndex;
 
-  // Memoized _PreviewData per (_day, _time, _includeInactive, liturgies, seasons, features).
+  // Memoized _PreviewData per (_day, _time, _exactInstant, _includeInactive, liturgies, seasons, features).
   DateTime? _memoDay;
   TimeOfDay? _memoTime;
+  DateTime? _memoExactInstant;
   bool? _memoIncludeInactive;
   List<Liturgy>? _memoLiturgies;
   List<Season>? _memoSeasons;
@@ -157,12 +161,19 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     super.initState();
     registerAdminStrings();
     final cairoNow = widget.now != null ? CairoTime.fromInstant(widget.now!) : CairoTime.now();
-    _day = widget.initialDate != null
-        ? CairoTime.calendarDate(widget.initialDate!)
-        : DateTime(cairoNow.year, cairoNow.month, cairoNow.day);
-    // The simulated clock starts at the caller's moment (tests) or Cairo now,
-    // so «يُقام الآن» is right on the first frame.
-    _time = TimeOfDay(hour: cairoNow.hour, minute: cairoNow.minute);
+    if (widget.initialInstant != null) {
+      final initial = CairoTime.fromInstant(widget.initialInstant!);
+      _exactInstant = initial;
+      _day = DateTime(initial.year, initial.month, initial.day);
+      _time = TimeOfDay(hour: initial.hour, minute: initial.minute);
+    } else {
+      _day = widget.initialDate != null
+          ? CairoTime.calendarDate(widget.initialDate!)
+          : DateTime(cairoNow.year, cairoNow.month, cairoNow.day);
+      // The simulated clock starts at the caller's moment (tests) or Cairo now,
+      // so «يُقام الآن» is right on the first frame.
+      _time = TimeOfDay(hour: cairoNow.hour, minute: cairoNow.minute);
+    }
   }
 
   ScheduleIndex _ensureScheduleIndex() {
@@ -187,6 +198,7 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     if (cached != null &&
         _memoDay == _day &&
         _memoTime == _time &&
+        _memoExactInstant == _exactInstant &&
         _memoIncludeInactive == _includeInactive &&
         identical(_memoLiturgies, widget.liturgies) &&
         identical(_memoSeasons, widget.seasons) &&
@@ -195,7 +207,7 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     }
     final idx = _ensureScheduleIndex();
     final dayStart = CairoTime.at(_day.year, _day.month, _day.day);
-    final simInstant = CairoTime.at(_day.year, _day.month, _day.day, _time.hour * 60 + _time.minute);
+    final simInstant = _exactInstant ?? CairoTime.at(_day.year, _day.month, _day.day, _time.hour * 60 + _time.minute);
     final source = ScheduleSource(
       liturgies: widget.liturgies,
       seasons: _previewSeasons!,
@@ -230,6 +242,7 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     );
     _memoDay = _day;
     _memoTime = _time;
+    _memoExactInstant = _exactInstant;
     _memoIncludeInactive = _includeInactive;
     _memoLiturgies = widget.liturgies;
     _memoSeasons = widget.seasons;
@@ -280,7 +293,12 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
       firstDate: DateTime(_day.year - 2),
       lastDate: DateTime(_day.year + 3),
     );
-    if (picked != null && mounted) setState(() => _day = DateTime(picked.year, picked.month, picked.day));
+    if (picked != null && mounted) {
+      setState(() {
+        _day = DateTime(picked.year, picked.month, picked.day);
+        _exactInstant = null;
+      });
+    }
   }
 
   Future<void> _pickTime() async {
@@ -292,10 +310,18 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
         child: child!,
       ),
     );
-    if (picked != null && mounted) setState(() => _time = picked);
+    if (picked != null && mounted) {
+      setState(() {
+        _time = picked;
+        _exactInstant = null;
+      });
+    }
   }
 
-  void _setQuickTime(int minutes) => setState(() => _time = TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60));
+  void _setQuickTime(int minutes) => setState(() {
+        _time = TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60);
+        _exactInstant = null;
+      });
 
   void _toggleInactive(bool value) => setState(() => _includeInactive = value);
 
