@@ -856,6 +856,26 @@ final readingsPrefetchIdleGateProvider = Provider<Future<void> Function()>(
   (ref) => () => ContentReady.whenIdlePriority(IdlePriority.background),
 );
 
+void _refreshSynaxariumIfEmpty(Ref ref, DateTime today) {
+  if (!ref.mounted || !ref.exists(synaxariumProvider)) return;
+  final state = ref.read(synaxariumProvider);
+  if (!state.isLoading) {
+    if (state.value?.dayOf(today) == null) ref.invalidate(synaxariumProvider);
+    return;
+  }
+  void recheckAfterSettle() {
+    if (!ref.mounted || !ref.exists(synaxariumProvider)) return;
+    final latest = ref.read(synaxariumProvider);
+    if (!latest.isLoading && latest.value?.dayOf(today) == null) {
+      ref.invalidate(synaxariumProvider);
+    }
+  }
+
+  unawaited(
+    ref.read(synaxariumProvider.future).then((_) => recheckAfterSettle(), onError: (_, _) => recheckAfterSettle()),
+  );
+}
+
 /// Bounded once-per-Cairo-day 7-day foreground readings prefetch on web, iOS,
 /// and Android after [ContentReady.whenIdle] when online (ADR-168, ADR-201).
 final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
@@ -876,7 +896,7 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
       await ref.read(readings_providers.readingsStoreProvider).prefetchForegroundWindow(todayCairo: today);
   if (!ref.mounted) return prefetched;
   try {
-    await loadSynaxariumData(
+    final warmed = await loadSynaxariumData(
       date: today,
       allowFirestoreFallback: true,
       isOffline: () {
@@ -886,6 +906,9 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
       now: () => today,
       isMounted: () => ref.mounted,
     );
+    if (warmed.dayOf(today) != null) {
+      _refreshSynaxariumIfEmpty(ref, today);
+    }
   } catch (_) {
     // Best-effort: never fail Katameros prefetch if Synaxarium warming fails.
   }
@@ -898,11 +921,27 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
 final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
   final isLive = ref.watch(repositoryProvider).isLive;
   final date = ref.watch(liturgicalDayProvider.select((d) => d.date));
+  var lastKnownOnline = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
+  var resolved = SynaxariumData.empty;
+  var hasResolved = false;
+  var reconnectedWhilePending = false;
+  ref.listen<AsyncValue<bool>>(connectivityProvider, (_, next) {
+    if (!next.hasValue) return;
+    final wasOnline = lastKnownOnline;
+    final isNowOnline = next.requireValue;
+    lastKnownOnline = isNowOnline;
+    if (!isNowOnline || wasOnline) return;
+    if (!hasResolved) {
+      reconnectedWhilePending = true;
+    } else if (resolved.dayOf(date) == null) {
+      ref.invalidateSelf();
+    }
+  });
   if (ContentReady.isWeb) {
     await ContentReady.whenIdlePriority(IdlePriority.background);
   }
   if (!ref.mounted) return SynaxariumData.empty;
-  return loadSynaxariumData(
+  final data = await loadSynaxariumData(
     date: date,
     allowFirestoreFallback: isLive,
     isOffline: () {
@@ -912,6 +951,14 @@ final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
     now: () => ref.read(cairoDateProvider),
     isMounted: () => ref.mounted,
   );
+  resolved = data;
+  hasResolved = true;
+  if (reconnectedWhilePending && data.dayOf(date) == null && ref.mounted) {
+    Future<void>.microtask(() {
+      if (ref.mounted) ref.invalidateSelf();
+    });
+  }
+  return data;
 });
 
 /// The home page's top event (church event > today's programme service >
