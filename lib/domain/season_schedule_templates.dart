@@ -284,6 +284,27 @@ List<SeasonPrayerDraft> detachSeasonDrafts(List<SeasonPrayerDraft> drafts) => [
         ),
     ];
 
+/// Returns the most recent seasonal cluster of dated drafts (plus all undated
+/// drafts) so rebasing a brand-new season across multiple historical years only
+/// copies from the latest prior occurrence while keeping cross-year seasons
+/// such as Kiahk (Dec–Jan) intact.
+List<SeasonPrayerDraft> latestSeasonProgramDrafts(List<SeasonPrayerDraft> drafts) {
+  final datedDays = [for (final d in drafts) if (d.date != null) _cairoDay(d.date!)];
+  if (datedDays.length < 2) return drafts;
+  datedDays.sort();
+  var clusterStart = datedDays.first;
+  for (var i = 1; i < datedDays.length; i++) {
+    if (_calendarDayDiff(datedDays[i - 1], datedDays[i]) > 120) {
+      clusterStart = datedDays[i];
+    }
+  }
+  if (clusterStart == datedDays.first) return drafts;
+  return [
+    for (final d in drafts)
+      if (d.date == null || !_cairoDay(d.date!).isBefore(clusterStart)) d,
+  ];
+}
+
 /// Rebases auto-populated seasonal drafts into [window] whenever any dated item
 /// falls outside the current season's `[startsAt, endsAt]` range (or outside
 /// [SeasonDateWindow.fallbackAnchor]'s year before dates are entered).
@@ -304,6 +325,20 @@ List<SeasonPrayerDraft> detachSeasonDrafts(List<SeasonPrayerDraft> drafts) => [
   final firstDay = days.first;
   final anchor = _rebaseAnchor(window, endDay, _calendarDayDiff(firstDay, days.last));
   return (items: [for (final it in drafts) _rebaseSingleDraft(it, firstDay, anchor, endDay)], rebased: true);
+}
+
+/// Whether [d] belongs to the season's Cairo `[startsAt, endsAt)` date window.
+///
+/// Undated drafts (`d.date == null`) are always included. Dated drafts are
+/// compared by Cairo calendar day using [inclusiveSeasonEndDate] semantics for
+/// `endsAt`, leaving any null bound unbounded.
+bool isSeasonDraftInWindow(SeasonPrayerDraft d, DateTime? startsAt, DateTime? endsAt) {
+  final date = d.date;
+  if (date == null) return true;
+  final day = _cairoDay(date);
+  if (startsAt != null && day.isBefore(_cairoDay(startsAt))) return false;
+  if (endsAt != null && day.isAfter(_cairoInclusiveEndDay(endsAt))) return false;
+  return true;
 }
 
 bool _draftInSeasonWindow(SeasonPrayerDraft it, DateTime? startsAt, DateTime? endsAt) {

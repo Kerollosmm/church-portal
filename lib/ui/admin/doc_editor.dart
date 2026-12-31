@@ -1101,22 +1101,27 @@ class DocEditorState extends State<DocEditor> {
       _wsProgramError = null;
       return;
     }
+    final draft = _draftSeason(collect());
     final committed = _wsCommittedPrograms[trimmed];
-    final loaded = committed != null
+    final allForKey = committed != null
         ? List<SeasonPrayerDraft>.of(committed)
         : ([
             for (final d in widget.linkedServices)
               if (!isSoftDeleted(d.data) && d.data['seasonKey'] == trimmed) SeasonPrayerDraft.fromDoc(d.id, d.data),
           ]..sort((a, b) => a.order.compareTo(b.order)));
-    if (isNew && !_persisted && loaded.isNotEmpty) {
-      final draft = _draftSeason(collect());
-      final res = rebaseSeasonDraftsToWindow(loaded, SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt, fallbackAnchor: _wsNow()));
+    if (isNew && !_persisted && allForKey.isNotEmpty) {
+      final source = latestSeasonProgramDrafts(allForKey);
+      final res = rebaseSeasonDraftsToWindow(source, SeasonDateWindow(startsAt: draft.startsAt, endsAt: draft.endsAt, fallbackAnchor: _wsNow()));
       _wsProgramInitial = const [];
       _wsProgramDrafts = res.rebased ? List.of(res.items) : detachSeasonDrafts(res.items);
       _wsProgramAutoUnrebased = !res.rebased;
       _wsProgramError = null;
       return;
     }
+    final loaded = [
+      for (final d in allForKey)
+        if (isSeasonDraftInWindow(d, draft.startsAt, draft.endsAt)) d,
+    ];
     _wsProgramInitial = loaded;
     _wsProgramDrafts = List.of(loaded);
     _wsProgramAutoUnrebased = false;
@@ -1337,7 +1342,7 @@ class DocEditorState extends State<DocEditor> {
         final latest = collect();
         final latestDraft = _draftSeason(latest);
         final key = latestDraft.key.trim();
-        final seasonItems = _isSeasonWorkspace
+        final rawSeasonItems = _isSeasonWorkspace
             ? _wsProgramDrafts
             : key.isEmpty
                 ? const <SeasonPrayerDraft>[]
@@ -1346,6 +1351,10 @@ class DocEditorState extends State<DocEditor> {
                       if (!isSoftDeleted(d.data) && d.data['seasonKey'] == key)
                         SeasonPrayerDraft.fromDoc(d.id, d.data),
                   ]..sort((a, b) => a.order.compareTo(b.order)));
+        final seasonItems = [
+          for (final item in rawSeasonItems)
+            if (isSeasonDraftInWindow(item, latestDraft.startsAt, latestDraft.endsAt)) item,
+        ];
         final effectiveFeatures = _effectiveFeatures;
         final warnings = adminDocShareWarnings(
           context,

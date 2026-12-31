@@ -660,6 +660,62 @@ void main() {
         longCheck.encodedLength,
       );
     });
+
+    test('scopes multi-year holy_week drafts to header [startsAt, endsAt) in full-season and upcoming-days modes', () {
+      final hw27Header = SeasonWhatsAppHeader(
+        nameAr: 'أسبوع الآلام 2027',
+        startsAt: CairoTime.at(2027, 4, 24),
+        endsAt: CairoTime.at(2027, 5, 2),
+      );
+      final mixedDrafts = [
+        SeasonPrayerDraft(uid: 'hw26_palm', nameAr: 'أحد الشعانين 2026', date: CairoTime.at(2026, 4, 5), start: '07:00', order: 10),
+        SeasonPrayerDraft(uid: 'hw27_laz', nameAr: 'سبت لعازر 2027', date: CairoTime.at(2027, 4, 24), start: '07:00', order: 20),
+        SeasonPrayerDraft(uid: 'hw27_easter', nameAr: 'قداس عيد القيامة 2027', date: CairoTime.at(2027, 5, 1), start: '19:00', order: 30),
+        SeasonPrayerDraft(uid: 'hw27_after', nameAr: 'شم النسيم خارج النافذة', date: CairoTime.at(2027, 5, 2), start: '08:00', order: 40),
+        const SeasonPrayerDraft(uid: 'hw_undated', nameAr: 'تسبحة البصخة الأسبوعية', weekday: 6, start: '18:00', order: 50),
+      ];
+
+      final fullMsg = formatSeasonProgramWhatsAppMessage(
+        header: hw27Header,
+        items: mixedDrafts,
+        features: const FeatureSettings(),
+        now: CairoTime.at(2027, 4, 24),
+      );
+      expect(
+        fullMsg,
+        allOf(
+          contains('سبت لعازر 2027'),
+          contains('قداس عيد القيامة 2027'),
+          contains('تسبحة البصخة الأسبوعية'),
+          isNot(contains('أحد الشعانين 2026')),
+          isNot(contains('شم النسيم خارج النافذة')),
+        ),
+      );
+
+      final upcomingMsg = formatSeasonProgramWhatsAppMessage(
+        header: hw27Header,
+        items: mixedDrafts,
+        features: const FeatureSettings(),
+        upcomingDays: 3,
+        now: CairoTime.at(2027, 4, 24),
+      );
+      expect(
+        upcomingMsg,
+        allOf(
+          contains('سبت لعازر 2027'),
+          contains('تسبحة البصخة الأسبوعية'),
+          isNot(contains('أحد الشعانين 2026')),
+          isNot(contains('قداس عيد القيامة 2027')),
+        ),
+      );
+
+      // Unbounded season (null startsAt and endsAt) preserves all visible drafts.
+      final unbounded = selectSeasonProgramDrafts(
+        mixedDrafts,
+        window: const SeasonDateWindow(),
+      );
+      expect(unbounded.map((d) => d.uid).toList(), hasLength(5));
+    });
   });
 
   group('adminFreshnessOf & sectionFreshnessOf', () {
