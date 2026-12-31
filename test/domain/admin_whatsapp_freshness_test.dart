@@ -799,6 +799,59 @@ void main() {
         expect([afterOmitted, afterExplicit], [['jan7'], ['jan7']]);
       });
     });
+
+    test('selectSeasonProgramDrafts & formatSeasonProgramWhatsAppMessage suppress sample drafts when visible real drafts exist (ADR-045)', () {
+      final header = SeasonWhatsAppHeader(
+        nameAr: 'أسبوع الآلام 2027',
+        startsAt: CairoTime.at(2027, 4, 24),
+        endsAt: CairoTime.at(2027, 5, 2),
+      );
+      final mixed = [
+        const SeasonPrayerDraft(uid: 's1', nameAr: 'بصخة تجريبية', weekday: 6, start: '18:00', end: '21:00', sample: true, order: 10),
+        SeasonPrayerDraft(uid: 'r1', nameAr: 'قداس عيد القيامة الحقيقي', date: CairoTime.at(2027, 5, 1), start: '19:00', end: '23:00', order: 20),
+      ];
+      final fullMsg = formatSeasonProgramWhatsAppMessage(
+        header: header,
+        items: mixed,
+        features: const FeatureSettings(),
+        now: CairoTime.at(2027, 4, 24),
+      );
+      final upcomingOnly = selectSeasonProgramDrafts(
+        mixed,
+        upcomingDays: 3,
+        now: CairoTime.at(2027, 4, 24),
+        window: SeasonDateWindow(startsAt: header.startsAt, endsAt: header.endsAt),
+      );
+      expect(
+        fullMsg,
+        allOf(contains('قداس عيد القيامة الحقيقي'), isNot(contains('بصخة تجريبية'))),
+      );
+      expect(upcomingOnly, isEmpty);
+    });
+
+    test('selectSeasonProgramDrafts keeps sample drafts when no visible in-window real drafts exist', () {
+      final window = SeasonDateWindow(startsAt: CairoTime.at(2027, 4, 24), endsAt: CairoTime.at(2027, 5, 2));
+      const sampleDraft = SeasonPrayerDraft(uid: 's1', nameAr: 'بصخة تجريبية', weekday: 6, start: '18:00', sample: true, order: 10);
+      final hiddenReal = SeasonPrayerDraft(uid: 'r_hid', nameAr: 'قداس مخفي', date: CairoTime.at(2027, 4, 24), start: '07:00', visible: false, order: 20);
+      final priorYearReal = SeasonPrayerDraft(uid: 'r_old', nameAr: 'قداس العام الماضي', date: CairoTime.at(2026, 4, 5), start: '07:00', order: 30);
+
+      final samplesOnly = selectSeasonProgramDrafts([sampleDraft], window: window);
+      final withHiddenReal = selectSeasonProgramDrafts([sampleDraft, hiddenReal], window: window);
+      final withOutOfWindowReal = selectSeasonProgramDrafts([sampleDraft, priorYearReal], window: window);
+
+      expect(
+        [
+          samplesOnly.map((d) => d.uid).toList(),
+          withHiddenReal.map((d) => d.uid).toList(),
+          withOutOfWindowReal.map((d) => d.uid).toList(),
+        ],
+        [
+          ['s1'],
+          ['s1'],
+          ['s1'],
+        ],
+      );
+    });
   });
 
   group('adminFreshnessOf & sectionFreshnessOf', () {

@@ -1311,11 +1311,21 @@ class DocEditorState extends State<DocEditor> {
     }
     final keyChanged = _persisted && trimmed != '${_initialValues['key'] ?? ''}'.trim();
     final programIds = {for (final p in [..._wsProgramInitial, ..._wsProgramDrafts]) if (p.docId != null) p.docId!};
+    final sampleIds = {for (final s in widget.linkedServices) if (s.data['sample'] == true) s.id};
     bool replacedByDraft(AdminDoc d) =>
         d.data['seasonKey'] == trimmed && (!keyChanged || _isRekeyKeepBound || programIds.contains(d.id));
     return [
       for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && !replacedByDraft(d)) d,
-      for (var i = 0; i < _wsProgramDrafts.length; i++) AdminDoc(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, _wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: trimmed, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null))),
+      for (var i = 0; i < _wsProgramDrafts.length; i++)
+        AdminDoc(
+          _wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid,
+          {
+            ..._wsProgramDrafts[i].toFirestoreMap(
+              SeasonWriteContext(seasonKey: trimmed, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null),
+            ),
+            if (_wsProgramDrafts[i].sample || sampleIds.contains(_wsProgramDrafts[i].docId)) 'sample': true,
+          },
+        ),
     ];
   }
 

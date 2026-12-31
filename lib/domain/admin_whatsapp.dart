@@ -319,11 +319,16 @@ int _compareSeasonDrafts((int, SeasonPrayerDraft) a, (int, SeasonPrayerDraft) b)
   return orderCmp != 0 ? orderCmp : a.$1.compareTo(b.$1);
 }
 
-/// Filters hidden entries (`visible == false`), optionally restricts dated
-/// entries to [window] (`[startsAt, endsAt)` in Cairo time) and/or to
-/// [upcomingDays] starting on [now]'s Cairo calendar date (`1` = today,
-/// `3` = today + next 2 days, `7` = next 7 days), and orders entries
-/// chronologically by date/weekday and start time.
+bool _hasVisibleRealDraft(List<SeasonPrayerDraft> items, SeasonDateWindow? window) => items.any(
+  (item) => !item.sample && item.visible && (window == null || isSeasonDraftInWindow(item, window.startsAt, window.endsAt)),
+);
+
+/// Filters hidden entries (`visible == false`), suppresses `sample: true`
+/// seed drafts whenever a visible real (non-sample) draft exists in [window]
+/// (ADR-045), optionally restricts dated entries to [window] (`[startsAt, endsAt)`
+/// in Cairo time) and/or to [upcomingDays] starting on [now]'s Cairo calendar
+/// date (`1` = today, `3` = today + next 2 days, `7` = next 7 days), and orders
+/// entries chronologically by date/weekday and start time.
 List<SeasonPrayerDraft> selectSeasonProgramDrafts(
   List<SeasonPrayerDraft> items, {
   int? upcomingDays,
@@ -332,10 +337,11 @@ List<SeasonPrayerDraft> selectSeasonProgramDrafts(
 }) {
   final nowCairo = now == null ? CairoTime.now() : CairoTime.fromInstant(now);
   final todayCairo = DateTime(nowCairo.year, nowCairo.month, nowCairo.day);
+  final suppressSamples = _hasVisibleRealDraft(items, window);
   final indexed = <(int, SeasonPrayerDraft)>[];
   for (var i = 0; i < items.length; i++) {
     final item = items[i];
-    if (!item.visible) continue;
+    if (!item.visible || (suppressSamples && item.sample)) continue;
     if (window != null && !isSeasonDraftInWindow(item, window.startsAt, window.endsAt)) {
       continue;
     }
