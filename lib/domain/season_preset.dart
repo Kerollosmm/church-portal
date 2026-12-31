@@ -749,12 +749,16 @@ enum SeasonRevertPresetAction { none, clear, resync }
 class SeasonRevertPresetContext {
   final SeasonPreset? existingPreset;
   final String? seasonTheme;
+  final String? previousSeasonTheme;
+  final String? storedTheme;
   final Map<String, bool> sections;
   final DateTime? storedLiveEndsAt;
 
   const SeasonRevertPresetContext({
     this.existingPreset,
     this.seasonTheme,
+    this.previousSeasonTheme,
+    this.storedTheme,
     this.sections = const {},
     this.storedLiveEndsAt,
   });
@@ -814,6 +818,19 @@ bool _presetUnchanged(SeasonPreset a, SeasonPreset b) =>
     _samePresetInstant(a.stagedLiveEndsAt, b.stagedLiveEndsAt) &&
     _sameOptionList(a.options, b.options);
 
+String? _legacyThemeWrite(SeasonPreset p, Season revertedSeason, SeasonRevertPresetContext ctx) {
+  if (p.isStaged || !p.has(PresetOption.theme)) return null;
+  final nextTheme = ctx.seasonTheme;
+  if (nextTheme == null || nextTheme.isEmpty) {
+    final prevTheme = p.prevString(PresetPrev.theme);
+    return prevTheme.isEmpty ? 'goldenHour' : prevTheme;
+  }
+  if (p.seasonKey == revertedSeason.key) return null;
+  if (ctx.storedTheme == null || ctx.previousSeasonTheme == null) return null;
+  if (ctx.storedTheme != ctx.previousSeasonTheme || ctx.storedTheme == nextTheme) return null;
+  return nextTheme;
+}
+
 /// Plans the `settings/features` update to commit atomically when reverting
 /// `seasons/{id}` to [revertedSeason].
 ///
@@ -821,8 +838,10 @@ bool _presetUnchanged(SeasonPreset a, SeasonPreset b) =>
 /// - Inactive reverted season → clears the owning preset (staged: `seasonPreset: null`;
 ///   legacy: full `planRestore` feature restoration).
 /// - Active reverted season → syncs `startsAt`, `endsAt` (with shortened-live-end
-///   pull-in), `seasonKey`, theme availability, and `replacesRegular`. If removing
-///   options leaves no active preset options, clears `seasonPreset` instead.
+///   pull-in), `seasonKey`, theme availability (updating a legacy preset's stored
+///   `theme` when the key changes and the stored theme was not manually overridden),
+///   and `replacesRegular`. If removing options leaves no active preset options,
+///   clears `seasonPreset` instead.
 SeasonRevertPresetPlan planSeasonRevertPresetSync(Season revertedSeason, SeasonRevertPresetContext ctx) {
   final p = ctx.existingPreset;
   if (p == null || p.seasonId != revertedSeason.id) {
@@ -834,10 +853,11 @@ SeasonRevertPresetPlan planSeasonRevertPresetSync(Season revertedSeason, SeasonR
       featuresWrites: _clearPresetFeatures(p, ctx.sections),
     );
   }
+  final hasSeasonTheme = ctx.seasonTheme != null && ctx.seasonTheme!.isNotEmpty;
   final nextOptions = _alignRevertOptions(
     p.options,
     replacesRegular: revertedSeason.replacesRegular,
-    hasSeasonTheme: ctx.seasonTheme != null,
+    hasSeasonTheme: hasSeasonTheme,
   );
   if (nextOptions.isEmpty) {
     return SeasonRevertPresetPlan(
@@ -864,19 +884,16 @@ SeasonRevertPresetPlan planSeasonRevertPresetSync(Season revertedSeason, SeasonR
     stagedLiveUrl: afterDates.stagedLiveUrl,
     stagedLiveEndsAt: afterDates.stagedLiveEndsAt,
   );
-  final restoreLegacyTheme = !p.isStaged && p.has(PresetOption.theme) && !nextOptions.contains(PresetOption.theme);
+  final legacyThemeWrite = _legacyThemeWrite(p, revertedSeason, ctx);
   final pulledLiveEnd = dateSynced.features.containsKey('liveEndsAt');
-  if (!restoreLegacyTheme && !pulledLiveEnd && _presetUnchanged(p, synced)) {
+  if (legacyThemeWrite == null && !pulledLiveEnd && _presetUnchanged(p, synced)) {
     return const SeasonRevertPresetPlan(action: SeasonRevertPresetAction.none);
   }
   final writes = <String, dynamic>{
     ...dateSynced.features,
     'seasonPreset': synced.toMap(),
+    'theme': ?legacyThemeWrite,
   };
-  if (restoreLegacyTheme) {
-    final prevTheme = p.prevString(PresetPrev.theme);
-    writes['theme'] = prevTheme.isEmpty ? 'goldenHour' : prevTheme;
-  }
   return SeasonRevertPresetPlan(
     action: SeasonRevertPresetAction.resync,
     featuresWrites: writes,

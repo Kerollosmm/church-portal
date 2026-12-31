@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
@@ -15,9 +17,23 @@ import 'admin/admin_test_helpers.dart';
 
 class _SeasonRevertBackend extends TestAdminBackend {
   final Map<String, AdminRevision> revisions;
+  final StreamController<AdminDoc?> _featuresCtrl = StreamController<AdminDoc?>.broadcast();
   bool staleDoc = false;
+  Map<String, dynamic>? concurrentFeaturesAfterPlan;
 
   _SeasonRevertBackend({super.initialDocs, required this.revisions});
+
+  @override
+  Stream<AdminDoc?> watchDoc(String path) {
+    if (path != 'settings/features') return super.watchDoc(path);
+    scheduleMicrotask(() {
+      if (!_featuresCtrl.isClosed) {
+        final cur = docs[path];
+        _featuresCtrl.add(cur == null ? null : AdminDoc('features', Map<String, dynamic>.from(cur)));
+      }
+    });
+    return _featuresCtrl.stream;
+  }
 
   @override
   Future<AdminRevision?> getRevision(String collection, String docId) async =>
@@ -41,7 +57,16 @@ class _SeasonRevertBackend extends TestAdminBackend {
   @override
   Future<void> saveDoc(String path, Map<String, dynamic> data) async {
     docs[path] = applyRevisionWriteChunk(docs[path] ?? const {}, data);
+    if (path == 'settings/features' && concurrentFeaturesAfterPlan != null) {
+      final newer = Map<String, dynamic>.from(concurrentFeaturesAfterPlan!);
+      concurrentFeaturesAfterPlan = null;
+      docs[path] = newer;
+      _featuresCtrl.add(AdminDoc('features', newer));
+      await Future<void>.microtask(() {});
+    }
   }
+
+  void dispose() => _featuresCtrl.close();
 }
 
 class _RevertFixture {
@@ -101,6 +126,7 @@ Widget _rtlAdminApp(Widget child) {
 }
 
 Future<void> _pumpSeasonEditor(WidgetTester tester, _RevertFixture fx) async {
+  addTearDown(fx.repo.dispose);
   await tester.binding.setSurfaceSize(const Size(1280, 900));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
@@ -293,6 +319,67 @@ Future<void> _testStaleRevertNoChange(WidgetTester tester) async {
   );
 }
 
+Future<void> _testPostPlanFeaturesPreserved(WidgetTester tester) async {
+  final shorterEnd = DateTime.utc(2027, 4, 30, 22, 0);
+  final fx = _buildFixture(
+    preset: SeasonPreset(
+      seasonId: 'hw',
+      seasonKey: 'holy_week',
+      startsAt: _start,
+      endsAt: _end,
+      options: const [PresetOption.replaceRegular, PresetOption.live],
+      isStaged: true,
+      stagedLiveUrl: 'https://youtube.com/live/old',
+      stagedLiveEndsAt: _end,
+    ),
+    previous: {'endsAt': shorterEnd},
+  );
+  fx.repo.concurrentFeaturesAfterPlan = {
+    'seasonPreset': SeasonPreset(
+      seasonId: 'hw',
+      seasonKey: 'holy_week',
+      startsAt: _start,
+      endsAt: shorterEnd,
+      options: const [PresetOption.replaceRegular, PresetOption.live],
+      isStaged: true,
+      stagedLiveUrl: 'https://youtube.com/live/newer-admin',
+      stagedLiveEndsAt: shorterEnd,
+    ).toMap(),
+  };
+  await _pumpSeasonEditor(tester, fx);
+  await _openRevertDialog(tester);
+  await _confirmRevert(tester);
+
+  final liveField = tester.widget<TextField>(find.byKey(const Key('ws-live-url')));
+  expect(liveField.controller?.text, 'https://youtube.com/live/newer-admin');
+}
+
+Future<void> _testLegacyKeyChangeSyncsTheme(WidgetTester tester) async {
+  final fx = _buildFixture(
+    preset: SeasonPreset(
+      seasonId: 'hw',
+      seasonKey: 'holy_week',
+      startsAt: _start,
+      endsAt: _end,
+      options: const [PresetOption.hideMeetings, PresetOption.theme],
+      previous: const {PresetPrev.meetings: true, PresetPrev.theme: 'goldenHour'},
+      isStaged: false,
+    ),
+    extraFeatures: {
+      'sections': {Sections.meetings: false},
+      'theme': 'holyWeek',
+    },
+    previous: {'key': 'pascha'},
+  );
+  await _pumpSeasonEditor(tester, fx);
+  await _openRevertDialog(tester);
+  await _confirmRevert(tester);
+
+  final saved = fx.repo.docs['settings/features']!;
+  final synced = SeasonPreset.fromMap(saved['seasonPreset'])!;
+  expect((saved['theme'], synced.seasonKey, synced.has(PresetOption.theme)), ('resurrection', 'pascha', true));
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
 
@@ -315,5 +402,13 @@ void main() {
   testWidgets(
     'stale revert leaves both seasons/{id} and settings/features unchanged',
     _testStaleRevertNoChange,
+  );
+  testWidgets(
+    'feature snapshot arriving after revert transaction plan is preserved over committed snapshot',
+    _testPostPlanFeaturesPreserved,
+  );
+  testWidgets(
+    'reverting active legacy season key updates stored theme when not manually overridden',
+    _testLegacyKeyChangeSyncsTheme,
   );
 }

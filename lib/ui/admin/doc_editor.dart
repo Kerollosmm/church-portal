@@ -401,6 +401,7 @@ class DocEditorState extends State<DocEditor> {
   StreamSubscription<AdminDoc?>? _remoteSub;
   StreamSubscription<AdminDoc?>? _featuresSub;
   late FeatureSettings _liveFeatures = widget.features;
+  int _featuresEventSeq = 0;
   bool? _lastCanCopyWhatsApp;
   AdminRevision? _revision;
   int _revisionEpoch = 0;
@@ -777,6 +778,7 @@ class DocEditorState extends State<DocEditor> {
   void _bindFeaturesWatch() {
     _featuresSub?.cancel();
     _liveFeatures = widget.features;
+    _featuresEventSeq++;
     _syncPresetBoundaryTimer();
     final repo = widget.repo;
     if (repo == null) return;
@@ -786,6 +788,7 @@ class DocEditorState extends State<DocEditor> {
         final next = FeatureSettings.fromMap(d?.data);
         if (!sameValue(_liveFeatures.toMap(), next.toMap()) ||
             !sameValue(_liveFeatures.seasonPreset?.toMap(), next.seasonPreset?.toMap())) {
+          _featuresEventSeq++;
           setState(() => _liveFeatures = next);
           _syncPresetBoundaryTimer();
         }
@@ -3502,18 +3505,22 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
+  SeasonRevertPresetContext _revertPresetContext(FeatureSettings features, String revertedSeasonKey) {
+    final preset = features.seasonPreset;
+    return SeasonRevertPresetContext(
+      existingPreset: preset,
+      seasonTheme: features.occasions.themeForSeason(revertedSeasonKey),
+      previousSeasonTheme: preset == null ? null : features.occasions.themeForSeason(preset.seasonKey),
+      storedTheme: features.theme,
+      sections: {for (final k in Sections.all) k: features.enabled(k)},
+      storedLiveEndsAt: features.today.liveEndsAt,
+    );
+  }
+
   String? _seasonRevertPresetNote(Map<String, dynamic> revertedDoc, String seasonId) {
     if (widget.def?.name != 'seasons') return null;
     final revertedSeason = Season.fromMap(seasonId, revertedDoc);
-    final plan = planSeasonRevertPresetSync(
-      revertedSeason,
-      SeasonRevertPresetContext(
-        existingPreset: _liveFeatures.seasonPreset,
-        seasonTheme: _liveFeatures.occasions.themeForSeason(revertedSeason.key),
-        sections: {for (final k in Sections.all) k: _liveFeatures.enabled(k)},
-        storedLiveEndsAt: _liveFeatures.today.liveEndsAt,
-      ),
-    );
+    final plan = planSeasonRevertPresetSync(revertedSeason, _revertPresetContext(_liveFeatures, revertedSeason.key));
     return switch (plan.action) {
       SeasonRevertPresetAction.clear => context.tr('revertSeasonPresetClearNote'),
       SeasonRevertPresetAction.resync => context.tr('revertSeasonPresetSyncNote'),
@@ -3532,15 +3539,7 @@ class DocEditorState extends State<DocEditor> {
         final curFeaturesMap = extraDocs['settings/features'];
         final curFeatures = FeatureSettings.fromMap(curFeaturesMap);
         final revertedSeason = Season.fromMap(seasonId, revertedDoc);
-        final plan = planSeasonRevertPresetSync(
-          revertedSeason,
-          SeasonRevertPresetContext(
-            existingPreset: curFeatures.seasonPreset,
-            seasonTheme: curFeatures.occasions.themeForSeason(revertedSeason.key),
-            sections: {for (final k in Sections.all) k: curFeatures.enabled(k)},
-            storedLiveEndsAt: curFeatures.today.liveEndsAt,
-          ),
-        );
+        final plan = planSeasonRevertPresetSync(revertedSeason, _revertPresetContext(curFeatures, revertedSeason.key));
         if (!plan.hasWrites) {
           onCommittedFeatures(null);
           return const <String, Map<String, dynamic>>{};
@@ -3659,6 +3658,7 @@ class DocEditorState extends State<DocEditor> {
       if (chunks.isEmpty) return;
 
       FeatureSettings? committedFeatures;
+      int? plannedFeaturesSeq;
       final result = await repo.revertWithRevision(
         revision: rev,
         docWriteChunks: chunks,
@@ -3675,10 +3675,13 @@ class DocEditorState extends State<DocEditor> {
             savedBy: repo.actor,
           );
         },
-        extraPlan: _buildSeasonRevertExtraPlan(rev.docId, (next) => committedFeatures = next),
+        extraPlan: _buildSeasonRevertExtraPlan(rev.docId, (next) {
+          committedFeatures = next;
+          plannedFeaturesSeq = _featuresEventSeq;
+        }),
       );
       if (!mounted) return;
-      if (committedFeatures != null) {
+      if (committedFeatures != null && _featuresEventSeq == plannedFeaturesSeq) {
         _liveFeatures = committedFeatures!;
         _syncPresetBoundaryTimer();
       }

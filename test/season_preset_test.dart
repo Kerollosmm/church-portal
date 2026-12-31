@@ -1134,6 +1134,79 @@ void main() {
       expect(plan.featuresWrites, const {'seasonPreset': null});
     });
 
+    test('active legacy preset updates stored theme on seasonKey change unless manually overridden', () {
+      final revertedPascha = Season(
+        id: 'hw',
+        key: 'pascha',
+        nameAr: 'الخماسين',
+        nameEn: 'Pentecost',
+        startsAt: sStart,
+        endsAt: sEnd,
+        active: true,
+        replacesRegular: true,
+      );
+      final syncedPlan = planSeasonRevertPresetSync(
+        revertedPascha,
+        SeasonRevertPresetContext(
+          existingPreset: legacyPreset(),
+          seasonTheme: 'resurrection',
+          previousSeasonTheme: 'holyWeek',
+          storedTheme: 'holyWeek',
+        ),
+      );
+      final syncedPreset = SeasonPreset.fromMap(syncedPlan.featuresWrites['seasonPreset'])!;
+      expect(
+        (syncedPlan.action, syncedPlan.featuresWrites['theme'], syncedPreset.seasonKey, syncedPreset.has(PresetOption.theme)),
+        (SeasonRevertPresetAction.resync, 'resurrection', 'pascha', true),
+      );
+
+      final manualOverride = planSeasonRevertPresetSync(
+        revertedPascha,
+        SeasonRevertPresetContext(
+          existingPreset: legacyPreset(),
+          seasonTheme: 'resurrection',
+          previousSeasonTheme: 'holyWeek',
+          storedTheme: 'deepBlue',
+        ),
+      );
+      final unmapped = planSeasonRevertPresetSync(
+        revertedPascha,
+        SeasonRevertPresetContext(
+          existingPreset: legacyPreset(),
+          seasonTheme: null,
+          previousSeasonTheme: 'holyWeek',
+          storedTheme: 'holyWeek',
+        ),
+      );
+      expect(
+        (
+          manualOverride.action,
+          manualOverride.featuresWrites.containsKey('theme'),
+          unmapped.featuresWrites['theme'],
+          SeasonPreset.fromMap(unmapped.featuresWrites['seasonPreset'])!.has(PresetOption.theme),
+        ),
+        (SeasonRevertPresetAction.resync, false, 'goldenHour', false),
+      );
+
+      final stagedKeyChange = planSeasonRevertPresetSync(
+        revertedPascha,
+        SeasonRevertPresetContext(
+          existingPreset: stagedPreset(),
+          seasonTheme: 'resurrection',
+          previousSeasonTheme: 'holyWeek',
+          storedTheme: 'goldenHour',
+        ),
+      );
+      expect(
+        (
+          stagedKeyChange.action,
+          stagedKeyChange.featuresWrites.containsKey('theme'),
+          SeasonPreset.fromMap(stagedKeyChange.featuresWrites['seasonPreset'])!.seasonKey,
+        ),
+        (SeasonRevertPresetAction.resync, false, 'pascha'),
+      );
+    });
+
     test('leaves preset untouched when owned by a different season or already in sync', () {
       final otherOwner = planSeasonRevertPresetSync(
         _holyWeek(active: false),
