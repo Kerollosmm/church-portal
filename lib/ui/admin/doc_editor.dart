@@ -1127,6 +1127,7 @@ class DocEditorState extends State<DocEditor> {
   }
 
   void _rebindSeasonProgramForRekeyKeep({required String oldKey, required String destKey}) {
+    _flushPendingUndoDispose(hideSnack: true);
     final trimmedOld = oldKey.trim();
     final trimmedDest = destKey.trim();
     final destBaseline = _persistedProgramForKey(trimmedDest);
@@ -1141,6 +1142,7 @@ class DocEditorState extends State<DocEditor> {
   }
 
   void _restoreOldProgramForMove(String oldKey) {
+    _flushPendingUndoDispose(hideSnack: true);
     final oldBaseline = _persistedProgramForKey(oldKey);
     final stagedNew = [for (final d in _wsProgramDrafts) if (d.docId == null) d];
     _wsRekeyKeepOldKey = null;
@@ -1149,6 +1151,41 @@ class DocEditorState extends State<DocEditor> {
     _wsProgramDrafts = stagedNew.isEmpty ? List<SeasonPrayerDraft>.of(oldBaseline) : reindexSeasonDrafts([...oldBaseline, ...stagedNew]);
     _wsProgramAutoUnrebased = false;
     _wsProgramError = null;
+    if (stagedNew.isNotEmpty) _wsProgramManualEdit = true;
+  }
+
+  void _revertRekeyKeepToOriginalKey(String originalKey) {
+    _flushPendingUndoDispose(hideSnack: true);
+    final stagedNew = [for (final d in _wsProgramDrafts) if (d.docId == null) d];
+    _wsRekeyKeepOldKey = null;
+    _wsRekeyKeepDestKey = null;
+    _loadSeasonProgramDrafts(originalKey);
+    if (stagedNew.isNotEmpty) {
+      _wsProgramDrafts = reindexSeasonDrafts([..._wsProgramDrafts, ...stagedNew]);
+      _wsProgramManualEdit = true;
+    } else {
+      _wsProgramManualEdit = false;
+    }
+  }
+
+  bool _applySeasonKeyMoveChoice(
+    ({bool moveServices, bool keptOldServices, String oldSeasonKey, String newSeasonKey, List<String> affectedServiceIds}) moveChoice,
+  ) {
+    if (!_isSeasonWorkspace) return false;
+    final trimmedOld = moveChoice.oldSeasonKey.trim();
+    final trimmedNew = moveChoice.newSeasonKey.trim();
+    if (moveChoice.keptOldServices &&
+        (_wsRekeyKeepOldKey != trimmedOld || _wsRekeyKeepDestKey != trimmedNew)) {
+      setState(() => _rebindSeasonProgramForRekeyKeep(oldKey: trimmedOld, destKey: trimmedNew));
+      _scheduleDraftSave();
+      return true;
+    }
+    if (moveChoice.moveServices && _isRekeyKeepBound) {
+      setState(() => _restoreOldProgramForMove(trimmedOld));
+      _scheduleDraftSave();
+      return true;
+    }
+    return false;
   }
 
   void _loadSeasonProgramDrafts(String key) {
@@ -1234,10 +1271,7 @@ class DocEditorState extends State<DocEditor> {
     final trimmed = key.trim();
     if (_wsRekeyKeepOldKey != null) {
       if (trimmed == _wsRekeyKeepOldKey) {
-        _wsRekeyKeepOldKey = null;
-        _wsRekeyKeepDestKey = null;
-        _wsProgramManualEdit = false;
-        _loadSeasonProgramDrafts(trimmed);
+        _revertRekeyKeepToOriginalKey(trimmed);
       } else if (trimmed != _wsRekeyKeepDestKey) {
         _rebindSeasonProgramForRekeyKeep(oldKey: _wsRekeyKeepOldKey!, destKey: trimmed);
       }
@@ -2922,16 +2956,7 @@ class DocEditorState extends State<DocEditor> {
 
     final moveChoice = await _resolveSeasonKeyMoveChoice(data);
     if (moveChoice == null || !mounted) return false;
-    if (_isSeasonWorkspace) {
-      final trimmedOld = moveChoice.oldSeasonKey.trim();
-      final trimmedNew = moveChoice.newSeasonKey.trim();
-      if (moveChoice.keptOldServices &&
-          (_wsRekeyKeepOldKey != trimmedOld || _wsRekeyKeepDestKey != trimmedNew)) {
-        setState(() => _rebindSeasonProgramForRekeyKeep(oldKey: trimmedOld, destKey: trimmedNew));
-      } else if (moveChoice.moveServices && _isRekeyKeepBound) {
-        setState(() => _restoreOldProgramForMove(trimmedOld));
-      }
-    }
+    final programRebound = _applySeasonKeyMoveChoice(moveChoice);
     if (!await _confirmStandardSaveDiff(storedBeforeSave: storedBeforeSave, data: data) || !mounted) {
       return false;
     }
@@ -3056,6 +3081,7 @@ class DocEditorState extends State<DocEditor> {
         initialRefPath: initialRefPath,
         messenger: messenger,
       );
+      if (programRebound && mounted) _scheduleDraftSave();
       return false;
     }
   }
