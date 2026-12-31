@@ -319,7 +319,8 @@ int _compareSeasonDrafts((int, SeasonPrayerDraft) a, (int, SeasonPrayerDraft) b)
   return orderCmp != 0 ? orderCmp : a.$1.compareTo(b.$1);
 }
 
-/// Filters hidden entries (`visible == false`), optionally restricts to
+/// Filters hidden entries (`visible == false`), optionally restricts dated
+/// entries to [window] (`[startsAt, endsAt)` in Cairo time) and/or to
 /// [upcomingDays] starting on [now]'s Cairo calendar date (`1` = today,
 /// `3` = today + next 2 days, `7` = next 7 days), and orders entries
 /// chronologically by date/weekday and start time.
@@ -327,12 +328,16 @@ List<SeasonPrayerDraft> selectSeasonProgramDrafts(
   List<SeasonPrayerDraft> items, {
   int? upcomingDays,
   DateTime? now,
+  SeasonDateWindow? window,
 }) {
   final todayCairo = CairoTime.calendarDate(now ?? CairoTime.now());
   final indexed = <(int, SeasonPrayerDraft)>[];
   for (var i = 0; i < items.length; i++) {
     final item = items[i];
     if (!item.visible) continue;
+    if (window != null && !isSeasonDraftInWindow(item, window.startsAt, window.endsAt)) {
+      continue;
+    }
     if (upcomingDays != null && upcomingDays > 0 && !_inDayWindow(item, todayCairo, upcomingDays)) {
       continue;
     }
@@ -394,7 +399,12 @@ String formatSeasonProgramWhatsAppMessage({
   final range = _seasonDateRange(header.startsAt, header.endsAt, arabic: arabic);
   final summary = _pickText(headerMap, 'summaryAr', 'summaryEn', arabic: arabic);
   final headerProgram = _speakerTopicFromMap(headerMap, arabic: arabic);
-  final selected = selectSeasonProgramDrafts(items, upcomingDays: upcomingDays, now: now);
+  final selected = selectSeasonProgramDrafts(
+    items,
+    upcomingDays: upcomingDays,
+    now: now,
+    window: SeasonDateWindow(startsAt: header.startsAt, endsAt: header.endsAt),
+  );
   final entries = [
     for (final d in selected) _formatSeasonDraftEntry(d, arabic: arabic),
   ].where((e) => e.isNotEmpty).join('\n');

@@ -275,6 +275,7 @@ void _registerSearchSuggestionAndDeepLinkTests() {
         tester,
         locale: const Locale('en'),
         initialRoute: '/search?q=ZZSpecialVespers&lang=en',
+        now: DateTime.utc(2026, 4, 7, 10, 0),
       );
       final hit = find.byKey(const ValueKey('search-hit-liturgy-lit-special-vespers'));
       expect(hit, findsOneWidget);
@@ -380,12 +381,13 @@ ProviderContainer _buildContainer({
   FeatureSettings features = FeatureSettings.defaults,
   bool isWeb = true,
   Stream<List<Meeting>>? meetingsStream,
+  DateTime? now,
 }) {
   final repo = _P18SearchRepo(SeedData(_loadSeedRaw()), features, meetingsStream: meetingsStream);
   return ProviderContainer(overrides: [
     repositoryProvider.overrideWithValue(repo),
     localeProvider.overrideWith(() => _FixedLocale(locale)),
-    nowProvider.overrideWith((_) => Stream.value(DateTime.utc(2026, 4, 7, 10, 0))),
+    nowProvider.overrideWith((_) => Stream.value(now ?? DateTime.utc(2026, 3, 10, 10, 0))),
     isWebProvider.overrideWithValue(isWeb),
   ]);
 }
@@ -395,8 +397,9 @@ Future<_Harness> _pumpApp(
   Locale locale = const Locale('ar'),
   String initialRoute = '/search',
   FeatureSettings features = FeatureSettings.defaults,
+  DateTime? now,
 }) =>
-    _pumpRouter(tester, _buildContainer(locale: locale, features: features), locale, initialRoute);
+    _pumpRouter(tester, _buildContainer(locale: locale, features: features, now: now), locale, initialRoute);
 
 Future<_Harness> _pumpRouter(
   WidgetTester tester,
