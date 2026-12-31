@@ -284,6 +284,46 @@ List<SeasonPrayerDraft> detachSeasonDrafts(List<SeasonPrayerDraft> drafts) => [
         ),
     ];
 
+SeasonPrayerDraft _reconcileSingleRestoredDraft(
+  SeasonPrayerDraft d,
+  Map<String, SeasonPrayerDraft> initialById,
+  Set<String> claimed,
+) {
+  if (d.docId != null || !d.uid.startsWith('tpl_doc_')) return d;
+  final id = d.uid.substring('tpl_doc_'.length);
+  if (!initialById.containsKey(id) || !claimed.add(id)) return d;
+  return SeasonPrayerDraft(
+    uid: 'doc_$id',
+    docId: id,
+    type: d.type,
+    nameAr: d.nameAr,
+    date: d.date,
+    weekday: d.weekday,
+    start: d.start,
+    end: d.end,
+    placeAr: d.placeAr,
+    speakerAr: d.speakerAr,
+    topicAr: d.topicAr,
+    order: d.order,
+    visible: d.visible,
+    sample: d.sample,
+  );
+}
+
+/// Reconciles pre-change detached rows (`docId == null`, `uid == 'tpl_doc_<id>'`)
+/// back to their loaded liturgy identities in [initial] so restoring a legacy
+/// draft for an unrebased new season does not soft-delete and recreate them.
+List<SeasonPrayerDraft> reconcileRestoredSeasonDrafts(
+  List<SeasonPrayerDraft> restored,
+  List<SeasonPrayerDraft> initial,
+) {
+  if (initial.isEmpty || restored.isEmpty) return restored;
+  final initialById = _indexByDocId(initial);
+  if (initialById.isEmpty) return restored;
+  final claimed = {for (final d in restored) if (d.docId != null) d.docId!};
+  return [for (final d in restored) _reconcileSingleRestoredDraft(d, initialById, claimed)];
+}
+
 /// Returns the most recent seasonal cluster of dated drafts (plus all undated
 /// drafts) so rebasing a brand-new season across multiple historical years only
 /// copies from the latest prior occurrence while keeping cross-year seasons
