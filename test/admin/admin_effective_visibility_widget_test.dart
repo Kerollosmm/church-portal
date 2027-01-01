@@ -465,6 +465,125 @@ void _testDocEditorPresetBoundaries() {
   });
 }
 
+void _testCustomPagesListParentVisibilityGating() {
+  for (final viewport in const [
+    (label: '390px mobile', size: Size(390, 900)),
+    (label: '1366px desktop', size: Size(1366, 900)),
+  ]) {
+    testWidgets(
+      'Custom Pages list (${viewport.label}) unifies parent-hidden category, disabled section, season-paused Meetings, and live restore',
+      (tester) async {
+        tester.view.physicalSize = viewport.size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final features = _presetFeaturesMap()
+          ..['sections'] = {
+            Sections.meetings: true,
+            Sections.activities: false,
+            Sections.customSections: true,
+            Sections.customPages: true,
+          };
+
+        final repo = ControlledUpdateBackend(
+          initialCollections: {
+            'categories': [
+              AdminDoc('cat-hidden', {'nameAr': 'قسم خلوة مخفي', 'slug': 'hidden-retreat', 'visible': false}),
+            ],
+            'pages': [
+              AdminDoc('p-cat-vis', {
+                'titleAr': 'صفحة القسم المخفي',
+                'slug': 'hidden-cat-page',
+                'placement': 'section',
+                'categoryId': 'cat-hidden',
+                'visible': true,
+                'order': 10,
+              }),
+              AdminDoc('p-cat-hid', {
+                'titleAr': 'صفحة مخفية بقسم مخفي',
+                'slug': 'hidden-in-hidden-cat',
+                'placement': 'section',
+                'categoryId': 'cat-hidden',
+                'visible': false,
+                'order': 20,
+              }),
+              AdminDoc('p-act', {
+                'titleAr': 'صفحة الأنشطة',
+                'slug': 'activities-page',
+                'placement': 'section',
+                'categoryId': BuiltInSections.activities,
+                'visible': true,
+                'order': 30,
+              }),
+              AdminDoc('p-meet', {
+                'titleAr': 'صفحة الاجتماعات',
+                'slug': 'meetings-page',
+                'placement': 'section',
+                'categoryId': BuiltInSections.meetings,
+                'visible': true,
+                'order': 40,
+              }),
+              AdminDoc('p-nav', {
+                'titleAr': 'صفحة مستقلة',
+                'slug': 'standalone-page',
+                'placement': 'nav',
+                'visible': true,
+                'order': 50,
+              }),
+            ],
+          },
+        )..docs['settings/features'] = features;
+        addTearDown(repo.dispose);
+
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(repo: repo, def: _def('pages'), now: () => _duringPreset),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+
+        // Blocked cards show exact muted badges and omit Open on site + WhatsApp share.
+        expect(find.text('القسم الأب مخفي'), findsOneWidget);
+        expect(find.text('القسم متوقف'), findsOneWidget);
+        expect(find.text('موقوف بالموسم'), findsOneWidget);
+        // Only the standalone nav page shows green ظاهر + Open on site + WhatsApp share.
+        expect(find.text('ظاهر'), findsOneWidget);
+        expect(find.byKey(const ValueKey('openItem-p-cat-vis')), findsNothing);
+        expect(find.byKey(const ValueKey('copy-wa-p-cat-vis')), findsNothing);
+        expect(find.byKey(const ValueKey('openItem-p-act')), findsNothing);
+        expect(find.byKey(const ValueKey('copy-wa-p-act')), findsNothing);
+        expect(find.byKey(const ValueKey('openItem-p-meet')), findsNothing);
+        expect(find.byKey(const ValueKey('copy-wa-p-meet')), findsNothing);
+        expect(find.byKey(const ValueKey('openItem-p-nav')), findsOneWidget);
+        expect(find.byKey(const ValueKey('copy-wa-p-nav')), findsOneWidget);
+
+        // Toggling a hidden page under the hidden category to visible shows contextual snackbar.
+        final toggleBtn = find.byKey(const ValueKey('visibility-p-cat-hid'));
+        await tester.ensureVisible(toggleBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(toggleBtn);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          find.text('تم حفظ إظهار العنصر، لكنه ما زال مخفيًا عن الزوار لأن القسم الأب مخفي'),
+          findsOneWidget,
+        );
+
+        // Showing the parent custom category immediately restores ظاهر + Open on site + Share without editing the page.
+        await repo.update('categories', 'cat-hidden', {'visible': true});
+        await tester.pumpAndSettle();
+
+        expect(find.text('القسم الأب مخفي'), findsNothing);
+        expect(find.byKey(const ValueKey('openItem-p-cat-vis')), findsOneWidget);
+        expect(find.byKey(const ValueKey('copy-wa-p-cat-vis')), findsOneWidget);
+        expect(find.byKey(const ValueKey('openItem-p-cat-hid')), findsOneWidget);
+        expect(find.byKey(const ValueKey('copy-wa-p-cat-hid')), findsOneWidget);
+
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+}
+
 void main() {
   _testMeetingsPresetListBadge();
   _testHiddenCustomCategoryNestedList();
@@ -478,4 +597,5 @@ void main() {
   _testFeaturesEditorOverride();
   _testFeaturesEditorPresetBoundaries();
   _testDocEditorPresetBoundaries();
+  _testCustomPagesListParentVisibilityGating();
 }

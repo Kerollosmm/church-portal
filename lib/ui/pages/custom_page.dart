@@ -37,16 +37,50 @@ bool _blockTargetsCustomSection(PageBlock block) {
 }
 
 /// Whether [page] contains any internal link/button pointing to `/section/...`,
-/// which is the only case where [isPageBlockVisible] consults `categories`.
+/// which is the only case where [isPageBlockVisible] consults non-empty
+/// `categories`.
 bool pageLinksToCustomSection(CustomPage page) => parseCustomPageBlocks(page).any(_blockTargetsCustomSection);
+
+bool _isCustomCategorySectionPage(CustomPage page) {
+  if (page.effectivePlacement != PagePlacements.section) return false;
+  final cid = page.categoryId.trim();
+  return cid.isNotEmpty && BuiltInSections.pathFor(cid) == null;
+}
+
+bool _pageLinksToCustomCategorySectionPage(List<PageBlock> blocks, List<CustomPage> pages) {
+  Set<String>? customSectionPageSlugs;
+  for (final b in blocks) {
+    if (b.type != BlockTypes.button && b.type != BlockTypes.link) continue;
+    final path = canonicalRoute(b.url);
+    if (path == null || !path.startsWith('/page/')) continue;
+    customSectionPageSlugs ??= {
+      for (final p in pages)
+        if (_isCustomCategorySectionPage(p)) p.slug,
+    };
+    if (customSectionPageSlugs.contains(path.substring('/page/'.length))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// `/page/<slug>`: an admin-built page (ADR-027): optional hero image, then
 /// heading / paragraph / image / button / link / donation-info blocks.
-/// Missing, hidden, unscheduled, unusable, or duplicate slug → "not available"
-/// (noindex); `NotFoundPage` is reserved for routes that do not exist at all.
+/// Missing, hidden, unscheduled, unusable, duplicate slug, or parent-blocked
+/// section page → "not available" (noindex); `NotFoundPage` is reserved for
+/// routes that do not exist at all.
 class CustomPageView extends ConsumerWidget {
   final String slug;
   const CustomPageView({super.key, required this.slug});
+
+  Widget _unavailable(BuildContext context, String path) {
+    setDocumentRouteMeta(
+      path: path,
+      indexable: false,
+      title: context.documentTitle(context.tr('itemUnavailable')),
+    );
+    return const ContentUnavailable(key: Key('pageUnavailable'));
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -74,17 +108,56 @@ class CustomPageView extends ConsumerWidget {
                 break;
               }
             }
-            if (page == null) {
-              setDocumentRouteMeta(
-                path: path,
-                indexable: false,
-                title: context.documentTitle(context.tr('itemUnavailable')),
-              );
-              return const ContentUnavailable(key: Key('pageUnavailable'));
-            }
+            if (page == null) return _unavailable(context, path);
             final p = page;
-            final customSectionsOn = pageLinksToCustomSection(p) && ref.watch(sectionEnabled(Sections.customSections));
-            final categories = customSectionsOn ? ref.watch(publicNonEmptyCategoriesProvider).value : null;
+            List<CustomCategory>? parentCategories;
+            if (p.effectivePlacement == PagePlacements.section) {
+              final cid = p.categoryId.trim();
+              if (cid.isNotEmpty) {
+                final builtInPath = BuiltInSections.pathFor(cid);
+                if (builtInPath != null) {
+                  final builtInOn = ref.watch(featuresProvider.select((f) => f.routeEnabled(builtInPath)));
+                  if (!builtInOn) return _unavailable(context, path);
+                } else {
+                  final customSectionsOn = ref.watch(sectionEnabled(Sections.customSections));
+                  if (!customSectionsOn) return _unavailable(context, path);
+                  final catsAsync = ref.watch(categoriesProvider);
+                  if (!catsAsync.hasValue) {
+                    if (catsAsync.hasError) {
+                      setDocumentRouteMeta(
+                        path: path,
+                        indexable: false,
+                        title: context.documentTitle(context.tr('itemUnavailable')),
+                      );
+                      return PageBody(
+                        children: [ErrorState(onRetry: () => ref.invalidate(rawCategoriesProvider))],
+                      );
+                    }
+                    return const PageBody(children: [SizedBox(height: 24), SkeletonList(count: 3)]);
+                  }
+                  final cats = catsAsync.requireValue;
+                  if (!cats.any((c) => c.id == cid)) return _unavailable(context, path);
+                  parentCategories = cats;
+                }
+              }
+            }
+            final pageBlocks = parseCustomPageBlocks(p);
+            final linksCustomSection = pageLinksToCustomSection(p);
+            final linksCustomCatPage = !linksCustomSection && _pageLinksToCustomCategorySectionPage(pageBlocks, pages);
+            final List<CustomCategory>? categories;
+            if (linksCustomSection) {
+              final customSectionsOn = ref.watch(sectionEnabled(Sections.customSections));
+              categories = customSectionsOn ? ref.watch(publicNonEmptyCategoriesProvider).value : null;
+            } else if (linksCustomCatPage) {
+              if (parentCategories != null) {
+                categories = parentCategories;
+              } else {
+                final customSectionsOn = ref.watch(sectionEnabled(Sections.customSections));
+                categories = customSectionsOn ? ref.watch(categoriesProvider).value : null;
+              }
+            } else {
+              categories = parentCategories;
+            }
             final title = context.pick(p.titleAr, p.titleEn);
             final subtitle = context.pick(p.subtitleAr.trim(), p.subtitleEn.trim());
             final showImages = ref.watch(featuresProvider.select((f) => f.showImages));
@@ -97,7 +170,6 @@ class CustomPageView extends ConsumerWidget {
               imageUrl: hero?.url,
             );
             final shareUrl = shareableUrlForPath(path, english: !context.isAr);
-            final pageBlocks = parseCustomPageBlocks(p);
             final visibleKey = ref.watch(featuresProvider.select((f) => [
                   for (final b in pageBlocks) !b.isEmpty && isPageBlockVisible(b, features: f, pages: pages, categories: categories) ? '1' : '0',
                 ].join()));

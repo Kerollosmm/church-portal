@@ -6722,6 +6722,21 @@ class DocEditorState extends State<DocEditor> {
 
   FeatureSettings get _effectiveFeatures => _liveFeatures.effectiveAt(_wsNow());
 
+  bool? _parentCategoryVisibleFor(String collection, Map<String, dynamic> data) {
+    final cid = '${data['categoryId'] ?? ''}'.trim();
+    if (cid.isEmpty) return null;
+    if (collection == 'entries') {
+      return widget.hiddenCategoryIds.contains(cid) ? false : null;
+    }
+    if (collection == 'pages') {
+      final placement = '${data['placement'] ?? ''}'.trim();
+      if (placement == PagePlacements.section && widget.hiddenCategoryIds.contains(cid)) {
+        return false;
+      }
+    }
+    return null;
+  }
+
   AdminEffectiveVisibility? _parentVisibilityBlocker() {
     final def = widget.def;
     if (def == null) return null;
@@ -6732,28 +6747,13 @@ class DocEditorState extends State<DocEditor> {
       if (_values.containsKey('placement')) 'placement': _values['placement'],
       if (_values.containsKey('categoryId')) 'categoryId': _values['categoryId'],
     };
-    bool? parentCategoryVisible;
-    if (def.name == 'entries') {
-      final cid = '${_values['categoryId'] ?? ''}'.trim();
-      if (cid.isNotEmpty && widget.hiddenCategoryIds.contains(cid)) {
-        parentCategoryVisible = false;
-      }
-    } else if (def.name == 'pages') {
-      final placement = '${_values['placement'] ?? ''}'.trim();
-      final cid = '${_values['categoryId'] ?? ''}'.trim();
-      if (placement == PagePlacements.section &&
-          cid.isNotEmpty &&
-          widget.hiddenCategoryIds.contains(cid)) {
-        parentCategoryVisible = false;
-      }
-    }
     return evaluateAdminVisibility(
       AdminVisibilityInput(
         collection: def.name,
         data: data,
         features: _liveFeatures,
         now: _wsNow(),
-        parentCategoryVisible: parentCategoryVisible,
+        parentCategoryVisible: _parentCategoryVisibleFor(def.name, data),
       ),
     ).parentBlocker;
   }
@@ -6782,6 +6782,7 @@ class DocEditorState extends State<DocEditor> {
             data: collected,
             now: _wsNow(),
             categoryHasContent: _categoryHasContent(def.name),
+            parentCategoryVisible: _parentCategoryVisibleFor(def.name, collected),
           ),
         ) !=
         null;
@@ -6798,6 +6799,7 @@ class DocEditorState extends State<DocEditor> {
       final effectiveFeatures = _effectiveFeatures;
       final now = _wsNow();
       final catHasContent = _categoryHasContent(def.name);
+      final parentCategoryVisible = _parentCategoryVisibleFor(def.name, collected);
       final warnings = adminDocShareWarnings(
         context,
         (
@@ -6820,6 +6822,7 @@ class DocEditorState extends State<DocEditor> {
           arabic: context.isAr,
           now: now,
           categoryHasContent: catHasContent,
+          parentCategoryVisible: parentCategoryVisible,
         ),
         now: now,
         options: AdminWhatsAppShareOptions(warnings: warnings),

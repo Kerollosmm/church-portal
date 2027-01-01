@@ -302,6 +302,51 @@ void _testBuiltInMeetingsPresetPage() {
     expect(pausedByPreset.parentBlocker, AdminEffectiveVisibility.hiddenBySeasonPreset);
     expect(customPagesOff.state, AdminEffectiveVisibility.hiddenBySection);
   });
+
+  test('section-placed page in custom category respects customSections toggle and parentCategoryVisible', () {
+    final now = CairoTime.at(2026, 5, 10, 12 * 60);
+    const catPage = {
+      'slug': 'retreat-guide',
+      'placement': PagePlacements.section,
+      'categoryId': 'cat-retreat',
+      'visible': true,
+    };
+
+    final customSectionsOff = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: 'pages',
+        data: catPage,
+        features: const FeatureSettings(sections: {Sections.customSections: false}),
+        now: now,
+        parentCategoryVisible: true,
+      ),
+    );
+    final hiddenParent = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: 'pages',
+        data: catPage,
+        features: FeatureSettings.defaults,
+        now: now,
+        parentCategoryVisible: false,
+      ),
+    );
+    final liveParent = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: 'pages',
+        data: catPage,
+        features: FeatureSettings.defaults,
+        now: now,
+        parentCategoryVisible: true,
+      ),
+    );
+
+    expect(customSectionsOff.state, AdminEffectiveVisibility.hiddenBySection);
+    expect(customSectionsOff.parentBlocker, AdminEffectiveVisibility.hiddenBySection);
+    expect(hiddenParent.state, AdminEffectiveVisibility.hiddenByParentCategory);
+    expect(hiddenParent.parentBlocker, AdminEffectiveVisibility.hiddenByParentCategory);
+    expect(liveParent.state, AdminEffectiveVisibility.live);
+    expect(liveParent.parentBlocker, isNull);
+  });
 }
 
 void main() {

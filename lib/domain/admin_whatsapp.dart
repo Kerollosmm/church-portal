@@ -1,5 +1,5 @@
 import 'cairo_time.dart';
-import 'custom_content.dart' show isValidSlug, isWithinSchedule;
+import 'custom_content.dart' show BuiltInSections, PagePlacements, isValidSlug, isWithinSchedule;
 import 'features.dart';
 import 'models.dart';
 import 'season_mode.dart' show inclusiveSeasonEndDate;
@@ -41,6 +41,7 @@ class AdminShareItem {
   final String origin;
   final DateTime? now;
   final bool? categoryHasContent;
+  final bool? parentCategoryVisible;
 
   const AdminShareItem({
     required this.collection,
@@ -50,6 +51,7 @@ class AdminShareItem {
     this.origin = kCanonicalOrigin,
     this.now,
     this.categoryHasContent,
+    this.parentCategoryVisible,
   });
 
   bool get english => !arabic;
@@ -115,14 +117,30 @@ String? _alertShareUrl(FeatureSettings features, AdminShareItem item) {
 String? _slugShareUrl(FeatureSettings features, AdminShareItem item) {
   final slug = '${item.data['slug'] ?? ''}'.trim();
   if (!isValidSlug(slug) || item.data['visible'] == false) return null;
+  final effectiveFeatures = item.now == null
+      ? features
+      : features.effectiveAt(CairoTime.fromInstant(item.now!));
   if (item.collection == 'pages') {
     final startsAt = parseDate(item.data['startsAt']);
     final endsAt = parseDate(item.data['endsAt']);
     if (!isWithinSchedule(startsAt, endsAt, item.now)) return null;
-    return _attributedPath(features, '/page/$slug', item);
+    final placement = '${item.data['placement'] ?? ''}'.trim();
+    if (placement == PagePlacements.section) {
+      final cid = '${item.data['categoryId'] ?? ''}'.trim();
+      if (cid.isNotEmpty) {
+        final builtInPath = BuiltInSections.pathFor(cid);
+        if (builtInPath != null) {
+          if (!effectiveFeatures.routeEnabled(builtInPath)) return null;
+        } else {
+          if (!effectiveFeatures.enabled(Sections.customSections)) return null;
+          if (item.parentCategoryVisible == false) return null;
+        }
+      }
+    }
+    return _attributedPath(effectiveFeatures, '/page/$slug', item);
   }
   if (item.categoryHasContent == false) return null;
-  return _attributedPath(features, '/section/$slug', item);
+  return _attributedPath(effectiveFeatures, '/section/$slug', item);
 }
 
 /// Returns the `?src=wa` canonical URL for [item], or `null` when its section
