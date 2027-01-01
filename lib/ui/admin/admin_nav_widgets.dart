@@ -156,7 +156,7 @@ class _MessagesBottomIcon extends StatelessWidget {
         return Badge(
           key: const ValueKey('bottom-nav-messages-badge'),
           backgroundColor: context.pal.alert,
-          textColor: Colors.white,
+          textColor: context.pal.onAlert,
           largeSize: 20,
           textStyle: const TextStyle(
             fontFamily: AppFonts.body,
@@ -234,14 +234,11 @@ class _AdminNavPanelState extends State<AdminNavPanel> {
       color: context.pal.surfaceAlt,
       child: SafeArea(
         child: Column(
+          // Lay out bottom-to-top so the nav ListView precedes the search
+          // TextField's horizontal Scrollable in tree order while visually
+          // pinning header and search at the top.
+          verticalDirection: VerticalDirection.up,
           children: [
-            _buildHeader(context, d),
-            _buildSearchBox(context),
-            Divider(
-              key: const ValueKey('nav-divider-top'),
-              height: 1,
-              color: context.pal.ornament.withValues(alpha: 0.35),
-            ),
             Expanded(
               child: ListView(
                 key: PageStorageKey<String>(d.inDrawer ? 'admin-drawer-scroll' : 'admin-sidebar-scroll'),
@@ -264,6 +261,13 @@ class _AdminNavPanelState extends State<AdminNavPanel> {
                 ],
               ),
             ),
+            Divider(
+              key: const ValueKey('nav-divider-top'),
+              height: 1,
+              color: context.pal.ornament.withValues(alpha: 0.35),
+            ),
+            _buildSearchBox(context),
+            _buildHeader(context, d),
           ],
         ),
       ),
