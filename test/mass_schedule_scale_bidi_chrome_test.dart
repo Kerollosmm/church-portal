@@ -24,14 +24,22 @@ class _ScheduleViewport {
   });
 }
 
-Future<void> _pumpArabicSchedule(
-  WidgetTester tester, {
-  required _ScheduleViewport viewport,
-  required List<Liturgy> liturgies,
-  required List<Season> seasons,
-  required DateTime now,
-}) async {
-  tester.view.physicalSize = viewport.size;
+class _ScheduleScenario {
+  final _ScheduleViewport viewport;
+  final List<Liturgy> liturgies;
+  final List<Season> seasons;
+  final DateTime now;
+
+  const _ScheduleScenario({
+    required this.viewport,
+    required this.liturgies,
+    required this.seasons,
+    required this.now,
+  });
+}
+
+Future<void> _pumpArabicSchedule(WidgetTester tester, _ScheduleScenario scenario) async {
+  tester.view.physicalSize = scenario.viewport.size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
@@ -40,9 +48,9 @@ Future<void> _pumpArabicSchedule(
       key: UniqueKey(),
       overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
-        liturgiesProvider.overrideWithValue(AsyncData(liturgies)),
-        seasonsProvider.overrideWithValue(AsyncData(seasons)),
-        nowProvider.overrideWithValue(AsyncData(now)),
+        liturgiesProvider.overrideWithValue(AsyncData(scenario.liturgies)),
+        seasonsProvider.overrideWithValue(AsyncData(scenario.seasons)),
+        nowProvider.overrideWithValue(AsyncData(scenario.now)),
         settingsProvider.overrideWithValue(
           const AsyncData(
             ChurchSettings(
@@ -70,7 +78,7 @@ Future<void> _pumpArabicSchedule(
           data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2.0)),
           child: child!,
         ),
-        home: Scaffold(body: MassSchedulePage(initialSeason: viewport.initialSeason)),
+        home: Scaffold(body: MassSchedulePage(initialSeason: scenario.viewport.initialSeason)),
       ),
     ),
   );
@@ -84,6 +92,13 @@ Future<void> _scrollTo(WidgetTester tester, Finder finder) async {
     scrollable: find.byType(Scrollable).first,
   );
   await tester.pumpAndSettle();
+}
+
+String _joinedText(WidgetTester tester, Finder container) {
+  return tester
+      .widgetList<Text>(find.descendant(of: container, matching: find.byType(Text)))
+      .map((t) => t.data ?? '')
+      .join(' ');
 }
 
 void main() {
@@ -107,8 +122,7 @@ void main() {
   );
 }
 
-Future<void> _testActiveSeasonAt200Scale(WidgetTester tester, Size size) async {
-  final now = CairoTime.at(2026, 12, 14, 9 * 60);
+_ScheduleScenario _activeSeasonScenario(Size size) {
   final kiahk = Season(
     id: 'kiahk',
     key: 'kiahk',
@@ -137,15 +151,15 @@ Future<void> _testActiveSeasonAt200Scale(WidgetTester tester, Size size) async {
     start: '07:00',
     end: '09:30',
   );
-
-  await _pumpArabicSchedule(
-    tester,
+  return _ScheduleScenario(
     viewport: _ScheduleViewport(size: size, initialSeason: '1'),
     liturgies: const [kiahkMass, weeklyMass],
     seasons: [kiahk],
-    now: now,
+    now: CairoTime.at(2026, 12, 14, 9 * 60),
   );
+}
 
+Future<void> _expectModeToggleWraps(WidgetTester tester) async {
   final toggleFinder = find.byKey(const Key('scheduleModeToggle'));
   await _scrollTo(tester, toggleFinder);
   final weeklyLabel = tester.widget<Text>(find.byKey(const Key('scheduleModeWeekly')));
@@ -155,18 +169,24 @@ Future<void> _testActiveSeasonAt200Scale(WidgetTester tester, Size size) async {
       'exception': tester.takeException(),
       'fittedBoxCount': find.descendant(of: toggleFinder, matching: find.byType(FittedBox)).evaluate().length,
       'toggleMinHeightOk': tester.getSize(toggleFinder).height >= 48,
-      'weeklyWraps': weeklyLabel.softWrap == true && weeklyLabel.maxLines == null,
-      'seasonsWraps': seasonsLabel.softWrap == true && seasonsLabel.maxLines == null,
+      'weeklySoftWrap': weeklyLabel.softWrap,
+      'weeklyMaxLines': weeklyLabel.maxLines,
+      'seasonsSoftWrap': seasonsLabel.softWrap,
+      'seasonsMaxLines': seasonsLabel.maxLines,
     },
     {
       'exception': null,
       'fittedBoxCount': 0,
       'toggleMinHeightOk': true,
-      'weeklyWraps': true,
-      'seasonsWraps': true,
+      'weeklySoftWrap': true,
+      'weeklyMaxLines': null,
+      'seasonsSoftWrap': true,
+      'seasonsMaxLines': null,
     },
   );
+}
 
+Future<void> _expectSeasonBannerChrome(WidgetTester tester) async {
   final bannerFinder = find.byKey(const Key('seasonModeBanner'));
   await _scrollTo(tester, bannerFinder);
   final bannerCard = tester.widget<PosterSurfaceCard>(bannerFinder);
@@ -174,19 +194,24 @@ Future<void> _testActiveSeasonAt200Scale(WidgetTester tester, Size size) async {
   expect(
     {
       'variant': bannerCard.variant,
-      'linkMinTargetOk': weeklyLinkSize.width >= 48 && weeklyLinkSize.height >= 48,
+      'linkMinWidthOk': weeklyLinkSize.width >= 48,
+      'linkMinHeightOk': weeklyLinkSize.height >= 48,
     },
     {
       'variant': PosterSurfaceVariant.parchment,
-      'linkMinTargetOk': true,
+      'linkMinWidthOk': true,
+      'linkMinHeightOk': true,
     },
   );
+}
 
+Future<void> _expectTimeBadgeWraps(WidgetTester tester) async {
   final timeBadgeFinder = find.byKey(const ValueKey('liturgyTime-kiahk-mass'));
   await _scrollTo(tester, timeBadgeFinder);
   final timeTextWidget = tester.widget<Text>(
     find.descendant(of: timeBadgeFinder, matching: find.byType(Text)),
   );
+  final timeText = timeTextWidget.data ?? '';
   final shareSize = tester.getSize(find.byKey(const ValueKey('liturgyShare-kiahk-mass')));
   expect(
     {
@@ -194,25 +219,34 @@ Future<void> _testActiveSeasonAt200Scale(WidgetTester tester, Size size) async {
       'softWrap': timeTextWidget.softWrap,
       'maxLines': timeTextWidget.maxLines,
       'overflow': timeTextWidget.overflow,
-      'hasBidiTimes': (timeTextWidget.data ?? '').contains('\u206605:00\u2069') &&
-          (timeTextWidget.data ?? '').contains('\u206608:00\u2069'),
-      'noArabicIndic': !RegExp(_arabicIndicRe).hasMatch(timeTextWidget.data ?? ''),
-      'shareMinTargetOk': shareSize.width >= 48 && shareSize.height >= 48,
+      'hasStartBidi': timeText.contains('\u206605:00\u2069'),
+      'hasEndBidi': timeText.contains('\u206608:00\u2069'),
+      'noArabicIndic': !RegExp(_arabicIndicRe).hasMatch(timeText),
+      'shareMinWidthOk': shareSize.width >= 48,
+      'shareMinHeightOk': shareSize.height >= 48,
     },
     {
       'exception': null,
       'softWrap': true,
       'maxLines': null,
       'overflow': null,
-      'hasBidiTimes': true,
+      'hasStartBidi': true,
+      'hasEndBidi': true,
       'noArabicIndic': true,
-      'shareMinTargetOk': true,
+      'shareMinWidthOk': true,
+      'shareMinHeightOk': true,
     },
   );
 }
 
+Future<void> _testActiveSeasonAt200Scale(WidgetTester tester, Size size) async {
+  await _pumpArabicSchedule(tester, _activeSeasonScenario(size));
+  await _expectModeToggleWraps(tester);
+  await _expectSeasonBannerChrome(tester);
+  await _expectTimeBadgeWraps(tester);
+}
+
 Future<void> _testCompactNoCurrentSeasonsChromeAndBidi(WidgetTester tester) async {
-  final now = CairoTime.at(2026, 11, 6, 16 * 60);
   final nativityFast = Season(
     id: 'nativity_fast',
     key: 'nativity_fast',
@@ -235,19 +269,18 @@ Future<void> _testCompactNoCurrentSeasonsChromeAndBidi(WidgetTester tester) asyn
 
   await _pumpArabicSchedule(
     tester,
-    viewport: const _ScheduleViewport(size: Size(390, 844), initialSeason: '1'),
-    liturgies: [upcomingLit],
-    seasons: [nativityFast],
-    now: now,
+    _ScheduleScenario(
+      viewport: const _ScheduleViewport(size: Size(390, 844), initialSeason: '1'),
+      liturgies: [upcomingLit],
+      seasons: [nativityFast],
+      now: CairoTime.at(2026, 11, 6, 16 * 60),
+    ),
   );
 
   final noticeFinder = find.byKey(const Key('noCurrentSeasons'));
   await _scrollTo(tester, noticeFinder);
   final noticeCard = tester.widget<PosterSurfaceCard>(noticeFinder);
-  final noticeText = tester
-      .widgetList<Text>(find.descendant(of: noticeFinder, matching: find.byType(Text)))
-      .map((t) => t.data ?? '')
-      .join(' ');
+  final noticeText = _joinedText(tester, noticeFinder);
   expect(
     {
       'exception': tester.takeException(),
@@ -264,8 +297,7 @@ Future<void> _testCompactNoCurrentSeasonsChromeAndBidi(WidgetTester tester) asyn
   );
 }
 
-Future<void> _testSeasonalNotHeldOnAndValidUntilBidi(WidgetTester tester) async {
-  final now = CairoTime.at(2027, 6, 22, 10 * 60);
+_ScheduleScenario _notHeldAndValidUntilScenario() {
   final moses = Season(
     id: 'moses',
     key: 'revival_moses',
@@ -316,28 +348,24 @@ Future<void> _testSeasonalNotHeldOnAndValidUntilBidi(WidgetTester tester) async 
     validFrom: CairoTime.at(2027, 6, 1),
     validUntil: CairoTime.at(2027, 6, 30),
   );
-
-  await _pumpArabicSchedule(
-    tester,
+  return _ScheduleScenario(
     viewport: const _ScheduleViewport(size: Size(390, 844), initialSeason: '0'),
     liturgies: [sampleService, overridingService, limitedWeekly],
     seasons: [moses, apostles],
-    now: now,
+    now: CairoTime.at(2027, 6, 22, 10 * 60),
   );
+}
+
+Future<void> _testSeasonalNotHeldOnAndValidUntilBidi(WidgetTester tester) async {
+  await _pumpArabicSchedule(tester, _notHeldAndValidUntilScenario());
 
   final notHeldFinder = find.byKey(const Key('notHeldOn'));
   await _scrollTo(tester, notHeldFinder);
-  final notHeldText = tester
-      .widgetList<Text>(find.descendant(of: notHeldFinder, matching: find.byType(Text)))
-      .map((t) => t.data ?? '')
-      .join(' ');
+  final notHeldText = _joinedText(tester, notHeldFinder);
 
   final validUntilFinder = find.byKey(const ValueKey('validUntilPill-limited-weekly'));
   await _scrollTo(tester, validUntilFinder);
-  final validUntilText = tester
-      .widgetList<Text>(find.descendant(of: validUntilFinder, matching: find.byType(Text)))
-      .map((t) => t.data ?? '')
-      .join(' ');
+  final validUntilText = _joinedText(tester, validUntilFinder);
 
   expect(
     {
