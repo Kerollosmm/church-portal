@@ -9,6 +9,7 @@ import '../../data/content_repository.dart' show publicCollectionLimits;
 import '../../data/error_reporting.dart';
 import '../../data/news_archive_service.dart';
 import '../../domain/bidi.dart';
+import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart' show isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart';
 import '../../domain/models.dart';
@@ -40,7 +41,7 @@ enum NewsItemStatus { active, upcoming, past }
 
 /// Classifies an announcement at [now] as active, upcoming, or past/expired.
 NewsItemStatus classifyAlertStatus(Alert a, DateTime now) {
-  if (!a.active) return NewsItemStatus.past;
+  if (!a.active || a.hasInvalidEndsAt) return NewsItemStatus.past;
   final endsAt = a.endsAt;
   if (endsAt != null && now.isAfter(endsAt)) return NewsItemStatus.past;
   final startsAt = a.startsAt;
@@ -91,8 +92,10 @@ class _NewsPageState extends ConsumerState<NewsPage> {
     if (!alertsState.hasValue || alertsState.hasError) return false;
     final live = alertsState.value!;
     if (live.length >= _alertsStreamCap) return false;
+    final currentNow = ref.read(nowProvider).value ?? CairoTime.now();
     void apply() {
-      final sorted = live.where((a) => a.visible).toList()..sort(compareNewsAlerts);
+      final sorted = live.where((a) => a.visible).toList()
+        ..sort((a, b) => compareNewsAlertsAt(a, b, currentNow));
       final end = sorted.length < newsArchivePageSize ? sorted.length : newsArchivePageSize;
       _localArchive = sorted;
       _localOffset = end;
@@ -253,7 +256,8 @@ class _NewsPageState extends ConsumerState<NewsPage> {
         ),
       ];
     }
-    final filtered = filterNewsItems(_items, _filter, now);
+    final filtered = List<Alert>.from(filterNewsItems(_items, _filter, now))
+      ..sort((a, b) => compareNewsAlertsAt(a, b, now));
     final slugs = filtered.isEmpty
         ? (pageSlugs: null, categorySlugs: null)
         : watchCustomLinkSlugs(ref, features, [for (final a in filtered) a.link]);
