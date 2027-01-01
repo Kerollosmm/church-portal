@@ -10,12 +10,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _InboxBackend implements AdminBackend {
-  final List<AdminDoc> messages;
+  List<AdminDoc> messages;
   final List<(String col, String id, Map<String, dynamic> data)> writes = [];
+  final List<bool> batchExistingOnlyFlags = [];
   int batchCallCount = 0;
   Completer<void>? batchGate;
+  final StreamController<List<AdminDoc>> _latestCtrl = StreamController<List<AdminDoc>>.broadcast();
+  final StreamController<List<AdminDoc>> _openCtrl = StreamController<List<AdminDoc>>.broadcast();
 
   _InboxBackend(this.messages);
+
+  void emitMessages(List<AdminDoc> next) {
+    messages = next;
+    _latestCtrl.add(next.where((d) => d.data['deletedAt'] == null).toList());
+    _openCtrl.add(next.where((d) => d.data['deletedAt'] == null && messageIsOpen(d.data)).toList());
+  }
+
+  Future<void> dispose() async {
+    await _latestCtrl.close();
+    await _openCtrl.close();
+  }
 
   @override
   String get actor => 'admin@church.org';
@@ -26,16 +40,25 @@ class _InboxBackend implements AdminBackend {
       );
 
   @override
-  Stream<List<AdminDoc>> watchLatest(String collection, {int limit = 50}) => Stream.value(
-        collection == 'contact_messages'
-            ? messages.where((d) => d.data['deletedAt'] == null).take(limit).toList()
-            : const [],
-      );
+  Stream<List<AdminDoc>> watchLatest(String collection, {int limit = 50}) {
+    if (collection != 'contact_messages') return Stream.value(const []);
+    return Stream<List<AdminDoc>>.multi((controller) {
+      controller.add(messages.where((d) => d.data['deletedAt'] == null).take(limit).toList());
+      final sub = _latestCtrl.stream.listen((list) => controller.add(list.take(limit).toList()));
+      controller.onCancel = sub.cancel;
+    });
+  }
 
   @override
-  Stream<List<AdminDoc>> watchOpenMessages({int limit = 100}) => Stream.value(
+  Stream<List<AdminDoc>> watchOpenMessages({int limit = 100}) {
+    return Stream<List<AdminDoc>>.multi((controller) {
+      controller.add(
         messages.where((d) => d.data['deletedAt'] == null && messageIsOpen(d.data)).take(limit).toList(),
       );
+      final sub = _openCtrl.stream.listen((list) => controller.add(list.take(limit).toList()));
+      controller.onCancel = sub.cancel;
+    });
+  }
 
   @override
   Stream<List<AdminDoc>> watchDeleted(String collection, {int limit = 50}) => Stream.value(const []);
@@ -50,6 +73,7 @@ class _InboxBackend implements AdminBackend {
     bool existingOnly = false,
   }) async {
     batchCallCount++;
+    batchExistingOnlyFlags.add(existingOnly);
     if (batchGate != null) {
       await batchGate!.future;
     }
@@ -567,7 +591,124 @@ void main() {
       await tester.pumpAndSettle();
       expect(backend.writes, hasLength(1));
       expect(backend.writes.single.$3, {'status': MessageStatus.confirmed});
+      expect(backend.batchExistingOnlyFlags, [true]);
       expect(find.byKey(const Key('bulk-selection-bar')), findsNothing);
+    });
+
+    testWidgets(
+        'booking status picker re-resolves current message data after dialog closes and uses existingOnly: true',
+        (tester) async {
+      final backend = _InboxBackend([
+        const AdminDoc('b_becomes_confirmed', {
+          'kind': ContactKinds.booking,
+          'category': 'c2',
+          'name': 'Booking A',
+          'message': 'Hall A',
+          'status': MessageStatus.newMsg,
+        }),
+        const AdminDoc('b_stays_new', {
+          'kind': ContactKinds.booking,
+          'category': 'c2',
+          'name': 'Booking B',
+          'message': 'Hall B',
+          'status': MessageStatus.newMsg,
+        }),
+        const AdminDoc('b_deleted_mid_dialog', {
+          'kind': ContactKinds.booking,
+          'category': 'c2',
+          'name': 'Booking C',
+          'message': 'Hall C',
+          'status': MessageStatus.newMsg,
+        }),
+      ]);
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(wrap(backend));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('messages-selectMode')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('bulk-select-all')));
+      await tester.pumpAndSettle();
+
+      // Open the booking status picker.
+      await tester.tap(find.byKey(const Key('bulk-booking-status')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('bulk-booking-status-dialog')), findsOneWidget);
+
+      // While picker is open, another admin confirms b_becomes_confirmed and deletes b_deleted_mid_dialog.
+      backend.emitMessages([
+        const AdminDoc('b_becomes_confirmed', {
+          'kind': ContactKinds.booking,
+          'category': 'c2',
+          'name': 'Booking A',
+          'message': 'Hall A',
+          'status': MessageStatus.confirmed,
+        }),
+        const AdminDoc('b_stays_new', {
+          'kind': ContactKinds.booking,
+          'category': 'c2',
+          'name': 'Booking B',
+          'message': 'Hall B',
+          'status': MessageStatus.newMsg,
+        }),
+      ]);
+      await tester.pump();
+
+      // Pick Confirmed -> only b_stays_new is written, with existingOnly: true; the other 2 are skipped.
+      await tester.tap(find.byKey(const ValueKey('bulk-booking-status-option-confirmed')));
+      await tester.pumpAndSettle();
+
+      expect(backend.batchCallCount, 1);
+      expect(backend.batchExistingOnlyFlags, [true]);
+      expect(backend.writes, hasLength(1));
+      expect(backend.writes.single.$2, 'b_stays_new');
+      expect(backend.writes.single.$3, {'status': MessageStatus.confirmed});
+      expect(find.text('Updated 1 booking(s) to Confirmed (2 skipped)'), findsOneWidget);
+    });
+
+    testWidgets('booking status picker reports conflict with zero writes if all selected bookings became ineligible',
+        (tester) async {
+      final backend = _InboxBackend([
+        const AdminDoc('b1', {
+          'kind': ContactKinds.booking,
+          'category': 'c2',
+          'name': 'Booking One',
+          'message': 'Hall request',
+          'status': MessageStatus.newMsg,
+        }),
+      ]);
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(wrap(backend));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('messages-selectMode')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('select-msg-b1')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('bulk-booking-status')));
+      await tester.pumpAndSettle();
+
+      // Another admin marks b1 confirmed while picker is open.
+      backend.emitMessages([
+        const AdminDoc('b1', {
+          'kind': ContactKinds.booking,
+          'category': 'c2',
+          'name': 'Booking One',
+          'message': 'Hall request',
+          'status': MessageStatus.confirmed,
+        }),
+      ]);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('bulk-booking-status-option-confirmed')));
+      await tester.pumpAndSettle();
+
+      expect(backend.batchCallCount, 0);
+      expect(backend.writes, isEmpty);
+      expect(find.text('No bookings updated (1 skipped)'), findsOneWidget);
     });
   });
 }

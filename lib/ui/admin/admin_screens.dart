@@ -1962,6 +1962,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
   MessagesFeed? _sharedFeed;
   MessagesFeed? _ownedFeed;
   late Stream<AdminDoc?> _config = widget.repo.watchDoc('settings/contact');
+  ContactSettings _latestCfg = ContactSettings.defaults;
   Stream<List<AdminDoc>>? _deletedStream;
   int _deletedLimit = MessagesFeed.pageSize;
 
@@ -2052,6 +2053,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
         builder: (context, cfgSnap) {
           // Missing doc, still loading or unreadable: the code defaults.
           final cfg = ContactSettings.fromMap(cfgSnap.data?.data);
+          _latestCfg = cfg;
           return ListenableBuilder(
             key: ObjectKey(feed),
             listenable: feed,
@@ -2264,7 +2266,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       minimumSize: const Size(48, 48),
                       tapTargetSize: MaterialTapTargetSize.padded,
                     ),
-                    onPressed: disabledBulk ? null : () => _bulkChangeBookingStatus(context, cfg, selectedDocs),
+                    onPressed: disabledBulk
+                        ? null
+                        : () => _bulkChangeBookingStatus(context, [for (final d in selectedDocs) d.id]),
                     icon: const Icon(Icons.event_available_outlined, size: 18),
                     label: Text(context.tr('bookingStatus')),
                   ),
@@ -2432,6 +2436,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
             updates: {
               for (final d in eligible) ('contact_messages', d.id): {'status': MessageStatus.handled},
             },
+            existingOnly: true,
           );
           if (!mounted || !identical(widget.repo, repo)) return;
           setState(_selection.reset);
@@ -2451,8 +2456,40 @@ class _MessagesScreenState extends State<MessagesScreen> {
         }
       });
 
-  Future<void> _bulkChangeBookingStatus(BuildContext context, ContactSettings cfg, List<AdminDoc> targets) async {
-    if (targets.isEmpty || _selection.busy) return;
+  Map<String, AdminDoc> _currentMessagesById(MessagesFeed? feed) {
+    final byId = <String, AdminDoc>{};
+    final primary = _filter == 'new' ? feed?.openDocs : feed?.docs;
+    final secondary = _filter == 'new' ? feed?.docs : feed?.openDocs;
+    if (secondary != null) {
+      for (final d in secondary) {
+        byId[d.id] = d;
+      }
+    }
+    if (primary != null) {
+      for (final d in primary) {
+        byId[d.id] = d;
+      }
+    }
+    return byId;
+  }
+
+  List<AdminDoc> _resolveEligibleBookings(List<String> targetIds, String targetStatus) {
+    final currentById = _currentMessagesById(_sharedFeed ?? _ownedFeed);
+    final cfg = _latestCfg;
+    final eligible = <AdminDoc>[];
+    for (final id in targetIds) {
+      final current = currentById[id];
+      if (current != null &&
+          _undo.isVisible(current) &&
+          bulkBookingStatusForMessage(current.data, targetStatus, settings: cfg) != null) {
+        eligible.add(current);
+      }
+    }
+    return eligible;
+  }
+
+  Future<void> _bulkChangeBookingStatus(BuildContext context, List<String> targetIds) async {
+    if (targetIds.isEmpty || _selection.busy) return;
     final repo = widget.repo;
     final messenger = ScaffoldMessenger.of(context);
     final failed = context.tr('saveFailed', {'e': '{e}'});
@@ -2497,25 +2534,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
         ));
     if (picked == null || !mounted || !context.mounted || !identical(widget.repo, repo)) return;
     final statusLabel = context.tr('status_$picked');
-    final eligible = [
-      for (final d in targets)
-        if (bulkBookingStatusForMessage(d.data, picked, settings: cfg) != null) d,
-    ];
-    final skipped = targets.length - eligible.length;
-    final noChangesMsg = context.tr('bulkBookingStatusNoChanges', {'s': '$skipped'});
-    final updatedMsg = skipped > 0
-        ? context.tr('bulkBookingStatusUpdatedSkipped', {
-            'n': '${eligible.length}',
-            'status': statusLabel,
-            's': '$skipped',
-          })
-        : context.tr('bulkBookingStatusUpdated', {
-            'n': '${eligible.length}',
-            'status': statusLabel,
-          });
     await _actionGuard.runExclusive(() async {
-      if (_selection.busy) return;
+      if (!mounted || !context.mounted || !identical(widget.repo, repo) || _selection.busy) return;
+      final eligible = _resolveEligibleBookings(targetIds, picked);
+      final skipped = targetIds.length - eligible.length;
       if (eligible.isEmpty) {
+        final noChangesMsg = context.tr('bulkBookingStatusNoChanges', {'s': '$skipped'});
         _undo.showSnack(
           messenger,
           SnackBar(content: Text(noChangesMsg), duration: const Duration(seconds: 2)),
@@ -2523,6 +2547,16 @@ class _MessagesScreenState extends State<MessagesScreen> {
         );
         return;
       }
+      final updatedMsg = skipped > 0
+          ? context.tr('bulkBookingStatusUpdatedSkipped', {
+              'n': '${eligible.length}',
+              'status': statusLabel,
+              's': '$skipped',
+            })
+          : context.tr('bulkBookingStatusUpdated', {
+              'n': '${eligible.length}',
+              'status': statusLabel,
+            });
       setState(() => _selection.busy = true);
       try {
         await batchWriteChunked(
@@ -2530,6 +2564,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
           updates: {
             for (final d in eligible) ('contact_messages', d.id): {'status': picked},
           },
+          existingOnly: true,
         );
         if (!mounted || !identical(widget.repo, repo)) return;
         setState(_selection.reset);
