@@ -39,6 +39,14 @@ export 'assistant_session.dart'
 
 const double _askMaxContentWidth = 928;
 
+bool Function(String path) _askRouteEnabled(FeatureSettings features, DateTime now) {
+  final allowPausedEducation = features.isMeetingsPausedByPresetAt(now);
+  return (path) {
+    if (allowPausedEducation && path == '/church-education') return true;
+    return features.routeEnabled(path);
+  };
+}
+
 const Map<String, List<String>> assistantPageStrings = {
   'askInputLabel': ['سؤالك', 'Your question'],
   'askHint': ['اكتب سؤالك… مثل: متى قداس الجمعة؟', 'Type your question… e.g. When is the Friday liturgy?'],
@@ -288,6 +296,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     final church = settings.value;
     final cfg = ref.watch(assistantSettingsProvider).value ?? AssistantSettings.defaults;
     final features = ref.watch(featuresProvider);
+    ref.watch(nowProvider.select((n) => features.isMeetingsPausedByPresetAt(n.value ?? DateTime.now())));
+    final routeEnabled = _askRouteEnabled(features, ref.read(nowProvider).value ?? DateTime.now());
     final today = ref.watch(cairoDateProvider);
     final todayKey = cairoDayKey(today);
     final liturgicalDate = ref.watch(liturgicalDayProvider.select((d) => d.date));
@@ -363,6 +373,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                     suggestions: suggestions,
                     session: session,
                     features: features,
+                    routeEnabled: routeEnabled,
                     wide: wide,
                     quotaExhausted: quotaExhausted,
                     todayReadingsIso: todayReadingsIso,
@@ -376,6 +387,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                           session: session,
                           church: church,
                           features: features,
+                          routeEnabled: routeEnabled,
                           wide: wide,
                           todayReadingsIso: todayReadingsIso,
                         ),
@@ -414,6 +426,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     required List<String> suggestions,
     required AssistantSessionState session,
     required FeatureSettings features,
+    required bool Function(String path) routeEnabled,
     required bool wide,
     required bool quotaExhausted,
     required String todayReadingsIso,
@@ -428,7 +441,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
               ? welcome
               : askIntroText(arabic: context.isAr, enabled: features.enabled),
           arabic: context.isAr,
-          routeEnabled: features.routeEnabled,
+          routeEnabled: routeEnabled,
           todayReadingsIso: todayReadingsIso,
         ),
         westernBidi: true,
@@ -887,6 +900,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     required AssistantSessionState session,
     required ChurchSettings? church,
     required FeatureSettings features,
+    required bool Function(String path) routeEnabled,
     required bool wide,
     required String todayReadingsIso,
   }) {
@@ -932,7 +946,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       final formatted = formatAssistantReply(
         displayText,
         arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error),
-        routeEnabled: features.routeEnabled,
+        routeEnabled: routeEnabled,
         todayReadingsIso: todayReadingsIso,
       );
       final failureActions = _failureActions(m, index: index, session: session, church: church, features: features);

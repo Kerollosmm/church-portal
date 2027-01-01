@@ -806,7 +806,9 @@ String formatAssistantReply(
         onMatch: (m) => m[0]!,
         onNonMatch: (part) => part.replaceAllMapped(_bareRouteRe, (m) {
           final path = _normalizeInternalRoute(m[1]!, todayReadingsIso: validToday);
-          if (routeEnabled != null && !routeEnabled(_routeCheckPath(path))) return path;
+          if (routeEnabled != null && !routeEnabled(_routeCheckPath(path))) {
+            return _routeLabel(path, arabic: arabic);
+          }
           return '[${_routeLabel(path, arabic: arabic)}]($path)';
         }),
       );
