@@ -599,6 +599,40 @@ void main() {
       expect(find.byKey(const Key('askCharCounter')), findsOneWidget);
       expect(find.text(formatWesternBidi('80/100')), findsOneWidget);
     });
+
+    testWidgets('composer askCharCounter and precheck agree on vocalized Arabic and multi-code-unit emojis',
+        (tester) async {
+      final model = _StubModel(reply: 'تمت الإجابة.');
+      await _pumpAsk(
+        tester,
+        stubs: _AskStubs(
+          model: model,
+          settings: AssistantSettings.fromMap({'maxChars': 50, 'perMinute': 10, 'perDay': 10, 'showSuggestions': false}),
+        ),
+      );
+
+      // 48 vocalized Arabic graphemes ("بَ" * 48) = 96 UTF-16 code units (> 50).
+      final vocalized = 'بَ' * 48;
+      await tester.enterText(find.byKey(const Key('askInput')), vocalized);
+      await tester.pump();
+      expect(find.text(formatWesternBidi('48/50')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+      expect(model.prompts, hasLength(1));
+      expect(find.textContaining('الحد الأقصى'), findsNothing);
+
+      // 50 surrogate-pair emojis ("🙏" * 50) = 100 UTF-16 code units (> 50).
+      final emojis = '🙏' * 50;
+      await tester.enterText(find.byKey(const Key('askInput')), emojis);
+      await tester.pump();
+      expect(find.text(formatWesternBidi('50/50')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+      expect(model.prompts, hasLength(2));
+      expect(find.textContaining('الحد الأقصى'), findsNothing);
+    });
   });
 
   group('Responsive layout (320/390/400/1366px @ 200% scale) & 5-theme contrast guardrails', () {
