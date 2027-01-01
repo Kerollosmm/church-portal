@@ -808,7 +808,7 @@ class _SweepOrphanTile extends StatelessWidget {
                       ltrIsolate('${item.w}×${item.h}'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: pal.muted),
+                      style: TextStyle(fontSize: 12, color: pal.muted),
                     ),
                   ],
                   if (hasDate) ...[
@@ -817,7 +817,7 @@ class _SweepOrphanTile extends StatelessWidget {
                       ltrIsolate(fmtDate(item.createdAt!)),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: pal.muted),
+                      style: TextStyle(fontSize: 12, color: pal.muted),
                     ),
                   ],
                 ],
