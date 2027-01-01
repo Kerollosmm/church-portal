@@ -235,6 +235,29 @@ void main() {
       expect(sparseBooking, isNot(contains('()')));
     });
 
+    test('buildInboxWhatsAppReplyText truncates long fields without splitting surrogate pairs', () {
+      // 79 ASCII characters followed by a non-BMP emoji (2 UTF-16 code units, 1 rune)
+      // and trailing text: truncation must keep the complete emoji without a lone surrogate.
+      final nameWithBoundaryEmoji = '${'a' * 79}🙏extra';
+      final reply = buildInboxWhatsAppReplyText(
+        InboxWhatsAppReplyInput(senderName: nameWithBoundaryEmoji),
+      );
+      expect(reply, contains('${'a' * 79}🙏'));
+      expect(reply, isNot(contains('extra')));
+
+      // Verify no unpaired UTF-16 surrogates remain in the reply.
+      final units = reply.codeUnits;
+      for (var i = 0; i < units.length; i++) {
+        final u = units[i];
+        if (u >= 0xD800 && u <= 0xDBFF) {
+          expect(i + 1 < units.length && units[i + 1] >= 0xDC00 && units[i + 1] <= 0xDFFF, isTrue);
+          i++;
+        } else {
+          expect(u < 0xDC00 || u > 0xDFFF, isTrue);
+        }
+      }
+    });
+
     testWidgets('launches wa.me with context-aware Arabic text for general, wedding, condolence, and anonymous messages', (tester) async {
       tester.view.physicalSize = const Size(1000, 2200);
       tester.view.devicePixelRatio = 1;

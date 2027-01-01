@@ -42,16 +42,25 @@ class InboxWhatsAppReplyInput {
   });
 }
 
-String _cleanReplyField(String? raw, {int maxChars = 80}) {
-  if (raw == null) return '';
-  final normalized = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
-  if (normalized.length <= maxChars) return normalized;
-  return normalized.substring(0, maxChars).trimRight();
+enum _ReplyFieldLimit {
+  standard(80),
+  date(40),
+  time(30);
+
+  final int maxChars;
+  const _ReplyFieldLimit(this.maxChars);
 }
 
-void _appendSchedule(StringBuffer buf, String date, String time) {
-  final cleanDate = _cleanReplyField(date, maxChars: 40);
-  final cleanTime = _cleanReplyField(time, maxChars: 30);
+String _cleanReplyField(String? raw, {_ReplyFieldLimit limit = _ReplyFieldLimit.standard}) {
+  if (raw == null) return '';
+  final normalized = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (normalized.length <= limit.maxChars) return normalized;
+  return String.fromCharCodes(normalized.runes.take(limit.maxChars)).trimRight();
+}
+
+void _appendSchedule(StringBuffer buf, InboxReplySchedule schedule) {
+  final cleanDate = _cleanReplyField(schedule.date, limit: _ReplyFieldLimit.date);
+  final cleanTime = _cleanReplyField(schedule.timeLabel, limit: _ReplyFieldLimit.time);
   if (cleanDate.isNotEmpty) buf.write(' يوم $cleanDate');
   if (cleanTime.isNotEmpty) buf.write(' الساعة $cleanTime');
 }
@@ -62,29 +71,31 @@ bool _isCondolenceBooking(InboxBookingReplyDetails booking) {
   return cleanType == ContactSettings.condolenceSubtype || cleanDeceased.isNotEmpty;
 }
 
-String _formatCondolenceReply(String name, InboxBookingReplyDetails booking) {
-  final greeting = name.isNotEmpty
-      ? 'خالص العزاء لكم يا $name، الرب يعزّيكم.'
-      : 'خالص العزاء لكم، الرب يعزّيكم.';
-  final buf = StringBuffer('بخصوص طلب حجز قاعة العزاء');
-  final cleanDeceased = _cleanReplyField(booking.deceasedName);
-  if (cleanDeceased.isNotEmpty) buf.write(' عن نفس $cleanDeceased');
-  _appendSchedule(buf, booking.schedule.date ?? '', booking.schedule.timeLabel ?? '');
+String _senderNameForReply(InboxWhatsAppReplyInput input) =>
+    input.anonymous ? '' : _cleanReplyField(input.senderName);
+
+String _formatBookingReply(InboxWhatsAppReplyInput input, InboxBookingReplyDetails booking) {
+  final name = _senderNameForReply(input);
+  final condolence = _isCondolenceBooking(booking);
+  final greeting = condolence
+      ? (name.isNotEmpty ? 'خالص العزاء لكم يا $name، الرب يعزّيكم.' : 'خالص العزاء لكم، الرب يعزّيكم.')
+      : (name.isNotEmpty ? 'سلام ونعمة يا $name،' : 'سلام ونعمة،');
+  final buf = StringBuffer(condolence ? 'بخصوص طلب حجز قاعة العزاء' : 'بخصوص طلب حجز القاعة');
+  if (condolence) {
+    final cleanDeceased = _cleanReplyField(booking.deceasedName);
+    if (cleanDeceased.isNotEmpty) buf.write(' عن نفس $cleanDeceased');
+  } else {
+    final cleanSubtype = _cleanReplyField(booking.subtypeLabel);
+    if (cleanSubtype.isNotEmpty) buf.write(' ($cleanSubtype)');
+  }
+  _appendSchedule(buf, booking.schedule);
   return '$greeting\n$buf.';
 }
 
-String _formatBookingReply(String name, InboxBookingReplyDetails booking) {
+String _formatGeneralReply(InboxWhatsAppReplyInput input) {
+  final name = _senderNameForReply(input);
   final greeting = name.isNotEmpty ? 'سلام ونعمة يا $name،' : 'سلام ونعمة،';
-  final buf = StringBuffer('بخصوص طلب حجز القاعة');
-  final cleanSubtype = _cleanReplyField(booking.subtypeLabel);
-  if (cleanSubtype.isNotEmpty) buf.write(' ($cleanSubtype)');
-  _appendSchedule(buf, booking.schedule.date ?? '', booking.schedule.timeLabel ?? '');
-  return '$greeting\n$buf.';
-}
-
-String _formatGeneralReply(String name, String category) {
-  final greeting = name.isNotEmpty ? 'سلام ونعمة يا $name،' : 'سلام ونعمة،';
-  final cleanCategory = _cleanReplyField(category);
+  final cleanCategory = _cleanReplyField(input.categoryLabel);
   final subject = cleanCategory.isNotEmpty
       ? 'بخصوص رسالتكم ($cleanCategory) عبر موقع الكنيسة،'
       : 'بخصوص رسالتكم عبر موقع الكنيسة،';
@@ -96,22 +107,9 @@ String _formatGeneralReply(String name, String category) {
 /// bookings, and general inquiries while cleanly omitting anonymous/empty
 /// fields.
 String buildInboxWhatsAppReplyText(InboxWhatsAppReplyInput input) {
-  final name = input.anonymous ? '' : _cleanReplyField(input.senderName);
   final booking = input.booking;
-  if (booking == null) {
-    return _formatGeneralReply(name, input.categoryLabel ?? '');
-  }
-  if (_isCondolenceBooking(booking)) {
-    return _formatCondolenceReply(name, booking);
-  }
-  return _formatBookingReply(name, booking);
-}
-
-String _pickArabicLabel(String ar, String en) => ar.trim().isNotEmpty ? ar : en;
-
-String _formatReplyTime(String timeRaw) {
-  if (timeRaw.isEmpty) return '';
-  return formatTimeArabic(timeRaw);
+  if (booking == null) return _formatGeneralReply(input);
+  return _formatBookingReply(input, booking);
 }
 
 bool _isBookingMessage(Map<String, dynamic> m, ContactCategory? cat) {
@@ -126,13 +124,17 @@ InboxBookingReplyDetails? _extractBookingDetails(
   if (!_isBookingMessage(m, cat)) return null;
   final bookingType = '${m['bookingType'] ?? ''}'.trim();
   final sub = bookingType.isEmpty ? null : cat?.subtype(bookingType);
+  final rawTime = '${m['preferredTime'] ?? ''}'.trim();
+  final subtypeLabel = sub == null
+      ? ''
+      : (sub.labelAr.trim().isNotEmpty ? sub.labelAr : sub.labelEn);
   return InboxBookingReplyDetails(
     type: bookingType,
-    subtypeLabel: sub == null ? '' : _pickArabicLabel(sub.labelAr, sub.labelEn),
+    subtypeLabel: subtypeLabel,
     deceasedName: '${m['deceasedName'] ?? ''}'.trim(),
     schedule: InboxReplySchedule(
       date: formatLooseDate('${m['preferredDate'] ?? ''}', arabic: true),
-      timeLabel: _formatReplyTime('${m['preferredTime'] ?? ''}'.trim()),
+      timeLabel: rawTime.isEmpty ? '' : formatTimeArabic(rawTime),
     ),
   );
 }
@@ -147,7 +149,7 @@ String buildInboxWhatsAppReplyForMessage(
   final cat = settings.bySlot(catId);
   final categoryLabel = message['category'] == null || cat == null
       ? null
-      : _pickArabicLabel(cat.labelAr, cat.labelEn);
+      : (cat.labelAr.trim().isNotEmpty ? cat.labelAr : cat.labelEn);
   return buildInboxWhatsAppReplyText(
     InboxWhatsAppReplyInput(
       senderName: '${message['name'] ?? ''}',

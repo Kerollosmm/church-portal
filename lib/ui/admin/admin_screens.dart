@@ -2707,12 +2707,14 @@ class _MessagesScreenState extends State<MessagesScreen> {
             onPressed: allowInteractive
                 ? () => unawaited(openInboxWhatsAppReply(
                       context,
-                      url: waUrl,
-                      replyText: replyText,
-                      onShowSnack: (messenger, bar) => _undo.showSnack(
-                        messenger,
-                        bar,
-                        deferWhileUndo: true,
+                      InboxWhatsAppLaunchRequest(
+                        url: waUrl,
+                        replyText: replyText,
+                        onShowSnack: (messenger, bar) => _undo.showSnack(
+                          messenger,
+                          bar,
+                          deferWhileUndo: true,
+                        ),
                       ),
                     ))
                 : null,
