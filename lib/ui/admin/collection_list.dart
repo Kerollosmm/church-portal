@@ -69,6 +69,21 @@ String priestStatus(Map<String, dynamic> data) {
   return s.isEmpty ? 'serving' : s;
 }
 
+/// True when a `pages` document belongs to Custom Sections (`section` or `link`
+/// placement), excluding standalone top-navigation pages (`nav`).
+bool isCustomSectionPage(AdminDoc doc) {
+  final placement = CustomPage.fromMap(doc.id, doc.data).effectivePlacement;
+  return placement == PagePlacements.section || placement == PagePlacements.link;
+}
+
+/// Localization key for the collection-type badge shown on rows in Custom
+/// Sections Trash.
+String trashTypeTagKey(String collectionName) => switch (collectionName) {
+      'categories' => 'trashSectionTag',
+      'pages' => 'pageTag',
+      _ => 'trashEntryTag',
+    };
+
 /// Sorted for display: orderable collections by `order`, others by
 /// order/weekday then start time, then id.
 List<AdminDoc> sortAdminDocs(CollectionDef def, List<AdminDoc> docs) {
@@ -1117,11 +1132,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final sectionPagesByCat = <String, List<AdminDoc>>{};
     final unassignedPages = <AdminDoc>[];
     for (final p in filteredPages) {
+      if (!isCustomSectionPage(p)) continue;
       final placement = CustomPage.fromMap(p.id, p.data).effectivePlacement;
       final cid = '${p.data['categoryId'] ?? ''}';
       if (placement == PagePlacements.section && (allCatIds.contains(cid) || BuiltInSections.isBuiltIn(cid))) {
         (sectionPagesByCat[cid] ??= []).add(p);
-      } else if (placement == PagePlacements.section || placement == PagePlacements.link) {
+      } else {
         unassignedPages.add(p);
       }
     }
@@ -1477,7 +1493,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 if (pSnap.hasData) _undo.checkLazyPurge(widget.repo, pagesDef, pSnap.data!);
                 final tCats = _sortTrashedDocs((cSnap.data ?? const []).where((d) => def.matches(d.data) && _undo.isTrashed(d)));
                 final tEntries = _sortTrashedDocs((eSnap.data ?? const []).where(_undo.isTrashed));
-                final tPages = _sortTrashedDocs((pSnap.data ?? const []).where(_undo.isTrashed));
+                final tPages = _sortTrashedDocs(
+                  (pSnap.data ?? const []).where((d) => _undo.isTrashed(d) && isCustomSectionPage(d)),
+                );
                 final pairs = <({CollectionDef targetDef, AdminDoc doc})>[
                   for (final c in filt(def, tCats)) (targetDef: def, doc: c),
                   for (final e in filt(entriesDef, tEntries)) (targetDef: entriesDef, doc: e),
@@ -4142,7 +4160,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 ),
                 if (showTypeTag)
                   _Tag(
-                    context.tr(activeDef.name == 'categories' ? 'trashSectionTag' : 'trashEntryTag'),
+                    context.tr(trashTypeTagKey(activeDef.name)),
                     context.pal.primary,
                   ),
                 _Tag(daysLabel, daysLeft <= 5 ? context.pal.alert : context.pal.goldText),
