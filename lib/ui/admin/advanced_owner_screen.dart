@@ -343,11 +343,11 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
           _vapidInitialized = true;
         }
 
-        return Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: ListView(
-              padding: const EdgeInsets.all(16),
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final inset = adminHorizontalInset(constraints.maxWidth, maxWidth: 760);
+            return ListView(
+              padding: EdgeInsets.fromLTRB(16 + inset, 16, 16 + inset, 16),
               children: [
                 AdminSectionCard(
                   title: context.tr('errorReportingTitle'),
@@ -445,8 +445,8 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
                 ),
                 MediaSweepCard(repo: widget.repo, clock: widget.clock),
               ],
-            ),
-          ),
+            );
+          },
         );
       },
     );
