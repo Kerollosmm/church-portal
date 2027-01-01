@@ -541,7 +541,30 @@ void main() {
       );
       final enabledLinks = parseSimpleMarkdown(disabled).single.spans.where((s) => s.link != null).toList();
       expect(enabledLinks.map((s) => s.link).toList(), ['/readings']);
-      expect(disabled, contains('(/contact)'));
+      expect(disabled, contains('(Contact page)'));
+      expect(disabled, isNot(contains('/contact')));
+    });
+
+    test('genuinely disabled bare routes degrade to localized plain labels without raw paths', () {
+      final ar = formatAssistantReply(
+        'راجع /church-education أو /contact للتفاصيل.',
+        arabic: true,
+        routeEnabled: (p) => p != '/church-education' && p != '/contact',
+      );
+      expect(parseSimpleMarkdown(ar).single.spans.where((s) => s.link != null), isEmpty);
+      expect(ar, 'راجع مدارس الأحد والاجتماعات أو صفحة تواصل معنا للتفاصيل.');
+      expect(ar, isNot(contains('/church-education')));
+      expect(ar, isNot(contains('/contact')));
+
+      final en = formatAssistantReply(
+        'Check /church-education or /mass-schedule for details.',
+        arabic: false,
+        routeEnabled: (p) => p != '/church-education',
+      );
+      final enLinks = parseSimpleMarkdown(en).single.spans.where((s) => s.link != null).toList();
+      expect(enLinks.map((s) => s.link).toList(), ['/mass-schedule']);
+      expect(en, 'Check Sunday school & meetings or [Mass schedule](/mass-schedule) for details.');
+      expect(en, isNot(contains('/church-education')));
     });
   });
 

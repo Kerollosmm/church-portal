@@ -145,9 +145,10 @@ void _appendScopeAndTopics(StringBuffer b, AssistantPromptData d) {
 
 void _appendOffSectionsAndActiveSeasons(StringBuffer b, AssistantPromptData d) {
   final f = d.features;
+  final pausedMeetingsByPreset = f.isMeetingsPausedByPresetAt(d.now);
   final off = [
     for (final s in _offerableSections)
-      if (!f.enabled(s)) Sections.labels[s]![1],
+      if (!f.enabled(s) && !(s == Sections.meetings && pausedMeetingsByPreset)) Sections.labels[s]![1],
   ];
   if (off.isNotEmpty) {
     b.writeln('Switched off on this website right now: ${off.join('; ')}. Do not offer, list or describe these; '
