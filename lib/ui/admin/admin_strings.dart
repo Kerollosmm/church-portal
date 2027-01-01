@@ -1,4 +1,5 @@
 import '../../core/l10n.dart';
+import 'admin_nav_strings.dart';
 import 'admin_season_strings.dart';
 import 'admin_settings_strings.dart';
 import 'admin_visibility_strings.dart';
@@ -1533,6 +1534,7 @@ const Map<String, List<String>> adminStrings = {
   'featuresTabSections': ['الأقسام والترتيب', 'Sections & Layout'],
   'featuresTabHeroVerse': ['الواجهة والآية', 'Hero & Verse'],
   'featuresTabPagesFooter': ['الصفحات والتذييل', 'Pages & Footer'],
+  ...adminNavStrings,
   ...adminSettingsStrings,
   ...adminVisibilityStrings,
 };
