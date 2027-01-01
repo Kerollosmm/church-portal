@@ -30,21 +30,30 @@ SeedData _loadSeed() {
   return SeedData(raw);
 }
 
+class _ContactPumpConfig {
+  final Size size;
+  final double textScale;
+  final String themeKey;
+  final String? initialSubtype;
+
+  const _ContactPumpConfig({
+    required this.size,
+    this.textScale = 1.0,
+    this.themeKey = ThemePresets.goldenHour,
+    this.initialSubtype,
+  });
+}
+
 Future<void> _pumpContact(
-  WidgetTester tester, {
-  required Size size,
-  double textScale = 1.0,
-  Locale locale = const Locale('ar'),
-  ThemePalette? palette,
-  String? themeKey,
-  String? initialCategory,
-  String? initialSubtype,
-  DateTime? now,
+  WidgetTester tester,
+  _ContactPumpConfig config, {
   List<Season> seasons = const [],
 }) async {
+  const locale = Locale('ar');
   final repo = _TestRepo(_loadSeed());
-  final clock = now ?? CairoTime.at(2026, 10, 8, 12 * 60).toUtc(); // Thu Oct 8, 2026 (non-fasting)
-  tester.view.physicalSize = size;
+  final clock = CairoTime.at(2026, 10, 8, 12 * 60).toUtc(); // Thu Oct 8, 2026 (non-fasting)
+  final palette = ThemePresets.palettes[config.themeKey] ?? ThemePresets.goldenHourPalette;
+  tester.view.physicalSize = config.size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
@@ -61,19 +70,15 @@ Future<void> _pumpContact(
         locale: locale,
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        theme: buildTheme(
-          locale,
-          palette: palette ?? ThemePresets.goldenHourPalette,
-          key: themeKey ?? ThemePresets.goldenHour,
-        ),
+        theme: buildTheme(locale, palette: palette, key: config.themeKey),
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(config.textScale)),
           child: child!,
         ),
         home: Scaffold(
           body: ContactPage(
-            initialCategory: initialCategory,
-            initialSubtype: initialSubtype,
+            initialCategory: 'c2',
+            initialSubtype: config.initialSubtype,
           ),
         ),
       ),
@@ -95,10 +100,11 @@ void main() {
         (tester) async {
       await _pumpContact(
         tester,
-        size: const Size(390, 2600),
-        textScale: 2.0,
-        initialCategory: 'c2',
-        initialSubtype: 'condolence',
+        const _ContactPumpConfig(
+          size: Size(390, 2600),
+          textScale: 2.0,
+          initialSubtype: 'condolence',
+        ),
       );
       expect(tester.takeException(), isNull);
 
@@ -146,10 +152,11 @@ void main() {
         (tester) async {
       await _pumpContact(
         tester,
-        size: const Size(1366, 1600),
-        textScale: 1.0,
-        initialCategory: 'c2',
-        initialSubtype: 'wedding',
+        const _ContactPumpConfig(
+          size: Size(1366, 1600),
+          textScale: 1.0,
+          initialSubtype: 'wedding',
+        ),
       );
       expect(tester.takeException(), isNull);
 
@@ -159,10 +166,11 @@ void main() {
 
       await _pumpContact(
         tester,
-        size: const Size(1366, 2200),
-        textScale: 2.0,
-        initialCategory: 'c2',
-        initialSubtype: 'wedding',
+        const _ContactPumpConfig(
+          size: Size(1366, 2200),
+          textScale: 2.0,
+          initialSubtype: 'wedding',
+        ),
       );
       expect(tester.takeException(), isNull);
 
@@ -177,10 +185,11 @@ void main() {
         (tester) async {
       await _pumpContact(
         tester,
-        size: const Size(390, 2000),
-        textScale: 1.0,
-        initialCategory: 'c2',
-        initialSubtype: 'condolence',
+        const _ContactPumpConfig(
+          size: Size(390, 2000),
+          textScale: 1.0,
+          initialSubtype: 'condolence',
+        ),
       );
 
       // Above-field labels rendered for all hall-booking inputs.
@@ -218,12 +227,12 @@ void main() {
         final palette = ThemePresets.palettes[key]!;
         await _pumpContact(
           tester,
-          size: const Size(390, 2200),
-          textScale: 2.0,
-          palette: palette,
-          themeKey: key,
-          initialCategory: 'c2',
-          initialSubtype: ContactSettings.weddingSubtype,
+          _ContactPumpConfig(
+            size: const Size(390, 2200),
+            textScale: 2.0,
+            themeKey: key,
+            initialSubtype: ContactSettings.weddingSubtype,
+          ),
         );
         expect(tester.takeException(), isNull);
 
@@ -270,9 +279,10 @@ void main() {
       );
       await _pumpContact(
         tester,
-        size: const Size(390, 2400),
-        textScale: 2.0,
-        initialCategory: 'c2',
+        const _ContactPumpConfig(
+          size: Size(390, 2400),
+          textScale: 2.0,
+        ),
         seasons: [activeMarian],
       );
       expect(tester.takeException(), isNull);
