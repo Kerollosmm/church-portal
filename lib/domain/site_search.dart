@@ -759,6 +759,7 @@ class _RegularSupersessionLookup {
   final tz.TZDateTime todayStart;
   final List<Liturgy> visibleAll;
   final List<Season> activeNow;
+  final List<Season> effectiveSeasons;
   final ScheduleIndex scheduleIndex;
   final Map<int, List<Season>> suppressedByWeekday;
   final Set<int> overnightTargetWeekdays;
@@ -769,6 +770,7 @@ class _RegularSupersessionLookup {
     required this.todayStart,
     required this.visibleAll,
     required this.activeNow,
+    required this.effectiveSeasons,
     required this.scheduleIndex,
   })  : suppressedByWeekday = _supersededRegularSeasonsByWeekdayAt(activeNow, scheduleIndex),
         overnightTargetWeekdays = _overnightTargetWeekdays(activeNow, scheduleIndex);
@@ -812,20 +814,44 @@ class _RegularSupersessionLookup {
     return _supersededIdsOn(occDay, offset).contains(l.id);
   }
 
+  Set<String> _supersededIdsWithSeasons(
+    tz.TZDateTime occDay,
+    int offset,
+    List<Season> seasons, {
+    required bool includeUnannounced,
+  }) {
+    final occs = occurrencesForDay(
+      liturgies: visibleAll,
+      seasons: seasons,
+      day: occDay,
+      dayOffset: offset,
+      now: now,
+      includeUnannounced: includeUnannounced,
+      index: scheduleIndex,
+    );
+    return {
+      for (final sup in regularSupersededFromOccurrences(scheduleIndex, occDay, occs)) sup.id,
+    };
+  }
+
   Set<String> _supersededIdsOn(tz.TZDateTime occDay, int offset) =>
       _supersededIdsByOffset.putIfAbsent(offset, () {
-        final occs = occurrencesForDay(
-          liturgies: visibleAll,
-          seasons: activeNow,
-          day: occDay,
-          dayOffset: offset,
-          now: now,
+        final byActive = _supersededIdsWithSeasons(
+          occDay,
+          offset,
+          activeNow,
           includeUnannounced: true,
-          index: scheduleIndex,
         );
-        return {
-          for (final sup in regularSupersededFromOccurrences(scheduleIndex, occDay, occs)) sup.id,
-        };
+        if (byActive.isEmpty || effectiveSeasons.length == activeNow.length) {
+          return byActive;
+        }
+        final byFullContext = _supersededIdsWithSeasons(
+          occDay,
+          offset,
+          effectiveSeasons,
+          includeUnannounced: false,
+        );
+        return byActive.intersection(byFullContext);
       });
 }
 
@@ -968,6 +994,7 @@ List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
           todayStart: todayStart,
           visibleAll: visibleAll,
           activeNow: activeNow,
+          effectiveSeasons: effectiveSeasons,
           scheduleIndex: scheduleIndex,
         )
       : null;
