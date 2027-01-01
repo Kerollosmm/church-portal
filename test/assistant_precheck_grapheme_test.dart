@@ -32,6 +32,8 @@ AssistantConversation _makeConversation(_EchoModel model) {
 
 final _t0 = DateTime(2026, 11, 3, 12);
 final _limit50 = AssistantSettings.fromMap({'maxChars': 50, 'perMinute': 10, 'perDay': 10});
+final _limit500 = AssistantSettings.fromMap({'maxChars': 500, 'perMinute': 10, 'perDay': 10});
+const _cairoStamp = '[Current Cairo time: 2026-11-04 12:00 (Wednesday)]';
 
 void main() {
   group('AssistantConversation.precheck grapheme cluster counting', () {
@@ -83,6 +85,56 @@ void main() {
       expect(conversation.precheck('   \n\t  ', _limit50, _t0), AssistantOutcome.invalid);
       expect(conversation.precheck(paddedVocalized50, _limit50, _t0), isNull);
       expect(conversation.precheck('   ${'بَ' * 51}   ', _limit50, _t0), AssistantOutcome.invalid);
+    });
+
+    test('rejects vocalized question within maxChars graphemes when UTF-16 length exceeds Worker 1200 limit',
+        () async {
+      final model = _EchoModel();
+      final conversation = _makeConversation(model);
+      // Each "بَّ" (beh + shadda + fatha) is 1 grapheme cluster and 3 UTF-16 code units.
+      final vocalized450 = 'بَّ' * 450; // 450 graphemes <= 500, 1350 UTF-16 units > 1200
+
+      expect((vocalized450.length, conversation.precheck(vocalized450, _limit500, _t0)),
+          (1350, AssistantOutcome.invalid));
+      final reply = await conversation.ask(
+        vocalized450,
+        settings: _limit500,
+        instruction: 'inst',
+        historyKey: 'k',
+        now: _t0,
+        stamp: _cairoStamp,
+      );
+      expect((reply.outcome, model.prompts.isEmpty), (AssistantOutcome.invalid, true));
+    });
+
+    test('accounts for timestamp prefix at the 1200 UTF-16 code-unit prompt boundary', () async {
+      final model = _EchoModel();
+      final conversation = _makeConversation(model);
+      final budget = assistantClientMaxPromptChars - _cairoStamp.length - 1; // 1149 UTF-16 units
+      // 383 * 3 = 1149 UTF-16 units (383 graphemes <= 500); + stamp + '\n' = 1200.
+      final exact = 'بَّ' * (budget ~/ 3);
+      final overByOne = '${exact}a'; // 384 graphemes <= 500, 1150 UTF-16 units -> prompt 1201
+
+      expect(
+        (
+          exact.length + _cairoStamp.length + 1,
+          conversation.precheck(exact, _limit500, _t0, stamp: _cairoStamp),
+          conversation.precheck(overByOne, _limit500, _t0, stamp: _cairoStamp),
+        ),
+        (assistantClientMaxPromptChars, null, AssistantOutcome.invalid),
+      );
+      // Without a stamp, overByOne (1150 UTF-16 units) still fits within 1200.
+      expect(conversation.precheck(overByOne, _limit500, _t0), isNull);
+
+      final reply = await conversation.ask(
+        exact,
+        settings: _limit500,
+        instruction: 'inst',
+        historyKey: 'k',
+        now: _t0,
+        stamp: _cairoStamp,
+      );
+      expect((reply.ok, model.prompts.single.length), (true, assistantClientMaxPromptChars));
     });
   });
 }

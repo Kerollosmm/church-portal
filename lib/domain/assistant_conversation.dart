@@ -21,6 +21,10 @@ const int assistantClientMaxPayloadBytes = 450 * 1024;
 /// Matches `ASSISTANT_LIMITS.maxInstruction` in `tool/assistant_worker.js`.
 const int assistantClientMaxInstructionChars = 150000;
 
+/// Matches `ASSISTANT_LIMITS.maxPrompt` in `tool/assistant_worker.js`
+/// (UTF-16 code units, including any timestamp prefix).
+const int assistantClientMaxPromptChars = 1200;
+
 /// One past turn sent back to the model.
 class AssistantTurn {
   final bool user;
@@ -604,9 +608,16 @@ class AssistantConversation {
   }
 
   /// Checks [question] without sending it.
-  AssistantOutcome? precheck(String question, AssistantSettings s, DateTime now) {
+  AssistantOutcome? precheck(
+    String question,
+    AssistantSettings s,
+    DateTime now, {
+    String stamp = '',
+  }) {
     final q = question.trim();
     if (q.isEmpty || q.characters.length > s.maxChars) return AssistantOutcome.invalid;
+    final promptLength = stamp.isEmpty ? q.length : stamp.length + 1 + q.length;
+    if (promptLength > assistantClientMaxPromptChars) return AssistantOutcome.invalid;
     return limiter.check(now, s, pending: _inFlight);
   }
 
@@ -624,7 +635,7 @@ class AssistantConversation {
     bool Function(String section)? enabled,
   }) async {
     final q = question.trim();
-    final blocked = precheck(q, settings, now);
+    final blocked = precheck(q, settings, now, stamp: stamp);
     if (blocked != null) return AssistantReply(blocked);
     if (_historyKey != null && _historyKey != historyKey) _history.clear();
     _historyKey = historyKey;
