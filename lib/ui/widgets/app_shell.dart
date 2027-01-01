@@ -30,6 +30,7 @@ import 'deferred_install_banner_host.dart';
 import 'golden.dart';
 import 'landmarks.dart';
 import 'offline_banner.dart';
+import 'poster_system.dart' show FocusRingInkWell;
 import 'today_widgets.dart';
 import 'update_banner.dart';
 
@@ -739,9 +740,11 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
               },
             )
           : null,
-      title: InkWell(
-        key: const Key('appBarHomeLink'),
+      title: FocusRingInkWell(
+        inkWellKey: const Key('appBarHomeLink'),
         onTap: () => context.go('/'),
+        borderRadius: BorderRadius.circular(10),
+        focusBorderColor: primary,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           child: Align(
@@ -780,6 +783,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                           )),
                   ]),
                 ),
+                const SizedBox(width: 6),
               ]);
             }),
           ),

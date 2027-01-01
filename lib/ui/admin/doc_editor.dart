@@ -28,12 +28,14 @@ import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
     show
         BlockTypes,
+        CustomLinkPreviewSource,
         CustomPage,
         LinkTargetStatus,
         ListStyles,
         PageBlock,
         PageDonationData,
         PagePlacements,
+        ResolvedCustomLinkPreview,
         canonicalRoute,
         isInternalAppLink,
         listBlockMaxItems,
@@ -244,6 +246,10 @@ class DocEditor extends StatefulWidget {
   final Set<String>? previewPageSlugs;
   final Set<String>? previewCategorySlugs;
 
+  /// Optional live collection snapshot source to recompute public slugs and
+  /// link availability when feature presets or schedules cross boundaries.
+  final CustomLinkPreviewSource? linkPreviewSource;
+
   /// Optional map from category ID to whether that category currently has
   /// visible public content (`true`), is confirmed empty (`false`), or is
   /// unknown because child snapshots were capped (`null`).
@@ -317,6 +323,7 @@ class DocEditor extends StatefulWidget {
     this.features = const FeatureSettings(),
     this.previewPageSlugs,
     this.previewCategorySlugs,
+    this.linkPreviewSource,
     this.categoryHasContentById,
     this.hiddenCategoryIds = const {},
     this.now,
@@ -901,11 +908,53 @@ class DocEditorState extends State<DocEditor> {
   }
 
   FeatureSettings? _openedEffectiveFeatures;
+  CustomLinkPreviewSource? _cachedPreviewSource;
+  FeatureSettings? _cachedPreviewFeatures;
+  DateTime? _cachedPreviewNowUtc;
+  ResolvedCustomLinkPreview? _cachedLinkPreview;
+
+  void _invalidateLinkPreviewCache() {
+    _cachedPreviewSource = null;
+    _cachedPreviewFeatures = null;
+    _cachedPreviewNowUtc = null;
+    _cachedLinkPreview = null;
+  }
+
+  ResolvedCustomLinkPreview? _currentLinkPreview() {
+    final source = widget.linkPreviewSource;
+    if (source == null) return null;
+    final effective = _effectiveFeatures;
+    final nowUtc = _wsNow().toUtc();
+    final sameFeatures = _cachedPreviewFeatures != null &&
+        _sameEffectiveRouteFlags(effective, _cachedPreviewFeatures!);
+    final sameInstant = _cachedPreviewNowUtc != null &&
+        (widget.now != null
+            ? _cachedPreviewNowUtc == nowUtc
+            : nowUtc.difference(_cachedPreviewNowUtc!).abs() < const Duration(milliseconds: 500));
+    if (identical(_cachedPreviewSource, source) &&
+        sameFeatures &&
+        sameInstant &&
+        _cachedLinkPreview != null) {
+      return _cachedLinkPreview;
+    }
+    final resolved = source.resolve(features: effective, nowUtc: nowUtc);
+    _cachedPreviewSource = source;
+    _cachedPreviewFeatures = effective;
+    _cachedPreviewNowUtc = nowUtc;
+    _cachedLinkPreview = resolved;
+    return resolved;
+  }
+
+  Set<String>? get _effectivePreviewPageSlugs => _currentLinkPreview()?.pageSlugs ?? widget.previewPageSlugs;
+
+  Set<String>? get _effectivePreviewCategorySlugs =>
+      _currentLinkPreview()?.categorySlugs ?? widget.previewCategorySlugs;
 
   void _bindFeaturesWatch() {
     _featuresSub?.cancel();
     _liveFeatures = widget.features;
     _openedEffectiveFeatures = widget.features.effectiveAt(_wsNow());
+    _invalidateLinkPreviewCache();
     _featuresEventSeq++;
     _syncPresetBoundaryTimer();
     final repo = widget.repo;
@@ -917,7 +966,10 @@ class DocEditorState extends State<DocEditor> {
         if (!sameValue(_liveFeatures.toMap(), next.toMap()) ||
             !sameValue(_liveFeatures.seasonPreset?.toMap(), next.seasonPreset?.toMap())) {
           _featuresEventSeq++;
-          setState(() => _liveFeatures = next);
+          setState(() {
+            _liveFeatures = next;
+            _invalidateLinkPreviewCache();
+          });
           _syncPresetBoundaryTimer();
         }
       },
@@ -928,7 +980,7 @@ class DocEditorState extends State<DocEditor> {
   late final SeasonPresetBoundaryTimer _presetBoundaryTimer = SeasonPresetBoundaryTimer(
     onBoundary: () {
       if (!mounted) return;
-      setState(() {});
+      setState(() => _invalidateLinkPreviewCache());
       _syncPresetBoundaryTimer();
     },
   );
@@ -940,7 +992,10 @@ class DocEditorState extends State<DocEditor> {
   late final SeasonPresetBoundaryTimer _pageScheduleBoundaryTimer = SeasonPresetBoundaryTimer(
     onBoundary: () {
       if (!mounted) return;
-      setState(() => _lastCanCopyWhatsApp = _canCopyWhatsApp);
+      setState(() {
+        _lastCanCopyWhatsApp = _canCopyWhatsApp;
+        _invalidateLinkPreviewCache();
+      });
       _syncPageScheduleBoundaryTimer();
     },
   );
@@ -1132,6 +1187,11 @@ class DocEditorState extends State<DocEditor> {
     if (oldWidget.englishEnabled != widget.englishEnabled && _showErrorSummary) {
       _syncErrorSummaryAfterChange();
     }
+    if (oldWidget.linkPreviewSource != widget.linkPreviewSource ||
+        oldWidget.previewPageSlugs != widget.previewPageSlugs ||
+        oldWidget.previewCategorySlugs != widget.previewCategorySlugs) {
+      _invalidateLinkPreviewCache();
+    }
     if (oldWidget.repo != widget.repo) {
       _otherPresetOwnerId = null;
       _otherPresetOwnerStream = null;
@@ -1139,8 +1199,10 @@ class DocEditorState extends State<DocEditor> {
     } else if (widget.repo == null && oldWidget.features != widget.features) {
       _liveFeatures = widget.features;
       _openedEffectiveFeatures = widget.features.effectiveAt(_wsNow());
+      _invalidateLinkPreviewCache();
       _syncPresetBoundaryTimer();
     } else if (oldWidget.now != widget.now) {
+      _invalidateLinkPreviewCache();
       _syncPresetBoundaryTimer();
     }
     if (oldWidget.now != widget.now || oldWidget.def?.name != widget.def?.name) {
@@ -4519,7 +4581,8 @@ class DocEditorState extends State<DocEditor> {
         suffixIcon: readOnly
             ? null
             : (_pickerSuffix(f, c) ??
-                (f.linkPicker && widget.linkTargets.isNotEmpty
+                (f.linkPicker &&
+                        (widget.linkTargets.isNotEmpty || (_currentLinkPreview()?.targets.isNotEmpty ?? false))
                     ? IconButton(
                         key: ValueKey('linkPick-${f.key}'),
                         tooltip: context.tr('linkPick'),
@@ -4568,6 +4631,11 @@ class DocEditorState extends State<DocEditor> {
 
   LinkTargetStatus _resolveLinkTargetStatus(String path) {
     final effective = _effectiveFeatures;
+    final preview = _currentLinkPreview();
+    if (preview != null) {
+      final liveStatus = preview.statuses[path];
+      if (liveStatus != null) return liveStatus;
+    }
     final openedEffective = _openedEffectiveFeatures ?? widget.features.effectiveAt(_wsNow());
     final sectionsChanged = !_sameEffectiveRouteFlags(effective, openedEffective);
     final explicit = widget.linkTargetStatuses[path];
@@ -4579,24 +4647,34 @@ class DocEditorState extends State<DocEditor> {
           explicit == LinkTargetStatus.disabledRoute &&
           effective.routeEnabled(path)) {
         if (path.startsWith('/page/')) {
-          return LinkTargetStatus.live;
+          if (preview != null && preview.pageSlugs != null) {
+            final slug = path.substring('/page/'.length);
+            return preview.pageSlugs!.contains(slug) ? LinkTargetStatus.live : explicit;
+          }
+          return explicit;
         }
-        if (path.startsWith('/section/') && widget.previewCategorySlugs != null) {
-          final slug = path.substring('/section/'.length);
-          return widget.previewCategorySlugs!.contains(slug) ? LinkTargetStatus.live : LinkTargetStatus.emptySection;
+        if (path.startsWith('/section/')) {
+          final categorySlugs = preview?.categorySlugs ?? widget.previewCategorySlugs;
+          if (categorySlugs != null) {
+            final slug = path.substring('/section/'.length);
+            return categorySlugs.contains(slug) ? LinkTargetStatus.live : LinkTargetStatus.emptySection;
+          }
+          return explicit;
         }
         return LinkTargetStatus.live;
       }
       return explicit;
     }
     if (!effective.routeEnabled(path)) return LinkTargetStatus.disabledRoute;
-    if (path.startsWith('/page/') && widget.previewPageSlugs != null) {
+    final pageSlugs = preview?.pageSlugs ?? widget.previewPageSlugs;
+    if (path.startsWith('/page/') && pageSlugs != null) {
       final slug = path.substring('/page/'.length);
-      if (!widget.previewPageSlugs!.contains(slug)) return LinkTargetStatus.hidden;
+      if (!pageSlugs.contains(slug)) return LinkTargetStatus.hidden;
     }
-    if (path.startsWith('/section/') && widget.previewCategorySlugs != null) {
+    final categorySlugs = preview?.categorySlugs ?? widget.previewCategorySlugs;
+    if (path.startsWith('/section/') && categorySlugs != null) {
       final slug = path.substring('/section/'.length);
-      if (!widget.previewCategorySlugs!.contains(slug)) return LinkTargetStatus.emptySection;
+      if (!categorySlugs.contains(slug)) return LinkTargetStatus.emptySection;
     }
     return LinkTargetStatus.live;
   }
@@ -4649,7 +4727,8 @@ class DocEditorState extends State<DocEditor> {
     if (norm.isEmpty || !isInternalAppLink(norm)) return null;
     final path = canonicalRoute(norm);
     if (path == null) return null;
-    if (widget.linkTargetStatuses.containsKey(path)) {
+    final preview = _currentLinkPreview();
+    if (widget.linkTargetStatuses.containsKey(path) || (preview?.statuses.containsKey(path) ?? false)) {
       final status = _resolveLinkTargetStatus(path);
       return switch (status) {
         LinkTargetStatus.live => null,
@@ -4664,8 +4743,8 @@ class DocEditorState extends State<DocEditor> {
     final resolved = resolvePublicLink(
       norm,
       features: effective,
-      pageSlugs: widget.previewPageSlugs,
-      categorySlugs: widget.previewCategorySlugs,
+      pageSlugs: preview?.pageSlugs ?? widget.previewPageSlugs,
+      categorySlugs: preview?.categorySlugs ?? widget.previewCategorySlugs,
     );
     if (resolved != null) return null;
     if (!effective.routeEnabled(path)) {
@@ -4712,6 +4791,16 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  List<(String, String)> _pickerTargetsFor(BuildContext context) {
+    final preview = _currentLinkPreview();
+    if (preview != null) {
+      return [
+        for (final t in preview.targets) (t.path, context.pick(t.labelAr, t.labelEn)),
+      ];
+    }
+    return widget.linkTargets;
+  }
+
   /// "Pick a page…": custom pages, categories and built-in routes.
   Future<void> _pickLink(TextEditingController c) async {
     final epoch = _resetEpoch;
@@ -4722,7 +4811,7 @@ class DocEditorState extends State<DocEditor> {
         return SimpleDialog(
           title: Text(ctx.tr('linkPickTitle')),
           children: [
-            for (final t in widget.linkTargets)
+            for (final t in _pickerTargetsFor(ctx))
               Builder(
                 builder: (_) {
                   final status = _resolveLinkTargetStatus(t.$1);
@@ -7070,8 +7159,8 @@ class DocEditorState extends State<DocEditor> {
         media: widget.media,
         englishEnabled: widget.englishEnabled,
         features: _effectiveFeatures,
-        pageSlugs: widget.previewPageSlugs,
-        categorySlugs: widget.previewCategorySlugs,
+        pageSlugs: _effectivePreviewPageSlugs,
+        categorySlugs: _effectivePreviewCategorySlugs,
         now: _wsNow,
       ),
     );
@@ -7260,8 +7349,8 @@ class DocEditorState extends State<DocEditor> {
                                     linkStatus: evaluateAlertPreviewLink(
                                       link,
                                       features: effectiveFeatures,
-                                      pageSlugs: widget.previewPageSlugs,
-                                      categorySlugs: widget.previewCategorySlugs,
+                                      pageSlugs: _effectivePreviewPageSlugs,
+                                      categorySlugs: _effectivePreviewCategorySlugs,
                                     ),
                                     englishEnabled: widget.englishEnabled,
                                   ),

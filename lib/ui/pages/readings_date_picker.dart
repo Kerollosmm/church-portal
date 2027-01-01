@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
+import '../../domain/bidi.dart' show formatWesternBidi, isolateWesternNumeralsInText;
 import '../../domain/coptic_calendar.dart';
 import '../../domain/time_format.dart' show formatDate, fullMonthNamesEn, monthNamesAr;
+import '../widgets/poster_system.dart' show FocusRingInkWell, PosterSurfaceCard, PosterSurfaceVariant;
 import 'readings_widgets.dart' show buildReadingsTheme;
 
 /// Opens the offline bilingual Coptic + Gregorian date picker dialog (ADR-220, ADR-226).
@@ -55,8 +57,11 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
 
   Widget _modeTab(String label, Key key, bool selected, VoidCallback onTap) {
     final pal = widget.pal;
-    return Expanded(child: Semantics(button: true, selected: selected, child: InkWell(
-      key: key, borderRadius: BorderRadius.circular(999), onTap: onTap,
+    return Expanded(child: Semantics(button: true, selected: selected, child: FocusRingInkWell(
+      inkWellKey: key,
+      borderRadius: BorderRadius.circular(999),
+      focusBorderColor: selected ? pal.onPrimary : pal.primary,
+      onTap: onTap,
       child: Container(
         constraints: const BoxConstraints(minHeight: 48), alignment: Alignment.center,
         decoration: BoxDecoration(color: selected ? pal.primary : Colors.transparent, borderRadius: BorderRadius.circular(999)),
@@ -86,7 +91,14 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
         ),
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48), onPressed: year > minY ? () => onYear(year - 1) : null,
       ),
-      Text('${_num(year)}$suffix', key: const Key('datePickerYearLabel'), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.ink)),
+      Flexible(
+        child: Text(
+          '${widget.isAr ? formatWesternBidi(_num(year)) : _num(year)}$suffix',
+          key: const Key('datePickerYearLabel'),
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.ink),
+        ),
+      ),
       IconButton(
         key: const Key('datePickerNextYear'), tooltip: widget.isAr ? 'السنة التالية' : 'Next year',
         icon: Icon(
@@ -101,9 +113,11 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
 
   Widget _monthDropdown(int month, int count, List<String> names, ValueChanged<int> onMonth) {
     final pal = widget.pal;
-    return Container(
+    return PosterSurfaceCard(
+      elevated: false,
+      variant: PosterSurfaceVariant.parchment,
+      radius: 12,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(color: pal.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: pal.controlBorder)),
       child: DropdownButtonHideUnderline(child: DropdownButton<int>(
         key: const Key('datePickerMonthDropdown'), value: month, isExpanded: true, dropdownColor: pal.surface,
         iconEnabledColor: pal.ink, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: pal.ink),
@@ -129,8 +143,10 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(color: borderColor),
         ),
-        child: InkWell(
-          key: ValueKey('${_copticMode ? 'copticDay_' : 'gregorianDay_'}$d'),
+        child: FocusRingInkWell(
+          inkWellKey: ValueKey('${_copticMode ? 'copticDay_' : 'gregorianDay_'}$d'),
+          borderRadius: BorderRadius.circular(10),
+          focusBorderColor: selected ? pal.onPrimary : pal.primary,
           onTap: enabled ? () => onDay(d) : null,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
@@ -189,19 +205,27 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
           const SizedBox(height: 10),
           Wrap(spacing: 4, runSpacing: 4, children: [for (var d = 1; d <= days; d++) _dayCell(d, day, (v) => _selectDate(year, month, v))]),
           const SizedBox(height: 12),
-          Container(
-            key: const Key('datePickerPreview'), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(color: pal.surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: pal.controlBorder)),
-            child: Text('${_coptic.format(arabic: isAr)}  •  ${formatDate(_selected, arabic: isAr)}',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: pal.ink, height: 1.45)),
+          PosterSurfaceCard(
+            key: const Key('datePickerPreview'),
+            elevated: false,
+            variant: PosterSurfaceVariant.parchment,
+            radius: 10,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Text(
+              isolateWesternNumeralsInText(
+                '${_coptic.format(arabic: isAr)}  •  ${formatDate(_selected, arabic: isAr)}',
+                isRtl: isAr,
+              ),
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: pal.ink, height: 1.45),
+            ),
           ),
           const SizedBox(height: 12),
-          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [
             TextButton(
               key: const Key('datePickerCancelButton'), style: TextButton.styleFrom(foregroundColor: pal.ink, minimumSize: const Size(48, 48)),
               onPressed: () => Navigator.of(context).pop(), child: Text(isAr ? 'إلغاء' : 'Cancel'),
             ),
-            const SizedBox(width: 8),
             FilledButton(
               key: const Key('datePickerConfirmButton'),
               style: FilledButton.styleFrom(backgroundColor: pal.primary, foregroundColor: pal.onPrimary, minimumSize: const Size(48, 48)),

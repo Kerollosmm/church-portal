@@ -28,7 +28,7 @@ import '../widgets/common.dart';
 import '../widgets/feature_gate.dart';
 import '../widgets/golden.dart';
 import '../widgets/item_image.dart';
-import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
+import '../widgets/poster_system.dart' show FocusRingInkWell, PosterSurfaceCard, PosterSurfaceVariant;
 import '../widgets/program_details.dart';
 import '../widgets/remind_me.dart';
 import 'activities_page.dart' show activityIcon;
@@ -340,7 +340,7 @@ class _Entry {
             _Fact(
               Icons.schedule_rounded,
               context.tr('schedule'),
-              isolatePhoneNumbersInText(context.pick(a.scheduleAr, a.scheduleEn), isRtl: context.isAr),
+              isolateWesternNumeralsInText(context.pick(a.scheduleAr, a.scheduleEn), isRtl: context.isAr),
             ),
             _Fact(Icons.cake_outlined, context.tr('ages'), a.ageRange.isEmpty ? '' : formatWesternBidi(a.ageRange)),
           ],
@@ -359,7 +359,7 @@ class _Entry {
             _Fact(
               Icons.schedule_rounded,
               context.tr('factHours'),
-              isolatePhoneNumbersInText(context.pick(f.hoursAr, f.hoursEn), isRtl: context.isAr),
+              isolateWesternNumeralsInText(context.pick(f.hoursAr, f.hoursEn), isRtl: context.isAr),
             ),
           ],
           summary: context.pick(f.descAr, f.descEn),
@@ -547,12 +547,12 @@ class _DetailView extends ConsumerWidget {
     final showImages = d.showDetailImages && ref.watch(featuresProvider.select((f) => f.showImages));
     final cover = showImages ? e.cover : null;
     final gallery = showImages ? d.gallery : const <MediaImage>[];
-    final longText = isolatePhoneNumbersInText(context.pick(d.detailsAr, d.detailsEn).trim(), isRtl: context.isAr);
-    final summaryText = isolatePhoneNumbersInText(e.summary.trim(), isRtl: context.isAr);
+    final longText = isolateWesternNumeralsInText(context.pick(d.detailsAr, d.detailsEn).trim(), isRtl: context.isAr);
+    final summaryText = isolateWesternNumeralsInText(e.summary.trim(), isRtl: context.isAr);
     final facts = e.facts.where((x) => !x.isEmpty).toList();
     final contacts = d.showContacts ? _contactButtons(context, ref, e) : const <Widget>[];
     final note = d.showContacts
-        ? isolatePhoneNumbersInText(context.pick(d.contactNoteAr, d.contactNoteEn).trim(), isRtl: context.isAr)
+        ? isolateWesternNumeralsInText(context.pick(d.contactNoteAr, d.contactNoteEn).trim(), isRtl: context.isAr)
         : '';
     final links = ref.watch(featuresProvider.select((f) => itemSocialsShown(d, f))) ? _linkButtons(context, e) : const <Widget>[];
     final startMin = parseHm(e.start);
@@ -1050,8 +1050,8 @@ class _FieldCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final title = context.pick(field.titleAr, field.titleEn).trim();
-    final value = isolatePhoneNumbersInText(context.pick(field.valueAr, field.valueEn).trim(), isRtl: context.isAr);
+    final title = isolateWesternNumeralsInText(context.pick(field.titleAr, field.titleEn).trim(), isRtl: context.isAr);
+    final value = isolateWesternNumeralsInText(context.pick(field.valueAr, field.valueEn).trim(), isRtl: context.isAr);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -1262,9 +1262,10 @@ class _RelatedLink extends StatelessWidget {
           link: true,
           linkUrl: Uri.parse(route),
           label: actionSemanticLabel(context.tr('details'), title),
-          child: InkWell(
-            key: ValueKey('relatedLink-$id'),
+          child: FocusRingInkWell(
+            inkWellKey: ValueKey('relatedLink-$id'),
             borderRadius: BorderRadius.circular(kPosterRadius),
+            focusBorderColor: primary,
             onTap: open,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 48),

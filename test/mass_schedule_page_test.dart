@@ -98,6 +98,79 @@ void main() {
     expect(find.byKey(const Key('regularScheduleContinuesHint')), findsNothing);
     expect(find.text('Regular Sunday Mass'), findsOneWidget);
   });
+
+  testWidgets('additive seasonal mass overriding an individual regular mass suppresses unconditional continuation claims while keeping timetable visible', (tester) async {
+    final now = CairoTime.at(2027, 4, 12, 10 * 60); // Monday
+    final additiveSeason = Season(
+      id: 'add-mon',
+      key: 'add_mon_key',
+      nameAr: 'موسم إضافي',
+      nameEn: 'Additive Season',
+      startsAt: CairoTime.at(2027, 4, 12),
+      endsAt: CairoTime.at(2027, 4, 18),
+      replacesRegular: false,
+      active: true,
+    );
+    const seasonalMonMass = Liturgy(
+      id: 'seas-mon',
+      type: 'mass',
+      nameAr: 'قداس موسمي الاثنين',
+      nameEn: 'Seasonal Monday Mass',
+      seasonKey: 'add_mon_key',
+      weekday: 1,
+      start: '05:00',
+      end: '08:00',
+    );
+    const regMonMass = Liturgy(
+      id: 'reg-mon',
+      type: 'mass',
+      nameAr: 'قداس الاثنين المعتاد',
+      nameEn: 'Regular Monday Mass',
+      weekday: 1,
+      start: '07:00',
+      end: '09:30',
+    );
+    const regSunMass = Liturgy(
+      id: 'reg-sun',
+      type: 'mass',
+      nameAr: 'قداس الأحد المعتاد',
+      nameEn: 'Regular Sunday Mass',
+      weekday: 7,
+      start: '07:00',
+      end: '09:00',
+    );
+
+    await _pumpPage(
+      tester,
+      liturgies: const [seasonalMonMass, regMonMass, regSunMass],
+      seasons: [additiveSeason],
+      now: now,
+    );
+
+    expect(find.byKey(const ValueKey('liturgy-reg-mon')), findsOneWidget);
+    expect(find.byKey(const ValueKey('liturgy-reg-sun')), findsOneWidget);
+    expect(find.text('Not held today'), findsOneWidget);
+    expect(find.byKey(const Key('regularScheduleContinuesHint')), findsNothing);
+    expect(find.byKey(const ValueKey('additiveSeasonNote-add-mon')), findsNothing);
+    expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-add-mon')), findsOneWidget);
+    expect(find.byKey(const Key('regularScheduleExceptedHint')), findsOneWidget);
+    expect(find.text(massSchedulePageStrings['seasonRunsAlongsideException']![1]), findsOneWidget);
+    expect(find.text(massSchedulePageStrings['regularScheduleExceptedHint']![1]), findsOneWidget);
+
+    await _pumpPage(
+      tester,
+      liturgies: const [seasonalMonMass, regMonMass, regSunMass],
+      seasons: [additiveSeason],
+      now: now,
+      locale: const Locale('ar'),
+    );
+    expect(find.byKey(const Key('regularScheduleContinuesHint')), findsNothing);
+    expect(find.byKey(const ValueKey('additiveSeasonNote-add-mon')), findsNothing);
+    expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-add-mon')), findsOneWidget);
+    expect(find.byKey(const Key('regularScheduleExceptedHint')), findsOneWidget);
+    expect(find.text(massSchedulePageStrings['seasonRunsAlongsideException']![0]), findsOneWidget);
+    expect(find.text(massSchedulePageStrings['regularScheduleExceptedHint']![0]), findsOneWidget);
+  });
 }
 
 Future<void> _pumpPage(

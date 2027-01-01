@@ -9,6 +9,7 @@ import '../../core/document_lang.dart';
 import '../../core/document_title.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../../domain/bidi.dart' show formatWesternBidi, isolateWesternNumeralsInText;
 import '../../domain/features.dart';
 import '../../domain/site_search.dart';
 import '../../state/providers.dart';
@@ -386,8 +387,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Widget _buildResultTile(BuildContext context, SearchResult r) {
-    final sub = context.pick(r.subtitleAr, r.subtitleEn).trim();
-    final snippet = context.pick(r.matchSnippetAr, r.matchSnippetEn).trim();
+    final largeText = MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.5;
+    final title = isolateWesternNumeralsInText(context.pick(r.titleAr, r.titleEn), isRtl: context.isAr);
+    final sub = isolateWesternNumeralsInText(context.pick(r.subtitleAr, r.subtitleEn).trim(), isRtl: context.isAr);
+    final snippet = isolateWesternNumeralsInText(context.pick(r.matchSnippetAr, r.matchSnippetEn).trim(), isRtl: context.isAr);
     Widget? subtitle;
     if (sub.isNotEmpty || snippet.isNotEmpty) {
       subtitle = Column(
@@ -401,9 +404,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               child: Text(
                 snippet,
                 key: ValueKey('search-snippet-${r.kind.name}-${r.id}'),
-                maxLines: 1,
+                maxLines: largeText ? 3 : 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: context.pal.muted),
+                style: TextStyle(fontSize: 13, height: 1.35, fontStyle: FontStyle.italic, color: context.pal.muted),
               ),
             ),
         ],
@@ -420,8 +423,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           minTileHeight: 48,
           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
           title: Text(
-            context.pick(r.titleAr, r.titleEn),
-            maxLines: 2,
+            title,
+            maxLines: largeText ? 3 : 2,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
@@ -448,7 +451,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             padding: const EdgeInsets.only(top: Space.m, bottom: Space.s),
             child: PosterSectionHeader(
               key: ValueKey('search-group-${g.kind.name}'),
-              title: '${searchKindLabel(context, g.kind)} (${localDigits(context, '${g.items.length}')})',
+              title: '${searchKindLabel(context, g.kind)} (${context.isAr ? formatWesternBidi('${g.items.length}') : localDigits(context, '${g.items.length}')})',
               titleSize: 21,
             ),
           ),
@@ -532,14 +535,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         children: [
           chip(
             key: const Key('search-filter-all'),
-            label: '${context.tr('searchFilterAll')} (${localDigits(context, '$totalHits')})',
+            label: '${context.tr('searchFilterAll')} (${context.isAr ? formatWesternBidi('$totalHits') : localDigits(context, '$totalHits')})',
             selected: effectiveKind == null,
             onTap: () => setState(() => _selectedKind = null),
           ),
           for (final g in groups)
             chip(
               key: ValueKey('search-filter-${g.kind.name}'),
-              label: '${searchKindLabel(context, g.kind)} (${localDigits(context, '${g.items.length}')})',
+              label: '${searchKindLabel(context, g.kind)} (${context.isAr ? formatWesternBidi('${g.items.length}') : localDigits(context, '${g.items.length}')})',
               selected: effectiveKind == g.kind,
               onTap: () => setState(() => _selectedKind = g.kind),
             ),

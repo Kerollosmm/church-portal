@@ -1535,3 +1535,62 @@ bool pageDataHasDonationBlock(Map<String, dynamic>? data) {
   return blocks is List && blocks.any((item) => PageBlock.fromStored(item)?.isDonation == true);
 }
 
+/// Resolved public link targets, statuses, and preview slug sets at one instant
+/// under one [FeatureSettings] snapshot.
+typedef ResolvedCustomLinkPreview = ({
+  Set<String>? pageSlugs,
+  Set<String>? categorySlugs,
+  List<LinkTarget> targets,
+  Map<String, LinkTargetStatus> statuses,
+});
+
+/// Cached collection snapshots needed to recompute custom link availability
+/// and preview slugs whenever [FeatureSettings.effectiveAt] or schedules
+/// cross a boundary while an editor remains open.
+class CustomLinkPreviewSource {
+  final List<CustomPage> pages;
+  final List<CustomCategory>? categories;
+  final List<CategoryEntry> entries;
+  final bool pagesOk;
+  final bool categoriesOk;
+  final bool entriesOk;
+
+  const CustomLinkPreviewSource({
+    this.pages = const [],
+    this.categories,
+    this.entries = const [],
+    this.pagesOk = true,
+    this.categoriesOk = true,
+    this.entriesOk = true,
+  });
+
+  ResolvedCustomLinkPreview resolve({
+    required FeatureSettings features,
+    required DateTime nowUtc,
+  }) {
+    final index = CustomContentIndex.build(
+      categories: categoriesOk ? categories : null,
+      entries: entries,
+      pages: pages,
+      features: features,
+      now: nowUtc,
+    );
+    final pageSlugs = pagesOk ? index.publicPageSlugs : null;
+    final categorySlugs =
+        (categoriesOk && entriesOk && pagesOk) ? index.publicCategorySlugs : null;
+    final targets = linkTargets(
+      customPages: pages,
+      customCategories: categoriesOk ? categories : null,
+      features: features,
+      now: nowUtc,
+      publicCategorySlugs: categorySlugs,
+    );
+    return (
+      pageSlugs: pageSlugs,
+      categorySlugs: categorySlugs,
+      targets: targets,
+      statuses: {for (final t in targets) t.path: t.status},
+    );
+  }
+}
+

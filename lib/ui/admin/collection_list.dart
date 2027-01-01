@@ -3977,32 +3977,24 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           ]
         : const <CustomPage>[];
     final effectiveFeatures = _effectiveFeatures;
-    final previewContent = needsLinks
-        ? CustomContentIndex.build(
+    final previewSource = needsLinks
+        ? CustomLinkPreviewSource(
+            pages: activePages,
             categories: catsOk ? activeCategories : null,
             entries: activeEntries,
-            pages: activePages,
-            features: effectiveFeatures,
-            now: nowUtc,
+            pagesOk: pagesOk,
+            categoriesOk: catsOk,
+            entriesOk: entriesOk,
           )
         : null;
-    final previewPageSlugs = pagesOk ? previewContent?.publicPageSlugs : null;
-    final previewCategorySlugs = (catsOk && entriesOk && pagesOk) ? previewContent?.publicCategorySlugs : null;
-    final computedTargets = needsLinks
-        ? linkTargets(
-            customPages: activePages,
-            customCategories: catsOk ? activeCategories : null,
-            features: effectiveFeatures,
-            now: nowUtc,
-            publicCategorySlugs: previewCategorySlugs,
-          )
-        : const <LinkTarget>[];
+    final resolvedPreview = previewSource?.resolve(features: effectiveFeatures, nowUtc: nowUtc);
+    final previewPageSlugs = resolvedPreview?.pageSlugs;
+    final previewCategorySlugs = resolvedPreview?.categorySlugs;
+    final computedTargets = resolvedPreview?.targets ?? const <LinkTarget>[];
     final targets = [
       for (final t in computedTargets) (t.path, context.pick(t.labelAr, t.labelEn)),
     ];
-    final linkTargetStatuses = <String, LinkTargetStatus>{
-      for (final t in computedTargets) t.path: t.status,
-    };
+    final linkTargetStatuses = resolvedPreview?.statuses ?? const <String, LinkTargetStatus>{};
     final taken = (editDef.name == 'pages' || editDef.name == 'categories')
         ? collectTakenSlugs(
             rawEditDocs,
@@ -4071,6 +4063,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       initialNotice: resolvedNotice,
       previewPageSlugs: previewPageSlugs,
       previewCategorySlugs: previewCategorySlugs,
+      linkPreviewSource: previewSource,
       categoryHasContentById:
           editDef.name == 'categories' && def.name == 'categories' ? _lastCategoryHasContent : null,
       hiddenCategoryIds: hiddenCategoryIds,
@@ -4093,6 +4086,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     String? initialNotice,
     Set<String>? previewPageSlugs,
     Set<String>? previewCategorySlugs,
+    CustomLinkPreviewSource? linkPreviewSource,
     Map<String, bool?>? categoryHasContentById,
     Set<String> hiddenCategoryIds = const {},
   }) {
@@ -4165,6 +4159,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         now: widget.now,
         previewPageSlugs: previewPageSlugs,
         previewCategorySlugs: previewCategorySlugs,
+        linkPreviewSource: linkPreviewSource,
         categoryHasContentById: categoryHasContentById,
         hiddenCategoryIds: hiddenCategoryIds,
       ),

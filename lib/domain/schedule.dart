@@ -601,6 +601,97 @@ List<Liturgy> regularSupersededOn({
   return regularSupersededFromOccurrences(idx, dayStart, occ);
 }
 
+bool _regularIdsDiffer(
+  List<LiturgyOccurrence> withoutSeasons,
+  List<LiturgyOccurrence> withSeasons,
+) {
+  if (withoutSeasons.isEmpty) return false;
+  final kept = <String>{for (final o in withSeasons) o.liturgy.id};
+  for (final o in withoutSeasons) {
+    if (o.liturgy.seasonKey == null && !kept.contains(o.liturgy.id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Whether [seasons] supersede at least one regular weekly or dated service
+/// across the upcoming 7-day cycle from [now], any recently started days of an
+/// active season in the current week, or any upcoming dated seasonal service
+/// days inside [seasons]' windows.
+bool seasonsSupersedeRegularOccurrences({
+  required Iterable<Liturgy> liturgies,
+  required Iterable<Season> seasons,
+  required DateTime now,
+  ScheduleIndex? index,
+}) {
+  final seasonList = seasons.toList();
+  if (seasonList.isEmpty) return false;
+  final idx = index ?? ScheduleIndex(liturgies: liturgies, seasons: seasonList);
+  final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
+  final checkedDayKeys = <int>{};
+  final checkDays = <(tz.TZDateTime, int)>[];
+
+  void addDay(tz.TZDateTime day, int offset) {
+    if (checkedDayKeys.add(tzDayKey(day))) checkDays.add((day, offset));
+  }
+
+  for (var i = 0; i < 7; i++) {
+    addDay(CairoTime.at(today.year, today.month, today.day + i), i);
+  }
+  for (final s in seasonList) {
+    final start = s.startsAt;
+    if (start != null && start.isBefore(today)) {
+      final startCal = CairoTime.calendarDate(start);
+      final startDay = CairoTime.at(startCal.year, startCal.month, startCal.day);
+      final diff = DateTime.utc(today.year, today.month, today.day)
+          .difference(DateTime.utc(startDay.year, startDay.month, startDay.day))
+          .inDays;
+      final backDays = diff > 6 ? 6 : diff;
+      for (var k = 1; k <= backDays; k++) {
+        addDay(CairoTime.at(today.year, today.month, today.day - k), -k);
+      }
+    }
+    final bucket = idx.seasonalByKey[s.key];
+    if (bucket == null) continue;
+    for (final l in bucket.all) {
+      if (l.date == null || !l.visible || (l.sample && idx.seasonHasRealServicesFor(s))) {
+        continue;
+      }
+      final cal = CairoTime.calendarDate(l.date!);
+      final day = CairoTime.at(cal.year, cal.month, cal.day);
+      if (day.isBefore(today)) continue;
+      final offset = DateTime.utc(day.year, day.month, day.day)
+          .difference(DateTime.utc(today.year, today.month, today.day))
+          .inDays;
+      addDay(day, offset);
+      addDay(CairoTime.at(cal.year, cal.month, cal.day + 1), offset + 1);
+    }
+  }
+
+  for (final (day, offset) in checkDays) {
+    final base = occurrencesForDay(
+      liturgies: liturgies,
+      seasons: const [],
+      day: day,
+      dayOffset: offset,
+      now: now,
+      index: idx,
+    );
+    if (base.isEmpty) continue;
+    final withSeasons = occurrencesForDay(
+      liturgies: liturgies,
+      seasons: seasonList,
+      day: day,
+      dayOffset: offset,
+      now: now,
+      index: idx,
+    );
+    if (_regularIdsDiffer(base, withSeasons)) return true;
+  }
+  return false;
+}
+
 List<Season>? _resolveActiveMatchingSeasons(
   Liturgy replacing,
   Iterable<Liturgy> all,

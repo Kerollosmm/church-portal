@@ -7,6 +7,7 @@ import '../../core/theme.dart';
 import '../../domain/bidi.dart' show formatWesternBidi, ltrIsolate, stripBidiMarks;
 import '../../domain/rules.dart' show normalizeDigits;
 import '../../domain/simple_markdown.dart';
+import 'poster_system.dart' show FocusRingInkWell;
 
 /// Renders the assistant's reply as the safe Markdown subset of
 /// `parseSimpleMarkdown` (ADR-030): bold, italics, bullet / numbered lists and
@@ -199,10 +200,12 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
           side: BorderSide(color: border, width: 1.1),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: Key('safeMarkdownLink_$index'),
+        child: FocusRingInkWell(
+          inkWellKey: Key('safeMarkdownLink_$index'),
           onTap: () => _open(entry.target),
           mouseCursor: SystemMouseCursors.click,
+          borderRadius: radius,
+          focusBorderColor: iconColor,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             child: Padding(

@@ -327,7 +327,13 @@ void main() {
 
           // Verify commemoration banner and reading cards are rendered
           expect(find.byKey(const Key('commemoration_item')), findsOneWidget);
-          expect(find.byKey(const Key('reading_vespers_0')), findsOneWidget);
+          final firstReading = find.byKey(const Key('reading_vespers_0'));
+          if (firstReading.evaluate().isEmpty) {
+            await tester.drag(find.byType(CustomScrollView), const Offset(0, -160));
+            await tester.pumpAndSettle();
+          }
+          expect(firstReading, findsOneWidget);
+          expect(tester.takeException(), isNull);
         });
       }
     }
@@ -1393,9 +1399,13 @@ void main() {
           );
           await tester.pumpAndSettle();
 
+          final passageCard = find.byKey(const Key('readingPassage_liturgy_0'));
+          if (passageCard.evaluate().isEmpty) {
+            await tester.drag(find.byType(CustomScrollView), const Offset(0, -240));
+            await tester.pumpAndSettle();
+          }
           expect(find.byType(SelectionArea), findsWidgets);
           expect(find.byKey(const Key('copyPassage_liturgy_0')), findsNothing);
-          final passageCard = find.byKey(const Key('readingPassage_liturgy_0'));
           expect(passageCard, findsOneWidget);
           await Scrollable.ensureVisible(tester.element(passageCard), alignment: 0.5);
           await tester.pumpAndSettle();
