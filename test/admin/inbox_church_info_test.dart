@@ -7,12 +7,14 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
+import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/contact_admin.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:church_portal/ui/admin/notifications_admin.dart';
 import 'package:church_portal/ui/admin/pending_delete.dart';
 import 'package:church_portal/ui/admin/unsaved_guard.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'admin_test_helpers.dart';
@@ -142,6 +144,281 @@ void main() {
           }
         }
       }
+    });
+  });
+
+  group('Inbox WhatsApp pre-filled reply & launch fallback', () {
+    test('buildInboxWhatsAppReplyText differentiates condolence, wedding/hall booking, general inquiry, and anonymous/sparse messages', () {
+      final general = buildInboxWhatsAppReplyText(
+        senderName: 'بيشوي',
+        categoryLabel: 'استفسار عام',
+      );
+      expect(general, contains('سلام ونعمة يا بيشوي'));
+      expect(general, contains('استفسار عام'));
+      expect(general, isNot(contains('حجز')));
+
+      final wedding = buildInboxWhatsAppReplyText(
+        senderName: 'مينا',
+        isBooking: true,
+        bookingType: 'wedding',
+        subtypeLabel: 'فرح',
+        date: '٢٠ يونيو ٢٠٢٦',
+        timeLabel: '٧:٠٠ م',
+      );
+      expect(wedding, contains('سلام ونعمة يا مينا'));
+      expect(wedding, contains('حجز القاعة'));
+      expect(wedding, contains('فرح'));
+      expect(wedding, contains('٢٠ يونيو ٢٠٢٦'));
+      expect(wedding, contains('٧:٠٠ م'));
+
+      final condolence = buildInboxWhatsAppReplyText(
+        senderName: 'مارينا',
+        isBooking: true,
+        bookingType: 'condolence',
+        subtypeLabel: 'عزاء',
+        date: '١٥ مايو ٢٠٢٦',
+        timeLabel: '٦:٠٠ م',
+        deceasedName: 'عماد جرجس',
+      );
+      expect(condolence, contains('خالص العزاء لكم يا مارينا'));
+      expect(condolence, contains('الرب يعزّيكم'));
+      expect(condolence, contains('العزاء'));
+      expect(condolence, contains('عماد جرجس'));
+      expect(condolence, contains('١٥ مايو ٢٠٢٦'));
+      expect(condolence, contains('٦:٠٠ م'));
+
+      final condolenceByDeceasedOnly = buildInboxWhatsAppReplyText(
+        isBooking: true,
+        deceasedName: 'نبيل فؤاد',
+      );
+      expect(condolenceByDeceasedOnly, contains('خالص العزاء لكم، الرب يعزّيكم'));
+      expect(condolenceByDeceasedOnly, contains('نبيل فؤاد'));
+
+      final anonymous = buildInboxWhatsAppReplyText(
+        senderName: 'اسم مخفي',
+        anonymous: true,
+      );
+      expect(anonymous, 'سلام ونعمة،\nبخصوص رسالتكم عبر موقع الكنيسة،');
+      expect(anonymous, isNot(contains('اسم مخفي')));
+      expect(anonymous, isNot(contains('بدون اسم')));
+
+      final sparseBooking = buildInboxWhatsAppReplyText(
+        senderName: '   ',
+        isBooking: true,
+        bookingType: 'deleted_sub',
+        subtypeLabel: '',
+        date: '',
+        timeLabel: '',
+      );
+      expect(sparseBooking, 'سلام ونعمة،\nبخصوص طلب حجز القاعة.');
+      expect(sparseBooking, isNot(contains('()')));
+    });
+
+    testWidgets('launches wa.me with context-aware Arabic text for general, wedding, condolence, and anonymous messages', (tester) async {
+      tester.view.physicalSize = const Size(1000, 2200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final launchedUrls = <String>[];
+      debugLaunchInboxWhatsAppUrl = (url) async {
+        launchedUrls.add(url);
+        return true;
+      };
+      addTearDown(() => debugLaunchInboxWhatsAppUrl = null);
+
+      final repo = TestAdminBackend(initialCollections: {
+        'contact_messages': [
+          AdminDoc('m-gen', {
+            'name': 'بيشوي',
+            'phone': '01012345678',
+            'category': 'c1',
+            'message': 'متى ميعاد القداس؟',
+            'status': 'new',
+          }),
+          AdminDoc('m-wed', {
+            'name': 'مينا',
+            'phone': '01112345678',
+            'category': 'c2',
+            'kind': 'booking',
+            'bookingType': 'wedding',
+            'preferredDate': '2026-06-20',
+            'preferredTime': '19:00',
+            'message': 'طلب حجز قاعة فرح',
+            'status': 'new',
+          }),
+          AdminDoc('m-cond', {
+            'name': 'مارينا',
+            'phone': '01212345678',
+            'category': 'c2',
+            'kind': 'booking',
+            'bookingType': 'condolence',
+            'deceasedName': 'عماد جرجس',
+            'preferredDate': '2026-05-15',
+            'preferredTime': '18:00',
+            'message': 'طلب حجز قاعة عزاء',
+            'status': 'new',
+          }),
+          AdminDoc('m-anon', {
+            'name': 'شخص',
+            'anonymous': true,
+            'phone': '01512345678',
+            'message': 'رسالة بدون اسم',
+            'status': 'new',
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(MessagesScreen(repo: repo), locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+
+      for (final id in ['m-gen', 'm-wed', 'm-cond', 'm-anon']) {
+        final chip = find.byKey(ValueKey('msgWhatsApp-$id'));
+        await tester.ensureVisible(chip);
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+      }
+
+      expect(launchedUrls, hasLength(4));
+
+      final genUri = Uri.parse(launchedUrls[0]);
+      expect(genUri.host, 'wa.me');
+      expect(genUri.path, '/201012345678');
+      final genText = genUri.queryParameters['text'] ?? '';
+      expect(genText, contains('سلام ونعمة يا بيشوي'));
+      expect(genText, contains('استفسار عام'));
+
+      final wedUri = Uri.parse(launchedUrls[1]);
+      expect(wedUri.path, '/201112345678');
+      final wedText = wedUri.queryParameters['text'] ?? '';
+      expect(wedText, contains('سلام ونعمة يا مينا'));
+      expect(wedText, contains('حجز القاعة'));
+      expect(wedText, contains('فرح'));
+
+      final condUri = Uri.parse(launchedUrls[2]);
+      expect(condUri.path, '/201212345678');
+      final condText = condUri.queryParameters['text'] ?? '';
+      expect(condText, contains('خالص العزاء لكم يا مارينا'));
+      expect(condText, contains('الرب يعزّيكم'));
+      expect(condText, contains('عماد جرجس'));
+
+      final anonUri = Uri.parse(launchedUrls[3]);
+      expect(anonUri.path, '/201512345678');
+      final anonText = anonUri.queryParameters['text'] ?? '';
+      expect(anonText, 'سلام ونعمة،\nبخصوص رسالتكم عبر موقع الكنيسة،');
+      expect(anonText, isNot(contains('شخص')));
+      expect(anonText, isNot(contains('بدون اسم')));
+    });
+
+    testWidgets('renders localized Reply via WhatsApp chip label without overflow at 320 px / 200% in RTL & LTR', (tester) async {
+      tester.view.physicalSize = const Size(320, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      final repo = TestAdminBackend(initialCollections: {
+        'contact_messages': [
+          AdminDoc('m1', {
+            'name': 'بيشوي',
+            'phone': '01012345678',
+            'message': 'استفسار',
+            'status': 'new',
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(MessagesScreen(repo: repo), locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('msgWhatsApp-m1')), matching: find.text('رد عبر واتساب')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(adminTestApp(MessagesScreen(repo: repo), locale: const Locale('en')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('msgWhatsApp-m1')), matching: find.text('Reply via WhatsApp')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('copies pre-filled reply text and shows SnackBar when WhatsApp launch returns false', (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      debugLaunchInboxWhatsAppUrl = (_) async => false;
+      addTearDown(() => debugLaunchInboxWhatsAppUrl = null);
+
+      final repo = TestAdminBackend(initialCollections: {
+        'contact_messages': [
+          AdminDoc('m-fail', {
+            'name': 'بيشوي',
+            'phone': '01012345678',
+            'category': 'c1',
+            'message': 'استفسار عن موعد',
+            'status': 'new',
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(MessagesScreen(repo: repo), locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('msgWhatsApp-m-fail')));
+      await tester.pumpAndSettle();
+
+      expect(copied, hasLength(1));
+      expect(copied.single, contains('سلام ونعمة يا بيشوي'));
+      expect(copied.single, contains('استفسار عام'));
+      expect(find.text(adminStrings['waLaunchBlockedCopied']![0]), findsOneWidget);
+    });
+
+    testWidgets('shows copy-failed SnackBar when both WhatsApp launch and clipboard fail', (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          throw PlatformException(code: 'denied');
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      debugLaunchInboxWhatsAppUrl = (_) async => throw StateError('blocked');
+      addTearDown(() => debugLaunchInboxWhatsAppUrl = null);
+
+      final repo = TestAdminBackend(initialCollections: {
+        'contact_messages': [
+          AdminDoc('m-copy-fail', {
+            'name': 'بيشوي',
+            'phone': '01012345678',
+            'message': 'استفسار',
+            'status': 'new',
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(MessagesScreen(repo: repo), locale: const Locale('en')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('msgWhatsApp-m-copy-fail')));
+      await tester.pumpAndSettle();
+
+      expect(find.text(adminStrings['waReplyLaunchCopyFailed']![1]), findsOneWidget);
     });
   });
 

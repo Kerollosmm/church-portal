@@ -34,6 +34,68 @@ import 'save_diff.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
 
+/// Optional test hook overriding external `wa.me` URL launch from Inbox.
+@visibleForTesting
+Future<bool> Function(String url)? debugLaunchInboxWhatsAppUrl;
+
+String _cleanReplyField(String? raw, {int maxChars = 80}) {
+  if (raw == null) return '';
+  final normalized = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (normalized.length <= maxChars) return normalized;
+  return normalized.substring(0, maxChars).trimRight();
+}
+
+/// Builds a warm, context-aware Arabic pre-filled WhatsApp reply for an Inbox
+/// message, differentiating condolence hall bookings, wedding/other hall
+/// bookings, and general inquiries while cleanly omitting anonymous/empty
+/// fields.
+@visibleForTesting
+String buildInboxWhatsAppReplyText({
+  String? senderName,
+  bool anonymous = false,
+  bool isBooking = false,
+  String? bookingType,
+  String? subtypeLabel,
+  String? date,
+  String? timeLabel,
+  String? deceasedName,
+  String? categoryLabel,
+}) {
+  final cleanName = anonymous ? '' : _cleanReplyField(senderName);
+  final cleanType = (bookingType ?? '').trim().toLowerCase();
+  final cleanSubtype = _cleanReplyField(subtypeLabel);
+  final cleanDate = _cleanReplyField(date, maxChars: 40);
+  final cleanTime = _cleanReplyField(timeLabel, maxChars: 30);
+  final cleanDeceased = _cleanReplyField(deceasedName);
+  final cleanCategory = _cleanReplyField(categoryLabel);
+
+  final isCondolence = cleanType == ContactSettings.condolenceSubtype || cleanDeceased.isNotEmpty;
+  if (isCondolence) {
+    final greeting = cleanName.isNotEmpty
+        ? 'خالص العزاء لكم يا $cleanName، الرب يعزّيكم.'
+        : 'خالص العزاء لكم، الرب يعزّيكم.';
+    final buf = StringBuffer('بخصوص طلب حجز قاعة العزاء');
+    if (cleanDeceased.isNotEmpty) buf.write(' عن نفس $cleanDeceased');
+    if (cleanDate.isNotEmpty) buf.write(' يوم $cleanDate');
+    if (cleanTime.isNotEmpty) buf.write(' الساعة $cleanTime');
+    return '$greeting\n$buf.';
+  }
+
+  final greeting = cleanName.isNotEmpty ? 'سلام ونعمة يا $cleanName،' : 'سلام ونعمة،';
+  if (isBooking) {
+    final buf = StringBuffer('بخصوص طلب حجز القاعة');
+    if (cleanSubtype.isNotEmpty) buf.write(' ($cleanSubtype)');
+    if (cleanDate.isNotEmpty) buf.write(' يوم $cleanDate');
+    if (cleanTime.isNotEmpty) buf.write(' الساعة $cleanTime');
+    return '$greeting\n$buf.';
+  }
+
+  final subject = cleanCategory.isNotEmpty
+      ? 'بخصوص رسالتكم ($cleanCategory) عبر موقع الكنيسة،'
+      : 'بخصوص رسالتكم عبر موقع الكنيسة،';
+  return '$greeting\n$subject';
+}
+
 /// Night-2 clearing (ADR-141): a Today save that edited `liveUrl` /
 /// `liveEndsAt` also drops that field from a staged preset's `staged` copy,
 /// so a manual live edit is never shadowed when the season starts. The
@@ -2614,6 +2676,40 @@ class _MessagesScreenState extends State<MessagesScreen> {
     );
   }
 
+  Future<void> _openInboxWhatsApp(
+    BuildContext context,
+    String waUrl,
+    String replyText,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final copiedMsg = context.tr('waLaunchBlockedCopied');
+    final failedMsg = context.tr('waReplyLaunchCopyFailed');
+    final launcher = debugLaunchInboxWhatsAppUrl ?? openUrl;
+    bool launched = false;
+    try {
+      launched = await launcher(waUrl);
+    } catch (_) {
+      launched = false;
+    }
+    if (launched || !mounted) return;
+    bool copied = false;
+    try {
+      await Clipboard.setData(ClipboardData(text: replyText));
+      copied = true;
+    } catch (_) {
+      copied = false;
+    }
+    if (!mounted) return;
+    _undo.showSnack(
+      messenger,
+      SnackBar(
+        content: Text(copied ? copiedMsg : failedMsg),
+        duration: const Duration(seconds: 4),
+      ),
+      deferWhileUndo: true,
+    );
+  }
+
   List<Widget> _messageBody(
     BuildContext context,
     ContactSettings cfg,
@@ -2626,7 +2722,6 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final anonymous = m['anonymous'] == true;
     final created = m['createdAt'];
     final phone = (m['phone'] ?? '').toString();
-    final waUrl = usableWhatsappLink(phone);
     final email = (m['email'] ?? '').toString();
     final notes = (m['adminNotes'] ?? '').toString();
     final cat = cfg.bySlot(m['category'] is String ? m['category'] as String : 'c1');
@@ -2649,6 +2744,28 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final catLabel = m['category'] == null
         ? null
         : (cat == null ? context.tr('otherCategory') : context.pick(cat.labelAr, cat.labelEn));
+    final replySubLabel = sub == null
+        ? ''
+        : (sub.labelAr.trim().isNotEmpty ? sub.labelAr : sub.labelEn);
+    final replyCatLabel = m['category'] == null || cat == null
+        ? null
+        : (cat.labelAr.trim().isNotEmpty ? cat.labelAr : cat.labelEn);
+    final replyDate = formatLooseDate('${m['preferredDate'] ?? ''}', arabic: true);
+    final replyTime = timeRaw.isEmpty
+        ? ''
+        : (parseHm(timeRaw) == null ? timeRaw : formatTimeArabic(timeRaw));
+    final replyText = buildInboxWhatsAppReplyText(
+      senderName: '${m['name'] ?? ''}',
+      anonymous: anonymous,
+      isBooking: booking,
+      bookingType: bookingType,
+      subtypeLabel: replySubLabel,
+      date: replyDate,
+      timeLabel: replyTime,
+      deceasedName: deceased,
+      categoryLabel: replyCatLabel,
+    );
+    final waUrl = usableWhatsappLink(phone, text: replyText);
     return [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         leading,
@@ -2700,8 +2817,10 @@ class _MessagesScreenState extends State<MessagesScreen> {
           ActionChip(
             key: ValueKey('msgWhatsApp-${d.id}'),
             avatar: const Icon(Icons.chat_rounded, size: 16, color: whatsappGreen),
-            label: Text(context.tr('whatsapp')),
-            onPressed: allowInteractive ? () => openUrl(waUrl) : null,
+            label: Text(context.tr('replyViaWhatsapp')),
+            onPressed: allowInteractive
+                ? () => unawaited(_openInboxWhatsApp(context, waUrl, replyText))
+                : null,
           ),
         if (email.isNotEmpty)
           ActionChip(
