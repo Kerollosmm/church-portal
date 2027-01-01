@@ -245,20 +245,22 @@ void main() {
         expect(tester.widget(noticeCard), isA<PosterSurfaceCard>());
 
         final pal = Theme.of(tester.element(exportCard)).extension<OccasionColors>()!;
-        final ground = pal.poster.parchmentSurface.toARGB32();
-        final textsToCheck = [
-          find.text(reminderSheetStrings['remindGoogleCalendar']![0]),
-          find.text(reminderSheetStrings['remindDownloadIcs']![0]),
-          find.text(reminderSheetStrings['remindWebDelayNotice']![0]),
-          find.text(reminderSheetStrings['remindLeadZeroNotice']![0]),
-          find.text(reminderSheetStrings['remindPausedNoticeBlocked']![0]),
+        final cardGround = pal.poster.parchmentSurface.toARGB32();
+        final btnGround = (pal.dark ? pal.surfaceAlt : pal.background).toARGB32();
+        final pairs = <(Finder, int)>[
+          (find.text(reminderSheetStrings['remindGoogleCalendar']![0]), btnGround),
+          (find.text(reminderSheetStrings['remindDownloadIcs']![0]), btnGround),
+          (find.text(reminderSheetStrings['remindWebDelayNotice']![0]), cardGround),
+          (find.text(reminderSheetStrings['remindLeadZeroNotice']![0]), cardGround),
+          (find.text(reminderSheetStrings['remindPausedNoticeBlocked']![0]), cardGround),
+          (find.text(reminderSheetStrings['remindOpenNotificationsBtn']![0]), cardGround),
         ];
         final checks = [
-          for (final f in textsToCheck)
+          for (final (f, ground) in pairs)
             (
               size: tester.widget<Text>(f).style?.fontSize ?? 0,
               ratio: contrastRatio(
-                (tester.widget<Text>(f).style?.color ?? pal.poster.parchmentInk).toARGB32(),
+                (tester.widget<Text>(f).style?.color ?? DefaultTextStyle.of(tester.element(f)).style.color!).toARGB32(),
                 ground,
               ),
             ),

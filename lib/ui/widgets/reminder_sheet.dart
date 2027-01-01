@@ -744,6 +744,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
             TextButton.icon(
               key: const Key('remindOpenNotificationsBtn'),
               style: TextButton.styleFrom(
+                foregroundColor: readableOn(pal.primary, [poster.parchmentSurface]),
                 minimumSize: const Size(48, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 8),
               ),
