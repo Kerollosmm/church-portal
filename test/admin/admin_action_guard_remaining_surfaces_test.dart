@@ -456,6 +456,10 @@ void main() {
       final delBtn = find.byKey(const ValueKey('adv-media-delete'));
       final backfillBtn = find.byKey(const ValueKey('adv-media-backfill'));
       expect(backfillBtn, findsOneWidget);
+      expect(tester.widget<FilledButton>(delBtn).onPressed, isNull);
+
+      await tester.tap(find.byKey(const ValueKey('adv-media-select-all')));
+      await tester.pumpAndSettle();
 
       // Double-tap Delete -> 1 dialog, all 3 buttons disabled, NO delete spinner yet.
       await tester.tap(delBtn);
