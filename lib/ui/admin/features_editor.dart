@@ -574,7 +574,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
         focusNode: _focusNode('heroImageUrl'),
       ));
     }
-    if (f.dailyVerse.mode == DailyVerseConfig.fixed) {
+    if (f.enabled(Sections.dailyVerse) && f.dailyVerse.mode == DailyVerseConfig.fixed) {
       _addTextError(out, 'verseTextAr', context.tr('dailyVerseText'), DailyVerseConfig.maxText, required: true);
       _addTextError(out, 'verseRefAr', context.tr('dailyVerseRef'), DailyVerseConfig.maxRef);
       if (f.englishEnabled) {
@@ -674,16 +674,21 @@ class FeaturesEditorState extends State<FeaturesEditor>
         noteAr: _t['footerNoteAr']!.text.trim(),
         noteEn: baseHeaderEn != null ? baseHeaderEn.footer.noteEn : _t['footerNoteEn']!.text.trim(),
       ),
-      // Daily mode hides (and so does not validate) the fixed-verse fields:
-      // save them cleared so an over-long hidden draft cannot fail the save.
-      dailyVerse: base.dailyVerse.mode == DailyVerseConfig.fixed
-          ? base.dailyVerse.copyWith(
-              textAr: _t['verseTextAr']!.text.trim(),
-              refAr: _t['verseRefAr']!.text.trim(),
-              textEn: baseHeaderEn != null ? baseHeaderEn.dailyVerse.textEn : _t['verseTextEn']!.text.trim(),
-              refEn: baseHeaderEn != null ? baseHeaderEn.dailyVerse.refEn : _t['verseRefEn']!.text.trim(),
-            )
-          : const DailyVerseConfig(),
+      // Disabled Daily Verse hides (and so does not validate) its sub-controls:
+      // preserve _savedBaseline.dailyVerse so unvalidated hidden drafts cannot
+      // fail save rules and any previously saved fixed verse stays intact.
+      // Daily mode hides fixed-verse fields: save them cleared so an over-long
+      // hidden draft cannot fail the save.
+      dailyVerse: !base.enabled(Sections.dailyVerse)
+          ? _savedBaseline.dailyVerse
+          : base.dailyVerse.mode == DailyVerseConfig.fixed
+              ? base.dailyVerse.copyWith(
+                  textAr: _t['verseTextAr']!.text.trim(),
+                  refAr: _t['verseRefAr']!.text.trim(),
+                  textEn: baseHeaderEn != null ? baseHeaderEn.dailyVerse.textEn : _t['verseTextEn']!.text.trim(),
+                  refEn: baseHeaderEn != null ? baseHeaderEn.dailyVerse.refEn : _t['verseRefEn']!.text.trim(),
+                )
+              : const DailyVerseConfig(),
     );
   }
 
@@ -1027,7 +1032,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
             key: const ValueKey('features-heroShowAddress'),
             contentPadding: const EdgeInsetsDirectional.only(start: 4),
             title: Text(context.tr('heroShowAddress')),
-            subtitle: Text(context.tr('heroShowAddressHint')),
+            subtitle: _heroShowAddressSubtitle(context),
             value: f.heroShowAddress,
             onLabel: context.tr('switch_visible'),
             offLabel: context.tr('switch_hidden'),
@@ -1036,20 +1041,52 @@ class FeaturesEditorState extends State<FeaturesEditor>
         ],
       );
 
-  Widget _dailyVerseCard(BuildContext context) => AdminSectionCard(
-        title: context.tr('dailyVerseTitle'),
-        icon: Icons.menu_book_rounded,
-        hint: context.tr('dailyVerseHint'),
-        children: [
-          AdminStateSwitch(
-            key: const ValueKey('features-dailyVerse-enabled'),
-            contentPadding: const EdgeInsetsDirectional.only(start: 4),
-            title: Text(context.tr('dailyVerseShow')),
-            value: f.enabled(Sections.dailyVerse),
-            onLabel: context.tr('switch_visible'),
-            offLabel: context.tr('switch_hidden'),
-            onChanged: (v) => _set(f.copyWith(sections: {...f.sections, Sections.dailyVerse: v})),
-          ),
+  Widget _heroShowAddressSubtitle(BuildContext context) {
+    final arCtrl = _t['heroSubtitleAr']!;
+    final enCtrl = _t['heroSubtitleEn']!;
+    final listenable = f.englishEnabled ? Listenable.merge([arCtrl, enCtrl]) : arCtrl;
+    return ListenableBuilder(
+      listenable: listenable,
+      builder: (context, _) {
+        final hasSub = arCtrl.text.trim().isNotEmpty || (f.englishEnabled && enCtrl.text.trim().isNotEmpty);
+        if (!hasSub) return Text(context.tr('heroShowAddressHint'));
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(context.tr('heroShowAddressHint')),
+            const SizedBox(height: 4),
+            Text(
+              context.tr('heroShowAddressOverridden'),
+              key: const ValueKey('features-heroShowAddress-overridden'),
+              style: TextStyle(color: context.pal.alert, fontSize: 12),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _dailyVerseCard(BuildContext context) {
+    final verseOn = f.enabled(Sections.dailyVerse);
+    return AdminSectionCard(
+      title: context.tr('dailyVerseTitle'),
+      icon: Icons.menu_book_rounded,
+      hint: context.tr('dailyVerseHint'),
+      children: [
+        AdminStateSwitch(
+          key: const ValueKey('features-dailyVerse-enabled'),
+          contentPadding: const EdgeInsetsDirectional.only(start: 4),
+          title: Text(context.tr('dailyVerseShow')),
+          subtitle: verseOn
+              ? null
+              : Text(context.tr('dailyVerseDisabledHint'), key: const ValueKey('features-dailyVerse-disabledHint')),
+          value: verseOn,
+          onLabel: context.tr('switch_visible'),
+          offLabel: context.tr('switch_hidden'),
+          onChanged: (v) => _set(f.copyWith(sections: {...f.sections, Sections.dailyVerse: v})),
+        ),
+        if (verseOn) ...[
           Wrap(spacing: 10, runSpacing: 10, children: [
             for (final m in DailyVerseConfig.modes)
               ChoiceChip(
@@ -1072,7 +1109,9 @@ class FeaturesEditorState extends State<FeaturesEditor>
             ],
           ],
         ],
-      );
+      ],
+    );
+  }
 
   Widget _pageHeadersCard(BuildContext context) => AdminSectionCard(
         title: context.tr('pageHeadersTitle'),
@@ -1081,25 +1120,48 @@ class FeaturesEditorState extends State<FeaturesEditor>
         children: [for (final p in CustomizablePages.all) _pageTile(context, p)],
       );
 
+  Widget? _footerSwitchNotice(BuildContext context, String section, String keyId, String msgKey) =>
+      f.enabled(section)
+          ? null
+          : Text(
+              context.tr(msgKey),
+              key: ValueKey(keyId),
+              style: TextStyle(color: context.pal.alert, fontSize: 12),
+            );
+
   Widget _footerCard(BuildContext context) => AdminSectionCard(
         title: context.tr('footerTitle'),
         icon: Icons.call_to_action_outlined,
         hint: context.tr('footerHint'),
         children: [
-          for (final (k, label, v, set) in [
-            ('showPhones', 'footerShowPhones', f.footer.showPhones, (bool v) => _setFooter(showPhones: v)),
-            ('showSocials', 'footerShowSocials', f.footer.showSocials, (bool v) => _setFooter(showSocials: v)),
+          for (final (k, label, v, set, notice) in [
+            (
+              'showPhones',
+              'footerShowPhones',
+              f.footer.showPhones,
+              (bool v) => _setFooter(showPhones: v),
+              _footerSwitchNotice(context, Sections.contactInfo, 'footer-showPhones-sectionOff', 'footerPhonesSectionOff'),
+            ),
+            (
+              'showSocials',
+              'footerShowSocials',
+              f.footer.showSocials,
+              (bool v) => _setFooter(showSocials: v),
+              _footerSwitchNotice(context, Sections.socials, 'footer-showSocials-sectionOff', 'footerSocialsSectionOff'),
+            ),
             (
               'showQuickLinks',
               'footerShowQuickLinks',
               f.footer.showQuickLinks,
-              (bool v) => _setFooter(showQuickLinks: v)
+              (bool v) => _setFooter(showQuickLinks: v),
+              null,
             ),
           ])
             AdminStateSwitch(
               key: ValueKey('footer-$k'),
               contentPadding: const EdgeInsetsDirectional.only(start: 4),
               title: Text(context.tr(label)),
+              subtitle: notice,
               value: v,
               onLabel: context.tr('switch_visible'),
               offLabel: context.tr('switch_hidden'),
