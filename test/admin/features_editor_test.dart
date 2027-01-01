@@ -629,6 +629,190 @@ void main() {
     );
 
     testWidgets(
+      'BannerEditor mobile preview gates learnMore on resolved link validity and URL validity',
+      (tester) async {
+        registerAdminStrings();
+        tester.view.physicalSize = const Size(1200, 2000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(adminTestApp(
+          locale: const Locale('en'),
+          Scaffold(
+            body: BannerEditor(
+              initial: FeatureSettings.defaults.copyWith(
+                bannerEnabled: true,
+                bannerAr: 'إعلان',
+                bannerEn: 'Announcement',
+                sections: const {Sections.schedule: false},
+              ),
+              pageSlugs: const {'live-page'},
+              categorySlugs: const {'live-sec'},
+              onSave: (_) async {},
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        final linkField = find.byKey(const ValueKey('features-bannerLink'));
+        final previewLearnMore = find.descendant(
+          of: find.byKey(const ValueKey('banner-mobile-preview')),
+          matching: find.text('Learn more'),
+        );
+        final results = <String, bool>{};
+        for (final entry in const {
+          'disabledBuiltIn': '/mass-schedule',
+          'unavailablePage': '/page/missing-page',
+          'unavailableSection': '/section/missing-sec',
+          'malformedUrl': 'javascript:alert(1)',
+          'validInternal': '/news',
+          'validExternal': 'https://example.com/events',
+        }.entries) {
+          await tester.enterText(linkField, entry.value);
+          await tester.pump();
+          results[entry.key] = previewLearnMore.evaluate().isNotEmpty;
+        }
+        expect(results, const {
+          'disabledBuiltIn': false,
+          'unavailablePage': false,
+          'unavailableSection': false,
+          'malformedUrl': false,
+          'validInternal': true,
+          'validExternal': true,
+        });
+      },
+    );
+
+    testWidgets(
+      'BannerEditor link picker omits disabled built-in, custom-page, and custom-section routes',
+      (tester) async {
+        registerAdminStrings();
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(adminTestApp(
+          locale: const Locale('en'),
+          Scaffold(
+            body: BannerEditor(
+              initial: FeatureSettings.defaults.copyWith(
+                bannerEnabled: true,
+                bannerAr: 'إعلان',
+                sections: const {
+                  Sections.schedule: false,
+                  Sections.customPages: false,
+                  Sections.customSections: false,
+                },
+              ),
+              targets: linkTargets(
+                pages: const [(slug: 'live-page', titleAr: 'صفحة', titleEn: 'Page')],
+                categories: const [(slug: 'live-sec', titleAr: 'قسم', titleEn: 'Section')],
+              ),
+              onSave: (_) async {},
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('linkPick-bannerLink')));
+        await tester.pumpAndSettle();
+        expect({
+          'home': find.byKey(const ValueKey('linkTarget-/')).evaluate().isNotEmpty,
+          'about': find.byKey(const ValueKey('linkTarget-/about')).evaluate().isNotEmpty,
+          'disabledSchedule': find.byKey(const ValueKey('linkTarget-/mass-schedule')).evaluate().isNotEmpty,
+          'disabledPage': find.byKey(const ValueKey('linkTarget-/page/live-page')).evaluate().isNotEmpty,
+          'disabledSection': find.byKey(const ValueKey('linkTarget-/section/live-sec')).evaluate().isNotEmpty,
+        }, const {
+          'home': true,
+          'about': true,
+          'disabledSchedule': false,
+          'disabledPage': false,
+          'disabledSection': false,
+        });
+      },
+    );
+
+    testWidgets(
+      'BannerScreen excludes section-page-only categories when Sections.customPages is off',
+      (tester) async {
+        registerAdminStrings();
+        tester.view.physicalSize = const Size(1200, 1800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final now = DateTime.utc(2026, 12, 16, 12);
+        final repo = TestAdminBackend(
+          initialDocs: const {
+            'settings/features': {
+              'bannerEnabled': true,
+              'bannerAr': 'إعلان هام',
+              'bannerEn': 'Important',
+              'bannerLink': '/section/page-only-cat',
+              'sections': {'customPages': false},
+            },
+          },
+          initialCollections: const {
+            'pages': [
+              AdminDoc('p-sec', {
+                'slug': 'sec-page',
+                'titleAr': 'صفحة قسم',
+                'visible': true,
+                'placement': 'section',
+                'categoryId': 'c-page-only',
+              }),
+            ],
+            'categories': [
+              AdminDoc('c-page-only', {'slug': 'page-only-cat', 'nameAr': 'قسم بصفحة فقط', 'visible': true}),
+              AdminDoc('c-with-entry', {'slug': 'entry-cat', 'nameAr': 'قسم بعنصر', 'visible': true}),
+            ],
+            'entries': [
+              AdminDoc('e-live', {'titleAr': 'عنصر نشط', 'categoryId': 'c-with-entry', 'visible': true}),
+            ],
+          },
+        );
+
+        await tester.pumpWidget(adminTestApp(
+          Scaffold(body: BannerScreen(repo: repo, now: () => now)),
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        final unavailableForPageOnly =
+            find.byKey(const ValueKey('banner-link-unavailable-target')).evaluate().isNotEmpty;
+        final previewLearnMoreForPageOnly = find
+            .descendant(of: find.byKey(const ValueKey('banner-mobile-preview')), matching: find.text('Learn more'))
+            .evaluate()
+            .isNotEmpty;
+
+        await tester.tap(find.byKey(const ValueKey('linkPick-bannerLink')));
+        await tester.pumpAndSettle();
+        final pageOnlyInPicker = find.byKey(const ValueKey('linkTarget-/section/page-only-cat')).evaluate().isNotEmpty;
+        final entryCatInPicker = find.byKey(const ValueKey('linkTarget-/section/entry-cat')).evaluate().isNotEmpty;
+        await tester.tap(find.byKey(const ValueKey('linkTarget-/section/entry-cat')));
+        await tester.pumpAndSettle();
+
+        expect({
+          'unavailableForPageOnly': unavailableForPageOnly,
+          'previewLearnMoreForPageOnly': previewLearnMoreForPageOnly,
+          'pageOnlyInPicker': pageOnlyInPicker,
+          'entryCatInPicker': entryCatInPicker,
+          'unavailableForEntryCat': find.byKey(const ValueKey('banner-link-unavailable-target')).evaluate().isNotEmpty,
+          'previewLearnMoreForEntryCat': find
+              .descendant(of: find.byKey(const ValueKey('banner-mobile-preview')), matching: find.text('Learn more'))
+              .evaluate()
+              .isNotEmpty,
+        }, const {
+          'unavailableForPageOnly': true,
+          'previewLearnMoreForPageOnly': false,
+          'pageOnlyInPicker': false,
+          'entryCatInPicker': true,
+          'unavailableForEntryCat': false,
+          'previewLearnMoreForEntryCat': true,
+        });
+      },
+    );
+
+    testWidgets(
       'FeaturesEditor normalizes bare host/BiDi heroImageUrl, preserves media/ path, and rejects >500 normalized URL',
       (tester) async {
         tester.view.physicalSize = const Size(1200, 9000);

@@ -334,16 +334,24 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('banner-open-features-btn')));
       await tester.tap(find.byKey(const ValueKey('linkPick-bannerLink')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('linkTarget-/mass-schedule')));
+      final massTargetInPicker = find.byKey(const ValueKey('linkTarget-/mass-schedule')).evaluate().length;
+      Navigator.of(tester.element(find.byType(SimpleDialog))).pop();
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('features-bannerLink')), '/mass-schedule');
       await tester.pumpAndSettle();
 
       expect(
         {
           'opened': opened,
+          'massTargetInPicker': massTargetInPicker,
           'conflict': find.byKey(const ValueKey('banner-visibility-conflict')).evaluate().length,
           'disabledLink': find.byKey(const ValueKey('banner-link-disabled-route')).evaluate().length,
+          'previewLearnMore': find
+              .descendant(of: find.byKey(const ValueKey('banner-mobile-preview')), matching: find.text('Learn more'))
+              .evaluate()
+              .length,
         },
-        {'opened': ['features'], 'conflict': 1, 'disabledLink': 1},
+        {'opened': ['features'], 'massTargetInPicker': 0, 'conflict': 1, 'disabledLink': 1, 'previewLearnMore': 0},
       );
     });
 

@@ -42,10 +42,21 @@ class BannerScreen extends StatefulWidget {
   State<BannerScreen> createState() => _BannerScreenState();
 }
 
+typedef _BannerTargetsSnapshot = ({
+  List<LinkTarget> targets,
+  Set<String>? pageSlugs,
+  Set<String>? categorySlugs,
+});
+
 class _BannerScreenState extends State<BannerScreen> {
-  List<LinkTarget> _targets = builtInLinkTargets;
-  Set<String>? _pageSlugs;
-  Set<String>? _categorySlugs;
+  static const _BannerTargetsSnapshot _defaultTargets = (
+    targets: builtInLinkTargets,
+    pageSlugs: null,
+    categorySlugs: null,
+  );
+
+  _BannerTargetsSnapshot _targetsWithPages = _defaultTargets;
+  _BannerTargetsSnapshot _targetsWithoutPages = _defaultTargets;
   int _targetLoadGen = 0;
 
   @override
@@ -58,12 +69,29 @@ class _BannerScreenState extends State<BannerScreen> {
   void didUpdateWidget(covariant BannerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.repo != oldWidget.repo) {
-      _targets = builtInLinkTargets;
-      _pageSlugs = null;
-      _categorySlugs = null;
+      _targetsWithPages = _defaultTargets;
+      _targetsWithoutPages = _defaultTargets;
       _loadTargets();
     }
   }
+
+  static _BannerTargetsSnapshot _snapshotFromIndex(
+    CustomContentIndex index, {
+    required bool pageSlugsKnown,
+    required bool categorySlugsKnown,
+  }) =>
+      (
+        targets: linkTargets(
+          pages: [
+            for (final p in index.pages) (slug: p.slug, titleAr: p.titleAr, titleEn: p.titleEn),
+          ],
+          categories: [
+            for (final c in index.nonEmptyCategories) (slug: c.slug, titleAr: c.nameAr, titleEn: c.nameEn),
+          ],
+        ),
+        pageSlugs: pageSlugsKnown ? index.publicPageSlugs : null,
+        categorySlugs: categorySlugsKnown ? index.publicCategorySlugs : null,
+      );
 
   Future<void> _loadTargets() async {
     final repo = widget.repo;
@@ -88,33 +116,36 @@ class _BannerScreenState extends State<BannerScreen> {
       ]);
       if (!mounted || gen != _targetLoadGen || widget.repo != repo) return;
       final nowUtc = (widget.now?.call() ?? CairoTime.now()).toUtc();
-      final index = CustomContentIndex.build(
-        pages: [
-          for (final d in results[0])
-            if (!isSoftDeleted(d.data)) CustomPage.fromMap(d.id, d.data),
-        ],
-        categories: [
-          for (final d in results[1])
-            if (!isSoftDeleted(d.data)) CustomCategory.fromMap(d.id, d.data),
-        ],
-        entries: [
-          for (final d in results[2])
-            if (!isSoftDeleted(d.data)) CategoryEntry.fromMap(d.id, d.data),
-        ],
-        now: nowUtc,
+      final pages = [
+        for (final d in results[0])
+          if (!isSoftDeleted(d.data)) CustomPage.fromMap(d.id, d.data),
+      ];
+      final categories = [
+        for (final d in results[1])
+          if (!isSoftDeleted(d.data)) CustomCategory.fromMap(d.id, d.data),
+      ];
+      final entries = [
+        for (final d in results[2])
+          if (!isSoftDeleted(d.data)) CategoryEntry.fromMap(d.id, d.data),
+      ];
+      final withPages = _snapshotFromIndex(
+        CustomContentIndex.build(pages: pages, categories: categories, entries: entries, now: nowUtc),
+        pageSlugsKnown: pagesOk,
+        categorySlugsKnown: catsOk && entriesOk && pagesOk,
       );
-      final next = linkTargets(
-        pages: [
-          for (final p in index.pages) (slug: p.slug, titleAr: p.titleAr, titleEn: p.titleEn),
-        ],
-        categories: [
-          for (final c in index.nonEmptyCategories) (slug: c.slug, titleAr: c.nameAr, titleEn: c.nameEn),
-        ],
+      final withoutPages = _snapshotFromIndex(
+        CustomContentIndex.build(
+          pages: const <CustomPage>[],
+          categories: categories,
+          entries: entries,
+          now: nowUtc,
+        ),
+        pageSlugsKnown: false,
+        categorySlugsKnown: catsOk && entriesOk,
       );
       setState(() {
-        _targets = next;
-        _pageSlugs = pagesOk ? index.publicPageSlugs : null;
-        _categorySlugs = (catsOk && entriesOk && pagesOk) ? index.publicCategorySlugs : null;
+        _targetsWithPages = withPages;
+        _targetsWithoutPages = withoutPages;
       });
     } catch (_) {
       // Best-effort: keep built-in link targets if pages/categories/entries fail.
@@ -139,24 +170,26 @@ class _BannerScreenState extends State<BannerScreen> {
         required onRevert,
         required onSave,
         required onClean,
-      }) =>
-          BannerEditor(
-        key: editorKey,
-        initial: initial,
-        exists: exists,
-        updatedAt: updatedAt,
-        updatedBy: updatedBy,
-        canRevert: canRevert,
-        reverting: reverting,
-        onRevert: onRevert,
-        onSave: onSave,
-        onClean: onClean,
-        onOpen: widget.onOpen,
-        targets: _targets,
-        pageSlugs: _pageSlugs,
-        categorySlugs: _categorySlugs,
-        actionGuard: AdminActionGuardScope.maybeOf(context),
-      ),
+      }) {
+        final snapshot = initial.enabled(Sections.customPages) ? _targetsWithPages : _targetsWithoutPages;
+        return BannerEditor(
+          key: editorKey,
+          initial: initial,
+          exists: exists,
+          updatedAt: updatedAt,
+          updatedBy: updatedBy,
+          canRevert: canRevert,
+          reverting: reverting,
+          onRevert: onRevert,
+          onSave: onSave,
+          onClean: onClean,
+          onOpen: widget.onOpen,
+          targets: snapshot.targets,
+          pageSlugs: snapshot.pageSlugs,
+          categorySlugs: snapshot.categorySlugs,
+          actionGuard: AdminActionGuardScope.maybeOf(context),
+        );
+      },
     );
   }
 }
@@ -354,7 +387,10 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
     }
   }
 
-  List<LinkTarget> get _linkTargets => widget.targets ?? builtInLinkTargets;
+  List<LinkTarget> get _linkTargets => [
+        for (final t in widget.targets ?? builtInLinkTargets)
+          if (_f.routeEnabled(t.path)) t,
+      ];
 
   Future<void> _pickLink() => actionGuard.runExclusive(() async {
         final picked = await showDialog<String>(
@@ -547,6 +583,19 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
         if (_hasDisabledBannerRoute(collected)) context.tr('bannerWaWarnDisabledRoute'),
       ];
 
+  bool _hasValidPreviewLink(FeatureSettings collected) {
+    final link = collected.bannerLink;
+    if (link.isEmpty || link.length > 500) return false;
+    if (!isValidUrl(link, allowPath: true, publicRouteOnly: true)) return false;
+    return resolvePublicLink(
+          link,
+          features: collected,
+          pageSlugs: widget.pageSlugs,
+          categorySlugs: widget.categorySlugs,
+        ) !=
+        null;
+  }
+
   Widget _buildMobilePreview(BuildContext context) {
     final collected = collect();
     final warnings = _bannerShareWarnings(context, collected);
@@ -555,6 +604,7 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
         features: collected,
         previewArabic: _effectivePreviewArabic(context),
         hasWarnings: warnings.isNotEmpty,
+        hasValidLink: _hasValidPreviewLink(collected),
         busy: actionGuard.isBusy,
       ),
       onPreviewArabicChanged: (arabic) => setState(() => _previewArabic = arabic),
@@ -644,12 +694,14 @@ class _BannerPreviewState {
   final FeatureSettings features;
   final bool previewArabic;
   final bool hasWarnings;
+  final bool hasValidLink;
   final bool busy;
 
   const _BannerPreviewState({
     required this.features,
     required this.previewArabic,
     required this.hasWarnings,
+    required this.hasValidLink,
     required this.busy,
   });
 }
@@ -708,7 +760,7 @@ class _BannerMobilePreview extends StatelessWidget {
     final pal = context.pal;
     final previewArabic = state.previewArabic;
     final empty = text.isEmpty;
-    final hasLink = state.features.bannerLink.trim().isNotEmpty;
+    final hasLink = state.hasValidLink;
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: ConstrainedBox(
