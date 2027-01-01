@@ -92,6 +92,31 @@ class _PendingFeaturesRepository extends SeedRepository {
   Stream<FeatureSettings> features() => _never.stream;
 }
 
+class _LiveFeaturesRepository extends SeedRepository {
+  final StreamController<FeatureSettings> controller;
+  _LiveFeaturesRepository(super.seed, this.controller);
+  @override
+  Stream<FeatureSettings> features() async* {
+    yield seed.features;
+    yield* controller.stream;
+  }
+}
+
+Future<int> _countItemDetailRebuilds(Future<void> Function() run) async {
+  var count = 0;
+  final prev = debugOnRebuildDirtyWidget;
+  debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
+    if (e.widget.runtimeType.toString() == 'ItemDetailPage') count++;
+    prev?.call(e, builtOnce);
+  };
+  try {
+    await run();
+  } finally {
+    debugOnRebuildDirtyWidget = prev;
+  }
+  return count;
+}
+
 class _FixedLocale extends LocaleNotifier {
   final Locale locale;
   _FixedLocale(this.locale);
@@ -1061,6 +1086,72 @@ void main() {
       expect(find.byKey(const Key('itemDetailPage')), findsOneWidget);
       expect(find.byKey(const ValueKey('relatedLink-tadros')), findsOneWidget);
       expect(find.byKey(const ValueKey('relatedLink-bemwa')), findsNothing, reason: 'serving priests section is off');
+    });
+
+    SeedData twoPriestSeed() => _seed(patch: (raw) {
+          final priests = raw['priests'] as Map;
+          priests.removeWhere((k, _) => k != 'd-priest' && k != 'd-departed');
+        });
+
+    testWidgets('serving priest related list reacts live when departedPriests toggles off and back on',
+        (tester) async {
+      final ctrl = StreamController<FeatureSettings>.broadcast();
+      addTearDown(ctrl.close);
+      final seed = twoPriestSeed();
+      final base = seed.features;
+      final repo = _LiveFeaturesRepository(seed, ctrl);
+      await _pump(tester, size: const Size(400, 3000), repo: repo, initial: '/about/priests/d-priest');
+      expect(find.byKey(const Key('detailRelated')), findsOneWidget);
+      expect(find.byKey(const ValueKey('relatedLink-d-departed')), findsOneWidget);
+
+      ctrl.add(base.copyWith(sections: {...base.sections, Sections.departedPriests: false}));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('relatedLink-d-departed')), findsNothing);
+      expect(find.byKey(const Key('detailRelated')), findsNothing);
+
+      ctrl.add(base);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('detailRelated')), findsOneWidget);
+      expect(find.byKey(const ValueKey('relatedLink-d-departed')), findsOneWidget);
+    });
+
+    testWidgets('departed priest related list reacts live when priests toggles off and back on', (tester) async {
+      final ctrl = StreamController<FeatureSettings>.broadcast();
+      addTearDown(ctrl.close);
+      final seed = twoPriestSeed();
+      final base = seed.features;
+      final repo = _LiveFeaturesRepository(seed, ctrl);
+      await _pump(tester, size: const Size(400, 3000), repo: repo, initial: '/about/priests/d-departed');
+      expect(find.byKey(const Key('detailRelated')), findsOneWidget);
+      expect(find.byKey(const ValueKey('relatedLink-d-priest')), findsOneWidget);
+
+      ctrl.add(base.copyWith(sections: {...base.sections, Sections.priests: false}));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('relatedLink-d-priest')), findsNothing);
+      expect(find.byKey(const Key('detailRelated')), findsNothing);
+
+      ctrl.add(base);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('detailRelated')), findsOneWidget);
+      expect(find.byKey(const ValueKey('relatedLink-d-priest')), findsOneWidget);
+    });
+
+    testWidgets('priest detail page skips rebuilds when unrelated FeatureSettings flags toggle', (tester) async {
+      final ctrl = StreamController<FeatureSettings>.broadcast();
+      addTearDown(ctrl.close);
+      final seed = twoPriestSeed();
+      final base = seed.features;
+      final repo = _LiveFeaturesRepository(seed, ctrl);
+      await _pump(tester, size: const Size(400, 3000), repo: repo, initial: '/about/priests/d-priest');
+      final rebuilds = await _countItemDetailRebuilds(() async {
+        ctrl.add(base.copyWith(sections: {
+          ...base.sections,
+          Sections.alerts: false,
+          Sections.dailyVerse: false,
+        }));
+        await tester.pumpAndSettle();
+      });
+      expect(rebuilds, 0);
     });
 
     testWidgets('320 px at 200% text in Arabic: rich page lays out without overflow', (tester) async {

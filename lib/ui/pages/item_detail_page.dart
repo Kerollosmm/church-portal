@@ -117,6 +117,11 @@ class ItemDetailPage extends ConsumerWidget {
           priestDeparted: item is Priest ? item.departed : null,
         )));
         if (state == DetailState.available) {
+          if (kind == DetailKind.priest) {
+            ref.watch(featuresProvider.select(
+              (f) => (f.enabled(Sections.priests), f.enabled(Sections.departedPriests)),
+            ));
+          }
           final entry = _Entry.of(context, ref, item!);
           final topic = entry.title.isNotEmpty ? entry.title : context.tr('details');
           final desc = entry.summary.isNotEmpty
