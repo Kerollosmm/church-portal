@@ -25,6 +25,79 @@ void main() {
   testWidgets('groups days with Today badge, removes card day badge, and switches desktop/mobile LiturgyCard layouts', _testDayGroupingAndResponsiveCard);
   testWidgets('merges dated and weekly entries on the same Cairo day without duplicating headers or Today badges', _testMixedDatedAndWeeklyDeduplication);
   testWidgets('seasonal tab marks superseded special liturgies not held today, omits reminders, and excludes their hall from parallel lines', _testSeasonalSpecialSuperseded);
+  testWidgets('Bug 1: active Kiahk additive season keeps regular weekly schedule and clearly separates/labels both across 320/400/1400 px', _testBug1KiahkAdditiveSeparationAndLabeling);
+  testWidgets('overlapping additive and weekday-shift seasons suppress regularScheduleContinuesHint', (tester) async {
+    final now = CairoTime.at(2027, 4, 14, 10 * 60); // Wednesday
+    final additiveRevival = Season(
+      id: 'revival',
+      key: 'revival_key',
+      nameAr: 'نهضة مسائية',
+      nameEn: 'Evening Revival',
+      startsAt: CairoTime.at(2027, 4, 12),
+      endsAt: CairoTime.at(2027, 4, 18),
+      replacesRegular: false,
+    );
+    final weekdayShiftFast = Season(
+      id: 'ws-fast',
+      key: 'ws_key',
+      nameAr: 'صوم مع تبديل الأربعاء',
+      nameEn: 'Wednesday Shift Fast',
+      startsAt: CairoTime.at(2027, 4, 12),
+      endsAt: CairoTime.at(2027, 4, 18),
+      replacesRegular: false,
+      replaceWeekdays: const [3],
+    );
+    const revivalService = Liturgy(
+      id: 'rev-vespers',
+      type: 'vespers',
+      nameAr: 'عشية النهضة',
+      nameEn: 'Revival Vespers',
+      seasonKey: 'revival_key',
+      weekday: 3,
+      start: '19:00',
+      end: '20:30',
+    );
+    const shiftWed = Liturgy(
+      id: 'shift-wed',
+      type: 'mass',
+      nameAr: 'قداس الأربعاء الموسمي',
+      nameEn: 'Seasonal Wednesday Mass',
+      seasonKey: 'ws_key',
+      weekday: 3,
+      start: '12:00',
+      end: '14:00',
+    );
+    const regSun = Liturgy(
+      id: 'reg-sun',
+      type: 'mass',
+      nameAr: 'قداس الأحد المعتاد',
+      nameEn: 'Regular Sunday Mass',
+      weekday: 7,
+      start: '07:00',
+      end: '09:00',
+    );
+    const regWed = Liturgy(
+      id: 'reg-wed',
+      type: 'mass',
+      nameAr: 'قداس الأربعاء المعتاد',
+      nameEn: 'Regular Wednesday Mass',
+      weekday: 3,
+      start: '07:00',
+      end: '09:00',
+    );
+    await _pumpPage(
+      tester,
+      liturgies: const [revivalService, shiftWed, regSun, regWed],
+      seasons: [additiveRevival, weekdayShiftFast],
+      now: now,
+    );
+    if (find.byKey(const Key('seasonModeWeeklyLink')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const Key('seasonModeWeeklyLink')));
+      await tester.pumpAndSettle();
+    }
+    expect(find.byKey(const Key('regularScheduleContinuesHint')), findsNothing);
+    expect(find.text('Regular Sunday Mass'), findsOneWidget);
+  });
 }
 
 Future<void> _pumpPage(
@@ -431,3 +504,90 @@ Future<void> _testSeasonalSpecialSuperseded(WidgetTester tester) async {
   ).data!;
   expect(arTimeText, allOf(contains('\u206607:00\u2069'), contains('\u206609:00\u2069'), isNot(matches(RegExp(r'[\u0660-\u0669]')))));
 }
+
+Future<void> _testBug1KiahkAdditiveSeparationAndLabeling(WidgetTester tester) async {
+  final now = CairoTime.at(2027, 1, 2, 10 * 60); // Saturday during Kiahk
+  final kiahk = Season(
+    id: 'kiahk-2027',
+    key: 'kiahk',
+    nameAr: 'شهر كيهك',
+    nameEn: 'Month of Kiahk',
+    startsAt: CairoTime.at(2026, 12, 10),
+    endsAt: CairoTime.at(2027, 1, 6, 23 * 60 + 59),
+    replacesRegular: false,
+    active: true,
+  );
+  const kiahkPraise = Liturgy(
+    id: 'kiahk-praise',
+    type: 'praise',
+    nameAr: 'تسبحة كيهك',
+    nameEn: 'Kiahk Midnight Praise',
+    seasonKey: 'kiahk',
+    weekday: 6,
+    start: '20:00',
+    end: '23:00',
+  );
+  const regularSunday = Liturgy(
+    id: 'reg-sun',
+    type: 'mass',
+    nameAr: 'القداس الإلهي',
+    nameEn: 'Sunday Divine Liturgy',
+    weekday: 7,
+    start: '07:00',
+    end: '09:00',
+  );
+
+  for (final cfg in [
+    (locale: const Locale('ar'), width: 320.0),
+    (locale: const Locale('en'), width: 400.0),
+    (locale: const Locale('ar'), width: 1400.0),
+  ]) {
+    await _pumpPage(
+      tester,
+      liturgies: const [kiahkPraise, regularSunday],
+      seasons: [kiahk],
+      now: now,
+      locale: cfg.locale,
+      width: cfg.width,
+    );
+
+    // Kiahk has replacesRegular == false -> Weekly mode stays active with both schedules shown.
+    expect(
+      tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle'))).selected,
+      {false},
+      reason: 'additive season should keep default weekly view selected',
+    );
+    expect(find.byKey(const ValueKey('liturgy-kiahk-praise')), findsOneWidget);
+    expect(find.byKey(const ValueKey('liturgy-reg-sun')), findsOneWidget);
+
+    // Clear banner, separated active additive season card, date range, and continuing regular hint.
+    expect(find.byKey(const Key('seasonModeBanner')), findsOneWidget);
+    expect(find.byKey(const Key('seasonModeWeeklyLink')), findsNothing);
+    final additiveCard = find.byKey(const ValueKey('activeAdditiveSeasonCard-kiahk-2027'));
+    expect(additiveCard, findsOneWidget);
+    expect(find.byKey(const ValueKey('additiveSeasonNote-kiahk-2027')), findsOneWidget);
+    expect(find.byKey(const Key('regularScheduleSection')), findsOneWidget);
+    expect(find.byKey(const Key('regularScheduleContinuesHint')), findsOneWidget);
+
+    final additiveBottom = tester.getBottomLeft(additiveCard).dy;
+    final regularHeaderTop = tester.getTopLeft(find.byKey(const Key('regularScheduleSection'))).dy;
+    expect(regularHeaderTop, greaterThanOrEqualTo(additiveBottom),
+        reason: 'active Kiahk card must be clearly separated above the continuing regular weekly section');
+    expect(tester.takeException(), isNull);
+  }
+
+  // When NO season is active: regular weekly renders cleanly without banner/additive card/continues hint.
+  await _pumpPage(
+    tester,
+    liturgies: const [regularSunday],
+    seasons: const [],
+    now: now,
+    locale: const Locale('en'),
+    width: 400,
+  );
+  expect(find.byKey(const Key('seasonModeBanner')), findsNothing);
+  expect(find.byKey(const ValueKey('activeAdditiveSeasonCard-kiahk-2027')), findsNothing);
+  expect(find.byKey(const Key('regularScheduleContinuesHint')), findsNothing);
+  expect(find.byKey(const ValueKey('liturgy-reg-sun')), findsOneWidget);
+}
+

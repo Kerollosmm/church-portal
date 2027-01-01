@@ -3,8 +3,9 @@ import 'dart:async' show TimeoutException;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../domain/cairo_time.dart';
 import '../domain/models.dart';
-import '../state/providers.dart' show repositoryProvider;
+import '../state/providers.dart' show nowProvider, repositoryProvider;
 import 'content_repository.dart';
 
 /// Default page size for the `/news` archive cursor pagination (ADR-224).
@@ -48,7 +49,21 @@ class NewsArchivePage {
   const NewsArchivePage({required this.items, this.lastDoc, this.hasMore = false});
 }
 
-int compareNewsAlerts(Alert a, Alert b) {
+int _newsAlertStatusBucket(Alert a, DateTime now) {
+  if (!a.active || a.hasInvalidEndsAt) return 2;
+  final endsAt = a.endsAt;
+  if (endsAt != null && now.isAfter(endsAt)) return 2;
+  final startsAt = a.startsAt;
+  if (startsAt != null && now.isBefore(startsAt)) return 1;
+  return 0;
+}
+
+/// Orders announcements so active items come first (latest first), then
+/// upcoming items, then outdated/expired items last at the bottom (latest
+/// first within each group). Outdated items are kept, never excluded.
+int compareNewsAlertsAt(Alert a, Alert b, DateTime now) {
+  final byStatus = _newsAlertStatusBucket(a, now).compareTo(_newsAlertStatusBucket(b, now));
+  if (byStatus != 0) return byStatus;
   final da = a.updatedAt ?? a.startsAt ?? a.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   final db = b.updatedAt ?? b.startsAt ?? b.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   final byDate = db.compareTo(da);
@@ -56,6 +71,8 @@ int compareNewsAlerts(Alert a, Alert b) {
   final byOrder = a.order.compareTo(b.order);
   return byOrder != 0 ? byOrder : a.id.compareTo(b.id);
 }
+
+int compareNewsAlerts(Alert a, Alert b) => compareNewsAlertsAt(a, b, CairoTime.now());
 
 class _NewsArchiveCursor {
   final List<Alert> items;
@@ -76,11 +93,17 @@ NewsArchivePage _sliceNewsArchive(List<Alert> sorted, {required int limit, int o
   );
 }
 
-NewsArchivePage _paginateSeedAlerts(Iterable<Alert> alerts, {required int limit, Object? startAfter}) {
+NewsArchivePage _paginateSeedAlerts(
+  Iterable<Alert> alerts, {
+  required int limit,
+  required DateTime now,
+  Object? startAfter,
+}) {
   if (startAfter is _NewsArchiveCursor) {
     return _sliceNewsArchive(startAfter.items, limit: limit, offset: startAfter.offset);
   }
-  final sorted = alerts.where((a) => a.visible && !isTestOrDraftAlert(a)).toList()..sort(compareNewsAlerts);
+  final sorted = alerts.where((a) => a.visible && !isTestOrDraftAlert(a)).toList()
+    ..sort((a, b) => compareNewsAlertsAt(a, b, now));
   return _sliceNewsArchive(sorted, limit: limit, offset: startAfter is int ? startAfter : 0);
 }
 
@@ -93,7 +116,10 @@ Future<bool> _isSeededForArchive(FirestoreRepository repo) async {
   }
 }
 
-List<Alert> _parseAlertDocs(Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs) {
+List<Alert> _parseAlertDocs(
+  Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs, {
+  required DateTime now,
+}) {
   final items = <Alert>[];
   final seen = <String>{};
   for (final d in docs) {
@@ -103,13 +129,14 @@ List<Alert> _parseAlertDocs(Iterable<QueryDocumentSnapshot<Map<String, dynamic>>
     final alert = Alert.fromMap(d.id, normalizeDoc(raw));
     if (alert.visible && !isTestOrDraftAlert(alert)) items.add(alert);
   }
-  items.sort(compareNewsAlerts);
+  items.sort((a, b) => compareNewsAlertsAt(a, b, now));
   return items;
 }
 
 Future<List<Alert>> _readBoundedAlertDocs(
   Query<Map<String, dynamic>> query, {
   required Duration timeout,
+  required DateTime now,
   GetOptions? options,
 }) async {
   final docs = <QueryDocumentSnapshot<Map<String, dynamic>>>[];
@@ -125,18 +152,20 @@ Future<List<Alert>> _readBoundedAlertDocs(
     if (snap.docs.length < newsArchiveMaxReadLimit) break;
     cursor = last;
   }
-  return _parseAlertDocs(docs);
+  return _parseAlertDocs(docs, now: now);
 }
 
 Future<NewsArchivePage> _readArchiveCacheOrSeed(
   FirestoreRepository repo,
   Query<Map<String, dynamic>> query, {
   required int limit,
+  required DateTime now,
 }) async {
   try {
     final items = await _readBoundedAlertDocs(
       query,
       timeout: FirestoreRepository.customCacheRead,
+      now: now,
       options: const GetOptions(source: Source.cache),
     );
     if (items.isNotEmpty) {
@@ -145,7 +174,7 @@ Future<NewsArchivePage> _readArchiveCacheOrSeed(
   } catch (_) {
     // Empty or unavailable cache (e.g. cold web MemoryLocalCache) -> seed fallback.
   }
-  return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: limit);
+  return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: limit, now: now);
 }
 
 Query<Map<String, dynamic>> _newsArchiveQuery(FirestoreRepository repo) => publicContentQuery(
@@ -157,6 +186,7 @@ Query<Map<String, dynamic>> _newsArchiveQuery(FirestoreRepository repo) => publi
 Future<NewsArchivePage> _firestoreNewsArchivePage(
   FirestoreRepository repo, {
   required int limit,
+  required DateTime now,
   Object? startAfter,
 }) async {
   final pageSize = limit < 1 ? 1 : limit;
@@ -164,28 +194,28 @@ Future<NewsArchivePage> _firestoreNewsArchivePage(
     return _sliceNewsArchive(startAfter.items, limit: pageSize, offset: startAfter.offset);
   }
   if (startAfter is int) {
-    return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: pageSize, startAfter: startAfter);
+    return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: pageSize, now: now, startAfter: startAfter);
   }
   if (!repo.seedGate.isSeeded && repo.servingSeed.value) {
-    return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: pageSize);
+    return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: pageSize, now: now);
   }
   if (repo.isOffline?.call() == true) {
-    return _readArchiveCacheOrSeed(repo, _newsArchiveQuery(repo), limit: pageSize);
+    return _readArchiveCacheOrSeed(repo, _newsArchiveQuery(repo), limit: pageSize, now: now);
   }
   if (!await _isSeededForArchive(repo)) {
-    return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: pageSize);
+    return _paginateSeedAlerts((await repo.ensureSeed()).alerts, limit: pageSize, now: now);
   }
   // Equality-only bounded public query (no orderBy('updatedAt')): requires zero
   // composite indexes, caps each Firestore read to newsArchiveMaxReadLimit via
   // startAfterDocument batches, includes legacy alerts without updatedAt, and
-  // sorts the complete eligible archive newest-first before slicing.
+  // sorts the complete eligible archive active-first, outdated-last before slicing.
   final query = _newsArchiveQuery(repo);
   try {
-    final items = await _readBoundedAlertDocs(query, timeout: FirestoreRepository.streamWatchdogTimeout);
+    final items = await _readBoundedAlertDocs(query, timeout: FirestoreRepository.streamWatchdogTimeout, now: now);
     return _sliceNewsArchive(items, limit: pageSize);
   } catch (e) {
     if (!isNewsConnectivityError(e) && repo.isOffline?.call() != true) rethrow;
-    return _readArchiveCacheOrSeed(repo, query, limit: pageSize);
+    return _readArchiveCacheOrSeed(repo, query, limit: pageSize, now: now);
   }
 }
 
@@ -199,29 +229,34 @@ abstract class NewsArchiveService {
 
 class RepositoryNewsArchiveService implements NewsArchiveService {
   final ContentRepository repository;
-  const RepositoryNewsArchiveService(this.repository);
+  final DateTime Function()? now;
+  const RepositoryNewsArchiveService(this.repository, {this.now});
 
   @override
   Future<NewsArchivePage> newsArchivePage({
     int limit = newsArchivePageSize,
     Object? startAfter,
   }) async {
+    final currentNow = now?.call() ?? CairoTime.now();
     final repo = repository;
     if (repo is NewsArchiveService) {
       return (repo as NewsArchiveService).newsArchivePage(limit: limit, startAfter: startAfter);
     }
     if (repo is FirestoreRepository) {
-      return _firestoreNewsArchivePage(repo, limit: limit, startAfter: startAfter);
+      return _firestoreNewsArchivePage(repo, limit: limit, now: currentNow, startAfter: startAfter);
     }
     if (repo is SeedRepository) {
-      return _paginateSeedAlerts(repo.seed.alerts, limit: limit, startAfter: startAfter);
+      return _paginateSeedAlerts(repo.seed.alerts, limit: limit, now: currentNow, startAfter: startAfter);
     }
     final alerts = await repo.alerts().first;
-    return _paginateSeedAlerts(alerts, limit: limit, startAfter: startAfter);
+    return _paginateSeedAlerts(alerts, limit: limit, now: currentNow, startAfter: startAfter);
   }
 }
 
 /// Provider for `/news` archive pagination backed by [repositoryProvider].
 final newsArchiveServiceProvider = Provider<NewsArchiveService>(
-  (ref) => RepositoryNewsArchiveService(ref.watch(repositoryProvider)),
+  (ref) => RepositoryNewsArchiveService(
+    ref.watch(repositoryProvider),
+    now: () => ref.read(nowProvider).value ?? CairoTime.now(),
+  ),
 );

@@ -38,6 +38,14 @@ const Map<String, List<String>> massSchedulePageStrings = {
   'seasonPendingBody': ['لم تُضَف مواعيد هذا الموسم بعد؛ يُرجى المراجعة لاحقًا أو الاطلاع على الجدول الأسبوعي والمناسبات القادمة.', 'Services for this season have not been posted yet. Check back soon or view the weekly schedule and upcoming special services.'],
   'seasonPendingFullPauseBody': ['تتوقف القداسات الأسبوعية المعتادة خلال هذا الموسم ولم تُنشر مواعيد صلواته بعد؛ يُرجى المراجعة لاحقًا أو التواصل مع الكنيسة.', 'Regular weekly masses are paused during this season and seasonal service times have not been posted yet. Check back soon or contact the church.'],
   'specialServices': ['صلوات ومناسبات كنسية قادمة', 'Upcoming special liturgical services'],
+  'seasonRunsAlongsideRegular': [
+    'جدول موسمي إضافي — لا يلغي القداسات الأسبوعية المعتادة',
+    'Additive seasonal schedule — regular weekly masses continue',
+  ],
+  'regularScheduleContinuesHint': [
+    'تستمر القداسات الأسبوعية المعتادة طوال الأسبوع إلى جانب صلوات الموسم أعلاه.',
+    'Regular weekly masses continue throughout the week alongside the active seasonal services above.',
+  ],
 };
 
 final RegExp _scheduleNumericTokenRe = RegExp(r'[0-9٠-٩۰-۹]+(?:[:./\-][0-9٠-٩۰-۹]+)*');
@@ -490,8 +498,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final list = regularLiturgiesForTab(all, _tab, now: now);
     final vespers = vespersAndPraiseForTab(all, _tab, now: now);
     final special = upcomingSpecialLiturgies(all, now);
-    // Additive seasons in effect now (e.g. an evening revival): the weekly
-    // view stays open, so their services (and feast liturgy) are listed here.
+    // Additive seasons in effect now (e.g. Kiahk or an evening revival): the
+    // weekly view stays open, so their services are clearly separated above
+    // the continuing regular schedule (ADR-050).
+    final activeNow = activeSeasonsAt(seasons, now);
     final revivals = seasonalSchedule(
       seasons.where((s) => !s.replacesRegular && isSeasonActiveAt(s, now)),
       all,
@@ -499,6 +509,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       now: now,
       index: scheduleIndex,
     );
+    final combinedMode = classifyActiveSeasonsMode(activeNow);
     final showWeekday = _tab == ScheduleTab.all || _tab == ScheduleTab.other;
     // Regular services a season supersedes today: the same function as the
     // home card, so the tab marks them «لا يُقام اليوم» (ADR-050).
@@ -534,27 +545,70 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
             (l, LiturgyCard(liturgy: l, parallelText: parallelOf(l), notHeldToday: offToday(l), heldOn: l.date == null ? heldOn(l) : null)),
         ];
     return [
-      for (final e in revivals.entries) ...[
-        SectionTitle(
-          context.pick(e.key.nameAr, e.key.nameEn),
-          icon: Icons.auto_awesome_rounded,
-          trailing: Pill(context.tr('activeNow'), icon: Icons.circle),
+      if (activeNow.isNotEmpty) _seasonModeBanner(context, activeNow, onWeekly: true),
+      for (final e in revivals.entries)
+        PosterSurfaceCard(
+          key: ValueKey('activeAdditiveSeasonCard-${e.key.id}'),
+          variant: PosterSurfaceVariant.parchment,
+          margin: const EdgeInsets.only(top: Space.m),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SectionTitle(
+                context.pick(e.key.nameAr, e.key.nameEn),
+                icon: Icons.auto_awesome_rounded,
+                trailing: Pill(context.tr('activeNow'), icon: Icons.circle),
+                compact: true,
+              ),
+              if (formatSeasonDateRange(e.key, arabic: context.isAr).isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: Space.s),
+                  child: IconLine(
+                    Icons.date_range_rounded,
+                    _westernBidiScheduleText(formatSeasonDateRange(e.key, arabic: context.isAr)),
+                  ),
+                ),
+              if (classifySeasonMode(e.key) == SeasonMode.additive)
+                Padding(
+                  key: ValueKey('additiveSeasonNote-${e.key.id}'),
+                  padding: const EdgeInsets.only(bottom: Space.s),
+                  child: IconLine(Icons.info_outline_rounded, context.tr('seasonRunsAlongsideRegular')),
+                ),
+              if (!e.key.program.isEmpty)
+                Padding(padding: const EdgeInsets.only(bottom: Space.s), child: ProgramDetails(e.key.program)),
+              // No audience chips in this view: never filter (Sentry review).
+              ..._seasonCards(context, e.value, parallel,
+                  season: e.key, all: all, seasons: seasons, now: now, scheduleIndex: scheduleIndex),
+            ],
+          ),
         ),
-        Padding(padding: const EdgeInsets.only(bottom: Space.s), child: ProgramDetails(e.key.program)),
-        // No audience chips in this view: never filter (Sentry review).
-        ..._seasonCards(context, e.value, parallel,
-            season: e.key, all: all, seasons: seasons, now: now, scheduleIndex: scheduleIndex),
-      ],
       // One-off dated services outside any season (e.g. a feast or New
       // Year's Eve), which the weekly tabs cannot show.
       if (special.isNotEmpty) ...[
         SectionTitle(context.tr('specialServices'), icon: Icons.event_available_rounded),
         _groupedLiturgies(context, now, weeklyEntries(special), groupByDay: true),
       ],
+      if (revivals.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: Space.l),
+          child: Divider(height: 1, thickness: 1, color: context.pal.ornamentLine),
+        ),
       if (revivals.isNotEmpty || special.isNotEmpty)
-        SectionTitle(context.tr('regularSchedule'), icon: Icons.calendar_month_rounded)
+        SectionTitle(
+          context.tr('regularSchedule'),
+          key: const Key('regularScheduleSection'),
+          icon: Icons.calendar_month_rounded,
+          compact: revivals.isNotEmpty,
+        )
       else
         const SizedBox(height: 14),
+      if (revivals.isNotEmpty && combinedMode == SeasonMode.additive)
+        Padding(
+          key: const Key('regularScheduleContinuesHint'),
+          padding: const EdgeInsets.only(bottom: Space.m),
+          child: IconLine(Icons.calendar_today_rounded, context.tr('regularScheduleContinuesHint')),
+        ),
       Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -709,10 +763,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     return out;
   }
 
-  Widget _seasonModeBanner(BuildContext context, List<Season> activeSeasons) {
+  Widget _seasonModeBanner(BuildContext context, List<Season> activeSeasons, {bool onWeekly = false}) {
     final pal = context.pal;
     final mode = classifyActiveSeasonsMode(activeSeasons);
-    final showWeeklyLink = mode != SeasonMode.fullPause;
+    final showWeeklyLink = !onWeekly && mode != SeasonMode.fullPause;
     return Container(
       key: const Key('seasonModeBanner'),
       margin: const EdgeInsets.only(top: Space.m),

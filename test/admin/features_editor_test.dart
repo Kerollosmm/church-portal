@@ -5,6 +5,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
@@ -1044,6 +1045,104 @@ void main() {
       expect(find.byKey(const ValueKey('footer-showSocials-sectionOff')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'BannerScreen and BannerEditor respect active staged seasonPreset and parent-blocked custom pages',
+      (tester) async {
+        registerAdminStrings();
+        tester.view.physicalSize = const Size(1200, 2400);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final nowUtc = DateTime.utc(2027, 4, 15, 12);
+        final presetMap = SeasonPreset(
+          seasonId: 'hw',
+          seasonKey: 'holy_week',
+          appliedAt: DateTime.utc(2027, 4, 10),
+          startsAt: DateTime.utc(2027, 4, 14),
+          endsAt: DateTime.utc(2027, 4, 20),
+          options: const [PresetOption.hideMeetings],
+          isStaged: true,
+        ).toMap();
+        final repo = TestAdminBackend(
+          initialDocs: {
+            'settings/features': {
+              'bannerEnabled': true,
+              'bannerAr': 'إعلان',
+              'bannerEn': 'Announcement',
+              'bannerLink': '/news',
+              'sections': {
+                Sections.meetings: true,
+                Sections.customPages: true,
+                Sections.customSections: true,
+              },
+              'seasonPreset': presetMap,
+            },
+          },
+          initialCollections: {
+            'pages': [
+              const AdminDoc('p-meet', {
+                'slug': 'meetings-guide',
+                'titleAr': 'دليل الاجتماعات',
+                'titleEn': 'Meetings Guide',
+                'placement': PagePlacements.section,
+                'categoryId': BuiltInSections.meetings,
+                'visible': true,
+                'order': 0,
+              }),
+              const AdminDoc('p-open', {
+                'slug': 'open-guide',
+                'titleAr': 'دليل مفتوح',
+                'titleEn': 'Open Guide',
+                'placement': PagePlacements.link,
+                'visible': true,
+                'order': 1,
+              }),
+            ],
+            'categories': const [],
+            'entries': const [],
+          },
+        );
+
+        await tester.pumpWidget(adminTestApp(
+          locale: const Locale('en'),
+          Scaffold(body: BannerScreen(repo: repo, now: () => nowUtc)),
+        ));
+        await tester.pumpAndSettle();
+
+        // Picker includes standalone open page but omits parent-blocked page and preset-disabled route.
+        await tester.tap(find.byKey(const ValueKey('linkPick-bannerLink')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkTarget-/page/open-guide')), findsOneWidget);
+        expect(find.byKey(const ValueKey('linkTarget-/page/meetings-guide')), findsNothing);
+        expect(find.byKey(const ValueKey('linkTarget-/church-education')), findsNothing);
+        Navigator.of(tester.element(find.byKey(const ValueKey('linkTarget-/page/open-guide')))).pop();
+        await tester.pumpAndSettle();
+
+        // Manually typing parent-blocked page triggers unavailable warning, hides preview CTA, and blocks Save.
+        final linkField = find.byKey(const ValueKey('features-bannerLink'));
+        final previewLearnMore = find.descendant(
+          of: find.byKey(const ValueKey('banner-mobile-preview')),
+          matching: find.text('Learn more'),
+        );
+        await tester.enterText(linkField, '/page/meetings-guide');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('banner-link-unavailable-target')), findsOneWidget);
+        expect(previewLearnMore, findsNothing);
+
+        // Typing preset-disabled built-in route (/church-education) shows disabled-route warning,
+        // hides preview CTA, and surfaces bannerWaWarnDisabledRoute on WhatsApp share sheet.
+        await tester.enterText(linkField, '/church-education');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('banner-link-disabled-route')), findsOneWidget);
+        expect(previewLearnMore, findsNothing);
+        await tester.tap(find.byKey(const Key('banner-copy-whatsapp')));
+        await tester.pumpAndSettle();
+        expect(find.text(adminStrings['bannerWaWarnDisabledRoute']![1]), findsOneWidget);
+        await tester.tap(find.byKey(const Key('wa-sheet-close-btn')));
+        await tester.pumpAndSettle();
+      },
+    );
   });
 }
 

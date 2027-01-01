@@ -828,6 +828,8 @@ void _registerPosterCardAndBidiTests(DateTime now) {
       });
     });
   });
+
+  _registerBug5OrderingTests(now);
 }
 
 void _registerFallbackAndSentryTests(DateTime now) {
@@ -982,3 +984,209 @@ void _registerFallbackAndSentryTests(DateTime now) {
     });
   });
 }
+
+void _registerBug5OrderingTests(DateTime now) {
+  group('Bug 5: active-first, outdated-last ordering without hiding expired news', () {
+    test('compareNewsAlertsAt puts latest active first, other active next, and expired/inactive outdated items at bottom', () {
+      final expiredEditedToday = _makeAlert(
+        'expired-edited-today',
+        updatedAt: now.add(const Duration(hours: 1)),
+        endsAt: now.subtract(const Duration(hours: 2)),
+      );
+      final inactiveNew = _makeAlert(
+        'inactive-new',
+        active: false,
+        updatedAt: now,
+      );
+      final activeLatest = _makeAlert(
+        'active-latest',
+        updatedAt: now.subtract(const Duration(hours: 1)),
+        endsAt: now.add(const Duration(days: 5)),
+      );
+      final activeNullExpiry = _makeAlert(
+        'active-null-expiry',
+        updatedAt: now.subtract(const Duration(days: 3)),
+        endsAt: null,
+      );
+      final activeOldest = _makeAlert(
+        'active-oldest',
+        updatedAt: now.subtract(const Duration(days: 10)),
+        endsAt: now.add(const Duration(days: 1)),
+      );
+      final expiredOlder = _makeAlert(
+        'expired-older',
+        updatedAt: now.subtract(const Duration(days: 2)),
+        endsAt: now.subtract(const Duration(days: 5)),
+      );
+      final upcoming = _makeAlert(
+        'upcoming-scheduled',
+        updatedAt: now.subtract(const Duration(hours: 3)),
+        startsAt: now.add(const Duration(days: 2)),
+        endsAt: now.add(const Duration(days: 7)),
+      );
+
+      final items = [
+        expiredOlder,
+        activeOldest,
+        inactiveNew,
+        upcoming,
+        activeNullExpiry,
+        expiredEditedToday,
+        activeLatest,
+      ]..sort((a, b) => compareNewsAlertsAt(a, b, now));
+
+      expect(
+        items.map((a) => a.id).toList(),
+        [
+          'active-latest',
+          'active-null-expiry',
+          'active-oldest',
+          'upcoming-scheduled',
+          'expired-edited-today',
+          'inactive-new',
+          'expired-older',
+        ],
+      );
+    });
+
+    test('RepositoryNewsArchiveService sorts active before outdated in Firestore and Seed without hiding outdated', () async {
+      final db = _FakeFirestore([
+        _FakeDocSnap('exp-new-edit', {
+          'titleAr': 'خبر منتهي معدل حديثاً',
+          'titleEn': 'Expired recently edited',
+          'active': true,
+          'visible': true,
+          'deletedAt': null,
+          'updatedAt': now,
+          'endsAt': now.subtract(const Duration(days: 1)),
+        }),
+        _FakeDocSnap('act-null-expiry', {
+          'titleAr': 'خبر ساري بدون انتهاء',
+          'titleEn': 'Active null expiry',
+          'active': true,
+          'visible': true,
+          'deletedAt': null,
+          'updatedAt': now.subtract(const Duration(days: 5)),
+        }),
+        _FakeDocSnap('act-latest', {
+          'titleAr': 'أحدث خبر ساري',
+          'titleEn': 'Latest active',
+          'active': true,
+          'visible': true,
+          'deletedAt': null,
+          'updatedAt': now.subtract(const Duration(hours: 2)),
+          'endsAt': now.add(const Duration(days: 2)),
+        }),
+      ]);
+      final fsService = RepositoryNewsArchiveService(
+        FirestoreRepository(db, SeedData(const {})),
+        now: () => now,
+      );
+      final fsPage = await fsService.newsArchivePage();
+
+      final seedRepo = SeedRepository(SeedData({
+        'alerts': {
+          'seed-exp': {
+            'titleAr': 'منتهي',
+            'active': true,
+            'visible': true,
+            'updatedAt': now.toIso8601String(),
+            'endsAt': now.subtract(const Duration(days: 1)).toIso8601String(),
+          },
+          'seed-act-1': {
+            'titleAr': 'ساري أحدث',
+            'active': true,
+            'visible': true,
+            'updatedAt': now.subtract(const Duration(hours: 1)).toIso8601String(),
+          },
+          'seed-act-2': {
+            'titleAr': 'ساري أقدم',
+            'active': true,
+            'visible': true,
+            'updatedAt': now.subtract(const Duration(days: 4)).toIso8601String(),
+          },
+        },
+      }));
+      final seedService = RepositoryNewsArchiveService(seedRepo, now: () => now);
+      final seedPage = await seedService.newsArchivePage();
+
+      expect({
+        'fsIds': [for (final a in fsPage.items) a.id],
+        'seedIds': [for (final a in seedPage.items) a.id],
+      }, {
+        'fsIds': ['act-latest', 'act-null-expiry', 'exp-new-edit'],
+        'seedIds': ['seed-act-1', 'seed-act-2', 'seed-exp'],
+      });
+    });
+
+    testWidgets('NewsPage renders all items (outdated still shown) ordered active-first -> outdated-last via warm cache & provider',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 2200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final alerts = [
+        _makeAlert(
+          'expired-recent-edit',
+          updatedAt: now.add(const Duration(hours: 2)),
+          endsAt: now.subtract(const Duration(hours: 1)),
+        ),
+        _makeAlert(
+          'active-older-null-expiry',
+          updatedAt: now.subtract(const Duration(days: 4)),
+          endsAt: null,
+        ),
+        _makeAlert(
+          'active-latest',
+          updatedAt: now.subtract(const Duration(hours: 1)),
+          endsAt: now.add(const Duration(days: 3)),
+        ),
+      ];
+      final repo = _WarmNewsAlertsRepo(alerts);
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityProvider.overrideWith((_) => Stream.value(true)),
+          nowProvider.overrideWith((_) => Stream.value(now)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final sub = container.listen(alertsProvider, (_, _) {});
+      addTearDown(sub.close);
+      await container.read(alertsProvider.future);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('en')),
+            home: const Scaffold(body: NewsPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final topLatest = tester.getTopLeft(find.byKey(const Key('newsCard-active-latest'))).dy;
+      final topOlderActive = tester.getTopLeft(find.byKey(const Key('newsCard-active-older-null-expiry'))).dy;
+      final topExpired = tester.getTopLeft(find.byKey(const Key('newsCard-expired-recent-edit'))).dy;
+
+      expect(topLatest < topOlderActive, isTrue, reason: 'latest active should appear before older active');
+      expect(topOlderActive < topExpired, isTrue, reason: 'all active items must appear before outdated item');
+      expect(find.byKey(const Key('newsCard-expired-recent-edit')), findsOneWidget,
+          reason: 'outdated news must still remain publicly visible on All tab');
+    });
+  });
+}
+
+class _WarmNewsAlertsRepo extends SeedRepository {
+  final List<Alert> _alerts;
+  _WarmNewsAlertsRepo(this._alerts) : super(SeedData(const {}));
+
+  @override
+  Stream<List<Alert>> alerts() => Stream.value(_alerts);
+}
+

@@ -425,7 +425,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       on ? (ref.read(provider).value ?? const []) : const [];
 
   String _buildInstruction(DateTime now) {
-    final f = ref.read(featuresProvider);
+    final f = ref.read(featuresProvider).effectiveAt(now);
     final c = _customInputs(f, now);
     final scheduleOn = f.enabled(Sections.schedule);
     final priestsOn = f.enabled(Sections.priests) || f.enabled(Sections.departedPriests);
@@ -455,8 +455,8 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   /// sections (ADR-197): any change to seasons, programmes, alerts, regular
   /// liturgies, contacts, Synaxarium, banners, preset phase, or Cairo/Coptic
   /// day clears replayed history automatically.
-  String _historyKey(String instruction) {
-    final f = ref.read(featuresProvider);
+  String _historyKey(String instruction, DateTime now) {
+    final f = ref.read(featuresProvider).effectiveAt(now);
     final sections = [for (final s in Sections.all) if (f.enabled(s)) s].join(',');
     return '$sections\u0000$instruction';
   }
@@ -729,9 +729,9 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       }
       final askNow = ref.read(nowProvider).value ?? DateTime.now();
       activeNow = askNow;
-      final f = ref.read(featuresProvider);
+      final f = ref.read(featuresProvider).effectiveAt(askNow);
       final instruction = clientGrounding ? _buildInstruction(askNow) : '';
-      final historyKey = clientGrounding ? _historyKey(instruction) : _serverGroundedHistoryKey(f, askNow);
+      final historyKey = clientGrounding ? _historyKey(instruction, askNow) : _serverGroundedHistoryKey(f, askNow);
       final r = await conversation.ask(
         q,
         settings: _settings,

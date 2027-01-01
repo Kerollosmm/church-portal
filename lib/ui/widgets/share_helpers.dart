@@ -19,3 +19,7 @@ String shareParishName(BuildContext context, ChurchSettings? settings) {
       : context.pick(settings.nameAr, settings.nameEn).trim();
   return raw.isNotEmpty ? raw : context.tr('appShort');
 }
+
+/// "Call — Youth meeting": an action label plus the item it acts on.
+String actionSemanticLabel(String action, String target) => target.isEmpty ? action : '$action — $target';
+

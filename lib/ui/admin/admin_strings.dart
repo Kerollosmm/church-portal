@@ -533,6 +533,7 @@ const Map<String, List<String>> adminStrings = {
     'Hidden from visitors right now — request protection is inactive',
   ],
   'assistantOpenAskButton': ['فتح صفحة «اسأل الكنيسة»', 'Open "Ask the church"'],
+  'assistantSwitchesLoading': ['جارٍ تحميل حالة المساعد…', 'Loading AI assistant settings…'],
   'assistantAppCheckGate': ['حماية الطلبات', 'Request protection'],
   'assistantAppCheckActiveHint': [
     'مفعّلة — الطلبات محمية وتسمح بظهور «اسأل الكنيسة» للزوار.',

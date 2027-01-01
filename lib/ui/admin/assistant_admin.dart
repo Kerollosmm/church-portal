@@ -69,6 +69,10 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
   late Stream<AdminDoc?> _features = widget.repo.watchDoc('settings/features');
   AdminDoc? _shownChurch;
   AdminDoc? _shownFeatures;
+  AdminDoc? _lastChurchStream;
+  AdminDoc? _lastFeaturesStream;
+  bool _hasSeenChurchStream = false;
+  bool _hasSeenFeaturesStream = false;
   bool _saving = false;
 
   @override
@@ -79,13 +83,25 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
       _features = widget.repo.watchDoc('settings/features');
       _shownChurch = null;
       _shownFeatures = null;
+      _lastChurchStream = null;
+      _lastFeaturesStream = null;
+      _hasSeenChurchStream = false;
+      _hasSeenFeaturesStream = false;
     }
+  }
+
+  static bool _shouldKeepStreamedDoc(AdminDoc? current, AdminDoc? started, DateTime nextUpdatedAt) {
+    if (identical(current, started)) return false;
+    final currentUpdatedAt = current?.updatedAt;
+    if (currentUpdatedAt == null) return true;
+    return !currentUpdatedAt.isBefore(nextUpdatedAt);
   }
 
   Future<void> _saveFresh(
     String path,
     Map<String, dynamic> data, {
     required AdminDoc? shown,
+    required AdminDoc? Function() latest,
     required void Function(AdminDoc updated) onSaved,
   }) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -99,10 +115,15 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
         allowCreate: shown == null,
       );
       if (mounted && nextUpdatedAt != null) {
-        onSaved(AdminDoc(
-          shown?.id ?? path.split('/').last,
-          {...?shown?.data, ...data, 'updatedAt': nextUpdatedAt},
-        ));
+        final current = latest();
+        if (!_shouldKeepStreamedDoc(current, shown, nextUpdatedAt)) {
+          final base = current ?? shown;
+          final updated = AdminDoc(
+            base?.id ?? path.split('/').last,
+            {...?base?.data, ...data, 'updatedAt': nextUpdatedAt},
+          );
+          setState(() => onSaved(updated));
+        }
       }
     } catch (e) {
       if (mounted) messenger.showSnackBar(SnackBar(content: Text(failed(e))));
@@ -122,6 +143,7 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
       'settings/features',
       {'sections': nextSections},
       shown: shown,
+      latest: () => _shownFeatures,
       onSaved: (updated) => _shownFeatures = updated,
     );
   }
@@ -132,6 +154,7 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
       'settings/church',
       {'assistantEnabled': v},
       shown: shown,
+      latest: () => _shownChurch,
       onSaved: (updated) => _shownChurch = updated,
     );
   }
@@ -142,6 +165,10 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
       _features = widget.repo.watchDoc('settings/features');
       _shownChurch = null;
       _shownFeatures = null;
+      _lastChurchStream = null;
+      _lastFeaturesStream = null;
+      _hasSeenChurchStream = false;
+      _hasSeenFeaturesStream = false;
     });
   }
 
@@ -184,13 +211,30 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
           }
           final churchReady = church.connectionState != ConnectionState.waiting || church.hasData;
           final featuresReady = features.connectionState != ConnectionState.waiting || features.hasData;
-          if (churchReady && !_saving) _shownChurch = church.data;
-          if (featuresReady && !_saving) _shownFeatures = features.data;
-          final enabled = church.data?.data['assistantEnabled'] == true;
-          final rawSections = features.data?.data['sections'];
+          if (!churchReady || !featuresReady) {
+            return PosterStateCard.loading(
+              key: const Key('assistantSwitchesLoading'),
+              lineCount: 2,
+              semanticLabel: context.tr('assistantSwitchesLoading'),
+            );
+          }
+          if (!_hasSeenChurchStream || !identical(church.data, _lastChurchStream)) {
+            _hasSeenChurchStream = true;
+            _lastChurchStream = church.data;
+            _shownChurch = church.data;
+          }
+          if (!_hasSeenFeaturesStream || !identical(features.data, _lastFeaturesStream)) {
+            _hasSeenFeaturesStream = true;
+            _lastFeaturesStream = features.data;
+            _shownFeatures = features.data;
+          }
+          final effectiveChurch = _shownChurch;
+          final effectiveFeatures = _shownFeatures;
+          final enabled = effectiveChurch?.data['assistantEnabled'] == true;
+          final rawSections = effectiveFeatures?.data['sections'];
           // A missing key = on (FeatureSettings.enabled).
           final sectionOn = rawSections is! Map || rawSections[Sections.assistant] != false;
-          final ready = churchReady && featuresReady && !_saving;
+          final ready = !_saving;
           final allLive = sectionOn && enabled && widget.appCheckActive;
           return PosterSurfaceCard(
             padding: const EdgeInsets.symmetric(vertical: 4),
@@ -221,7 +265,7 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
                 value: enabled,
                 onLabel: context.tr('switch_enabled'),
                 offLabel: context.tr('switch_disabled'),
-                onChanged: church.data == null || !ready ? null : _saveChurchEnabled,
+                onChanged: effectiveChurch == null || !ready ? null : _saveChurchEnabled,
               ),
               Divider(height: 1, indent: 16, endIndent: 16, color: context.pal.ornament.withValues(alpha: 0.3)),
               _AppCheckGateRow(active: widget.appCheckActive),

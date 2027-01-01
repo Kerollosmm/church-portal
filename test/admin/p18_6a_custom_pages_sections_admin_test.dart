@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
@@ -2477,6 +2479,207 @@ void main() {
         await triggerDocEditorSave(tester);
         await tester.pumpAndSettle();
         expect(saved, isNotNull);
+      },
+    );
+
+    testWidgets(
+      'CollectionListScreen uses effectiveAt preset and excludes parent-blocked custom pages',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final now = DateTime.utc(2027, 4, 15, 12);
+        final presetMap = SeasonPreset(
+          seasonId: 'hw',
+          seasonKey: 'holy_week',
+          appliedAt: DateTime.utc(2027, 4, 10),
+          startsAt: DateTime.utc(2027, 4, 14),
+          endsAt: DateTime.utc(2027, 4, 20),
+          options: const [PresetOption.hideMeetings],
+          isStaged: true,
+        ).toMap();
+        final repo = TestAdminBackend(
+          initialCollections: {
+            'pages': const [
+              AdminDoc('p-meet', {
+                'slug': 'meetings-guide',
+                'titleAr': 'دليل الاجتماعات',
+                'placement': PagePlacements.section,
+                'categoryId': BuiltInSections.meetings,
+                'visible': true,
+                'order': 0,
+              }),
+              AdminDoc('p-cat-off', {
+                'slug': 'cat-hidden-page',
+                'titleAr': 'صفحة قسم مخفي',
+                'placement': PagePlacements.section,
+                'categoryId': 'c-hidden',
+                'visible': true,
+                'order': 1,
+              }),
+              AdminDoc('p-live', {
+                'slug': 'live-page',
+                'titleAr': 'صفحة نشطة',
+                'visible': true,
+                'order': 2,
+              }),
+            ],
+            'categories': const [
+              AdminDoc('c-live', {'slug': 'live-cat', 'nameAr': 'قسم نشط', 'visible': true, 'order': 0}),
+              AdminDoc('c-hidden', {'slug': 'hidden-cat', 'nameAr': 'قسم مخفي', 'visible': false, 'order': 1}),
+            ],
+            'entries': const [
+              AdminDoc('e1', {
+                'titleAr': 'عنصر للمراجعة',
+                'categoryId': 'c-live',
+                'visible': true,
+                'order': 0,
+              }),
+            ],
+          },
+          initialDocs: {
+            'settings/features': {
+              'sections': {
+                Sections.meetings: true,
+                Sections.customPages: true,
+                Sections.customSections: true,
+              },
+              'seasonPreset': presetMap,
+            },
+          },
+        );
+
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(def: _col('entries'), repo: repo, now: () => now),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('عنصر للمراجعة'));
+        await tester.pumpAndSettle();
+
+        final editor = tester.widget<DocEditor>(find.byType(DocEditor));
+        expect(editor.previewPageSlugs, {'live-page'});
+        expect(editor.linkTargetStatuses['/page/meetings-guide'], LinkTargetStatus.disabledRoute);
+        expect(editor.linkTargetStatuses['/page/cat-hidden-page'], LinkTargetStatus.hidden);
+        expect(editor.linkTargetStatuses['/page/live-page'], LinkTargetStatus.live);
+      },
+    );
+
+    testWidgets(
+      'DocEditor resolves link warnings with _effectiveFeatures across unrelated stream edits and preset boundaries',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        var now = DateTime.utc(2027, 4, 15, 12, 0, 0);
+        final preset = SeasonPreset(
+          seasonId: 'hw',
+          seasonKey: 'holy_week',
+          appliedAt: DateTime.utc(2027, 4, 10),
+          startsAt: DateTime.utc(2027, 4, 14),
+          endsAt: DateTime.utc(2027, 4, 15, 12, 0, 1),
+          options: const [PresetOption.hideMeetings],
+          isStaged: true,
+        );
+        final features = FeatureSettings(
+          sections: const {Sections.meetings: true, Sections.customPages: true},
+          seasonPreset: preset,
+        );
+        final rawFeaturesDoc = {
+          ...features.toMap(),
+          'seasonPreset': preset.toMap(),
+        };
+        final featuresCtrl = StreamController<AdminDoc?>.broadcast();
+        addTearDown(featuresCtrl.close);
+        final repo = SilentOverviewBackend(
+          initialDocs: {
+            'settings/features': rawFeaturesDoc,
+          },
+          onWatchDoc: (path) => path == 'settings/features' ? featuresCtrl.stream : Stream.value(null),
+        );
+
+        await tester.pumpWidget(adminTestApp(
+          DocEditor(
+            title: 'تعديل عنصر',
+            def: _col('entries'),
+            fields: _col('entries').fields,
+            data: const {
+              'titleAr': 'عنصر',
+              'categoryId': 'c1',
+              'visible': true,
+              'externalUrl': '/page/meetings-guide',
+            },
+            dynamicChoices: const {
+              'categories': [('c1', 'قسم 1')],
+            },
+            features: features,
+            repo: repo,
+            now: () => now,
+            linkTargets: const [
+              ('/page/meetings-guide', 'دليل الاجتماعات'),
+              ('/church-education', 'التربية الكنسية والاجتماعات'),
+            ],
+            linkTargetStatuses: const {
+              '/page/meetings-guide': LinkTargetStatus.disabledRoute,
+              '/church-education': LinkTargetStatus.disabledRoute,
+            },
+            previewPageSlugs: const {},
+            onSave: (_) async {},
+          ),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('group-advanced')));
+        await tester.pumpAndSettle();
+
+        // Active staged preset marks parent-blocked /page/meetings-guide as disabledRoute.
+        expect(find.byKey(const ValueKey('linkWarn-externalUrl')), findsOneWidget);
+        expect(find.text(adminStrings['linkWarnDisabledRoute']![0]), findsOneWidget);
+
+        // Unrelated settings/features write keeps disabledRoute warning rather than flipping to hidden.
+        featuresCtrl.add(AdminDoc('features', {
+          ...rawFeaturesDoc,
+          'bannerAr': 'نص غير مرتبط',
+        }));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkWarn-externalUrl')), findsOneWidget);
+        expect(find.text(adminStrings['linkWarnDisabledRoute']![0]), findsOneWidget);
+
+        // Crossing preset endsAt fires the boundary timer and clears the warning via _effectiveFeatures.
+        now = DateTime.utc(2027, 4, 15, 12, 0, 2);
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.byKey(const ValueKey('linkWarn-externalUrl')), findsNothing);
+
+        // Even without explicit linkTargetStatuses, inline link check uses _effectiveFeatures.
+        await tester.pumpWidget(adminTestApp(
+          DocEditor(
+            key: const ValueKey('docEditor-unlisted'),
+            title: 'عنصر جديد',
+            def: _col('entries'),
+            fields: _col('entries').fields,
+            data: const {
+              'titleAr': 'عنصر',
+              'categoryId': 'c1',
+              'visible': true,
+              'externalUrl': '/church-education',
+            },
+            dynamicChoices: const {
+              'categories': [('c1', 'قسم 1')],
+            },
+            features: features,
+            now: () => DateTime.utc(2027, 4, 15, 12, 0, 0),
+            onSave: (_) async {},
+          ),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('group-advanced')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkWarn-externalUrl')), findsOneWidget);
+        expect(find.text(adminStrings['linkWarnDisabledRoute']![0]), findsOneWidget);
       },
     );
   });

@@ -23,18 +23,26 @@ import '../../state/notify_bootstrap.dart';
 import '../../state/providers.dart' hide ContactQueuePhase, ContactQueueState, contactQueueProvider;
 import 'a11y.dart';
 import 'accessible_nav.dart';
+import 'app_shell_nav.dart';
 import 'contact_queue_bridge_stub.dart' if (dart.library.js_interop) 'contact_queue_bridge_web.dart' as contact_queue;
-import 'custom_section_widgets.dart' show categoryIcon;
-import 'common.dart' show launchInstallEntry;
-import 'coptic_cross.dart';
 import 'deferred_action.dart';
 import 'deferred_install_banner_host.dart';
 import 'golden.dart';
 import 'landmarks.dart';
 import 'offline_banner.dart';
-import 'poster_system.dart' show FocusRingInkWell;
 import 'today_widgets.dart';
 import 'update_banner.dart';
+
+export 'app_shell_nav.dart'
+    show
+        NavItem,
+        askNavItem,
+        customNavItems,
+        isCustomContentRoute,
+        navItems,
+        serviceNavPaths,
+        shouldSubscribeCustomNav,
+        visibleNavItems;
 
 /// Test seam overriding web contact-marker lookup in [AppShell].
 @visibleForTesting
@@ -43,90 +51,6 @@ String? Function(String key)? debugReadWebContactMarkerRaw;
 /// Test seam invoked when [AppShell] attaches the deferred contact-queue listener.
 @visibleForTesting
 VoidCallback? debugOnContactQueueAttach;
-
-class NavItem {
-  final String key;
-  final String path;
-  final IconData icon;
-
-  /// Admin-defined entries (categories / custom pages, ADR-027) carry their
-  /// own labels; built-in ones use the l10n [key].
-  final String? labelAr, labelEn;
-  const NavItem(this.key, this.path, this.icon, {this.labelAr, this.labelEn});
-
-  String label(BuildContext context) => labelAr == null ? context.tr(key) : context.pick(labelAr!, labelEn ?? '');
-}
-
-/// Whether [location] is a custom section or custom page route.
-bool isCustomContentRoute(String location) =>
-    location.startsWith('/section/') || location.startsWith('/page/');
-
-/// Whether [AppShell] should subscribe to custom navigation collections.
-/// Mobile/narrow layouts defer subscriptions until the drawer opens or a
-/// custom route is active.
-bool shouldSubscribeCustomNav({
-  required bool wide,
-  required bool drawerOpen,
-  required String location,
-}) =>
-    wide || drawerOpen || isCustomContentRoute(location);
-
-List<NavItem> _customNavCategories(WidgetRef ref) {
-  final f = ref.watch(featuresProvider);
-  if (!f.enabled(Sections.customSections)) return const [];
-  final cats = ref.watch(publicNonEmptyCategoriesProvider).value ?? const <CustomCategory>[];
-  return [
-    for (final c in cats)
-      if (c.showInNav) NavItem('cat-${c.slug}', c.path, categoryIcon(c.icon), labelAr: c.nameAr, labelEn: c.nameEn),
-  ];
-}
-
-List<NavItem> _customNavPages(WidgetRef ref) {
-  final f = ref.watch(featuresProvider);
-  if (!f.enabled(Sections.customPages)) return const [];
-  final customNow = ref.watch(customPagesScheduleNowProvider);
-  final pages = ref.watch(customPagesProvider).value ?? const <CustomPage>[];
-  return [
-    for (final p in pages)
-      if (p.inNav && isWithinSchedule(p.startsAt, p.endsAt, customNow))
-        NavItem('page-${p.slug}', p.path, Icons.article_rounded, labelAr: p.titleAr, labelEn: p.titleEn),
-  ];
-}
-
-bool _isCustomNavLoading(WidgetRef ref) {
-  final f = ref.watch(featuresProvider);
-  final sectionsLoading = f.enabled(Sections.customSections) &&
-      (ref.watch(categoriesProvider).isLoading || ref.watch(entriesProvider).isLoading);
-  final pagesLoading = f.enabled(Sections.customPages) && ref.watch(customPagesProvider).isLoading;
-  return sectionsLoading || pagesLoading;
-}
-
-/// Menu entries of admin-defined categories ("Church services" group) and
-/// of custom pages switched into the menu ("The church" group).
-({List<NavItem> categories, List<NavItem> pages}) customNavItems(WidgetRef ref, {bool enabled = true}) {
-  if (!enabled) return (categories: const [], pages: const []);
-  return (
-    categories: _customNavCategories(ref),
-    pages: _customNavPages(ref),
-  );
-}
-
-const navItems = [
-  NavItem('home', '/', Icons.home_rounded),
-  NavItem('massSchedule', '/mass-schedule', Icons.access_time_filled_rounded),
-  NavItem('readings', '/readings', Icons.menu_book_rounded),
-  NavItem('news', '/news', Icons.campaign_rounded),
-  NavItem('education', '/church-education', Icons.school_rounded),
-  NavItem('activities', '/church-activities', Icons.groups_rounded),
-  NavItem('publicServices', '/public-services', Icons.volunteer_activism_rounded),
-  NavItem('donations', '/donations', Icons.card_giftcard_rounded),
-  NavItem('about', '/about', Icons.church_rounded),
-  NavItem('contact', '/contact', Icons.call_rounded),
-];
-const askNavItem = NavItem('ask', '/ask', Icons.auto_awesome_rounded);
-
-bool _isNavSelected(String location, String path) =>
-    location == path || (path != '/' && location.startsWith('$path/'));
 
 /// Test hook: pretend to run on the web in [goBackTo].
 @visibleForTesting
@@ -281,9 +205,6 @@ String backToLabel(
 SystemUiOverlayStyle statusBarStyleOn(Color band) =>
     ThemeData.estimateBrightnessForColor(band) == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark;
 
-/// Paths grouped under «خدمات الكنيسة / Church services» (desktop menu and
-/// drawer group); the rest sit under «الكنيسة / The church».
-const serviceNavPaths = ['/mass-schedule', '/church-education', '/church-activities', '/public-services', '/donations'];
 
 /// Common chrome for all public pages ("Golden hour"): a translucent cream
 /// app bar with the church name, the maroon seal tab hanging from its start
@@ -649,7 +570,8 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
       final resetScroll = _scrolled.value;
       final clearFocus = !widget.location.startsWith('/readings');
       final fromPush = newFull.contains('from_push=1');
-      if (resetScroll || clearFocus || fromPush) {
+      final closeDrawer = _drawerOpen || (_scaffoldKey.currentState?.isEndDrawerOpen ?? false);
+      if (resetScroll || clearFocus || fromPush || closeDrawer) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           if (resetScroll && _scrolled.value) _scrolled.value = false;
@@ -657,6 +579,12 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
           if (fromPush) {
             ref.invalidate(nowProvider);
             ref.invalidate(todaySettingsProvider);
+          }
+          if (closeDrawer) {
+            if (_scaffoldKey.currentState?.isEndDrawerOpen ?? false) {
+              _scaffoldKey.currentState?.closeEndDrawer();
+            }
+            if (_drawerOpen) setState(() => _drawerOpen = false);
           }
         });
       }
@@ -869,13 +797,13 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Flexible(
-                    child: _DesktopNavBar(
+                    child: ShellDesktopNavBar(
                       children: [
                         _navText(context, 'home', '/'),
                         if (features.routeEnabled('/about')) _navText(context, 'about', '/about'),
-                        _ServicesMenu(location: location),
+                        ShellServicesMenu(location: location),
                         if (features.routeEnabled('/readings')) _navText(context, 'readings', '/readings'),
-                        _CustomNavPages(location: location),
+                        ShellCustomNavPages(location: location),
                         if (!compactDesktopNav && showAsk) _navText(context, 'ask', '/ask'),
                         if (!compactDesktopNav && showNotifications) _navText(context, 'notifications', '/notifications'),
                         if (features.routeEnabled('/news')) _navText(context, 'newsShort', '/news'),
@@ -884,7 +812,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                     ),
                   ),
                   if (hasMoreMenu)
-                    _MoreNavMenu(
+                    ShellMoreNavMenu(
                       location: location,
                       showAsk: showAsk,
                       showNotifications: showNotifications,
@@ -921,7 +849,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
             onTap: () => context.go('/mass-schedule'),
             compact: !wide,
             filled: true,
-            active: _isNavSelected(location, '/mass-schedule'),
+            active: isNavSelected(location, '/mass-schedule'),
           ),
           const SizedBox(width: 6),
         ],
@@ -984,13 +912,15 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
                 ),
               ),
             ),
-      endDrawer: _AppDrawer(
+      endDrawer: AppShellDrawer(
         location: location,
-        showAsk: showAsk,
-        showLang: ready && features.englishEnabled,
-        loadCustomNav: shouldSubscribeCustomNav(wide: wide, drawerOpen: _drawerOpen, location: location),
         hostContext: context,
-        isWeb: widget.isWeb ?? kIsWeb,
+        options: AppDrawerOptions(
+          showAsk: showAsk,
+          showLang: ready && features.englishEnabled,
+          loadCustomNav: shouldSubscribeCustomNav(wide: wide, drawerOpen: _drawerOpen, location: location),
+          isWeb: widget.isWeb ?? kIsWeb,
+        ),
       ),
       body: Stack(children: [
         const Positioned.fill(child: WarmBackdrop()),
@@ -1168,7 +1098,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
   }
 
   Widget _buildSearchAction(BuildContext context, Color primary) {
-    final selected = _isNavSelected(location, '/search');
+    final selected = isNavSelected(location, '/search');
     final pal = context.pal;
     return IconButton(
       key: const Key('appBarSearch'),
@@ -1185,276 +1115,13 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
   }
 
   Widget _navText(BuildContext context, String key, String path) {
-    final selected = _isNavSelected(widget.location, path);
+    final selected = isNavSelected(widget.location, path);
     final primary = context.pal.primary;
     return AccessibleNavLabel(
       label: context.tr(key),
       selected: selected,
       color: selected ? primary : context.pal.ink,
       onTap: () => context.go(path),
-    );
-  }
-}
-
-/// Isolated leaf widget for wide-screen custom page links so `_AppShellState`
-/// never watches `customPagesProvider` and custom page streams stay idle-gated
-/// until `ContentReady.whenIdle` completes on web.
-class _CustomNavPages extends ConsumerWidget {
-  final String location;
-  const _CustomNavPages({required this.location});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (!ref.watch(customNavReadyProvider)) return const SizedBox.shrink();
-    final pages = _customNavPages(ref);
-    if (pages.isEmpty) return const SizedBox.shrink();
-    final primary = context.pal.primary;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final p in pages)
-          AccessibleNavLabel(
-            label: p.label(context),
-            selected: _isNavSelected(location, p.path),
-            color: _isNavSelected(location, p.path) ? primary : context.pal.ink,
-            onTap: () => context.go(p.path),
-          ),
-      ],
-    );
-  }
-}
-
-/// Nav items whose section is switched on (the assistant also needs
-/// [showAsk]: App Check + `assistantEnabled`).
-List<NavItem> visibleNavItems(FeatureSettings f, {required bool showAsk}) =>
-    [for (final i in navItems) if (f.routeEnabled(i.path)) i, if (showAsk) askNavItem];
-
-class _MoreNavMenu extends StatelessWidget {
-  final String location;
-  final bool showAsk;
-  final bool showNotifications;
-  const _MoreNavMenu({
-    required this.location,
-    required this.showAsk,
-    required this.showNotifications,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final items = <NavItem>[
-      if (showAsk) askNavItem,
-      if (showNotifications) const NavItem('notifications', '/notifications', Icons.notifications_outlined),
-    ];
-    if (items.isEmpty) return const SizedBox.shrink();
-    final primary = context.pal.primary;
-    final selected = items.any((i) => _isNavSelected(location, i.path));
-    return AccessibleServicesMenu(
-      buttonKey: const Key('moreMenuButton'),
-      label: context.tr('more'),
-      selected: selected,
-      onSelected: (p) => context.go(p),
-      itemBuilder: (_) => [
-        for (final i in items) _ServicesMenu._buildItem(context, i, primary, _isNavSelected(location, i.path)),
-      ],
-    );
-  }
-}
-
-class _ServicesMenu extends ConsumerWidget {
-  final String location;
-  const _ServicesMenu({required this.location});
-
-  List<NavItem>? _eagerCustom(WidgetRef ref, bool builtInEmpty, bool onSectionRoute) {
-    if (!onSectionRoute && !builtInEmpty) return null;
-    if (builtInEmpty && !onSectionRoute && !ref.watch(customNavReadyProvider)) return const [];
-    return _customNavCategories(ref);
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final f = ref.watch(featuresProvider);
-    final builtIn = [
-      for (final i in navItems)
-        if (serviceNavPaths.contains(i.path) && f.routeEnabled(i.path)) i,
-    ];
-    final customSectionsEnabled = f.enabled(Sections.customSections);
-    if (builtIn.isEmpty && !customSectionsEnabled) return const SizedBox.shrink();
-    final onSectionRoute = location.startsWith('/section/');
-    // Defer custom-category subscriptions until the visitor opens the menu or
-    // is already viewing a `/section/` route, except when no built-in routes
-    // are enabled (where visibility depends on whether any custom nav item exists).
-    final eagerCustom = customSectionsEnabled
-        ? _eagerCustom(ref, builtIn.isEmpty, onSectionRoute)
-        : const <NavItem>[];
-    if (builtIn.isEmpty && (eagerCustom?.isEmpty ?? true)) return const SizedBox.shrink();
-    final selected =
-        builtIn.any((i) => i.path != '/mass-schedule' && _isNavSelected(location, i.path)) ||
-            (customSectionsEnabled && onSectionRoute);
-    final primary = context.pal.primary;
-    return AccessibleServicesMenu(
-      label: context.tr('churchServices'),
-      selected: selected,
-      onSelected: (p) => context.go(p),
-      itemBuilder: (_) => [
-        for (final i in builtIn) _buildItem(context, i, primary, _isNavSelected(location, i.path)),
-        if (eagerCustom != null)
-          for (final i in eagerCustom) _buildItem(context, i, primary, _isNavSelected(location, i.path))
-        else
-          _CustomServicesMenuSection(location: location, primary: primary),
-      ],
-    );
-  }
-
-  static PopupMenuItem<String> _buildItem(BuildContext context, NavItem item, Color primary, bool selected) {
-    final pal = context.pal;
-    return PopupMenuItem<String>(
-      value: item.path,
-      height: 48,
-      child: Semantics(
-        selected: selected,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          decoration: selected
-              ? BoxDecoration(
-                  color: primary.withValues(alpha: pal.dark ? 0.22 : 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: pal.selectedChipBorder),
-                )
-              : null,
-          child: Row(children: [
-            Icon(item.icon, color: primary, size: 20),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Text(item.label(context),
-                  style: TextStyle(fontWeight: FontWeight.w700, color: selected ? primary : pal.ink)),
-            ),
-            if (selected) ...[
-              const SizedBox(width: 8),
-              Icon(Icons.check_rounded, key: Key('servicesMenuSelected-${item.key}'), color: primary, size: 18),
-            ],
-          ]),
-        ),
-      ),
-    );
-  }
-}
-
-/// Lazily subscribes to custom nav categories only while the desktop Services
-/// popup menu is open so non-custom routes never attach `categories`/`entries`
-/// listeners eagerly.
-class _CustomServicesMenuSection extends PopupMenuEntry<String> {
-  final String location;
-  final Color primary;
-  const _CustomServicesMenuSection({required this.location, required this.primary});
-
-  @override
-  double get height => 0;
-
-  @override
-  bool represents(String? value) => value != null && value.startsWith('/section/');
-
-  @override
-  State<_CustomServicesMenuSection> createState() => _CustomServicesMenuSectionState();
-}
-
-class _CustomServicesMenuSectionState extends State<_CustomServicesMenuSection> {
-  @override
-  Widget build(BuildContext context) => Consumer(
-        builder: (context, ref, _) {
-          final items = _customNavCategories(ref);
-          if (items.isEmpty) return const SizedBox.shrink();
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final i in items)
-                _ServicesMenu._buildItem(context, i, widget.primary, _isNavSelected(widget.location, i.path)),
-            ],
-          );
-        },
-      );
-}
-
-/// Horizontal desktop nav with scroll arrows and a drawer button on overflow.
-class _DesktopNavBar extends StatefulWidget {
-  final List<Widget> children;
-  const _DesktopNavBar({required this.children});
-
-  @override
-  State<_DesktopNavBar> createState() => _DesktopNavBarState();
-}
-
-class _DesktopNavBarState extends State<_DesktopNavBar> {
-  final ScrollController _controller = ScrollController();
-  bool _overflowing = false, _canScrollStart = false, _canScrollEnd = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller.addListener(_syncScrollState);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncScrollState());
-  }
-
-  @override
-  void didUpdateWidget(covariant _DesktopNavBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncScrollState());
-  }
-
-  void _syncScrollState() {
-    if (!mounted || !_controller.hasClients) return;
-    final pos = _controller.position;
-    final over = pos.maxScrollExtent > 1.0, start = pos.pixels > 1.0, end = pos.pixels < pos.maxScrollExtent - 1.0;
-    if (over != _overflowing || start != _canScrollStart || end != _canScrollEnd) {
-      setState(() { _overflowing = over; _canScrollStart = start; _canScrollEnd = end; });
-    }
-  }
-
-  void _scrollBy(double delta) {
-    if (!_controller.hasClients) return;
-    final target = (_controller.offset + delta).clamp(0.0, _controller.position.maxScrollExtent);
-    _controller.animateTo(target, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
-  }
-
-  @override
-  void dispose() {
-    _controller..removeListener(_syncScrollState)..dispose();
-    super.dispose();
-  }
-
-  Widget _navBtn(String key, String tip, IconData icon, Color color, VoidCallback onPressed) => IconButton(
-        key: Key(key),
-        tooltip: tip,
-        style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-        icon: Icon(icon, color: color),
-        onPressed: onPressed,
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    final primary = context.pal.primary;
-    return NotificationListener<ScrollMetricsNotification>(
-      onNotification: (_) { _syncScrollState(); return false; },
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (_canScrollStart)
-          _navBtn('desktopNavScrollStart', context.pick('روابط سابقة', 'Previous links'),
-              Icons.navigate_before_rounded, primary, () => _scrollBy(-180)),
-        Flexible(
-          child: SingleChildScrollView(
-            controller: _controller,
-            scrollDirection: Axis.horizontal,
-            child: Row(mainAxisSize: MainAxisSize.min, children: widget.children),
-          ),
-        ),
-        if (_canScrollEnd)
-          _navBtn('desktopNavScrollEnd', context.pick('المزيد من الروابط', 'More links'),
-              Icons.navigate_next_rounded, primary, () => _scrollBy(180)),
-        if (_overflowing)
-          Builder(
-            builder: (ctx) => _navBtn('desktopNavMenuButton', context.tr('menu'),
-                Icons.menu_rounded, primary, () => Scaffold.of(ctx).openEndDrawer()),
-          ),
-      ]),
     );
   }
 }
@@ -1505,271 +1172,6 @@ class _HighlightButton extends StatelessWidget {
       onPressed: onTap,
       icon: Icon(icon, size: 18),
       label: Text(label),
-    );
-  }
-}
-
-class _AppDrawer extends ConsumerWidget {
-  final String location;
-  final bool showAsk;
-  final bool showLang;
-  final bool loadCustomNav;
-  final BuildContext hostContext;
-  final bool isWeb;
-  const _AppDrawer({
-    required this.location,
-    required this.showAsk,
-    this.showLang = true,
-    this.loadCustomNav = true,
-    required this.hostContext,
-    required this.isWeb,
-  });
-
-  void _popAndGo(BuildContext context, String path) {
-    final scaffold = Scaffold.maybeOf(context);
-    if (scaffold != null && scaffold.isEndDrawerOpen) {
-      scaffold.closeEndDrawer();
-    } else {
-      Navigator.of(context).pop();
-    }
-    if (hostContext.mounted) {
-      GoRouter.of(hostContext).go(path);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final features = ref.watch(featuresProvider);
-    final items = visibleNavItems(features, showAsk: showAsk);
-    final settings = ref.watch(settingsProvider).value;
-    final installEnv = ref.watch(installEnvProvider);
-    final installSettings = ref.watch(installSettingsProvider);
-    final showInstall = shouldShowInstallEntry(
-      settings: installSettings,
-      isStandalone: installEnv.isStandalone,
-      installedEventReceived: installEnv.installedEventReceived,
-      isWeb: isWeb,
-    );
-    final primary = context.pal.primary;
-    final custom = customNavItems(ref, enabled: loadCustomNav);
-    final customLoading = loadCustomNav && _isCustomNavLoading(ref);
-    final pushOn = ref.watch(pushSettingsProvider.select((p) => p.enabled));
-    final church = [
-      for (final i in items) if (!serviceNavPaths.contains(i.path) && i.path != '/ask') i,
-      ...custom.pages,
-      if (pushOn) const NavItem('notifications', '/notifications', Icons.notifications_outlined),
-    ];
-    final services = [
-      for (final i in items) if (serviceNavPaths.contains(i.path) || i.path == '/ask') i,
-      ...custom.categories,
-    ];
-
-    Widget group(String title, List<NavItem> list) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(24, 14, 20, 4),
-            child: Semantics(
-              header: true,
-              child: Text(title,
-                  style: TextStyle(color: context.pal.goldText, fontWeight: FontWeight.w700, fontSize: 12.5)),
-            ),
-          ),
-          for (final i in list)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 1),
-              child: ListTile(
-                minTileHeight: 48,
-                leading: Icon(i.icon, color: _isNavSelected(location, i.path) ? context.pal.onBarAccent : primary, size: 22),
-                title: Text(i.label(context), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                selected: _isNavSelected(location, i.path),
-                selectedColor: context.pal.onBar,
-                selectedTileColor: context.pal.bar,
-                onTap: () => _popAndGo(context, i.path),
-              ),
-            ),
-        ]);
-
-    return Drawer(
-      child: NavigationLandmark(
-        child: Stack(children: [
-        const Positioned.fill(child: WarmBackdrop()),
-        // Ink from ListTile.selectedTileColor and ripples paints onto the
-        // nearest ancestor Material; place a transparent Material above
-        // WarmBackdrop so selected pills are not occluded by cream paper.
-        Material(
-          type: MaterialType.transparency,
-          child: SafeArea(
-          child: SingleChildScrollView(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            // Maroon header with the seal (the posters' tab, laid flat).
-            Container(
-              padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 10, 14),
-              decoration: BoxDecoration(
-                gradient: context.pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
-                border: context.pal.barEdge == null
-                    ? null
-                    : Border(bottom: BorderSide(color: context.pal.barEdge!, width: 2)),
-                borderRadius: const BorderRadius.vertical(bottom: Radius.circular(28)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      if (features.routeEnabled('/search')) ...[
-                        IconButton(
-                          key: const Key('drawerSearch'),
-                          tooltip: context.tr('search'),
-                          color: context.pal.onBar,
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                            backgroundColor: context.pal.onBar.withValues(alpha: 0.14),
-                          ),
-                          icon: const Icon(Icons.search_rounded),
-                          onPressed: () => _popAndGo(context, '/search'),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      IconButton(
-                        tooltip: context.tr('close'),
-                        color: context.pal.onBar,
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size(48, 48),
-                          backgroundColor: context.pal.onBar.withValues(alpha: 0.14),
-                        ),
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Semantics(
-                        button: true,
-                        label: context.tr('notifications'),
-                        child: FocusRingInkWell(
-                          inkWellKey: const ValueKey('drawer-seal-open-notifications'),
-                          onTap: () => _popAndGo(context, '/notifications'),
-                          onLongPress: () => _popAndGo(context, '/notifications'),
-                          customBorder: const CircleBorder(),
-                          focusBorderColor: context.pal.onBarAccent,
-                          focusBorderWidth: 2.5,
-                          child: Container(
-                            padding: const EdgeInsets.all(1.5),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: context.pal.onBarAccent,
-                              boxShadow: [BoxShadow(color: context.pal.shadow(0.45), blurRadius: 8, offset: const Offset(0, 2))],
-                            ),
-                            child: const ChurchSeal(size: 52),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          settings == null ? context.tr('appName') : context.pick(settings.nameAr, settings.nameEn),
-                          maxLines: 4,
-                          overflow: TextOverflow.ellipsis,
-                          style: displayStyle(context, size: 17, color: context.pal.onBar, height: 1.35),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 6),
-            if (church.isNotEmpty) group(context.tr('navChurch'), church),
-            if (services.isNotEmpty) group(context.tr('churchServices'), services),
-            if (customLoading)
-              Padding(
-                key: const Key('drawerCustomNavLoading'),
-                padding: const EdgeInsetsDirectional.fromSTEB(24, 6, 20, 6),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.muted),
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        context.tr('loadingPage'),
-                        style: TextStyle(color: context.pal.muted, fontSize: 12.5),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            if (showInstall)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                child: ListTile(
-                  key: const Key('drawerInstallApp'),
-                  minTileHeight: 48,
-                  leading: Icon(Icons.download_for_offline_outlined, color: primary, size: 22),
-                  title: Text(context.tr('installAppLink'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                  onTap: () {
-                    final container = ProviderScope.containerOf(hostContext, listen: false);
-                    final releaseManifest = container.exists(appReleaseManifestProvider)
-                        ? container.read(appReleaseManifestProvider).value
-                        : null;
-                    Navigator.of(context).pop();
-                    launchInstallEntry(
-                      hostContext,
-                      installEnv,
-                      installSettings,
-                      releaseManifest: releaseManifest,
-                      loadReleaseManifest: releaseManifest != null
-                          ? null
-                          : () => container.read(appReleaseManifestProvider.future),
-                    );
-                  },
-                ),
-              ),
-            if (showLang)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                child: ListTile(
-                  key: const Key('drawerLanguageToggle'),
-                  minTileHeight: 48,
-                  leading: Icon(Icons.language_rounded, color: primary, size: 22),
-                  title: LocaleTaggedText(
-                    context.tr('language'),
-                    locale: oppositeLocale(context),
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                  ),
-                  trailing: ExcludeSemantics(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: context.pal.surface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: context.pal.hairline, width: 1.5),
-                      ),
-                      child: Text(
-                        context.isAr ? 'EN' : 'ع',
-                        style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.goldText, fontSize: 13),
-                      ),
-                    ),
-                  ),
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    ref.read(localeProvider.notifier).toggle();
-                  },
-                ),
-              ),
-            const SizedBox(height: 16),
-            ]),
-          ),
-        ),
-        ),
-      ]),
-      ),
     );
   }
 }

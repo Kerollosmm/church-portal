@@ -11,15 +11,18 @@ import 'models.dart';
 import 'rules.dart';
 import 'schedule.dart'
     show
+        ScheduleIndex,
         activeSeasonsAt,
         announcedSeasonsAt,
         isMeetingsPausedAt,
+        isSeasonActiveAt,
         isWithinValidityDates,
         scheduleTabForWeekday,
         scheduleTabQuerySlug,
+        seasonHasVisibleWindowPrayer,
         seasonalSchedule;
 import 'season_mode_banner.dart' show formatSeasonDateRange;
-import 'season_preset.dart' show PresetOption;
+import 'season_preset.dart' show PresetOption, SeasonPreset;
 import 'time_format.dart';
 
 bool _isSearchWhitespace(int c) {
@@ -661,6 +664,49 @@ bool _isBeforeToday(DateTime? date, DateTime? todayStart) {
 FeatureSettings _effectiveFeatures(SiteSearchInput input) =>
     input.now == null ? input.features : input.features.effectiveAt(input.now!);
 
+bool _isReplaceRegularPresetActive(SeasonPreset? preset, DateTime instant) {
+  if (preset == null || !preset.has(PresetOption.replaceRegular)) return false;
+  return preset.isStaged ? preset.seasonRunningAt(instant) : !preset.expiredAt(instant);
+}
+
+Season _seasonWithReplacesRegular(Season s) => Season(
+      id: s.id,
+      key: s.key,
+      nameAr: s.nameAr,
+      nameEn: s.nameEn,
+      startsAt: s.startsAt,
+      endsAt: s.endsAt,
+      active: s.active,
+      replacesRegular: true,
+      replaceDates: s.replaceDates,
+      replaceWeekdays: s.replaceWeekdays,
+      image: s.image,
+      imageStyle: s.imageStyle,
+      program: s.program,
+      announceUpcoming: s.announceUpcoming,
+      announceFrom: s.announceFrom,
+      updatedAt: s.updatedAt,
+    );
+
+List<Season> _effectiveSearchSeasons(List<Season> seasons, FeatureSettings effectiveFeatures, DateTime? now) {
+  if (now == null) return seasons;
+  final preset = effectiveFeatures.seasonPreset;
+  if (!_isReplaceRegularPresetActive(preset, now)) return seasons;
+  var changed = false;
+  final adjusted = <Season>[
+    for (final s in seasons)
+      if (!s.replacesRegular &&
+          (preset!.seasonId.isNotEmpty ? s.id == preset.seasonId : isSeasonActiveAt(s, now))) ...[
+        (() {
+          changed = true;
+          return _seasonWithReplacesRegular(s);
+        })(),
+      ] else
+        s,
+  ];
+  return changed ? adjusted : seasons;
+}
+
 bool _isRegularLiturgiesPausedAt(
   DateTime instant,
   FeatureSettings effectiveFeatures,
@@ -672,104 +718,237 @@ bool _isRegularLiturgiesPausedAt(
   return preset.isStaged ? preset.seasonRunningAt(instant) : !preset.expiredAt(instant);
 }
 
+Set<int> _supersededRegularWeekdaysAt(
+  List<Season> activeSeasons,
+  ScheduleIndex scheduleIndex,
+) {
+  final weekdays = <int>{};
+  for (final s in activeSeasons) {
+    if (s.replacesRegular || s.replaceWeekdays.isEmpty) continue;
+    final bounded = s.startsAt != null && s.endsAt != null;
+    if (bounded) {
+      if (seasonHasVisibleWindowPrayer(s, scheduleIndex)) {
+        weekdays.addAll(s.replaceWeekdays);
+      }
+      continue;
+    }
+    final seasonLiturgies = scheduleIndex.seasonalByKey[s.key]?.all ?? const <Liturgy>[];
+    for (final w in s.replaceWeekdays) {
+      if (seasonLiturgies.any((l) =>
+          l.visible &&
+          l.date == null &&
+          l.weekday == w &&
+          (!l.sample || !scheduleIndex.seasonHasRealServicesFor(s)))) {
+        weekdays.add(w);
+      }
+    }
+  }
+  return weekdays;
+}
+
 bool _isRegularLiturgyVisible(
   Liturgy l,
   DateTime? todayStart,
   DateTime? cairoNow, {
   required bool regularPaused,
+  required Set<int> suppressedWeekdays,
 }) {
   if (!l.visible || (l.seasonKey != null && l.seasonKey!.isNotEmpty)) return false;
   if (_isBeforeToday(l.date, todayStart)) return false;
   if (l.date == null) {
     if (regularPaused) return false;
+    if (l.weekday != null && suppressedWeekdays.contains(l.weekday)) return false;
     if (cairoNow != null) return isWithinValidityDates(l.validFrom, l.validUntil, cairoNow);
   }
   return true;
 }
 
-List<Liturgy> _visibleLiturgies(
-  SiteSearchInput input,
-  List<Season> announcedSeasons,
-  DateTime? todayStart,
-  DateTime? cairoNow,
-) {
-  final visibleAll = [for (final l in input.liturgies) if (l.visible) l];
-  final regularPaused =
-      input.now != null && _isRegularLiturgiesPausedAt(input.now!, _effectiveFeatures(input), input.seasons);
-  final regular = [
-    for (final l in visibleAll)
-      if (_isRegularLiturgyVisible(l, todayStart, cairoNow, regularPaused: regularPaused)) l,
-  ];
-  final seasonalMap = seasonalSchedule(announcedSeasons, visibleAll, context: input.seasons, now: input.now);
-  final seenIds = <String>{for (final l in regular) l.id};
-  final combined = <Liturgy>[...regular];
-  for (final list in seasonalMap.values) {
-    for (final l in list) {
-      if (!_isBeforeToday(l.date, todayStart) && seenIds.add(l.id)) combined.add(l);
-    }
-  }
-  return combined..sort(_compareLiturgyChronologically);
+enum _SeasonSearchPhase { active, upcoming, ended }
+
+_SeasonSearchPhase _seasonSearchPhase(Season s, DateTime? now) {
+  if (now == null) return _SeasonSearchPhase.upcoming;
+  if (isSeasonActiveAt(s, now)) return _SeasonSearchPhase.active;
+  if (s.endsAt != null && !now.isBefore(s.endsAt!)) return _SeasonSearchPhase.ended;
+  return _SeasonSearchPhase.upcoming;
 }
 
-_IndexedSearchEntry _indexSeasonEntry(Season s) => _indexEntry(
-      SearchResult(
-        kind: SearchResultKind.liturgy,
-        id: 'season-${s.id}',
-        titleAr: s.nameAr,
-        titleEn: s.nameEn,
-        subtitleAr: formatSeasonDateRange(s, arabic: true),
-        subtitleEn: formatSeasonDateRange(s, arabic: false),
-        route: '/mass-schedule?season=1',
-      ),
-      [s.key, _programText(s.program)],
-      _programDeepFields(s.program),
-    );
+_IndexedSearchEntry _indexSeasonEntry(Season s, {required _SeasonSearchPhase phase, required bool hasNow}) {
+  final rangeAr = formatSeasonDateRange(s, arabic: true);
+  final rangeEn = formatSeasonDateRange(s, arabic: false);
+  final statusAr = !hasNow
+      ? ''
+      : switch (phase) {
+          _SeasonSearchPhase.active => 'موسم حالي الآن',
+          _SeasonSearchPhase.upcoming => 'موسم قادم',
+          _SeasonSearchPhase.ended => 'موسم انتهى',
+        };
+  final statusEn = !hasNow
+      ? ''
+      : switch (phase) {
+          _SeasonSearchPhase.active => 'Active season now',
+          _SeasonSearchPhase.upcoming => 'Upcoming season',
+          _SeasonSearchPhase.ended => 'Ended season',
+        };
+  return _indexEntry(
+    SearchResult(
+      kind: SearchResultKind.liturgy,
+      id: 'season-${s.id}',
+      titleAr: s.nameAr,
+      titleEn: s.nameEn,
+      subtitleAr: _joinParts([statusAr, rangeAr]),
+      subtitleEn: _joinParts([statusEn, rangeEn]),
+      route: '/mass-schedule?season=1',
+    ),
+    [s.key, _programText(s.program)],
+    _programDeepFields(s.program),
+  );
+}
+
+_IndexedSearchEntry _indexLiturgyEntry(
+  Liturgy l, {
+  Season? season,
+  required _SeasonSearchPhase seasonPhase,
+  required bool showWeeklyLabel,
+  required bool hasNow,
+}) {
+  final dayAr = l.date != null
+      ? formatDate(CairoTime.calendarDate(l.date!), arabic: true)
+      : weekdayName(l.weekday, arabic: true);
+  final dayEn = l.date != null
+      ? formatDate(CairoTime.calendarDate(l.date!), arabic: false)
+      : weekdayName(l.weekday, arabic: false);
+  final seasonAr = season == null ? '' : (season.nameAr.trim().isNotEmpty ? season.nameAr : season.nameEn);
+  final seasonEn = season == null ? '' : (season.nameEn.trim().isNotEmpty ? season.nameEn : season.nameAr);
+  final phaseLabelAr = switch (seasonPhase) {
+    _SeasonSearchPhase.active => 'موسم حالي',
+    _SeasonSearchPhase.upcoming => 'موسم قادم',
+    _SeasonSearchPhase.ended => 'موسم انتهى',
+  };
+  final phaseLabelEn = switch (seasonPhase) {
+    _SeasonSearchPhase.active => 'Active season',
+    _SeasonSearchPhase.upcoming => 'Upcoming season',
+    _SeasonSearchPhase.ended => 'Ended season',
+  };
+  final prefixAr = season != null
+      ? (hasNow ? '$seasonAr • $phaseLabelAr' : seasonAr)
+      : (showWeeklyLabel && l.date == null ? 'الجدول الأسبوعي' : '');
+  final prefixEn = season != null
+      ? (hasNow ? '$seasonEn • $phaseLabelEn' : seasonEn)
+      : (showWeeklyLabel && l.date == null ? 'Weekly schedule' : '');
+  return _indexEntry(
+    SearchResult(
+      kind: SearchResultKind.liturgy,
+      id: l.id,
+      titleAr: l.nameAr,
+      titleEn: l.nameEn,
+      subtitleAr: _joinParts([prefixAr, dayAr, formatRangeArabic(l.start, l.end), l.placeAr]),
+      subtitleEn: _joinParts([prefixEn, dayEn, formatRangeLatin(l.start, l.end), l.placeEn]),
+      route: _liturgyRoute(l),
+    ),
+    [
+      l.type,
+      _liturgyTypeLabels[l.type] ?? '',
+      if (season != null) ...[season.nameAr, season.nameEn, season.key],
+      l.placeAr,
+      l.placeEn,
+      l.audienceAr,
+      l.audienceEn,
+      _programText(l.program),
+      weekdayName(l.weekday, arabic: true),
+      weekdayName(l.weekday, arabic: false),
+    ],
+    [
+      if (l.audienceAr.trim().isNotEmpty || l.audienceEn.trim().isNotEmpty)
+        _DeepField(labelAr: 'الفئة', labelEn: 'audience', textAr: l.audienceAr, textEn: l.audienceEn),
+      ..._programDeepFields(l.program),
+    ],
+  );
+}
 
 List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
-  if (!input.features.enabled(Sections.schedule)) return const [];
-  final announced = _announcedSeasons(input.seasons, input.now);
+  final effectiveFeatures = _effectiveFeatures(input);
+  if (!effectiveFeatures.enabled(Sections.schedule)) return const [];
+  final effectiveSeasons = _effectiveSearchSeasons(input.seasons, effectiveFeatures, input.now);
+  final announced = _announcedSeasons(effectiveSeasons, input.now);
+  final hasNow = input.now != null;
+  final activeNow = hasNow ? activeSeasonsAt(effectiveSeasons, input.now!) : const <Season>[];
+  final activeSeasons = hasNow ? [for (final s in announced) if (isSeasonActiveAt(s, input.now!)) s] : const <Season>[];
+  final nonActiveSeasons = [for (final s in announced) if (!hasNow || !isSeasonActiveAt(s, input.now!)) s];
   final cairoNow = input.now == null ? null : CairoTime.fromInstant(input.now!);
   final todayStart = cairoNow == null ? null : CairoTime.startOfDay(cairoNow);
-  final visible = _visibleLiturgies(input, announced, todayStart, cairoNow);
-  final items = <_IndexedSearchEntry>[
-    for (final s in announced)
-      if (s.nameAr.trim().isNotEmpty || s.nameEn.trim().isNotEmpty) _indexSeasonEntry(s),
-  ];
-  for (final l in visible) {
-    final dayAr = l.date != null
-        ? formatDate(CairoTime.calendarDate(l.date!), arabic: true)
-        : weekdayName(l.weekday, arabic: true);
-    final dayEn = l.date != null
-        ? formatDate(CairoTime.calendarDate(l.date!), arabic: false)
-        : weekdayName(l.weekday, arabic: false);
-    items.add(_indexEntry(
-      SearchResult(
-        kind: SearchResultKind.liturgy,
-        id: l.id,
-        titleAr: l.nameAr,
-        titleEn: l.nameEn,
-        subtitleAr: _joinParts([dayAr, formatRangeArabic(l.start, l.end), l.placeAr]),
-        subtitleEn: _joinParts([dayEn, formatRangeLatin(l.start, l.end), l.placeEn]),
-        route: _liturgyRoute(l),
-      ),
-      [
-        l.type,
-        _liturgyTypeLabels[l.type] ?? '',
-        l.placeAr,
-        l.placeEn,
-        l.audienceAr,
-        l.audienceEn,
-        _programText(l.program),
-        weekdayName(l.weekday, arabic: true),
-        weekdayName(l.weekday, arabic: false),
-      ],
-      [
-        if (l.audienceAr.trim().isNotEmpty || l.audienceEn.trim().isNotEmpty)
-          _DeepField(labelAr: 'الفئة', labelEn: 'audience', textAr: l.audienceAr, textEn: l.audienceEn),
-        ..._programDeepFields(l.program),
-      ],
-    ));
+  final visibleAll = [for (final l in input.liturgies) if (l.visible) l];
+  final scheduleIndex = ScheduleIndex(liturgies: visibleAll, seasons: effectiveSeasons);
+  final regularPaused = hasNow && _isRegularLiturgiesPausedAt(input.now!, effectiveFeatures, effectiveSeasons);
+  final suppressedWeekdays = hasNow ? _supersededRegularWeekdaysAt(activeNow, scheduleIndex) : const <int>{};
+
+  final seasonalMap = seasonalSchedule(announced, visibleAll, context: effectiveSeasons, now: input.now, index: scheduleIndex);
+  final seenIds = <String>{};
+  final activeSeasonal = <({Season season, Liturgy liturgy})>[];
+  final nonActiveSeasonal = <({Season season, _SeasonSearchPhase phase, Liturgy liturgy})>[];
+  for (final passActive in const [true, false]) {
+    for (final e in seasonalMap.entries) {
+      final isActive = hasNow && isSeasonActiveAt(e.key, input.now!);
+      if (isActive != passActive) continue;
+      final phase = _seasonSearchPhase(e.key, input.now);
+      for (final l in e.value) {
+        if (!_isBeforeToday(l.date, todayStart) && seenIds.add(l.id)) {
+          if (isActive) {
+            activeSeasonal.add((season: e.key, liturgy: l));
+          } else {
+            nonActiveSeasonal.add((season: e.key, phase: phase, liturgy: l));
+          }
+        }
+      }
+    }
   }
+  activeSeasonal.sort((a, b) => _compareLiturgyChronologically(a.liturgy, b.liturgy));
+  nonActiveSeasonal.sort((a, b) => _compareLiturgyChronologically(a.liturgy, b.liturgy));
+
+  final regular = <Liturgy>[
+    for (final l in visibleAll)
+      if (_isRegularLiturgyVisible(
+            l,
+            todayStart,
+            cairoNow,
+            regularPaused: regularPaused,
+            suppressedWeekdays: suppressedWeekdays,
+          ) &&
+          seenIds.add(l.id))
+        l,
+  ]..sort(_compareLiturgyChronologically);
+
+  final showWeeklyLabel = activeSeasons.isNotEmpty;
+  final items = <_IndexedSearchEntry>[
+    for (final s in activeSeasons)
+      if (s.nameAr.trim().isNotEmpty || s.nameEn.trim().isNotEmpty)
+        _indexSeasonEntry(s, phase: _SeasonSearchPhase.active, hasNow: hasNow),
+    for (final entry in activeSeasonal)
+      _indexLiturgyEntry(
+        entry.liturgy,
+        season: entry.season,
+        seasonPhase: _SeasonSearchPhase.active,
+        showWeeklyLabel: showWeeklyLabel,
+        hasNow: hasNow,
+      ),
+    for (final l in regular)
+      _indexLiturgyEntry(
+        l,
+        seasonPhase: _SeasonSearchPhase.upcoming,
+        showWeeklyLabel: showWeeklyLabel,
+        hasNow: hasNow,
+      ),
+    for (final s in nonActiveSeasons)
+      if (s.nameAr.trim().isNotEmpty || s.nameEn.trim().isNotEmpty)
+        _indexSeasonEntry(s, phase: _seasonSearchPhase(s, input.now), hasNow: hasNow),
+    for (final entry in nonActiveSeasonal)
+      _indexLiturgyEntry(
+        entry.liturgy,
+        season: entry.season,
+        seasonPhase: entry.phase,
+        showWeeklyLabel: showWeeklyLabel,
+        hasNow: hasNow,
+      ),
+  ];
   return items;
 }
 
@@ -1016,7 +1195,7 @@ String _alertRoute(
 }
 
 List<_IndexedSearchEntry> _indexAlerts(SiteSearchInput input, CustomContentIndex? customIndex) {
-  final f = input.features;
+  final f = _effectiveFeatures(input);
   if (!f.enabled(Sections.alerts)) return const [];
   final visible = input.alerts.where((a) => a.visible);
   final active = (input.now != null ? visibleAlerts(visible, input.now!) : visible.where((a) => a.active)).toList();
@@ -1272,7 +1451,7 @@ void _addCustomGroups(
   void Function(SearchResultKind kind, List<_IndexedSearchEntry> entries) addGroup,
 ) {
   if (customIndex == null) return;
-  final f = input.features;
+  final f = _effectiveFeatures(input);
   if (f.enabled(Sections.customSections)) addGroup(SearchResultKind.customSection, _indexCustomSections(customIndex));
   if (f.enabled(Sections.customPages)) addGroup(SearchResultKind.customPage, _indexCustomPages(customIndex, f));
 }
@@ -1313,7 +1492,7 @@ class SearchIndex {
       }
     }
 
-    final f = input.features;
+    final f = _effectiveFeatures(input);
     final customSectionsOn = f.enabled(Sections.customSections);
     final customPagesOn = f.enabled(Sections.customPages);
     final customIndex = (customSectionsOn || customPagesOn)
@@ -1321,6 +1500,7 @@ class SearchIndex {
             categories: customSectionsOn ? input.categories : const [],
             entries: customSectionsOn ? input.entries : const [],
             pages: customPagesOn ? input.pages : const [],
+            features: f,
             now: input.now,
           )
         : null;

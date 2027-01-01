@@ -107,7 +107,7 @@ lib/
                             locale_storage*.dart (LanguageStore: localStorage on web, SharedPreferences on IO, ADR-058)
   ui/pages/                 one file per public route; item_detail_page.dart (ItemDetailPage) serves the 7 detail
                             routes; readings_page.dart (/readings/<date>); notification_health_page.dart (/notifications/battery)
-  ui/widgets/               item_image (ItemImage, MediaImageView, showImageViewer), app_shell, cards (LiturgyCard, NextMassCard, AlertBanner, DirectoryCard,
+  ui/widgets/               item_image (ItemImage, MediaImageView, showImageViewer), app_shell, app_shell_nav, alert_banner (AlertBanner, watchCustomLinkSlugs), cards (LiturgyCard, NextMassCard, DirectoryCard,
                             ActionChipButton, cardDetailPath, DetailTapArea, DetailsLink, CardImageLead), common
                             (PageBody, PageHeader, CustomizablePageHeader, PageIntro, SectionTitle, ResponsiveGrid,
                             Skeleton*, EmptyState, ErrorState, AsyncSection, PendingConfirmationNote,
@@ -449,7 +449,7 @@ Deferred isolation is mechanically enforced in CI via `python3 tool/fingerprint_
 - **Denied Permission Recovery:**
   When `permission == 'denied'`, the page displays browser site settings steps (clicking the padlock / tune icon in Chrome or site settings in Safari) along with an «إعادة فحص الإذن» / "Re-check permission" button to re-evaluate permission state without requiring a full browser refresh.
 
-## App shell & navigation (`lib/ui/widgets/app_shell.dart`)
+## App shell & navigation (`lib/ui/widgets/app_shell.dart`, `app_shell_nav.dart`)
 
 - `navItems`: home, massSchedule, readings (`/readings`), education, activities, publicServices, about, contact; `askNavItem` added
   when `assistantVisibleProvider`. `visibleNavItems(f, showAsk:)` filters by `f.routeEnabled(path)`.
@@ -457,7 +457,7 @@ Deferred isolation is mechanically enforced in CI via `python3 tool/fingerprint_
   (home/about/readings/custom pages/ask/notifications when `features.routeEnabled('/notifications')`/contact), a **Services** popup (`serviceNavPaths` + custom categories), gold **Mass times**
   highlight button, language toggle (`EN` / `ع`).
 - Narrow: compact 48×48 dp **Mass times** `IconButton` (`_HighlightButton`), ☰ opens an **end
-  drawer** (`_AppDrawer`). On mobile viewports (`width < 600`, ADR-064, `INV-APPBAR-01`), the language toggle (`appBarLanguageToggle`)
+  drawer** (`AppShellDrawer`). On mobile viewports (`width < 600`, ADR-064, `INV-APPBAR-01`), the language toggle (`appBarLanguageToggle`)
   is omitted from `AppBar.actions`, freeing ~54 dp of horizontal space so the church title has ample room without collision with
   the seal tab, with the language toggle accessible in `_AppDrawer` as `drawerLanguageToggle`. Desktop viewports (`width >= 600`)
   retain the `AppBar` language toggle. Both `appBarLanguageToggle` (`showBarLang`) and `drawerLanguageToggle` (`_AppDrawer.showLang`)
