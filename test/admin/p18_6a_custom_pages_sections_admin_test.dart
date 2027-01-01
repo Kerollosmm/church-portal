@@ -4,6 +4,7 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
@@ -1021,6 +1022,170 @@ void main() {
       final editor = tester.widget<DocEditor>(find.byType(DocEditor));
       expect(editor.previewPageSlugs, isNull);
       expect(editor.previewCategorySlugs, isNull);
+    });
+
+    testWidgets(
+        'DocEditor._openPagePreview applies staged PresetOption.hideMeetings, honors editor clock, and explains paused meetings block',
+        (tester) async {
+      tester.view.physicalSize = const Size(1366, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 4, 8, 12);
+      final stagedPreset = SeasonPreset(
+        seasonId: 'holy_week_2026',
+        seasonKey: 'holy_week',
+        startsAt: now.subtract(const Duration(days: 1)),
+        endsAt: now.add(const Duration(days: 3)),
+        options: const [PresetOption.hideMeetings],
+        isStaged: true,
+      );
+      final rawFeatures = const FeatureSettings().withSeasonPreset(stagedPreset);
+      final pageDef = _col('pages');
+      final initialData = <String, dynamic>{
+        'slug': 'holy-week-guide',
+        'titleAr': 'دليل أسبوع الآلام',
+        'visible': true,
+        'startsAt': now.add(const Duration(days: 1)),
+        'blocks': [
+          const PageBlock(type: BlockTypes.paragraph, textAr: 'فقرة ظاهرة للمصلين').encode(),
+          const PageBlock(type: BlockTypes.button, textAr: 'اجتماع الشباب', url: '/church-education').encode(),
+        ],
+      };
+
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'تعديل صفحة',
+          fields: pageDef.fields,
+          def: pageDef,
+          docId: 'p-hw',
+          data: initialData,
+          features: rawFeatures,
+          now: () => now,
+          onSave: (_) async {},
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('editor-preview-top')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PagePreviewScreen), findsOneWidget);
+      expect(find.byKey(const Key('preview-scheduled-badge')), findsOneWidget);
+      expect(find.byKey(const Key('preview-hidden-blocks-badge')), findsOneWidget);
+      expect(find.byKey(const Key('preview-hidden-blocks-panel')), findsNothing);
+      expect(find.text('فقرة ظاهرة للمصلين'), findsOneWidget);
+      expect(find.text('اجتماع الشباب'), findsNothing);
+
+      await tester.tap(find.byKey(const Key('preview-hidden-blocks-badge')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('preview-hidden-blocks-panel')), findsOneWidget);
+      expect(find.textContaining('2. زر — اجتماع الشباب'), findsOneWidget);
+      expect(find.text('قسم الاجتماعات متوقف مؤقتًا بسبب الموسم الحالي'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('PagePreviewScreen shows preview-custom-pages-off-badge only when Sections.customPages is off',
+        (tester) async {
+      const page = CustomPage(
+        id: 'p-off',
+        slug: 'custom-off-test',
+        titleAr: 'صفحة اختبار',
+        visible: true,
+        blocks: [PageBlock(type: BlockTypes.paragraph, textAr: 'نص')],
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        const PagePreviewScreen(
+          key: ValueKey('pages-off'),
+          page: page,
+          features: FeatureSettings(sections: {Sections.customPages: false}),
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('preview-custom-pages-off-badge')), findsOneWidget);
+      expect(find.text('الصفحات المخصصة متوقفة في الإعدادات'), findsOneWidget);
+
+      await tester.pumpWidget(adminTestApp(
+        const PagePreviewScreen(
+          key: ValueKey('pages-on'),
+          page: page,
+          features: FeatureSettings(sections: {Sections.customPages: true}),
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('preview-custom-pages-off-badge')), findsNothing);
+    });
+
+    testWidgets(
+        'PagePreviewScreen expands hidden blocks with Western numerals, empty-caption fallback, and Arabic reasons at 390px and 1366px RTL',
+        (tester) async {
+      const allHiddenPage = CustomPage(
+        id: 'p-all-hidden',
+        slug: 'all-hidden',
+        titleAr: 'صفحة فقرات مخفية',
+        visible: true,
+        blocks: [
+          PageBlock(type: BlockTypes.image, url: 'https://example.org/banner.jpg'),
+          PageBlock(type: BlockTypes.button, textAr: 'زر الأنشطة', url: '/church-activities'),
+          PageBlock(type: BlockTypes.link, textAr: 'صفحة محذوفة', url: '/page/gone-page'),
+          PageBlock(type: BlockTypes.link, textAr: 'قسم فارغ', url: '/section/empty-sec'),
+        ],
+      );
+      const features = FeatureSettings(
+        sections: {
+          Sections.media: false,
+          Sections.activities: false,
+        },
+      );
+
+      for (final size in const [Size(390, 844), Size(1366, 900)]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(adminTestApp(
+          PagePreviewScreen(
+            key: ValueKey('hidden-panel-${size.width.toInt()}'),
+            page: allHiddenPage,
+            features: features,
+            pageSlugs: const {'other-page'},
+            categorySlugs: const {'other-sec'},
+          ),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('preview-custom-pages-off-badge')), findsNothing);
+        expect(find.byKey(const Key('preview-empty-content')), findsOneWidget);
+        expect(find.byKey(const Key('preview-hidden-blocks-badge')), findsOneWidget);
+        expect(find.byKey(const Key('preview-hidden-blocks-panel')), findsNothing);
+        expect(find.text('زر الأنشطة'), findsNothing);
+
+        await tester.tap(find.byKey(const Key('preview-hidden-blocks-badge')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('preview-hidden-blocks-panel')), findsOneWidget);
+        expect(find.byKey(const Key('preview-empty-content')), findsOneWidget);
+        expect(find.text('1. صورة (رابط)'), findsOneWidget);
+        expect(find.text('الصور متوقفة من إعدادات الموقع'), findsOneWidget);
+        expect(find.text('2. زر — زر الأنشطة'), findsOneWidget);
+        expect(find.text('القسم الذي يشير إليه الرابط متوقف من إعدادات الموقع'), findsOneWidget);
+        expect(find.text('3. رابط نصي — صفحة محذوفة'), findsOneWidget);
+        expect(find.text('الصفحة المشار إليها غير موجودة أو مخفية أو خارج موعد عرضها'), findsOneWidget);
+        expect(find.text('4. رابط نصي — قسم فارغ'), findsOneWidget);
+        expect(find.text('القسم المشار إليه غير موجود أو مخفي أو بدون محتوى ظاهر'), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: 'No overflow at ${size.width}x${size.height}');
+
+        // Collapse again.
+        await tester.tap(find.byKey(const Key('preview-hidden-blocks-badge')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('preview-hidden-blocks-panel')), findsNothing);
+      }
     });
   });
 

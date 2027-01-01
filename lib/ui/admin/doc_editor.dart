@@ -6772,9 +6772,10 @@ class DocEditorState extends State<DocEditor> {
         pendingHeroAlt: pendingAlt,
         media: widget.media,
         englishEnabled: widget.englishEnabled,
-        features: _liveFeatures,
+        features: _effectiveFeatures,
         pageSlugs: widget.previewPageSlugs,
         categorySlugs: widget.previewCategorySlugs,
+        now: _wsNow,
       ),
     );
   }

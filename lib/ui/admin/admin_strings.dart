@@ -465,6 +465,38 @@ const Map<String, List<String>> adminStrings = {
     'تم إخفاء {n} فقرة (رابط غير متاح أو قسم متوقف)',
     '{n} block(s) hidden (unavailable link or disabled section)',
   ],
+  'previewCustomPagesOffBadge': [
+    'الصفحات المخصصة متوقفة في الإعدادات',
+    'Custom pages turned off in settings',
+  ],
+  'previewHiddenBlocksPanelTitle': [
+    'الفقرات المخفية عن الزوار',
+    'Blocks hidden from visitors',
+  ],
+  'previewHiddenReasonImagesOff': [
+    'الصور متوقفة من إعدادات الموقع',
+    'Images are turned off in site settings',
+  ],
+  'previewHiddenReasonPausedByPreset': [
+    'قسم الاجتماعات متوقف مؤقتًا بسبب الموسم الحالي',
+    'Meetings section is temporarily paused by the active season',
+  ],
+  'previewHiddenReasonSectionOff': [
+    'القسم الذي يشير إليه الرابط متوقف من إعدادات الموقع',
+    'The target section is turned off in site settings',
+  ],
+  'previewHiddenReasonMissingPage': [
+    'الصفحة المشار إليها غير موجودة أو مخفية أو خارج موعد عرضها',
+    'The target page is missing, hidden, or outside its schedule',
+  ],
+  'previewHiddenReasonMissingSection': [
+    'القسم المشار إليه غير موجود أو مخفي أو بدون محتوى ظاهر',
+    'The target section is missing, hidden, or has no visible items',
+  ],
+  'previewHiddenReasonInvalidLink': [
+    'الرابط فارغ أو غير صالح داخل الموقع',
+    'The link is empty or not a valid in-app route',
+  ],
   'addBlockCount': ['إضافة فقرة ({n}/{max})', 'Add block ({n}/{max})'],
   'blockRemovedUndo': ['تم حذف الفقرة', 'Block removed'],
   'listItemRemovedUndo': ['تم حذف العنصر', 'Item removed'],
