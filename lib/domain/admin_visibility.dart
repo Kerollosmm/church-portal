@@ -99,7 +99,7 @@ class AdminVisibilityResult {
   bool get isParentBlocked => parentBlocker != null;
 }
 
-AdminEffectiveVisibility? _evaluateBuiltInSectionBlocker(
+AdminEffectiveVisibility? _evaluateSectionPageBlocker(
   AdminVisibilityInput input,
   FeatureSettings effectiveFeatures,
   DateTime nowCairo,
@@ -108,15 +108,20 @@ AdminEffectiveVisibility? _evaluateBuiltInSectionBlocker(
   final placement = '${input.data['placement'] ?? ''}'.trim();
   if (placement != PagePlacements.section) return null;
   final cid = '${input.data['categoryId'] ?? ''}'.trim();
+  if (cid.isEmpty) return null;
   final builtInPath = BuiltInSections.pathFor(cid);
-  if (builtInPath == null || effectiveFeatures.routeEnabled(builtInPath)) {
-    return null;
+  if (builtInPath != null) {
+    if (effectiveFeatures.routeEnabled(builtInPath)) return null;
+    if (cid == BuiltInSections.meetings &&
+        effectiveFeatures.isMeetingsPausedByPresetAt(nowCairo)) {
+      return AdminEffectiveVisibility.hiddenBySeasonPreset;
+    }
+    return AdminEffectiveVisibility.hiddenBySection;
   }
-  if (cid == BuiltInSections.meetings &&
-      effectiveFeatures.isMeetingsPausedByPresetAt(nowCairo)) {
-    return AdminEffectiveVisibility.hiddenBySeasonPreset;
+  if (!effectiveFeatures.enabled(Sections.customSections)) {
+    return AdminEffectiveVisibility.hiddenBySection;
   }
-  return AdminEffectiveVisibility.hiddenBySection;
+  return null;
 }
 
 AdminEffectiveVisibility? _evaluateParentBlocker({
@@ -132,12 +137,12 @@ AdminEffectiveVisibility? _evaluateParentBlocker({
     }
     return AdminEffectiveVisibility.hiddenBySection;
   }
-  final builtInBlocker = _evaluateBuiltInSectionBlocker(
+  final sectionPageBlocker = _evaluateSectionPageBlocker(
     input,
     effectiveFeatures,
     nowCairo,
   );
-  if (builtInBlocker != null) return builtInBlocker;
+  if (sectionPageBlocker != null) return sectionPageBlocker;
   if (input.parentCategoryVisible == false) {
     return AdminEffectiveVisibility.hiddenByParentCategory;
   }

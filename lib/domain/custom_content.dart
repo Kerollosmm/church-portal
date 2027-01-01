@@ -9,7 +9,7 @@
 // they keep their own collections, fields and pages and coexist with these
 // (see ADR-027 in docs/memory-bank/10-decisions-and-history.md).
 
-import 'features.dart' show FeatureSettings, Hideable;
+import 'features.dart' show FeatureSettings, Hideable, Sections;
 import 'media.dart';
 
 String _s(Object? v) => v is String ? v : (v == null ? '' : v.toString());
@@ -171,8 +171,36 @@ String? canonicalRoute(String raw, {bool preserveQuery = false}) {
   return '$canonical$q$f';
 }
 
+/// Whether a custom [page]'s parent section (when `effectivePlacement ==
+/// PagePlacements.section`) is publicly visible given [features] and optional
+/// loaded public [categories].
+///
+/// Standalone (`nav` or `link`) pages always return `true`. Section-placed
+/// pages targeting a built-in section require `features.routeEnabled(...)`
+/// (covering both section toggles and active season presets). Section-placed
+/// pages targeting a custom category require `Sections.customSections` to be
+/// enabled and, when [categories] is provided, a matching visible usable
+/// category.
+bool isPageParentVisible(
+  CustomPage page, {
+  required FeatureSettings features,
+  Iterable<CustomCategory>? categories,
+}) {
+  if (page.effectivePlacement != PagePlacements.section) return true;
+  final cid = page.categoryId.trim();
+  if (cid.isEmpty) return true;
+  final builtInPath = BuiltInSections.pathFor(cid);
+  if (builtInPath != null) {
+    return features.routeEnabled(builtInPath);
+  }
+  if (!features.enabled(Sections.customSections)) return false;
+  if (categories == null) return true;
+  return publicCategories(categories).any((c) => c.id == cid);
+}
+
 bool _customTargetExists(
   String path, {
+  required FeatureSettings features,
   Iterable<CustomPage>? pages,
   Iterable<CustomCategory>? categories,
   Set<String>? pageSlugs,
@@ -181,7 +209,13 @@ bool _customTargetExists(
   if (path.startsWith('/page/')) {
     final slug = path.substring('/page/'.length);
     if (pageSlugs != null) return pageSlugs.contains(slug);
-    return pages == null || pages.any((p) => p.slug == slug);
+    if (pages == null) return true;
+    for (final p in pages) {
+      if (p.slug == slug) {
+        return isPageParentVisible(p, features: features, categories: categories);
+      }
+    }
+    return false;
   }
   if (path.startsWith('/section/')) {
     final slug = path.substring('/section/'.length);
@@ -212,6 +246,7 @@ String? resolvePublicLink(
   if (path == null || !features.routeEnabled(path)) return null;
   final exists = _customTargetExists(
     path,
+    features: features,
     pages: pages,
     categories: categories,
     pageSlugs: pageSlugs,

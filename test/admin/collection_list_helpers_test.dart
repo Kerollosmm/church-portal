@@ -1,5 +1,6 @@
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart' show BuiltInSections, PagePlacements;
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -343,6 +344,129 @@ void main() {
       );
       expect(result, t5);
       expect(result?.isUtc, isTrue);
+    });
+  });
+
+  group('itemPublicPathFor section-placed pages', () {
+    final pagesDef = collectionById('pages')!;
+    final presetStart = CairoTime.at(2026, 4, 5, 0).toUtc();
+    final presetEnd = CairoTime.at(2026, 4, 12, 23 * 60).toUtc();
+    final duringPreset = CairoTime.at(2026, 4, 7, 12 * 60).toUtc();
+
+    test('suppresses path when parent built-in section is disabled or paused by season preset', () {
+      const meetingsPage = {
+        'slug': 'meetings-guide',
+        'placement': PagePlacements.section,
+        'categoryId': BuiltInSections.meetings,
+        'visible': true,
+      };
+      final presetFeatures = FeatureSettings(
+        sections: const {Sections.meetings: true},
+        seasonPreset: SeasonPreset(
+          seasonId: 'hw-2026',
+          seasonKey: 'holy_week',
+          startsAt: presetStart,
+          endsAt: presetEnd,
+          options: const [PresetOption.hideMeetings],
+          isStaged: true,
+        ),
+      );
+
+      expect(
+        itemPublicPathFor(
+          pagesDef,
+          'p1',
+          meetingsPage,
+          english: false,
+          features: const FeatureSettings(sections: {Sections.meetings: false}),
+          nowUtc: duringPreset,
+        ),
+        isNull,
+      );
+      expect(
+        itemPublicPathFor(
+          pagesDef,
+          'p1',
+          meetingsPage,
+          english: false,
+          features: presetFeatures,
+          nowUtc: duringPreset,
+        ),
+        isNull,
+      );
+      expect(
+        itemPublicPathFor(
+          pagesDef,
+          'p1',
+          meetingsPage,
+          english: false,
+          features: presetFeatures,
+          nowUtc: presetEnd.add(const Duration(hours: 1)),
+        ),
+        '/page/meetings-guide',
+      );
+    });
+
+    test('suppresses path when parent custom category is hidden or customSections is disabled', () {
+      const catPage = {
+        'slug': 'retreat-page',
+        'placement': PagePlacements.section,
+        'categoryId': 'cat-1',
+        'visible': true,
+      };
+      const linkPage = {
+        'slug': 'direct-link',
+        'placement': PagePlacements.link,
+        'visible': true,
+      };
+
+      expect(
+        itemPublicPathFor(
+          pagesDef,
+          'p2',
+          catPage,
+          english: false,
+          features: FeatureSettings.defaults,
+          nowUtc: duringPreset,
+          parentCategoryVisible: false,
+        ),
+        isNull,
+      );
+      expect(
+        itemPublicPathFor(
+          pagesDef,
+          'p2',
+          catPage,
+          english: false,
+          features: const FeatureSettings(sections: {Sections.customSections: false}),
+          nowUtc: duringPreset,
+          parentCategoryVisible: true,
+        ),
+        isNull,
+      );
+      expect(
+        itemPublicPathFor(
+          pagesDef,
+          'p2',
+          catPage,
+          english: false,
+          features: FeatureSettings.defaults,
+          nowUtc: duringPreset,
+          parentCategoryVisible: true,
+        ),
+        '/page/retreat-page',
+      );
+      expect(
+        itemPublicPathFor(
+          pagesDef,
+          'p3',
+          linkPage,
+          english: false,
+          features: const FeatureSettings(sections: {Sections.customSections: false}),
+          nowUtc: duringPreset,
+        ),
+        '/page/direct-link',
+      );
     });
   });
 }

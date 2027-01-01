@@ -2,7 +2,9 @@ import 'package:church_portal/domain/admin_freshness.dart';
 import 'package:church_portal/domain/admin_whatsapp.dart';
 import 'package:church_portal/domain/share.dart' as share;
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart' show BuiltInSections, PagePlacements;
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/domain/season_schedule_templates.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -221,6 +223,98 @@ void main() {
       expect(
         adminSectionShareUrl(features, const AdminShareItem(collection: 'categories', data: catData)),
         'https://maximos-domadios-church.web.app/section/youth-meetings?src=wa',
+      );
+    });
+
+    test('suppresses share URL for section-placed pages blocked by built-in section, season preset, or custom category',
+        () {
+      final presetStart = CairoTime.at(2026, 4, 5, 0).toUtc();
+      final presetEnd = CairoTime.at(2026, 4, 12, 23 * 60).toUtc();
+      final duringPreset = CairoTime.at(2026, 4, 7, 12 * 60).toUtc();
+      final pausedMeetings = FeatureSettings(
+        sections: const {Sections.meetings: true},
+        seasonPreset: SeasonPreset(
+          seasonId: 'hw-2026',
+          seasonKey: 'holy_week',
+          startsAt: presetStart,
+          endsAt: presetEnd,
+          options: const [PresetOption.hideMeetings],
+          isStaged: true,
+        ),
+      );
+      const meetingsPage = {
+        'slug': 'youth-notes',
+        'placement': PagePlacements.section,
+        'categoryId': BuiltInSections.meetings,
+        'visible': true,
+      };
+      const catPage = {
+        'slug': 'retreat-info',
+        'placement': PagePlacements.section,
+        'categoryId': 'cat-retreat',
+        'visible': true,
+      };
+      const navPage = {
+        'slug': 'standalone-nav',
+        'placement': PagePlacements.nav,
+        'visible': true,
+      };
+
+      // Built-in section manually disabled
+      expect(
+        adminSectionShareUrl(
+          const FeatureSettings(sections: {Sections.meetings: false}),
+          const AdminShareItem(collection: 'pages', data: meetingsPage),
+        ),
+        isNull,
+      );
+      // Built-in Meetings paused by active staged season preset
+      expect(
+        adminSectionShareUrl(
+          pausedMeetings,
+          AdminShareItem(collection: 'pages', data: meetingsPage, now: duringPreset),
+        ),
+        isNull,
+      );
+      // Re-enabled outside preset window
+      expect(
+        adminSectionShareUrl(
+          pausedMeetings,
+          AdminShareItem(collection: 'pages', data: meetingsPage, now: presetEnd.add(const Duration(hours: 1))),
+        ),
+        'https://maximos-domadios-church.web.app/page/youth-notes?src=wa',
+      );
+      // Custom category hidden
+      expect(
+        adminSectionShareUrl(
+          const FeatureSettings(),
+          const AdminShareItem(collection: 'pages', data: catPage, parentCategoryVisible: false),
+        ),
+        isNull,
+      );
+      // Custom sections disabled
+      expect(
+        adminSectionShareUrl(
+          const FeatureSettings(sections: {Sections.customSections: false}),
+          const AdminShareItem(collection: 'pages', data: catPage, parentCategoryVisible: true),
+        ),
+        isNull,
+      );
+      // Custom category visible + customSections enabled
+      expect(
+        adminSectionShareUrl(
+          const FeatureSettings(),
+          const AdminShareItem(collection: 'pages', data: catPage, parentCategoryVisible: true),
+        ),
+        'https://maximos-domadios-church.web.app/page/retreat-info?src=wa',
+      );
+      // Standalone nav page unaffected even when customSections is off
+      expect(
+        adminSectionShareUrl(
+          const FeatureSettings(sections: {Sections.customSections: false}),
+          const AdminShareItem(collection: 'pages', data: navPage),
+        ),
+        'https://maximos-domadios-church.web.app/page/standalone-nav?src=wa',
       );
     });
   });

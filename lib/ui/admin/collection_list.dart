@@ -306,6 +306,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   Stream<List<AdminDoc>>? _deletedEntriesStream;
   Stream<List<AdminDoc>>? _deletedPagesStream;
   StreamSubscription<AdminDoc?>? _featuresSub;
+  StreamSubscription<List<AdminDoc>>? _categoriesSub;
+  bool _categoriesLoaded = false;
+  Set<String> _visibleCategoryIds = const {};
   Completer<void> _featuresReady = Completer<void>();
   bool _featuresLoaded = false;
   bool _englishEnabled = true;
@@ -464,6 +467,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     AdminDoc d, {
     required bool hidden,
     bool? categoryHasContent,
+    bool? parentCategoryVisible,
   }) =>
       _actionGuard.runDialog(() async {
         final effectiveFeatures = _effectiveFeatures;
@@ -490,6 +494,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             arabic: context.isAr,
             now: now,
             categoryHasContent: categoryHasContent,
+            parentCategoryVisible: parentCategoryVisible,
           ),
           now: now,
           options: AdminWhatsAppShareOptions(warnings: warnings),
@@ -501,6 +506,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     super.initState();
     _actionGuard.addListener(_onActionGuardChanged);
     _bindFeatures();
+    _bindCategories();
     if (widget.def.name == 'categories') {
       unawaited(_preloadTrashManifests());
     }
@@ -563,6 +569,39 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
   }
 
+  void _bindCategories() {
+    _categoriesSub?.cancel();
+    _categoriesSub = null;
+    _categoriesLoaded = false;
+    _visibleCategoryIds = const {};
+    if (widget.def.name != 'pages') return;
+    _categoriesSub = widget.repo.watchActiveAll('categories').listen(
+      (docs) {
+        if (!mounted) return;
+        final next = {
+          for (final c in docs)
+            if (!isSoftDeleted(c.data) && c.data['visible'] != false) c.id,
+        };
+        final changed = !_categoriesLoaded ||
+            next.length != _visibleCategoryIds.length ||
+            !next.containsAll(_visibleCategoryIds);
+        _categoriesLoaded = true;
+        _visibleCategoryIds = next;
+        if (changed) setState(() {});
+      },
+      onError: (_, _) {},
+    );
+  }
+
+  bool? _pageParentCategoryVisible(AdminDoc d) {
+    if (def.name != 'pages' || !_categoriesLoaded) return null;
+    final placement = '${d.data['placement'] ?? ''}'.trim();
+    if (placement != PagePlacements.section) return null;
+    final cid = '${d.data['categoryId'] ?? ''}'.trim();
+    if (cid.isEmpty || BuiltInSections.pathFor(cid) != null) return null;
+    return _visibleCategoryIds.contains(cid);
+  }
+
   @override
   void didUpdateWidget(covariant CollectionListScreen old) {
     super.didUpdateWidget(old);
@@ -596,6 +635,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           ? _trackStream('pages', widget.repo.watchActive('pages', limit: _activeLimit))
           : null;
       _clearDeletedStreams();
+      _bindCategories();
       if (widget.def.name == 'categories') {
         unawaited(_preloadTrashManifests());
       }
@@ -700,6 +740,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           : null;
       _clearDeletedStreams();
     });
+    _bindCategories();
   }
 
   @override
@@ -709,6 +750,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     _undoTapShieldTimer?.cancel();
     _cancelScheduleTimer();
     _featuresSub?.cancel();
+    _categoriesSub?.cancel();
     _hasDonationDoc.dispose();
     _selection.dispose();
     _undo.dispose();
@@ -2719,6 +2761,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   Widget _tile(BuildContext context, AdminDoc d, {int? dragIndex, List<AdminDoc>? docs, bool inGrid = false}) {
     final hidden = def.hasVisible ? _effectiveHidden(d) : d.data['visible'] == false;
+    final parentCategoryVisible = _pageParentCategoryVisible(d);
     final vis = evaluateAdminVisibility(
       AdminVisibilityInput(
         collection: def.name,
@@ -2726,6 +2769,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         features: _features,
         now: _now(),
         itemVisibleOverride: !hidden,
+        parentCategoryVisible: parentCategoryVisible,
       ),
     );
     final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
@@ -2753,6 +2797,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       english: !context.isAr,
       features: vis.effectiveFeatures,
       nowUtc: _now().toUtc(),
+      parentCategoryVisible: parentCategoryVisible,
     );
     final sameGroupUp = dragIndex != null &&
         docs != null &&
@@ -2860,7 +2905,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               : ((!narrow && moves.isNotEmpty) || def.hasVisible
                   ? Row(mainAxisSize: MainAxisSize.min, children: [
                       if (!narrow) ...moves,
-                      if (def.hasVisible) _visibilityButton(context, d, key: ValueKey('visibility-${d.id}')),
+                      if (def.hasVisible)
+                        _visibilityButton(
+                          context,
+                          d,
+                          key: ValueKey('visibility-${d.id}'),
+                          parentCategoryVisible: parentCategoryVisible,
+                        ),
                     ])
                   : null),
         ),
@@ -2879,7 +2930,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                   ?openItem,
                   if (adminSectionShareUrl(
                         vis.effectiveFeatures,
-                        AdminShareItem(collection: def.name, docId: d.id, data: d.data, now: _now()),
+                        AdminShareItem(
+                          collection: def.name,
+                          docId: d.id,
+                          data: d.data,
+                          now: _now(),
+                          parentCategoryVisible: parentCategoryVisible,
+                        ),
                       ) !=
                       null)
                     CopyWhatsAppButton(
@@ -2888,7 +2945,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                           ? null
                           : () => def.name == 'seasons'
                               ? _shareSeasonWhatsApp(context, d, hidden: hidden)
-                              : _shareDocWhatsApp(context, d, hidden: hidden),
+                              : _shareDocWhatsApp(
+                                  context,
+                                  d,
+                                  hidden: hidden,
+                                  parentCategoryVisible: parentCategoryVisible,
+                                ),
                     ),
                   if (duplicatableCollections.contains(def.name))
                     TextButton.icon(
@@ -4715,17 +4777,33 @@ String? itemPublicPathFor(
   FeatureSettings? features,
   bool isEmptyCategory = false,
   DateTime? nowUtc,
+  bool? parentCategoryVisible,
 }) {
   // Custom categories / pages (ADR-027): their own page by slug.
   if (def.name == 'categories' || def.name == 'pages') {
     final slug = '${data['slug'] ?? ''}';
     if (!isValidSlug(slug) || data['visible'] == false) return null;
+    final effectiveFeatures = (features != null && nowUtc != null)
+        ? features.effectiveAt(CairoTime.fromInstant(nowUtc))
+        : features;
     if (def.name == 'pages') {
-      if (features != null && !features.enabled(Sections.customPages)) return null;
+      if (effectiveFeatures != null && !effectiveFeatures.enabled(Sections.customPages)) return null;
       final page = CustomPage.fromMap(id, data);
       if (!isWithinSchedule(page.startsAt, page.endsAt, nowUtc)) return null;
+      if (page.effectivePlacement == PagePlacements.section) {
+        final cid = page.categoryId.trim();
+        if (cid.isNotEmpty) {
+          final builtInPath = BuiltInSections.pathFor(cid);
+          if (builtInPath != null) {
+            if (effectiveFeatures != null && !effectiveFeatures.routeEnabled(builtInPath)) return null;
+          } else {
+            if (effectiveFeatures != null && !effectiveFeatures.enabled(Sections.customSections)) return null;
+            if (parentCategoryVisible == false) return null;
+          }
+        }
+      }
     } else {
-      if (features != null && !features.enabled(Sections.customSections)) return null;
+      if (effectiveFeatures != null && !effectiveFeatures.enabled(Sections.customSections)) return null;
       if (isEmptyCategory) return null;
     }
     final path = def.name == 'pages' ? customPagePath(slug) : categoryPath(slug);
