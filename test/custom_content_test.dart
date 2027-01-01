@@ -4410,6 +4410,9 @@ void main() {
         expect(find.byKey(const Key('editor-initial-notice')), findsNothing);
         await tester.tap(find.byType(CloseButton));
         await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('discard-confirm')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+        await tester.pumpAndSettle();
         expect(find.byType(DocEditor), findsNothing);
         expect(b.saves, hasLength(savesAfterFirst));
 
@@ -4633,6 +4636,9 @@ void main() {
         expect(find.byType(DocEditor), findsOneWidget);
         await tester.tap(find.byType(CloseButton));
         await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('discard-confirm')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+        await tester.pumpAndSettle();
         expect(find.byType(DocEditor), findsNothing);
 
         // Sequential duplicate after closing still works.
@@ -4779,6 +4785,9 @@ void main() {
         await tester.tap(find.byType(CloseButton));
         await tester.pumpAndSettle();
         await tester.tap(find.byType(CloseButton));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('discard-confirm')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('discard-confirm')));
         await tester.pumpAndSettle();
 
         expect(find.byType(SnackBarAction), findsOneWidget);

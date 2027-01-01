@@ -1,10 +1,13 @@
 import '../../core/l10n.dart';
 import 'admin_bulk_strings.dart';
+import 'admin_gate_strings.dart';
 import 'admin_nav_strings.dart';
 import 'admin_schedule_filters.dart';
 import 'admin_season_strings.dart';
 import 'admin_settings_strings.dart';
+import 'admin_sweep_strings.dart';
 import 'admin_visibility_strings.dart';
+import 'admin_whatsapp_strings.dart';
 
 /// Localization strings used exclusively by the deferred `/admin` chunk.
 /// Registering via [registerAdminStrings] keeps admin-only copy out of
@@ -267,41 +270,6 @@ const Map<String, List<String>> adminStrings = {
   'adv_saveVapid': ['حفظ مفتاح المتصفح', 'Save push key'],
   'adv_vapidSaved': ['تم حفظ مفتاح المتصفح', 'Browser push key saved'],
   'adv_queuesTitle': ['طوابير إشعارات الويب', 'Web notification queues'],
-  'adv_sweepTitle': ['تنظيف الصور غير المستخدمة', 'Clean up unused photos'],
-  'adv_sweepHint': [
-    'يفحص كل الصور المرفوعة مقارنة بالعناصر الحالية والمحذوفات مؤخرًا وسجل التراجع، ويحمي الصور المرفوعة خلال آخر 15 دقيقة.',
-    'Scans all uploaded photos against active items, Recently Deleted trash, and revision snapshots while protecting uploads from the last 15 minutes.',
-  ],
-  'adv_sweepScan': ['فحص الصور', 'Scan photos'],
-  'adv_sweepScanning': ['جارٍ الفحص…', 'Scanning…'],
-  'adv_sweepDelete': ['حذف الصور غير المستخدمة', 'Delete unused photos'],
-  'adv_sweepBackfill': ['تحديث روابط الصور', 'Repair photo links'],
-  'adv_sweepTotal': ['إجمالي الصور المرفوعة: {n}', 'Total uploaded: {n}'],
-  'adv_sweepReferenced': ['صور مستخدمة: {n}', 'Referenced: {n}'],
-  'adv_sweepOrphans': ['صور غير مستخدمة: {n} ({size})', 'Unused photos: {n} ({size})'],
-  'adv_sweepNone': ['لا توجد صور غير مستخدمة ✓', 'No unused photos found ✓'],
-  'adv_sweepRecentSkipped': [
-    'حماية الصور المرفوعة حديثًا: تم استبعاد {n} صورة (أقل من 15 دقيقة).',
-    'Recent upload protection: skipped {n} photo(s) (< 15 min old).',
-  ],
-  'adv_sweepDeleteConfirmTitle': ['حذف الصور غير المستخدمة', 'Delete unused photos'],
-  'adv_sweepDeleteConfirmBody': [
-    'حذف {n} صورة غير مستخدمة نهائيًا ({size})',
-    'Permanently delete {n} unused photo(s) ({size})',
-  ],
-  'adv_sweepDeleteAction': ['حذف نهائي', 'Delete permanently'],
-  'adv_sweepDeleteProgress': ['جارٍ الحذف ({done}/{total})…', 'Deleting ({done}/{total})…'],
-  'adv_sweepDeletedDone': ['تم حذف {n} صورة غير مستخدمة', 'Deleted {n} unused photo(s)'],
-  'adv_sweepDeleteSkipped': [
-    'تم استبعاد {n} صورة أصبحت مستخدمة بعد الفحص.',
-    'Skipped {n} photo(s) that became referenced after the scan.',
-  ],
-  'adv_sweepBackfillProgress': ['جارٍ تحديث الروابط ({done}/{total})…', 'Repairing links ({done}/{total})…'],
-  'adv_sweepBackfillDone': ['تم تحديث روابط {n} صورة', 'Updated links on {n} photo(s)'],
-  'adv_sweepBackfillEmpty': ['روابط الصور محدّثة بالفعل.', 'Photo links are already up to date.'],
-  'adv_sweepScanFailed': ['تعذر فحص الصور: {e}', 'Photo scan failed: {e}'],
-  'adv_sweepDeleteFailed': ['تعذر حذف بعض الصور: {e}', 'Failed to delete some photos: {e}'],
-  'adv_sweepBackfillFailed': ['تعذر تحديث روابط الصور: {e}', 'Failed to repair photo links: {e}'],
   'admin_nonProdBannerGlobal': [
     'بيئة غير إنتاجية: تم حظر حفظ الإشعارات ومفاتيح الإرسال هنا، لكن أي تعديل في باقي الشاشات يكتب مباشرةً على قاعدة البيانات الحية (asafra-church-portal).',
     'Non-production environment: notification and push saves are blocked here, but edits on other screens still write directly to live asafra-church-portal.',
@@ -616,6 +584,8 @@ const Map<String, List<String>> adminStrings = {
   'keepEditing': ['متابعة التعديل', 'Keep editing'],
   'discard': ['تجاهل', 'Discard'],
   'unsavedBarText': ['توجد تعديلات غير محفوظة', 'Unsaved changes'],
+  'unsavedDraftBarText': ['مسودة غير محفوظة', 'Unsaved draft'],
+  'newItemBarText': ['عنصر جديد', 'New item'],
   'saveChanges': ['حفظ التغييرات', 'Save changes'],
   'addRow': ['إضافة صف', 'Add row'],
   'remove': ['إزالة', 'Remove'],
@@ -782,10 +752,13 @@ const Map<String, List<String>> adminStrings = {
   'role_editor': ['محرر', 'Editor'],
   'you': ['أنت', 'you'],
   'ownerOnly': ['هذه الصفحة للمالك فقط', 'Owners only'],
-  'uidHelp': ['احصل على معرّف الحساب من المسؤول التقني بعد إنشاء الحساب', 'From Firebase Console → Authentication → Users'],
+  'uidHelp': [
+    'بعد أن ينشئ المسؤول التقني حسابًا للخادم، اطلب منه تسجيل الدخول إلى صفحة الإدارة والضغط على «نسخ كود حسابي» ثم إرسال الكود إليك',
+    'After the technical administrator creates the servant’s account, ask them to sign in to /admin, tap "Copy my account code", and send you the code',
+  ],
   'adminsHelp': [
-    'لإضافة مشرف: ينشئ المسؤول التقني له حسابًا بالبريد الإلكتروني وكلمة المرور، ثم انسخ معرّف الحساب وأضفه هنا. المحرر يعدّل كل المحتوى؛ والمالك يدير المشرفين أيضًا. لا يمكنك تغيير صلاحياتك أو حذف نفسك.',
-    'To add an admin: create a user in Firebase Console → Authentication → Add user (email + password), copy its UID and add it here. Editors can change all content; owners also manage admins. You cannot change or remove your own access.'
+    'لإضافة مشرف: ينشئ المسؤول التقني له حسابًا بالبريد الإلكتروني وكلمة المرور أولًا، ثم يسجّل الخادم الدخول إلى صفحة الإدارة ويضغط على «نسخ كود حسابي» ويرسل الكود إليك لإضافته هنا. المحرر يعدّل كل المحتوى؛ والمالك يدير المشرفين أيضًا. لا يمكنك تغيير صلاحياتك أو حذف نفسك.',
+    'To add an admin: first have the technical administrator create their email and password account, then ask the servant to sign in to /admin, tap "Copy my account code", and share the copied code so you can add it here. Editors can change all content; owners also manage admins. You cannot change or remove your own access.'
   ],
   'forgotPassword': ['نسيت كلمة المرور؟', 'Forgot password?'],
   'enterEmailFirst': ['اكتب بريدك الإلكتروني أولًا', 'Enter your email first'],
@@ -1256,91 +1229,7 @@ const Map<String, List<String>> adminStrings = {
     'صفحة التفاصيل مخفية عن الزوار حتى يتم إضافة وصف أو مواعيد أو تليفون أو تفاصيل.',
     'The detail page is hidden from visitors until description, hours, phone, or details are added.',
   ],
-  // PR D: WhatsApp copy (?src=wa) & 30-day stale stamp
-  'copyWhatsApp': ['مشاركة على واتساب', 'Share on WhatsApp'],
-  'copiedWhatsApp': ['تم نسخ رسالة الواتساب', 'WhatsApp message copied'],
-  'copyWhatsAppFailed': ['تعذر النسخ التلقائي — انسخ النص يدوياً', 'Could not copy automatically — copy manually'],
-  'spShareWhatsApp': ['مشاركة على واتساب', 'Share on WhatsApp'],
-  'waShareTitle': ['مشاركة رسالة واتساب', 'Share on WhatsApp'],
-  'waOpenInWhatsApp': ['فتح في واتساب', 'Open in WhatsApp'],
-  'waCopyText': ['نسخ النص', 'Copy text'],
-  'waLangAr': ['عربي', 'Arabic'],
-  'waLangEn': ['English', 'English'],
-  'waScopeAll': ['البرنامج بالكامل', 'Full schedule'],
-  'waScopeToday': ['اليوم', 'Today'],
-  'waScopeNext3': ['3 أيام', 'Next 3 days'],
-  'waScopeNext7': ['7 أيام', 'Next 7 days'],
-  'waPreviewLabel': ['نص الرسالة (يمكنك التعديل قبل الإرسال)', 'Message preview (editable)'],
-  'waLengthWarning': [
-    'الرسالة طويلة لفتحها مباشرة في واتساب (تتجاوز الحد الآمن للرابط). انسخ النص بالكامل أو اختر مدة أقصر حتى لا ينقص شيء.',
-    'Message exceeds the safe WhatsApp link length. Copy the full text or narrow the day range so nothing is truncated.',
-  ],
-  'waLengthWarningSingle': [
-    'الرسالة طويلة لفتحها مباشرة في واتساب (تتجاوز الحد الآمن للرابط). استخدم «نسخ النص» لإرسالها كاملة دون نقص.',
-    'Message exceeds the safe WhatsApp link length. Use "Copy text" to send it in full without truncation.',
-  ],
-  'waFallbackCopied': [
-    'تم نسخ النص بالكامل لأن الرسالة تتجاوز حد رابط واتساب — الصقها في واتساب مباشرة',
-    'Full text copied (exceeded WhatsApp link length) — paste directly in WhatsApp',
-  ],
-  'waLaunchBlockedCopied': [
-    'تعذر فتح واتساب تلقائيًا — تم نسخ الرسالة بالكامل، الصقها في واتساب مباشرة.',
-    'Could not open WhatsApp automatically — full message copied, paste it directly in WhatsApp.',
-  ],
-  'waLaunchBlockedCopyFailed': [
-    'تعذر فتح واتساب والنسخ التلقائي — حدّد النص أدناه وانسخه يدويًا.',
-    'Could not open WhatsApp or copy automatically — select and copy the text below manually.',
-  ],
-  'waWebLaunchedCopied': [
-    'تم فتح واتساب — ونسخنا الرسالة احتياطيًا لو حجب المتصفح النافذة، يمكنك لصقها مباشرة.',
-    'Opening WhatsApp — message also copied to clipboard in case your browser blocked the popup.',
-  ],
-  'waWebLaunchedCopyFailed': [
-    'تم فتح واتساب — لو حجب المتصفح النافذة، حدّد النص أدناه وانسخه يدويًا.',
-    'Opening WhatsApp — if your browser blocked the popup, select and copy the text below manually.',
-  ],
-  'waOverwriteConfirmText': [
-    'لديك تعديلات يدوية على نص الرسالة — هل تريد استبدالها بالقالب الجديد؟',
-    'You have manual edits in the message — replace them with the newly generated template?',
-  ],
-  'waOverwriteApply': ['استبدال التعديلات', 'Replace edits'],
-  'waOverwriteCancel': ['الاحتفاظ بتعديلاتي', 'Keep my edits'],
-  'waWarnUnsaved': [
-    'التعديلات غير محفوظة بعد — احفظ التغييرات أولًا ليظهر التحديث للزوار على الموقع.',
-    'Unsaved changes — save first so visitors see the update on the site.',
-  ],
-  'waWarnHiddenOrInactive': [
-    'هذا العنصر مخفي أو غير مفعّل حاليًا — لن يظهر للزوار على الموقع حتى تفعّله.',
-    'This item is currently hidden or inactive — visitors will not see it on the site until enabled.',
-  ],
-  'waWarnExpired': [
-    'انتهى وقت هذا العنصر بتوقيت القاهرة — لن يظهر للزوار على الموقع.',
-    'This item has already expired (Cairo time) — it is no longer shown to visitors.',
-  ],
-  'waWarnInvalidSlug': [
-    'رابط الصفحة أو القسم غير صالح بعد — اكتب رابطًا بحروف إنجليزية صغيرة وأرقام وشرطات فقط (مثل: easter-program) واحفظه أولًا.',
-    'This page or section link is not valid yet — use lowercase English letters, digits, and hyphens only (e.g. easter-program) and save first.',
-  ],
-  'waWarnScheduled': [
-    'هذه الصفحة مجدولة لموعد لاحق بتوقيت القاهرة — لن تظهر للزوار حتى يحين موعد بدايتها.',
-    'This page is scheduled for a future time (Cairo time) — visitors will not see it until its start time.',
-  ],
-  'waWarnEmptySection': [
-    'هذا القسم فارغ حاليًا ولا يحتوي على عناصر ظاهرة — أضف عنصرًا أو صفحة ظاهرة بداخله حتى يفتح للزوار.',
-    'This section is currently empty with no visible items — add a visible item or page before sharing it with visitors.',
-  ],
-  'waWarnDisabledRoute': [
-    'الرابط يشير إلى قسم متوقف حاليًا في الإعدادات — لن يعمل مع الزوار حتى يُفعّل.',
-    'The link points to a section that is currently disabled — visitors cannot open it until enabled.',
-  ],
-  'waWarnPushNotSent': [
-    'هذا الإشعار لم يكتمل إرساله (ملغي أو منتهي أو به خطأ) — راجع نصه قبل المشاركة على واتساب.',
-    'This push notice did not complete sending (cancelled, failed, or expired) — review it before sharing on WhatsApp.',
-  ],
-  'waWindowEmpty': [
-    'لا توجد صلوات ظاهرة في هذه الفترة.',
-    'No visible prayers in this date range.',
-  ],
+  // PR D: 30-day stale stamp (WhatsApp copy moved to admin_whatsapp_strings.dart)
   'undatedStamp': ['غير مؤرخ', 'Undated'],
   'staleStamp': ['منذ أكثر من 30 يوماً — راجعه', 'Over 30 days old — review'],
   'sectionLastUpdated': ['آخر تحديث للقسم: {t}', 'Section last updated: {t}'],
@@ -1504,6 +1393,13 @@ const Map<String, List<String>> adminStrings = {
   ],
   'draftRestore': ['استرجاع المسودة', 'Restore draft'],
   'draftDiscard': ['تجاهل المسودة', 'Discard draft'],
+  'draftRestoreOverwriteTitle': ['استبدال التعديلات الحالية بالمسودة؟', 'Replace current edits with draft?'],
+  'draftRestoreOverwriteBody': [
+    'لديك تعديلات غير محفوظة في هذا النموذج. استرجاع المسودة سيستبدل التعديلات الحالية بها.',
+    'You have unsaved edits in this form. Restoring the draft will replace your current edits.',
+  ],
+  'draftRestoreOverwriteKeep': ['الإبقاء على التعديلات الحالية', 'Keep current edits'],
+  'draftRestoreOverwriteConfirm': ['استبدال بالمسودة', 'Replace with draft'],
   'draftSaveFailedNotice': [
     'تعذّر حفظ المسودة تلقائيًا في المتصفح (قد تكون مساحة التخزين ممتلئة). احفظ تغييراتك مباشرة على الخادم لتجنب فقدانها.',
     'Could not autosave draft locally (browser storage may be full). Save directly to the server to avoid losing changes.',
@@ -1512,10 +1408,13 @@ const Map<String, List<String>> adminStrings = {
   'featuresTabSections': ['الأقسام والترتيب', 'Sections & Layout'],
   'featuresTabHeroVerse': ['الواجهة والآية', 'Hero & Verse'],
   'featuresTabPagesFooter': ['الصفحات والتذييل', 'Pages & Footer'],
+  ...adminGateStrings,
   ...adminNavStrings,
   ...adminSettingsStrings,
+  ...adminSweepStrings,
   ...adminVisibilityStrings,
   ...adminScheduleFilterStrings,
+  ...adminWhatsAppStrings,
 };
 
 /// Idempotently registers [adminStrings] in the runtime localization table.

@@ -362,6 +362,10 @@ void _registerMediaSweepTests() {
     final scansAfterInitial = media.listPageCalls;
 
     final delBtn = find.byKey(const ValueKey('adv-media-delete'));
+    expect(tester.widget<FilledButton>(delBtn).onPressed, isNull);
+    await tester.tap(find.byKey(const ValueKey('adv-media-select-all')));
+    await tester.pumpAndSettle();
+
     await tester.tap(delBtn);
     await tester.tap(delBtn, warnIfMissed: false);
     await tester.pumpAndSettle();

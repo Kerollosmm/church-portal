@@ -2390,6 +2390,8 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.byKey(const ValueKey('adv-media-scan')));
           await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('adv-media-select-all')));
+          await tester.pumpAndSettle();
           final sweepDelBtn = find.byKey(const ValueKey('adv-media-delete'));
           expect(
             contrast(buttonTextFg(tester, sweepDelBtn), buttonMaterialBg(tester, sweepDelBtn, pal.surface)),
@@ -2631,6 +2633,8 @@ void main() {
           ));
           await tester.pumpAndSettle();
           await tester.tap(find.byKey(const ValueKey('adv-media-scan')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('adv-media-select-all')));
           await tester.pumpAndSettle();
           await tester.tap(find.byKey(const ValueKey('adv-media-delete')));
           await tester.pumpAndSettle();

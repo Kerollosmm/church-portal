@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
 import 'unsaved_guard.dart';
 
@@ -191,10 +192,12 @@ class AdminFormDraftHelper {
 
 /// Shared Arabic RTL / bilingual banner prompting the admin to restore or
 /// discard a recovered `sessionStorage` form draft.
-class AdminDraftRestoreBanner extends StatelessWidget {
+class AdminDraftRestoreBanner extends StatefulWidget {
   final VoidCallback onRestore;
   final VoidCallback onDiscard;
   final bool enabled;
+  final bool confirmOverwrite;
+  final AdminActionGuard? actionGuard;
   final Key? bannerKey;
   final EdgeInsetsGeometry margin;
 
@@ -203,18 +206,54 @@ class AdminDraftRestoreBanner extends StatelessWidget {
     required this.onRestore,
     required this.onDiscard,
     this.enabled = true,
+    this.confirmOverwrite = false,
+    this.actionGuard,
     this.bannerKey = const ValueKey('draft-restore-banner'),
     this.margin = const EdgeInsets.only(bottom: 14),
   });
 
   @override
-  Widget build(BuildContext context) {
+  State<AdminDraftRestoreBanner> createState() => _AdminDraftRestoreBannerState();
+}
+
+class _AdminDraftRestoreBannerState extends State<AdminDraftRestoreBanner> {
+  bool _confirming = false;
+
+  AdminActionGuard? _resolveGuard(BuildContext context) =>
+      widget.actionGuard ?? AdminActionGuardScope.maybeOf(context);
+
+  Future<void> _handleRestore() async {
+    if (!widget.enabled || _confirming) return;
+    if (!widget.confirmOverwrite) {
+      widget.onRestore();
+      return;
+    }
+    final guard = _resolveGuard(context);
+    if (guard != null && guard.isAnyBusy) return;
+    setState(() => _confirming = true);
+    try {
+      final confirmed = guard != null
+          ? await guard.runDialog(() => confirmDraftRestoreOverwrite(context))
+          : await confirmDraftRestoreOverwrite(context);
+      if (confirmed == true && mounted && widget.enabled && !(guard?.isBusy ?? false)) {
+        widget.onRestore();
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _confirming = false);
+      } else {
+        _confirming = false;
+      }
+    }
+  }
+
+  Widget _buildCard(BuildContext context, bool buttonsEnabled) {
     return Semantics(
       liveRegion: true,
       child: Card(
-        key: bannerKey,
+        key: widget.bannerKey,
         color: context.pal.goldText.withValues(alpha: 0.1),
-        margin: margin,
+        margin: widget.margin,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: BorderSide(color: context.pal.goldText.withValues(alpha: 0.45)),
@@ -233,17 +272,32 @@ class AdminDraftRestoreBanner extends StatelessWidget {
               ),
               FilledButton(
                 key: const ValueKey('draft-restore-btn'),
-                onPressed: enabled ? onRestore : null,
+                onPressed: buttonsEnabled ? _handleRestore : null,
                 child: Text(context.tr('draftRestore')),
               ),
               TextButton(
                 key: const ValueKey('draft-discard-btn'),
-                onPressed: enabled ? onDiscard : null,
+                onPressed: buttonsEnabled ? widget.onDiscard : null,
                 child: Text(context.tr('draftDiscard')),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final guard = _resolveGuard(context);
+    if (guard == null) {
+      return _buildCard(context, widget.enabled && !_confirming);
+    }
+    return ListenableBuilder(
+      listenable: guard,
+      builder: (context, _) => _buildCard(
+        context,
+        widget.enabled && !_confirming && !guard.isAnyBusy,
       ),
     );
   }

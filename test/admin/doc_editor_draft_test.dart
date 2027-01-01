@@ -806,4 +806,143 @@ void main() {
   testWidgets('Season Workspace re-key on new season creation preserves both values and workspace', _testSeasonWorkspaceRekeyPreservesWorkspace);
   testWidgets('Season Workspace restore handles invalid numeric row fields without throwing', _testSeasonWorkspaceRestoreHandlesInvalidNumericRowFields);
   testWidgets('Legacy draft changing season key does not stage deletions of old key services', _testLegacyDraftKeyChangeDoesNotDeleteOldServices);
+  testWidgets('Dirty DocEditor form prompts before restoring draft and preserves edits on cancel', _testDirtyFormRestoreCancelAndConfirm);
+  testWidgets('Dirty Season Workspace prompts before restoring draft and applies on confirm', _testDirtySeasonWorkspaceRestoreCancelAndConfirm);
+  testWidgets('In-flight save disables DocEditor restore banner and blocks restore', _testInFlightSaveBlocksDocEditorRestore);
+}
+
+Future<void> _testDirtyFormRestoreCancelAndConfirm(WidgetTester tester) async {
+  final storage = _TestDraftStorage();
+  final store = AdminDraftStore(storage: storage)
+    ..saveDraft(uid: 'u1', collection: 'priests', docId: 'p-dirty', values: const {'name': 'أبونا المسودة'});
+  final def = collectionById('priests')!;
+
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: 'الكهنة',
+      help: '',
+      fields: def.fields,
+      def: def,
+      docId: 'p-dirty',
+      data: const {'name': 'أبونا الأصلي', 'status': 'serving'},
+      draftUid: 'u1',
+      draftStore: store,
+      onSave: (_) async {},
+      popOnSave: false,
+    ),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.enterText(find.byKey(const Key('field-name')), 'أبونا المعدّل');
+  await tester.pump();
+
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-confirm-dialog')), findsOneWidget);
+
+  await tester.tap(find.byKey(const ValueKey('draft-restore-keep')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+  expect(find.text('أبونا المعدّل'), findsOneWidget);
+  expect(store.loadDraft(uid: 'u1', collection: 'priests', docId: 'p-dirty')?.values['name'], 'أبونا المسودة');
+
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('draft-restore-confirm')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsNothing);
+  expect(find.text('أبونا المسودة'), findsOneWidget);
+}
+
+Future<void> _testDirtySeasonWorkspaceRestoreCancelAndConfirm(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 2200);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final storage = _TestDraftStorage();
+  final store = AdminDraftStore(storage: storage, now: () => _seasonNow)
+    ..saveDraft(
+      uid: 'u1',
+      collection: 'seasons',
+      docId: 'season-dirty-ws',
+      values: const {'nameAr': 'أسبوع الآلام'},
+      workspace: const {'liveUrl': 'https://live.example/draft'},
+    );
+  final repo = TestAdminBackend(initialDocs: {'seasons/season-dirty-ws': _baseSeasonData()});
+  final editorKey = GlobalKey<DocEditorState>();
+
+  await _pumpSeasonWorkspaceEditor(
+    tester,
+    store: store,
+    repo: repo,
+    editorKey: editorKey,
+    docId: 'season-dirty-ws',
+    data: _baseSeasonData(),
+    linkedServices: _baseSeasonLiturgies(),
+    subtreeKey: const ValueKey('ws-dirty-confirm'),
+  );
+
+  await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://live.example/new');
+  await tester.pump();
+
+  final restoreBtn = find.byKey(const ValueKey('draft-restore-btn'));
+  await tester.ensureVisible(restoreBtn);
+  await tester.tap(restoreBtn);
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-confirm-dialog')), findsOneWidget);
+
+  await tester.tap(find.byKey(const ValueKey('draft-restore-keep')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+  expect(find.text('https://live.example/new'), findsOneWidget);
+
+  await tester.ensureVisible(restoreBtn);
+  await tester.tap(restoreBtn);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('draft-restore-confirm')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsNothing);
+  expect(find.text('https://live.example/draft'), findsOneWidget);
+}
+
+Future<void> _testInFlightSaveBlocksDocEditorRestore(WidgetTester tester) async {
+  final storage = _TestDraftStorage();
+  final store = AdminDraftStore(storage: storage)
+    ..saveDraft(uid: 'u1', collection: 'priests', docId: 'p-inflight', values: const {'name': 'أبونا المسودة'});
+  final def = collectionById('priests')!;
+  final saveGate = Completer<void>();
+  final editorKey = GlobalKey<DocEditorState>();
+
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      key: editorKey,
+      title: 'الكهنة',
+      help: '',
+      fields: def.fields,
+      def: def,
+      docId: 'p-inflight',
+      data: const {'name': 'أبونا الأصلي', 'status': 'serving'},
+      draftUid: 'u1',
+      draftStore: store,
+      onSave: (_) => saveGate.future,
+      popOnSave: false,
+    ),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.enterText(find.byKey(const Key('field-name')), 'أبونا قيد الحفظ');
+  await tester.pump();
+
+  final saveFuture = editorKey.currentState!.save();
+  await tester.pump();
+
+  final restoreBtn = tester.widget<FilledButton>(find.byKey(const ValueKey('draft-restore-btn')));
+  expect(restoreBtn.onPressed, isNull);
+  expect(find.byKey(const ValueKey('draft-restore-confirm-dialog')), findsNothing);
+
+  saveGate.complete();
+  await saveFuture;
+  await tester.pumpAndSettle();
 }

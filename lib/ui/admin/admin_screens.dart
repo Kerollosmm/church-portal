@@ -8,9 +8,11 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/attention.dart';
+import '../../domain/bidi.dart' show stripBidiMarks;
 import '../../domain/cairo_time.dart';
 import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
+import '../../domain/inbox_whatsapp_reply.dart';
 import '../../domain/models.dart';
 import '../../domain/rules.dart' show isAlertVisible, normalizeDigits, normalizeEgyptianPhone, usableWhatsappLink;
 import '../../domain/season_preset.dart';
@@ -28,6 +30,7 @@ import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'doc_editor.dart';
 import 'freshness_stamp.dart';
+import 'inbox_whatsapp_launcher.dart';
 import 'pending_delete.dart';
 import 'responsive_layout.dart';
 import 'save_diff.dart';
@@ -2626,7 +2629,6 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final anonymous = m['anonymous'] == true;
     final created = m['createdAt'];
     final phone = (m['phone'] ?? '').toString();
-    final waUrl = usableWhatsappLink(phone);
     final email = (m['email'] ?? '').toString();
     final notes = (m['adminNotes'] ?? '').toString();
     final cat = cfg.bySlot(m['category'] is String ? m['category'] as String : 'c1');
@@ -2649,6 +2651,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final catLabel = m['category'] == null
         ? null
         : (cat == null ? context.tr('otherCategory') : context.pick(cat.labelAr, cat.labelEn));
+    final replyText = buildInboxWhatsAppReplyForMessage(m, cfg);
+    final waUrl = usableWhatsappLink(phone, text: replyText);
     return [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         leading,
@@ -2700,8 +2704,21 @@ class _MessagesScreenState extends State<MessagesScreen> {
           ActionChip(
             key: ValueKey('msgWhatsApp-${d.id}'),
             avatar: const Icon(Icons.chat_rounded, size: 16, color: whatsappGreen),
-            label: Text(context.tr('whatsapp')),
-            onPressed: allowInteractive ? () => openUrl(waUrl) : null,
+            label: Text(context.tr('replyViaWhatsapp')),
+            onPressed: allowInteractive
+                ? () => unawaited(openInboxWhatsAppReply(
+                      context,
+                      InboxWhatsAppLaunchRequest(
+                        url: waUrl,
+                        replyText: replyText,
+                        onShowSnack: (messenger, bar) => _undo.showSnack(
+                          messenger,
+                          bar,
+                          deferWhileUndo: true,
+                        ),
+                      ),
+                    ))
+                : null,
           ),
         if (email.isNotEmpty)
           ActionChip(
@@ -3592,10 +3609,10 @@ class _AddAdminDialogState extends State<_AddAdminDialog> {
                   helperText: context.tr('uidHelp'),
                 ),
                 validator: (v) {
-                  final trimmed = (v ?? '').trim();
-                  if (!isValidAdminUid(trimmed)) return context.tr('invalid');
-                  if (trimmed == widget.selfUid) return context.tr('adminUidSelfError');
-                  if (widget.existingUids.contains(trimmed)) return context.tr('adminUidExistsError');
+                  final cleaned = stripBidiMarks(v ?? '').trim();
+                  if (!isValidAdminUid(cleaned)) return context.tr('invalid');
+                  if (cleaned == widget.selfUid) return context.tr('adminUidSelfError');
+                  if (widget.existingUids.contains(cleaned)) return context.tr('adminUidExistsError');
                   return null;
                 },
               ),
@@ -3626,7 +3643,10 @@ class _AddAdminDialogState extends State<_AddAdminDialog> {
           FilledButton(
             onPressed: () {
               if (_formKey.currentState!.validate()) {
-                Navigator.pop(context, (uid: _uid.text.trim(), email: _email.text.trim(), role: _role));
+                Navigator.pop(
+                  context,
+                  (uid: stripBidiMarks(_uid.text).trim(), email: _email.text.trim(), role: _role),
+                );
               }
             },
             child: Text(context.tr('add')),

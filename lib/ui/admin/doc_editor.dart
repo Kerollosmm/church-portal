@@ -415,6 +415,13 @@ class DocEditorState extends State<DocEditor> {
   /// The document exists: an existing one, or a new one whose first write
   /// succeeded (later writes then send only what changed).
   late bool _persisted = !isNew;
+
+  /// True once the document already existed on load or its entire initial save
+  /// (every split chunk) completed without failing. Kept separate from
+  /// [_persisted] so a partial first save (e.g. base fields committed, `blocks`
+  /// chunk failed) keeps Save/Cancel controls and unpersisted keys intact.
+  late bool _initialSaveCompleted = !isNew;
+  final Set<String> _unpersistedInitialKeys = <String>{};
   late AdminDoc? _shown = isNew ? null : AdminDoc(widget.docId ?? '', widget.data!);
   late DateTime? _loadedUpdatedAt = _shown?.updatedAt;
   String? _createdDocId;
@@ -459,6 +466,23 @@ class DocEditorState extends State<DocEditor> {
   DateTime _wsNow() => widget.now != null ? CairoTime.fromInstant(widget.now!()) : CairoTime.now();
 
   bool get isNew => widget.data == null;
+
+  bool get _hasUnpersistedPrefilledDraft => isNew && !_initialSaveCompleted && widget.newDefaults.isNotEmpty;
+
+  /// Whether the editor holds unsaved work (local edits or an unpersisted
+  /// prefilled/duplicated draft) that requires discard confirmation.
+  bool get hasUnsavedWork => _dirty || _hasUnpersistedPrefilledDraft;
+
+  /// Whether the sticky bottom [UnsavedBar] should be visible (any unsaved
+  /// work, or a pushed brand-new creation form whose initial save has not
+  /// completed yet).
+  bool get showBottomBar => hasUnsavedWork || (isNew && !_initialSaveCompleted && widget.popOnSave);
+
+  String _bottomBarMessage(BuildContext context) {
+    if (_dirty) return context.tr('unsavedBarText');
+    if (_hasUnpersistedPrefilledDraft) return context.tr('unsavedDraftBarText');
+    return context.tr('newItemBarText');
+  }
 
   /// Unsaved local edits (the church-info screen asks before reloading).
   bool get dirty => _dirty;
@@ -816,6 +840,7 @@ class DocEditorState extends State<DocEditor> {
   }
 
   void _restorePendingDraft() {
+    if (!mounted || _saving || _reverting || _actionGuard.isBusy) return;
     final draft = _pendingDraft;
     if (draft == null) return;
     if (!isDraftEligible(collection: _draftCollection, docId: _draftDocId, values: _initialValues)) {
@@ -1611,7 +1636,7 @@ class DocEditorState extends State<DocEditor> {
             data: latest,
             features: effectiveFeatures,
             nowCairo: now,
-            unsaved: _dirty || !_persisted,
+            unsaved: _dirty || !_initialSaveCompleted,
             isHiddenOverride: null,
             categoryHasContent: null,
           ),
@@ -2376,7 +2401,7 @@ class DocEditorState extends State<DocEditor> {
     final ctrl = messenger.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        margin: EdgeInsets.fromLTRB(16, 0, 16, _dirty ? 80 : 16),
+        margin: EdgeInsets.fromLTRB(16, 0, 16, showBottomBar ? 80 : 16),
         content: Text(message),
         duration: const Duration(seconds: 6),
         persist: false,
@@ -2697,6 +2722,8 @@ class DocEditorState extends State<DocEditor> {
   Widget _draftRestoreBanner(BuildContext context) {
     return AdminDraftRestoreBanner(
       enabled: !_saving && !_reverting && !_actionGuard.isBusy,
+      confirmOverwrite: _dirty,
+      actionGuard: _actionGuard,
       onRestore: _restorePendingDraft,
       onDiscard: _discardPendingDraft,
     );
@@ -3102,11 +3129,7 @@ class DocEditorState extends State<DocEditor> {
     bool willPop() => widget.popOnSave && (route?.isCurrent ?? false);
     ScaffoldMessengerState? targetMessenger() =>
         (willPop() && (widget.popMessenger?.mounted ?? false)) ? widget.popMessenger : messenger;
-    var payload = _prepareFilteredSavePayload(data);
-    // A new document does not write an unset image style (ADR-023): missing
-    // already means "section default", and rules that predate the field
-    // keep accepting the save.
-    if (!_persisted && payload['imageStyle'] == null) payload = {...payload}..remove('imageStyle');
+    var payload = _buildSavePayload(data);
     if (payload.isEmpty && !_hasPendingUploads && !_seasonWorkspaceDirty) {
       targetMessenger()?.showSnackBar(SnackBar(content: Text(context.tr('noChanges'))));
       setState(() => _dirty = false);
@@ -3156,7 +3179,7 @@ class DocEditorState extends State<DocEditor> {
       if (uploaded.isNotEmpty) {
         data = collect();
         data = widget.transformSaveData?.call(data, _shown?.data ?? widget.data) ?? data;
-        payload = _persisted ? changedFields(_initialValues, data) : data;
+        payload = _buildSavePayload(data);
       }
 
       Future<void> attachRefs() => _attachCommittedMediaRefs(
@@ -3182,6 +3205,8 @@ class DocEditorState extends State<DocEditor> {
         attachCommittedChunkRefs: attachRefs,
       );
 
+      _initialSaveCompleted = true;
+      _unpersistedInitialKeys.clear();
       _wsRekeyKeepOldKey = null;
       _wsRekeyKeepDestKey = null;
       if (_isSeasonWorkspace && moveChoice.keptOldServices && (commitOutcome.blockedByOtherPreset || !widget.popOnSave)) {
@@ -3279,9 +3304,28 @@ class DocEditorState extends State<DocEditor> {
     return true;
   }
 
+  Map<String, dynamic> _buildSavePayload(Map<String, dynamic> data) {
+    var payload = _prepareFilteredSavePayload(data);
+    // A new document does not write an unset image style (ADR-023): missing
+    // already means "section default", and rules that predate the field
+    // keep accepting the save.
+    if (!_persisted && payload['imageStyle'] == null) {
+      payload = {...payload}..remove('imageStyle');
+    }
+    return payload;
+  }
+
   Map<String, dynamic> _prepareFilteredSavePayload(Map<String, dynamic> data) {
     // Existing docs: write only what changed (merge), never stale values.
-    var payload = _persisted ? changedFields(_initialValues, data) : data;
+    // On a retry after a partial first save of a prefilled doc, also include
+    // any initial keys whose chunks have not yet committed to the server.
+    var payload = _persisted
+        ? {
+            ...changedFields(_initialValues, data),
+            for (final key in _unpersistedInitialKeys)
+              if (data.containsKey(key)) key: data[key],
+          }
+        : data;
     if (!widget.isOwner) {
       final ownerKeys = {for (final f in widget.fields) if (f.ownerOnly) f.key};
       if (ownerKeys.isNotEmpty) {
@@ -3709,6 +3753,9 @@ class DocEditorState extends State<DocEditor> {
     Future<void> Function() attachCommittedChunkRefs,
   ) async {
     var skipFreshCheck = false;
+    if (!_persisted) {
+      _unpersistedInitialKeys.addAll(payload.keys);
+    }
     for (final chunk in splitSavePayload(payload)) {
       if (_persisted && widget.onSaveFresh != null && !skipFreshCheck) {
         final nextUpdatedAt = await widget.onSaveFresh!(chunk, _loadedUpdatedAt);
@@ -3730,6 +3777,7 @@ class DocEditorState extends State<DocEditor> {
         await widget.onSave(chunk);
       }
       _persisted = true;
+      _unpersistedInitialKeys.removeAll(chunk.keys);
       _initialValues = {..._initialValues, ...chunk};
       // Attach refs immediately as each chunk commits so a later chunk
       // failure keeps refs attached for already-committed media.
@@ -4112,7 +4160,7 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Future<bool> _confirmDiscard() async {
-    if (!_dirty) return true;
+    if (!hasUnsavedWork) return true;
     return confirmDiscardChanges(context);
   }
 
@@ -6717,7 +6765,7 @@ class DocEditorState extends State<DocEditor> {
           data: collected,
           features: effectiveFeatures,
           nowCairo: now,
-          unsaved: _dirty || !_persisted,
+          unsaved: _dirty || !_initialSaveCompleted,
           isHiddenOverride: null,
           categoryHasContent: catHasContent,
         ),
@@ -6773,7 +6821,7 @@ class DocEditorState extends State<DocEditor> {
     final busy = _saving || _reverting;
     final actionLocked = busy || _actionGuard.isBusy;
     return UnsavedGuard(
-      dirty: _dirty,
+      dirty: hasUnsavedWork,
       handlePop: widget.popOnSave,
       onBrowserBackDiscard: widget.popOnSave ? null : _resetToInitial,
       onConfirmedDiscard: _clearCurrentDraft,
@@ -6804,9 +6852,10 @@ class DocEditorState extends State<DocEditor> {
                 ],
               ),
         bottomNavigationBar: UnsavedBar(
-          dirty: _dirty || (isNew && widget.newDefaults.isNotEmpty),
+          dirty: showBottomBar,
           saving: busy,
           disabled: _actionGuard.isBusy,
+          message: _bottomBarMessage(context),
           onSave: save,
           onCancel: _handleCancel,
         ),

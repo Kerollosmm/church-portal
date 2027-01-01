@@ -104,14 +104,12 @@ The Firebase Web API key in `lib/firebase_options.dart` is a **public client ide
 The portal uses a hidden administrative dashboard at `/admin`. Admins authenticate using email and password.
 
 ### Recommended Admin Onboarding Procedure
-1. Open **Firebase Console → Authentication → Users → Add User**.
-2. Enter the administrator's email and a temporary strong password. Copy the generated **User UID**.
-3. Sign in to **`/admin`** using an existing **Owner** account.
-4. Navigate to **Admins («المشرفون»)** → click **Add Admin («إضافة مشرف»)**.
-5. Paste the **UID**, enter the email, and choose the appropriate role:
+1. First, have the technical administrator create the servant's email and temporary strong password account in **Firebase Console → Authentication → Users → Add User**.
+2. Have the servant sign in at **`/admin`**. Because `admins/{uid}` is not added yet, the denied-access gate (`AdminAccessDeniedCard`) displays their **Account ID («معرّف الحساب»)** and a **Copy my account code («نسخ كود حسابي»)** button; they tap it and send the code to an existing **Owner** (copying the **User UID** directly from Firebase Console also remains supported).
+3. The owner signs in to **`/admin`**, navigates to **Admins («المشرفون»)** → **Add Admin («إضافة مشرف»)**, pastes the account code into **Account ID («معرّف الحساب *»)** (hidden BiDi marks and surrounding whitespace are stripped automatically), enters the email, and chooses the role:
    - **`editor` («محرر»):** Can edit all content, schedule details, custom sections, announcement banners, and view contact inbox messages.
    - **`owner` («مالك»):** Has all editor permissions plus the ability to add, modify, or remove administrator accounts.
-6. The new admin logs in at `/admin` and changes their temporary password via the **Forgot Password? («نسيت كلمة المرور؟»)** flow.
+4. The new admin can change their temporary password at any time via the **Forgot Password? («نسيت كلمة المرور؟»)** flow.
 
 > [!IMPORTANT]
 > An administrator cannot change their own role or delete their own account. This structural rule ensures at least one owner account permanently exists. Maintain at least two distinct owner accounts for redundancy.

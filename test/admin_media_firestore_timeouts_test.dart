@@ -945,6 +945,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // 3. Delete Orphans timeout clears _busy and displays Arabic timeout copy.
+      await tester.tap(find.byKey(const ValueKey('adv-media-select-all')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('adv-media-delete')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
@@ -1031,6 +1033,8 @@ void main() {
       //    observes legacy-moved in admin_revisions, and skips deleting it.
       readLog.clear();
       isReaudit = true;
+      await tester.tap(find.byKey(const ValueKey('adv-media-select-all')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('adv-media-delete')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
