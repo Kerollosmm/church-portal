@@ -357,7 +357,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
 
     final titleText = context.pick(widget.title['ar'] ?? '', widget.title['en'] ?? '');
     final cairoStartsAt = CairoTime.fromInstant(widget.startsAt);
-    final dateStr = formatWesternBidi(formatDate(cairoStartsAt, arabic: context.isAr));
+    final dateStr = firstStrongIsolate(formatDate(cairoStartsAt, arabic: context.isAr));
     final hm = '${cairoStartsAt.hour.toString().padLeft(2, '0')}:${cairoStartsAt.minute.toString().padLeft(2, '0')}';
     final timeStr = formatWesternBidi(context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm));
 
@@ -1517,7 +1517,7 @@ class _SavedReminderCard extends StatelessWidget {
       isRtl: context.isAr,
     );
     final cairoStartsAt = CairoTime.fromInstant(effectiveStartsAt);
-    final dateStr = formatWesternBidi(formatDate(cairoStartsAt, arabic: context.isAr));
+    final dateStr = firstStrongIsolate(formatDate(cairoStartsAt, arabic: context.isAr));
     final hm = '${cairoStartsAt.hour.toString().padLeft(2, '0')}:${cairoStartsAt.minute.toString().padLeft(2, '0')}';
     final timeStr = formatWesternBidi(context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm));
     final (leadingIcon, leadingColor, badgeText, badgeTint) = _visualState(context, pal);

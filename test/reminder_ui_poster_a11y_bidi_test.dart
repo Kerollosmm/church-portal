@@ -189,6 +189,43 @@ Future<void> _openRecurringSheet(WidgetTester tester, _HarnessConfig cfg, DateTi
   await tester.pumpAndSettle();
 }
 
+({double size, double ratio}) _resolveButtonContrast(
+  WidgetTester tester,
+  Finder labelFinder,
+  Color cardGround,
+) {
+  final element = tester.element(labelFinder);
+  final text = tester.widget<Text>(labelFinder);
+  final inherited = DefaultTextStyle.of(element).style;
+  final fg = text.style?.color ?? inherited.color!;
+  final size = text.style?.fontSize ?? inherited.fontSize ?? 0;
+  final button = tester.widget<ButtonStyleButton>(
+    find.ancestor(of: labelFinder, matching: find.byWidgetPredicate((w) => w is ButtonStyleButton)).first,
+  );
+  final buttonBg = button.style?.backgroundColor?.resolve(const <WidgetState>{});
+  final resolvedBg = Color.alphaBlend(buttonBg ?? Colors.transparent, cardGround);
+  return (
+    size: size,
+    ratio: contrastRatio(Color.alphaBlend(fg, resolvedBg).toARGB32(), resolvedBg.toARGB32()),
+  );
+}
+
+({double size, double ratio}) _resolveNoticeContrast(
+  WidgetTester tester,
+  Finder textFinder,
+  Color cardGround,
+) {
+  final element = tester.element(textFinder);
+  final text = tester.widget<Text>(textFinder);
+  final inherited = DefaultTextStyle.of(element).style;
+  final fg = text.style?.color ?? inherited.color!;
+  final size = text.style?.fontSize ?? inherited.fontSize ?? 0;
+  return (
+    size: size,
+    ratio: contrastRatio(Color.alphaBlend(fg, cardGround).toARGB32(), cardGround.toARGB32()),
+  );
+}
+
 void main() {
   setUpAll(() async {
     CairoTime.ensureInitialized();
@@ -244,32 +281,25 @@ void main() {
         expect(tester.widget(exportCard), isA<PosterSurfaceCard>());
         expect(tester.widget(noticeCard), isA<PosterSurfaceCard>());
 
-        final pal = Theme.of(tester.element(exportCard)).extension<OccasionColors>()!;
-        final cardGround = pal.poster.parchmentSurface.toARGB32();
-        final btnGround = (pal.dark ? pal.surfaceAlt : pal.background).toARGB32();
-        final pairs = <(Finder, int)>[
-          (find.text(reminderSheetStrings['remindGoogleCalendar']![0]), btnGround),
-          (find.text(reminderSheetStrings['remindDownloadIcs']![0]), btnGround),
-          (find.text(reminderSheetStrings['remindWebDelayNotice']![0]), cardGround),
-          (find.text(reminderSheetStrings['remindLeadZeroNotice']![0]), cardGround),
-          (find.text(reminderSheetStrings['remindPausedNoticeBlocked']![0]), cardGround),
-          (find.text(reminderSheetStrings['remindOpenNotificationsBtn']![0]), cardGround),
+        final exportGround = Theme.of(tester.element(exportCard)).extension<OccasionColors>()!.poster.parchmentSurface;
+        final noticeGround = Theme.of(tester.element(noticeCard)).extension<OccasionColors>()!.poster.parchmentSurface;
+
+        final buttonChecks = [
+          _resolveButtonContrast(tester, find.text(reminderSheetStrings['remindGoogleCalendar']![0]), exportGround),
+          _resolveButtonContrast(tester, find.text(reminderSheetStrings['remindDownloadIcs']![0]), exportGround),
+          _resolveButtonContrast(tester, find.text(reminderSheetStrings['remindOpenNotificationsBtn']![0]), noticeGround),
         ];
-        final checks = [
-          for (final (f, ground) in pairs)
-            (
-              size: tester.widget<Text>(f).style?.fontSize ?? 0,
-              ratio: contrastRatio(
-                (tester.widget<Text>(f).style?.color ?? DefaultTextStyle.of(tester.element(f)).style.color!).toARGB32(),
-                ground,
-              ),
-            ),
+        final noticeChecks = [
+          _resolveNoticeContrast(tester, find.text(reminderSheetStrings['remindWebDelayNotice']![0]), exportGround),
+          _resolveNoticeContrast(tester, find.text(reminderSheetStrings['remindLeadZeroNotice']![0]), exportGround),
+          _resolveNoticeContrast(tester, find.text(reminderSheetStrings['remindPausedNoticeBlocked']![0]), noticeGround),
         ];
-        expect(checks.every((c) => c.size >= 14 && c.ratio >= 4.5), isTrue);
+        expect(buttonChecks.every((c) => c.size >= 14 && c.ratio >= 4.5), isTrue);
+        expect(noticeChecks.every((c) => c.size >= 14 && c.ratio >= 4.5), isTrue);
       });
     }
 
-    testWidgets('sheet header wraps Western-digit date and time in LRI/PDI BiDi isolates', (tester) async {
+    testWidgets('sheet header wraps date in FSI and time in LRI BiDi isolates', (tester) async {
       await _setViewport(tester, const Size(390, 900));
       await _openRecurringSheet(tester, _HarnessConfig(now: now), startsAt);
 
@@ -281,10 +311,10 @@ void main() {
       final parts = headerText.split(' • ');
       expect(
         parts,
-        allOf(
-          hasLength(2),
-          everyElement(allOf(startsWith('\u2066'), endsWith('\u2069'))),
-        ),
+        orderedEquals([
+          allOf(startsWith('\u2068'), endsWith('\u2069')),
+          allOf(startsWith('\u2066'), endsWith('\u2069')),
+        ]),
       );
     });
   });
@@ -349,7 +379,14 @@ void main() {
           matching: find.byWidgetPredicate((w) => w is Text && (w.data ?? '').contains(' • ')),
         );
         final subtitle = tester.widget<Text>(subtitleFinder).data!;
-        expect(subtitle, contains('\u206630\u2069'));
+        expect(
+          subtitle.split(' • '),
+          orderedEquals([
+            allOf(startsWith('\u2068'), endsWith('\u2069')),
+            allOf(startsWith('\u2066'), endsWith('\u2069')),
+            contains('\u206630\u2069'),
+          ]),
+        );
         expect(tester.getSize(find.byType(IconButton)).height, greaterThanOrEqualTo(48.0));
       });
     }
