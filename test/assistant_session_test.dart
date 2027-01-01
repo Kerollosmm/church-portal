@@ -28,8 +28,14 @@ class _AllowLocalHttpOverrides extends HttpOverrides {}
 
 class _TestRepo extends SeedRepository {
   final AssistantSettings _assistant;
+  final Stream<AssistantSettings>? assistantStream;
   final ChurchSettings? _churchOverride;
-  _TestRepo(super.seed, this._assistant, {ChurchSettings? church}) : _churchOverride = church;
+  _TestRepo(
+    super.seed,
+    this._assistant, {
+    this.assistantStream,
+    ChurchSettings? church,
+  }) : _churchOverride = church;
 
   @override
   Stream<T> watchGuardedDoc<T>(
@@ -38,7 +44,9 @@ class _TestRepo extends SeedRepository {
     T Function(Map<String, dynamic> data) fromMap, {
     required T fallback,
   }) =>
-      key == 'assistant' ? Stream.value(_assistant as T) : super.watchGuardedDoc(key, docPath, fromMap, fallback: fallback);
+      key == 'assistant'
+          ? (assistantStream ?? Stream.value(_assistant)) as Stream<T>
+          : super.watchGuardedDoc(key, docPath, fromMap, fallback: fallback);
 
   @override
   Stream<ChurchSettings> settings() => _churchOverride != null ? Stream.value(_churchOverride) : super.settings();
@@ -89,6 +97,7 @@ Future<GoRouter> _pumpRouterApp(
   required AssistantModel model,
   MemoryUsageStore? usage,
   AssistantSettings? assistantSettings,
+  Stream<AssistantSettings>? assistantSettingsStream,
   bool withWhatsApp = true,
   Locale locale = const Locale('en'),
   Stream<DateTime>? nowStream,
@@ -104,6 +113,7 @@ Future<GoRouter> _pumpRouterApp(
   final repo = _TestRepo(
     seed,
     assistantSettings ?? AssistantSettings.defaults,
+    assistantStream: assistantSettingsStream,
     church: withWhatsApp ? _churchWithWhatsApp(seed) : null,
   );
   final router = GoRouter(
@@ -964,6 +974,135 @@ void main() {
       final conv = container.read(assistantSessionProvider.notifier).conversation;
       expect(AppConfig.geminiFallbackModel, isNotEmpty);
       expect(conv.fallbackModel, AppConfig.geminiFallbackModel);
+    });
+
+    testWidgets('awaits async assistantSettingsProvider before precheck enforces parish maxChars limit',
+        (tester) async {
+      final settingsCtrl = StreamController<AssistantSettings>();
+      addTearDown(settingsCtrl.close);
+      final model = _ScriptedModel((_, _) async => 'Should not be called');
+
+      await _pumpRouterApp(
+        tester,
+        model: model,
+        usage: MemoryUsageStore(),
+        assistantSettingsStream: settingsCtrl.stream,
+      );
+
+      // 60 chars is under default maxChars (500) but over the parish-configured 50-char limit.
+      await tester.enterText(find.byKey(const Key('askInput')), 'a' * 60);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pump();
+
+      expect(model.calls, isEmpty);
+
+      settingsCtrl.add(const AssistantSettings(rawMaxChars: 50));
+      await tester.pumpAndSettle();
+
+      expect(model.calls, isEmpty);
+      expect(find.text('The question is too long (at most 50 characters).'), findsOneWidget);
+      expect(find.byKey(const Key('askRetryButton')), findsNothing);
+    });
+
+    testWidgets('cold precheck keeps assistantSettingsProvider active if user navigates away before it emits',
+        (tester) async {
+      final settingsCtrl = StreamController<AssistantSettings>();
+      addTearDown(settingsCtrl.close);
+      final model = _ScriptedModel((_, _) async => 'Should not be called');
+
+      final router = await _pumpRouterApp(
+        tester,
+        model: model,
+        usage: MemoryUsageStore(),
+        assistantSettingsStream: settingsCtrl.stream,
+      );
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'a' * 60);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pump();
+
+      // Navigating away unmounts AssistantPage (pausing assistantSessionProvider too),
+      // yet the container-owned subscription keeps assistantSettingsProvider unpaused.
+      final container = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
+      router.go('/contact');
+      await tester.pumpAndSettle();
+      final pausedWhileWaiting = settingsCtrl.isPaused;
+
+      settingsCtrl.add(const AssistantSettings(rawMaxChars: 50));
+      await tester.pumpAndSettle();
+      final busyAfterEmit = container.read(assistantSessionProvider).busy;
+      final pausedAfterCleanup = settingsCtrl.isPaused;
+
+      router.go('/ask');
+      await tester.pumpAndSettle();
+
+      expect(
+        (
+          pausedWhileWaiting,
+          busyAfterEmit,
+          pausedAfterCleanup,
+          model.calls.isEmpty,
+          find.text('The question is too long (at most 50 characters).').evaluate().length,
+        ),
+        (false, false, true, true, 1),
+      );
+    });
+
+    testWidgets('retried bubble preserves Retry button on client-side per-minute rate limit and succeeds after 1m',
+        (tester) async {
+      final nowCtrl = StreamController<DateTime>.broadcast();
+      addTearDown(nowCtrl.close);
+      final t0 = DateTime.utc(2026, 12, 15, 10, 0);
+
+      var failFirst = true;
+      final model = _ScriptedModel((_, prompt) async {
+        if (failFirst && prompt.contains('First question')) {
+          throw const AssistantWorkerException(429, 'upstream_rate_limit');
+        }
+        return prompt.contains('First question') ? 'First answer recovered.' : 'Second answer ok.';
+      });
+
+      await _pumpRouterApp(
+        tester,
+        model: model,
+        usage: MemoryUsageStore(),
+        assistantSettings: const AssistantSettings(rawPerMinute: 1, rawPerDay: 10),
+        nowStream: nowCtrl.stream,
+      );
+      nowCtrl.add(t0);
+      await tester.pumpAndSettle();
+
+      // First question fails transiently, leaving a retryable error bubble.
+      await tester.enterText(find.byKey(const Key('askInput')), 'First question');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('askRetryButton')), findsOneWidget);
+
+      // Second question succeeds and consumes the 1/min client rate limit at t0.
+      await tester.enterText(find.byKey(const Key('askInput')), 'Second question');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pumpAndSettle();
+      expect(find.text('Second answer ok.'), findsOneWidget);
+
+      // Retrying the failed bubble within the same minute hits client-side rateLimitedMinute
+      // but keeps the Retry button visible.
+      failFirst = false;
+      await tester.tap(find.byKey(const Key('askRetryButton')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('askRetryButton')), findsOneWidget);
+      expect(find.text('First answer recovered.'), findsNothing);
+
+      // After the 1-minute rolling window expires, tapping Retry succeeds in place.
+      nowCtrl.add(t0.add(const Duration(seconds: 61)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('askRetryButton')));
+      await tester.pumpAndSettle();
+      expect(find.text('First answer recovered.'), findsOneWidget);
+      expect(find.byKey(const Key('askRetryButton')), findsNothing);
     });
   });
 }
