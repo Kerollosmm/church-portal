@@ -4336,6 +4336,46 @@ class DocEditorState extends State<DocEditor> {
       );
     }
     final field = _textFieldBody(f, c, rowError, null, focusNode, readOnly: readOnly);
+    if (f.type == FieldType.url && f.allowMediaPath) {
+      return ValueListenableBuilder<TextEditingValue>(
+        valueListenable: c,
+        child: field,
+        builder: (context, v, child) {
+          final normalized = normalizeMediaUrlForStorage(v.text);
+          final showPreview = isValidImageUrl(normalized);
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: child!),
+              if (showPreview) ...[
+                const SizedBox(width: 10),
+                Container(
+                  key: ValueKey('mediaPreview-${f.key}'),
+                  width: 60,
+                  height: 44,
+                  margin: const EdgeInsets.only(top: 4),
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    color: context.pal.surfaceAlt,
+                    border: Border.all(color: context.pal.hairline),
+                  ),
+                  child: Image.network(
+                    resolveMediaUrl(normalized),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Icon(
+                      Icons.image_outlined,
+                      size: 20,
+                      color: context.pal.muted,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      );
+    }
     if (f.type != FieldType.time && f.type != FieldType.dateTime) return field;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
