@@ -1005,6 +1005,38 @@ void main() {
       expect(find.byKey(const Key('askRetryButton')), findsNothing);
     });
 
+    testWidgets('cold precheck keeps assistantSettingsProvider active if user navigates away before it emits',
+        (tester) async {
+      final settingsCtrl = StreamController<AssistantSettings>();
+      addTearDown(settingsCtrl.close);
+      final model = _ScriptedModel((_, _) async => 'Should not be called');
+
+      final router = await _pumpRouterApp(
+        tester,
+        model: model,
+        usage: MemoryUsageStore(),
+        assistantSettingsStream: settingsCtrl.stream,
+      );
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'a' * 60);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('askSendButton')));
+      await tester.pump();
+
+      // Navigating away unmounts AssistantPage (its ref.watch on assistantSettingsProvider).
+      router.go('/contact');
+      await tester.pumpAndSettle();
+
+      settingsCtrl.add(const AssistantSettings(rawMaxChars: 50));
+      await tester.pumpAndSettle();
+
+      router.go('/ask');
+      await tester.pumpAndSettle();
+
+      expect(model.calls, isEmpty);
+      expect(find.text('The question is too long (at most 50 characters).'), findsOneWidget);
+    });
+
     testWidgets('retried bubble preserves Retry button on client-side per-minute rate limit and succeeds after 1m',
         (tester) async {
       final nowCtrl = StreamController<DateTime>.broadcast();
