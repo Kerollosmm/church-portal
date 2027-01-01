@@ -586,7 +586,7 @@ const adminCollections = <CollectionDef>[
   ],
       icon: 'alerts',
       publicPath: '/',
-      helpAr: 'التنويهات العاجلة اللي بتظهر في أعلى الصفحة الرئيسية.',
+      helpAr: 'التنويهات العاجلة التي تظهر في أعلى الصفحة الرئيسية.',
       helpEn: 'Urgent notices shown at the top of the home page.'),
   CollectionDef('seasons', 'المواسم', 'Seasons', [
     // Services match their season by exact key: re-keying a season alone
@@ -603,7 +603,7 @@ const adminCollections = <CollectionDef>[
     FieldDef('endsAt', 'ينتهي', 'Ends', FieldType.dateTime),
     FieldDef('active', 'مُفعّل', 'Active', FieldType.boolean,
         newBool: false,
-        hintAr: 'فعّله لما البرنامج يكمل.',
+        hintAr: 'فعّله عند اكتمال البرنامج.',
         hintEn: 'Turn on once the programme is ready.'),
     FieldDef('announceUpcoming', 'إظهار في المواسم القادمة', 'Show in upcoming seasons', FieldType.boolean,
         missingBool: true,
@@ -706,7 +706,7 @@ const adminCollections = <CollectionDef>[
       ],
       icon: 'liturgies',
       publicPath: '/mass-schedule',
-      helpAr: 'هنا مواعيد القداسات والصلوات الأسبوعية والموسمية. التعديل بيظهر على الموقع على طول.',
+      helpAr: 'هنا مواعيد القداسات والصلوات الأسبوعية والموسمية. يظهر التعديل على الموقع فورًا.',
       helpEn: 'Weekly and seasonal masses and prayers. Edits appear on the site right away.'),
   CollectionDef('meetings', 'الاجتماعات', 'Meetings', [
     FieldDef('stage', 'المرحلة', 'Stage', FieldType.choice, required: true, options: [
@@ -920,7 +920,7 @@ const adminCollections = <CollectionDef>[
       publicPath: '/',
       helpAr: 'أنشئ أقسامًا جديدة للموقع وأضف عناصرها تحت كل قسم.',
       helpEn: 'Create custom site sections and add their items underneath.',
-      noteAr: 'هنا بتعمل أقسام جديدة للموقع وتضيف جواها العناصر. لو حذفت قسم، عناصره بتتخفي ومش بتتمسح.',
+      noteAr: 'هنا تنشئ أقسامًا جديدة للموقع وتضيف داخلها العناصر. إذا حذفت قسمًا، تُخفى عناصره ولا تُحذف.',
       noteEn: 'Create custom sections for the site and add their items right underneath. Deleting a section hides its items without deleting them.'),
   CollectionDef('entries', 'عناصر الأقسام', 'Section items', [
     FieldDef('categoryId', 'القسم', 'Section', FieldType.choice, required: true, dynamicOptions: 'categories'),
@@ -1018,7 +1018,7 @@ const adminCollections = <CollectionDef>[
               lang: 'en',
               showWhen: MapEntry('type', [BlockTypes.donation])),
         ]),
-    FieldDef('placement', 'مكانها فين', 'Placement', FieldType.choice,
+    FieldDef('placement', 'مكان الظهور', 'Placement', FieldType.choice,
         options: PagePlacements.all,
         defaultOption: PagePlacements.link,
         hintAr: 'اختر أين تظهر الصفحة للزائرين.',
@@ -1031,7 +1031,7 @@ const adminCollections = <CollectionDef>[
     FieldDef('featured', 'مميزة (تظهر في الرئيسية)', 'Featured (shown on Home)', FieldType.boolean,
         missingBool: false,
         newBool: false,
-        hintAr: 'هتظهر في «صفحات مميزة» في الرئيسية مهما كان مكانها',
+        hintAr: 'ستظهر في «صفحات مميزة» بالصفحة الرئيسية أيًا كان موضعها',
         hintEn: 'Appears in "Featured pages" on Home regardless of its placement'),
     _visibleField,
     FieldDef(
@@ -1268,7 +1268,7 @@ const assistantSettingsDoc = DocDef(
         group: FieldGroup.assistantTechnical,
         ownerOnly: true,
         ltr: true,
-        hintAr: 'اسم نموذج Gemini مدعوم في Firebase AI Logic، مثل gemini-3.1-flash-lite (الافتراضي، مجاني). إذا رُفض الاسم يُستخدم الافتراضي تلقائيًا.',
+        hintAr: 'اتركه فارغًا لاستخدام النموذج الافتراضي المعتمد. إذا أُدخل اسم نموذج غير صالح يُستخدم الافتراضي تلقائيًا.',
         hintEn: 'A Gemini model id supported by Firebase AI Logic, e.g. gemini-3.1-flash-lite (the default, free tier). If it is rejected, the default is used automatically.'),
     FieldDef('sourceDomains', 'مصادر الأسئلة الدينية (نطاقات)', 'Sources for faith questions (domains)', FieldType.text,
         maxLength: AssistantLimits.sourceDomainsMax,

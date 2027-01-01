@@ -194,9 +194,16 @@ Future<void> _testDocEditorReplaceGuardrails(WidgetTester tester) async {
   expect(
     find.descendant(
       of: find.byKey(const Key('seasonZeroPrayersBlockedDialog')),
-      matching: find.textContaining('/mass-schedule'),
+      matching: find.textContaining('جدول القداسات'),
     ),
     findsOneWidget,
+  );
+  expect(
+    find.descendant(
+      of: find.byKey(const Key('seasonZeroPrayersBlockedDialog')),
+      matching: find.textContaining('/mass-schedule'),
+    ),
+    findsNothing,
   );
   await tester.tap(find.byKey(const Key('seasonZeroPrayersBlockedClose')));
   await tester.pumpAndSettle();
@@ -270,7 +277,8 @@ Future<void> _testPresetScreenReplaceGuardrails(WidgetTester tester) async {
 
   // 0 visible prayers hard-blocks preset application before confirmation.
   expect(find.byKey(const Key('seasonZeroPrayersBlocked')), findsOneWidget);
-  expect(find.textContaining('/mass-schedule'), findsOneWidget);
+  expect(find.textContaining('جدول القداسات'), findsOneWidget);
+  expect(find.textContaining('/mass-schedule'), findsNothing);
   expect(tester.widget<FilledButton>(find.byKey(const Key('presetApply'))).onPressed, isNull);
 }
 

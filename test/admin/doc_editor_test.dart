@@ -153,7 +153,7 @@ Future<void> _testInvalidCoverRemoveSaves(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   // The bad link is shown as an error in the field, not dropped silently.
-  expect(find.text('لينك الصورة مش صالح — صلّح اللينك أو امسح الصورة.'), findsOneWidget);
+  expect(find.text('رابط الصورة غير صالح — صحّح الرابط أو احذف الصورة.'), findsOneWidget);
 
   await triggerDocEditorSave(tester);
   await tester.pumpAndSettle();
@@ -256,7 +256,7 @@ Future<void> _testInvalidCoverUploadReplacesSaves(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('imageUploadBtn')));
   await tester.pumpAndSettle();
   expect(find.byKey(const Key('imagePreviewPending')), findsOneWidget);
-  expect(find.text('لينك الصورة مش صالح — صلّح اللينك أو امسح الصورة.'), findsNothing);
+  expect(find.text('رابط الصورة غير صالح — صحّح الرابط أو احذف الصورة.'), findsNothing);
   expect(find.byKey(const Key('editor-error-summary')), findsNothing);
 
   await triggerDocEditorSave(tester);
@@ -285,9 +285,9 @@ Future<void> _testPlacementHints(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('field-placement')));
   await tester.pumpAndSettle();
   for (final (label, hint) in const [
-    ('لينك بس', 'الصفحة ليها لينك، ومش ظاهرة في القوايم.'),
-    ('في القايمة', 'تظهر في قايمة الموقع.'),
-    ('جوه قسم', 'تظهر جوه قسم تختاره.'),
+    ('برابط فقط', 'تُفتح الصفحة عبر رابطها فقط، ولا تظهر في القوائم.'),
+    ('في القائمة', 'تظهر في قائمة الموقع.'),
+    ('داخل قسم', 'تظهر داخل قسم تختاره.'),
   ]) {
     expect(find.text(label), findsWidgets);
     expect(find.text(hint), findsOneWidget);
