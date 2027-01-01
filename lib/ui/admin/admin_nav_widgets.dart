@@ -55,7 +55,7 @@ typedef AdminMobileNavData = ({
   ValueChanged<AdminSection> onSelect,
 });
 
-/// Role-aware mobile bottom [NavigationBar] for the top-4 daily admin tools.
+/// Role-aware mobile bottom bar for the top-4 daily admin tools.
 ///
 /// Automatically hides while [UnsavedGuardRegistry.isDirty] is true or while
 /// the soft keyboard is visible so nested editor [UnsavedBar]s stay unobstructed.
@@ -82,59 +82,104 @@ class AdminMobileBottomBar extends StatelessWidget {
 
   Widget _buildBar(BuildContext context, List<AdminBottomDest> items) {
     final activeSection = data.currentSection.sidebarSection;
-    final activeIndex = items.indexWhere((i) => i.dest.section == activeSection);
-    final hasActive = activeIndex >= 0;
     final pal = context.pal;
 
-    return NavigationBarTheme(
-      data: _barTheme(pal, hasActive: hasActive),
+    return Material(
+      key: const ValueKey('admin-mobile-bottom-bar'),
+      color: pal.surfaceAlt,
       child: DecoratedBox(
         decoration: BoxDecoration(
           border: Border(top: BorderSide(color: pal.ornament.withValues(alpha: 0.35))),
         ),
-        child: NavigationBar(
-          key: const ValueKey('admin-mobile-bottom-bar'),
-          backgroundColor: pal.surfaceAlt,
-          surfaceTintColor: Colors.transparent,
-          indicatorColor: hasActive ? pal.ornament.withValues(alpha: 0.28) : Colors.transparent,
-          selectedIndex: hasActive ? activeIndex : 0,
-          onDestinationSelected: (index) => data.onSelect(items[index].dest.section),
-          destinations: [
-            for (final item in items) _buildDestination(context, item),
-          ],
+        child: SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 72),
+            child: Row(
+              children: [
+                for (final item in items)
+                  Expanded(
+                    child: _BottomNavItem(
+                      item: item,
+                      selected: item.dest.section == activeSection,
+                      messagesFeed: data.messagesFeed,
+                      onTap: () => data.onSelect(item.dest.section),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
+}
 
-  NavigationBarThemeData _barTheme(OccasionColors pal, {required bool hasActive}) {
-    final activeIcon = IconThemeData(color: hasActive ? pal.primary : pal.muted);
-    final inactiveIcon = IconThemeData(color: pal.muted);
-    final activeLabel = TextStyle(
-      fontSize: 12,
-      fontWeight: hasActive ? FontWeight.w700 : FontWeight.w600,
-      color: hasActive ? pal.primary : pal.ink,
-    );
-    final inactiveLabel = TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: pal.ink);
-    return NavigationBarThemeData(
-      iconTheme: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.selected) ? activeIcon : inactiveIcon,
-      ),
-      labelTextStyle: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.selected) ? activeLabel : inactiveLabel,
-      ),
-    );
-  }
+class _BottomNavItem extends StatelessWidget {
+  final AdminBottomDest item;
+  final bool selected;
+  final MessagesFeed messagesFeed;
+  final VoidCallback onTap;
 
-  NavigationDestination _buildDestination(BuildContext context, AdminBottomDest item) {
+  const _BottomNavItem({
+    required this.item,
+    required this.selected,
+    required this.messagesFeed,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
     final iconWidget = item.dest.section == AdminSection.messages
-        ? _MessagesBottomIcon(icon: item.dest.icon, feed: data.messagesFeed)
+        ? _MessagesBottomIcon(icon: item.dest.icon, feed: messagesFeed)
         : Icon(item.dest.icon);
-    return NavigationDestination(
+
+    return Semantics(
       key: ValueKey('bottom-nav-${item.dest.id}'),
-      icon: iconWidget,
-      selectedIcon: iconWidget,
-      label: context.tr(item.labelKey),
+      container: true,
+      button: true,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 56),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: selected ? pal.ornament.withValues(alpha: 0.28) : Colors.transparent,
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+                    child: IconTheme(
+                      data: IconThemeData(color: selected ? pal.primary : pal.muted, size: 24),
+                      child: iconWidget,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  context.tr(item.labelKey),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    color: selected ? pal.primary : pal.ink,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

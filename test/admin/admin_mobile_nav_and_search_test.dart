@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:church_portal/config/app_config.dart';
 import 'package:church_portal/data/admin_repository.dart';
@@ -104,9 +105,10 @@ Future<void> _testResponsiveVisibility(WidgetTester tester) async {
     await tester.pumpWidget(_dashApp(repo, locale: locale));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('admin-mobile-bottom-bar')), findsOneWidget);
+    const barFinder = ValueKey('admin-mobile-bottom-bar');
+    expect(find.byKey(barFinder), findsOneWidget);
     for (final label in labels) {
-      expect(find.descendant(of: find.byType(NavigationBar), matching: find.text(label)), findsOneWidget);
+      expect(find.descendant(of: find.byKey(barFinder), matching: find.text(label)), findsOneWidget);
     }
     for (final id in ['overview', 'liturgies', 'alerts', 'messages']) {
       final size = tester.getSize(find.byKey(ValueKey('bottom-nav-$id')));
@@ -118,7 +120,7 @@ Future<void> _testResponsiveVisibility(WidgetTester tester) async {
   tester.view.physicalSize = const Size(1366, 900);
   await tester.pumpWidget(_dashApp(repo, locale: const Locale('ar')));
   await tester.pumpAndSettle();
-  expect(find.byType(NavigationBar), findsNothing);
+  expect(find.byKey(const ValueKey('admin-mobile-bottom-bar')), findsNothing);
 }
 
 Future<void> _testUnreadBadgeLive(WidgetTester tester) async {
@@ -150,60 +152,81 @@ Future<void> _testUnreadBadgeLive(WidgetTester tester) async {
   expect(find.byKey(const ValueKey('bottom-nav-messages-badge')), findsNothing);
 }
 
+void _expectBottomBarSelection(WidgetTester tester, {String? selectedId}) {
+  for (final id in ['overview', 'liturgies', 'alerts', 'messages']) {
+    final data = tester.getSemantics(find.byKey(ValueKey('bottom-nav-$id'))).getSemanticsData();
+    expect(
+      data.flagsCollection.isSelected,
+      id == selectedId ? Tristate.isTrue : Tristate.isFalse,
+      reason: 'bottom-nav-$id selected mismatch (expected $selectedId)',
+    );
+  }
+}
+
+GoRouter _buildAdminRouter(AdminBackend repo) => GoRouter(
+  initialLocation: AppConfig.adminPath,
+  routes: [
+    GoRoute(
+      path: AppConfig.adminPath,
+      builder: (_, _) => AdminDashboard(
+        repo: repo,
+        uid: 'u1',
+        email: 'servant@church.org',
+        role: AdminRoles.editor,
+        onSignOut: () {},
+      ),
+    ),
+  ],
+);
+
 Future<void> _testNavAndUrlSync(WidgetTester tester) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
 
-  final repo = TestAdminBackend();
-  final router = GoRouter(
-    initialLocation: AppConfig.adminPath,
-    routes: [
-      GoRoute(
-        path: AppConfig.adminPath,
-        builder: (_, _) => AdminDashboard(
-          repo: repo,
-          uid: 'u1',
-          email: 'servant@church.org',
-          role: AdminRoles.editor,
-          onSignOut: () {},
-        ),
-      ),
-    ],
-  );
+  final router = _buildAdminRouter(TestAdminBackend());
   addTearDown(router.dispose);
 
-  await tester.pumpWidget(ProviderScope(
-    child: MaterialApp.router(
-      locale: const Locale('ar'),
-      supportedLocales: const [Locale('ar'), Locale('en')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      routerConfig: router,
-    ),
-  ));
-  await tester.pumpAndSettle();
+  final semantics = tester.ensureSemantics();
+  try {
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp.router(
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        routerConfig: router,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    _expectBottomBarSelection(tester, selectedId: 'overview');
 
-  await tester.tap(find.byKey(const ValueKey('bottom-nav-liturgies')));
-  await tester.pumpAndSettle();
-  expect(router.routerDelegate.currentConfiguration.uri.queryParameters['section'], 'liturgies');
-  expect(find.byType(CollectionListScreen), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('bottom-nav-liturgies')));
+    await tester.pumpAndSettle();
+    expect(router.routerDelegate.currentConfiguration.uri.queryParameters['section'], 'liturgies');
+    expect(find.byType(CollectionListScreen), findsOneWidget);
+    _expectBottomBarSelection(tester, selectedId: 'liturgies');
 
-  await tester.tap(find.byKey(const ValueKey('bottom-nav-messages')));
-  await tester.pumpAndSettle();
-  expect(router.routerDelegate.currentConfiguration.uri.queryParameters['section'], 'messages');
-  expect(find.byType(MessagesScreen), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('bottom-nav-messages')));
+    await tester.pumpAndSettle();
+    expect(router.routerDelegate.currentConfiguration.uri.queryParameters['section'], 'messages');
+    expect(find.byType(MessagesScreen), findsOneWidget);
+    _expectBottomBarSelection(tester, selectedId: 'messages');
 
-  // Navigate to non-top-4 section via URL: bottom bar stays visible without highlighting Overview.
-  router.go('${AppConfig.adminPath}?section=meetings');
-  await tester.pumpAndSettle();
-  final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-  expect(bar.indicatorColor, Colors.transparent);
+    // Non-top-4 section via URL: bottom bar stays visible and exposes NO selected destination.
+    router.go('${AppConfig.adminPath}?section=meetings');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('admin-mobile-bottom-bar')), findsOneWidget);
+    _expectBottomBarSelection(tester, selectedId: null);
 
-  // 1-tap return to Overview from non-top-4 section.
-  await tester.tap(find.byKey(const ValueKey('bottom-nav-overview')));
-  await tester.pumpAndSettle();
-  expect(router.routerDelegate.currentConfiguration.uri.queryParameters['section'], isNull);
-  expect(find.byType(OverviewScreen), findsOneWidget);
+    // 1-tap return to Overview from non-top-4 section restores Overview selected semantics.
+    await tester.tap(find.byKey(const ValueKey('bottom-nav-overview')));
+    await tester.pumpAndSettle();
+    expect(router.routerDelegate.currentConfiguration.uri.queryParameters['section'], isNull);
+    expect(find.byType(OverviewScreen), findsOneWidget);
+    _expectBottomBarSelection(tester, selectedId: 'overview');
+  } finally {
+    semantics.dispose();
+  }
 }
 
 Future<void> _testUnsavedAndKeyboard(WidgetTester tester) async {
@@ -216,14 +239,14 @@ Future<void> _testUnsavedAndKeyboard(WidgetTester tester) async {
   });
   await tester.pumpWidget(_dashApp(repo, initial: 'banner'));
   await tester.pumpAndSettle();
-  expect(find.byType(NavigationBar), findsOneWidget);
+  expect(find.byKey(const ValueKey('admin-mobile-bottom-bar')), findsOneWidget);
 
   // Edit banner field -> UnsavedBar appears and mobile bottom bar hides.
   await tester.enterText(find.byType(TextFormField).first, 'إعلان محدث');
   await tester.pumpAndSettle();
   expect(find.byType(UnsavedBar), findsOneWidget);
   expect(find.byKey(const ValueKey('unsaved-bar')), findsOneWidget);
-  expect(find.byType(NavigationBar), findsNothing);
+  expect(find.byKey(const ValueKey('admin-mobile-bottom-bar')), findsNothing);
 
   // Attempting to leave via drawer still triggers UnsavedGuard discard confirmation.
   tester.state<ScaffoldState>(find.byType(Scaffold).first).openDrawer();
@@ -242,12 +265,12 @@ Future<void> _testUnsavedAndKeyboard(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const ValueKey('discard-confirm')));
   await tester.pumpAndSettle();
-  expect(find.byType(NavigationBar), findsOneWidget);
+  expect(find.byKey(const ValueKey('admin-mobile-bottom-bar')), findsOneWidget);
 
   // Soft keyboard open -> mobile bottom bar hides.
   tester.view.viewInsets = const FakeViewPadding(bottom: 300);
   await tester.pumpAndSettle();
-  expect(find.byType(NavigationBar), findsNothing);
+  expect(find.byKey(const ValueKey('admin-mobile-bottom-bar')), findsNothing);
 }
 
 Future<void> _testDesktopSearch(WidgetTester tester) async {
@@ -343,7 +366,7 @@ Future<void> _testNarrowScaling(WidgetTester tester) async {
   for (final locale in [const Locale('ar'), const Locale('en')]) {
     await tester.pumpWidget(_dashApp(repo, locale: locale));
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byKey(const ValueKey('admin-mobile-bottom-bar')), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     tester.state<ScaffoldState>(find.byType(Scaffold).first).openDrawer();
