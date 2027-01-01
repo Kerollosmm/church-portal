@@ -399,6 +399,8 @@ void main() {
       expect(seasonData['replaceDates'], ['2028-01-06']);
       await tester.tap(find.byType(CloseButton));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+      await tester.pumpAndSettle();
 
       // Alerts: forces visible:false & active:false.
       final alertBackend = _FakeDuplicateBackend({
@@ -416,6 +418,8 @@ void main() {
       expect(alertData['active'], isFalse);
       await tester.tap(find.byType(CloseButton));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+      await tester.pumpAndSettle();
 
       // Meetings: forces visible:false.
       final meetingBackend = _FakeDuplicateBackend({
@@ -431,6 +435,8 @@ void main() {
       expect(meetingData['nameAr'], 'اجتماع (نسخة)');
       expect(meetingData['visible'], isFalse);
       await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
       await tester.pumpAndSettle();
 
       // Entries inside categories: duplicateEntry-e1 creates a hidden entry in 'entries'

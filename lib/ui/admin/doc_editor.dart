@@ -460,6 +460,22 @@ class DocEditorState extends State<DocEditor> {
 
   bool get isNew => widget.data == null;
 
+  bool get _hasUnpersistedPrefilledDraft => isNew && !_persisted && widget.newDefaults.isNotEmpty;
+
+  /// Whether the editor holds unsaved work (local edits or an unpersisted
+  /// prefilled/duplicated draft) that requires discard confirmation.
+  bool get hasUnsavedWork => _dirty || _hasUnpersistedPrefilledDraft;
+
+  /// Whether the sticky bottom [UnsavedBar] should be visible (any unsaved
+  /// work, or a pushed brand-new creation form).
+  bool get showBottomBar => hasUnsavedWork || (isNew && !_persisted && widget.popOnSave);
+
+  String _bottomBarMessage(BuildContext context) {
+    if (_dirty) return context.tr('unsavedBarText');
+    if (_hasUnpersistedPrefilledDraft) return context.tr('unsavedDraftBarText');
+    return context.tr('newItemBarText');
+  }
+
   /// Unsaved local edits (the church-info screen asks before reloading).
   bool get dirty => _dirty;
   bool get saving => _saving;
@@ -2376,7 +2392,7 @@ class DocEditorState extends State<DocEditor> {
     final ctrl = messenger.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        margin: EdgeInsets.fromLTRB(16, 0, 16, _dirty ? 80 : 16),
+        margin: EdgeInsets.fromLTRB(16, 0, 16, showBottomBar ? 80 : 16),
         content: Text(message),
         duration: const Duration(seconds: 6),
         persist: false,
@@ -4112,7 +4128,7 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Future<bool> _confirmDiscard() async {
-    if (!_dirty) return true;
+    if (!hasUnsavedWork) return true;
     return confirmDiscardChanges(context);
   }
 
@@ -6773,7 +6789,7 @@ class DocEditorState extends State<DocEditor> {
     final busy = _saving || _reverting;
     final actionLocked = busy || _actionGuard.isBusy;
     return UnsavedGuard(
-      dirty: _dirty,
+      dirty: hasUnsavedWork,
       handlePop: widget.popOnSave,
       onBrowserBackDiscard: widget.popOnSave ? null : _resetToInitial,
       onConfirmedDiscard: _clearCurrentDraft,
@@ -6804,9 +6820,10 @@ class DocEditorState extends State<DocEditor> {
                 ],
               ),
         bottomNavigationBar: UnsavedBar(
-          dirty: _dirty || (isNew && widget.newDefaults.isNotEmpty),
+          dirty: showBottomBar,
           saving: busy,
           disabled: _actionGuard.isBusy,
+          message: _bottomBarMessage(context),
           onSave: save,
           onCancel: _handleCancel,
         ),

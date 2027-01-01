@@ -616,6 +616,8 @@ const Map<String, List<String>> adminStrings = {
   'keepEditing': ['متابعة التعديل', 'Keep editing'],
   'discard': ['تجاهل', 'Discard'],
   'unsavedBarText': ['توجد تعديلات غير محفوظة', 'Unsaved changes'],
+  'unsavedDraftBarText': ['مسودة غير محفوظة', 'Unsaved draft'],
+  'newItemBarText': ['عنصر جديد', 'New item'],
   'saveChanges': ['حفظ التغييرات', 'Save changes'],
   'addRow': ['إضافة صف', 'Add row'],
   'remove': ['إزالة', 'Remove'],
