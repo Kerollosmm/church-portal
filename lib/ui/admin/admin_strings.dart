@@ -1289,6 +1289,7 @@ const Map<String, List<String>> adminStrings = {
     'تم نسخ النص بالكامل لأن الرسالة تتجاوز حد رابط واتساب — الصقها في واتساب مباشرة',
     'Full text copied (exceeded WhatsApp link length) — paste directly in WhatsApp',
   ],
+  'replyViaWhatsapp': ['رد عبر واتساب', 'Reply via WhatsApp'],
   'waLaunchBlockedCopied': [
     'تعذر فتح واتساب تلقائيًا — تم نسخ الرسالة بالكامل، الصقها في واتساب مباشرة.',
     'Could not open WhatsApp automatically — full message copied, paste it directly in WhatsApp.',
@@ -1296,6 +1297,10 @@ const Map<String, List<String>> adminStrings = {
   'waLaunchBlockedCopyFailed': [
     'تعذر فتح واتساب والنسخ التلقائي — حدّد النص أدناه وانسخه يدويًا.',
     'Could not open WhatsApp or copy automatically — select and copy the text below manually.',
+  ],
+  'waReplyLaunchCopyFailed': [
+    'تعذر فتح واتساب والنسخ التلقائي — يرجى المحاولة مرة أخرى.',
+    'Could not open WhatsApp or copy the reply automatically — please try again.',
   ],
   'waWebLaunchedCopied': [
     'تم فتح واتساب — ونسخنا الرسالة احتياطيًا لو حجب المتصفح النافذة، يمكنك لصقها مباشرة.',
