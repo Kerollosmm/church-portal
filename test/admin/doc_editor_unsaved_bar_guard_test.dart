@@ -41,8 +41,12 @@ void main() {
       _testUnsavedBarAllCopyStatesNarrowReflow,
     );
     testWidgets(
-      'partial first-save failure on prefilled document keeps Save/Cancel bar visible, guards exit, and retries uncommitted blocks',
-      _testPartialFirstSaveKeepsBottomBarAndRetriesBlocks,
+      'partial first-save failure on pushed prefilled form keeps Save/Cancel bar visible, guards exit, and retries blocks',
+      _testPartialFirstSavePushedForm,
+    );
+    testWidgets(
+      'partial first-save failure on embedded prefilled form keeps Save/Cancel bar visible until blocks retry succeeds',
+      _testPartialFirstSaveEmbeddedForm,
     );
   });
 }
@@ -285,19 +289,18 @@ Future<void> _testUnsavedBarAllCopyStatesNarrowReflow(WidgetTester tester) async
   }
 }
 
-Future<void> _testPartialFirstSaveKeepsBottomBarAndRetriesBlocks(WidgetTester tester) async {
-  final fields = [
-    FieldDef('title', 'العنوان', 'Title', FieldType.text),
-    FieldDef(
-      'blocks',
-      'الفقرات',
-      'Blocks',
-      FieldType.objectList,
-      subFields: [FieldDef('label', 'الاسم', 'Label', FieldType.text)],
-    ),
-  ];
+List<FieldDef> _partialSaveFields() => [
+      FieldDef('title', 'العنوان', 'Title', FieldType.text),
+      FieldDef(
+        'blocks',
+        'الفقرات',
+        'Blocks',
+        FieldType.objectList,
+        subFields: [FieldDef('label', 'الاسم', 'Label', FieldType.text)],
+      ),
+    ];
 
-  // 1. Pushed prefilled/duplicated form (popOnSave: true): base commits, blocks chunk throws.
+Future<void> _testPartialFirstSavePushedForm(WidgetTester tester) async {
   var failBlocks = true;
   final committedChunks = <Map<String, dynamic>>[];
   await _pushEditor(
@@ -305,7 +308,7 @@ Future<void> _testPartialFirstSaveKeepsBottomBarAndRetriesBlocks(WidgetTester te
     locale: const Locale('en'),
     buildEditor: () => DocEditor(
       title: 'Copy of Page',
-      fields: fields,
+      fields: _partialSaveFields(),
       popOnSave: true,
       newDefaults: const {
         'title': 'Copy of Page',
@@ -330,7 +333,6 @@ Future<void> _testPartialFirstSaveKeepsBottomBarAndRetriesBlocks(WidgetTester te
   await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
   await tester.pumpAndSettle();
 
-  // Chunk 0 succeeded, chunk 1 failed; bottom bar & discard guard must remain active.
   expect(committedChunks, hasLength(1));
   expect(committedChunks.single.containsKey('blocks'), isFalse);
   final pushedState = tester.state<DocEditorState>(find.byType(DocEditor));
@@ -341,14 +343,12 @@ Future<void> _testPartialFirstSaveKeepsBottomBarAndRetriesBlocks(WidgetTester te
   expect(find.byKey(const ValueKey('unsaved-bar-cancel')), findsOneWidget);
   expect(find.text(adminStrings['unsavedDraftBarText']![1]), findsOneWidget);
 
-  // Attempting to leave still prompts discard confirmation.
   tester.state<NavigatorState>(find.byType(Navigator)).maybePop();
   await tester.pumpAndSettle();
   expect(find.byKey(const ValueKey('discard-keep')), findsOneWidget);
   await tester.tap(find.byKey(const ValueKey('discard-keep')));
   await tester.pumpAndSettle();
 
-  // Retry Save without editing: must send the failed blocks chunk and pop when complete.
   failBlocks = false;
   await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
   await tester.pumpAndSettle();
@@ -358,14 +358,15 @@ Future<void> _testPartialFirstSaveKeepsBottomBarAndRetriesBlocks(WidgetTester te
     {'label': 'Block 1'},
   ]);
   expect(find.byType(DocEditor), findsNothing);
+}
 
-  // 2. Embedded prefilled form (popOnSave: false): bar stays visible until retry completes, then hides.
-  failBlocks = true;
+Future<void> _testPartialFirstSaveEmbeddedForm(WidgetTester tester) async {
+  var failBlocks = true;
   final embeddedChunks = <Map<String, dynamic>>[];
   await tester.pumpWidget(adminTestApp(
     DocEditor(
       title: 'Embedded Draft',
-      fields: fields,
+      fields: _partialSaveFields(),
       popOnSave: false,
       newDefaults: const {
         'title': 'Embedded Draft',
@@ -407,4 +408,3 @@ Future<void> _testPartialFirstSaveKeepsBottomBarAndRetriesBlocks(WidgetTester te
   expect(embeddedState.showBottomBar, isFalse);
   expect(find.byKey(const ValueKey('unsaved-bar')), findsNothing);
 }
-
