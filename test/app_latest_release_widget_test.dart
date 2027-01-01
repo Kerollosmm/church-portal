@@ -1,12 +1,16 @@
 import 'dart:async';
 
+import 'package:church_portal/core/connectivity_env.dart';
+import 'package:church_portal/core/deferred_chunk_loader.dart';
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/app_update.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/state/app_release_fetch_web.dart' as app_release_web;
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/advanced_owner_screen.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
@@ -275,6 +279,58 @@ void _registerSectionTests() {
       'preserves explicit onDownload override without opening default install guide',
       _testSectionExplicitOnDownloadOverride,
     );
+    testWidgets(
+      'Retry on online DeferredLoadException triggers page reload without invalidating provider',
+      _testSectionRetryForceReloadsOnOnlineDeferredError,
+    );
+    testWidgets(
+      'Retry falls back to provider invalidation when forceReload returns false, offline, or non-deferred error',
+      _testSectionRetryFallbacks,
+    );
+  });
+
+  group('app_release_fetch_web deferred chunk recovery', () {
+    test('triggers stale-chunk reload, reports to Sentry, and rethrows on reload-triggered and reload-suppressed failures',
+        () async {
+      final captured = <(Object, Map<String, String>)>[];
+      final reloadCalls = <Object>[];
+      ErrorReporting.debugSink = (err, _, tags) => captured.add((err, tags));
+      addTearDown(() {
+        ErrorReporting.debugSink = null;
+        debugLoadHeadlessDeferredChunkOverride = null;
+        debugReloadHeadlessDeferredChunkOverride = null;
+      });
+
+      final staleErr = DeferredLoadException('part main.dart.js_12.part.js not loaded');
+      debugLoadHeadlessDeferredChunkOverride = (section, _) async {
+        expect(section, 'app_release');
+        throw staleErr;
+      };
+      debugReloadHeadlessDeferredChunkOverride = (e) {
+        reloadCalls.add(e);
+        return true;
+      };
+
+      await expectLater(app_release_web.fetchLatestAppRelease(), throwsA(same(staleErr)));
+      expect(reloadCalls, [same(staleErr)]);
+      expect(captured, hasLength(1));
+      expect(captured.single.$2['section'], 'app_release');
+      expect(captured.single.$2['source'], 'deferred_chunk_reload');
+
+      // Reload suppressed (e.g. offline or reload budget spent) -> source: deferred_chunk + rethrow.
+      captured.clear();
+      reloadCalls.clear();
+      debugReloadHeadlessDeferredChunkOverride = (e) {
+        reloadCalls.add(e);
+        return false;
+      };
+
+      await expectLater(app_release_web.fetchLatestAppRelease(), throwsA(same(staleErr)));
+      expect(reloadCalls, [same(staleErr)]);
+      expect(captured, hasLength(1));
+      expect(captured.single.$2['section'], 'app_release');
+      expect(captured.single.$2['source'], 'deferred_chunk');
+    });
   });
 }
 
@@ -682,6 +738,140 @@ Future<void> _testSectionExplicitOnDownloadOverride(WidgetTester tester) async {
   expect(overridden, [manifest.apks['arm64-v8a']!.url]);
   expect(launched, isEmpty);
   expect(find.text('دليل تثبيت تطبيق الكنيسة (APK)'), findsNothing);
+}
+
+class _FixedConnectivityEnv extends ConnectivityEnv {
+  @override
+  final bool isOnline;
+
+  const _FixedConnectivityEnv(this.isOnline);
+
+  @override
+  Future<bool> checkOnline() async => isOnline;
+
+  @override
+  Stream<bool> get onOnlineChanged => const Stream<bool>.empty();
+}
+
+Future<void> _testSectionRetryForceReloadsOnOnlineDeferredError(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  var fetchCalls = 0;
+  var forceReloadCalls = 0;
+  debugForceAppReleasePageReload = () {
+    forceReloadCalls++;
+    return true;
+  };
+  addTearDown(() {
+    tester.view.reset();
+    debugForceAppReleasePageReload = null;
+  });
+
+  await tester.pumpWidget(ProviderScope(
+    overrides: [
+      connectivityEnvProvider.overrideWithValue(const _FixedConnectivityEnv(true)),
+      installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+      appReleaseLoaderProvider.overrideWithValue(() async {
+        fetchCalls++;
+        throw DeferredLoadException('part main.dart.js_12.part.js not loaded');
+      }),
+    ],
+    child: _app(const AppLatestReleaseSection(isWebOverride: true)),
+  ));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('app-release-error')), findsOneWidget);
+  expect(fetchCalls, 1);
+
+  await tester.tap(find.text('إعادة المحاولة'));
+  await tester.pumpAndSettle();
+  expect(forceReloadCalls, 1);
+  expect(fetchCalls, 1);
+}
+
+Future<void> _testSectionRetryFallbacks(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(() {
+    tester.view.reset();
+    debugForceAppReleasePageReload = null;
+  });
+
+  // 1) Online DeferredLoadException where forceReload returns false -> invalidates provider.
+  var fetchCalls = 0;
+  var forceReloadCalls = 0;
+  debugForceAppReleasePageReload = () {
+    forceReloadCalls++;
+    return false;
+  };
+  await tester.pumpWidget(ProviderScope(
+    key: UniqueKey(),
+    overrides: [
+      connectivityEnvProvider.overrideWithValue(const _FixedConnectivityEnv(true)),
+      installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+      appReleaseLoaderProvider.overrideWithValue(() async {
+        fetchCalls++;
+        if (fetchCalls == 1) throw DeferredLoadException('part not loaded');
+        return _testManifest();
+      }),
+    ],
+    child: _app(const AppLatestReleaseSection(isWebOverride: true)),
+  ));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('إعادة المحاولة'));
+  await tester.pumpAndSettle();
+  expect(forceReloadCalls, 1);
+  expect(fetchCalls, 2);
+  expect(find.byKey(const ValueKey('app-release-card')), findsOneWidget);
+
+  // 2) Offline DeferredLoadException -> skips forceReload and invalidates provider.
+  fetchCalls = 0;
+  forceReloadCalls = 0;
+  debugForceAppReleasePageReload = () {
+    forceReloadCalls++;
+    return true;
+  };
+  await tester.pumpWidget(ProviderScope(
+    key: UniqueKey(),
+    overrides: [
+      connectivityEnvProvider.overrideWithValue(const _FixedConnectivityEnv(false)),
+      installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+      appReleaseLoaderProvider.overrideWithValue(() async {
+        fetchCalls++;
+        if (fetchCalls == 1) throw DeferredLoadException('Failed to fetch');
+        return _testManifest();
+      }),
+    ],
+    child: _app(const AppLatestReleaseSection(isWebOverride: true)),
+  ));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('إعادة المحاولة'));
+  await tester.pumpAndSettle();
+  expect(forceReloadCalls, 0);
+  expect(fetchCalls, 2);
+  expect(find.byKey(const ValueKey('app-release-card')), findsOneWidget);
+
+  // 3) Online non-deferred error -> skips forceReload and invalidates provider.
+  fetchCalls = 0;
+  forceReloadCalls = 0;
+  await tester.pumpWidget(ProviderScope(
+    key: UniqueKey(),
+    overrides: [
+      connectivityEnvProvider.overrideWithValue(const _FixedConnectivityEnv(true)),
+      installSettingsProvider.overrideWithValue(const InstallSettings(enabled: true)),
+      appReleaseLoaderProvider.overrideWithValue(() async {
+        fetchCalls++;
+        if (fetchCalls == 1) throw Exception('HTTP 503');
+        return _testManifest();
+      }),
+    ],
+    child: _app(const AppLatestReleaseSection(isWebOverride: true)),
+  ));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('إعادة المحاولة'));
+  await tester.pumpAndSettle();
+  expect(forceReloadCalls, 0);
+  expect(fetchCalls, 2);
+  expect(find.byKey(const ValueKey('app-release-card')), findsOneWidget);
 }
 
 Widget _buildHomeApp({bool? isWebOverride, bool failOnFetch = false, InstallEnv? installEnv}) {

@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/deferred_chunk_policy.dart' show shouldForceReloadOnDeferredRetry;
+import '../../core/deferred_chunk_reload.dart' show forceReloadStaleDeferredChunk;
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../domain/app_update.dart';
@@ -25,6 +27,10 @@ const Map<String, List<String>> _appReleaseSectionStrings = {
     'Download the latest Android version directly from the church portal.',
   ],
 };
+
+/// Test seam overriding [forceReloadStaleDeferredChunk] on VM widget tests.
+@visibleForTesting
+bool Function()? debugForceAppReleasePageReload;
 
 /// Public website app-download / latest-release section.
 /// Shown only on mobile web (`kIsWeb` and width `< 600`), and hidden when
@@ -81,6 +87,17 @@ class AppLatestReleaseSection extends ConsumerWidget {
     );
   }
 
+  void _handleRetry(WidgetRef ref, AsyncValue<UpdateManifest> releaseAsync) {
+    if (releaseAsync.hasError) {
+      final online = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
+      if (shouldForceReloadOnDeferredRetry(releaseAsync.error!, isOnline: online)) {
+        final forceReload = debugForceAppReleasePageReload ?? forceReloadStaleDeferredChunk;
+        if (forceReload()) return;
+      }
+    }
+    ref.invalidate(appReleaseManifestProvider);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     registerStrings(_appReleaseSectionStrings);
@@ -117,7 +134,7 @@ class AppLatestReleaseSection extends ConsumerWidget {
             showTitle: false,
             onDownload: onDownload ??
                 (resolvedUrl) => _handleDefaultDownload(context, releaseAsync.value, resolvedUrl),
-            onRetry: () => ref.invalidate(appReleaseManifestProvider),
+            onRetry: () => _handleRetry(ref, releaseAsync),
           ),
         ],
       ),
