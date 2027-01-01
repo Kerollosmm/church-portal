@@ -68,8 +68,11 @@ class ChurchMap extends ConsumerWidget {
 
   Widget _fallback(BuildContext context) {
     final poster = context.pal.poster;
-    return InkWell(
+    return FocusRingInkWell(
+      inkWellKey: const Key('mapEmbedFallback'),
       onTap: () => openUrl(mapsSearchUrl(settings)),
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(kPosterRadius)),
+      focusBorderColor: context.pal.primary,
       child: Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(

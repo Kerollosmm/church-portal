@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
+import '../../domain/bidi.dart' show formatWesternBidi, isolateWesternNumeralsInText;
 import '../../domain/coptic_calendar.dart';
 import '../../domain/time_format.dart' show formatDate, fullMonthNamesEn, monthNamesAr;
 import '../widgets/poster_system.dart' show FocusRingInkWell, PosterSurfaceCard, PosterSurfaceVariant;
@@ -92,7 +93,7 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
       ),
       Flexible(
         child: Text(
-          '${_num(year)}$suffix',
+          '${widget.isAr ? formatWesternBidi(_num(year)) : _num(year)}$suffix',
           key: const Key('datePickerYearLabel'),
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pal.ink),
@@ -210,8 +211,14 @@ class _ReadingsDatePickerDialogState extends State<ReadingsDatePickerDialog> {
             variant: PosterSurfaceVariant.parchment,
             radius: 10,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Text('${_coptic.format(arabic: isAr)}  •  ${formatDate(_selected, arabic: isAr)}',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: pal.ink, height: 1.45)),
+            child: Text(
+              isolateWesternNumeralsInText(
+                '${_coptic.format(arabic: isAr)}  •  ${formatDate(_selected, arabic: isAr)}',
+                isRtl: isAr,
+              ),
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: pal.ink, height: 1.45),
+            ),
           ),
           const SizedBox(height: 12),
           Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [

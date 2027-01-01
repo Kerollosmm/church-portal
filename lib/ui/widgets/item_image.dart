@@ -16,6 +16,7 @@ import '../../domain/media.dart';
 import '../../state/providers.dart';
 import 'deferred_action.dart';
 import 'image_viewer_dialog.dart' deferred as viewer;
+import 'poster_system.dart' show FocusRingInkWell;
 
 typedef MediaLoader = Future<Uint8List?> Function(String mediaId);
 typedef UrlMediaLoader = Future<Uint8List?> Function(String url);
@@ -604,11 +605,11 @@ class _EnlargeableImageState extends State<EnlargeableImage> {
       hint: context.tr('enlargeImage'),
       child: Material(
         type: MaterialType.transparency,
-        child: InkWell(
-          key: const Key('itemImageTap'),
-          customBorder: widget.circle
-              ? const CircleBorder()
-              : RoundedRectangleBorder(borderRadius: BorderRadius.circular(widget.radius)),
+        child: FocusRingInkWell(
+          inkWellKey: const Key('itemImageTap'),
+          customBorder: widget.circle ? const CircleBorder() : null,
+          borderRadius: widget.circle ? null : BorderRadius.circular(widget.radius),
+          focusBorderColor: context.pal.primary,
           onTap: widget.onTap ??
               () => showImageViewer(context, widget.image, loader: widget.loader, label: widget.label),
           child: child,

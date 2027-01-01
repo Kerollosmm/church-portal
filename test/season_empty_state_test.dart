@@ -127,7 +127,7 @@ void main() {
       await pumpSeasonal(tester, now, [ended, nayrouz, kiahk, nativityFast]);
       expect(find.byKey(const Key('noCurrentSeasons')), findsOneWidget);
       expect(find.text('لا توجد مواسم حالية'), findsOneWidget);
-      expect(find.text('الموسم القادم: صوم الميلاد — يبدأ 25 نوفمبر'), findsOneWidget);
+      expect(find.text('الموسم القادم: صوم الميلاد — يبدأ \u206625\u2069 نوفمبر'), findsOneWidget);
       expect(find.text('لا يوجد محتوى هنا حاليًا'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -135,7 +135,7 @@ void main() {
     testWidgets('EN: empty state + next season line', (tester) async {
       await pumpSeasonal(tester, now, [ended, nayrouz, kiahk, nativityFast], locale: const Locale('en'));
       expect(find.text('No current seasons'), findsOneWidget);
-      expect(find.text('Next season: Nativity Fast — starts 25 Nov'), findsOneWidget);
+      expect(find.text('Next season: Nativity Fast — starts \u206625\u2069 Nov'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -161,14 +161,14 @@ void main() {
 
     testWidgets('a next season in another year carries its year', (tester) async {
       await pumpSeasonal(tester, now, [ended, greatLent]);
-      expect(find.text('الموسم القادم: الصوم الكبير — يبدأ 15 فبراير 2027'), findsOneWidget);
+      expect(find.text('الموسم القادم: الصوم الكبير — يبدأ \u206615\u2069 فبراير \u20662027\u2069'), findsOneWidget);
     });
 
     testWidgets('an upcoming season with services renders above the compact notice (ADR-173)', (tester) async {
       await pumpSeasonal(tester, now, [ended, nativityFast],
           lits: [lit('nf1', date: cairo(2026, 11, 26), seasonKey: 'nativity_fast')]);
       expect(find.text('لا توجد مواسم حالية'), findsOneWidget);
-      expect(find.text('الموسم القادم: صوم الميلاد — يبدأ 25 نوفمبر'), findsOneWidget);
+      expect(find.text('الموسم القادم: صوم الميلاد — يبدأ \u206625\u2069 نوفمبر'), findsOneWidget);
       expect(find.text('صوم الميلاد'), findsWidgets);
       expect(find.text('خدمة nf1'), findsOneWidget);
       final notice = tester.getTopLeft(find.byKey(const Key('noCurrentSeasons'))).dy;

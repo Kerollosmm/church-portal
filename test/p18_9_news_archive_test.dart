@@ -12,6 +12,7 @@ import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/news_archive_service.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/bidi.dart' show isolateWesternNumeralsInText;
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/image_style.dart';
 import 'package:church_portal/domain/models.dart';
@@ -710,7 +711,7 @@ void _registerPosterCardAndBidiTests(DateTime now) {
         await tester.pumpWidget(_wrapPage(repo: repo, now: now, locale: locale, child: const NewsPage()));
         await tester.pumpAndSettle();
 
-        final expectedDate = formatDate(dec24, arabic: isAr);
+        final expectedDate = isolateWesternNumeralsInText(formatDate(dec24, arabic: isAr), isRtl: isAr);
         final noImgCard = find.byKey(const Key('newsCard-no-img'));
         final avatarCard = find.byKey(const Key('newsCard-with-avatar'));
         final noDateCard = find.byKey(const Key('newsCard-no-date'));
@@ -738,7 +739,7 @@ void _registerPosterCardAndBidiTests(DateTime now) {
           'ctaMinTarget': ctaSize.width >= 48 && ctaSize.height >= 48,
         }, {
           'dateTexts': [expectedDate],
-          'hasLriOrPdi': false,
+          'hasLriOrPdi': isAr,
           'noDateHasYear': false,
           'hasCampaignIcon': true,
           'placeholderIsBareIcon': true,

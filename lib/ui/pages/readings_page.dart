@@ -1755,6 +1755,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                         widthFactor: 1.0,
                         child: Text(
                           '$scalePercent%',
+                          textDirection: TextDirection.ltr,
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w700,

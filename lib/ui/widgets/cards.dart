@@ -323,8 +323,11 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
         ExcludeSemantics(child: Icon(_icon, size: 16, color: pal.primary)),
         Flexible(
-          child: Text(timeText, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: pal.primary, fontWeight: FontWeight.w800, fontSize: 13)),
+          child: Text(
+            timeText,
+            softWrap: true,
+            style: TextStyle(color: pal.primary, fontWeight: FontWeight.w800, fontSize: 13, height: 1.35),
+          ),
         ),
       ]),
     );
@@ -396,7 +399,11 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
         statusPill(context.tr('notHeldOn', {'d': widget.notHeldOn}), const Key('notHeldOn'), maxLines: null),
       if (l.seasonKey == null && isWeekly && l.validUntil != null &&
           isWithinValidityDates(l.validFrom, l.validUntil, CairoTime.fromInstant(cairoDate)))
-        statusPill(context.tr('validUntilPill', {'d': formatDate(CairoTime.calendarDate(l.validUntil!), arabic: context.isAr)}),
+        statusPill(
+            context.tr('validUntilPill', {
+              'd': formatDate(CairoTime.calendarDate(l.validUntil!), arabic: context.isAr)
+                  .replaceAllMapped(RegExp(r'[0-9٠-٩۰-۹]+'), (m) => formatWesternBidi(m[0]!)),
+            }),
             ValueKey('validUntilPill-${l.id}'), icon: Icons.date_range_outlined),
     ];
     final meta = Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
@@ -1274,8 +1281,15 @@ String? cardDetailPath(DetailKind kind, String id, ItemDetails details, {bool ha
 class DetailTapArea extends StatelessWidget {
   final String? path;
   final VoidCallback? onLongPress;
+  final BorderRadius borderRadius;
   final Widget child;
-  const DetailTapArea({super.key, required this.path, this.onLongPress, required this.child});
+  const DetailTapArea({
+    super.key,
+    required this.path,
+    this.onLongPress,
+    this.borderRadius = const BorderRadius.all(Radius.circular(kPosterRadius)),
+    required this.child,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1285,12 +1299,14 @@ class DetailTapArea extends StatelessWidget {
     final primary = context.pal.primary;
     final ink = Material(
       type: MaterialType.transparency,
-      child: InkWell(
+      child: FocusRingInkWell(
         excludeFromSemantics: true,
         canRequestFocus: p != null,
         onTap: p == null ? null : () => context.go(p),
         onLongPress: lp,
         onSecondaryTap: lp,
+        borderRadius: borderRadius,
+        focusBorderColor: primary,
         splashColor: primary.withValues(alpha: 0.12),
         highlightColor: primary.withValues(alpha: 0.06),
         hoverColor: primary.withValues(alpha: 0.04),
