@@ -1,6 +1,7 @@
 import '../../core/l10n.dart';
 import 'admin_bulk_strings.dart';
 import 'admin_nav_strings.dart';
+import 'admin_schedule_filters.dart';
 import 'admin_season_strings.dart';
 import 'admin_settings_strings.dart';
 import 'admin_visibility_strings.dart';
@@ -1514,6 +1515,7 @@ const Map<String, List<String>> adminStrings = {
   ...adminNavStrings,
   ...adminSettingsStrings,
   ...adminVisibilityStrings,
+  ...adminScheduleFilterStrings,
 };
 
 /// Idempotently registers [adminStrings] in the runtime localization table.
