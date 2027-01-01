@@ -387,6 +387,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Widget _buildResultTile(BuildContext context, SearchResult r) {
+    final largeText = MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.5;
     final title = isolateWesternNumeralsInText(context.pick(r.titleAr, r.titleEn), isRtl: context.isAr);
     final sub = isolateWesternNumeralsInText(context.pick(r.subtitleAr, r.subtitleEn).trim(), isRtl: context.isAr);
     final snippet = isolateWesternNumeralsInText(context.pick(r.matchSnippetAr, r.matchSnippetEn).trim(), isRtl: context.isAr);
@@ -403,9 +404,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               child: Text(
                 snippet,
                 key: ValueKey('search-snippet-${r.kind.name}-${r.id}'),
-                maxLines: 1,
+                maxLines: largeText ? 3 : 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: context.pal.muted),
+                style: TextStyle(fontSize: 13, height: 1.35, fontStyle: FontStyle.italic, color: context.pal.muted),
               ),
             ),
         ],
@@ -423,7 +424,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
           title: Text(
             title,
-            maxLines: 2,
+            maxLines: largeText ? 3 : 2,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
