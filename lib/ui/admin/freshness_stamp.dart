@@ -15,6 +15,7 @@ class AdminFreshnessStamp extends StatelessWidget {
   final DateTime? nowCairo;
   final bool sectionLevel;
   final double fontSize;
+  final bool showStaleBadge;
 
   const AdminFreshnessStamp({
     super.key,
@@ -23,6 +24,7 @@ class AdminFreshnessStamp extends StatelessWidget {
     this.nowCairo,
     this.sectionLevel = false,
     this.fontSize = 11,
+    this.showStaleBadge = true,
   });
 
   @override
@@ -35,7 +37,7 @@ class AdminFreshnessStamp extends StatelessWidget {
       runSpacing: 4,
       children: [
         Text(label, style: TextStyle(fontSize: fontSize, color: context.pal.muted)),
-        if (freshness == AdminFreshness.stale)
+        if (showStaleBadge && freshness == AdminFreshness.stale)
           Container(
             key: const ValueKey('stale-stamp-badge'),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),

@@ -27,6 +27,13 @@ import '../../domain/schedule.dart' show isSeasonAnnounced;
 import '../../domain/site_search.dart' show normalizeSearchText;
 import 'admin_action_guard.dart';
 import 'admin_schedule_boundaries.dart';
+import 'admin_schedule_filters.dart';
+export 'admin_schedule_filters.dart'
+    show
+        LiturgyScheduleFilter,
+        MeetingStageGroupFilter,
+        ScheduleViewMode,
+        kAdminCompactTableBreakpoint;
 import 'admin_schema.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
@@ -39,6 +46,7 @@ import 'doc_editor.dart';
 import 'freshness_stamp.dart';
 import 'pending_delete.dart';
 import 'responsive_layout.dart';
+import 'schedule_compact_table.dart';
 import 'schedule_date_preview.dart';
 import 'season_behavior_panel.dart'
     show
@@ -112,13 +120,15 @@ bool _matchesQuery(AdminDoc d, String normalizedQuery) =>
     searchableText(d.data).contains(normalizedQuery) ||
     normalizeSearchText(d.id).contains(normalizedQuery);
 
-/// Docs that match the screen filter, the list filter, optional priest status filter, and the search text.
+/// Docs that match the screen filter, the list filter, optional domain filters, and the search text.
 List<AdminDoc> filterAdminDocs(
   CollectionDef def,
   List<AdminDoc> docs, {
   String query = '',
   ListFilter filter = ListFilter.all,
   PriestStatusFilter statusFilter = PriestStatusFilter.all,
+  LiturgyScheduleFilter liturgyFilter = LiturgyScheduleFilter.all,
+  MeetingStageGroupFilter meetingStageFilter = MeetingStageGroupFilter.all,
   bool filterSoftDeleted = true,
 }) {
   final q = normalizeSearchText(query);
@@ -126,6 +136,8 @@ List<AdminDoc> filterAdminDocs(
     for (final d in docs)
       if (def.matches(d.data) &&
           _passesPriestStatus(def, d.data, statusFilter) &&
+          (def.name != 'liturgies' || matchesLiturgyScheduleFilter(d.data, liturgyFilter)) &&
+          (def.name != 'meetings' || matchesMeetingStageGroupFilter(d.data, meetingStageFilter)) &&
           _passesListFilter(filter, d.data, filterSoftDeleted: filterSoftDeleted) &&
           _matchesQuery(d, q))
         d,
@@ -267,6 +279,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   int _deletedLimit = _deletedPageSize;
   ListFilter _filter = ListFilter.all;
   PriestStatusFilter _priestFilter = PriestStatusFilter.all;
+  LiturgyScheduleFilter _liturgyFilter = LiturgyScheduleFilter.all;
+  MeetingStageGroupFilter _meetingStageFilter = MeetingStageGroupFilter.all;
+  ScheduleViewMode _scheduleViewMode = ScheduleViewMode.cards;
   Stream<List<AdminDoc>> _watchCollectionStream(String name, int limit) =>
       // Legacy `donations` documents may omit `deletedAt` (outside the
       // content-collection backfill); `watchBounded` returns them and local
@@ -590,6 +605,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _filter = ListFilter.all;
       _clearDeletedStreams();
       _priestFilter = PriestStatusFilter.all;
+      _liturgyFilter = LiturgyScheduleFilter.all;
+      _meetingStageFilter = MeetingStageGroupFilter.all;
+      _scheduleViewMode = ScheduleViewMode.cards;
       _selection.reset();
     }
   }
@@ -791,9 +809,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     } else if (def.name == 'donations') {
       _openNewDonationChooser(context);
     } else {
-      final extra = def.name == 'priests' && _priestFilter != PriestStatusFilter.all
-          ? <String, Object?>{'status': _priestFilter.name}
-          : const <String, Object?>{};
+      final extra = switch (def.name) {
+        'priests' when _priestFilter != PriestStatusFilter.all => <String, Object?>{'status': _priestFilter.name},
+        'liturgies' => liturgyAddDefaults(_liturgyFilter),
+        _ => const <String, Object?>{},
+      };
       _openEditor(context, null, extraDefaults: extra);
     }
   }
@@ -832,10 +852,100 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
   }
 
+  String _compactScheduleText(BuildContext context, AdminDoc d) {
+    final parts = <String>[];
+    final wd = d.data['weekday'];
+    if (wd is int) parts.add(weekdayName(wd, arabic: context.isAr));
+    final date = parseDate(d.data['date']);
+    if (date != null) parts.add(formatDate(CairoTime.calendarDate(date), arabic: context.isAr));
+    final start = '${d.data['start'] ?? ''}'.trim();
+    if (start.isNotEmpty) {
+      final end = '${d.data['end'] ?? ''}'.trim();
+      parts.add(context.isAr ? formatRangeArabic(start, end) : formatRangeLatin(start, end));
+    }
+    return parts.join(' · ');
+  }
+
+  String _compactPlaceOrStageText(BuildContext context, AdminDoc d) {
+    if (def.name == 'meetings') {
+      final parts = <String>[];
+      final stage = '${d.data['stage'] ?? ''}'.trim();
+      if (stage.isNotEmpty) parts.add(choiceLabel(context, stage));
+      final hall = context.pick('${d.data['hallAr'] ?? ''}', '${d.data['hallEn'] ?? ''}').trim();
+      if (hall.isNotEmpty) parts.add(hall);
+      return parts.join(' · ');
+    }
+    final place = context.pick('${d.data['placeAr'] ?? ''}', '${d.data['placeEn'] ?? ''}').trim();
+    if (place.isNotEmpty) return place;
+    final type = '${d.data['type'] ?? ''}'.trim();
+    return type.isEmpty ? '' : choiceLabel(context, type);
+  }
+
+  ScheduleCompactRowData _buildCompactRowData(BuildContext context, AdminDoc d) {
+    final hidden = def.hasVisible ? _effectiveHidden(d) : d.data['visible'] == false;
+    final vis = evaluateAdminVisibility(
+      AdminVisibilityInput(
+        collection: def.name,
+        data: d.data,
+        features: _features,
+        now: _now(),
+        itemVisibleOverride: !hidden,
+      ),
+    );
+    final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
+    final badges = <CompactRowBadge>[
+      if (def.hasVisible || vis.isParentBlocked || !vis.isLive) (text: context.tr(badge.labelKey), color: badge.color),
+      if (d.data['sample'] == true) (text: context.tr('sampleTag'), color: context.pal.goldText),
+    ];
+    final canShare = adminSectionShareUrl(
+          vis.effectiveFeatures,
+          AdminShareItem(collection: def.name, docId: d.id, data: d.data, now: _now()),
+        ) !=
+        null;
+    return ScheduleCompactRowData(
+      id: d.id,
+      title: _title(d),
+      scheduleText: _compactScheduleText(context, d),
+      placeOrStageText: _compactPlaceOrStageText(context, d),
+      badges: badges,
+      muted: !vis.isLive,
+      updatedAt: d.updatedAt,
+      updatedBy: d.updatedBy,
+      nowCairo: _now(),
+      selectionActive: _selection.active,
+      selected: _selection.isSelected(d.id),
+      selectionDisabled: _selection.busy,
+      canShare: canShare,
+      shareDisabled: _isShareDisabled(def.name, d.id),
+      canDuplicate: duplicatableCollections.contains(def.name),
+      deleteDisabled: _isDeleteDisabled(def.name, d.id),
+      visibilityButton: def.hasVisible ? _visibilityButton(context, d, key: ValueKey('visibility-${d.id}')) : null,
+      onTap: _selection.active ? () => _selection.toggle(d.id) : () => _openEditor(context, d),
+      onLongPress: _selection.active ? null : () => _selection.enter(initialId: d.id),
+      onToggleSelected: (_) => _selection.toggle(d.id),
+      onEdit: () => _openEditor(context, d),
+      onShare: () => _shareDocWhatsApp(context, d, hidden: hidden),
+      onDuplicate: () => _duplicateDoc(context, d, targetDef: def),
+      onDelete: () => _confirmDelete(d),
+    );
+  }
+
   Widget _buildResponsiveDocsSliver(List<AdminDoc> docs, double bottomPad) => SliverPadding(
         padding: EdgeInsets.fromLTRB(12, 4, 12, bottomPad),
         sliver: SliverLayoutBuilder(
           builder: (context, constraints) {
+            final viewportWidth = MediaQuery.sizeOf(context).width;
+            if (_isGridCollection &&
+                _scheduleViewMode == ScheduleViewMode.compactTable &&
+                viewportWidth >= kAdminCompactTableBreakpoint) {
+              return SliverToBoxAdapter(
+                child: ScheduleCompactTable(
+                  collectionName: def.name,
+                  selectionActive: _selection.active,
+                  rows: [for (final d in docs) _buildCompactRowData(context, d)],
+                ),
+              );
+            }
             final avail = constraints.crossAxisExtent;
             if (!_isGridCollection || avail < 640) {
               return SliverList.builder(
@@ -1179,6 +1289,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           query: _search.text,
           filter: ListFilter.deleted,
           statusFilter: def.name == 'priests' ? _priestFilter : PriestStatusFilter.all,
+          liturgyFilter: def.name == 'liturgies' ? _liturgyFilter : LiturgyScheduleFilter.all,
+          meetingStageFilter: def.name == 'meetings' ? _meetingStageFilter : MeetingStageGroupFilter.all,
           filterSoftDeleted: false,
         );
         return _buildTrashView(
@@ -1320,6 +1432,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       query: _search.text,
       filter: _filter,
       statusFilter: def.name == 'priests' ? _priestFilter : PriestStatusFilter.all,
+      liturgyFilter: def.name == 'liturgies' ? _liturgyFilter : LiturgyScheduleFilter.all,
+      meetingStageFilter: def.name == 'meetings' ? _meetingStageFilter : MeetingStageGroupFilter.all,
       filterSoftDeleted: false,
     );
     return _buildRegularCollectionView(context, rawSnapshot: rawSnapshot, visible: visible, docs: docs);
@@ -1540,6 +1654,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (_isGridCollection &&
+                    _filter != ListFilter.deleted &&
+                    MediaQuery.sizeOf(context).width >= kAdminCompactTableBreakpoint)
+                  ScheduleViewModeToggle(
+                    mode: _scheduleViewMode,
+                    onChanged: (mode) => setState(() => _scheduleViewMode = mode),
+                  ),
                 if (!_selection.active)
                   BulkSelectButton(
                     key: const Key('admin-selectMode'),
@@ -1569,6 +1690,20 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             ),
           ],
         ),
+        if (def.name == 'liturgies') ...[
+          const SizedBox(height: 8),
+          LiturgyFilterStrip(
+            selected: _liturgyFilter,
+            onSelected: (f) => setState(() => _liturgyFilter = f),
+          ),
+        ],
+        if (def.name == 'meetings') ...[
+          const SizedBox(height: 8),
+          MeetingStageFilterStrip(
+            selected: _meetingStageFilter,
+            onSelected: (g) => setState(() => _meetingStageFilter = g),
+          ),
+        ],
         if (def.name == 'priests') ...[
           const SizedBox(height: 8),
           Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -2734,6 +2869,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               updatedAt: updated,
               updatedBy: d.updatedBy,
               nowCairo: _now(),
+              showStaleBadge: !_isGridCollection,
             ),
             // Phones: the move buttons get their own row so the title keeps its width.
             if (!_selection.active && narrow && moves.isNotEmpty) Wrap(children: moves),
