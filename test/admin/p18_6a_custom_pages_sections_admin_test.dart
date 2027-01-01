@@ -4,6 +4,7 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
@@ -1022,6 +1023,170 @@ void main() {
       expect(editor.previewPageSlugs, isNull);
       expect(editor.previewCategorySlugs, isNull);
     });
+
+    testWidgets(
+        'DocEditor._openPagePreview applies staged PresetOption.hideMeetings, honors editor clock, and explains paused meetings block',
+        (tester) async {
+      tester.view.physicalSize = const Size(1366, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 4, 8, 12);
+      final stagedPreset = SeasonPreset(
+        seasonId: 'holy_week_2026',
+        seasonKey: 'holy_week',
+        startsAt: now.subtract(const Duration(days: 1)),
+        endsAt: now.add(const Duration(days: 3)),
+        options: const [PresetOption.hideMeetings],
+        isStaged: true,
+      );
+      final rawFeatures = const FeatureSettings().withSeasonPreset(stagedPreset);
+      final pageDef = _col('pages');
+      final initialData = <String, dynamic>{
+        'slug': 'holy-week-guide',
+        'titleAr': 'دليل أسبوع الآلام',
+        'visible': true,
+        'startsAt': now.add(const Duration(days: 1)),
+        'blocks': [
+          const PageBlock(type: BlockTypes.paragraph, textAr: 'فقرة ظاهرة للمصلين').encode(),
+          const PageBlock(type: BlockTypes.button, textAr: 'اجتماع الشباب', url: '/church-education').encode(),
+        ],
+      };
+
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'تعديل صفحة',
+          fields: pageDef.fields,
+          def: pageDef,
+          docId: 'p-hw',
+          data: initialData,
+          features: rawFeatures,
+          now: () => now,
+          onSave: (_) async {},
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('editor-preview-top')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PagePreviewScreen), findsOneWidget);
+      expect(find.byKey(const Key('preview-scheduled-badge')), findsOneWidget);
+      expect(find.byKey(const Key('preview-hidden-blocks-badge')), findsOneWidget);
+      expect(find.byKey(const Key('preview-hidden-blocks-panel')), findsNothing);
+      expect(find.text('فقرة ظاهرة للمصلين'), findsOneWidget);
+      expect(find.text('اجتماع الشباب'), findsNothing);
+
+      await tester.tap(find.byKey(const Key('preview-hidden-blocks-badge')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('preview-hidden-blocks-panel')), findsOneWidget);
+      expect(find.textContaining('2. زر — اجتماع الشباب'), findsOneWidget);
+      expect(find.text('قسم الاجتماعات متوقف مؤقتًا بسبب الموسم الحالي'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('PagePreviewScreen shows preview-custom-pages-off-badge only when Sections.customPages is off',
+        (tester) async {
+      const page = CustomPage(
+        id: 'p-off',
+        slug: 'custom-off-test',
+        titleAr: 'صفحة اختبار',
+        visible: true,
+        blocks: [PageBlock(type: BlockTypes.paragraph, textAr: 'نص')],
+      );
+
+      await tester.pumpWidget(adminTestApp(
+        const PagePreviewScreen(
+          key: ValueKey('pages-off'),
+          page: page,
+          features: FeatureSettings(sections: {Sections.customPages: false}),
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('preview-custom-pages-off-badge')), findsOneWidget);
+      expect(find.text('الصفحات المخصصة متوقفة في الإعدادات'), findsOneWidget);
+
+      await tester.pumpWidget(adminTestApp(
+        const PagePreviewScreen(
+          key: ValueKey('pages-on'),
+          page: page,
+          features: FeatureSettings(sections: {Sections.customPages: true}),
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('preview-custom-pages-off-badge')), findsNothing);
+    });
+
+    testWidgets(
+        'PagePreviewScreen expands hidden blocks with Western numerals, empty-caption fallback, and Arabic reasons at 390px and 1366px RTL',
+        (tester) async {
+      const allHiddenPage = CustomPage(
+        id: 'p-all-hidden',
+        slug: 'all-hidden',
+        titleAr: 'صفحة فقرات مخفية',
+        visible: true,
+        blocks: [
+          PageBlock(type: BlockTypes.image, url: 'https://example.org/banner.jpg'),
+          PageBlock(type: BlockTypes.button, textAr: 'زر الأنشطة', url: '/church-activities'),
+          PageBlock(type: BlockTypes.link, textAr: 'صفحة محذوفة', url: '/page/gone-page'),
+          PageBlock(type: BlockTypes.link, textAr: 'قسم فارغ', url: '/section/empty-sec'),
+        ],
+      );
+      const features = FeatureSettings(
+        sections: {
+          Sections.media: false,
+          Sections.activities: false,
+        },
+      );
+
+      for (final size in const [Size(390, 844), Size(1366, 900)]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(adminTestApp(
+          PagePreviewScreen(
+            key: ValueKey('hidden-panel-${size.width.toInt()}'),
+            page: allHiddenPage,
+            features: features,
+            pageSlugs: const {'other-page'},
+            categorySlugs: const {'other-sec'},
+          ),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('preview-custom-pages-off-badge')), findsNothing);
+        expect(find.byKey(const Key('preview-empty-content')), findsOneWidget);
+        expect(find.byKey(const Key('preview-hidden-blocks-badge')), findsOneWidget);
+        expect(find.byKey(const Key('preview-hidden-blocks-panel')), findsNothing);
+        expect(find.text('زر الأنشطة'), findsNothing);
+
+        await tester.tap(find.byKey(const Key('preview-hidden-blocks-badge')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('preview-hidden-blocks-panel')), findsOneWidget);
+        expect(find.byKey(const Key('preview-empty-content')), findsOneWidget);
+        expect(find.text('1. صورة (رابط)'), findsOneWidget);
+        expect(find.text('الصور متوقفة من إعدادات الموقع'), findsOneWidget);
+        expect(find.text('2. زر — زر الأنشطة'), findsOneWidget);
+        expect(find.text('القسم الذي يشير إليه الرابط متوقف من إعدادات الموقع'), findsOneWidget);
+        expect(find.text('3. رابط نصي — صفحة محذوفة'), findsOneWidget);
+        expect(find.text('الصفحة المشار إليها غير موجودة أو مخفية أو خارج موعد عرضها'), findsOneWidget);
+        expect(find.text('4. رابط نصي — قسم فارغ'), findsOneWidget);
+        expect(find.text('القسم المشار إليه غير موجود أو مخفي أو بدون محتوى ظاهر'), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: 'No overflow at ${size.width}x${size.height}');
+
+        // Collapse again.
+        await tester.tap(find.byKey(const Key('preview-hidden-blocks-badge')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('preview-hidden-blocks-panel')), findsNothing);
+      }
+    });
   });
 
   group('P18-6a review hardening — cascade rollback, selective restore, undo capacity & paragraph save', () {
@@ -2037,6 +2202,283 @@ void main() {
 
       expect(find.byKey(const ValueKey('openItem-c-empty'), skipOffstage: false), findsNothing);
     });
+
+    testWidgets(
+      'CollectionListScreen passes linkTargetStatuses and preview slugs to entries editor and reuses _lastDocs',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final now = DateTime.utc(2026, 12, 16, 12);
+        var entriesReads = 0;
+        final repo = _CountingGetActiveOnceBackend(
+          onRead: (col) {
+            if (col == 'entries') entriesReads++;
+          },
+          initialCollections: {
+            'pages': [
+              AdminDoc('p-live', {'slug': 'live-page', 'titleAr': 'صفحة نشطة', 'visible': true, 'order': 0}),
+              AdminDoc('p-hidden', {'slug': 'hidden-page', 'titleAr': 'صفحة مخفية', 'visible': false, 'order': 1}),
+              AdminDoc('p-sched', {
+                'slug': 'sched-page',
+                'titleAr': 'صفحة مجدولة',
+                'visible': true,
+                'startsAt': now.add(const Duration(hours: 2)),
+                'order': 2,
+              }),
+              AdminDoc('p-exp', {
+                'slug': 'exp-page',
+                'titleAr': 'صفحة منتهية',
+                'visible': true,
+                'endsAt': now.subtract(const Duration(minutes: 10)),
+                'order': 3,
+              }),
+            ],
+            'categories': const [
+              AdminDoc('c-live', {'slug': 'live-cat', 'nameAr': 'قسم نشط', 'visible': true, 'order': 0}),
+              AdminDoc('c-empty', {'slug': 'empty-cat', 'nameAr': 'قسم فارغ', 'visible': true, 'order': 1}),
+            ],
+            'entries': [
+              AdminDoc('e1', {
+                'titleAr': 'عنصر للاختبار',
+                'categoryId': 'c-live',
+                'visible': true,
+                'order': 0,
+              }),
+            ],
+          },
+          initialDocs: {
+            'settings/features': {
+              'sections': {Sections.schedule: false},
+            },
+          },
+        );
+
+        await tester.pumpWidget(adminTestApp(
+          CollectionListScreen(def: _col('entries'), repo: repo, now: () => now),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+
+        entriesReads = 0;
+        await tester.tap(find.text('عنصر للاختبار'));
+        await tester.pumpAndSettle();
+
+        // Uncapped entries screen reuses _lastDocs without extra getActiveOnce('entries').
+        expect(entriesReads, 0);
+
+        final editor = tester.widget<DocEditor>(find.byType(DocEditor));
+        expect(editor.previewPageSlugs, {'live-page'});
+        expect(editor.previewCategorySlugs, {'live-cat'});
+        expect(editor.linkTargetStatuses['/page/live-page'], LinkTargetStatus.live);
+        expect(editor.linkTargetStatuses['/page/hidden-page'], LinkTargetStatus.hidden);
+        expect(editor.linkTargetStatuses['/page/sched-page'], LinkTargetStatus.scheduled);
+        expect(editor.linkTargetStatuses['/page/exp-page'], LinkTargetStatus.expired);
+        expect(editor.linkTargetStatuses['/section/live-cat'], LinkTargetStatus.live);
+        expect(editor.linkTargetStatuses['/section/empty-cat'], LinkTargetStatus.emptySection);
+        expect(editor.linkTargetStatuses['/mass-schedule'], LinkTargetStatus.disabledRoute);
+        // Clean titles without raw (مخفي) concatenation in linkTargets.
+        expect(
+          editor.linkTargets.firstWhere((t) => t.$1 == '/page/hidden-page').$2,
+          'صفحة مخفية',
+        );
+      },
+    );
+
+    testWidgets(
+      'DocEditor._pickLink shows Arabic status badges while keeping unavailable targets selectable',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        Map<String, dynamic>? saved;
+        await tester.pumpWidget(adminTestApp(
+          DocEditor(
+            title: 'تعديل عنصر',
+            def: _col('entries'),
+            fields: _col('entries').fields,
+            data: const {
+              'titleAr': 'عنصر تجريبي',
+              'categoryId': 'c1',
+              'visible': true,
+              'externalUrl': '',
+            },
+            dynamicChoices: const {
+              'categories': [('c1', 'قسم 1')],
+            },
+            linkTargets: const [
+              ('/page/live-p', 'صفحة نشطة'),
+              ('/page/hidden-p', 'صفحة مخفية'),
+              ('/page/sched-p', 'صفحة مجدولة'),
+              ('/page/exp-p', 'صفحة منتهية'),
+              ('/section/empty-c', 'قسم فارغ'),
+              ('/mass-schedule', 'مواعيد القداسات'),
+            ],
+            linkTargetStatuses: const {
+              '/page/live-p': LinkTargetStatus.live,
+              '/page/hidden-p': LinkTargetStatus.hidden,
+              '/page/sched-p': LinkTargetStatus.scheduled,
+              '/page/exp-p': LinkTargetStatus.expired,
+              '/section/empty-c': LinkTargetStatus.emptySection,
+              '/mass-schedule': LinkTargetStatus.disabledRoute,
+            },
+            previewPageSlugs: const {'live-p'},
+            previewCategorySlugs: const {},
+            onSave: (d) async {
+              saved = d;
+            },
+          ),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+
+        // Expand Advanced group where externalUrl lives.
+        await tester.ensureVisible(find.byKey(const ValueKey('group-advanced')));
+        await tester.tap(find.byKey(const ValueKey('group-advanced')));
+        await tester.pumpAndSettle();
+
+        // Open link picker.
+        await tester.ensureVisible(find.byKey(const ValueKey('linkPick-externalUrl')));
+        await tester.tap(find.byKey(const ValueKey('linkPick-externalUrl')));
+        await tester.pumpAndSettle();
+
+        // Live target has no status badge; unavailable targets show everyday-Arabic badges.
+        expect(find.byKey(const ValueKey('linkTargetStatus-/page/live-p')), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('linkTargetStatus-/page/hidden-p')),
+            matching: find.text('مخفي'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('linkTargetStatus-/page/sched-p')),
+            matching: find.text('مجدول'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('linkTargetStatus-/page/exp-p')),
+            matching: find.text('منتهي'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('linkTargetStatus-/section/empty-c')),
+            matching: find.text('قسم فارغ'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('linkTargetStatus-/mass-schedule')),
+            matching: find.text('معطّل'),
+          ),
+          findsOneWidget,
+        );
+
+        // Selecting an unavailable target populates externalUrl and shows non-blocking inline warning.
+        await tester.tap(find.byKey(const ValueKey('linkTarget-/page/sched-p')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('linkWarn-externalUrl')), findsOneWidget);
+        expect(find.textContaining('مجدولة'), findsOneWidget);
+
+        // External https:// URL clears the warning.
+        await tester.enterText(find.byKey(const ValueKey('field-externalUrl')), 'https://example.com/info');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkWarn-externalUrl')), findsNothing);
+
+        // BiDi marks, trailing slash, and query string still normalize and warn on unavailable target.
+        await tester.enterText(
+          find.byKey(const ValueKey('field-externalUrl')),
+          '\u200E/page/hidden-p/?ref=1\u200F',
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkWarn-externalUrl')), findsOneWidget);
+        expect(find.textContaining('مخفي'), findsOneWidget);
+
+        // Warning is non-blocking: saving succeeds.
+        await triggerDocEditorSave(tester);
+        await tester.pumpAndSettle();
+        expect(saved, isNotNull);
+        expect(saved!['externalUrl'], '/page/hidden-p/?ref=1');
+      },
+    );
+
+    testWidgets(
+      'DocEditor shows non-blocking inline URL warning for pages.blocks button/link without blocking save',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        Map<String, dynamic>? saved;
+        await tester.pumpWidget(adminTestApp(
+          DocEditor(
+            title: 'تعديل صفحة',
+            def: _col('pages'),
+            fields: _col('pages').fields,
+            data: {
+              'titleAr': 'صفحة اختبار',
+              'slug': 'test-page',
+              'visible': true,
+              'blocks': [
+                const PageBlock(
+                  type: BlockTypes.button,
+                  textAr: 'اعرف المزيد',
+                  url: '/section/empty-c',
+                ).encode(),
+              ],
+            },
+            linkTargets: const [
+              ('/section/empty-c', 'قسم فارغ'),
+              ('/page/live-p', 'صفحة نشطة'),
+            ],
+            linkTargetStatuses: const {
+              '/section/empty-c': LinkTargetStatus.emptySection,
+              '/page/live-p': LinkTargetStatus.live,
+            },
+            previewPageSlugs: const {'live-p'},
+            previewCategorySlugs: const {},
+            onSave: (d) async {
+              saved = d;
+            },
+          ),
+          locale: const Locale('ar'),
+        ));
+        await tester.pumpAndSettle();
+
+        // First block row (row 0) is expanded by default; empty-section URL shows inline warning.
+        expect(find.byKey(const ValueKey('linkWarn-url')), findsOneWidget);
+        expect(find.textContaining('فارغ'), findsOneWidget);
+
+        // Missing page URL shows missing-page inline warning.
+        await tester.enterText(find.byKey(const ValueKey('field-url')), '/page/does-not-exist');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkWarn-url')), findsOneWidget);
+        expect(find.textContaining('لا توجد صفحة منشورة'), findsOneWidget);
+
+        // Live internal URL clears the warning.
+        await tester.enterText(find.byKey(const ValueKey('field-url')), '/page/live-p');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkWarn-url')), findsNothing);
+
+        // Switch to a missing/draft page target (dirty form) and verify save is not blocked.
+        await tester.enterText(find.byKey(const ValueKey('field-url')), '/page/does-not-exist');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('linkWarn-url')), findsOneWidget);
+
+        await triggerDocEditorSave(tester);
+        await tester.pumpAndSettle();
+        expect(saved, isNotNull);
+      },
+    );
   });
 }
 
@@ -2099,6 +2541,22 @@ class _FailGetActiveOnceBackend extends TestAdminBackend {
     if (failCollections.contains(collection)) {
       throw StateError('$collection read failed');
     }
+    return super.getActiveOnce(collection);
+  }
+}
+
+class _CountingGetActiveOnceBackend extends TestAdminBackend {
+  _CountingGetActiveOnceBackend({
+    super.initialCollections,
+    super.initialDocs,
+    required this.onRead,
+  });
+
+  final void Function(String collection) onRead;
+
+  @override
+  Future<List<AdminDoc>> getActiveOnce(String collection) async {
+    onRead(collection);
     return super.getActiveOnce(collection);
   }
 }

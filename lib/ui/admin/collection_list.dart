@@ -69,6 +69,21 @@ String priestStatus(Map<String, dynamic> data) {
   return s.isEmpty ? 'serving' : s;
 }
 
+/// True when a `pages` document belongs to Custom Sections (`section` or `link`
+/// placement), excluding standalone top-navigation pages (`nav`).
+bool isCustomSectionPage(AdminDoc doc) {
+  final placement = CustomPage.fromMap(doc.id, doc.data).effectivePlacement;
+  return placement == PagePlacements.section || placement == PagePlacements.link;
+}
+
+/// Localization key for the collection-type badge shown on rows in Custom
+/// Sections Trash.
+String trashTypeTagKey(String collectionName) => switch (collectionName) {
+      'categories' => 'trashSectionTag',
+      'pages' => 'pageTag',
+      _ => 'trashEntryTag',
+    };
+
 /// Sorted for display: orderable collections by `order`, others by
 /// order/weekday then start time, then id.
 List<AdminDoc> sortAdminDocs(CollectionDef def, List<AdminDoc> docs) {
@@ -306,6 +321,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   Stream<List<AdminDoc>>? _deletedEntriesStream;
   Stream<List<AdminDoc>>? _deletedPagesStream;
   StreamSubscription<AdminDoc?>? _featuresSub;
+  StreamSubscription<List<AdminDoc>>? _categoriesSub;
+  bool _categoriesLoaded = false;
+  Set<String> _visibleCategoryIds = const {};
   Completer<void> _featuresReady = Completer<void>();
   bool _featuresLoaded = false;
   bool _englishEnabled = true;
@@ -464,6 +482,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     AdminDoc d, {
     required bool hidden,
     bool? categoryHasContent,
+    bool? parentCategoryVisible,
   }) =>
       _actionGuard.runDialog(() async {
         final effectiveFeatures = _effectiveFeatures;
@@ -490,6 +509,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             arabic: context.isAr,
             now: now,
             categoryHasContent: categoryHasContent,
+            parentCategoryVisible: parentCategoryVisible,
           ),
           now: now,
           options: AdminWhatsAppShareOptions(warnings: warnings),
@@ -501,6 +521,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     super.initState();
     _actionGuard.addListener(_onActionGuardChanged);
     _bindFeatures();
+    _bindCategories();
     if (widget.def.name == 'categories') {
       unawaited(_preloadTrashManifests());
     }
@@ -563,6 +584,39 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
   }
 
+  void _bindCategories() {
+    _categoriesSub?.cancel();
+    _categoriesSub = null;
+    _categoriesLoaded = false;
+    _visibleCategoryIds = const {};
+    if (widget.def.name != 'pages') return;
+    _categoriesSub = widget.repo.watchActiveAll('categories').listen(
+      (docs) {
+        if (!mounted) return;
+        final next = {
+          for (final c in docs)
+            if (!isSoftDeleted(c.data) && c.data['visible'] != false) c.id,
+        };
+        final changed = !_categoriesLoaded ||
+            next.length != _visibleCategoryIds.length ||
+            !next.containsAll(_visibleCategoryIds);
+        _categoriesLoaded = true;
+        _visibleCategoryIds = next;
+        if (changed) setState(() {});
+      },
+      onError: (_, _) {},
+    );
+  }
+
+  bool? _pageParentCategoryVisible(AdminDoc d) {
+    if (def.name != 'pages' || !_categoriesLoaded) return null;
+    final placement = '${d.data['placement'] ?? ''}'.trim();
+    if (placement != PagePlacements.section) return null;
+    final cid = '${d.data['categoryId'] ?? ''}'.trim();
+    if (cid.isEmpty || BuiltInSections.pathFor(cid) != null) return null;
+    return _visibleCategoryIds.contains(cid);
+  }
+
   @override
   void didUpdateWidget(covariant CollectionListScreen old) {
     super.didUpdateWidget(old);
@@ -596,6 +650,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           ? _trackStream('pages', widget.repo.watchActive('pages', limit: _activeLimit))
           : null;
       _clearDeletedStreams();
+      _bindCategories();
       if (widget.def.name == 'categories') {
         unawaited(_preloadTrashManifests());
       }
@@ -700,6 +755,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           : null;
       _clearDeletedStreams();
     });
+    _bindCategories();
   }
 
   @override
@@ -709,6 +765,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     _undoTapShieldTimer?.cancel();
     _cancelScheduleTimer();
     _featuresSub?.cancel();
+    _categoriesSub?.cancel();
     _hasDonationDoc.dispose();
     _selection.dispose();
     _undo.dispose();
@@ -1117,11 +1174,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final sectionPagesByCat = <String, List<AdminDoc>>{};
     final unassignedPages = <AdminDoc>[];
     for (final p in filteredPages) {
+      if (!isCustomSectionPage(p)) continue;
       final placement = CustomPage.fromMap(p.id, p.data).effectivePlacement;
       final cid = '${p.data['categoryId'] ?? ''}';
       if (placement == PagePlacements.section && (allCatIds.contains(cid) || BuiltInSections.isBuiltIn(cid))) {
         (sectionPagesByCat[cid] ??= []).add(p);
-      } else if (placement == PagePlacements.section || placement == PagePlacements.link) {
+      } else {
         unassignedPages.add(p);
       }
     }
@@ -1477,7 +1535,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 if (pSnap.hasData) _undo.checkLazyPurge(widget.repo, pagesDef, pSnap.data!);
                 final tCats = _sortTrashedDocs((cSnap.data ?? const []).where((d) => def.matches(d.data) && _undo.isTrashed(d)));
                 final tEntries = _sortTrashedDocs((eSnap.data ?? const []).where(_undo.isTrashed));
-                final tPages = _sortTrashedDocs((pSnap.data ?? const []).where(_undo.isTrashed));
+                final tPages = _sortTrashedDocs(
+                  (pSnap.data ?? const []).where((d) => _undo.isTrashed(d) && isCustomSectionPage(d)),
+                );
                 final pairs = <({CollectionDef targetDef, AdminDoc doc})>[
                   for (final c in filt(def, tCats)) (targetDef: def, doc: c),
                   for (final e in filt(entriesDef, tEntries)) (targetDef: entriesDef, doc: e),
@@ -2719,6 +2779,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   Widget _tile(BuildContext context, AdminDoc d, {int? dragIndex, List<AdminDoc>? docs, bool inGrid = false}) {
     final hidden = def.hasVisible ? _effectiveHidden(d) : d.data['visible'] == false;
+    final parentCategoryVisible = _pageParentCategoryVisible(d);
     final vis = evaluateAdminVisibility(
       AdminVisibilityInput(
         collection: def.name,
@@ -2726,6 +2787,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         features: _features,
         now: _now(),
         itemVisibleOverride: !hidden,
+        parentCategoryVisible: parentCategoryVisible,
       ),
     );
     final badge = adminVisibilityBadgeSpec(context.pal, vis.state);
@@ -2753,6 +2815,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       english: !context.isAr,
       features: vis.effectiveFeatures,
       nowUtc: _now().toUtc(),
+      parentCategoryVisible: parentCategoryVisible,
     );
     final sameGroupUp = dragIndex != null &&
         docs != null &&
@@ -2860,7 +2923,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               : ((!narrow && moves.isNotEmpty) || def.hasVisible
                   ? Row(mainAxisSize: MainAxisSize.min, children: [
                       if (!narrow) ...moves,
-                      if (def.hasVisible) _visibilityButton(context, d, key: ValueKey('visibility-${d.id}')),
+                      if (def.hasVisible)
+                        _visibilityButton(
+                          context,
+                          d,
+                          key: ValueKey('visibility-${d.id}'),
+                          parentCategoryVisible: parentCategoryVisible,
+                        ),
                     ])
                   : null),
         ),
@@ -2879,7 +2948,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                   ?openItem,
                   if (adminSectionShareUrl(
                         vis.effectiveFeatures,
-                        AdminShareItem(collection: def.name, docId: d.id, data: d.data, now: _now()),
+                        AdminShareItem(
+                          collection: def.name,
+                          docId: d.id,
+                          data: d.data,
+                          now: _now(),
+                          parentCategoryVisible: parentCategoryVisible,
+                        ),
                       ) !=
                       null)
                     CopyWhatsAppButton(
@@ -2888,7 +2963,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                           ? null
                           : () => def.name == 'seasons'
                               ? _shareSeasonWhatsApp(context, d, hidden: hidden)
-                              : _shareDocWhatsApp(context, d, hidden: hidden),
+                              : _shareDocWhatsApp(
+                                  context,
+                                  d,
+                                  hidden: hidden,
+                                  parentCategoryVisible: parentCategoryVisible,
+                                ),
                     ),
                   if (duplicatableCollections.contains(def.name))
                     TextButton.icon(
@@ -3823,8 +3903,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final pages = needsPages
         ? (cachedPages ?? await _read('pages', onError: () => pagesOk = false))
         : const <AdminDoc>[];
-    var entriesOk = editDef.name == 'pages' || (editDef.name == 'entries' && (editDef.name != def.name || cappedActive));
-    final entries = entriesOk ? await _read('entries', onError: () => entriesOk = false) : const <AdminDoc>[];
+    final reuseEntries = def.name == 'entries' && editDef.name == 'entries' && !cappedActive;
+    final needsEntries = needsLinks || editDef.name == 'pages' || (editDef.name == 'entries' && !reuseEntries);
+    var entriesOk = reuseEntries || needsEntries;
+    final entries = reuseEntries
+        ? _lastDocs
+        : (needsEntries ? await _read('entries', onError: () => entriesOk = false) : const <AdminDoc>[]);
     final seasonDocs = editDef.name == 'liturgies' ? await _read('seasons') : const <AdminDoc>[];
     final liturgyDocs = editDef.name == 'seasons' ? await _read('liturgies') : const <AdminDoc>[];
     final List<AdminDoc> rawEditDocs = (editDef.name == def.name && !cappedActive)
@@ -3873,40 +3957,50 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         if (!isSoftDeleted(c.data) || c.id == currentCatId)
           (c.id, name(c, 'nameAr', 'nameEn')),
     ];
-    final previewContent = editDef.name == 'pages'
+    final nowUtc = _now().toUtc();
+    final activeCategories = needsLinks
+        ? [
+            for (final c in cats)
+              if (!isSoftDeleted(c.data)) CustomCategory.fromMap(c.id, c.data),
+          ]
+        : const <CustomCategory>[];
+    final activeEntries = needsLinks
+        ? [
+            for (final e in entries)
+              if (!isSoftDeleted(e.data)) CategoryEntry.fromMap(e.id, e.data),
+          ]
+        : const <CategoryEntry>[];
+    final activePages = needsLinks
+        ? [
+            for (final p in pages)
+              if (!isSoftDeleted(p.data)) CustomPage.fromMap(p.id, p.data),
+          ]
+        : const <CustomPage>[];
+    final previewContent = needsLinks
         ? CustomContentIndex.build(
-            categories: [
-              for (final c in cats)
-                if (!isSoftDeleted(c.data)) CustomCategory.fromMap(c.id, c.data),
-            ],
-            entries: [
-              for (final e in entries)
-                if (!isSoftDeleted(e.data)) CategoryEntry.fromMap(e.id, e.data),
-            ],
-            pages: [
-              for (final p in pages)
-                if (!isSoftDeleted(p.data)) CustomPage.fromMap(p.id, p.data),
-            ],
-            now: _now().toUtc(),
+            categories: activeCategories,
+            entries: activeEntries,
+            pages: activePages,
+            now: nowUtc,
           )
         : null;
     final previewPageSlugs = pagesOk ? previewContent?.publicPageSlugs : null;
     final previewCategorySlugs = (catsOk && entriesOk && pagesOk) ? previewContent?.publicCategorySlugs : null;
+    final computedTargets = needsLinks
+        ? linkTargets(
+            customPages: activePages,
+            customCategories: activeCategories,
+            features: _features,
+            now: nowUtc,
+            publicCategorySlugs: previewCategorySlugs,
+          )
+        : const <LinkTarget>[];
     final targets = [
-      for (final t in linkTargets(
-        pages: [
-          for (final p in pages)
-            if (!isSoftDeleted(p.data))
-              (slug: '${p.data['slug'] ?? ''}', titleAr: name(p, 'titleAr', 'titleEn'), titleEn: name(p, 'titleAr', 'titleEn')),
-        ],
-        categories: [
-          for (final c in cats)
-            if (!isSoftDeleted(c.data))
-              (slug: '${c.data['slug'] ?? ''}', titleAr: name(c, 'nameAr', 'nameEn'), titleEn: name(c, 'nameAr', 'nameEn')),
-        ],
-      ))
-        (t.path, context.pick(t.labelAr, t.labelEn)),
+      for (final t in computedTargets) (t.path, context.pick(t.labelAr, t.labelEn)),
     ];
+    final linkTargetStatuses = <String, LinkTargetStatus>{
+      for (final t in computedTargets) t.path: t.status,
+    };
     final taken = (editDef.name == 'pages' || editDef.name == 'categories')
         ? collectTakenSlugs(
             rawEditDocs,
@@ -3963,6 +4057,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             programOpts.audiences, ['${d?.data['audience'] ?? ''}'], programOpts.audience)),
       },
       linkTargets: needsLinks ? targets : const [],
+      linkTargetStatuses: needsLinks ? linkTargetStatuses : const {},
       takenSlugs: taken,
       existingDocs: [
         for (final x in rawEditDocs)
@@ -3987,6 +4082,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     Map<String, Object?> extraDefaults = const {},
     Map<String, List<(String, String)>> dynamicChoices = const {},
     List<(String, String)> linkTargets = const [],
+    Map<String, LinkTargetStatus> linkTargetStatuses = const {},
     Set<String> takenSlugs = const {},
     List<AdminDoc> existingDocs = const [],
     List<Season> seasons = const [],
@@ -4052,6 +4148,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         media: repo.media,
         dynamicChoices: dynamicChoices,
         linkTargets: linkTargets,
+        linkTargetStatuses: linkTargetStatuses,
         takenSlugs: takenSlugs,
         existingDocs: existingDocs,
         seasons: seasons,
@@ -4142,7 +4239,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 ),
                 if (showTypeTag)
                   _Tag(
-                    context.tr(activeDef.name == 'categories' ? 'trashSectionTag' : 'trashEntryTag'),
+                    context.tr(trashTypeTagKey(activeDef.name)),
                     context.pal.primary,
                   ),
                 _Tag(daysLabel, daysLeft <= 5 ? context.pal.alert : context.pal.goldText),
@@ -4715,17 +4812,33 @@ String? itemPublicPathFor(
   FeatureSettings? features,
   bool isEmptyCategory = false,
   DateTime? nowUtc,
+  bool? parentCategoryVisible,
 }) {
   // Custom categories / pages (ADR-027): their own page by slug.
   if (def.name == 'categories' || def.name == 'pages') {
     final slug = '${data['slug'] ?? ''}';
     if (!isValidSlug(slug) || data['visible'] == false) return null;
+    final effectiveFeatures = (features != null && nowUtc != null)
+        ? features.effectiveAt(CairoTime.fromInstant(nowUtc))
+        : features;
     if (def.name == 'pages') {
-      if (features != null && !features.enabled(Sections.customPages)) return null;
+      if (effectiveFeatures != null && !effectiveFeatures.enabled(Sections.customPages)) return null;
       final page = CustomPage.fromMap(id, data);
       if (!isWithinSchedule(page.startsAt, page.endsAt, nowUtc)) return null;
+      if (page.effectivePlacement == PagePlacements.section) {
+        final cid = page.categoryId.trim();
+        if (cid.isNotEmpty) {
+          final builtInPath = BuiltInSections.pathFor(cid);
+          if (builtInPath != null) {
+            if (effectiveFeatures != null && !effectiveFeatures.routeEnabled(builtInPath)) return null;
+          } else {
+            if (effectiveFeatures != null && !effectiveFeatures.enabled(Sections.customSections)) return null;
+            if (parentCategoryVisible == false) return null;
+          }
+        }
+      }
     } else {
-      if (features != null && !features.enabled(Sections.customSections)) return null;
+      if (effectiveFeatures != null && !effectiveFeatures.enabled(Sections.customSections)) return null;
       if (isEmptyCategory) return null;
     }
     final path = def.name == 'pages' ? customPagePath(slug) : categoryPath(slug);

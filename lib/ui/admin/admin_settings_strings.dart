@@ -169,4 +169,20 @@ const Map<String, List<String>> adminSettingsStrings = {
     'قوالب جاهزة للإضافة بضغطة واحدة:',
     'One-tap starter templates:',
   ],
+  'dailyVerseDisabledHint': [
+    'آية اليوم مخفية حاليًا من الصفحة الرئيسية — فعّل المفتاح لاختيار التدوير اليومي أو آية ثابتة.',
+    'Verse of the day is currently hidden on the home page — turn the switch on to choose daily rotation or a fixed verse.',
+  ],
+  'footerPhonesSectionOff': [
+    'قسم «التليفونات والعنوان والخريطة» موقوف — لن تظهر الأرقام في التذييل حتى يُفعَّل.',
+    'The "Phones, address & map" section is off — phone numbers will not appear in the footer until it is enabled.',
+  ],
+  'footerSocialsSectionOff': [
+    'قسم «روابط التواصل الاجتماعي» موقوف — لن تظهر الروابط في التذييل حتى يُفعَّل.',
+    'The "Social links" section is off — social links will not appear in the footer until it is enabled.',
+  ],
+  'heroShowAddressOverridden': [
+    'يوجد عنوان فرعي مخصّص للواجهة — يظهر مكان عنوان الكنيسة في الصفحة الرئيسية حتى يُمسح.',
+    'A custom hero subtitle is set — it replaces the church address on the home page until cleared.',
+  ],
 };

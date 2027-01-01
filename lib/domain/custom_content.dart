@@ -9,7 +9,7 @@
 // they keep their own collections, fields and pages and coexist with these
 // (see ADR-027 in docs/memory-bank/10-decisions-and-history.md).
 
-import 'features.dart' show FeatureSettings, Hideable;
+import 'features.dart' show FeatureSettings, Hideable, Sections, sectionsForPath;
 import 'media.dart';
 
 String _s(Object? v) => v is String ? v : (v == null ? '' : v.toString());
@@ -171,8 +171,36 @@ String? canonicalRoute(String raw, {bool preserveQuery = false}) {
   return '$canonical$q$f';
 }
 
+/// Whether a custom [page]'s parent section (when `effectivePlacement ==
+/// PagePlacements.section`) is publicly visible given [features] and optional
+/// loaded public [categories].
+///
+/// Standalone (`nav` or `link`) pages always return `true`. Section-placed
+/// pages targeting a built-in section require `features.routeEnabled(...)`
+/// (covering both section toggles and active season presets). Section-placed
+/// pages targeting a custom category require `Sections.customSections` to be
+/// enabled and, when [categories] is provided, a matching visible usable
+/// category.
+bool isPageParentVisible(
+  CustomPage page, {
+  required FeatureSettings features,
+  Iterable<CustomCategory>? categories,
+}) {
+  if (page.effectivePlacement != PagePlacements.section) return true;
+  final cid = page.categoryId.trim();
+  if (cid.isEmpty) return true;
+  final builtInPath = BuiltInSections.pathFor(cid);
+  if (builtInPath != null) {
+    return features.routeEnabled(builtInPath);
+  }
+  if (!features.enabled(Sections.customSections)) return false;
+  if (categories == null) return true;
+  return publicCategories(categories).any((c) => c.id == cid);
+}
+
 bool _customTargetExists(
   String path, {
+  required FeatureSettings features,
   Iterable<CustomPage>? pages,
   Iterable<CustomCategory>? categories,
   Set<String>? pageSlugs,
@@ -181,7 +209,13 @@ bool _customTargetExists(
   if (path.startsWith('/page/')) {
     final slug = path.substring('/page/'.length);
     if (pageSlugs != null) return pageSlugs.contains(slug);
-    return pages == null || pages.any((p) => p.slug == slug);
+    if (pages == null) return true;
+    for (final p in pages) {
+      if (p.slug == slug) {
+        return isPageParentVisible(p, features: features, categories: categories);
+      }
+    }
+    return false;
   }
   if (path.startsWith('/section/')) {
     final slug = path.substring('/section/'.length);
@@ -212,6 +246,7 @@ String? resolvePublicLink(
   if (path == null || !features.routeEnabled(path)) return null;
   final exists = _customTargetExists(
     path,
+    features: features,
     pages: pages,
     categories: categories,
     pageSlugs: pageSlugs,
@@ -239,6 +274,90 @@ String? resolvePublicLink(
   return (pages: pages, categories: categories);
 }
 
+/// Why a non-empty [PageBlock] is hidden on a public custom page.
+enum PageBlockHiddenReason {
+  /// Image block hidden because site-wide images (`Sections.media`) are off.
+  imagesDisabled,
+
+  /// Button/link block whose URL is empty or not a valid public internal route.
+  invalidLink,
+
+  /// Button/link block targeting a section paused by an active seasonal preset
+  /// (e.g. `/church-education` while `PresetOption.hideMeetings` is active).
+  sectionPausedByPreset,
+
+  /// Button/link block targeting a section turned off in site settings.
+  sectionDisabled,
+
+  /// Button/link block targeting a `/page/<slug>` that is missing, hidden, or
+  /// outside its schedule.
+  missingPageTarget,
+
+  /// Button/link block targeting a `/section/<slug>` that is missing, hidden,
+  /// or has no visible content.
+  missingSectionTarget,
+}
+
+/// Returns the reason [block] would be hidden on a public custom page, or
+/// `null` when it is visible.
+///
+/// Mirrors [resolvePublicLink] and serves as the single source of truth for
+/// [isPageBlockVisible] and admin preview diagnostics.
+PageBlockHiddenReason? pageBlockHiddenReason(
+  PageBlock block, {
+  required FeatureSettings features,
+  Iterable<CustomPage>? pages,
+  Iterable<CustomCategory>? categories,
+  Set<String>? pageSlugs,
+  Set<String>? categorySlugs,
+  DateTime? now,
+}) {
+  if (block.type == BlockTypes.image) {
+    return features.showImages ? null : PageBlockHiddenReason.imagesDisabled;
+  }
+  if (block.type != BlockTypes.button && block.type != BlockTypes.link) {
+    return null;
+  }
+  final trimmed = block.url.trim();
+  if (trimmed.isEmpty) return PageBlockHiddenReason.invalidLink;
+  if (!isInternalAppLink(trimmed)) return null;
+
+  final path = canonicalRoute(trimmed);
+  if (path == null) return PageBlockHiddenReason.invalidLink;
+
+  if (!features.routeEnabled(path)) {
+    final targetSections = sectionsForPath(path);
+    final isMeetingsRoute = targetSections != null &&
+        targetSections.length == 1 &&
+        targetSections.first == Sections.meetings;
+    if (isMeetingsRoute &&
+        (features.meetingsHiddenByPreset ||
+            (now != null && features.isMeetingsPausedByPresetAt(now)))) {
+      return PageBlockHiddenReason.sectionPausedByPreset;
+    }
+    return PageBlockHiddenReason.sectionDisabled;
+  }
+
+  final exists = _customTargetExists(
+    path,
+    features: features,
+    pages: pages,
+    categories: categories,
+    pageSlugs: pageSlugs,
+    categorySlugs: categorySlugs,
+  );
+  if (!exists) {
+    if (path.startsWith('/page/')) {
+      return PageBlockHiddenReason.missingPageTarget;
+    }
+    if (path.startsWith('/section/')) {
+      return PageBlockHiddenReason.missingSectionTarget;
+    }
+    return PageBlockHiddenReason.invalidLink;
+  }
+  return null;
+}
+
 /// Whether [block] should be rendered on a public custom page given [features]
 /// and the loaded public [pages] / [categories] (or prebuilt [pageSlugs] /
 /// [categorySlugs] sets for O(1) lookup). Internal button and link targets
@@ -252,19 +371,16 @@ bool isPageBlockVisible(
   Iterable<CustomCategory>? categories,
   Set<String>? pageSlugs,
   Set<String>? categorySlugs,
-}) {
-  if (block.type == BlockTypes.image) return features.showImages;
-  if (block.type != BlockTypes.button && block.type != BlockTypes.link) return true;
-  return resolvePublicLink(
-        block.url,
-        features: features,
-        pages: pages,
-        categories: categories,
-        pageSlugs: pageSlugs,
-        categorySlugs: categorySlugs,
-      ) !=
-      null;
-}
+}) =>
+    pageBlockHiddenReason(
+      block,
+      features: features,
+      pages: pages,
+      categories: categories,
+      pageSlugs: pageSlugs,
+      categorySlugs: categorySlugs,
+    ) ==
+    null;
 
 /// Icons an admin can pick for a category (mapped to Material icons in the UI).
 class CategoryIcons {
@@ -1219,11 +1335,28 @@ List<CustomCategory> publicNonEmptyCategories(
       now: now,
     ).nonEmptyCategories;
 
+/// Public availability status of a [LinkTarget] for admin picker badges and
+/// inline URL warnings.
+enum LinkTargetStatus {
+  live,
+  hidden,
+  scheduled,
+  expired,
+  emptySection,
+  disabledRoute,
+}
+
 /// A link button target an admin can pick (notices' "Learn more", page
 /// buttons): an in-app path or an external URL.
 class LinkTarget {
   final String path, labelAr, labelEn;
-  const LinkTarget(this.path, this.labelAr, this.labelEn);
+  final LinkTargetStatus status;
+  const LinkTarget(
+    this.path,
+    this.labelAr,
+    this.labelEn, {
+    this.status = LinkTargetStatus.live,
+  });
 }
 
 /// Built-in in-app routes offered by the link picker.
@@ -1238,21 +1371,125 @@ const builtInLinkTargets = [
   LinkTarget('/contact', 'تواصل معنا', 'Contact us'),
 ];
 
+/// Classifies public availability of a [CustomPage] at [now] under [features].
+LinkTargetStatus pageLinkTargetStatus(
+  CustomPage page, {
+  FeatureSettings? features,
+  DateTime? now,
+}) {
+  if (!page.visible) return LinkTargetStatus.hidden;
+  if (now != null) {
+    if (page.endsAt != null && now.isAfter(page.endsAt!)) return LinkTargetStatus.expired;
+    if (page.startsAt != null && now.isBefore(page.startsAt!)) return LinkTargetStatus.scheduled;
+  }
+  if (features != null && !features.routeEnabled(customPagePath(page.slug))) {
+    return LinkTargetStatus.disabledRoute;
+  }
+  return LinkTargetStatus.live;
+}
+
+/// Classifies public availability of a [CustomCategory] under [features] and
+/// optional [publicCategorySlugs]. When [publicCategorySlugs] is `null` (e.g.
+/// partial snapshot failure), visible categories are not flagged as empty.
+LinkTargetStatus categoryLinkTargetStatus(
+  CustomCategory category, {
+  FeatureSettings? features,
+  Set<String>? publicCategorySlugs,
+}) {
+  if (!category.visible) return LinkTargetStatus.hidden;
+  if (features != null && !features.routeEnabled(categoryPath(category.slug))) {
+    return LinkTargetStatus.disabledRoute;
+  }
+  if (publicCategorySlugs != null && !publicCategorySlugs.contains(category.slug)) {
+    return LinkTargetStatus.emptySection;
+  }
+  return LinkTargetStatus.live;
+}
+
 /// Picker targets: custom pages first (the common case: a notice pointing at
-/// a donations page), then categories, then the built-in routes. Hidden
-/// pages / categories are included (marked by the admin UI) so a notice can
-/// be prepared before the page goes live.
+/// a donations page), then categories, then the built-in routes. Hidden,
+/// scheduled, expired, empty, or disabled targets are included with their
+/// [LinkTargetStatus] so the admin UI can mark them while still letting
+/// servants prepare links before going live.
 List<LinkTarget> linkTargets({
   Iterable<({String slug, String titleAr, String titleEn})> pages = const [],
   Iterable<({String slug, String titleAr, String titleEn})> categories = const [],
-}) =>
-    [
-      for (final p in pages)
-        if (isValidSlug(p.slug)) LinkTarget(customPagePath(p.slug), p.titleAr, p.titleEn),
-      for (final c in categories)
-        if (isValidSlug(c.slug)) LinkTarget(categoryPath(c.slug), c.titleAr, c.titleEn),
-      ...builtInLinkTargets,
-    ];
+  Iterable<CustomPage>? customPages,
+  Iterable<CustomCategory>? customCategories,
+  FeatureSettings? features,
+  DateTime? now,
+  Set<String>? publicCategorySlugs,
+  Map<String, LinkTargetStatus> pageStatuses = const {},
+  Map<String, LinkTargetStatus> categoryStatuses = const {},
+}) {
+  final out = <LinkTarget>[];
+  if (customPages != null) {
+    for (final p in customPages) {
+      if (isValidSlug(p.slug)) {
+        out.add(LinkTarget(
+          customPagePath(p.slug),
+          p.titleAr,
+          p.titleEn,
+          status: pageLinkTargetStatus(p, features: features, now: now),
+        ));
+      }
+    }
+  } else {
+    for (final p in pages) {
+      if (isValidSlug(p.slug)) {
+        out.add(LinkTarget(
+          customPagePath(p.slug),
+          p.titleAr,
+          p.titleEn,
+          status: pageStatuses[p.slug] ??
+              (features != null && !features.routeEnabled(customPagePath(p.slug))
+                  ? LinkTargetStatus.disabledRoute
+                  : LinkTargetStatus.live),
+        ));
+      }
+    }
+  }
+  if (customCategories != null) {
+    for (final c in customCategories) {
+      if (isValidSlug(c.slug)) {
+        out.add(LinkTarget(
+          categoryPath(c.slug),
+          c.nameAr,
+          c.nameEn,
+          status: categoryLinkTargetStatus(
+            c,
+            features: features,
+            publicCategorySlugs: publicCategorySlugs,
+          ),
+        ));
+      }
+    }
+  } else {
+    for (final c in categories) {
+      if (isValidSlug(c.slug)) {
+        out.add(LinkTarget(
+          categoryPath(c.slug),
+          c.titleAr,
+          c.titleEn,
+          status: categoryStatuses[c.slug] ??
+              (features != null && !features.routeEnabled(categoryPath(c.slug))
+                  ? LinkTargetStatus.disabledRoute
+                  : (publicCategorySlugs != null && !publicCategorySlugs.contains(c.slug)
+                      ? LinkTargetStatus.emptySection
+                      : LinkTargetStatus.live)),
+        ));
+      }
+    }
+  }
+  for (final t in builtInLinkTargets) {
+    if (features != null && !features.routeEnabled(t.path)) {
+      out.add(LinkTarget(t.path, t.labelAr, t.labelEn, status: LinkTargetStatus.disabledRoute));
+    } else {
+      out.add(t);
+    }
+  }
+  return out;
+}
 
 /// Returns `true` when raw page [data] contains at least one stored `donation`
 /// block (encoded string or map form), mirroring `pageHasDonationBlock` in

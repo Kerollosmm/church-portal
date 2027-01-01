@@ -23,6 +23,7 @@ import 'package:church_portal/domain/features.dart' show CustomizablePages, Feat
 import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/rules.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -286,15 +287,204 @@ void main() {
       expect(publicPages(_pages).map((p) => p.slug), ['donate', 'trips-faq']);
     });
 
+    test('pageBlockHiddenReason classifies every hidden reason and matches isPageBlockVisible', () {
+      final now = DateTime.utc(2026, 4, 8, 12);
+      final stagedPreset = SeasonPreset(
+        seasonId: 'holy_week_2026',
+        seasonKey: 'holy_week',
+        startsAt: now.subtract(const Duration(days: 1)),
+        endsAt: now.add(const Duration(days: 3)),
+        options: const [PresetOption.hideMeetings],
+        isStaged: true,
+      );
+      final effectiveStaged = const FeatureSettings().withSeasonPreset(stagedPreset).effectiveAt(now);
+      final legacyPreset = SeasonPreset(
+        seasonId: 'holy_week_legacy',
+        seasonKey: 'holy_week',
+        startsAt: now.subtract(const Duration(days: 1)),
+        endsAt: now.add(const Duration(days: 3)),
+        options: const [PresetOption.hideMeetings],
+        previous: const {PresetPrev.meetings: true},
+        isStaged: false,
+      );
+      final legacyFeatures = const FeatureSettings(sections: {Sections.meetings: false}).withSeasonPreset(legacyPreset);
+
+      const imgBlock = PageBlock(type: BlockTypes.image, url: 'https://example.org/a.jpg');
+      const paraBlock = PageBlock(type: BlockTypes.paragraph, textAr: 'فقرة');
+      const headingBlock = PageBlock(type: BlockTypes.heading, textAr: 'عنوان');
+      const extBtn = PageBlock(type: BlockTypes.button, textAr: 'خارجي', url: 'https://example.org');
+      const emptyUrlBtn = PageBlock(type: BlockTypes.button, textAr: 'بدون رابط', url: '   ');
+      const badRouteLink = PageBlock(type: BlockTypes.link, textAr: 'مسار غير معروف', url: '/unknown-route');
+      const adminRouteLink = PageBlock(type: BlockTypes.link, textAr: 'إدارة', url: '/admin');
+      const meetingsBtn = PageBlock(type: BlockTypes.button, textAr: 'اجتماع الشباب', url: '/church-education');
+      const meetingsDetailLink = PageBlock(type: BlockTypes.link, textAr: 'تفاصيل', url: '/church-education/youth');
+      const activitiesBtn = PageBlock(type: BlockTypes.button, textAr: 'الأنشطة', url: '/church-activities');
+      const missingPageLink = PageBlock(type: BlockTypes.link, textAr: 'صفحة مفقودة', url: '/page/missing-slug');
+      const existingPageLink = PageBlock(type: BlockTypes.link, textAr: 'صفحة موجودة', url: '/page/live-slug');
+      const missingSecLink = PageBlock(type: BlockTypes.link, textAr: 'قسم مفقود', url: '/section/missing-cat');
+      const existingSecLink = PageBlock(type: BlockTypes.link, textAr: 'قسم موجود', url: '/section/live-cat');
+
+      expect(
+        pageBlockHiddenReason(imgBlock, features: const FeatureSettings(sections: {Sections.media: false})),
+        PageBlockHiddenReason.imagesDisabled,
+      );
+      expect(pageBlockHiddenReason(imgBlock, features: const FeatureSettings()), isNull);
+      expect(pageBlockHiddenReason(paraBlock, features: const FeatureSettings()), isNull);
+      expect(pageBlockHiddenReason(headingBlock, features: const FeatureSettings()), isNull);
+      expect(pageBlockHiddenReason(extBtn, features: const FeatureSettings()), isNull);
+
+      expect(pageBlockHiddenReason(emptyUrlBtn, features: const FeatureSettings()), PageBlockHiddenReason.invalidLink);
+      expect(pageBlockHiddenReason(badRouteLink, features: const FeatureSettings()), PageBlockHiddenReason.invalidLink);
+      expect(pageBlockHiddenReason(adminRouteLink, features: const FeatureSettings()), PageBlockHiddenReason.invalidLink);
+
+      expect(
+        pageBlockHiddenReason(meetingsBtn, features: effectiveStaged),
+        PageBlockHiddenReason.sectionPausedByPreset,
+      );
+      expect(
+        pageBlockHiddenReason(meetingsDetailLink, features: effectiveStaged),
+        PageBlockHiddenReason.sectionPausedByPreset,
+      );
+      expect(
+        pageBlockHiddenReason(meetingsBtn, features: legacyFeatures, now: now),
+        PageBlockHiddenReason.sectionPausedByPreset,
+      );
+      expect(
+        pageBlockHiddenReason(meetingsBtn, features: const FeatureSettings(sections: {Sections.meetings: false})),
+        PageBlockHiddenReason.sectionDisabled,
+      );
+      expect(
+        pageBlockHiddenReason(activitiesBtn, features: const FeatureSettings(sections: {Sections.activities: false})),
+        PageBlockHiddenReason.sectionDisabled,
+      );
+
+      expect(
+        pageBlockHiddenReason(missingPageLink, features: const FeatureSettings(), pageSlugs: const {'live-slug'}),
+        PageBlockHiddenReason.missingPageTarget,
+      );
+      expect(
+        pageBlockHiddenReason(existingPageLink, features: const FeatureSettings(), pageSlugs: const {'live-slug'}),
+        isNull,
+      );
+      expect(
+        pageBlockHiddenReason(missingSecLink, features: const FeatureSettings(), categorySlugs: const {'live-cat'}),
+        PageBlockHiddenReason.missingSectionTarget,
+      );
+      expect(
+        pageBlockHiddenReason(existingSecLink, features: const FeatureSettings(), categorySlugs: const {'live-cat'}),
+        isNull,
+      );
+
+      for (final b in [
+        imgBlock,
+        paraBlock,
+        extBtn,
+        emptyUrlBtn,
+        badRouteLink,
+        meetingsBtn,
+        activitiesBtn,
+        missingPageLink,
+        existingPageLink,
+        missingSecLink,
+        existingSecLink,
+      ]) {
+        expect(
+          isPageBlockVisible(
+            b,
+            features: effectiveStaged,
+            pageSlugs: const {'live-slug'},
+            categorySlugs: const {'live-cat'},
+          ),
+          pageBlockHiddenReason(
+                b,
+                features: effectiveStaged,
+                pageSlugs: const {'live-slug'},
+                categorySlugs: const {'live-cat'},
+              ) ==
+              null,
+        );
+      }
+    });
+
     test('link targets: custom pages, then categories, then built-in routes', () {
       final t = linkTargets(
         pages: [(slug: 'donate', titleAr: 'تبرع', titleEn: 'Donate'), (slug: 'Bad', titleAr: '', titleEn: '')],
         categories: [(slug: 'youth-trips', titleAr: 'رحلات', titleEn: 'Trips')],
       );
       expect(t.first.path, '/page/donate');
+      expect(t.first.status, LinkTargetStatus.live);
       expect(t[1].path, '/section/youth-trips');
+      expect(t[1].status, LinkTargetStatus.live);
       expect(t.map((x) => x.path), containsAll(['/', '/mass-schedule', '/contact']));
       expect(t.where((x) => x.path.contains('Bad')), isEmpty);
+    });
+
+    test('link targets classify live, hidden, scheduled, expired, emptySection, and disabledRoute statuses', () {
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final features = FeatureSettings.fromMap({
+        'sections': {Sections.schedule: false},
+      });
+      final targets = linkTargets(
+        customPages: [
+          CustomPage(id: 'p1', slug: 'live-p', titleAr: 'صفحة نشطة', visible: true),
+          CustomPage(id: 'p2', slug: 'hidden-p', titleAr: 'صفحة مخفية', visible: false),
+          CustomPage(
+            id: 'p3',
+            slug: 'sched-p',
+            titleAr: 'صفحة مجدولة',
+            visible: true,
+            startsAt: now.add(const Duration(hours: 2)),
+          ),
+          CustomPage(
+            id: 'p4',
+            slug: 'exp-p',
+            titleAr: 'صفحة منتهية',
+            visible: true,
+            endsAt: now.subtract(const Duration(minutes: 5)),
+          ),
+        ],
+        customCategories: const [
+          CustomCategory(id: 'c1', slug: 'live-cat', nameAr: 'قسم نشط', visible: true),
+          CustomCategory(id: 'c2', slug: 'hidden-cat', nameAr: 'قسم مخفي', visible: false),
+          CustomCategory(id: 'c3', slug: 'empty-cat', nameAr: 'قسم فارغ', visible: true),
+        ],
+        features: features,
+        now: now,
+        publicCategorySlugs: const {'live-cat'},
+      );
+      final byPath = {for (final t in targets) t.path: t.status};
+      expect(byPath['/page/live-p'], LinkTargetStatus.live);
+      expect(byPath['/page/hidden-p'], LinkTargetStatus.hidden);
+      expect(byPath['/page/sched-p'], LinkTargetStatus.scheduled);
+      expect(byPath['/page/exp-p'], LinkTargetStatus.expired);
+      expect(byPath['/section/live-cat'], LinkTargetStatus.live);
+      expect(byPath['/section/hidden-cat'], LinkTargetStatus.hidden);
+      expect(byPath['/section/empty-cat'], LinkTargetStatus.emptySection);
+      expect(byPath['/mass-schedule'], LinkTargetStatus.disabledRoute);
+      expect(byPath['/contact'], LinkTargetStatus.live);
+
+      // Partial-failure safety: null publicCategorySlugs must not flag visible categories as emptySection.
+      final partial = linkTargets(
+        customCategories: const [
+          CustomCategory(id: 'c3', slug: 'empty-cat', nameAr: 'قسم فارغ', visible: true),
+        ],
+        features: features,
+        publicCategorySlugs: null,
+      );
+      expect(partial.firstWhere((t) => t.path == '/section/empty-cat').status, LinkTargetStatus.live);
+
+      // When customPages section is off globally, visible in-schedule pages classify as disabledRoute.
+      final pagesOff = FeatureSettings.fromMap({
+        'sections': {Sections.customPages: false},
+      });
+      final offTargets = linkTargets(
+        customPages: [
+          CustomPage(id: 'p1', slug: 'live-p', titleAr: 'صفحة نشطة', visible: true),
+        ],
+        features: pagesOff,
+        now: now,
+      );
+      expect(offTargets.firstWhere((t) => t.path == '/page/live-p').status, LinkTargetStatus.disabledRoute);
     });
 
     test('admin validators: slug, image blocks, blocks saved on their own write', () {
