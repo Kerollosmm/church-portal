@@ -2833,7 +2833,7 @@ void main() {
       await tester.pumpAndSettle();
       final catCardEmpty = find.byKey(const ValueKey('cat-special'));
       expect(catCardEmpty, findsOneWidget);
-      expect(find.descendant(of: catCardEmpty, matching: find.text('فاضي، مش ظاهر للزوار')), findsOneWidget);
+      expect(find.descendant(of: catCardEmpty, matching: find.text('فارغ، غير ظاهر للزوار')), findsOneWidget);
 
       // B.2 Linking visible section page -> chip disappears
       final adminRepoLinked = _Backend(lists: {
@@ -2861,7 +2861,7 @@ void main() {
       await tester.pumpWidget(_admin(CollectionListScreen(repo: adminRepoLinked, def: collectionById('categories')!), locale: const Locale('ar')));
       await tester.pumpAndSettle();
       final catCardLinked = find.byKey(const ValueKey('cat-special'));
-      expect(find.descendant(of: catCardLinked, matching: find.text('فاضي، مش ظاهر للزوار')), findsNothing);
+      expect(find.descendant(of: catCardLinked, matching: find.text('فارغ، غير ظاهر للزوار')), findsNothing);
       expect(find.descendant(of: catCardLinked, matching: find.byKey(const Key('sectionPageRow-page-camp'))), findsOneWidget);
 
       // B.3 Page hidden -> chip reappears
@@ -2890,7 +2890,7 @@ void main() {
       await tester.pumpWidget(_admin(CollectionListScreen(repo: adminRepoHidden, def: collectionById('categories')!), locale: const Locale('ar')));
       await tester.pumpAndSettle();
       final catCardReverted = find.byKey(const ValueKey('cat-special'));
-      expect(find.descendant(of: catCardReverted, matching: find.text('فاضي، مش ظاهر للزوار')), findsOneWidget);
+      expect(find.descendant(of: catCardReverted, matching: find.text('فارغ، غير ظاهر للزوار')), findsOneWidget);
     });
   });
 
@@ -4145,7 +4145,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('preview-unsaved-banner')), findsOneWidget);
-        expect(find.text('معاينة، مش محفوظة'), findsOneWidget);
+        expect(find.text('معاينة غير محفوظة'), findsOneWidget);
         expect(find.text('عنوان تجريبي غير محفوظ'), findsOneWidget);
         expect(find.byKey(const Key('pagePreviewPendingHero')), findsOneWidget);
 
@@ -4155,7 +4155,7 @@ void main() {
         await tester.ensureVisible(find.text('جدول القداسات'));
         await tester.tap(find.text('جدول القداسات'));
         await tester.pumpAndSettle();
-        expect(find.text('الرابط في المعاينة معطّل: /mass-schedule'), findsOneWidget);
+        expect(find.text('الرابط غير مفعّل في المعاينة: /mass-schedule'), findsOneWidget);
         expect(find.byKey(const Key('preview-unsaved-banner')), findsOneWidget);
 
         // Close preview -> editor retains unsaved title and dirty state with 0 writes/uploads.
@@ -4225,12 +4225,12 @@ void main() {
         expect(find.byKey(const Key('pageHero')), findsOneWidget);
         expect(find.byKey(const Key('preview-hidden-badge')), findsOneWidget);
         expect(find.byKey(const Key('preview-empty-content')), findsOneWidget);
-        expect(find.text('معاينة، مش محفوظة'), findsOneWidget);
+        expect(find.text('معاينة غير محفوظة'), findsOneWidget);
         expect(Directionality.of(tester.element(find.text('عنوان عربي'))), TextDirection.rtl);
 
         await tester.tap(find.byKey(const Key('preview-lang-toggle')));
         await tester.pumpAndSettle();
-        expect(find.text('معاينة، مش محفوظة'), findsOneWidget);
+        expect(find.text('معاينة غير محفوظة'), findsOneWidget);
         expect(Directionality.of(tester.element(find.text('English Title'))), TextDirection.ltr);
 
         // englishEnabled: false hides switcher and forces Arabic RTL even when admin locale is EN.
@@ -4364,7 +4364,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('editor-initial-notice')),
-            matching: find.text('اتنسخت الصفحة من غير صورة الغلاف المرفوعة، ارفع صورة جديدة لو عايز.'),
+            matching: find.text('تم نسخ الصفحة بدون صورة الغلاف المرفوعة، ويمكنك رفع صورة جديدة إذا أردت.'),
           ),
           findsOneWidget,
         );
@@ -4773,7 +4773,7 @@ void main() {
         await tester.ensureVisible(find.text('مواعيد القداسات'));
         await tester.tap(find.text('مواعيد القداسات'));
         await tester.pumpAndSettle();
-        expect(find.text('الرابط في المعاينة معطّل: /mass-schedule'), findsOneWidget);
+        expect(find.text('الرابط غير مفعّل في المعاينة: /mass-schedule'), findsOneWidget);
 
         // 3. Close preview and duplicate editor -> page B's Undo SnackBar must still work.
         await tester.tap(find.byType(CloseButton));
@@ -5114,7 +5114,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Verify UnsavedBar shows and discard resets cleanly.
-        expect(find.text('فيه تعديلات مش محفوظة'), findsOneWidget);
+        expect(find.text('توجد تعديلات غير محفوظة'), findsOneWidget);
         await tester.tap(find.byKey(const ValueKey('unsaved-bar-cancel')));
         await tester.pumpAndSettle();
         await tester.tap(find.text('تجاهل'));
@@ -5229,7 +5229,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(saved, isNull);
         expect(find.byKey(const Key('error-summary-blocks-1-list-block-ar-blockListEmpty')), findsOneWidget);
-        expect(find.text('القائمة لازم يكون فيها عنصر واحد على الأقل.'), findsOneWidget);
+        expect(find.text('يجب أن تحتوي القائمة على عنصر واحد على الأقل.'), findsOneWidget);
 
         // Add back 2 valid items -> error summary clears and save succeeds.
         await tester.ensureVisible(find.byKey(const Key('addListItem-1')));
@@ -5391,7 +5391,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(DocEditor), findsOneWidget);
         expect(editorState.dirty, isTrue);
-        expect(find.text('فيه تعديلات مش محفوظة'), findsOneWidget);
+        expect(find.text('توجد تعديلات غير محفوظة'), findsOneWidget);
         expect(saveCount, 0);
       },
     );
@@ -6693,7 +6693,7 @@ void main() {
 
       final addPageOpt = tester.widget<SimpleDialogOption>(find.byKey(const ValueKey('addFullPage-cat-1')));
       expect(addPageOpt.onPressed, isNull);
-      expect(find.text('قسم الصفحات المخصصة مقفول حاليًا — فعّله من إعدادات الأقسام لإضافة صفحات كاملة'), findsOneWidget);
+      expect(find.text('قسم الصفحات المخصصة متوقف حاليًا — فعّله من إعدادات الأقسام لإضافة صفحات كاملة'), findsOneWidget);
 
       // Tapping disabled addFullPage does not close dialog or open editor.
       await tester.tap(find.byKey(const ValueKey('addFullPage-cat-1')));
@@ -6948,21 +6948,21 @@ void main() {
 
       // Page-only category is empty/hidden from visitors when customPages is off.
       final pageOnlyCard = find.byKey(const ValueKey('cat-page-only'));
-      expect(find.descendant(of: pageOnlyCard, matching: find.text('فاضي، مش ظاهر للزوار')), findsOneWidget);
+      expect(find.descendant(of: pageOnlyCard, matching: find.text('فارغ، غير ظاهر للزوار')), findsOneWidget);
 
       // Mixed category (has a visible quick-card entry) stays non-empty.
       final mixedCard = find.byKey(const ValueKey('cat-mixed'));
-      expect(find.descendant(of: mixedCard, matching: find.text('فاضي، مش ظاهر للزوار')), findsNothing);
+      expect(find.descendant(of: mixedCard, matching: find.text('فارغ، غير ظاهر للزوار')), findsNothing);
 
       // Visible section page row shows customPagesOffTag (not visibleTag) and muted title color.
       final liveRow = find.byKey(const Key('sectionPageRow-p-live'));
-      expect(find.descendant(of: liveRow, matching: find.text('الصفحات المخصصة مقفولة')), findsOneWidget);
+      expect(find.descendant(of: liveRow, matching: find.text('الصفحات المخصصة متوقفة')), findsOneWidget);
       expect(find.descendant(of: liveRow, matching: find.text('ظاهر')), findsNothing);
 
       // Individually hidden section page shows hidden + customPagesOffTag (not visibleTag) and keeps toggle.
       final hiddenRow = find.byKey(const Key('sectionPageRow-p-hidden'));
       expect(find.descendant(of: hiddenRow, matching: find.text('مخفي')), findsOneWidget);
-      expect(find.descendant(of: hiddenRow, matching: find.text('الصفحات المخصصة مقفولة')), findsOneWidget);
+      expect(find.descendant(of: hiddenRow, matching: find.text('الصفحات المخصصة متوقفة')), findsOneWidget);
       expect(find.descendant(of: hiddenRow, matching: find.text('ظاهر')), findsNothing);
       expect(find.byKey(const ValueKey('visibilitySectionPage-p-hidden')), findsOneWidget);
 
@@ -6990,9 +6990,9 @@ void main() {
       });
       await tester.pumpAndSettle();
 
-      expect(find.descendant(of: pageOnlyCard, matching: find.text('فاضي، مش ظاهر للزوار')), findsNothing);
+      expect(find.descendant(of: pageOnlyCard, matching: find.text('فارغ، غير ظاهر للزوار')), findsNothing);
       expect(find.descendant(of: liveRow, matching: find.text('ظاهر')), findsOneWidget);
-      expect(find.descendant(of: liveRow, matching: find.text('الصفحات المخصصة مقفولة')), findsNothing);
+      expect(find.descendant(of: liveRow, matching: find.text('الصفحات المخصصة متوقفة')), findsNothing);
 
       final addPageBtn = find.byKey(const ValueKey('addPageIn-${BuiltInSections.activities}'));
       expect(addPageBtn, findsOneWidget);

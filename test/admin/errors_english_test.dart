@@ -81,7 +81,7 @@ Future<void> _testErrorSummaryBannerAndFocus(WidgetTester tester) async {
 
   expect(saved, isNull);
   expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
-  expect(find.text('فيه حقلين محتاجين تصحيح'), findsOneWidget);
+  expect(find.text('يوجد حقلان يحتاجان إلى تصحيح'), findsOneWidget);
   expect(find.byKey(const ValueKey('error-summary-name')), findsOneWidget);
   expect(find.byKey(const ValueKey('error-summary-order')), findsOneWidget);
 
@@ -103,7 +103,7 @@ Future<void> _testErrorSummaryBannerAndFocus(WidgetTester tester) async {
   await tester.enterText(find.byKey(const ValueKey('field-order')), '5');
   await tester.pumpAndSettle();
   expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
-  expect(find.text('فيه حقل واحد محتاج تصحيح'), findsOneWidget);
+  expect(find.text('يوجد حقل واحد يحتاج إلى تصحيح'), findsOneWidget);
 
   await tester.ensureVisible(find.byKey(const ValueKey('field-name')));
   await tester.enterText(find.byKey(const ValueKey('field-name')), 'أبونا يوحنا');

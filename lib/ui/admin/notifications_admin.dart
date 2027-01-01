@@ -1516,39 +1516,41 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     required bool notifLoading,
   }) =>
       Expanded(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: SingleChildScrollView(
-              key: const ValueKey('notifications-admin-list'),
-              controller: _scroll,
-              padding: const EdgeInsets.fromLTRB(12, 16, 12, 40),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (!isProdAdminEnvironment()) ...[
-                    const NonProdAdminBanner(scopedToNotifications: true),
-                    const SizedBox(height: 12),
-                  ],
-                  if (summaryErrors.isNotEmpty)
-                    AdminErrorSummaryBanner(
-                      errors: summaryErrors,
-                      onSelect: _jumpToSettingsError,
-                    ),
-                  _statusCard(context, loading: notifLoading),
-                  const SizedBox(height: 16),
-                  _scheduledSection(context, loading: notifLoading),
-                  const SizedBox(height: 16),
-                  _typesSection(context),
-                  const SizedBox(height: 16),
-                  _remindSection(context),
-                  const SizedBox(height: 16),
-                  _sentLogSection(context),
-                  if (widget.showTechnical) ...[
+        child: SingleChildScrollView(
+          key: const ValueKey('notifications-admin-list'),
+          controller: _scroll,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 16, 12, 40),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!isProdAdminEnvironment()) ...[
+                      const NonProdAdminBanner(scopedToNotifications: true),
+                      const SizedBox(height: 12),
+                    ],
+                    if (summaryErrors.isNotEmpty)
+                      AdminErrorSummaryBanner(
+                        errors: summaryErrors,
+                        onSelect: _jumpToSettingsError,
+                      ),
+                    _statusCard(context, loading: notifLoading),
                     const SizedBox(height: 16),
-                    _advancedSection(context),
+                    _scheduledSection(context, loading: notifLoading),
+                    const SizedBox(height: 16),
+                    _typesSection(context),
+                    const SizedBox(height: 16),
+                    _remindSection(context),
+                    const SizedBox(height: 16),
+                    _sentLogSection(context),
+                    if (widget.showTechnical) ...[
+                      const SizedBox(height: 16),
+                      _advancedSection(context),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
