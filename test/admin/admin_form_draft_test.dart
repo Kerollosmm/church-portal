@@ -55,6 +55,14 @@ void main() {
       _testFeaturesEditorDraftRecovery,
     );
     testWidgets(
+      'FeaturesEditor clears draft after settings/features save even if onSaveHeroImage fails',
+      _testFeaturesEditorPartialSaveFailureClearsDraft,
+    );
+    testWidgets(
+      'FeaturesEditor heroImageUrl-only edit marks dirty without persisting a draft',
+      _testFeaturesEditorHeroImageOnlyDoesNotPersistDraft,
+    );
+    testWidgets(
       'ContactCategoriesScreen persists edits, restores with dirty state, and clears on discard',
       _testContactAdminDraftRecovery,
     );
@@ -267,6 +275,96 @@ Future<void> _testFeaturesEditorDraftRecovery(WidgetTester tester) async {
   expect(tester.widget<UnsavedBar>(find.byType(UnsavedBar)).dirty, isTrue);
   final state = tester.state<FeaturesEditorState>(find.byType(FeaturesEditor));
   expect(state.collect().heroTitleAr, 'عنوان جديد للكنيسة');
+}
+
+Future<void> _enterFeaturesHeroField(WidgetTester tester, String fieldKey, String text) async {
+  final field = find.byKey(ValueKey(fieldKey));
+  await tester.scrollUntilVisible(field, 300, scrollable: find.byType(Scrollable).first);
+  await tester.pumpAndSettle();
+  await tester.enterText(field, text);
+}
+
+Future<void> _testFeaturesEditorPartialSaveFailureClearsDraft(WidgetTester tester) async {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage);
+  const initial = FeatureSettings(heroTitleAr: 'كنيسة القديسين');
+
+  await _pumpArabic(
+    tester,
+    FeaturesEditor(
+      initial: initial,
+      initialHeroImageUrl: '/media/orig.webp',
+      onSave: (_) async {},
+      onSaveHeroImage: (_) async => throw Exception('hero upload failed'),
+      draftStore: store,
+      draftUid: 'u-features-partial',
+    ),
+  );
+
+  await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+  await tester.pumpAndSettle();
+  await _enterFeaturesHeroField(tester, 'features-heroTitleAr', 'عنوان محفوظ');
+  await _enterFeaturesHeroField(tester, 'features-heroImageUrl', '/media/new-hero.webp');
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+
+  final key = formDraftStorageKey('u-features-partial', 'features_editor');
+  expect(storage.data.containsKey(key), isTrue);
+
+  await tester.tap(find.byKey(const Key('features-save')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+  await tester.pumpAndSettle();
+
+  expect(storage.data.containsKey(key), isFalse);
+  expect(tester.widget<UnsavedBar>(find.byType(UnsavedBar)).dirty, isTrue);
+
+  // Neither beforeunload nor debounce should re-persist an unchanged baseline draft.
+  debugTriggerBeforeUnload();
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+  expect(storage.data.containsKey(key), isFalse);
+}
+
+Future<void> _testFeaturesEditorHeroImageOnlyDoesNotPersistDraft(WidgetTester tester) async {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage);
+  const initial = FeatureSettings(heroTitleAr: 'كنيسة القديسين');
+
+  await _pumpArabic(
+    tester,
+    FeaturesEditor(
+      initial: initial,
+      initialHeroImageUrl: '/media/orig.webp',
+      onSave: (_) async {},
+      onSaveHeroImage: (_) async {},
+      draftStore: store,
+      draftUid: 'u-features-hero-only',
+    ),
+  );
+
+  await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+  await tester.pumpAndSettle();
+  await _enterFeaturesHeroField(tester, 'features-heroImageUrl', '/media/only-hero.webp');
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+  debugTriggerBeforeUnload();
+
+  final key = formDraftStorageKey('u-features-hero-only', 'features_editor');
+  expect(tester.widget<UnsavedBar>(find.byType(UnsavedBar)).dirty, isTrue);
+  expect(storage.data.containsKey(key), isFalse);
+
+  // Simulate reload: no restore banner should appear.
+  await _pumpArabic(
+    tester,
+    FeaturesEditor(
+      key: const ValueKey('reloaded-features-hero-only'),
+      initial: initial,
+      initialHeroImageUrl: '/media/orig.webp',
+      onSave: (_) async {},
+      onSaveHeroImage: (_) async {},
+      draftStore: store,
+      draftUid: 'u-features-hero-only',
+    ),
+  );
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsNothing);
 }
 
 Future<void> _testContactAdminDraftRecovery(WidgetTester tester) async {
