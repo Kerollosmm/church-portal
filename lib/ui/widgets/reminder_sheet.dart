@@ -24,6 +24,7 @@ import '../../state/notify_providers.dart';
 import '../../state/providers.dart';
 import 'deferred_action.dart';
 import 'ics_download.dart';
+import 'poster_system.dart';
 
 /// Strings only this deferred chunk uses (registered before it builds).
 const Map<String, List<String>> reminderSheetStrings = {
@@ -356,9 +357,9 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
 
     final titleText = context.pick(widget.title['ar'] ?? '', widget.title['en'] ?? '');
     final cairoStartsAt = CairoTime.fromInstant(widget.startsAt);
-    final dateStr = formatDate(cairoStartsAt, arabic: context.isAr);
+    final dateStr = formatWesternBidi(formatDate(cairoStartsAt, arabic: context.isAr));
     final hm = '${cairoStartsAt.hour.toString().padLeft(2, '0')}:${cairoStartsAt.minute.toString().padLeft(2, '0')}';
-    final timeStr = context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm);
+    final timeStr = formatWesternBidi(context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm));
 
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final maxSheetHeight = MediaQuery.sizeOf(context).height * 0.90;
@@ -508,10 +509,39 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     required bool every,
     required String labelKey,
   }) {
-    return ChoiceChip(
-      label: Center(child: Text(context.tr(labelKey))),
-      selected: _every == every,
-      onSelected: _enabling ? null : (sel) => _onOccurrenceSelected(sel, every),
+    final pal = context.pal;
+    final poster = pal.poster;
+    final selected = _every == every;
+    final unselectedBg = pal.dark ? pal.surface : pal.background;
+    final selectedBg = pal.dark
+        ? (pal.barEdge ?? pal.bar)
+        : Color.alphaBlend(poster.gold.withValues(alpha: 0.34), poster.parchmentSurface);
+    final unselectedFg = pal.dark ? pal.ink : poster.parchmentInk;
+    final selectedFg = pal.dark ? pal.onBar : poster.parchmentInk;
+    final borderColor = selected
+        ? (pal.dark ? pal.selectedChipBorder : poster.goldBorder)
+        : (pal.dark ? pal.controlBorder : poster.goldBorder.withValues(alpha: 0.72));
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: ChoiceChip(
+        label: Center(child: Text(context.tr(labelKey), textAlign: TextAlign.center)),
+        selected: selected,
+        onSelected: _enabling ? null : (sel) => _onOccurrenceSelected(sel, every),
+        materialTapTargetSize: MaterialTapTargetSize.padded,
+        visualDensity: VisualDensity.standard,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        backgroundColor: unselectedBg,
+        selectedColor: selectedBg,
+        checkmarkColor: pal.dark ? pal.onBar : readableOn(pal.primary, [selectedBg]),
+        labelStyle: TextStyle(
+          fontFamily: AppFonts.body,
+          fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
+          fontSize: 14,
+          color: selected ? selectedFg : unselectedFg,
+        ),
+        side: BorderSide(color: borderColor, width: selected ? 1.8 : 1.2),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
     );
   }
 
@@ -574,79 +604,105 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     required bool web,
     required String titleText,
   }) {
-    final buttonStyle = OutlinedButton.styleFrom(minimumSize: const Size(48, 48));
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: pal.surfaceAlt,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: pal.hairline),
-      ),
+    final poster = pal.poster;
+    return PosterSurfaceCard(
+      key: const Key('remindCalendarExportCard'),
+      elevated: false,
+      radius: kBannerRadius,
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (web && kPushDeliveryShipped) ...[
             Text(
               context.tr('remindWebDelayNotice'),
-              style: TextStyle(fontSize: 12, color: pal.muted, height: 1.5),
+              style: TextStyle(fontSize: 14, color: poster.parchmentMuted, height: 1.5),
             ),
             if (_selectedLead == 0) ...[
-              const SizedBox(height: 4),
+              const SizedBox(height: 6),
               Text(
                 context.tr('remindLeadZeroNotice'),
-                style: TextStyle(fontSize: 12, color: pal.alert, height: 1.5),
-              ),
-            ],
-            const SizedBox(height: 8),
-          ],
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              OutlinedButton.icon(
-                style: buttonStyle,
-                icon: const Icon(Icons.event, size: 16),
-                label: Text(context.tr('remindGoogleCalendar'), style: const TextStyle(fontSize: 12)),
-                onPressed: () {
-                  final gUrl = singleCalendarUrl(
-                    startsAt: widget.startsAt,
-                    endsAt: widget.endsAt,
-                    title: titleText,
-                    details: widget.description,
-                    location: widget.location,
-                    recurringWeekly: _every,
-                    recurUntil: widget.recurUntil,
-                  );
-                  openUrl(gUrl);
-                },
-              ),
-              if (web)
-                OutlinedButton.icon(
-                  style: buttonStyle,
-                  icon: const Icon(Icons.file_download_outlined, size: 16),
-                  label: Text(context.tr('remindDownloadIcs'), style: const TextStyle(fontSize: 12)),
-                  onPressed: () {
-                    final ics = buildReminderIcs(
-                      title: titleText,
-                      startsAt: widget.startsAt,
-                      endsAt: widget.endsAt,
-                      leadMinutes: _selectedLead ?? 15,
-                      recurringWeekly: _every,
-                      recurUntil: widget.recurUntil,
-                      description: widget.description,
-                      location: widget.location,
-                    );
-                    final safeKey = widget.eventKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-                    downloadIcsFile(
-                      ics,
-                      filename: '${safeKey.isEmpty ? 'reminder' : safeKey}.ics',
-                    );
-                  },
+                style: TextStyle(
+                  fontSize: 14,
+                  color: readableOn(pal.alert, [poster.parchmentSurface]),
+                  fontWeight: FontWeight.w600,
+                  height: 1.5,
                 ),
+              ),
             ],
-          ),
+            const SizedBox(height: 10),
+          ],
+          _buildCalendarButtons(context, pal, web: web, titleText: titleText),
         ],
       ),
+    );
+  }
+
+  Widget _buildCalendarButtons(
+    BuildContext context,
+    OccasionColors pal, {
+    required bool web,
+    required String titleText,
+  }) {
+    final poster = pal.poster;
+    final btnBg = pal.dark ? pal.surfaceAlt : pal.background;
+    final btnFg = pal.dark ? pal.ink : poster.parchmentInk;
+    final btnBorder = pal.dark ? pal.controlBorder : poster.goldBorder.withValues(alpha: 0.72);
+    final iconColor = readableOn(pal.goldText, [btnBg]);
+    final buttonStyle = OutlinedButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      backgroundColor: btnBg,
+      foregroundColor: btnFg,
+      side: BorderSide(color: btnBorder, width: 1.2),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+    );
+    const labelStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        OutlinedButton.icon(
+          style: buttonStyle,
+          icon: Icon(Icons.event, size: 18, color: iconColor),
+          label: Text(context.tr('remindGoogleCalendar'), style: labelStyle),
+          onPressed: () {
+            final gUrl = singleCalendarUrl(
+              startsAt: widget.startsAt,
+              endsAt: widget.endsAt,
+              title: titleText,
+              details: widget.description,
+              location: widget.location,
+              recurringWeekly: _every,
+              recurUntil: widget.recurUntil,
+            );
+            openUrl(gUrl);
+          },
+        ),
+        if (web)
+          OutlinedButton.icon(
+            style: buttonStyle,
+            icon: Icon(Icons.file_download_outlined, size: 18, color: iconColor),
+            label: Text(context.tr('remindDownloadIcs'), style: labelStyle),
+            onPressed: () {
+              final ics = buildReminderIcs(
+                title: titleText,
+                startsAt: widget.startsAt,
+                endsAt: widget.endsAt,
+                leadMinutes: _selectedLead ?? 15,
+                recurringWeekly: _every,
+                recurUntil: widget.recurUntil,
+                description: widget.description,
+                location: widget.location,
+              );
+              final safeKey = widget.eventKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+              downloadIcsFile(
+                ics,
+                filename: '${safeKey.isEmpty ? 'reminder' : safeKey}.ics',
+              );
+            },
+          ),
+      ],
     );
   }
 
@@ -656,30 +712,29 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     required bool isBlocked,
     required bool permGranted,
   }) {
+    final poster = pal.poster;
     final msgKey = isBlocked
         ? 'remindPausedNoticeBlocked'
         : (permGranted ? 'remindPausedNoticeTypeOff' : 'remindPausedNoticeDefault');
-    return Container(
+    final noticeIconColor = readableOn(pal.goldText, [poster.parchmentSurface]);
+    return PosterSurfaceCard(
       key: const Key('remindPermissionNotice'),
+      elevated: false,
+      radius: kBannerRadius,
       margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: pal.goldText.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: pal.goldText.withValues(alpha: 0.45)),
-      ),
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.notifications_off_outlined, size: 18, color: pal.goldText),
-              const SizedBox(width: 8),
+              Icon(Icons.notifications_off_outlined, size: 20, color: noticeIconColor),
+              const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   context.tr(msgKey),
-                  style: TextStyle(fontSize: 12.5, color: pal.ink, height: 1.45),
+                  style: TextStyle(fontSize: 14, color: poster.parchmentInk, height: 1.5),
                 ),
               ),
             ],
@@ -692,8 +747,11 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                 minimumSize: const Size(48, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 8),
               ),
-              icon: const Icon(Icons.settings_outlined, size: 16),
-              label: Text(context.tr('remindOpenNotificationsBtn')),
+              icon: const Icon(Icons.settings_outlined, size: 18),
+              label: Text(
+                context.tr('remindOpenNotificationsBtn'),
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
               onPressed: () {
                 final router = GoRouter.maybeOf(context);
                 Navigator.of(context).pop();
@@ -1174,17 +1232,13 @@ class MyRemindersSection extends ConsumerWidget {
     final rawReminders = ref.watch(userRemindersProvider);
 
     if (rawReminders.isEmpty) {
-      return Container(
+      return PosterSurfaceCard(
+        elevated: false,
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: pal.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: pal.hairline),
-        ),
         child: Center(
           child: Text(
             context.tr('myRemindersEmpty'),
-            style: TextStyle(color: pal.muted, fontSize: 14),
+            style: TextStyle(color: pal.poster.parchmentMuted, fontSize: 14),
           ),
         ),
       );
@@ -1277,166 +1331,15 @@ class MyRemindersSection extends ConsumerWidget {
             final entry = entries[i];
             final item = entry.item;
             final original = entry.original;
-            final r = item.reminder;
             final state = item.state;
             final paused = state == ReminderState.changed && live.isPaused(original);
-            final expired = state == ReminderState.expired;
-            final inactive = expired || paused || state == ReminderState.changed;
-            final title = context.pick(r.title['ar'] ?? '', r.title['en'] ?? '');
-            final lead = leadLabel(r.lead, context.isAr ? 'ar' : 'en');
-
             final effectiveStartsAt = _effectiveReminderStartsAt(item, now);
-            final cairoStartsAt = CairoTime.fromInstant(effectiveStartsAt);
-            final dateStr = formatWesternBidi(formatDate(cairoStartsAt, arabic: context.isAr));
-            final hm =
-                '${cairoStartsAt.hour.toString().padLeft(2, '0')}:${cairoStartsAt.minute.toString().padLeft(2, '0')}';
-            final timeStr = formatWesternBidi(context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm));
-
-            final IconData leadingIcon;
-            final Color leadingColor;
-            String? statusBadgeText;
-            Color? statusBadgeTint;
-
-            if (expired) {
-              leadingIcon = Icons.event_busy;
-              leadingColor = pal.muted;
-              statusBadgeText = context.tr('remindStatusExpired');
-              statusBadgeTint = pal.muted;
-            } else if (paused) {
-              leadingIcon = Icons.pause_circle_outline;
-              leadingColor = pal.muted;
-              statusBadgeText = context.tr('remindStatusPaused');
-              statusBadgeTint = pal.muted;
-            } else if (state == ReminderState.changed) {
-              leadingIcon = Icons.warning_amber_rounded;
-              leadingColor = pal.alert;
-              statusBadgeText = context.tr('remindStatusChanged');
-              statusBadgeTint = pal.alert;
-            } else if (state == ReminderState.moved) {
-              leadingIcon = Icons.schedule;
-              leadingColor = pal.goldText;
-              statusBadgeText = context.tr('remindStatusMoved');
-              statusBadgeTint = pal.goldText;
-            } else {
-              leadingIcon = Icons.alarm;
-              leadingColor = pal.goldText;
-            }
-
-            return Dismissible(
-              key: Key(original.id),
-              direction: DismissDirection.endToStart,
-              background: Container(
-                alignment: AlignmentDirectional.centerEnd,
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                decoration: BoxDecoration(
-                  color: pal.alert,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(Icons.delete_outline, color: pal.onPrimary),
-              ),
-              onDismissed: (_) => _removeWithUndo(context, ref, original),
-              child: Material(
-                color: pal.surface,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: BorderSide(color: pal.hairline),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () {
-                    final effectiveOccurrence = (!original.every &&
-                            state == ReminderState.moved &&
-                            original.occurrence != null)
-                        ? isoDate(cairoStartsAt)
-                        : original.occurrence;
-                    showReminderSheet(
-                      context,
-                      eventKey: original.eventKey,
-                      occurrence: effectiveOccurrence,
-                      title: original.title,
-                      startsAt: effectiveStartsAt,
-                      recurring: original.every,
-                      existing: original,
-                    );
-                  },
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        children: [
-                          Icon(
-                            leadingIcon,
-                            color: leadingColor,
-                            size: 24,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  title.isNotEmpty ? title : original.eventKey,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14.5,
-                                    color: inactive ? pal.muted : pal.ink,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '$dateStr • $timeStr • $lead',
-                                  style: TextStyle(fontSize: 12.5, color: pal.muted),
-                                ),
-                                if (original.every || statusBadgeText != null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 6),
-                                    child: Wrap(
-                                      spacing: 8,
-                                      runSpacing: 4,
-                                      crossAxisAlignment: WrapCrossAlignment.center,
-                                      children: [
-                                        if (statusBadgeText != null && statusBadgeTint != null)
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                            decoration: pal.pillDecoration(statusBadgeTint, bordered: true),
-                                            child: Text(
-                                              statusBadgeText,
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w700,
-                                                color: pal.pillForeground(statusBadgeTint),
-                                              ),
-                                            ),
-                                          ),
-                                        if (original.every)
-                                          Text(
-                                            context.tr('remindOccurrenceEvery'),
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: inactive ? pal.muted : pal.goldText,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline, size: 20),
-                            color: pal.muted,
-                            tooltip: context.tr('remindCancelButton'),
-                            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                            onPressed: () => _removeWithUndo(context, ref, original),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            return _SavedReminderCard(
+              item: item,
+              original: original,
+              paused: paused,
+              effectiveStartsAt: effectiveStartsAt,
+              onRemove: () => _removeWithUndo(context, ref, original),
             );
           },
         ),
@@ -1471,5 +1374,193 @@ class MyRemindersSection extends ConsumerWidget {
           ),
         ),
       );
+  }
+}
+
+class _SavedReminderCard extends StatelessWidget {
+  final ReconciledItem item;
+  final Reminder original;
+  final bool paused;
+  final DateTime effectiveStartsAt;
+  final VoidCallback onRemove;
+
+  const _SavedReminderCard({
+    required this.item,
+    required this.original,
+    required this.paused,
+    required this.effectiveStartsAt,
+    required this.onRemove,
+  });
+
+  (IconData, Color, String?, Color?) _visualState(BuildContext context, OccasionColors pal) {
+    final state = item.state;
+    if (state == ReminderState.expired) {
+      return (Icons.event_busy, pal.muted, context.tr('remindStatusExpired'), pal.muted);
+    }
+    if (paused) {
+      return (Icons.pause_circle_outline, pal.muted, context.tr('remindStatusPaused'), pal.muted);
+    }
+    if (state == ReminderState.changed) {
+      return (Icons.warning_amber_rounded, pal.alert, context.tr('remindStatusChanged'), pal.alert);
+    }
+    if (state == ReminderState.moved) {
+      return (Icons.schedule, pal.goldText, context.tr('remindStatusMoved'), pal.goldText);
+    }
+    return (Icons.alarm, pal.goldText, null, null);
+  }
+
+  void _openEditSheet(BuildContext context, DateTime cairoStartsAt) {
+    final effectiveOccurrence =
+        (!original.every && item.state == ReminderState.moved && original.occurrence != null)
+            ? isoDate(cairoStartsAt)
+            : original.occurrence;
+    showReminderSheet(
+      context,
+      eventKey: original.eventKey,
+      occurrence: effectiveOccurrence,
+      title: original.title,
+      startsAt: effectiveStartsAt,
+      recurring: original.every,
+      existing: original,
+    );
+  }
+
+  Widget _buildIconTile(OccasionColors pal, IconData icon, Color tint) {
+    final poster = pal.poster;
+    final tileBg = pal.dark
+        ? pal.surfaceAlt
+        : Color.alphaBlend(poster.gold.withValues(alpha: 0.20), poster.parchmentSurface);
+    final tileBorder = pal.dark ? pal.controlBorder : poster.goldBorder.withValues(alpha: 0.45);
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: tileBg,
+        borderRadius: BorderRadius.circular(kIconTileRadius),
+        border: Border.all(color: tileBorder),
+      ),
+      alignment: Alignment.center,
+      child: Icon(icon, color: readableOn(tint, [tileBg]), size: 22),
+    );
+  }
+
+  Widget _buildDetailsColumn(
+    BuildContext context,
+    OccasionColors pal, {
+    required String subtitle,
+    required (String?, Color?) badge,
+  }) {
+    final poster = pal.poster;
+    final state = item.state;
+    final inactive = state == ReminderState.expired || paused || state == ReminderState.changed;
+    final title = context.pick(item.reminder.title['ar'] ?? '', item.reminder.title['en'] ?? '');
+    final (badgeText, badgeTint) = badge;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title.isNotEmpty ? title : original.eventKey,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 14.5,
+            color: inactive ? poster.parchmentMuted : poster.parchmentInk,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(subtitle, style: TextStyle(fontSize: 12.5, color: poster.parchmentMuted)),
+        if (original.every || badgeText != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (badgeText != null && badgeTint != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: pal.pillDecoration(badgeTint, bordered: true),
+                    child: Text(
+                      badgeText,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: pal.pillForeground(badgeTint),
+                      ),
+                    ),
+                  ),
+                if (original.every)
+                  Text(
+                    context.tr('remindOccurrenceEvery'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: inactive
+                          ? poster.parchmentMuted
+                          : readableOn(pal.goldText, [poster.parchmentSurface]),
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    final lead = isolateWesternNumeralsInText(
+      leadLabel(item.reminder.lead, context.isAr ? 'ar' : 'en'),
+      isRtl: context.isAr,
+    );
+    final cairoStartsAt = CairoTime.fromInstant(effectiveStartsAt);
+    final dateStr = formatWesternBidi(formatDate(cairoStartsAt, arabic: context.isAr));
+    final hm = '${cairoStartsAt.hour.toString().padLeft(2, '0')}:${cairoStartsAt.minute.toString().padLeft(2, '0')}';
+    final timeStr = formatWesternBidi(context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm));
+    final (leadingIcon, leadingColor, badgeText, badgeTint) = _visualState(context, pal);
+
+    return Dismissible(
+      key: Key(original.id),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: AlignmentDirectional.centerEnd,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(
+          color: pal.alert,
+          borderRadius: BorderRadius.circular(kPosterRadius),
+        ),
+        child: Icon(Icons.delete_outline, color: pal.onPrimary),
+      ),
+      onDismissed: (_) => onRemove(),
+      child: PosterSurfaceCard(
+        elevated: false,
+        radius: kPosterRadius,
+        padding: const EdgeInsets.all(14),
+        onTap: () => _openEditSheet(context, cairoStartsAt),
+        child: Row(
+          children: [
+            _buildIconTile(pal, leadingIcon, leadingColor),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildDetailsColumn(
+                context,
+                pal,
+                subtitle: '$dateStr • $timeStr • $lead',
+                badge: (badgeText, badgeTint),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.delete_outline, size: 20),
+              color: poster.parchmentMuted,
+              tooltip: context.tr('remindCancelButton'),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              onPressed: onRemove,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
