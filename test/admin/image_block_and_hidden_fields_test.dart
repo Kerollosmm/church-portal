@@ -1,3 +1,4 @@
+import 'package:church_portal/core/media_url.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -623,6 +624,144 @@ void main() {
       expect(decoded.instapay, 'church@instapay');
       expect(decoded.textEn, isEmpty);
       expect(decoded.textAr, isEmpty);
+    });
+
+    testWidgets(
+        'imageUrl inline 60x44 thumbnail preview renders for valid URLs, updates live, hides on invalid values, degrades on load error, and fits 390px Arabic RTL',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'تعديل صفحة',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          popOnSave: false,
+          englishEnabled: false,
+          data: {
+            'slug': 'rtl-preview-test',
+            'titleAr': 'صفحة معاينة',
+            'blocks': [
+              const PageBlock(
+                type: BlockTypes.image,
+                textAr: 'صورة الكنيسة',
+                url: '/media/parish-photo.webp',
+              ).encode(),
+            ],
+          },
+          onSave: (_) async {},
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      final previewFinder = find.byKey(const ValueKey('mediaPreview-imageUrl'));
+      final fieldFinder = find.byKey(const ValueKey('field-imageUrl'));
+      expect(previewFinder, findsOneWidget);
+      expect(fieldFinder, findsOneWidget);
+      final previewImageFinder = find.descendant(of: previewFinder, matching: find.byType(Image));
+      final previewBoxFinder = find.descendant(of: previewFinder, matching: find.byType(DecoratedBox));
+      expect(tester.getSize(previewBoxFinder), const Size(60, 44));
+
+      // In Arabic RTL, the TextFormField is at the start (right) and the preview is at the end (left).
+      final previewRect = tester.getRect(previewFinder);
+      final fieldRect = tester.getRect(fieldFinder);
+      expect(previewRect.right, lessThanOrEqualTo(fieldRect.left));
+      expect(tester.takeException(), isNull);
+
+      // Image.network resolves the relative /media/... path and degrades cleanly to Icons.image_outlined on HTTP error.
+      final imageWidget = tester.widget<Image>(previewImageFinder);
+      expect((imageWidget.image as NetworkImage).url, resolveMediaUrl('/media/parish-photo.webp'));
+      expect(
+        find.descendant(of: previewFinder, matching: find.byIcon(Icons.image_outlined)),
+        findsOneWidget,
+      );
+
+      // Invalid values hide the preview without issuing a network request.
+      await tester.ensureVisible(fieldFinder);
+      await tester.enterText(fieldFinder, '');
+      await tester.pumpAndSettle();
+      expect(previewFinder, findsNothing);
+
+      await tester.enterText(fieldFinder, '/about');
+      await tester.pumpAndSettle();
+      expect(previewFinder, findsNothing);
+
+      await tester.enterText(fieldFinder, 'http://example.com/insecure.jpg');
+      await tester.pumpAndSettle();
+      expect(previewFinder, findsNothing);
+
+      // Transitioning from invalid to a valid https:// URL shows the preview live and keeps focus on the input.
+      await tester.tap(fieldFinder);
+      await tester.pump();
+      await tester.enterText(fieldFinder, 'https://example.com/updated.jpg');
+      await tester.pumpAndSettle();
+
+      expect(previewFinder, findsOneWidget);
+      expect(tester.getSize(previewBoxFinder), const Size(60, 44));
+      final updatedImage = tester.widget<Image>(previewImageFinder);
+      expect((updatedImage.image as NetworkImage).url, 'https://example.com/updated.jpg');
+      expect(
+        find.descendant(of: previewFinder, matching: find.byIcon(Icons.image_outlined)),
+        findsOneWidget,
+      );
+      final textField = tester.widget<TextField>(
+        find.descendant(of: fieldFinder, matching: find.byType(TextField)),
+      );
+      expect(textField.focusNode?.hasFocus, isTrue);
+
+      // Full site-origin media URL normalizes before validation and re-resolves cleanly.
+      await tester.enterText(fieldFinder, 'https://maximos-domadios-church.web.app/media/altar.webp');
+      await tester.pumpAndSettle();
+      expect(previewFinder, findsOneWidget);
+      final normalizedImage = tester.widget<Image>(previewImageFinder);
+      expect((normalizedImage.image as NetworkImage).url, resolveMediaUrl('/media/altar.webp'));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('church.heroImageUrl renders inline thumbnail preview while non-media URL fields do not',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'بيانات الكنيسة',
+          fields: [
+            churchInfoDoc.fields.firstWhere((f) => f.key == 'facebook'),
+            churchInfoDoc.fields.firstWhere((f) => f.key == 'heroImageUrl'),
+          ],
+          popOnSave: false,
+          englishEnabled: false,
+          data: const {
+            'facebook': 'https://facebook.com/church',
+            'heroImageUrl': '/media/hero.webp',
+          },
+          onSave: (_) async {},
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Expand the hero group if collapsed so heroImageUrl is mounted.
+      final heroGroupHeader = find.text(adminStrings['groupHero']![0]);
+      if (heroGroupHeader.evaluate().isNotEmpty) {
+        await tester.ensureVisible(heroGroupHeader);
+        await tester.tap(heroGroupHeader);
+        await tester.pumpAndSettle();
+      }
+
+      final heroPreview = find.byKey(const ValueKey('mediaPreview-heroImageUrl'));
+      expect(heroPreview, findsOneWidget);
+      expect(
+        tester.getSize(find.descendant(of: heroPreview, matching: find.byType(DecoratedBox))),
+        const Size(60, 44),
+      );
+      expect(find.byKey(const ValueKey('mediaPreview-facebook')), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 }
