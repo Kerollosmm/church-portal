@@ -39,12 +39,13 @@ Future<void> _pump(
   WidgetTester tester,
   String data, {
   String themeKey = ThemePresets.goldenHour,
+  bool westernBidi = false,
 }) async {
   final pal = ThemePresets.palettes[themeKey]!;
   await tester.pumpWidget(MaterialApp(
     locale: const Locale('ar'),
     theme: buildTheme(const Locale('ar'), palette: pal, key: themeKey),
-    home: Scaffold(body: SafeMarkdown(data, style: TextStyle(color: Color(pal.ink)))),
+    home: Scaffold(body: SafeMarkdown(data, style: TextStyle(color: Color(pal.ink)), westernBidi: westernBidi)),
   ));
 }
 
@@ -90,6 +91,28 @@ void main() {
       expect(parseInline('5 * 3 and **open').map((s) => s.text).join(), '5  3 and open');
       expect(startsRtl('**مرحبا** hello'), isTrue);
       expect(startsRtl('Hi مرحبا'), isFalse);
+    });
+
+    test('prefersRtlDirection detects Arabic letters even with leading Latin or URLs', () {
+      for (final rtl in const [
+        'WhatsApp: قناة الكنيسة الساعة 07:00',
+        'YouTube: البث المباشر للقداس',
+        'https://example.org/stream شاهد البث الآن',
+        'مرحبا بك',
+        'שלום',
+      ]) {
+        expect(prefersRtlDirection(rtl), isTrue, reason: rtl);
+      }
+      for (final ltr in const [
+        'Mass is at 7:00 AM',
+        'Mass starts at ٧:٠٠ AM.',
+        'Schedule: ٧:٠٠ — ٩:٠٠، updated؟ Yes؛ done.',
+        'https://example.org/schedule',
+        '12345 — :!?',
+        '',
+      ]) {
+        expect(prefersRtlDirection(ltr), isFalse, reason: ltr);
+      }
     });
   });
 
@@ -660,6 +683,51 @@ void main() {
       final dir = tester.widget<Directionality>(
           find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
       expect(dir.textDirection, TextDirection.ltr);
+    });
+
+    testWidgets('Latin-prefixed Arabic replies stay RTL with Western BiDi isolation', (tester) async {
+      const cases = <({String input, String isolated})>[
+        (input: 'WhatsApp: تواصل على 035368888 الساعة 07:00 ص', isolated: '\u2066035368888\u2069'),
+        (input: 'YouTube: البث المباشر الساعة 08:30 ص', isolated: '\u206608:30\u2069'),
+        (input: 'https://example.org/live البث يوم 2026-12-23 الساعة 09:00', isolated: '\u20662026-12-23\u2069'),
+      ];
+      for (final c in cases) {
+        await _pump(tester, c.input, westernBidi: true);
+        final dir = tester.widget<Directionality>(
+            find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
+        expect(dir.textDirection, TextDirection.rtl, reason: c.input);
+        expect(_allText(tester), contains(c.isolated), reason: c.input);
+      }
+    });
+
+    testWidgets('pure-English reply with westernBidi stays LTR without BiDi isolate wrapping', (tester) async {
+      await _pump(tester, 'WhatsApp: call +20 3 536 8888 at 07:00 AM', westernBidi: true);
+      final dir = tester.widget<Directionality>(
+          find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
+      expect(dir.textDirection, TextDirection.ltr);
+      expect(_allText(tester), allOf(contains('07:00'), isNot(contains('\u2066'))));
+    });
+
+    testWidgets('English reply with Arabic-Indic digits or punctuation stays LTR', (tester) async {
+      await _pump(tester, 'Mass starts at ٧:٠٠ AM، see schedule؟', westernBidi: true);
+      final dir = tester.widget<Directionality>(
+          find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
+      expect(dir.textDirection, TextDirection.ltr);
+      expect(_allText(tester), allOf(contains('7:00'), isNot(contains('\u2066'))));
+    });
+
+    testWidgets('hidden Arabic in Markdown targets or stripped HTML does not flip English reply to RTL',
+        (tester) async {
+      const cases = <String>[
+        'Read [details](https://example.org/قداس).',
+        'See ![photo](https://example.org/قداس.png) and <span title="قداس">schedule</span>.',
+      ];
+      for (final input in cases) {
+        await _pump(tester, input, westernBidi: true);
+        final dir = tester.widget<Directionality>(
+            find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
+        expect(dir.textDirection, TextDirection.ltr, reason: input);
+      }
     });
 
     testWidgets('disabled internal Markdown links render as untappable plain text with no link pill', (tester) async {
