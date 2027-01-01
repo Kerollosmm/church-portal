@@ -54,8 +54,8 @@ Widget _buildReadingsApp({
   double textScale = 1.0,
   String dateIso = '2026-11-08',
   ReadingsStore? store,
-  String themeKey = ThemePresets.goldenHour,
 }) {
+  const themeKey = ThemePresets.goldenHour;
   final palette = ThemePresets.palettes[themeKey]!;
   return ProviderScope(
     overrides: [
