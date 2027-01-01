@@ -13,6 +13,7 @@ import '../../core/theme.dart';
 import '../../core/web_push_bridge.dart';
 import '../../data/error_reporting.dart';
 import '../../data/web_push_repository.dart' deferred as web_push;
+import '../../domain/bidi.dart' show formatWesternBidi;
 import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart' show parseHm;
@@ -22,6 +23,7 @@ import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart';
 import '../widgets/deferred_action.dart';
+import '../widgets/poster_system.dart';
 import '../widgets/reminder_sheet.dart';
 
 /// Strings only this deferred chunk uses (registered before it builds).
@@ -554,10 +556,14 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               child: Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    foregroundColor: pal.primary,
+                  ),
                   icon: Icon(Icons.battery_saver_outlined, size: 18, color: pal.primary),
                   label: Text(
                     context.tr('notificationsBatteryGuideLink'),
-                    style: TextStyle(fontSize: 13, color: pal.primary),
+                    style: TextStyle(fontSize: 14, color: pal.primary, height: 1.4),
                   ),
                   onPressed: () => context.go('/notifications/battery'),
                 ),
@@ -574,37 +580,35 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
             Text(
               context.tr('notificationsLockedHint'),
               key: const Key('notificationsLockedHint'),
-              style: TextStyle(fontSize: 12.5, color: pal.muted),
+              style: TextStyle(fontSize: 14, color: pal.muted, height: 1.45),
             ),
             const SizedBox(height: 8),
           ],
 
-          Material(
-            color: pal.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: pal.hairline),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (int i = 0; i < availableTypes.length; i++) ...[
-                  if (i > 0) Divider(height: 1, color: pal.hairline),
-                  _buildTypeTile(
-                    context,
-                    pal,
-                    availableTypes[i],
-                    prefs,
-                    prefsNotifier,
-                    permState,
-                    pushEnv,
-                    pushSettings,
-                    ref,
-                    isWeb: web,
-                    enabled: canConfigurePush,
-                  ),
+          PosterSurfaceCard(
+            padding: EdgeInsets.zero,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
+                children: [
+                  for (int i = 0; i < availableTypes.length; i++) ...[
+                    if (i > 0) Divider(height: 1, color: pal.hairline),
+                    _buildTypeTile(
+                      context,
+                      pal,
+                      availableTypes[i],
+                      prefs,
+                      prefsNotifier,
+                      permState,
+                      pushEnv,
+                      pushSettings,
+                      ref,
+                      isWeb: web,
+                      enabled: canConfigurePush,
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
 
@@ -614,7 +618,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               padding: const EdgeInsetsDirectional.only(top: 10, start: 4, end: 4),
               child: Text(
                 context.tr('notificationsQuietNoteWeb'),
-                style: TextStyle(fontSize: 12.5, color: pal.muted.withValues(alpha: 0.9), height: 1.4),
+                style: TextStyle(fontSize: 14, color: pal.muted, height: 1.45),
               ),
             ),
 
@@ -708,13 +712,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
   }) {
     switch (state) {
       case PushPermissionState.inAppBrowser:
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: pal.alert.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: pal.alert.withValues(alpha: 0.4)),
-          ),
+        return PosterSurfaceCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -726,13 +724,16 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                   Expanded(
                     child: Text(
                       context.tr('notificationsInAppBrowser'),
-                      style: TextStyle(fontSize: 13, color: pal.ink, height: 1.45),
+                      style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                ),
                 icon: const Icon(Icons.copy, size: 18),
                 label: Text(context.tr('notificationsCopyLink')),
                 onPressed: () async {
@@ -756,13 +757,13 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                 const SizedBox(height: 10),
                 Text(
                   context.tr('notificationsCopyFailed'),
-                  style: TextStyle(fontSize: 12.5, color: pal.muted),
+                  style: TextStyle(fontSize: 14, color: pal.muted, height: 1.45),
                 ),
                 const SizedBox(height: 4),
                 SelectableText(
                   NotificationsPage.shareableNotificationsUrlForUri(Uri.base),
                   textDirection: TextDirection.ltr,
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: pal.primaryDeep),
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: pal.primaryDeep, height: 1.45),
                 ),
               ],
             ],
@@ -770,13 +771,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         );
 
       case PushPermissionState.iosNeedsInstall:
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: pal.surfaceAlt,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: pal.hairline),
-          ),
+        return PosterSurfaceCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -795,7 +790,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               const SizedBox(height: 8),
               Text(
                 context.tr('notificationsIosNeedsInstallBody'),
-                style: TextStyle(fontSize: 13, color: pal.muted, height: 1.5),
+                style: TextStyle(fontSize: 14, color: pal.muted, height: 1.5),
               ),
               const SizedBox(height: 12),
               _buildIosStep(
@@ -839,13 +834,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         );
 
       case PushPermissionState.denied:
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: pal.alert.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: pal.alert.withValues(alpha: 0.4)),
-          ),
+        return PosterSurfaceCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -870,7 +859,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                   Expanded(
                     child: Text(
                       context.tr(NotificationsPage.blockedInstructionsKey(isWeb: isWeb, os: os)),
-                      style: TextStyle(fontSize: 12.5, color: pal.ink, height: 1.5),
+                      style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
                     ),
                   ),
                 ],
@@ -882,6 +871,9 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                 children: [
                   if (!isWeb)
                     OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
                       icon: const Icon(Icons.settings_outlined, size: 18),
                       label: Text(context.tr('notificationsOpenSettingsButton')),
                       onPressed: () async {
@@ -889,6 +881,9 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                       },
                     ),
                   OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                    ),
                     icon: const Icon(Icons.refresh, size: 18),
                     label: Text(context.tr('notificationsRecheckButton')),
                     onPressed: () async {
@@ -904,7 +899,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               const SizedBox(height: 10),
               Text(
                 context.tr('notificationsPrivacyNote'),
-                style: TextStyle(fontSize: 12, color: pal.muted, height: 1.4),
+                style: TextStyle(fontSize: 14, color: pal.muted, height: 1.45),
               ),
             ],
           ),
@@ -912,13 +907,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
 
       case PushPermissionState.defaultState:
         final canRequest = isWeb ? pushSettings.canRequestPermission : pushSettings.enabled;
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: pal.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: pal.hairline),
-          ),
+        return PosterSurfaceCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -937,7 +926,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               const SizedBox(height: 8),
               Text(
                 context.tr(isWeb ? 'notificationsAllowPromptBody' : 'notificationsAllowPromptBodyApp'),
-                style: TextStyle(fontSize: 13.5, color: pal.muted, height: 1.5),
+                style: TextStyle(fontSize: 14, color: pal.muted, height: 1.5),
               ),
               const SizedBox(height: 14),
               FilledButton.icon(
@@ -1011,7 +1000,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     context.tr('notificationsPromptDismissed'),
-                    style: TextStyle(fontSize: 12.5, color: pal.alert, height: 1.5),
+                    style: TextStyle(fontSize: 14, color: pal.alert, height: 1.5),
                   ),
                 ),
               if (isWeb && !pushSettings.canRequestPermission)
@@ -1019,7 +1008,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     context.tr('notificationsComingSoon'),
-                    style: TextStyle(fontSize: 12, color: pal.muted),
+                    style: TextStyle(fontSize: 14, color: pal.muted, height: 1.45),
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -1028,13 +1017,8 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         );
 
       case PushPermissionState.granted:
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          decoration: BoxDecoration(
-            color: pal.success.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: pal.success.withValues(alpha: 0.4)),
-          ),
+        return PosterSurfaceCard(
+          padding: const EdgeInsets.symmetric(horizontal: Space.posterCard, vertical: Space.m),
           child: LayoutBuilder(
             builder: (context, constraints) {
               final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
@@ -1054,10 +1038,14 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               );
               final testBtn = OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(48, 48),
                   foregroundColor: pal.primary,
                 ),
-                icon: const Icon(Icons.notifications_none, size: 16),
-                label: Text(context.tr('notificationsTestButton'), style: const TextStyle(fontSize: 12)),
+                icon: const Icon(Icons.notifications_none, size: 18),
+                label: Text(
+                  context.tr('notificationsTestButton'),
+                  style: const TextStyle(fontSize: 14, height: 1.4),
+                ),
                 onPressed: () async {
                   final bridge = ref.read(webPushBridgeProvider);
                   final title = context.isAr ? 'اختبار الإشعارات' : 'Notification Test';
@@ -1120,13 +1108,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
   }
 
   Widget _buildAlertBox(dynamic pal, IconData icon, String message, Color color) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
-      ),
+    return PosterSurfaceCard(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1135,7 +1117,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
           Expanded(
             child: Text(
               message,
-              style: TextStyle(fontSize: 13, color: pal.ink, height: 1.45),
+              style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
             ),
           ),
         ],
@@ -1157,7 +1139,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         Expanded(
           child: Text(
             text,
-            style: TextStyle(fontSize: 12.5, color: pal.ink, height: 1.4),
+            style: TextStyle(fontSize: 14, color: pal.ink, height: 1.45),
           ),
         ),
       ],
@@ -1244,7 +1226,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
       ),
       subtitle: Text(
         desc,
-        style: TextStyle(fontSize: 12.5, color: pal.muted, height: 1.4),
+        style: TextStyle(fontSize: 14, color: pal.muted, height: 1.45),
       ),
       activeThumbColor: pal.switchOnThumb,
       activeTrackColor: pal.switchOnTrack,
@@ -1316,13 +1298,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         ),
         const SizedBox(height: 10),
         if (isWeb && os == InstallOs.ios)
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: pal.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: pal.hairline),
-            ),
+          PosterSurfaceCard(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1331,106 +1307,104 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                 Expanded(
                   child: Text(
                     context.tr('notificationsIosFocusNote'),
-                    style: TextStyle(fontSize: 13.5, color: pal.ink, height: 1.5),
+                    style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
                   ),
                 ),
               ],
             ),
           )
         else
-          Material(
-            color: pal.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: pal.hairline),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SwitchListTile(
-                  key: const Key('quietHoursEnabledSwitch'),
-                  value: prefs.quietHoursEnabled,
-                  onChanged: enabled ? prefsNotifier.setQuietHoursEnabled : null,
-                  title: Text(
-                    context.tr('quietHoursEnableTitle'),
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14.5,
-                      color: enabled ? pal.ink : pal.muted,
-                    ),
-                  ),
-                  subtitle: Text(
-                    isWeb ? context.tr('quietHoursSubtitleWeb') : context.tr('quietHoursSubtitleApp'),
-                    style: TextStyle(fontSize: 12.5, color: pal.muted, height: 1.4),
-                  ),
-                  activeThumbColor: pal.switchOnThumb,
-                  activeTrackColor: pal.switchOnTrack,
-                ),
-                if (prefs.quietHoursEnabled) ...[
-                  Divider(height: 1, color: pal.hairline),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    child: Wrap(
-                      spacing: 12,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        OutlinedButton.icon(
-                          key: const Key('quietHoursFromBtn'),
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                            foregroundColor: pal.primaryDeep,
-                          ),
-                          icon: const Icon(Icons.bedtime_outlined, size: 18),
-                          label: Text('${context.tr('quietHoursFrom')} ${fmtTime(prefs.quiet.from)}'),
-                          onPressed: enabled
-                              ? () => _pickQuietTime(
-                                    context,
-                                    isFrom: true,
-                                    prefs: prefs,
-                                    prefsNotifier: prefsNotifier,
-                                  )
-                              : null,
-                        ),
-                        OutlinedButton.icon(
-                          key: const Key('quietHoursToBtn'),
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                            foregroundColor: pal.primaryDeep,
-                          ),
-                          icon: const Icon(Icons.wb_sunny_outlined, size: 18),
-                          label: Text('${context.tr('quietHoursTo')} ${fmtTime(prefs.quiet.to)}'),
-                          onPressed: enabled
-                              ? () => _pickQuietTime(
-                                    context,
-                                    isFrom: false,
-                                    prefs: prefs,
-                                    prefsNotifier: prefsNotifier,
-                                  )
-                              : null,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Divider(height: 1, color: pal.hairline),
+          PosterSurfaceCard(
+            padding: EdgeInsets.zero,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                   SwitchListTile(
-                    key: const Key('quietHoursRemindersSwitch'),
-                    value: prefs.remindersRespectQuietHours,
-                    onChanged: enabled ? prefsNotifier.setRemindersRespectQuietHours : null,
+                    key: const Key('quietHoursEnabledSwitch'),
+                    value: prefs.quietHoursEnabled,
+                    onChanged: enabled ? prefsNotifier.setQuietHoursEnabled : null,
                     title: Text(
-                      context.tr('quietHoursRemindersTitle'),
+                      context.tr('quietHoursEnableTitle'),
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 14.5,
                         color: enabled ? pal.ink : pal.muted,
                       ),
                     ),
+                    subtitle: Text(
+                      isWeb ? context.tr('quietHoursSubtitleWeb') : context.tr('quietHoursSubtitleApp'),
+                      style: TextStyle(fontSize: 14, color: pal.muted, height: 1.45),
+                    ),
                     activeThumbColor: pal.switchOnThumb,
                     activeTrackColor: pal.switchOnTrack,
                   ),
+                  if (prefs.quietHoursEnabled) ...[
+                    Divider(height: 1, color: pal.hairline),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          OutlinedButton.icon(
+                            key: const Key('quietHoursFromBtn'),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                              foregroundColor: pal.primaryDeep,
+                            ),
+                            icon: const Icon(Icons.bedtime_outlined, size: 18),
+                            label: Text('${context.tr('quietHoursFrom')} ${formatWesternBidi(fmtTime(prefs.quiet.from))}'),
+                            onPressed: enabled
+                                ? () => _pickQuietTime(
+                                      context,
+                                      isFrom: true,
+                                      prefs: prefs,
+                                      prefsNotifier: prefsNotifier,
+                                    )
+                                : null,
+                          ),
+                          OutlinedButton.icon(
+                            key: const Key('quietHoursToBtn'),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                              foregroundColor: pal.primaryDeep,
+                            ),
+                            icon: const Icon(Icons.wb_sunny_outlined, size: 18),
+                            label: Text('${context.tr('quietHoursTo')} ${formatWesternBidi(fmtTime(prefs.quiet.to))}'),
+                            onPressed: enabled
+                                ? () => _pickQuietTime(
+                                      context,
+                                      isFrom: false,
+                                      prefs: prefs,
+                                      prefsNotifier: prefsNotifier,
+                                    )
+                                : null,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Divider(height: 1, color: pal.hairline),
+                    SwitchListTile(
+                      key: const Key('quietHoursRemindersSwitch'),
+                      value: prefs.remindersRespectQuietHours,
+                      onChanged: enabled ? prefsNotifier.setRemindersRespectQuietHours : null,
+                      title: Text(
+                        context.tr('quietHoursRemindersTitle'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14.5,
+                          color: enabled ? pal.ink : pal.muted,
+                        ),
+                      ),
+                      activeThumbColor: pal.switchOnThumb,
+                      activeTrackColor: pal.switchOnTrack,
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         if (!isWeb && defaultTargetPlatform == TargetPlatform.iOS)
@@ -1445,7 +1419,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                 Expanded(
                   child: Text(
                     context.tr('quietHoursIosNativeNote'),
-                    style: TextStyle(fontSize: 12.5, color: pal.muted, height: 1.45),
+                    style: TextStyle(fontSize: 14, color: pal.muted, height: 1.45),
                   ),
                 ),
               ],
@@ -1580,6 +1554,9 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
             if (_items.isNotEmpty)
               TextButton(
                 key: const Key('notificationsInboxClearBtn'),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                ),
                 onPressed: _clear,
                 child: Text(context.tr('notificationsInboxClear')),
               ),
@@ -1587,19 +1564,10 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
         ),
         const SizedBox(height: 8),
         if (_items.isEmpty)
-          Container(
+          PosterStateCard.empty(
             key: const Key('notificationsInboxEmptyCard'),
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: pal.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: pal.hairline),
-            ),
-            child: Text(
-              context.tr('notificationsInboxEmpty'),
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13.5, color: pal.muted, height: 1.5),
-            ),
+            icon: Icons.notifications_none_outlined,
+            message: context.tr('notificationsInboxEmpty'),
           )
         else
           for (final item in _items) _WebPushInboxCard(item: item),
@@ -1618,59 +1586,46 @@ class _WebPushInboxCard extends StatelessWidget {
     final pal = context.pal;
     final target = safeNotificationLink(item.link);
     final cairoAt = CairoTime.fromInstant(item.receivedAt);
-    final dateStr = formatDate(cairoAt, arabic: context.isAr);
+    final dateStr = formatWesternBidi(formatDate(cairoAt, arabic: context.isAr));
     final hm = '${cairoAt.hour.toString().padLeft(2, '0')}:${cairoAt.minute.toString().padLeft(2, '0')}';
-    final timeStr = context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm);
+    final timeStr = formatWesternBidi(context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm));
     final cardKey = item.nid.isNotEmpty ? Key('webPushInboxItem-${item.nid}') : null;
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
+      padding: const EdgeInsets.only(bottom: Space.s),
+      child: PosterSurfaceCard(
         key: cardKey,
-        color: pal.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: pal.hairline),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => GoRouter.maybeOf(context)?.go(target),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
+        padding: const EdgeInsets.all(Space.posterCard),
+        onTap: () => GoRouter.maybeOf(context)?.go(target),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.title,
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: pal.ink),
-                        ),
-                        if (item.body.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            item.body,
-                            style: TextStyle(fontSize: 13, color: pal.muted),
-                          ),
-                        ],
-                        const SizedBox(height: 6),
-                        Text(
-                          '$dateStr • $timeStr',
-                          style: TextStyle(fontSize: 12, color: pal.muted),
-                        ),
-                      ],
-                    ),
+                  Text(
+                    item.title,
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: pal.ink, height: 1.4),
                   ),
-                  const SizedBox(width: 8),
-                  Icon(Icons.chevron_right, size: 20, color: pal.muted),
+                  if (item.body.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      item.body,
+                      style: TextStyle(fontSize: 14, color: pal.muted, height: 1.45),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  Text(
+                    '$dateStr • $timeStr',
+                    style: TextStyle(fontSize: 14, color: pal.muted, height: 1.4),
+                  ),
                 ],
               ),
             ),
-          ),
+            const SizedBox(width: 8),
+            Icon(Icons.chevron_right, size: 20, color: pal.muted),
+          ],
         ),
       ),
     );
