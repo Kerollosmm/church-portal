@@ -1814,7 +1814,9 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         ],
         if (_draftHelper.hasPendingDraft && !loading)
           AdminDraftRestoreBanner(
-            enabled: !_saving,
+            enabled: !_saving && !_actionGuard.isBusy,
+            confirmOverwrite: _isDraftDirty,
+            actionGuard: _actionGuard,
             onRestore: _draftHelper.restorePending,
             onDiscard: _draftHelper.discardPending,
           ),

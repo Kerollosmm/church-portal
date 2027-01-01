@@ -423,6 +423,7 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
       reverting: widget.reverting,
       onRevert: widget.onRevert,
       draftHelper: _draftHelper,
+      actionGuard: actionGuard,
       summaryErrors: summaryErrors,
       onSelectError: jumpToFormError,
       onSave: _save,

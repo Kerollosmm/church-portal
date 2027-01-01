@@ -1,4 +1,5 @@
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/ui/admin/admin_action_guard.dart';
 import 'package:church_portal/ui/admin/admin_draft_store.dart';
 import 'package:church_portal/ui/admin/admin_form_draft.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -47,6 +48,7 @@ void main() {
   group('AdminDraftRestoreBanner Arabic RTL layout', _registerRestoreBannerTests);
   group('AdminDraftSaveWarningBanner Arabic RTL layout', _registerSaveWarningBannerTests);
   group('AdminFormDraftHelper lifecycle & save-active guards', _registerHelperGuardTests);
+  group('Dirty draft restore confirmation dialog', _registerDirtyRestoreConfirmTests);
 
   group('Standalone admin form draft recovery', () {
     testWidgets(
@@ -826,4 +828,234 @@ Future<void> _testDocEditorSaveWarningEligibility(WidgetTester tester) async {
   await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
   await tester.pump();
   expect(find.byKey(const ValueKey('draft-save-warning-banner')), findsNothing);
+}
+
+void _registerDirtyRestoreConfirmTests() {
+  testWidgets('clean restore invokes callback immediately without dialog', _testCleanRestoreSkipsDialog);
+  testWidgets('dirty restore shows Arabic RTL dialog with >=48px buttons and cancels cleanly', _testDirtyRestoreCancelAndDismiss);
+  testWidgets('dirty restore confirms overwrite and falls back to AdminActionGuardScope', _testDirtyRestoreConfirmAndScopeFallback);
+  testWidgets('rapid double-taps do not stack dialogs and mid-dialog disable blocks restore', _testDirtyRestoreReentryAndDisabledMidDialog);
+  testWidgets('BannerEditor dirty restore preserves edits on cancel and restores on confirm', _testBannerEditorDirtyRestoreCancelAndConfirm);
+  testWidgets('ContactCategoriesScreen dirty restore confirms via shared dialog and restores', _testContactAdminDirtyRestoreCancelAndConfirm);
+}
+
+Future<void> _testCleanRestoreSkipsDialog(WidgetTester tester) async {
+  var restored = 0;
+  await _pumpArabic(
+    tester,
+    Scaffold(
+      body: AdminDraftRestoreBanner(
+        confirmOverwrite: false,
+        onRestore: () => restored++,
+        onDiscard: () {},
+      ),
+    ),
+  );
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.pump();
+  expect(find.byKey(const ValueKey('draft-restore-confirm-dialog')), findsNothing);
+  expect(restored, 1);
+}
+
+Future<void> _testDirtyRestoreCancelAndDismiss(WidgetTester tester) async {
+  final guard = AdminActionGuard();
+  addTearDown(guard.dispose);
+  var restored = 0;
+
+  await _pumpArabic(
+    tester,
+    Scaffold(
+      body: AdminDraftRestoreBanner(
+        confirmOverwrite: true,
+        actionGuard: guard,
+        onRestore: () => restored++,
+        onDiscard: () {},
+      ),
+    ),
+  );
+
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const ValueKey('draft-restore-confirm-dialog')), findsOneWidget);
+  expect(guard.isDialogOpen, isTrue);
+  expect(await guard.runExclusive(() async => 'blocked'), isNull);
+
+  final keepFinder = find.byKey(const ValueKey('draft-restore-keep'));
+  final confirmFinder = find.byKey(const ValueKey('draft-restore-confirm'));
+  expect(tester.widget(keepFinder), isA<FilledButton>());
+  expect(tester.widget(confirmFinder), isA<TextButton>());
+  final keepSize = tester.getSize(keepFinder);
+  final confirmSize = tester.getSize(confirmFinder);
+  expect(keepSize.width, greaterThanOrEqualTo(48));
+  expect(keepSize.height, greaterThanOrEqualTo(48));
+  expect(confirmSize.width, greaterThanOrEqualTo(48));
+  expect(confirmSize.height, greaterThanOrEqualTo(48));
+
+  await tester.tap(keepFinder);
+  await tester.pumpAndSettle();
+  expect(restored, 0);
+  expect(guard.isDialogOpen, isFalse);
+
+  // Barrier dismiss also returns false and keeps edits.
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.pumpAndSettle();
+  await tester.tapAt(const Offset(5, 5));
+  await tester.pumpAndSettle();
+  expect(restored, 0);
+}
+
+Future<void> _testDirtyRestoreConfirmAndScopeFallback(WidgetTester tester) async {
+  final guard = AdminActionGuard();
+  addTearDown(guard.dispose);
+  var restored = 0;
+
+  await _pumpArabic(
+    tester,
+    AdminActionGuardScope(
+      guard: guard,
+      child: Scaffold(
+        body: AdminDraftRestoreBanner(
+          confirmOverwrite: true,
+          onRestore: () => restored++,
+          onDiscard: () {},
+        ),
+      ),
+    ),
+  );
+
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.pumpAndSettle();
+  expect(guard.isDialogOpen, isTrue);
+
+  await tester.tap(find.byKey(const ValueKey('draft-restore-confirm')));
+  await tester.pumpAndSettle();
+  expect(restored, 1);
+  expect(guard.isDialogOpen, isFalse);
+}
+
+Future<void> _testDirtyRestoreReentryAndDisabledMidDialog(WidgetTester tester) async {
+  final guard = AdminActionGuard();
+  final enabled = ValueNotifier<bool>(true);
+  addTearDown(guard.dispose);
+  addTearDown(enabled.dispose);
+  var restored = 0;
+
+  await _pumpArabic(
+    tester,
+    Scaffold(
+      body: ValueListenableBuilder<bool>(
+        valueListenable: enabled,
+        builder: (_, isEnabled, _) => AdminDraftRestoreBanner(
+          enabled: isEnabled,
+          confirmOverwrite: true,
+          actionGuard: guard,
+          onRestore: () => restored++,
+          onDiscard: () {},
+        ),
+      ),
+    ),
+  );
+
+  final btn = find.byKey(const ValueKey('draft-restore-btn'));
+  await tester.tap(btn);
+  await tester.pump();
+  expect(tester.widget<FilledButton>(btn).onPressed, isNull);
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-confirm-dialog')), findsOneWidget);
+
+  // If a save/revert disables the banner while the dialog is open, confirming must not restore.
+  enabled.value = false;
+  await tester.pump();
+  await tester.tap(find.byKey(const ValueKey('draft-restore-confirm')));
+  await tester.pumpAndSettle();
+  expect(restored, 0);
+}
+
+Future<void> _testBannerEditorDirtyRestoreCancelAndConfirm(WidgetTester tester) async {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage)
+    ..saveFormDraft(uid: 'u-dirty-banner', formId: 'banner_editor', values: const {'bannerAr': 'مسودة الشريط'});
+
+  await _pumpArabic(
+    tester,
+    BannerEditor(
+      initial: const FeatureSettings(bannerEnabled: true, bannerAr: 'الأصل'),
+      onSave: (_) async {},
+      draftStore: store,
+      draftUid: 'u-dirty-banner',
+    ),
+  );
+
+  await tester.enterText(find.byKey(const ValueKey('features-bannerAr')), 'تعديل جديد');
+  await tester.pump();
+
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-confirm-dialog')), findsOneWidget);
+
+  await tester.tap(find.byKey(const ValueKey('draft-restore-keep')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+  expect(find.text('تعديل جديد'), findsWidgets);
+  expect(store.loadFormDraft(uid: 'u-dirty-banner', formId: 'banner_editor')?.values['bannerAr'], 'مسودة الشريط');
+
+  await tester.tap(find.byKey(const ValueKey('draft-restore-btn')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('draft-restore-confirm')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsNothing);
+  expect(find.text('مسودة الشريط'), findsWidgets);
+}
+
+Future<void> _testContactAdminDirtyRestoreCancelAndConfirm(WidgetTester tester) async {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage)
+    ..saveFormDraft(
+      uid: 'u-dirty-contact',
+      formId: 'contact_admin',
+      values: const {
+        'categories': {
+          'c1': {'labelAr': 'تصنيف المسودة', 'labelEn': '', 'order': 10, 'visible': true},
+        },
+      },
+    );
+  final repo = TestAdminBackend(initialDocs: {
+    'settings/contact': {
+      'categories': {
+        'c1': {'labelAr': 'تصنيف أصلي', 'labelEn': '', 'order': 10, 'visible': true},
+      },
+    },
+  });
+
+  await _pumpArabic(
+    tester,
+    ContactCategoriesScreen(repo: repo, draftStore: store, draftUid: 'u-dirty-contact'),
+  );
+
+  final catField = find.byKey(const ValueKey('catLabelAr-c1-1'));
+  await tester.ensureVisible(catField);
+  await tester.enterText(catField, 'تعديل تصنيف جديد');
+  await tester.pump();
+
+  final restoreBtn = find.byKey(const ValueKey('draft-restore-btn'));
+  await tester.ensureVisible(restoreBtn);
+  await tester.pumpAndSettle();
+  await tester.tap(restoreBtn);
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-confirm-dialog')), findsOneWidget);
+
+  await tester.tap(find.byKey(const ValueKey('draft-restore-keep')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsOneWidget);
+  expect(find.text('تعديل تصنيف جديد'), findsOneWidget);
+
+  await tester.ensureVisible(restoreBtn);
+  await tester.pumpAndSettle();
+  await tester.tap(restoreBtn);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('draft-restore-confirm')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsNothing);
+  expect(find.text('تصنيف المسودة'), findsWidgets);
 }

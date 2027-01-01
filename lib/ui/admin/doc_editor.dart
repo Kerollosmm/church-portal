@@ -816,6 +816,7 @@ class DocEditorState extends State<DocEditor> {
   }
 
   void _restorePendingDraft() {
+    if (!mounted || _saving || _reverting || _actionGuard.isBusy) return;
     final draft = _pendingDraft;
     if (draft == null) return;
     if (!isDraftEligible(collection: _draftCollection, docId: _draftDocId, values: _initialValues)) {
@@ -2697,6 +2698,8 @@ class DocEditorState extends State<DocEditor> {
   Widget _draftRestoreBanner(BuildContext context) {
     return AdminDraftRestoreBanner(
       enabled: !_saving && !_reverting && !_actionGuard.isBusy,
+      confirmOverwrite: _dirty,
+      actionGuard: _actionGuard,
       onRestore: _restorePendingDraft,
       onDiscard: _discardPendingDraft,
     );
