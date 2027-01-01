@@ -1404,7 +1404,10 @@ class PhoneRow extends StatelessWidget {
     final target = semanticLabel ?? '${context.pick(phone.labelAr, phone.labelEn)} ${phone.number}'.trim();
     // Avoid LayoutBuilder here so PhoneRow works inside HomePage's
     // IntrinsicHeight row on desktop.
-    final isWide = MediaQuery.sizeOf(context).width >= 900;
+    final width = MediaQuery.sizeOf(context).width;
+    final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final isWide = width >= 900;
+    final stacked = width < 360 || (width < 440 && textScale >= 1.35);
     final numberBlock = MergeSemantics(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(
@@ -1437,23 +1440,36 @@ class PhoneRow extends StatelessWidget {
             icon: const Icon(Icons.chat_rounded, color: whatsappGreen),
           )
         : null;
+    final Widget layout;
+    if (isWide) {
+      layout = Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(child: numberBlock),
+          const SizedBox(width: 20),
+          callBtn,
+          if (waBtn != null) ...[const SizedBox(width: 4), waBtn],
+        ]),
+      );
+    } else if (stacked) {
+      layout = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        numberBlock,
+        const SizedBox(height: 6),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          callBtn,
+          if (waBtn != null) ...[const SizedBox(width: 8), waBtn],
+        ]),
+      ]);
+    } else {
+      layout = Row(children: [
+        Expanded(child: numberBlock),
+        callBtn,
+        ?waBtn,
+      ]);
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: isWide
-          ? Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Flexible(child: numberBlock),
-                const SizedBox(width: 20),
-                callBtn,
-                if (waBtn != null) ...[const SizedBox(width: 4), waBtn],
-              ]),
-            )
-          : Row(children: [
-              Expanded(child: numberBlock),
-              callBtn,
-              ?waBtn,
-            ]),
+      child: layout,
     );
   }
 }

@@ -47,14 +47,22 @@ class TopUtilityBar extends ConsumerWidget {
   static bool shownOn(String mode, String location) =>
       mode == CopticStripModes.all || (mode == CopticStripModes.home && location == '/');
 
-  /// Text in the bar is capped at this scale; the bar grows with it (never
-  /// clips), so 200 % text stays readable without pushing the page down twice.
-  static const maxTextScale = 1.6;
+  /// Text in the bar scales up to 200 %; the bar grows with it (including a
+  /// two-line allowance on narrow or scaled viewports) so text never clips.
+  static const maxTextScale = 2.0;
 
-  /// The bar's height for the visitor's text size: 48 px at 100 % (48dp touch target).
+  static bool _allowTwoLines(BuildContext context, double scale) =>
+      MediaQuery.sizeOf(context).width < 600 || scale >= 1.35;
+
+  /// The bar's height for the visitor's text size: 48 px at 100 % (48dp touch
+  /// target), growing cleanly up to 200 % with two-line allowance when narrow
+  /// or scaled so [AppShell] positions the AppBar and SealTab without overlap.
   static double heightFor(BuildContext context) {
-    final scale = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: maxTextScale).scale(13) / 13;
-    return (48.0 + 20.0 * (scale - 1)).clamp(48.0, 48.0 + 20.0 * (maxTextScale - 1)).roundToDouble();
+    final scaledFont = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: maxTextScale).scale(13);
+    final scale = scaledFont / 13;
+    final lines = _allowTwoLines(context, scale) ? 2 : 1;
+    final needed = lines * (scaledFont * 1.3) + 12.0;
+    return needed < 48.0 ? 48.0 : needed.ceilToDouble();
   }
 
   @override
@@ -71,6 +79,8 @@ class TopUtilityBar extends ConsumerWidget {
     final readingsPath = '/readings/${isoDate(day.date)}';
     final VoidCallback? openReadings = readingsEnabled ? () => context.go(readingsPath) : null;
     final pal = context.pal;
+    final clampedScale = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: maxTextScale).scale(13) / 13;
+    final allowTwoLines = _allowTwoLines(context, clampedScale);
 
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: maxTextScale,
@@ -121,10 +131,15 @@ class TopUtilityBar extends ConsumerWidget {
                                         child: Text(
                                           label,
                                           key: const Key('copticDateLabel'),
-                                          maxLines: 1,
+                                          maxLines: allowTwoLines ? 2 : 1,
                                           overflow: TextOverflow.ellipsis,
                                           textAlign: TextAlign.center,
-                                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: pal.onBar),
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            height: 1.25,
+                                            fontWeight: FontWeight.w600,
+                                            color: pal.onBar,
+                                          ),
                                         ),
                                       ),
                                     ],

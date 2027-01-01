@@ -207,13 +207,14 @@ void main() {
       expect(dateArea.width, greaterThan(bar / 2));
     });
 
-    testWidgets('200 % text: the bar grows instead of clipping, capped at 1.6x', (tester) async {
+    testWidgets('200 % text: the bar grows instead of clipping up to 2.0x with two-line date', (tester) async {
       await pump(tester, const CopticDateStrip(location: '/mass-schedule'),
           features: live, now: cairo(2026, 11, 4, 19), physicalSize: const Size(320, 800), textScale: 2);
       expect(tester.takeException(), isNull);
       final h = tester.getSize(find.byKey(const Key('copticDateStrip'))).height;
-      expect(h, greaterThan(48));
-      expect(h, 60);
+      final label = tester.widget<Text>(find.byKey(const Key('copticDateLabel')));
+      expect(h, greaterThanOrEqualTo(76));
+      expect(label.maxLines, 2);
     });
   });
 

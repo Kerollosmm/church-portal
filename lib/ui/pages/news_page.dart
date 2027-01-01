@@ -324,6 +324,31 @@ class _NewsCard extends StatelessWidget {
         NewsItemStatus.past => (context.tr('newsStatusPast'), context.pal.muted, PosterBadgeTone.parchment),
       };
 
+  Widget _buildMetaBadges(BuildContext context, {required String badgeText, required PosterBadgeTone badgeTone, required DateTime? date}) =>
+      Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        PosterStatusBadge(label: badgeText, tone: badgeTone),
+        if (date != null)
+          Text(
+            formatDate(date, arabic: context.isAr),
+            style: TextStyle(fontSize: 13, color: context.pal.muted),
+          ),
+      ]);
+
+  List<Widget> _buildShareButtons(BuildContext context, {required String title, required String sharePath, required String Function() newsShareText}) => [
+        WhatsAppShareAction.icon(
+          key: ValueKey('newsWhatsappShare-${alert.id}'),
+          title: title,
+          path: sharePath,
+          parishName: parishName,
+          textBuilder: newsShareText,
+        ),
+        CompactShareButton(
+          key: ValueKey('newsShare-${alert.id}'),
+          title: title,
+          onTap: () => shareCardText(context, title: title, text: newsShareText()),
+        ),
+      ];
+
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
@@ -342,6 +367,24 @@ class _NewsCard extends StatelessWidget {
           path: sharePath,
           english: !context.isAr,
         );
+    final width = MediaQuery.sizeOf(context).width;
+    final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final compactActions = width < 440 || textScale >= 1.35;
+    final lead = CardLead(
+      collection: 'alerts',
+      itemStyle: alert.imageStyle,
+      image: alert.image,
+      size: 48,
+      label: title,
+      placeholder: Icon(Icons.campaign_rounded, color: badgeColor),
+    );
+    final metaBadges = _buildMetaBadges(context, badgeText: badgeText, badgeTone: badgeTone, date: date);
+    final shareButtons = _buildShareButtons(context, title: title, sharePath: sharePath, newsShareText: newsShareText);
+    final titleWidget = Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: isPast ? pal.ink : pal.alert));
+    final bodyWidget = body.isNotEmpty
+        ? Padding(padding: const EdgeInsets.only(top: 4), child: Text(body, style: TextStyle(height: 1.5, color: pal.ink)))
+        : null;
+    final learnMore = link != null ? _NewsLearnMoreButton(key: Key('newsLearnMore-${alert.id}'), link: link, title: title) : null;
 
     return PosterSurfaceCard(
       key: Key('newsCard-${alert.id}'),
@@ -360,62 +403,50 @@ class _NewsCard extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.all(14),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              CardLead(
-                collection: 'alerts',
-                itemStyle: alert.imageStyle,
-                image: alert.image,
-                size: 48,
-                label: title,
-                placeholder: Icon(Icons.campaign_rounded, color: badgeColor),
-              ),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                          PosterStatusBadge(label: badgeText, tone: badgeTone),
-                          if (date != null)
-                            Text(
-                              formatDate(date, arabic: context.isAr),
-                              style: TextStyle(fontSize: 12, color: pal.muted),
-                            ),
-                        ]),
-                      ),
-                      WhatsAppShareAction.icon(
-                        key: ValueKey('newsWhatsappShare-${alert.id}'),
-                        title: title,
-                        path: sharePath,
-                        parishName: parishName,
-                        textBuilder: newsShareText,
-                      ),
-                      CompactShareButton(
-                        key: ValueKey('newsShare-${alert.id}'),
-                        title: title,
-                        onTap: () => shareCardText(context, title: title, text: newsShareText()),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: isPast ? pal.ink : pal.alert)),
-                  if (body.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(body, style: TextStyle(height: 1.5, color: pal.ink))),
-                  if (link != null)
+            child: compactActions
+                ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(crossAxisAlignment: CrossAxisAlignment.center, children: [lead, Expanded(child: metaBadges)]),
+                    const SizedBox(height: 8),
+                    titleWidget,
+                    ?bodyWidget,
                     Padding(
                       padding: const EdgeInsets.only(top: Space.s),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: _NewsLearnMoreButton(
-                          key: Key('newsLearnMore-${alert.id}'),
-                          link: link,
-                          title: title,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border(top: BorderSide(color: pal.poster.goldBorder.withValues(alpha: 0.35))),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: Space.s),
+                          child: Wrap(
+                            alignment: learnMore != null ? WrapAlignment.spaceBetween : WrapAlignment.end,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ?learnMore,
+                              Row(mainAxisSize: MainAxisSize.min, children: shareButtons),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                ]),
-              ),
-            ]),
+                  ])
+                : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    lead,
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [Expanded(child: metaBadges), ...shareButtons]),
+                        const SizedBox(height: 2),
+                        titleWidget,
+                        ?bodyWidget,
+                        if (learnMore != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: Space.s),
+                            child: Align(alignment: AlignmentDirectional.centerEnd, child: learnMore),
+                          ),
+                      ]),
+                    ),
+                  ]),
           ),
         ]),
       ),
