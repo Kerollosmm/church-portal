@@ -158,33 +158,35 @@ class LocalNotifierImpl implements LocalNotifier {
     return false;
   }
 
+  static bool _requireProbeResult(bool? value, String platform) {
+    if (value == null) {
+      throw StateError('$platform notification permission probe returned null');
+    }
+    return value;
+  }
+
   @override
   Future<bool> areNotificationsEnabled() async {
-    try {
-      final androidPlugin =
-          _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-      if (androidPlugin != null) {
-        return (await androidPlugin.areNotificationsEnabled()) ?? false;
-      }
+    final androidPlugin =
+        _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (androidPlugin != null) {
+      return _requireProbeResult(await androidPlugin.areNotificationsEnabled(), 'Android');
+    }
 
-      final iosPlugin =
-          _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
-      if (iosPlugin != null) {
-        final perms = await iosPlugin.checkPermissions();
-        return perms?.isEnabled ?? false;
-      }
+    final iosPlugin =
+        _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+    if (iosPlugin != null) {
+      final perms = await iosPlugin.checkPermissions();
+      return _requireProbeResult(perms?.isEnabled, 'iOS');
+    }
 
-      final macPlugin =
-          _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
-      if (macPlugin != null) {
-        final perms = await macPlugin.checkPermissions();
-        return perms?.isEnabled ?? false;
-      }
+    final macPlugin =
+        _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
+    if (macPlugin != null) {
+      final perms = await macPlugin.checkPermissions();
+      return _requireProbeResult(perms?.isEnabled, 'macOS');
+    }
 
-      if (defaultTargetPlatform == TargetPlatform.linux) {
-        return false;
-      }
-    } catch (_) {}
     return false;
   }
 
