@@ -1,7 +1,7 @@
 # widgets
 
 ## Overview
-The `widgets` package provides the shared presentation layer, design system components, visual effects, and platform adapters for the Church Portal. It implements responsive page scaffolding (`app_shell.dart`, `common.dart`), church branding and seals (`coptic_cross.dart`), liturgical cards and schedule displays (`cards.dart`, `today_widgets.dart`), stylized media presentation (`styled_image.dart`, `item_image.dart`), deferred-loaded installation guides and reminder sheets (`apk_install_guide.dart`, `reminder_sheet.dart`), and platform-isolated ambient graphics (`hero_ambient.dart`, `hero_video.dart`, `map_embed.dart`).
+The `widgets` package provides the shared presentation layer, design system components, visual effects, and platform adapters for the Church Portal. It implements responsive page scaffolding (`app_shell.dart`, `app_shell_nav.dart`, `common.dart`), church branding and seals (`coptic_cross.dart`), liturgical cards and schedule displays (`cards.dart`, `today_widgets.dart`), stylized media presentation (`styled_image.dart`, `item_image.dart`), deferred-loaded installation guides and reminder sheets (`apk_install_guide.dart`, `reminder_sheet.dart`), and platform-isolated ambient graphics (`hero_ambient.dart`, `hero_video.dart`, `map_embed.dart`).
 
 ## Interface
 - `apk_install_guide.dart`:
