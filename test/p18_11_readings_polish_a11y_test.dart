@@ -519,8 +519,8 @@ void main() {
         'hasTabularFigures': resetText.style?.fontFeatures?.contains(const FontFeature.tabularFigures()) ?? false,
         'minResetWidth48': resetRect.width >= 48.0,
         'controlsSingleRow': (controlsTop - moreTop).abs() < 4.0,
-        'tabsAndControlsSameRow': (katamerosRect.center.dy - resetRect.center.dy).abs() < 8.0 &&
-            (verseRect.center.dy - resetRect.center.dy).abs() < 8.0,
+        'tabsAboveControlsRow': (katamerosRect.center.dy - verseRect.center.dy).abs() < 4.0 &&
+            controlsTop >= katamerosRect.bottom - 1.0,
         'noDanglingDot': find.text('·').evaluate().isEmpty,
         'twoLineNarrowDate': copticRect.top >= gregRect.bottom - 1.0,
         'dateCentered': (dateRect.center.dx - 160.0).abs() <= 2.0,
@@ -529,7 +529,7 @@ void main() {
         'hasTabularFigures': true,
         'minResetWidth48': true,
         'controlsSingleRow': true,
-        'tabsAndControlsSameRow': true,
+        'tabsAboveControlsRow': true,
         'noDanglingDot': true,
         'twoLineNarrowDate': true,
         'dateCentered': true,
@@ -576,20 +576,35 @@ void main() {
         expect(find.byKey(const Key('readingDarkModeToggle')), findsNothing, reason: 'dark toggle moved to menu ($label)');
       }
 
-      final barKeys = <Key>[
+      final tabKeys = <Key>[
         const Key('katamerosTabButton'),
         const Key('verseTabButton'),
+      ];
+      final controlKeys = <Key>[
         const Key('fontSizeMinus'),
         const Key('fontSizePlus'),
         if (!darkMovedToMenu) const Key('readingDarkModeToggle'),
         const Key('readingsMoreMenuButton'),
       ];
-      final rects = {for (final k in barKeys) k: tester.getRect(find.byKey(k))};
-      final rowY = rects[const Key('readingsMoreMenuButton')]!.center.dy;
+      final tabRects = {for (final k in tabKeys) k: tester.getRect(find.byKey(k))};
+      final controlRects = {for (final k in controlKeys) k: tester.getRect(find.byKey(k))};
+      final tabRowY = tabRects[const Key('katamerosTabButton')]!.center.dy;
+      final tabRowBottom = tabRects[const Key('katamerosTabButton')]!.bottom;
+      final controlRowY = controlRects[const Key('readingsMoreMenuButton')]!.center.dy;
 
-      for (final entry in rects.entries) {
+      for (final entry in tabRects.entries) {
         final r = entry.value;
-        expect((r.center.dy - rowY).abs(), lessThan(8.0), reason: '${entry.key} same row ($label)');
+        expect((r.center.dy - tabRowY).abs(), lessThan(8.0), reason: '${entry.key} same tab row ($label)');
+        expect(r.left, greaterThanOrEqualTo(0.0), reason: '${entry.key} left >= 0 ($label)');
+        expect(r.right, lessThanOrEqualTo(width), reason: '${entry.key} right <= $width ($label)');
+        expect(r.width, greaterThanOrEqualTo(48.0), reason: '${entry.key} width >= 48 ($label)');
+        expect(r.height, greaterThanOrEqualTo(48.0), reason: '${entry.key} height >= 48 ($label)');
+      }
+
+      for (final entry in controlRects.entries) {
+        final r = entry.value;
+        expect(r.top, greaterThanOrEqualTo(tabRowBottom - 1.0), reason: '${entry.key} below tabs ($label)');
+        expect((r.center.dy - controlRowY).abs(), lessThan(8.0), reason: '${entry.key} same control row ($label)');
         expect(r.left, greaterThanOrEqualTo(0.0), reason: '${entry.key} left >= 0 ($label)');
         expect(r.right, lessThanOrEqualTo(width), reason: '${entry.key} right <= $width ($label)');
         expect(r.width, greaterThanOrEqualTo(48.0), reason: '${entry.key} width >= 48 ($label)');
@@ -613,7 +628,7 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'no overflow ($label)');
     }
 
-    testWidgets('tabs and controls stay on a single row at 320/360/400px RTL in light/dark and 100%/145%', (tester) async {
+    testWidgets('tabs and controls use a structured two-row layout at 320/360/400px RTL in light/dark and 100%/145%', (tester) async {
       addTearDown(tester.view.reset);
       for (final width in [320.0, 360.0, 400.0]) {
         for (final dark in [false, true]) {

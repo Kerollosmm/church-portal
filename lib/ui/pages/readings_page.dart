@@ -29,6 +29,7 @@ import '../../state/readings_providers.dart';
 import '../widgets/cards.dart' show EdgeAccent, WhatsAppShareAction, shareParishName, whatsappGreen;
 import '../widgets/common.dart' show BootSafeSpinner, EmptyState, SkeletonList, localProseDigits;
 import '../widgets/deferred_action.dart' show DeferredActionHandle, DeferredActionSpinner, runDeferredAction;
+import '../widgets/poster_system.dart' show FocusRingInkWell, PosterSurfaceCard, PosterSurfaceVariant;
 import 'readings_date_picker.dart' deferred as date_picker;
 import 'readings_widgets.dart';
 
@@ -1375,14 +1376,79 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     required VoidCallback onTap,
     bool compact = false,
     bool narrowPadding = false,
+    bool posterFramed = false,
   }) {
+    final tabLabel = Center(
+      widthFactor: posterFramed ? null : 1.0,
+      child: Text(
+        label,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: selected ? FontWeight.w700 : (posterFramed ? FontWeight.w600 : FontWeight.w500),
+          color: selected ? pal.primary : (pal.dark ? pal.ink.withValues(alpha: 0.80) : pal.muted),
+          height: 1.45,
+        ),
+      ),
+    );
+    if (posterFramed) {
+      final radius = BorderRadius.circular(12);
+      final bg = selected ? pal.surface : pal.surfaceAlt.withValues(alpha: pal.dark ? 0.75 : 0.72);
+      return Semantics(
+        role: SemanticsRole.tab,
+        button: true,
+        selected: selected,
+        child: Material(
+          color: bg,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: BorderSide(
+              color: selected ? pal.controlBorder : pal.controlBorder.withValues(alpha: 0.85),
+            ),
+          ),
+          child: FocusRingInkWell(
+            inkWellKey: key,
+            borderRadius: radius,
+            focusBorderColor: pal.primary,
+            onTap: onTap,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? 4 : 12,
+                      vertical: compact ? 0 : 6,
+                    ),
+                    child: tabLabel,
+                  ),
+                ),
+                if (selected)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 3,
+                    child: IgnorePointer(
+                      child: ColoredBox(color: pal.primary),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Semantics(
       role: SemanticsRole.tab,
       button: true,
       selected: selected,
-      child: InkWell(
-        key: key,
+      child: FocusRingInkWell(
+        inkWellKey: key,
         borderRadius: BorderRadius.circular(8),
+        focusBorderColor: pal.primary,
         onTap: onTap,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
@@ -1399,19 +1465,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 ),
               ),
             ),
-            child: Center(
-              widthFactor: 1.0,
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? pal.primary : (pal.dark ? pal.ink.withValues(alpha: 0.80) : pal.muted),
-                  height: 1.45,
-                ),
-              ),
-            ),
+            child: tabLabel,
           ),
         ),
       ),
@@ -1483,7 +1537,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         final osScale = MediaQuery.textScalerOf(context).scale(16) / 16;
         final compact = constraints.maxWidth < 370;
         final narrowTabs = constraints.maxWidth < 460;
-        final wrapBar = osScale > 1.25 && constraints.maxWidth < 560;
+        final wrapBar = constraints.maxWidth < 430 || (osScale > 1.25 && constraints.maxWidth < 720);
         final moveDarkToMenu = showDarkToggle && constraints.maxWidth < 350;
         final tabItems = [
           _buildQuietTab(
@@ -1493,6 +1547,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             pal: pal,
             compact: compact,
             narrowPadding: narrowTabs,
+            posterFramed: wrapBar,
             onTap: () => _selectTab(0),
           ),
           _buildQuietTab(
@@ -1502,6 +1557,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             pal: pal,
             compact: compact,
             narrowPadding: narrowTabs,
+            posterFramed: wrapBar,
             onTap: () => _selectTab(1),
           ),
         ];
@@ -1512,7 +1568,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             children: [
               if (wrapBar || narrowTabs) ...[
                 Expanded(child: tabItems[0]),
-                if (wrapBar) const SizedBox(width: 4),
+                if (wrapBar) const SizedBox(width: 10),
                 Expanded(child: tabItems[1]),
               ] else ...[
                 Flexible(child: tabItems[0]),
@@ -1522,7 +1578,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             ],
           ),
         );
-        final controlGap = narrowTabs ? 4.0 : 6.0;
+        final controlGap = wrapBar ? 8.0 : (narrowTabs ? 4.0 : 6.0);
         final controlItems = [
           _buildFontSizeControl(pal, isAr, textScale, compact: compact),
           if (showDarkToggle && !moveDarkToMenu)
@@ -1554,20 +1610,36 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
           ),
         ];
         if (wrapBar) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              tabs,
-              const SizedBox(height: 2),
-              Wrap(
-                spacing: controlGap,
-                runSpacing: 4,
-                alignment: WrapAlignment.end,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: controlItems,
-              ),
-            ],
+          final tightVertical = constraints.maxWidth < 340 || osScale > 1.5;
+          return Padding(
+            padding: EdgeInsets.only(bottom: tightVertical ? 2 : 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                tabs,
+                SizedBox(height: tightVertical ? 2 : 8),
+                PosterSurfaceCard(
+                  elevated: false,
+                  variant: PosterSurfaceVariant.parchment,
+                  radius: 16,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: constraints.maxWidth < 340 ? 4 : 8,
+                    vertical: tightVertical ? 0 : 6,
+                  ),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Wrap(
+                      spacing: controlGap,
+                      runSpacing: tightVertical ? 2 : 6,
+                      alignment: WrapAlignment.end,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: controlItems,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           );
         }
         return Row(
@@ -1609,8 +1681,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       ),
       icon: Text(
         meta.label,
-        maxLines: 1,
-        softWrap: false,
         style: TextStyle(
           fontSize: 14,
           fontWeight: FontWeight.w700,
@@ -1636,11 +1706,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       key: const Key('fontSizeControl'),
       decoration: BoxDecoration(
         color: pal.surface,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(24),
         border: Border.all(color: pal.controlBorder),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           _buildFontSizeStepButton(
             pal,
@@ -1658,9 +1729,10 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             enabled: canReset,
             label: '${context.tr('readingsResetText')} $scalePercent%',
             excludeSemantics: true,
-            child: InkWell(
-              key: const Key('fontSizeReset'),
-              borderRadius: BorderRadius.circular(4),
+            child: FocusRingInkWell(
+              inkWellKey: const Key('fontSizeReset'),
+              borderRadius: BorderRadius.circular(6),
+              focusBorderColor: pal.primary,
               onTap: canReset
                   ? () => ref.read(readingTextScaleProvider.notifier).reset()
                   : null,
@@ -1678,13 +1750,11 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                       ),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: Center(
                         widthFactor: 1.0,
                         child: Text(
                           '$scalePercent%',
-                          maxLines: 1,
-                          softWrap: false,
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w700,

@@ -6,6 +6,7 @@ import '../../core/theme.dart';
 import '../../domain/coptic_feasts.dart' show copticFastOn;
 import '../../domain/occasion_theme.dart' show ThemePalette;
 import '../../domain/readings.dart';
+import '../widgets/poster_system.dart' show PosterStateCard;
 import '../widgets/whatsapp_share_action.dart' show whatsappGreen;
 
 /// Concise fasting status for the slim `/readings` top status line (ADR-226).
@@ -809,42 +810,17 @@ class ReadingsErrorStatusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final isDarkTheme = Theme.of(context).brightness == Brightness.dark;
+    final card = PosterStateCard.error(
       key: const Key('readingsErrorStatusCard'),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: pal.surface,
-        borderRadius: BorderRadius.circular(kPanelRadius),
-        border: Border.all(color: pal.ornamentLine),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Icon(icon, size: 22, color: pal.muted),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    message,
-                    style: TextStyle(fontSize: 14, color: pal.ink, height: 1.55, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          actions,
-        ],
-      ),
+      icon: icon,
+      message: message,
+      liveRegion: true,
+      actions: actions,
     );
+    return pal.dark && !isDarkTheme
+        ? Theme(data: buildReadingsTheme(context, pal, isLocalDark: true), child: card)
+        : card;
   }
 }
 
