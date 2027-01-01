@@ -2,16 +2,19 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show Tristate;
 
+import 'package:church_portal/core/l10n.dart' show ltrIsolate;
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/ui/admin/admin_access.dart';
+import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/state_switch.dart';
+import 'package:flutter/services.dart' show PlatformException, SystemChannels;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -956,4 +959,173 @@ void main() {
       expect(find.textContaining('انتهت صلاحية هذا الحساب المؤقت.'), findsOneWidget);
     });
   });
+
+  group('AdminCheckGate denied-access account code copy', () {
+    testWidgets(
+      'shows BiDi-isolated account code, >=48x48 copy button across denied states, and hides when uid is blank',
+      _testGateDeniedAccountCodeVisibility,
+    );
+    testWidgets(
+      'copies raw uid on tap with localized SnackBar and shows selectable fallback on clipboard error',
+      _testGateDeniedClipboardSuccessAndFallback,
+    );
+    testWidgets(
+      'renders denied-access card without overflow at 320px width and 200% text scale in Arabic RTL and English LTR',
+      _testGateDenied320px200Scale,
+    );
+  });
+}
+
+Future<void> _pumpDeniedGate(
+  WidgetTester tester, {
+  required AdminAccess access,
+  required String uid,
+  required Locale locale,
+}) async {
+  await tester.pumpWidget(ProviderScope(
+    child: adminTestApp(
+      AdminCheckGate(
+        repo: TestAdminBackend(),
+        uid: uid,
+        email: 'servant@church.org',
+        loadAccess: () async => access,
+        accessChanges: const Stream.empty(),
+        rememberMe: false,
+        onSignOut: () {},
+      ),
+      locale: locale,
+    ),
+  ));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _testGateDeniedAccountCodeVisibility(WidgetTester tester) async {
+  const uid = 'servant-uid-42XYZ';
+  final cases = [
+    (const AdminAccess(role: null, status: AdminAccountStatus.none), true),
+    (const AdminAccess(role: 'editor', status: AdminAccountStatus.stopped), false),
+    (AdminAccess(role: 'editor', status: AdminAccountStatus.expired, expiresAt: DateTime.utc(2020, 1, 1)), false),
+  ];
+
+  for (final isAr in [true, false]) {
+    final locale = Locale(isAr ? 'ar' : 'en');
+    final copyLabel = isAr ? 'نسخ كود حسابي' : 'Copy my account code';
+    for (final (access, expectHint) in cases) {
+      await _pumpDeniedGate(tester, access: access, uid: uid, locale: locale);
+      final codeText = tester.widget<SelectableText>(find.byKey(const ValueKey('admin-gate-account-code'))).data;
+      final btnSize = tester.getSize(find.byKey(const ValueKey('admin-gate-copy-code')));
+      expect(
+        {
+          'code': codeText,
+          'copyLabel': find.text(copyLabel).evaluate().length,
+          'hintVisible': find.byKey(const ValueKey('admin-gate-not-admin-hint')).evaluate().isNotEmpty,
+          'minTarget': btnSize.width >= 48 && btnSize.height >= 48,
+        },
+        {
+          'code': ltrIsolate(uid),
+          'copyLabel': 1,
+          'hintVisible': expectHint,
+          'minTarget': true,
+        },
+      );
+    }
+  }
+
+  await _pumpDeniedGate(
+    tester,
+    access: const AdminAccess(role: null, status: AdminAccountStatus.none),
+    uid: '   ',
+    locale: const Locale('ar'),
+  );
+  expect(
+    {
+      'box': find.byKey(const ValueKey('admin-gate-account-code-box')).evaluate().length,
+      'copy': find.byKey(const ValueKey('admin-gate-copy-code')).evaluate().length,
+      'hint': find.byKey(const ValueKey('admin-gate-not-admin-hint')).evaluate().length,
+    },
+    {'box': 0, 'copy': 0, 'hint': 0},
+  );
+}
+
+Future<void> _testGateDeniedClipboardSuccessAndFallback(WidgetTester tester) async {
+  const uid = 'srv-raw-uid-99';
+  String? copiedText;
+  var shouldFail = false;
+
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      if (shouldFail) throw PlatformException(code: 'clipboard_denied');
+      copiedText = (call.arguments as Map)['text'] as String?;
+      return null;
+    }
+    return null;
+  });
+  addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+  for (final isAr in [true, false]) {
+    final locale = Locale(isAr ? 'ar' : 'en');
+    await _pumpDeniedGate(
+      tester,
+      access: const AdminAccess(role: null, status: AdminAccountStatus.none),
+      uid: uid,
+      locale: locale,
+    );
+
+    shouldFail = false;
+    copiedText = null;
+    await tester.tap(find.byKey(const ValueKey('admin-gate-copy-code')));
+    await tester.pumpAndSettle();
+    expect(
+      {
+        'copied': copiedText,
+        'snack': find.text(isAr ? 'تم نسخ كود حسابك' : 'Account code copied').evaluate().length,
+      },
+      {'copied': uid, 'snack': 1},
+    );
+
+    shouldFail = true;
+    await tester.tap(find.byKey(const ValueKey('admin-gate-copy-code')));
+    await tester.pumpAndSettle();
+    final fallbackText = tester.widget<SelectableText>(
+      find.descendant(of: find.byType(SnackBar), matching: find.byType(SelectableText)),
+    ).data;
+    expect(
+      fallbackText,
+      allOf(
+        contains(isAr ? 'تعذّر النسخ تلقائيًا' : 'Could not copy automatically'),
+        contains(ltrIsolate(uid)),
+      ),
+    );
+  }
+}
+
+Future<void> _testGateDenied320px200Scale(WidgetTester tester) async {
+  AdminEnvGuard.debugOverride = true;
+  tester.view.physicalSize = const Size(320, 640);
+  tester.view.devicePixelRatio = 1;
+  tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+  addTearDown(() {
+    AdminEnvGuard.debugOverride = null;
+    tester.view.reset();
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+  });
+
+  const uid = 'servantUidExample1234567890ABCD';
+  for (final locale in const [Locale('ar'), Locale('en')]) {
+    await _pumpDeniedGate(
+      tester,
+      access: const AdminAccess(role: null, status: AdminAccountStatus.none),
+      uid: uid,
+      locale: locale,
+    );
+    final btnSize = tester.getSize(find.byKey(const ValueKey('admin-gate-copy-code')));
+    expect(
+      {
+        'exception': tester.takeException(),
+        'codeVisible': find.byKey(const ValueKey('admin-gate-account-code')).evaluate().length,
+        'minTarget': btnSize.width >= 48 && btnSize.height >= 48,
+      },
+      {'exception': null, 'codeVisible': 1, 'minTarget': true},
+    );
+  }
 }

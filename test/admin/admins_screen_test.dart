@@ -254,5 +254,48 @@ void main() {
       );
       expect(repo.removedUids, isEmpty);
     });
+
+    testWidgets(
+      'AdminsScreen and AddAdminDialog show plain-language servant copy guidance without Firebase Console or UID jargon',
+      _testJargonFreeOwnerHelpCopy,
+    );
   });
+}
+
+Future<void> _testJargonFreeOwnerHelpCopy(WidgetTester tester) async {
+  for (final isAr in [true, false]) {
+    final repo = _GuardedAdminTestBackend([
+      AdminDoc('owner-self', {'email': 'self@church.org', 'role': 'owner', 'active': true}),
+    ]);
+    addTearDown(repo.dispose);
+
+    await tester.pumpWidget(adminTestApp(
+      AdminsScreen(repo: repo, selfUid: 'owner-self'),
+      locale: Locale(isAr ? 'ar' : 'en'),
+    ));
+    await tester.pumpAndSettle();
+
+    final helpCopy = isAr ? adminStrings['adminsHelp']![0] : adminStrings['adminsHelp']![1];
+    final uidHelp = isAr ? adminStrings['uidHelp']![0] : adminStrings['uidHelp']![1];
+    final copyPhrase = isAr ? 'نسخ كود حسابي' : 'Copy my account code';
+
+    expect(
+      {
+        'helpRendered': find.text(helpCopy).evaluate().length,
+        'mentionsCopy': helpCopy.contains(copyPhrase) && uidHelp.contains(copyPhrase),
+        'noJargon': !RegExp(r'Firebase|الـUID|\bUID\b', caseSensitive: false).hasMatch('$helpCopy $uidHelp'),
+        'keepsRoleAndSelfLimits': isAr
+            ? helpCopy.contains('المحرر') && helpCopy.contains('المالك') && helpCopy.contains('حذف نفسك')
+            : helpCopy.contains('Editors') && helpCopy.contains('owners') && helpCopy.contains('your own access'),
+      },
+      {'helpRendered': 1, 'mentionsCopy': true, 'noJargon': true, 'keepsRoleAndSelfLimits': true},
+    );
+
+    await tester.tap(find.byKey(const ValueKey('admin-add-admin')));
+    await tester.pumpAndSettle();
+    expect(find.text(uidHelp), findsOneWidget);
+
+    await tester.tap(find.text(isAr ? 'إلغاء' : 'Cancel'));
+    await tester.pumpAndSettle();
+  }
 }
