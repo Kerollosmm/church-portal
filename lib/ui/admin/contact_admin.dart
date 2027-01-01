@@ -10,6 +10,7 @@ import '../../domain/features.dart';
 import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
 import 'admin_form_draft.dart';
+import 'admin_stale_doc_banner.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validation_feedback.dart';
@@ -540,30 +541,24 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             final stale = _loaded && changed && (_dirty || _saving) && !echo;
             return Column(children: [
               if (stale)
-                MaterialBanner(
-                  content: Text(context.tr('updatedElsewhere')),
-                  actions: [
-                    TextButton(
-                      onPressed: _controlsLocked
-                          ? null
-                          : () {
-                              _draftHelper.clear();
-                              setState(() {
-                                _shown = latest;
-                                final parsed = ContactSettings.fromMap(latest?.data);
-                                _cats = [...parsed.categories];
-                                _savedCats = [...parsed.categories];
-                                _retired.clear();
-                                _retiredSubtypes = {...parsed.retiredSubtypes};
-                                _savedRetiredSubtypes = {...parsed.retiredSubtypes};
-                                _gen++;
-                                _showErrorSummary = false;
-                                _dirty = false;
-                              });
-                            },
-                      child: Text(context.tr('reload')),
-                    ),
-                  ],
+                AdminStaleDocBanner(
+                  locked: _controlsLocked,
+                  onReload: () {
+                    if (_controlsLocked) return;
+                    _draftHelper.clear();
+                    setState(() {
+                      _shown = latest;
+                      final parsed = ContactSettings.fromMap(latest?.data);
+                      _cats = [...parsed.categories];
+                      _savedCats = [...parsed.categories];
+                      _retired.clear();
+                      _retiredSubtypes = {...parsed.retiredSubtypes};
+                      _savedRetiredSubtypes = {...parsed.retiredSubtypes};
+                      _gen++;
+                      _showErrorSummary = false;
+                      _dirty = false;
+                    });
+                  },
                 ),
               Expanded(child: _editor(context)),
             ]);
