@@ -13,7 +13,7 @@ import '../../core/theme.dart';
 import '../../core/web_push_bridge.dart';
 import '../../data/error_reporting.dart';
 import '../../data/web_push_repository.dart' deferred as web_push;
-import '../../domain/bidi.dart' show formatWesternBidi;
+import '../../domain/bidi.dart' show firstStrongIsolate, formatWesternBidi;
 import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart' show parseHm;
@@ -1586,7 +1586,7 @@ class _WebPushInboxCard extends StatelessWidget {
     final pal = context.pal;
     final target = safeNotificationLink(item.link);
     final cairoAt = CairoTime.fromInstant(item.receivedAt);
-    final dateStr = formatWesternBidi(formatDate(cairoAt, arabic: context.isAr));
+    final dateStr = firstStrongIsolate(formatDate(cairoAt, arabic: context.isAr));
     final hm = '${cairoAt.hour.toString().padLeft(2, '0')}:${cairoAt.minute.toString().padLeft(2, '0')}';
     final timeStr = formatWesternBidi(context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm));
     final cardKey = item.nid.isNotEmpty ? Key('webPushInboxItem-${item.nid}') : null;

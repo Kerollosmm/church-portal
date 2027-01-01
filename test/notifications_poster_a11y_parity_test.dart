@@ -347,7 +347,7 @@ Future<void> _verifyBidiNumeralIsolation(WidgetTester tester) async {
     (
       fromText.contains('\u206610:00 م\u2069'),
       toText.contains('\u206607:00 ص\u2069'),
-      tsText.contains('\u206631 ديسمبر 2026\u2069') && tsText.contains('\u206608:30 ص\u2069'),
+      tsText.contains('\u206831 ديسمبر 2026\u2069') && tsText.contains('\u206608:30 ص\u2069'),
     ),
     (true, true, true),
   );
@@ -445,7 +445,7 @@ void _testTouchTargetsAndFocusRing() {
 void _testTypographyBidiAndScaling() {
   group('>=14px typography, BiDi numeral isolation, and 200% scale reflow', () {
     testWidgets(
-      'quiet-hours buttons and inbox timestamps isolate Western digits with LRI/PDI',
+      'quiet-hours buttons and inbox timestamps isolate times with LRI/PDI and localized dates with FSI/PDI',
       _verifyBidiNumeralIsolation,
     );
     testWidgets(
