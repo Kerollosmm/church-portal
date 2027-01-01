@@ -126,7 +126,7 @@ void main() {
 
       final pickerTexts = tester.widgetList<Text>(find.byType(Text)).map((t) => t.data ?? '').join(' ');
       _expectNoEasternDigits(pickerTexts, 'Found Eastern digit in ReadingsDatePickerDialog: $pickerTexts');
-      expect(find.text('1743 ش'), findsOneWidget);
+      expect(find.text('\u20661743\u2069 ش'), findsOneWidget);
 
       final block = PageBlock.list(
         items: const [(ar: 'أول بند', en: 'First'), (ar: 'ثاني بند', en: 'Second')],

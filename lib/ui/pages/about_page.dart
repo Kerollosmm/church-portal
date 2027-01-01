@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../../domain/bidi.dart' show isolateWesternNumeralsInText;
 import '../../domain/custom_content.dart' show BuiltInSections;
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
@@ -419,7 +420,7 @@ class PriestCard extends StatelessWidget {
                                   const SizedBox(width: 4),
                                   Flexible(
                                     child: Text(
-                                      '${context.tr('ordained')}: ${formatLooseDate(p.ordinationDate, arabic: context.isAr)}',
+                                      '${context.tr('ordained')}: ${isolateWesternNumeralsInText(formatLooseDate(p.ordinationDate, arabic: context.isAr), isRtl: context.isAr)}',
                                       style: TextStyle(color: poster.parchmentMuted, fontSize: 13, height: 1.35),
                                     ),
                                   ),
@@ -430,7 +431,7 @@ class PriestCard extends StatelessWidget {
                                   const SizedBox(width: 4),
                                   Flexible(
                                     child: Text(
-                                      '${context.tr('hegumenSince')}: ${formatLooseDate(p.hegumenDate, arabic: context.isAr)}',
+                                      '${context.tr('hegumenSince')}: ${isolateWesternNumeralsInText(formatLooseDate(p.hegumenDate, arabic: context.isAr), isRtl: context.isAr)}',
                                       style: TextStyle(color: poster.parchmentMuted, fontSize: 13, height: 1.35),
                                     ),
                                   ),
@@ -441,7 +442,7 @@ class PriestCard extends StatelessWidget {
                                   const SizedBox(width: 4),
                                   Flexible(
                                     child: Text(
-                                      '${context.tr('departedOn')}: ${formatLooseDate(p.departedDate, arabic: context.isAr)}',
+                                      '${context.tr('departedOn')}: ${isolateWesternNumeralsInText(formatLooseDate(p.departedDate, arabic: context.isAr), isRtl: context.isAr)}',
                                       style: TextStyle(color: poster.parchmentMuted, fontSize: 13, height: 1.35),
                                     ),
                                   ),

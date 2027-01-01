@@ -37,4 +37,53 @@ void main() {
       expect(firstStrongIsolate('   '), '');
     });
   });
+
+  group('isolateWesternNumeralsInText', () {
+    test('normalizes and isolates embedded phone numbers with + and separators in one span', () {
+      expect(
+        isolateWesternNumeralsInText('اتصل على +20 12 3456 7890 أو 035368888', isRtl: true),
+        'اتصل على \u2066+20 12 3456 7890\u2069 أو \u2066035368888\u2069',
+      );
+      expect(
+        isolateWesternNumeralsInText('هاتف +٢٠ ١٢ ٣٤٥٦ ٧٨٩٠ و ٠١٢-٣٤٥٦-٧٨٩٠', isRtl: true),
+        'هاتف \u2066+20 12 3456 7890\u2069 و \u2066012-3456-7890\u2069',
+      );
+    });
+
+    test('isolates percentages as a single LTR token so % stays right of digits', () {
+      expect(
+        isolateWesternNumeralsInText('الحجم 100% أو ١٢.٥% فقط.', isRtl: true),
+        'الحجم \u2066100%\u2069 أو \u206612.5%\u2069 فقط.',
+      );
+    });
+
+    test('isolates spaced and compact time/numeric ranges as a single LTR span', () {
+      expect(
+        isolateWesternNumeralsInText('المواعيد 08:00 – 10:00 و 14:00 - 16:30 و 08:00–09:30', isRtl: true),
+        'المواعيد \u206608:00 – 10:00\u2069 و \u206614:00 - 16:30\u2069 و \u206608:00–09:30\u2069',
+      );
+      expect(
+        isolateWesternNumeralsInText('من ٠٨:٠٠ – ١٠:٠٠ يومياً', isRtl: true),
+        'من \u206608:00 – 10:00\u2069 يومياً',
+      );
+    });
+
+    test('isolates Coptic years and Eastern/Persian digits while preserving Arabic prose', () {
+      expect(
+        isolateWesternNumeralsInText('سنة 1743 ش و ١٧٤٣ ش و ۱۴۰۵', isRtl: true),
+        'سنة \u20661743\u2069 ش و \u20661743\u2069 ش و \u20661405\u2069',
+      );
+    });
+
+    test('leaves URLs, emails, and already-isolated spans intact and is idempotent', () {
+      const sample = 'زوروا https://wa.me/201234567890 أو info2026@church.org الساعة 08:00 – 10:00 بنسبة 100% وهاتف +20 3 536 8888';
+      final once = isolateWesternNumeralsInText(sample, isRtl: true);
+      expect(
+        once,
+        'زوروا https://wa.me/201234567890 أو info2026@church.org الساعة \u206608:00 – 10:00\u2069 بنسبة \u2066100%\u2069 وهاتف \u2066+20 3 536 8888\u2069',
+      );
+      expect(isolateWesternNumeralsInText(once, isRtl: true), once);
+      expect(isolateWesternNumeralsInText(sample, isRtl: false), sample);
+    });
+  });
 }

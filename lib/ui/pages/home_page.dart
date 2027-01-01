@@ -16,6 +16,7 @@ import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart' show isoDate;
+import '../../domain/rules.dart' show normalizeDigits;
 import '../../domain/season_verses.dart';
 import '../../domain/share.dart';
 import '../../state/contact_providers.dart' show contactSettingsProvider;
@@ -1401,7 +1402,8 @@ class PhoneRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final target = semanticLabel ?? '${context.pick(phone.labelAr, phone.labelEn)} ${phone.number}'.trim();
+    final normalizedNumber = normalizeDigits(phone.number);
+    final target = semanticLabel ?? '${context.pick(phone.labelAr, phone.labelEn)} $normalizedNumber'.trim();
     // Avoid LayoutBuilder here so PhoneRow works inside HomePage's
     // IntrinsicHeight row on desktop.
     final isWide = MediaQuery.sizeOf(context).width >= 900;
@@ -1414,7 +1416,7 @@ class PhoneRow extends StatelessWidget {
         Directionality(
           textDirection: TextDirection.ltr,
           child: Text(
-            phone.number,
+            normalizedNumber,
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.5),
           ),
         ),
