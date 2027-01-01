@@ -2233,7 +2233,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
         if (activeSelectedIds.contains(d.id)) d,
     ];
     final disabledBulk = selectedDocs.isEmpty || _selection.busy || _actionGuard.isAnyBusy;
-    final hasPlainSelected = selectedDocs.any((d) => bulkHandledStatusForMessage(d.data, settings: cfg) != null);
+    final hasOpenSelected = selectedDocs.any((d) => bulkHandledStatusForMessage(d.data, settings: cfg) != null);
+    final hasBookingSelected = selectedDocs.any((d) => isBookingMessage(d.data, settings: cfg));
     return BulkSelectionShell(
       active: _selection.active,
       onExit: _selection.exit,
@@ -2241,7 +2242,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
           ? BulkSelectionBar(
               selectedCount: selectedDocs.length,
               totalCount: list.length,
-              busy: _selection.busy,
+              busy: _selection.busy || _actionGuard.isAnyBusy,
               selectAllFocusNode: _selection.selectAllFocusNode,
               onToggleSelectAll: () => _selection.toggleAll(list.map((d) => d.id)),
               onCancel: _selection.exit,
@@ -2252,10 +2253,21 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     minimumSize: const Size(48, 48),
                     tapTargetSize: MaterialTapTargetSize.padded,
                   ),
-                  onPressed: disabledBulk || !hasPlainSelected ? null : () => _bulkMarkHandled(context, cfg, selectedDocs),
+                  onPressed: disabledBulk || !hasOpenSelected ? null : () => _bulkMarkHandled(context, cfg, selectedDocs),
                   icon: const Icon(Icons.check_circle_outline, size: 18),
                   label: Text(context.tr('markHandled')),
                 ),
+                if (hasBookingSelected)
+                  OutlinedButton.icon(
+                    key: const Key('bulk-booking-status'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                    ),
+                    onPressed: disabledBulk ? null : () => _bulkChangeBookingStatus(context, cfg, selectedDocs),
+                    icon: const Icon(Icons.event_available_outlined, size: 18),
+                    label: Text(context.tr('bookingStatus')),
+                  ),
                 OutlinedButton.icon(
                   key: const Key('bulk-delete'),
                   style: OutlinedButton.styleFrom(
@@ -2297,7 +2309,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
                         const SizedBox(width: 4),
                         BulkSelectButton(
                           key: const Key('messages-selectMode'),
-                          onPressed: (!inTrash && list.isNotEmpty && !_selection.busy) ? _selection.enter : null,
+                          onPressed: (!inTrash && list.isNotEmpty && !_selection.busy && !_actionGuard.isAnyBusy)
+                              ? _selection.enter
+                              : null,
                         ),
                       ],
                     ],
@@ -2380,41 +2394,160 @@ class _MessagesScreenState extends State<MessagesScreen> {
     return anonymous ? context.tr('anonymousSender') : '${m['name'] ?? ''}'.trim();
   }
 
-  Future<void> _bulkMarkHandled(BuildContext context, ContactSettings cfg, List<AdminDoc> targets) async {
-    final plainTargets = [
-      for (final d in targets)
-        if (bulkHandledStatusForMessage(d.data, settings: cfg) != null) d,
-    ];
-    if (plainTargets.isEmpty || _selection.busy) return;
+  static const _bulkBookingStatusOrder = [
+    MessageStatus.contacted,
+    MessageStatus.confirmed,
+    MessageStatus.declined,
+    MessageStatus.handled,
+    MessageStatus.newMsg,
+  ];
+
+  static IconData _bookingStatusIcon(String status) => switch (status) {
+        MessageStatus.contacted => Icons.phone_in_talk_outlined,
+        MessageStatus.confirmed => Icons.event_available_outlined,
+        MessageStatus.declined => Icons.event_busy_outlined,
+        MessageStatus.handled => Icons.check_circle_outline,
+        _ => Icons.mark_email_unread_outlined,
+      };
+
+  Future<void> _bulkMarkHandled(BuildContext context, ContactSettings cfg, List<AdminDoc> targets) =>
+      _actionGuard.runExclusive(() async {
+        final eligible = [
+          for (final d in targets)
+            if (bulkHandledStatusForMessage(d.data, settings: cfg) != null) d,
+        ];
+        if (eligible.isEmpty || _selection.busy) return;
+        final skipped = targets.length - eligible.length;
+        final repo = widget.repo;
+        final messenger = ScaffoldMessenger.of(context);
+        final msg = skipped > 0
+            ? context.tr('bulkHandledSkipped', {'n': '${eligible.length}', 's': '$skipped'})
+            : context.tr('bulkHandled', {'n': '${eligible.length}'});
+        final failed = context.tr('saveFailed', {'e': '{e}'});
+        final isAr = context.isAr;
+        setState(() => _selection.busy = true);
+        try {
+          await batchWriteChunked(
+            repo,
+            updates: {
+              for (final d in eligible) ('contact_messages', d.id): {'status': MessageStatus.handled},
+            },
+          );
+          if (!mounted || !identical(widget.repo, repo)) return;
+          setState(_selection.reset);
+          _undo.showSnack(
+            messenger,
+            SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+            deferWhileUndo: true,
+          );
+        } catch (e) {
+          if (!mounted || !identical(widget.repo, repo)) return;
+          setState(() => _selection.busy = false);
+          _undo.showSnack(
+            messenger,
+            SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+            deferWhileUndo: true,
+          );
+        }
+      });
+
+  Future<void> _bulkChangeBookingStatus(BuildContext context, ContactSettings cfg, List<AdminDoc> targets) async {
+    if (targets.isEmpty || _selection.busy) return;
     final repo = widget.repo;
     final messenger = ScaffoldMessenger.of(context);
-    final msg = context.tr('bulkHandled', {'n': '${plainTargets.length}'});
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
-    setState(() => _selection.busy = true);
-    try {
-      await batchWriteChunked(
-        repo,
-        updates: {
-          for (final d in plainTargets) ('contact_messages', d.id): {'status': MessageStatus.handled},
-        },
-      );
-      if (!mounted || !identical(widget.repo, repo)) return;
-      setState(_selection.reset);
-      _undo.showSnack(
-        messenger,
-        SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
-        deferWhileUndo: true,
-      );
-    } catch (e) {
-      if (!mounted || !identical(widget.repo, repo)) return;
-      setState(() => _selection.busy = false);
-      _undo.showSnack(
-        messenger,
-        SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
-        deferWhileUndo: true,
-      );
-    }
+    final picked = await _actionGuard.runDialog(() => showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            key: const Key('bulk-booking-status-dialog'),
+            title: Text(ctx.tr('bulkBookingStatusTitle')),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final s in _bulkBookingStatusOrder)
+                    TextButton.icon(
+                      key: ValueKey('bulk-booking-status-option-$s'),
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        tapTargetSize: MaterialTapTargetSize.padded,
+                        alignment: AlignmentDirectional.centerStart,
+                      ),
+                      onPressed: () => Navigator.pop(ctx, s),
+                      icon: Icon(_bookingStatusIcon(s), size: 20),
+                      label: Text(ctx.tr('status_$s')),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                key: const Key('bulk-booking-status-cancel'),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                ),
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(ctx.tr('cancel')),
+              ),
+            ],
+          ),
+        ));
+    if (picked == null || !mounted || !context.mounted || !identical(widget.repo, repo)) return;
+    final statusLabel = context.tr('status_$picked');
+    final eligible = [
+      for (final d in targets)
+        if (bulkBookingStatusForMessage(d.data, picked, settings: cfg) != null) d,
+    ];
+    final skipped = targets.length - eligible.length;
+    final noChangesMsg = context.tr('bulkBookingStatusNoChanges', {'s': '$skipped'});
+    final updatedMsg = skipped > 0
+        ? context.tr('bulkBookingStatusUpdatedSkipped', {
+            'n': '${eligible.length}',
+            'status': statusLabel,
+            's': '$skipped',
+          })
+        : context.tr('bulkBookingStatusUpdated', {
+            'n': '${eligible.length}',
+            'status': statusLabel,
+          });
+    await _actionGuard.runExclusive(() async {
+      if (_selection.busy) return;
+      if (eligible.isEmpty) {
+        _undo.showSnack(
+          messenger,
+          SnackBar(content: Text(noChangesMsg), duration: const Duration(seconds: 2)),
+          deferWhileUndo: true,
+        );
+        return;
+      }
+      setState(() => _selection.busy = true);
+      try {
+        await batchWriteChunked(
+          repo,
+          updates: {
+            for (final d in eligible) ('contact_messages', d.id): {'status': picked},
+          },
+        );
+        if (!mounted || !identical(widget.repo, repo)) return;
+        setState(_selection.reset);
+        _undo.showSnack(
+          messenger,
+          SnackBar(content: Text(updatedMsg), duration: const Duration(seconds: 2)),
+          deferWhileUndo: true,
+        );
+      } catch (e) {
+        if (!mounted || !identical(widget.repo, repo)) return;
+        setState(() => _selection.busy = false);
+        _undo.showSnack(
+          messenger,
+          SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+          deferWhileUndo: true,
+        );
+      }
+    });
   }
 
   Future<void> _bulkDelete(BuildContext context, List<AdminDoc> targets) async {

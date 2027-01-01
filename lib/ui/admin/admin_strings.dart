@@ -835,7 +835,7 @@ const Map<String, List<String>> adminStrings = {
   'editNotes': ['ملاحظات', 'Notes'],
   'bookingStatus': ['حالة الحجز', 'Booking status'],
   'status_new': ['جديد', 'New'],
-  'status_handled': ['تمت المتابعة', 'Handled'],
+  'status_handled': ['تمت متابعتها', 'Handled'],
   'status_contacted': ['تم التواصل', 'Contacted'],
   'status_confirmed': ['مؤكَّد', 'Confirmed'],
   'status_declined': ['مرفوض', 'Declined'],
@@ -1160,6 +1160,14 @@ const Map<String, List<String>> adminStrings = {
   'bulkHidden': ['تم إخفاء {n} عناصر', 'Hidden {n} item(s)'],
   'bulkConfirmed': ['تم تأكيد {n} عناصر', 'Confirmed {n} item(s)'],
   'bulkHandled': ['تمت متابعة {n} رسائل', 'Marked {n} message(s) handled'],
+  'bulkHandledSkipped': ['تمت متابعة {n} رسائل (تم تخطي {s})', 'Marked {n} message(s) handled ({s} skipped)'],
+  'bulkBookingStatusTitle': ['تغيير حالة الحجز', 'Change booking status'],
+  'bulkBookingStatusUpdated': ['تم تحديث {n} حجز إلى «{status}»', 'Updated {n} booking(s) to {status}'],
+  'bulkBookingStatusUpdatedSkipped': [
+    'تم تحديث {n} حجز إلى «{status}» (تم تخطي {s})',
+    'Updated {n} booking(s) to {status} ({s} skipped)',
+  ],
+  'bulkBookingStatusNoChanges': ['لم يتم تحديث أي حجز (تم تخطي {s})', 'No bookings updated ({s} skipped)'],
   'deleteSelectedConfirm': [
     'نقل {n} عناصر إلى المحذوفات مؤخرًا؟ يمكنك استرجاعها خلال 30 يومًا.',
     'Move {n} item(s) to Recently Deleted? You can restore them for 30 days.',
