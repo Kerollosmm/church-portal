@@ -3,7 +3,9 @@ import 'dart:convert';
 
 import 'package:church_portal/core/connectivity_env.dart';
 import 'package:church_portal/core/content_ready.dart';
+import 'package:church_portal/core/deferred_chunk_loader.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/data/synaxarium_source.dart';
@@ -470,6 +472,59 @@ void _registerIdlePrefetchRecoveryTests() {
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
       expect(await _cachedReadingDates(), ['2026-12-08']);
+    });
+
+    test('triggers stale-chunk reload, reports to Sentry, and returns false when readings_providers.loadLibrary fails',
+        () async {
+      final captured = <(Object, Map<String, String>)>[];
+      final reloadCalls = <Object>[];
+      ErrorReporting.debugSink = (err, _, tags) => captured.add((err, tags));
+      addTearDown(() {
+        ErrorReporting.debugSink = null;
+        debugLoadHeadlessDeferredChunkOverride = null;
+        debugReloadHeadlessDeferredChunkOverride = null;
+      });
+
+      final staleErr = DeferredLoadException('part main.dart.js_22.part.js not loaded');
+      debugLoadHeadlessDeferredChunkOverride = (section, _) async {
+        expect(section, 'readings_prefetch');
+        throw staleErr;
+      };
+      debugReloadHeadlessDeferredChunkOverride = (e) {
+        reloadCalls.add(e);
+        return true;
+      };
+
+      final store = _makeStore(client: MockClient((_) async => http.Response('unexpected', 500)));
+      final container1 = _makePrefetchContainer(
+        env: _FakeConnectivityEnv(true),
+        store: store,
+        idleGate: () async {},
+      );
+      expect(await container1.read(readingsIdlePrefetchProvider.future), isFalse);
+      expect(reloadCalls, [same(staleErr)]);
+      expect(captured, hasLength(1));
+      expect(captured.single.$2['section'], 'readings_prefetch');
+      expect(captured.single.$2['source'], 'deferred_chunk_reload');
+
+      // Reload suppressed -> reports source: deferred_chunk and returns false gracefully.
+      captured.clear();
+      reloadCalls.clear();
+      debugReloadHeadlessDeferredChunkOverride = (e) {
+        reloadCalls.add(e);
+        return false;
+      };
+
+      final container2 = _makePrefetchContainer(
+        env: _FakeConnectivityEnv(true),
+        store: store,
+        idleGate: () async {},
+      );
+      expect(await container2.read(readingsIdlePrefetchProvider.future), isFalse);
+      expect(reloadCalls, [same(staleErr)]);
+      expect(captured, hasLength(1));
+      expect(captured.single.$2['section'], 'readings_prefetch');
+      expect(captured.single.$2['source'], 'deferred_chunk');
     });
   });
 }

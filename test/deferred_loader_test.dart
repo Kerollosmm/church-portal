@@ -332,6 +332,53 @@ void main() {
       await tester.pump();
       expect(find.byType(ErrorState), findsOneWidget);
     });
+
+    testWidgets(
+      'Retry on stale not-loaded error when forceReload returns false renders ErrorState with zero unhandled zone errors',
+      (tester) async {
+        var loadCalls = 0;
+        var forceReloadCalls = 0;
+        debugDeferredLoaderIsOnline = () => true;
+        debugAttemptStaleChunkReload = (_) => false;
+        debugForcePageReload = () {
+          forceReloadCalls++;
+          return false;
+        };
+        addTearDown(() {
+          debugDeferredLoaderIsOnline = null;
+          debugAttemptStaleChunkReload = null;
+          debugForcePageReload = null;
+        });
+
+        const mismatch = 'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: '
+            'Success callback invoked but part main.dart.js_15.part.js not loaded.';
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: DeferredLoader(
+                loadLibrary: () {
+                  loadCalls++;
+                  return Future<void>.error(DeferredLoadException(mismatch));
+                },
+                builder: (_) => const Text('loaded'),
+              ),
+            ),
+          ),
+        );
+
+        await tester.pumpAndSettle();
+        expect(find.byType(ErrorState), findsOneWidget);
+        expect(loadCalls, 1);
+
+        await tester.tap(find.byIcon(Icons.refresh));
+        await tester.pumpAndSettle();
+
+        expect(forceReloadCalls, 1);
+        expect(loadCalls, 1);
+        expect(find.byType(ErrorState), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 
   test('reload flag is scoped to active bundle id so a later deploy can auto-reload once', () {

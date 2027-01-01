@@ -17,6 +17,7 @@ import '../domain/app_update.dart';
 import '../core/connectivity_env.dart';
 import '../core/contact_marker_storage.dart';
 import '../core/content_ready.dart';
+import '../core/deferred_chunk_loader.dart';
 import '../core/install_env.dart';
 import '../core/locale_storage.dart';
 import '../core/push_env.dart';
@@ -886,12 +887,11 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
   final today = ref.watch(cairoDateProvider);
   await ref.read(readingsPrefetchIdleGateProvider)();
   if (!ref.mounted) return false;
-  try {
-    await readings_providers.loadLibrary();
-  } catch (_) {
-    return false;
-  }
-  if (!ref.mounted) return false;
+  final loaded = await loadHeadlessDeferredChunk(
+    loadLibrary: readings_providers.loadLibrary,
+    section: 'readings_prefetch',
+  );
+  if (!loaded || !ref.mounted) return false;
   final prefetched =
       await ref.read(readings_providers.readingsStoreProvider).prefetchForegroundWindow(todayCairo: today);
   if (!ref.mounted) return prefetched;

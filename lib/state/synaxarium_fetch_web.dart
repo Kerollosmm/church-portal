@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-import '../core/deferred_chunk_reload.dart';
-import '../data/error_reporting.dart';
+import '../core/deferred_chunk_loader.dart';
 import '../data/synaxarium_source.dart' deferred as synaxarium_source;
 import '../domain/today.dart';
 
@@ -9,7 +8,7 @@ import '../domain/today.dart';
 @visibleForTesting
 Future<void> Function()? debugLoadSynaxariumLibraryOverride;
 
-/// Test seam overriding [reloadStaleDeferredChunk] on VM unit tests.
+/// Test seam overriding stale-chunk reload on VM unit tests.
 @visibleForTesting
 bool Function(Object error)? debugReloadStaleSynaxariumChunkOverride;
 
@@ -22,18 +21,12 @@ Future<SynaxariumData> loadSynaxariumData({
   required DateTime Function() now,
   bool Function()? isMounted,
 }) async {
-  try {
-    await (debugLoadSynaxariumLibraryOverride ?? synaxarium_source.loadLibrary)();
-  } catch (e, st) {
-    final reload = debugReloadStaleSynaxariumChunkOverride ?? reloadStaleDeferredChunk;
-    final reloaded = reload(e);
-    if (!reloaded) {
-      ErrorReporting.capture(e, st, section: 'content:synaxarium', source: 'deferred_chunk');
-    } else {
-      ErrorReporting.capture(e, st, section: 'content:synaxarium', source: 'deferred_chunk_reload');
-    }
-    return SynaxariumData.empty;
-  }
+  final loaded = await loadHeadlessDeferredChunk(
+    loadLibrary: debugLoadSynaxariumLibraryOverride ?? synaxarium_source.loadLibrary,
+    section: 'content:synaxarium',
+    reloadOverride: debugReloadStaleSynaxariumChunkOverride,
+  );
+  if (!loaded) return SynaxariumData.empty;
   if (isMounted != null && !isMounted()) return SynaxariumData.empty;
   return synaxarium_source.SynaxariumSource(
     allowFirestoreFallback: allowFirestoreFallback,
