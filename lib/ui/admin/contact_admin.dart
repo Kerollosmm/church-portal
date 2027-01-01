@@ -611,6 +611,10 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                 onRestore: _draftHelper.restorePending,
                 onDiscard: _draftHelper.discardPending,
               ),
+            if (_draftHelper.hasSaveWarning)
+              AdminDraftSaveWarningBanner(
+                onDismiss: _draftHelper.dismissSaveWarning,
+              ),
             if (summaryErrors.isNotEmpty)
               AdminErrorSummaryBanner(
                 errors: summaryErrors,
