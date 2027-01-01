@@ -5,7 +5,9 @@ import 'admin_nav_strings.dart';
 import 'admin_schedule_filters.dart';
 import 'admin_season_strings.dart';
 import 'admin_settings_strings.dart';
+import 'admin_sweep_strings.dart';
 import 'admin_visibility_strings.dart';
+import 'admin_whatsapp_strings.dart';
 
 /// Localization strings used exclusively by the deferred `/admin` chunk.
 /// Registering via [registerAdminStrings] keeps admin-only copy out of
@@ -268,59 +270,6 @@ const Map<String, List<String>> adminStrings = {
   'adv_saveVapid': ['حفظ مفتاح المتصفح', 'Save push key'],
   'adv_vapidSaved': ['تم حفظ مفتاح المتصفح', 'Browser push key saved'],
   'adv_queuesTitle': ['طوابير إشعارات الويب', 'Web notification queues'],
-  'adv_sweepTitle': ['تنظيف الصور غير المستخدمة', 'Clean up unused photos'],
-  'adv_sweepHint': [
-    'يفحص كل الصور المرفوعة مقارنة بالعناصر الحالية والمحذوفات مؤخرًا وسجل التراجع، ويحمي الصور المرفوعة خلال آخر 15 دقيقة.',
-    'Scans all uploaded photos against active items, Recently Deleted trash, and revision snapshots while protecting uploads from the last 15 minutes.',
-  ],
-  'adv_sweepScan': ['فحص الصور', 'Scan photos'],
-  'adv_sweepScanning': ['جارٍ الفحص…', 'Scanning…'],
-  'adv_sweepDelete': ['حذف الصور غير المستخدمة', 'Delete unused photos'],
-  'adv_sweepDeleteSelected': ['حذف المحدد ({n} • {size})', 'Delete selected ({n} • {size})'],
-  'adv_sweepSelectedSummary': ['المحدد: {n} من {total} ({size})', 'Selected: {n} of {total} ({size})'],
-  'adv_sweepSelectAll': ['تحديد الكل', 'Select all'],
-  'adv_sweepClearSelection': ['إلغاء التحديد', 'Clear selection'],
-  'adv_sweepSelectItem': ['تحديد الصورة للحذف', 'Select photo for deletion'],
-  'adv_sweepUnselectItem': ['إلغاء تحديد الصورة', 'Unselect photo'],
-  'adv_sweepPreviewOpenTip': ['معاينة الصورة بالحجم الكامل', 'Preview full photo'],
-  'adv_sweepPreviewTitle': ['معاينة الصورة', 'Photo preview'],
-  'adv_sweepPreviewSelect': ['تحديد للحذف', 'Select for deletion'],
-  'adv_sweepPreviewKeep': ['الاحتفاظ بالصورة', 'Keep photo'],
-  'adv_sweepPreviewSelectedBadge': ['محددة للحذف', 'Selected for deletion'],
-  'adv_sweepPreviewKeptBadge': ['محفوظة (غير محددة)', 'Kept (unselected)'],
-  'adv_sweepPreviewSize': ['الحجم: {size}', 'Size: {size}'],
-  'adv_sweepPreviewDimensions': ['الأبعاد: {w}×{h}', 'Dimensions: {w}×{h}'],
-  'adv_sweepPreviewUploaded': ['تاريخ الرفع: {date}', 'Uploaded: {date}'],
-  'adv_sweepPreviewZoomOut': ['تصغير الصورة', 'Zoom out'],
-  'adv_sweepPreviewZoomReset': ['إعادة ضبط التكبير', 'Reset zoom'],
-  'adv_sweepPreviewZoomIn': ['تكبير الصورة', 'Zoom in'],
-  'adv_sweepBackfill': ['تحديث روابط الصور', 'Repair photo links'],
-  'adv_sweepTotal': ['إجمالي الصور المرفوعة: {n}', 'Total uploaded: {n}'],
-  'adv_sweepReferenced': ['صور مستخدمة: {n}', 'Referenced: {n}'],
-  'adv_sweepOrphans': ['صور غير مستخدمة: {n} ({size})', 'Unused photos: {n} ({size})'],
-  'adv_sweepNone': ['لا توجد صور غير مستخدمة ✓', 'No unused photos found ✓'],
-  'adv_sweepRecentSkipped': [
-    'حماية الصور المرفوعة حديثًا: تم استبعاد {n} صورة (أقل من 15 دقيقة).',
-    'Recent upload protection: skipped {n} photo(s) (< 15 min old).',
-  ],
-  'adv_sweepDeleteConfirmTitle': ['حذف الصور غير المستخدمة', 'Delete unused photos'],
-  'adv_sweepDeleteConfirmBody': [
-    'حذف {n} صورة غير مستخدمة نهائيًا ({size})',
-    'Permanently delete {n} unused photo(s) ({size})',
-  ],
-  'adv_sweepDeleteAction': ['حذف نهائي', 'Delete permanently'],
-  'adv_sweepDeleteProgress': ['جارٍ الحذف ({done}/{total})…', 'Deleting ({done}/{total})…'],
-  'adv_sweepDeletedDone': ['تم حذف {n} صورة غير مستخدمة', 'Deleted {n} unused photo(s)'],
-  'adv_sweepDeleteSkipped': [
-    'تم استبعاد {n} صورة أصبحت مستخدمة بعد الفحص.',
-    'Skipped {n} photo(s) that became referenced after the scan.',
-  ],
-  'adv_sweepBackfillProgress': ['جارٍ تحديث الروابط ({done}/{total})…', 'Repairing links ({done}/{total})…'],
-  'adv_sweepBackfillDone': ['تم تحديث روابط {n} صورة', 'Updated links on {n} photo(s)'],
-  'adv_sweepBackfillEmpty': ['روابط الصور محدّثة بالفعل.', 'Photo links are already up to date.'],
-  'adv_sweepScanFailed': ['تعذر فحص الصور: {e}', 'Photo scan failed: {e}'],
-  'adv_sweepDeleteFailed': ['تعذر حذف بعض الصور: {e}', 'Failed to delete some photos: {e}'],
-  'adv_sweepBackfillFailed': ['تعذر تحديث روابط الصور: {e}', 'Failed to repair photo links: {e}'],
   'admin_nonProdBannerGlobal': [
     'بيئة غير إنتاجية: تم حظر حفظ الإشعارات ومفاتيح الإرسال هنا، لكن أي تعديل في باقي الشاشات يكتب مباشرةً على قاعدة البيانات الحية (asafra-church-portal).',
     'Non-production environment: notification and push saves are blocked here, but edits on other screens still write directly to live asafra-church-portal.',
@@ -464,6 +413,38 @@ const Map<String, List<String>> adminStrings = {
   'previewHiddenBlocksBadge': [
     'تم إخفاء {n} فقرة (رابط غير متاح أو قسم متوقف)',
     '{n} block(s) hidden (unavailable link or disabled section)',
+  ],
+  'previewCustomPagesOffBadge': [
+    'الصفحات المخصصة متوقفة في الإعدادات',
+    'Custom pages turned off in settings',
+  ],
+  'previewHiddenBlocksPanelTitle': [
+    'الفقرات المخفية عن الزوار',
+    'Blocks hidden from visitors',
+  ],
+  'previewHiddenReasonImagesOff': [
+    'الصور متوقفة من إعدادات الموقع',
+    'Images are turned off in site settings',
+  ],
+  'previewHiddenReasonPausedByPreset': [
+    'قسم الاجتماعات متوقف مؤقتًا بسبب الموسم الحالي',
+    'Meetings section is temporarily paused by the active season',
+  ],
+  'previewHiddenReasonSectionOff': [
+    'القسم الذي يشير إليه الرابط متوقف من إعدادات الموقع',
+    'The target section is turned off in site settings',
+  ],
+  'previewHiddenReasonMissingPage': [
+    'الصفحة المشار إليها غير موجودة أو مخفية أو خارج موعد عرضها',
+    'The target page is missing, hidden, or outside its schedule',
+  ],
+  'previewHiddenReasonMissingSection': [
+    'القسم المشار إليه غير موجود أو مخفي أو بدون محتوى ظاهر',
+    'The target section is missing, hidden, or has no visible items',
+  ],
+  'previewHiddenReasonInvalidLink': [
+    'الرابط فارغ أو غير صالح داخل الموقع',
+    'The link is empty or not a valid in-app route',
   ],
   'addBlockCount': ['إضافة فقرة ({n}/{max})', 'Add block ({n}/{max})'],
   'blockRemovedUndo': ['تم حذف الفقرة', 'Block removed'],
@@ -1313,96 +1294,7 @@ const Map<String, List<String>> adminStrings = {
     'صفحة التفاصيل مخفية عن الزوار حتى يتم إضافة وصف أو مواعيد أو تليفون أو تفاصيل.',
     'The detail page is hidden from visitors until description, hours, phone, or details are added.',
   ],
-  // PR D: WhatsApp copy (?src=wa) & 30-day stale stamp
-  'copyWhatsApp': ['مشاركة على واتساب', 'Share on WhatsApp'],
-  'copiedWhatsApp': ['تم نسخ رسالة الواتساب', 'WhatsApp message copied'],
-  'copyWhatsAppFailed': ['تعذر النسخ التلقائي — انسخ النص يدوياً', 'Could not copy automatically — copy manually'],
-  'spShareWhatsApp': ['مشاركة على واتساب', 'Share on WhatsApp'],
-  'waShareTitle': ['مشاركة رسالة واتساب', 'Share on WhatsApp'],
-  'waOpenInWhatsApp': ['فتح في واتساب', 'Open in WhatsApp'],
-  'waCopyText': ['نسخ النص', 'Copy text'],
-  'waLangAr': ['عربي', 'Arabic'],
-  'waLangEn': ['English', 'English'],
-  'waScopeAll': ['البرنامج بالكامل', 'Full schedule'],
-  'waScopeToday': ['اليوم', 'Today'],
-  'waScopeNext3': ['3 أيام', 'Next 3 days'],
-  'waScopeNext7': ['7 أيام', 'Next 7 days'],
-  'waPreviewLabel': ['نص الرسالة (يمكنك التعديل قبل الإرسال)', 'Message preview (editable)'],
-  'waLengthWarning': [
-    'الرسالة طويلة لفتحها مباشرة في واتساب (تتجاوز الحد الآمن للرابط). انسخ النص بالكامل أو اختر مدة أقصر حتى لا ينقص شيء.',
-    'Message exceeds the safe WhatsApp link length. Copy the full text or narrow the day range so nothing is truncated.',
-  ],
-  'waLengthWarningSingle': [
-    'الرسالة طويلة لفتحها مباشرة في واتساب (تتجاوز الحد الآمن للرابط). استخدم «نسخ النص» لإرسالها كاملة دون نقص.',
-    'Message exceeds the safe WhatsApp link length. Use "Copy text" to send it in full without truncation.',
-  ],
-  'waFallbackCopied': [
-    'تم نسخ النص بالكامل لأن الرسالة تتجاوز حد رابط واتساب — الصقها في واتساب مباشرة',
-    'Full text copied (exceeded WhatsApp link length) — paste directly in WhatsApp',
-  ],
-  'replyViaWhatsapp': ['رد عبر واتساب', 'Reply via WhatsApp'],
-  'waLaunchBlockedCopied': [
-    'تعذر فتح واتساب تلقائيًا — تم نسخ الرسالة بالكامل، الصقها في واتساب مباشرة.',
-    'Could not open WhatsApp automatically — full message copied, paste it directly in WhatsApp.',
-  ],
-  'waLaunchBlockedCopyFailed': [
-    'تعذر فتح واتساب والنسخ التلقائي — حدّد النص أدناه وانسخه يدويًا.',
-    'Could not open WhatsApp or copy automatically — select and copy the text below manually.',
-  ],
-  'waReplyLaunchCopyFailed': [
-    'تعذر فتح واتساب والنسخ التلقائي — يرجى المحاولة مرة أخرى.',
-    'Could not open WhatsApp or copy the reply automatically — please try again.',
-  ],
-  'waWebLaunchedCopied': [
-    'تم فتح واتساب — ونسخنا الرسالة احتياطيًا لو حجب المتصفح النافذة، يمكنك لصقها مباشرة.',
-    'Opening WhatsApp — message also copied to clipboard in case your browser blocked the popup.',
-  ],
-  'waWebLaunchedCopyFailed': [
-    'تم فتح واتساب — لو حجب المتصفح النافذة، حدّد النص أدناه وانسخه يدويًا.',
-    'Opening WhatsApp — if your browser blocked the popup, select and copy the text below manually.',
-  ],
-  'waOverwriteConfirmText': [
-    'لديك تعديلات يدوية على نص الرسالة — هل تريد استبدالها بالقالب الجديد؟',
-    'You have manual edits in the message — replace them with the newly generated template?',
-  ],
-  'waOverwriteApply': ['استبدال التعديلات', 'Replace edits'],
-  'waOverwriteCancel': ['الاحتفاظ بتعديلاتي', 'Keep my edits'],
-  'waWarnUnsaved': [
-    'التعديلات غير محفوظة بعد — احفظ التغييرات أولًا ليظهر التحديث للزوار على الموقع.',
-    'Unsaved changes — save first so visitors see the update on the site.',
-  ],
-  'waWarnHiddenOrInactive': [
-    'هذا العنصر مخفي أو غير مفعّل حاليًا — لن يظهر للزوار على الموقع حتى تفعّله.',
-    'This item is currently hidden or inactive — visitors will not see it on the site until enabled.',
-  ],
-  'waWarnExpired': [
-    'انتهى وقت هذا العنصر بتوقيت القاهرة — لن يظهر للزوار على الموقع.',
-    'This item has already expired (Cairo time) — it is no longer shown to visitors.',
-  ],
-  'waWarnInvalidSlug': [
-    'رابط الصفحة أو القسم غير صالح بعد — اكتب رابطًا بحروف إنجليزية صغيرة وأرقام وشرطات فقط (مثل: easter-program) واحفظه أولًا.',
-    'This page or section link is not valid yet — use lowercase English letters, digits, and hyphens only (e.g. easter-program) and save first.',
-  ],
-  'waWarnScheduled': [
-    'هذه الصفحة مجدولة لموعد لاحق بتوقيت القاهرة — لن تظهر للزوار حتى يحين موعد بدايتها.',
-    'This page is scheduled for a future time (Cairo time) — visitors will not see it until its start time.',
-  ],
-  'waWarnEmptySection': [
-    'هذا القسم فارغ حاليًا ولا يحتوي على عناصر ظاهرة — أضف عنصرًا أو صفحة ظاهرة بداخله حتى يفتح للزوار.',
-    'This section is currently empty with no visible items — add a visible item or page before sharing it with visitors.',
-  ],
-  'waWarnDisabledRoute': [
-    'الرابط يشير إلى قسم متوقف حاليًا في الإعدادات — لن يعمل مع الزوار حتى يُفعّل.',
-    'The link points to a section that is currently disabled — visitors cannot open it until enabled.',
-  ],
-  'waWarnPushNotSent': [
-    'هذا الإشعار لم يكتمل إرساله (ملغي أو منتهي أو به خطأ) — راجع نصه قبل المشاركة على واتساب.',
-    'This push notice did not complete sending (cancelled, failed, or expired) — review it before sharing on WhatsApp.',
-  ],
-  'waWindowEmpty': [
-    'لا توجد صلوات ظاهرة في هذه الفترة.',
-    'No visible prayers in this date range.',
-  ],
+  // PR D: 30-day stale stamp (WhatsApp copy moved to admin_whatsapp_strings.dart)
   'undatedStamp': ['غير مؤرخ', 'Undated'],
   'staleStamp': ['منذ أكثر من 30 يوماً — راجعه', 'Over 30 days old — review'],
   'sectionLastUpdated': ['آخر تحديث للقسم: {t}', 'Section last updated: {t}'],
@@ -1584,8 +1476,10 @@ const Map<String, List<String>> adminStrings = {
   ...adminGateStrings,
   ...adminNavStrings,
   ...adminSettingsStrings,
+  ...adminSweepStrings,
   ...adminVisibilityStrings,
   ...adminScheduleFilterStrings,
+  ...adminWhatsAppStrings,
 };
 
 /// Idempotently registers [adminStrings] in the runtime localization table.

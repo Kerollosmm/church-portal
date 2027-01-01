@@ -23,6 +23,7 @@ import 'package:church_portal/domain/features.dart' show CustomizablePages, Feat
 import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/rules.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -284,6 +285,125 @@ void main() {
       expect(const PageBlock(type: BlockTypes.heading, textEn: 'H').toMap().keys,
           ['type', 'textAr', 'textEn', 'url', 'account', 'instapay', 'wallet']);
       expect(publicPages(_pages).map((p) => p.slug), ['donate', 'trips-faq']);
+    });
+
+    test('pageBlockHiddenReason classifies every hidden reason and matches isPageBlockVisible', () {
+      final now = DateTime.utc(2026, 4, 8, 12);
+      final stagedPreset = SeasonPreset(
+        seasonId: 'holy_week_2026',
+        seasonKey: 'holy_week',
+        startsAt: now.subtract(const Duration(days: 1)),
+        endsAt: now.add(const Duration(days: 3)),
+        options: const [PresetOption.hideMeetings],
+        isStaged: true,
+      );
+      final effectiveStaged = const FeatureSettings().withSeasonPreset(stagedPreset).effectiveAt(now);
+      final legacyPreset = SeasonPreset(
+        seasonId: 'holy_week_legacy',
+        seasonKey: 'holy_week',
+        startsAt: now.subtract(const Duration(days: 1)),
+        endsAt: now.add(const Duration(days: 3)),
+        options: const [PresetOption.hideMeetings],
+        previous: const {PresetPrev.meetings: true},
+        isStaged: false,
+      );
+      final legacyFeatures = const FeatureSettings(sections: {Sections.meetings: false}).withSeasonPreset(legacyPreset);
+
+      const imgBlock = PageBlock(type: BlockTypes.image, url: 'https://example.org/a.jpg');
+      const paraBlock = PageBlock(type: BlockTypes.paragraph, textAr: 'فقرة');
+      const headingBlock = PageBlock(type: BlockTypes.heading, textAr: 'عنوان');
+      const extBtn = PageBlock(type: BlockTypes.button, textAr: 'خارجي', url: 'https://example.org');
+      const emptyUrlBtn = PageBlock(type: BlockTypes.button, textAr: 'بدون رابط', url: '   ');
+      const badRouteLink = PageBlock(type: BlockTypes.link, textAr: 'مسار غير معروف', url: '/unknown-route');
+      const adminRouteLink = PageBlock(type: BlockTypes.link, textAr: 'إدارة', url: '/admin');
+      const meetingsBtn = PageBlock(type: BlockTypes.button, textAr: 'اجتماع الشباب', url: '/church-education');
+      const meetingsDetailLink = PageBlock(type: BlockTypes.link, textAr: 'تفاصيل', url: '/church-education/youth');
+      const activitiesBtn = PageBlock(type: BlockTypes.button, textAr: 'الأنشطة', url: '/church-activities');
+      const missingPageLink = PageBlock(type: BlockTypes.link, textAr: 'صفحة مفقودة', url: '/page/missing-slug');
+      const existingPageLink = PageBlock(type: BlockTypes.link, textAr: 'صفحة موجودة', url: '/page/live-slug');
+      const missingSecLink = PageBlock(type: BlockTypes.link, textAr: 'قسم مفقود', url: '/section/missing-cat');
+      const existingSecLink = PageBlock(type: BlockTypes.link, textAr: 'قسم موجود', url: '/section/live-cat');
+
+      expect(
+        pageBlockHiddenReason(imgBlock, features: const FeatureSettings(sections: {Sections.media: false})),
+        PageBlockHiddenReason.imagesDisabled,
+      );
+      expect(pageBlockHiddenReason(imgBlock, features: const FeatureSettings()), isNull);
+      expect(pageBlockHiddenReason(paraBlock, features: const FeatureSettings()), isNull);
+      expect(pageBlockHiddenReason(headingBlock, features: const FeatureSettings()), isNull);
+      expect(pageBlockHiddenReason(extBtn, features: const FeatureSettings()), isNull);
+
+      expect(pageBlockHiddenReason(emptyUrlBtn, features: const FeatureSettings()), PageBlockHiddenReason.invalidLink);
+      expect(pageBlockHiddenReason(badRouteLink, features: const FeatureSettings()), PageBlockHiddenReason.invalidLink);
+      expect(pageBlockHiddenReason(adminRouteLink, features: const FeatureSettings()), PageBlockHiddenReason.invalidLink);
+
+      expect(
+        pageBlockHiddenReason(meetingsBtn, features: effectiveStaged),
+        PageBlockHiddenReason.sectionPausedByPreset,
+      );
+      expect(
+        pageBlockHiddenReason(meetingsDetailLink, features: effectiveStaged),
+        PageBlockHiddenReason.sectionPausedByPreset,
+      );
+      expect(
+        pageBlockHiddenReason(meetingsBtn, features: legacyFeatures, now: now),
+        PageBlockHiddenReason.sectionPausedByPreset,
+      );
+      expect(
+        pageBlockHiddenReason(meetingsBtn, features: const FeatureSettings(sections: {Sections.meetings: false})),
+        PageBlockHiddenReason.sectionDisabled,
+      );
+      expect(
+        pageBlockHiddenReason(activitiesBtn, features: const FeatureSettings(sections: {Sections.activities: false})),
+        PageBlockHiddenReason.sectionDisabled,
+      );
+
+      expect(
+        pageBlockHiddenReason(missingPageLink, features: const FeatureSettings(), pageSlugs: const {'live-slug'}),
+        PageBlockHiddenReason.missingPageTarget,
+      );
+      expect(
+        pageBlockHiddenReason(existingPageLink, features: const FeatureSettings(), pageSlugs: const {'live-slug'}),
+        isNull,
+      );
+      expect(
+        pageBlockHiddenReason(missingSecLink, features: const FeatureSettings(), categorySlugs: const {'live-cat'}),
+        PageBlockHiddenReason.missingSectionTarget,
+      );
+      expect(
+        pageBlockHiddenReason(existingSecLink, features: const FeatureSettings(), categorySlugs: const {'live-cat'}),
+        isNull,
+      );
+
+      for (final b in [
+        imgBlock,
+        paraBlock,
+        extBtn,
+        emptyUrlBtn,
+        badRouteLink,
+        meetingsBtn,
+        activitiesBtn,
+        missingPageLink,
+        existingPageLink,
+        missingSecLink,
+        existingSecLink,
+      ]) {
+        expect(
+          isPageBlockVisible(
+            b,
+            features: effectiveStaged,
+            pageSlugs: const {'live-slug'},
+            categorySlugs: const {'live-cat'},
+          ),
+          pageBlockHiddenReason(
+                b,
+                features: effectiveStaged,
+                pageSlugs: const {'live-slug'},
+                categorySlugs: const {'live-cat'},
+              ) ==
+              null,
+        );
+      }
     });
 
     test('link targets: custom pages, then categories, then built-in routes', () {

@@ -3,6 +3,7 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/admin_serialization.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
+import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
@@ -629,6 +630,190 @@ void main() {
     );
 
     testWidgets(
+      'BannerEditor mobile preview gates learnMore on resolved link validity and URL validity',
+      (tester) async {
+        registerAdminStrings();
+        tester.view.physicalSize = const Size(1200, 2000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(adminTestApp(
+          locale: const Locale('en'),
+          Scaffold(
+            body: BannerEditor(
+              initial: FeatureSettings.defaults.copyWith(
+                bannerEnabled: true,
+                bannerAr: 'إعلان',
+                bannerEn: 'Announcement',
+                sections: const {Sections.schedule: false},
+              ),
+              pageSlugs: const {'live-page'},
+              categorySlugs: const {'live-sec'},
+              onSave: (_) async {},
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        final linkField = find.byKey(const ValueKey('features-bannerLink'));
+        final previewLearnMore = find.descendant(
+          of: find.byKey(const ValueKey('banner-mobile-preview')),
+          matching: find.text('Learn more'),
+        );
+        final results = <String, bool>{};
+        for (final entry in const {
+          'disabledBuiltIn': '/mass-schedule',
+          'unavailablePage': '/page/missing-page',
+          'unavailableSection': '/section/missing-sec',
+          'malformedUrl': 'javascript:alert(1)',
+          'validInternal': '/news',
+          'validExternal': 'https://example.com/events',
+        }.entries) {
+          await tester.enterText(linkField, entry.value);
+          await tester.pump();
+          results[entry.key] = previewLearnMore.evaluate().isNotEmpty;
+        }
+        expect(results, const {
+          'disabledBuiltIn': false,
+          'unavailablePage': false,
+          'unavailableSection': false,
+          'malformedUrl': false,
+          'validInternal': true,
+          'validExternal': true,
+        });
+      },
+    );
+
+    testWidgets(
+      'BannerEditor link picker omits disabled built-in, custom-page, and custom-section routes',
+      (tester) async {
+        registerAdminStrings();
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(adminTestApp(
+          locale: const Locale('en'),
+          Scaffold(
+            body: BannerEditor(
+              initial: FeatureSettings.defaults.copyWith(
+                bannerEnabled: true,
+                bannerAr: 'إعلان',
+                sections: const {
+                  Sections.schedule: false,
+                  Sections.customPages: false,
+                  Sections.customSections: false,
+                },
+              ),
+              targets: linkTargets(
+                pages: const [(slug: 'live-page', titleAr: 'صفحة', titleEn: 'Page')],
+                categories: const [(slug: 'live-sec', titleAr: 'قسم', titleEn: 'Section')],
+              ),
+              onSave: (_) async {},
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('linkPick-bannerLink')));
+        await tester.pumpAndSettle();
+        expect({
+          'home': find.byKey(const ValueKey('linkTarget-/')).evaluate().isNotEmpty,
+          'about': find.byKey(const ValueKey('linkTarget-/about')).evaluate().isNotEmpty,
+          'disabledSchedule': find.byKey(const ValueKey('linkTarget-/mass-schedule')).evaluate().isNotEmpty,
+          'disabledPage': find.byKey(const ValueKey('linkTarget-/page/live-page')).evaluate().isNotEmpty,
+          'disabledSection': find.byKey(const ValueKey('linkTarget-/section/live-sec')).evaluate().isNotEmpty,
+        }, const {
+          'home': true,
+          'about': true,
+          'disabledSchedule': false,
+          'disabledPage': false,
+          'disabledSection': false,
+        });
+      },
+    );
+
+    testWidgets(
+      'BannerScreen excludes section-page-only categories when Sections.customPages is off',
+      (tester) async {
+        registerAdminStrings();
+        tester.view.physicalSize = const Size(1200, 1800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final now = DateTime.utc(2026, 12, 16, 12);
+        final repo = TestAdminBackend(
+          initialDocs: const {
+            'settings/features': {
+              'bannerEnabled': true,
+              'bannerAr': 'إعلان هام',
+              'bannerEn': 'Important',
+              'bannerLink': '/section/page-only-cat',
+              'sections': {'customPages': false},
+            },
+          },
+          initialCollections: const {
+            'pages': [
+              AdminDoc('p-sec', {
+                'slug': 'sec-page',
+                'titleAr': 'صفحة قسم',
+                'visible': true,
+                'placement': 'section',
+                'categoryId': 'c-page-only',
+              }),
+            ],
+            'categories': [
+              AdminDoc('c-page-only', {'slug': 'page-only-cat', 'nameAr': 'قسم بصفحة فقط', 'visible': true}),
+              AdminDoc('c-with-entry', {'slug': 'entry-cat', 'nameAr': 'قسم بعنصر', 'visible': true}),
+            ],
+            'entries': [
+              AdminDoc('e-live', {'titleAr': 'عنصر نشط', 'categoryId': 'c-with-entry', 'visible': true}),
+            ],
+          },
+        );
+
+        await tester.pumpWidget(adminTestApp(
+          Scaffold(body: BannerScreen(repo: repo, now: () => now)),
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        final unavailableForPageOnly =
+            find.byKey(const ValueKey('banner-link-unavailable-target')).evaluate().isNotEmpty;
+        final previewLearnMoreForPageOnly = find
+            .descendant(of: find.byKey(const ValueKey('banner-mobile-preview')), matching: find.text('Learn more'))
+            .evaluate()
+            .isNotEmpty;
+
+        await tester.tap(find.byKey(const ValueKey('linkPick-bannerLink')));
+        await tester.pumpAndSettle();
+        final pageOnlyInPicker = find.byKey(const ValueKey('linkTarget-/section/page-only-cat')).evaluate().isNotEmpty;
+        final entryCatInPicker = find.byKey(const ValueKey('linkTarget-/section/entry-cat')).evaluate().isNotEmpty;
+        await tester.tap(find.byKey(const ValueKey('linkTarget-/section/entry-cat')));
+        await tester.pumpAndSettle();
+
+        expect({
+          'unavailableForPageOnly': unavailableForPageOnly,
+          'previewLearnMoreForPageOnly': previewLearnMoreForPageOnly,
+          'pageOnlyInPicker': pageOnlyInPicker,
+          'entryCatInPicker': entryCatInPicker,
+          'unavailableForEntryCat': find.byKey(const ValueKey('banner-link-unavailable-target')).evaluate().isNotEmpty,
+          'previewLearnMoreForEntryCat': find
+              .descendant(of: find.byKey(const ValueKey('banner-mobile-preview')), matching: find.text('Learn more'))
+              .evaluate()
+              .isNotEmpty,
+        }, const {
+          'unavailableForPageOnly': true,
+          'previewLearnMoreForPageOnly': false,
+          'pageOnlyInPicker': false,
+          'entryCatInPicker': true,
+          'unavailableForEntryCat': false,
+          'previewLearnMoreForEntryCat': true,
+        });
+      },
+    );
+
+    testWidgets(
       'FeaturesEditor normalizes bare host/BiDi heroImageUrl, preserves media/ path, and rejects >500 normalized URL',
       (tester) async {
         tester.view.physicalSize = const Size(1200, 9000);
@@ -677,6 +862,188 @@ void main() {
         expect(savedHero, '/media/hero-1');
       },
     );
+  });
+
+  group('Daily Verse guard & suppressed toggle notices', () {
+    void tall(WidgetTester tester) {
+      tester.view.physicalSize = const Size(1200, 9000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    Switch switchIn(WidgetTester tester, String keyId) => tester.widget<Switch>(
+          find.descendant(of: find.byKey(ValueKey(keyId)), matching: find.byType(Switch)),
+        );
+
+    testWidgets('disabled Daily Verse with empty fixed text allows saving other tabs and re-enabling restores validation',
+        (tester) async {
+      tall(tester);
+      final saves = <FeatureSettings>[];
+      await tester.pumpWidget(adminTestApp(Scaffold(
+        body: FeaturesEditor(initial: FeatureSettings.defaults, onSave: (f) async => saves.add(f)),
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('dailyVerse-mode-fixed')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      expect(saves, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('features-dailyVerse-enabled')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('dailyVerse-mode-fixed')), findsNothing);
+      expect(find.byKey(const ValueKey('features-verseTextAr')), findsNothing);
+      expect(find.byKey(const ValueKey('features-dailyVerse-disabledHint')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('footer-noteAr')), 'خدمة مجانية');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      expect(saves, hasLength(1));
+      expect(saves.single.enabled(Sections.dailyVerse), isFalse);
+      expect(saves.single.footer.noteAr, 'خدمة مجانية');
+      expect(find.byKey(const ValueKey('footer-noteAr')).hitTestable(), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
+      ScaffoldMessenger.of(tester.element(find.byType(FeaturesEditor))).clearSnackBars();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-dailyVerse-enabled')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('dailyVerse-mode-fixed')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('features-verseTextAr')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      expect(saves, hasLength(1));
+      expect(find.text('Required'), findsOneWidget);
+    });
+
+    testWidgets('disabled Daily Verse preserves saved fixed verse even after an over-long hidden draft', (tester) async {
+      tall(tester);
+      FeatureSettings? saved;
+      const savedVerse = DailyVerseConfig(mode: DailyVerseConfig.fixed, textAr: 'الرب نوري', refAr: 'مزمور 27: 1');
+      final initial = FeatureSettings.defaults.copyWith(dailyVerse: savedVerse);
+      await tester.pumpWidget(adminTestApp(Scaffold(
+        body: FeaturesEditor(initial: initial, onSave: (f) async => saved = f),
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('features-verseTextAr')), 'أ' * 600);
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('features-dailyVerse-enabled')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      expect(saved, isNotNull);
+      expect(saved!.enabled(Sections.dailyVerse), isFalse);
+      expect(saved!.dailyVerse, savedVerse);
+    });
+
+    testWidgets('footer switches show parent-section notices when contactInfo or socials are off and stay interactive',
+        (tester) async {
+      tall(tester);
+      await tester.pumpWidget(adminTestApp(Scaffold(
+        body: FeaturesEditor(initial: FeatureSettings.defaults, onSave: (_) async {}),
+      )));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('section-contactInfo')));
+      await tester.tap(find.byKey(const ValueKey('section-socials')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('footer-showPhones-sectionOff')), findsOneWidget);
+      expect(find.byKey(const ValueKey('footer-showSocials-sectionOff')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('footer-showPhones')));
+      await tester.tap(find.byKey(const ValueKey('footer-showSocials')));
+      await tester.pumpAndSettle();
+      expect([switchIn(tester, 'footer-showPhones').value, switchIn(tester, 'footer-showSocials').value], [false, false]);
+
+      await tester.tap(find.byKey(const ValueKey('features-tab-sections')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('section-contactInfo')));
+      await tester.tap(find.byKey(const ValueKey('section-socials')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-pages')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('footer-showPhones-sectionOff')), findsNothing);
+      expect(find.byKey(const ValueKey('footer-showSocials-sectionOff')), findsNothing);
+    });
+
+    testWidgets('heroShowAddress shows live override notice when heroSubtitleAr is non-empty and clears immediately',
+        (tester) async {
+      tall(tester);
+      await tester.pumpWidget(adminTestApp(Scaffold(
+        body: FeaturesEditor(initial: FeatureSettings.defaults, onSave: (_) async {}),
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('features-heroShowAddress-overridden')), findsNothing);
+      await tester.enterText(find.byKey(const ValueKey('features-heroSubtitleAr')), 'أهلاً بكم في كنيستنا');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('features-heroShowAddress-overridden')), findsOneWidget);
+
+      await tester.enterText(find.byKey(const ValueKey('features-heroSubtitleAr')), '');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('features-heroShowAddress-overridden')), findsNothing);
+    });
+
+    testWidgets('narrow 390px RTL at 200% text scale renders all new notices without overflow', (tester) async {
+      tester.view.physicalSize = const Size(390, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final initial = FeatureSettings.defaults.copyWith(
+        sections: {
+          ...FeatureSettings.defaults.sections,
+          Sections.dailyVerse: false,
+          Sections.contactInfo: false,
+          Sections.socials: false,
+        },
+        heroSubtitleAr: 'ترحيب خاص بالموسم',
+      );
+      await tester.pumpWidget(adminTestApp(
+        MediaQuery(
+          data: const MediaQueryData(size: Size(390, 2400), textScaler: TextScaler.linear(2.0)),
+          child: Scaffold(body: FeaturesEditor(initial: initial, onSave: (_) async {})),
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      final heroTab = find.byKey(const ValueKey('features-tab-hero'));
+      await tester.ensureVisible(heroTab);
+      await tester.tap(heroTab);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('features-heroShowAddress-overridden')), findsOneWidget);
+      expect(find.byKey(const ValueKey('features-dailyVerse-disabledHint')), findsOneWidget);
+
+      final pagesTab = find.byKey(const ValueKey('features-tab-pages'));
+      await tester.ensureVisible(pagesTab);
+      await tester.tap(pagesTab);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('footer-showPhones-sectionOff')), findsOneWidget);
+      expect(find.byKey(const ValueKey('footer-showSocials-sectionOff')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 
