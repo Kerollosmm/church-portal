@@ -31,6 +31,7 @@ import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
 import 'admin_env_guard.dart';
 import 'admin_form_draft.dart';
+import 'admin_stale_doc_banner.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validation_feedback.dart';
@@ -1491,22 +1492,22 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         ),
       );
 
-  Widget _buildStaleFeaturesBanner(BuildContext context, AdminDoc? latest) => MaterialBanner(
-        content: Text(context.tr('updatedElsewhere')),
-        actions: [
-          TextButton(
-            onPressed: () => setState(() {
-              _dirty = false;
-              _showErrors = false;
-              _leadsNote = null;
-              _shownFeatures = latest;
-              _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
-              if (!_showDraftEnglish) _previewEnglish = false;
-              _populateFeatures(latest, force: true);
-            }),
-            child: Text(context.tr('reload')),
-          ),
-        ],
+  bool get _reloadLocked => _saving || _actionGuard.isAnyBusy;
+
+  Widget _buildStaleFeaturesBanner(BuildContext context, AdminDoc? latest) => AdminStaleDocBanner(
+        locked: _reloadLocked,
+        onReload: () {
+          if (_reloadLocked) return;
+          setState(() {
+            _dirty = false;
+            _showErrors = false;
+            _leadsNote = null;
+            _shownFeatures = latest;
+            _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
+            if (!_showDraftEnglish) _previewEnglish = false;
+            _populateFeatures(latest, force: true);
+          });
+        },
       );
 
   Widget _buildSettingsList(

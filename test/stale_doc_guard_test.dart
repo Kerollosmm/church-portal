@@ -10,6 +10,7 @@ import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/ui/admin/admin_env_guard.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
+import 'package:church_portal/ui/admin/admin_stale_doc_banner.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
 import 'package:church_portal/ui/admin/appearance_editor.dart';
@@ -236,7 +237,10 @@ class _LiveAdminBackend extends AdminBackend {
   final List<({String collection, String? id, Map<String, dynamic> data})> collectionSaves = [];
   final _docControllers = <String, StreamController<AdminDoc?>>{};
   final _colControllers = <String, StreamController<List<AdminDoc>>>{};
+  final Map<String, AdminRevision> revisions = {};
   int _seq = 0;
+  Completer<void>? saveGate;
+  Completer<void>? revertGate;
   Completer<void>? readbackGate;
   bool timeoutReadback = false;
   bool emitSnapshotDuringSave = true;
@@ -353,6 +357,10 @@ class _LiveAdminBackend extends AdminBackend {
     List<String> paths,
     Map<String, Map<String, dynamic>> Function(Map<String, Map<String, dynamic>?> current) plan,
   ) async {
+    final gate = saveGate;
+    if (gate != null) {
+      await gate.future;
+    }
     final current = {
       for (final p in paths) p: docs[p] == null ? null : Map<String, dynamic>.from(docs[p]!),
     };
@@ -369,6 +377,10 @@ class _LiveAdminBackend extends AdminBackend {
   }) async {
     if (chunks.isEmpty) {
       return (updatedAt: expectedUpdatedAt, savedRevision: null);
+    }
+    final preGate = saveGate;
+    if (preGate != null) {
+      await preGate.future;
     }
     final current = docs[path];
     final creating = current == null && allowCreate && expectedUpdatedAt == null;
@@ -395,6 +407,39 @@ class _LiveAdminBackend extends AdminBackend {
       return (updatedAt: null, savedRevision: null);
     }
     return (updatedAt: nextTime, savedRevision: null);
+  }
+
+  @override
+  Future<AdminRevision?> getRevision(String collection, String docId) async =>
+      revisions['$collection/$docId'];
+
+  @override
+  Future<RevertResult> revertWithRevision({
+    required AdminRevision revision,
+    required List<Map<String, dynamic>> docWriteChunks,
+    required Map<String, dynamic> currentDocData,
+    required DateTime? expectedDocUpdatedAt,
+    required DateTime? expectedRevSavedAt,
+    required AdminRevision? Function(Map<String, dynamic> preRevertDoc, AdminRevision currentRev) buildSwappedRevision,
+    RevertExtraPlan? extraPlan,
+  }) async {
+    final gate = revertGate;
+    if (gate != null) {
+      await gate.future;
+    }
+    final path = revision.docPath;
+    if (isStaleDoc(docs[path], expectedExists: true, expectedUpdatedAt: expectedDocUpdatedAt)) {
+      throw StaleDocumentException(path);
+    }
+    return super.revertWithRevision(
+      revision: revision,
+      docWriteChunks: docWriteChunks,
+      currentDocData: currentDocData,
+      expectedDocUpdatedAt: expectedDocUpdatedAt,
+      expectedRevSavedAt: expectedRevSavedAt,
+      buildSwappedRevision: buildSwappedRevision,
+      extraPlan: extraPlan,
+    );
   }
 
   @override
@@ -1450,6 +1495,479 @@ void main() {
 
       expect(find.byType(MaterialBanner), findsOneWidget);
       expect(find.text(adminStrings['updatedElsewhere']![1]), findsOneWidget);
+    });
+  });
+
+  group('AdminStaleDocBanner lock parity across all admin surfaces', () {
+    Finder reloadButton() => find.descendant(
+          of: find.byType(AdminStaleDocBanner),
+          matching: find.widgetWithText(TextButton, adminStrings['reload']![1]),
+        );
+
+    TextButton reloadWidget(WidgetTester tester) => tester.widget<TextButton>(reloadButton());
+
+    testWidgets('AdminStaleDocBanner disables Reload when locked or onReload is null and localizes EN/AR',
+        (tester) async {
+      var reloads = 0;
+
+      await tester.pumpWidget(_app(
+        AdminStaleDocBanner(locked: true, onReload: () => reloads++),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(MaterialBanner), findsOneWidget);
+      expect(find.text(adminStrings['updatedElsewhere']![1]), findsOneWidget);
+      expect(reloadWidget(tester).onPressed, isNull);
+      await tester.tap(reloadButton());
+      await tester.pump();
+      expect(reloads, 0);
+
+      await tester.pumpWidget(_app(
+        const AdminStaleDocBanner(locked: false, onReload: null),
+      ));
+      await tester.pumpAndSettle();
+      expect(reloadWidget(tester).onPressed, isNull);
+
+      await tester.pumpWidget(_app(
+        AdminStaleDocBanner(locked: false, onReload: () => reloads++),
+      ));
+      await tester.pumpAndSettle();
+      expect(reloadWidget(tester).onPressed, isNotNull);
+      await tester.tap(reloadButton());
+      await tester.pump();
+      expect(reloads, 1);
+
+      await tester.pumpWidget(_app(
+        AdminStaleDocBanner(locked: false, onReload: () => reloads++),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text(adminStrings['updatedElsewhere']![0]), findsOneWidget);
+      expect(find.widgetWithText(TextButton, adminStrings['reload']![0]), findsOneWidget);
+    });
+
+    testWidgets('Standalone DocEditor disables Reload during dialog lock, in-flight save, and in-flight revert',
+        (tester) async {
+      final t0 = DateTime.utc(2026, 11, 10, 9, 0);
+      final t1 = DateTime.utc(2026, 11, 10, 9, 5);
+      final backend = _LiveAdminBackend(
+        initialCollections: {
+          'alerts': [
+            AdminDoc('a1', {
+              'titleAr': 'تنويه قديم',
+              'bodyAr': 'نص قديم',
+              'active': true,
+              'priority': 10,
+              'updatedAt': t0,
+              'updatedBy': 'admin2@church.org',
+            }),
+          ],
+        },
+      );
+      backend.revisions['alerts/a1'] = AdminRevision(
+        collection: 'alerts',
+        docId: 'a1',
+        docPath: 'alerts/a1',
+        previous: const {'titleAr': 'تنويه أقدم'},
+        savedBy: 'admin1@church.org',
+        savedAt: t0,
+      );
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(_app(
+        CollectionListScreen(repo: backend, def: collectionById('alerts')!),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('تنويه قديم'));
+      await tester.pumpAndSettle();
+      final editorState = tester.state<DocEditorState>(find.byType(DocEditor));
+
+      await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'تعديل محلي');
+      await tester.pump();
+
+      backend.emitRemoteDoc('alerts/a1', {
+        'titleAr': 'تعديل المشرف الثاني',
+        'bodyAr': 'نص من المشرف الثاني',
+        'active': true,
+        'priority': 20,
+        'updatedAt': t1,
+        'updatedBy': 'admin2@church.org',
+      }, stamp: false);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AdminStaleDocBanner), findsOneWidget);
+      expect(reloadWidget(tester).onPressed, isNotNull);
+      expect(editorState.isBusy, isFalse);
+
+      // 1. AdminActionGuard confirmation dialog (revert diff) locks Reload even before saving/reverting starts.
+      final revertBtn = find.byKey(const Key('editor-revert-last-save'));
+      await tester.ensureVisible(revertBtn);
+      await tester.tap(revertBtn);
+      await tester.pumpAndSettle();
+      expect(editorState.saving, isFalse);
+      expect(editorState.reverting, isFalse);
+      expect(editorState.isBusy, isTrue);
+      expect(reloadWidget(tester).onPressed, isNull);
+      await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
+      await tester.pumpAndSettle();
+      expect(editorState.isBusy, isFalse);
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 2. In-flight save locks Reload and keeps local edits + error feedback intact.
+      final saveGate = Completer<void>();
+      backend.saveGate = saveGate;
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.pump();
+      expect(editorState.saving, isTrue);
+      expect(editorState.isBusy, isTrue);
+      expect(reloadWidget(tester).onPressed, isNull);
+      await tester.tap(reloadButton(), warnIfMissed: false);
+      await tester.pump();
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('field-titleAr')), matching: find.text('تعديل محلي')),
+        findsOneWidget,
+      );
+      saveGate.complete();
+      backend.saveGate = null;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
+      expect(editorState.isBusy, isFalse);
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // Let the error SnackBar clear so it does not obscure editor-revert-last-save.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      // 3. In-flight revert locks Reload and re-enables once settled.
+      final revertGate = Completer<void>();
+      backend.revertGate = revertGate;
+      await tester.ensureVisible(revertBtn);
+      await tester.tap(revertBtn);
+      await tester.pumpAndSettle();
+      expect(editorState.isBusy, isTrue);
+      expect(reloadWidget(tester).onPressed, isNull);
+
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pump();
+      expect(editorState.reverting, isTrue);
+      expect(editorState.isBusy, isTrue);
+      expect(reloadWidget(tester).onPressed, isNull);
+
+      revertGate.complete();
+      backend.revertGate = null;
+      await tester.pumpAndSettle();
+      expect(editorState.isBusy, isFalse);
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 4. Once unlocked, Reload works normally.
+      await tester.ensureVisible(reloadButton());
+      await tester.tap(reloadButton());
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminStaleDocBanner), findsNothing);
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('field-titleAr')), matching: find.text('تعديل المشرف الثاني')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'ChurchInfoScreen immediately disables Reload during DocEditor dialogs, in-flight save, and in-flight revert',
+        (tester) async {
+      final t0 = DateTime.utc(2026, 11, 10, 12, 0);
+      final t1 = DateTime.utc(2026, 11, 10, 12, 5);
+      final backend = _LiveAdminBackend(initialDocs: {
+        'settings/church': {
+          'nameAr': 'اسم قديم',
+          'nameEn': 'Old Name',
+          'addressAr': 'العنوان',
+          'addressEn': 'Address',
+          'updatedAt': t0,
+        },
+        'settings/features': {'englishEnabled': true, 'updatedAt': t0},
+      });
+      backend.revisions['settings/church'] = AdminRevision(
+        collection: 'settings',
+        docId: 'church',
+        docPath: 'settings/church',
+        previous: const {'nameAr': 'اسم أقدم'},
+        savedBy: 'admin1@church.org',
+        savedAt: t0,
+      );
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(_app(ChurchInfoScreen(repo: backend, doc: churchInfoDoc)));
+      await tester.pumpAndSettle();
+      final editorBefore = tester.state<DocEditorState>(find.byType(DocEditor));
+
+      await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'تعديل محلي');
+      await tester.pump();
+
+      backend.emitRemoteDoc('settings/church', {
+        'nameAr': 'اسم من مشرف آخر',
+        'nameEn': 'Remote Name',
+        'addressAr': 'العنوان',
+        'addressEn': 'Address',
+        'updatedAt': t1,
+      }, stamp: false);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AdminStaleDocBanner), findsOneWidget);
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 1. Opening Save confirmation dialog immediately disables Reload without a new stream event.
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.pumpAndSettle();
+      expect(reloadWidget(tester).onPressed, isNull);
+
+      // 2. Confirming Save enters in-flight save; Reload stays disabled and DocEditor stays mounted.
+      final saveGate = Completer<void>();
+      backend.saveGate = saveGate;
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pump();
+      expect(reloadWidget(tester).onPressed, isNull);
+      await tester.tap(reloadButton(), warnIfMissed: false);
+      await tester.pump();
+      expect(identical(editorBefore, tester.state<DocEditorState>(find.byType(DocEditor))), isTrue);
+
+      saveGate.complete();
+      backend.saveGate = null;
+      await tester.pumpAndSettle();
+      expect(identical(editorBefore, tester.state<DocEditorState>(find.byType(DocEditor))), isTrue);
+      expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 3. Revert confirmation dialog and in-flight revert immediately disable Reload.
+      final revertGate = Completer<void>();
+      backend.revertGate = revertGate;
+      final revertBtn = find.byKey(const Key('editor-revert-last-save'));
+      await tester.ensureVisible(revertBtn);
+      await tester.tap(revertBtn);
+      await tester.pumpAndSettle();
+      expect(reloadWidget(tester).onPressed, isNull);
+
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pump();
+      expect(reloadWidget(tester).onPressed, isNull);
+
+      revertGate.complete();
+      backend.revertGate = null;
+      await tester.pumpAndSettle();
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 4. Reload works once unlocked.
+      await tester.ensureVisible(reloadButton());
+      await tester.tap(reloadButton());
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminStaleDocBanner), findsNothing);
+      final field = tester.widget<TextFormField>(find.byKey(const ValueKey('field-nameAr')));
+      expect(field.controller?.text, 'اسم من مشرف آخر');
+    });
+
+    testWidgets('FeaturesDocShell (BannerScreen) disables Reload during save dialog, in-flight save, and revert',
+        (tester) async {
+      final t0 = DateTime.utc(2026, 11, 10, 12, 0);
+      final t1 = DateTime.utc(2026, 11, 10, 12, 5);
+      final backend = _LiveAdminBackend(initialDocs: {
+        'settings/features': {'bannerAr': 'إعلان قديم', 'updatedAt': t0},
+      });
+      backend.revisions['settings/features'] = AdminRevision(
+        collection: 'settings',
+        docId: 'features',
+        docPath: 'settings/features',
+        previous: const {'bannerAr': 'إعلان أقدم'},
+        savedBy: 'admin1@church.org',
+        savedAt: t0,
+      );
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(_app(BannerScreen(repo: backend)));
+      await tester.pumpAndSettle();
+      final editorBefore = tester.state<BannerEditorState>(find.byType(BannerEditor));
+
+      await tester.enterText(find.byKey(const ValueKey('features-bannerAr')), 'إعلان محلي');
+      await tester.pump();
+
+      backend.emitRemoteDoc('settings/features', {'bannerAr': 'إعلان من مشرف آخر', 'updatedAt': t1}, stamp: false);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AdminStaleDocBanner), findsOneWidget);
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 1. Save confirmation dialog locks Reload.
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      expect(reloadWidget(tester).onPressed, isNull);
+
+      // 2. In-flight save locks Reload and preserves editor instance.
+      final saveGate = Completer<void>();
+      backend.saveGate = saveGate;
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pump();
+      expect(reloadWidget(tester).onPressed, isNull);
+      await tester.tap(reloadButton(), warnIfMissed: false);
+      await tester.pump();
+      expect(identical(editorBefore, tester.state<BannerEditorState>(find.byType(BannerEditor))), isTrue);
+
+      saveGate.complete();
+      backend.saveGate = null;
+      await tester.pumpAndSettle();
+      expect(identical(editorBefore, tester.state<BannerEditorState>(find.byType(BannerEditor))), isTrue);
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 3. Revert confirmation dialog and in-flight revert lock Reload.
+      final revertGate = Completer<void>();
+      backend.revertGate = revertGate;
+      final revertBtn = find.byKey(const Key('editor-revert-last-save'));
+      await tester.ensureVisible(revertBtn);
+      await tester.tap(revertBtn);
+      await tester.pumpAndSettle();
+      expect(reloadWidget(tester).onPressed, isNull);
+
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pump();
+      expect(reloadWidget(tester).onPressed, isNull);
+      expect(identical(editorBefore, tester.state<BannerEditorState>(find.byType(BannerEditor))), isTrue);
+
+      revertGate.complete();
+      backend.revertGate = null;
+      await tester.pumpAndSettle();
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 4. Reload works once unlocked.
+      await tester.tap(reloadButton());
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminStaleDocBanner), findsNothing);
+      final field = tester.widget<TextFormField>(find.byKey(const ValueKey('features-bannerAr')));
+      expect(field.controller?.text, 'إعلان من مشرف آخر');
+    });
+
+    testWidgets('NotificationsAdminSection disables Reload during in-flight save and AdminActionGuard dialog',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 4000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final t0 = DateTime.utc(2026, 11, 10, 11, 0);
+      final t1 = DateTime.utc(2026, 11, 10, 11, 5);
+      final backend = _LiveAdminBackend(initialDocs: {
+        'settings/features': {
+          'push': false,
+          'pushTypes': ['announcements', 'verse_daily', 'reminders'],
+          'reminderLeads': [0, 15, 60],
+          'reminderDefaultLead': 60,
+          'reminderSources': 'lit,mtg,day',
+          'notifyTypes': <String>[],
+          'updatedAt': t0,
+        },
+        'settings/notifications': {'schedule': <String>[]},
+      });
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(_app(NotificationsAdminSection(repo: backend, role: 'owner')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('src-day')));
+      await tester.pumpAndSettle();
+
+      backend.emitRemoteDoc('settings/features', {
+        ...backend.docs['settings/features']!,
+        'push': true,
+        'updatedAt': t1,
+      }, stamp: false);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AdminStaleDocBanner), findsOneWidget);
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 1. AdminActionGuard discard dialog locks Reload.
+      await tester.tap(find.byKey(const ValueKey('discard-settings')));
+      await tester.pumpAndSettle();
+      expect(reloadWidget(tester).onPressed, isNull);
+      await tester.tap(find.widgetWithText(FilledButton, adminStrings['keepEditing']![1]));
+      await tester.pumpAndSettle();
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 2. In-flight save locks Reload and preserves dirty state.
+      final saveGate = Completer<void>();
+      backend.saveGate = saveGate;
+      await tester.tap(find.byKey(const ValueKey('save-settings')));
+      await tester.pump();
+      expect(reloadWidget(tester).onPressed, isNull);
+      await tester.tap(reloadButton(), warnIfMissed: false);
+      await tester.pump();
+      expect(find.byType(AdminStaleDocBanner), findsOneWidget);
+
+      saveGate.complete();
+      backend.saveGate = null;
+      await tester.pumpAndSettle();
+      expect(find.textContaining(adminStrings['staleDocError']![1]), findsOneWidget);
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 3. Reload works once unlocked.
+      await tester.tap(reloadButton());
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminStaleDocBanner), findsNothing);
+    });
+
+    testWidgets('ContactCategoriesScreen disables Reload during AdminActionGuard dialog and in-flight save',
+        (tester) async {
+      final t0 = DateTime.utc(2026, 11, 10, 10, 0);
+      final t1 = DateTime.utc(2026, 11, 10, 10, 5);
+      final initialCats = ContactSettings(const [
+        ContactCategory(slot: 'c1', labelAr: 'استفسار', labelEn: 'Inquiry', order: 10),
+        ContactCategory(slot: 'c2', labelAr: 'اقتراح', labelEn: 'Suggestion', order: 20),
+      ]);
+      final remoteCats = ContactSettings(const [
+        ContactCategory(slot: 'c1', labelAr: 'استفسار محدث', labelEn: 'Updated inquiry', order: 10),
+        ContactCategory(slot: 'c2', labelAr: 'اقتراح', labelEn: 'Suggestion', order: 20),
+      ]);
+      final backend = _LiveAdminBackend(initialDocs: {
+        'settings/contact': {...initialCats.toMap(), 'updatedAt': t0},
+      });
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(_app(ContactCategoriesScreen(repo: backend)));
+      await tester.pumpAndSettle();
+
+      final c1Field = find.byWidgetPredicate(
+        (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('catLabelAr-c1-'),
+      );
+      await tester.enterText(c1Field, 'تعديل محلي');
+      await tester.pump();
+
+      backend.emitRemoteDoc('settings/contact', {...remoteCats.toMap(), 'updatedAt': t1}, stamp: false);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AdminStaleDocBanner), findsOneWidget);
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 1. AdminActionGuard discard dialog locks Reload.
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-cancel')));
+      await tester.pumpAndSettle();
+      expect(reloadWidget(tester).onPressed, isNull);
+      await tester.tap(find.widgetWithText(FilledButton, adminStrings['keepEditing']![1]));
+      await tester.pumpAndSettle();
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 2. In-flight save locks Reload.
+      final saveGate = Completer<void>();
+      backend.saveGate = saveGate;
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.pump();
+      expect(reloadWidget(tester).onPressed, isNull);
+
+      saveGate.complete();
+      backend.saveGate = null;
+      await tester.pumpAndSettle();
+      expect(find.textContaining(adminStrings['staleDocError']![1]), findsOneWidget);
+      expect(reloadWidget(tester).onPressed, isNotNull);
+
+      // 3. Reload works once unlocked.
+      await tester.tap(reloadButton());
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminStaleDocBanner), findsNothing);
+      expect(find.text('استفسار محدث'), findsOneWidget);
     });
   });
 }

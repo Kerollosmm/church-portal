@@ -62,6 +62,7 @@ import 'admin_form_draft.dart' show AdminDraftRestoreBanner, AdminDraftSaveWarni
 import 'admin_schedule_boundaries.dart'
     show SeasonPresetBoundaryTimer, nextPageScheduleBoundaryUtc;
 import 'admin_schema.dart';
+import 'admin_stale_doc_banner.dart';
 import 'admin_strings.dart';
 import 'admin_validation_feedback.dart';
 import 'admin_validators.dart';
@@ -254,6 +255,12 @@ class DocEditor extends StatefulWidget {
   /// immediately reconcile any deferred remote snapshot.
   final VoidCallback? onClean;
 
+  /// Optional callback invoked whenever [DocEditorState.isBusy] changes
+  /// (entering or leaving saving, reverting, or an [AdminActionGuard] lock) so
+  /// a parent wrapper can immediately update lock-aware controls such as its
+  /// stale-document banner.
+  final VoidCallback? onBusyChanged;
+
   /// Optional header widget rendered inside the page-level [SingleChildScrollView]
   /// above the form fields (so embedded screens like Admin Assistant scroll as
   /// one unified page instead of pinning large cards above the form).
@@ -306,6 +313,7 @@ class DocEditor extends StatefulWidget {
     this.hiddenCategoryIds = const {},
     this.now,
     this.onClean,
+    this.onBusyChanged,
     this.header,
     this.draftUid,
     this.draftStore,
@@ -336,8 +344,19 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
+  bool _lastReportedBusy = false;
+
+  void _notifyBusyIfChanged() {
+    if (!mounted) return;
+    final next = isBusy;
+    if (next == _lastReportedBusy) return;
+    _lastReportedBusy = next;
+    widget.onBusyChanged?.call();
+  }
+
   void _onGuardChanged() {
     if (mounted) setState(() {});
+    _notifyBusyIfChanged();
   }
   bool _pendingReset = false;
   bool _showErrorSummary = false;
@@ -444,6 +463,10 @@ class DocEditorState extends State<DocEditor> {
   bool get dirty => _dirty;
   bool get saving => _saving;
   bool get reverting => _reverting;
+
+  /// True while a save, revert, or [AdminActionGuard] lock (including
+  /// confirmation dialogs) is active.
+  bool get isBusy => _saving || _reverting || _actionGuard.isAnyBusy;
 
   String? get _effectiveDocId {
     if (widget.docId != null && widget.docId!.isNotEmpty) return widget.docId;
@@ -977,7 +1000,7 @@ class DocEditorState extends State<DocEditor> {
 
   void _reloadRemote() {
     final doc = _latestRemote;
-    if (doc == null || _saving) return;
+    if (doc == null || isBusy) return;
     _shown = doc;
     _loadedUpdatedAt = doc.updatedAt;
     _revalidatePendingDraft(doc.data);
@@ -1494,6 +1517,7 @@ class DocEditorState extends State<DocEditor> {
           _saving = true;
           _saveError = null;
         });
+        _notifyBusyIfChanged();
         try {
           final res = await restoreSeasonWorkspacePresetFresh(widget.repo!, id, previousUpdatedAt: _loadedUpdatedAt);
           final restored = res.restoredSeason;
@@ -1552,7 +1576,10 @@ class DocEditorState extends State<DocEditor> {
           messenger?.showSnackBar(SnackBar(content: Text(errText)));
           setState(() => _saveError = errText);
         } finally {
-          if (mounted) setState(() => _saving = false);
+          if (mounted) {
+            setState(() => _saving = false);
+            _notifyBusyIfChanged();
+          }
         }
       });
 
@@ -1671,6 +1698,7 @@ class DocEditorState extends State<DocEditor> {
           _saving = true;
           _saveError = null;
         });
+        _notifyBusyIfChanged();
         try {
           final cleared = await clearOrphanedSeasonPreset(repo, orphanedSeasonId);
           if (!mounted) return;
@@ -1683,7 +1711,10 @@ class DocEditorState extends State<DocEditor> {
           messenger?.showSnackBar(SnackBar(content: Text(errText)));
           setState(() => _saveError = errText);
         } finally {
-          if (mounted) setState(() => _saving = false);
+          if (mounted) {
+            setState(() => _saving = false);
+            _notifyBusyIfChanged();
+          }
         }
       });
 
@@ -3093,6 +3124,7 @@ class DocEditorState extends State<DocEditor> {
     }
 
     setState(() => _saving = true);
+    _notifyBusyIfChanged();
     final pendingBefore = Map<String, EncodedImage>.of(_pending);
     final valuesBefore = {for (final f in _imageFields) f.key: _values[f.key]};
     final galleryUploads = <_GalleryEntry, EncodedImage>{};
@@ -3772,6 +3804,7 @@ class DocEditorState extends State<DocEditor> {
       _showErrorSummary = false;
       _saveError = null;
     });
+    _notifyBusyIfChanged();
     if (_pendingReset) {
       _pendingReset = false;
       _resetToInitial();
@@ -3843,6 +3876,7 @@ class DocEditorState extends State<DocEditor> {
         _saving = false;
         _saveError = errText;
       });
+      _notifyBusyIfChanged();
       if (_pendingReset) {
         _pendingReset = false;
         _resetToInitial();
@@ -3941,6 +3975,7 @@ class DocEditorState extends State<DocEditor> {
       _reverting = true;
       _saveError = null;
     });
+    _notifyBusyIfChanged();
     try {
       final docErr = validateDocument(
         widget.def,
@@ -4054,6 +4089,7 @@ class DocEditorState extends State<DocEditor> {
     } finally {
       if (mounted) {
         setState(() => _reverting = false);
+        _notifyBusyIfChanged();
       }
     }
   }
@@ -6807,14 +6843,9 @@ class DocEditorState extends State<DocEditor> {
                       if (_remoteStale)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 12),
-                          child: MaterialBanner(
-                            content: Text(context.tr('updatedElsewhere')),
-                            actions: [
-                              TextButton(
-                                onPressed: _latestRemote == null ? null : _reloadRemote,
-                                child: Text(context.tr('reload')),
-                              ),
-                            ],
+                          child: AdminStaleDocBanner(
+                            locked: isBusy,
+                            onReload: _latestRemote == null ? null : _reloadRemote,
                           ),
                         ),
                       if (_pendingDraft != null) _draftRestoreBanner(context),

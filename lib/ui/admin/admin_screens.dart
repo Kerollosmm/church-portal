@@ -21,6 +21,7 @@ import '../widgets/poster_system.dart';
 import 'admin_access.dart';
 import 'admin_action_guard.dart';
 import 'admin_schema.dart';
+import 'admin_stale_doc_banner.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -1550,6 +1551,7 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
         final saving = editor?.saving ?? false;
         final reverting = editor?.reverting ?? false;
         final dirty = editor?.dirty ?? false;
+        final locked = editor?.isBusy ?? false;
         final echo = _loaded &&
             editor != null &&
             isEchoOfEditor(_shown?.data ?? const {}, latest?.data, editor.collectForEcho(stored: _shown?.data));
@@ -1583,17 +1585,15 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
         final headerItems = <Widget>[
           if (widget.header != null) widget.header!,
           if (stale)
-            MaterialBanner(
-              content: Text(context.tr('updatedElsewhere')),
-              actions: [
-                TextButton(
-                  onPressed: () => setState(() {
-                    _shown = latest;
-                    _editorKey = GlobalKey<DocEditorState>();
-                  }),
-                  child: Text(context.tr('reload')),
-                ),
-              ],
+            AdminStaleDocBanner(
+              locked: locked,
+              onReload: () {
+                if (_editorKey.currentState?.isBusy ?? false) return;
+                setState(() {
+                  _shown = latest;
+                  _editorKey = GlobalKey<DocEditorState>();
+                });
+              },
             ),
           if (doc != null)
             Container(
@@ -1667,6 +1667,9 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
             revision: revision,
           ),
           onClean: () {
+            if (mounted) setState(() {});
+          },
+          onBusyChanged: () {
             if (mounted) setState(() {});
           },
         );
