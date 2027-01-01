@@ -80,8 +80,9 @@ SeedData _detailSeed() {
   return SeedData(raw);
 }
 
-Future<void> _pumpHome(
+Future<void> _pumpPortalRoute(
   WidgetTester tester, {
+  required String location,
   required Size size,
   double textScale = 1.0,
 }) async {
@@ -89,11 +90,22 @@ Future<void> _pumpHome(
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
+  final seed = location == '/' ? _homeSeedWithUnevenPatronBios() : _detailSeed();
   final router = GoRouter(
-    initialLocation: '/',
+    initialLocation: location,
     routes: [
       GoRoute(path: '/', builder: (_, _) => const Scaffold(body: HomePage())),
       GoRoute(path: '/about/saints/:id', builder: (_, _) => const SizedBox.shrink()),
+      GoRoute(
+        path: '/church-activities/:id',
+        builder: (_, state) => Scaffold(
+          body: ItemDetailPage(
+            kind: DetailKind.activity,
+            id: state.pathParameters['id']!,
+          ),
+        ),
+      ),
+      GoRoute(path: '/church-activities', builder: (_, _) => const SizedBox.shrink()),
     ],
   );
 
@@ -101,7 +113,8 @@ Future<void> _pumpHome(
     ProviderScope(
       key: UniqueKey(),
       overrides: [
-        repositoryProvider.overrideWithValue(SeedRepository(_homeSeedWithUnevenPatronBios())),
+        repositoryProvider.overrideWithValue(SeedRepository(seed)),
+        featuresStreamProvider.overrideWithStream((_) => Stream.value(FeatureSettings.defaults)),
         nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 1, 10 * 60).toUtc())),
         contentReadyProvider.overrideWith((_) => true),
       ],
@@ -121,57 +134,8 @@ Future<void> _pumpHome(
   await tester.pumpAndSettle();
 }
 
-Future<void> _pumpDetail(
-  WidgetTester tester, {
-  required Size size,
-  double textScale = 1.0,
-}) async {
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1.0;
-  addTearDown(tester.view.reset);
-
-  final router = GoRouter(
-    initialLocation: '/church-activities/youth-fellowship',
-    routes: [
-      GoRoute(
-        path: '/church-activities/:id',
-        builder: (_, state) => Scaffold(
-          body: ItemDetailPage(
-            kind: DetailKind.activity,
-            id: state.pathParameters['id']!,
-          ),
-        ),
-      ),
-      GoRoute(path: '/church-activities', builder: (_, _) => const SizedBox.shrink()),
-    ],
-  );
-
-  await tester.pumpWidget(
-    ProviderScope(
-      key: UniqueKey(),
-      overrides: [
-        repositoryProvider.overrideWithValue(SeedRepository(_detailSeed())),
-        featuresStreamProvider.overrideWithStream((_) => Stream.value(FeatureSettings.defaults)),
-        nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 1, 10 * 60).toUtc())),
-      ],
-      child: MaterialApp.router(
-        locale: const Locale('ar'),
-        supportedLocales: const [Locale('ar'), Locale('en')],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        theme: buildTheme(const Locale('ar')),
-        routerConfig: router,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
-          child: Directionality(textDirection: TextDirection.rtl, child: child!),
-        ),
-      ),
-    ),
-  );
-  await tester.pumpAndSettle();
-}
-
 Future<void> _verifyHomePatronsEqualRowHeights(WidgetTester tester) async {
-  await _pumpHome(tester, size: const Size(1366, 1200));
+  await _pumpPortalRoute(tester, location: '/', size: const Size(1366, 1200));
 
   final scrollable = find.byType(Scrollable).first;
   final patronsBand = find.byKey(const Key('patronsBand'));
@@ -197,7 +161,11 @@ Future<void> _verifyHomePatronsEqualRowHeights(WidgetTester tester) async {
 }
 
 Future<void> _verifyDetailExtraFieldsAndPosterParity(WidgetTester tester) async {
-  await _pumpDetail(tester, size: const Size(1366, 1600));
+  await _pumpPortalRoute(
+    tester,
+    location: '/church-activities/youth-fellowship',
+    size: const Size(1366, 1600),
+  );
 
   final gridFinder = find.byType(ResponsiveGrid).first;
   final grid = tester.widget<ResponsiveGrid>(gridFinder);
@@ -241,16 +209,17 @@ Future<void> _verifyDetailExtraFieldsAndPosterParity(WidgetTester tester) async 
 }
 
 Future<void> _verifyDetailFactsCardTextScaleStacking(WidgetTester tester) async {
+  const detailPath = '/church-activities/youth-fellowship';
   // At 1.0x on 760px and 1366px (where inner card width >= 560), horizontal two-column Row is active.
   for (final width in const [760.0, 1366.0]) {
-    await _pumpDetail(tester, size: Size(width, 1200), textScale: 1.0);
+    await _pumpPortalRoute(tester, location: detailPath, size: Size(width, 1200), textScale: 1.0);
     expect(find.byKey(const Key('detailFactsWideRow')), findsOneWidget, reason: '1x at ${width.toInt()}px');
     expect(tester.takeException(), isNull, reason: '1x at ${width.toInt()}px');
   }
 
   // At 2.0x across mobile, tablet, and desktop widths, _DetailFactsCard stacks facts above actions with zero overflow.
   for (final width in const [390.0, 560.0, 640.0, 760.0, 1366.0]) {
-    await _pumpDetail(tester, size: Size(width, 1400), textScale: 2.0);
+    await _pumpPortalRoute(tester, location: detailPath, size: Size(width, 1400), textScale: 2.0);
     expect(tester.takeException(), isNull, reason: '2x at ${width.toInt()}px');
     expect(find.byKey(const Key('detailFactsWideRow')), findsNothing, reason: '2x at ${width.toInt()}px');
 
