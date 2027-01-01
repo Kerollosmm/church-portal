@@ -262,10 +262,33 @@ class _FaqParser {
 
 String _singleLine(String s) => s.replaceAll(RegExp(r'\s*\r?\n\s*'), ' ').trim();
 
-List<String> _normalizeAnswerLines(String raw) => [
-      for (final line in raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n'))
-        if (line.trim().isNotEmpty) line.trim(),
-    ];
+typedef _NormalizedFaq = ({String question, List<String> answerLines});
+
+List<String> _normalizeAnswerLines(String raw) => raw
+    .replaceAll('\r\n', '\n')
+    .replaceAll('\r', '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .where((line) => line.isNotEmpty)
+    .toList();
+
+List<_NormalizedFaq> _normalizeFaqs(List<AssistantFaq> faqs) => faqs
+    .take(AssistantLimits.maxFaqs)
+    .map((f) => (question: _singleLine(f.question), answerLines: _normalizeAnswerLines(f.answer)))
+    .where((f) => f.question.isNotEmpty || f.answerLines.isNotEmpty)
+    .toList();
+
+void _writeFaqEntry(StringBuffer buf, _NormalizedFaq faq) {
+  buf.writeln('- س: ${faq.question}');
+  if (faq.answerLines.isEmpty) {
+    buf.writeln('  ج:');
+    return;
+  }
+  buf.writeln('  ج: ${faq.answerLines.first}');
+  for (final cont in faq.answerLines.skip(1)) {
+    buf.writeln('$_faqContinuationIndent$cont');
+  }
+}
 
 /// Packs persona text and inline FAQ rows into a single `instructions` string
 /// compatible with `ADR-198` rules and both client/Worker prompts (ADR-199).
@@ -274,11 +297,7 @@ String formatAssistantInstructions({
   required List<AssistantFaq> faqs,
 }) {
   final cleanPersona = persona.trim();
-  final cleanFaqs = <({String question, List<String> answerLines})>[
-    for (final f in faqs.take(AssistantLimits.maxFaqs))
-      if (_singleLine(f.question).isNotEmpty || _normalizeAnswerLines(f.answer).isNotEmpty)
-        (question: _singleLine(f.question), answerLines: _normalizeAnswerLines(f.answer)),
-  ];
+  final cleanFaqs = _normalizeFaqs(faqs);
   if (cleanFaqs.isEmpty) return cleanPersona;
   final buf = StringBuffer();
   if (cleanPersona.isNotEmpty) {
@@ -288,15 +307,7 @@ String formatAssistantInstructions({
   }
   buf.writeln(_faqSectionHeading);
   for (final f in cleanFaqs) {
-    buf.writeln('- س: ${f.question}');
-    if (f.answerLines.isEmpty) {
-      buf.writeln('  ج:');
-    } else {
-      buf.writeln('  ج: ${f.answerLines.first}');
-      for (final cont in f.answerLines.skip(1)) {
-        buf.writeln('$_faqContinuationIndent$cont');
-      }
-    }
+    _writeFaqEntry(buf, f);
   }
   return buf.toString().trimRight();
 }
