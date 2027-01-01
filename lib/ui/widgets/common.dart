@@ -24,7 +24,7 @@ import 'coptic_cross.dart';
 import 'deferred_action.dart';
 import 'golden.dart';
 import 'landmarks.dart';
-import 'poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
+import 'poster_system.dart' show PosterStateCard, PosterSurfaceCard, PosterSurfaceVariant;
 import 'responsive_grid.dart';
 
 export 'balanced_text.dart';
@@ -740,33 +740,40 @@ class EmptyState extends StatelessWidget {
   const EmptyState({super.key, this.message, this.icon = Icons.inbox_outlined, this.detail, this.action, this.onEspresso = false});
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 28),
-    child: Column(
-      children: [
-        Icon(icon, size: 44, color: onEspresso ? espressoGoldInk(context.pal) : context.pal.muted.withValues(alpha: 0.6)),
-        const SizedBox(height: 8),
-        Text(
-          message ?? context.tr('noItems'),
-          textAlign: TextAlign.center,
-          style: TextStyle(color: onEspresso ? context.pal.poster.espressoInk : context.pal.muted),
-        ),
-        if (detail != null) ...[
-          const SizedBox(height: 6),
-          Text(
-            detail!,
-            key: const Key('emptyStateDetail'),
-            textAlign: TextAlign.center,
-            style: TextStyle(color: onEspresso ? context.pal.poster.espressoMuted : context.pal.primary, fontWeight: FontWeight.w700),
-          ),
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    final variant = onEspresso ? PosterSurfaceVariant.espresso : PosterSurfaceVariant.parchment;
+    Widget? actions;
+    if (detail != null || action != null) {
+      final detailColor = onEspresso
+          ? poster.espressoMuted
+          : (pal.dark ? poster.parchmentInk : pal.primary);
+      actions = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (detail != null)
+            Text(
+              detail!,
+              key: const Key('emptyStateDetail'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: detailColor, fontWeight: FontWeight.w700),
+            ),
+          if (detail != null && action != null) const SizedBox(height: Space.m),
+          ?action,
         ],
-        if (action != null) ...[
-          const SizedBox(height: 12),
-          action!,
-        ],
-      ],
-    ),
-  );
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.m),
+      child: PosterStateCard.empty(
+        icon: icon,
+        message: message ?? context.tr('noItems'),
+        actions: actions,
+        variant: variant,
+      ),
+    );
+  }
 }
 
 class ErrorState extends StatelessWidget {
@@ -774,34 +781,42 @@ class ErrorState extends StatelessWidget {
   final bool onEspresso;
   const ErrorState({super.key, this.onRetry, this.onEspresso = false});
 
-  Color _alertColor(OccasionColors pal) => onEspresso
-      ? readableOn(
-          pal.alert,
-          [pal.poster.espressoSurface, pal.poster.maroonSurface, Color.alphaBlend(pal.poster.espressoTranslucent, pal.background)],
-        )
-      : pal.alert;
-
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 28),
-    child: Column(
-      children: [
-        Icon(Icons.cloud_off_rounded, size: 44, color: _alertColor(context.pal)),
-        const SizedBox(height: 8),
-        Text(context.tr('loadError'), style: TextStyle(color: _alertColor(context.pal))),
-        if (onRetry != null)
-          TextButton.icon(
-            style: TextButton.styleFrom(
-              minimumSize: const Size(48, 48),
-              foregroundColor: onEspresso ? espressoGoldInk(context.pal) : null,
-            ),
-            onPressed: onRetry,
-            icon: const Icon(Icons.refresh),
-            label: Text(context.tr('retry')),
-          ),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final poster = pal.poster;
+    final variant = onEspresso ? PosterSurfaceVariant.espresso : PosterSurfaceVariant.parchment;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.m),
+      child: PosterStateCard.error(
+        icon: Icons.cloud_off_rounded,
+        message: context.tr('loadError'),
+        variant: variant,
+        actions: onRetry == null
+            ? null
+            : TextButton.icon(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.m),
+                  backgroundColor: onEspresso ? null : poster.espressoSurface,
+                  foregroundColor: onEspresso ? espressoGoldInk(pal) : poster.espressoInk,
+                  shape: StadiumBorder(
+                    side: BorderSide(
+                      color: onEspresso ? poster.gold : poster.goldBorder,
+                      width: kPosterBorderWidth,
+                    ),
+                  ),
+                ),
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh, size: 18),
+                label: Text(
+                  context.tr('retry'),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+      ),
+    );
+  }
 }
 
 /// Loading / non-empty state of custom pages linked to built-in section [sid].

@@ -687,15 +687,10 @@ class _AnnouncementBanner extends ConsumerWidget {
         Expanded(child: Text(text, style: TextStyle(fontWeight: FontWeight.w700, height: 1.6, color: poster.parchmentInk))),
       ],
     );
-    return Container(
+    return PosterSurfaceCard(
+      variant: PosterSurfaceVariant.parchment,
       margin: const EdgeInsets.only(bottom: 12),
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: poster.parchmentSurface,
-        borderRadius: BorderRadius.circular(kBannerRadius),
-        border: Border.all(color: poster.goldBorder),
-        boxShadow: pal.panelShadow,
-      ),
+      padding: EdgeInsets.zero,
       child: Stack(
         children: [
           PositionedDirectional(

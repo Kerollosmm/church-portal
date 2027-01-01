@@ -591,9 +591,7 @@ class ContactConfirmationReceipt extends StatelessWidget {
     registerStrings(contactFormFieldsStrings);
     final pal = context.pal;
     final poster = pal.poster;
-    final bg = pal.dark
-        ? pal.surface
-        : Color.alphaBlend(pal.success.withValues(alpha: 0.06), poster.parchmentSurface);
+    final bg = pal.dark ? pal.surface : poster.parchmentSurface;
     final successColor = readableOn(pal.success, [bg]);
     final ink = pal.dark ? pal.ink : poster.parchmentInk;
     final borderColor = pal.dark ? pal.controlBorder : poster.goldBorder;
@@ -608,14 +606,10 @@ class ContactConfirmationReceipt extends StatelessWidget {
       child: Semantics(
         liveRegion: true,
         container: true,
-        child: Container(
+        child: PosterSurfaceCard(
           key: const Key('contactConfirmationReceipt'),
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: borderColor, width: 1.5),
-          ),
+          variant: PosterSurfaceVariant.parchment,
+          padding: const EdgeInsets.all(Space.posterCard),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

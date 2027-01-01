@@ -296,40 +296,70 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
   Widget _buildErrorWidget(BuildContext context) {
     if (!widget.showRetryOnError) return ExcludeSemantics(child: widget.placeholder);
     final pal = context.pal;
+    final poster = pal.poster;
     final retryLabel = context.tr('retry');
+    final fallbackFill = pal.dark
+        ? pal.surfaceAlt
+        : Color.alphaBlend(poster.gold.withValues(alpha: 0.12), poster.parchmentSurface);
+    final borderColor = (pal.dark ? pal.controlBorder : poster.goldBorder).withValues(alpha: 0.70);
+    final buttonBg = pal.dark ? pal.surface : poster.parchmentSurface;
+    final buttonFg = pal.dark ? pal.ink : readableOn(pal.primary, [buttonBg]);
+    final placeholderIconColor = pal.dark
+        ? pal.muted.withValues(alpha: 0.55)
+        : poster.gold.withValues(alpha: 0.55);
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 110 || constraints.maxHeight < 96;
-        final tiny = constraints.maxWidth < 48 || constraints.maxHeight < 48;
+        final tinyWidth = constraints.hasBoundedWidth && constraints.maxWidth < 48;
+        final tinyHeight = constraints.hasBoundedHeight && constraints.maxHeight < 48;
+        Widget retryButton = IconButton(
+          key: const Key('imageRetryButton'),
+          tooltip: retryLabel,
+          onPressed: _retry,
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          padding: EdgeInsets.zero,
+          style: IconButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            backgroundColor: buttonBg,
+            foregroundColor: buttonFg,
+            side: BorderSide(color: borderColor, width: kPosterBorderWidth),
+            shape: const CircleBorder(),
+          ),
+          icon: Icon(Icons.refresh_rounded, color: buttonFg, size: 22),
+        );
+        if (tinyWidth || tinyHeight) {
+          retryButton = OverflowBox(
+            minWidth: tinyWidth ? 48 : null,
+            maxWidth: tinyWidth ? 48 : null,
+            minHeight: tinyHeight ? 48 : null,
+            maxHeight: tinyHeight ? 48 : null,
+            child: retryButton,
+          );
+        }
         return Stack(
           key: const Key('imageLoadError'),
           fit: StackFit.passthrough,
           alignment: Alignment.center,
           children: [
             ExcludeSemantics(child: widget.placeholder),
-            ColoredBox(
-              color: pal.surfaceAlt.withValues(alpha: compact ? 0.72 : 0.88),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: fallbackFill,
+                borderRadius: BorderRadius.circular(kIconTileRadius),
+                border: Border.all(color: borderColor, width: kPosterBorderWidth),
+              ),
               child: Center(
                 child: compact
-                    ? IconButton(
-                        key: const Key('imageRetryButton'),
-                        tooltip: retryLabel,
-                        onPressed: _retry,
-                        padding: tiny ? EdgeInsets.zero : const EdgeInsets.all(8),
-                        constraints: tiny ? const BoxConstraints(minWidth: 32, minHeight: 32) : null,
-                        icon: Icon(Icons.refresh_rounded, color: pal.primary, size: tiny ? 18 : 22),
-                      )
+                    ? retryButton
                     : Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.broken_image_outlined, size: 28, color: pal.muted),
-                          const SizedBox(height: 4),
-                          TextButton.icon(
-                            key: const Key('imageRetryButton'),
-                            onPressed: _retry,
-                            icon: const Icon(Icons.refresh_rounded, size: 18),
-                            label: Text(retryLabel),
+                          ExcludeSemantics(
+                            child: Icon(Icons.image_outlined, size: 32, color: placeholderIconColor),
                           ),
+                          const SizedBox(height: 6),
+                          retryButton,
                         ],
                       ),
               ),
