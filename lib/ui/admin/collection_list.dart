@@ -1605,7 +1605,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     bool trashedHasMore = false,
   }) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (def.noteAr.isNotEmpty)
           Padding(
@@ -1666,14 +1666,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           ],
         ),
         if (def.name == 'liturgies') ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           LiturgyFilterStrip(
             selected: _liturgyFilter,
             onSelected: (f) => setState(() => _liturgyFilter = f),
           ),
         ],
         if (def.name == 'meetings') ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           MeetingStageFilterStrip(
             selected: _meetingStageFilter,
             onSelected: (g) => setState(() => _meetingStageFilter = g),
@@ -1697,7 +1697,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               ),
           ]),
         ],
-        const SizedBox(height: 8),
+        const SizedBox(height: 4),
         Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
           for (final f in ListFilter.values)
             if ((f != ListFilter.unconfirmed || def.hasSample || showUnconfirmed) &&

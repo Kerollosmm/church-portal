@@ -356,9 +356,14 @@ void main() {
       expect(find.byKey(const ValueKey('admin-compact-table-liturgies')), findsOneWidget);
       expect(find.byKey(const ValueKey('admin-grid-liturgies')), findsNothing);
 
-      // Verify >= 12 rows fit in a 900px viewport height (row height <= 60px).
-      final rowHeight = tester.getSize(find.byKey(const ValueKey('l_0'))).height;
-      expect(900 / rowHeight, greaterThanOrEqualTo(12));
+      // Measure twelve rows against the available 900px viewport (accounting for
+      // header, toolbar, filter strips, and table header via measured positions).
+      final rowRects = [
+        for (var i = 0; i < 14; i++) tester.getRect(find.byKey(ValueKey('l_$i'))),
+      ]..sort((a, b) => a.top.compareTo(b.top));
+      final tableTop = tester.getTopLeft(find.byKey(const ValueKey('admin-compact-table-liturgies'))).dy;
+      expect(rowRects.first.top, greaterThan(tableTop));
+      expect(rowRects[11].bottom, lessThanOrEqualTo(900));
 
       // Per-row stale badge omitted in compact table; toolbar freshness stamp remains.
       expect(
@@ -449,6 +454,51 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('m_angels')), findsNothing);
       expect(find.byType(SnackBar), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('980px Arabic RTL compact table constrains dual badges without overflow at 200% text scaling',
+        (tester) async {
+      tester.view.physicalSize = const Size(980, 900);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(() {
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+        tester.view.reset();
+      });
+
+      final dualBadgeDoc = AdminDoc('l_dual', {
+        'nameAr': 'قداس الأحد الصباحي الطويل جداً بالكنيسة الكبرى',
+        'type': 'mass',
+        'weekday': 7,
+        'start': '07:00',
+        'end': '09:00',
+        'placeAr': 'الكنيسة الكبرى',
+        'visible': false,
+        'sample': true,
+        'updatedAt': staleUtc,
+        'updatedBy': 'servant@church.org',
+      });
+      final repo = TestAdminBackend(initialCollections: {'liturgies': [dualBadgeDoc]});
+      await tester.pumpWidget(
+        adminTestApp(
+          locale: const Locale('ar'),
+          CollectionListScreen(repo: repo, def: liturgiesDef, now: () => nowUtc),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('view-mode-table')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('admin-compact-table-liturgies')), findsOneWidget);
+      final titleCellRect = tester.getRect(find.byKey(const ValueKey('title-cell-l_dual')));
+      final badgesFinder = find.byKey(const ValueKey('badges-l_dual'));
+      final badgesRect = tester.getRect(badgesFinder);
+      expect(find.descendant(of: badgesFinder, matching: find.byType(Text)), findsNWidgets(2));
+      expect(badgesRect.left, greaterThanOrEqualTo(titleCellRect.left));
+      expect(badgesRect.right, lessThanOrEqualTo(titleCellRect.right));
+      expect(badgesRect.width, lessThan(titleCellRect.width));
       expect(tester.takeException(), isNull);
     });
   });

@@ -166,7 +166,7 @@ class _TableHeaderRow extends StatelessWidget {
     final style = TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: pal.muted);
     return Container(
       color: pal.surfaceAlt,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Row(
         children: [
           if (selectionActive) const SizedBox(width: 48),
@@ -207,7 +207,7 @@ class _ScheduleCompactRow extends StatelessWidget {
       key: ValueKey(row.id),
       color: bg,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -273,36 +273,46 @@ class _TitleCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.pal;
     return Column(
+      key: ValueKey('title-cell-${row.id}'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Flexible(
-              child: Text(
-                row.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: row.muted ? pal.muted : pal.ink,
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final maxBadgeWidth = (constraints.maxWidth * 0.55).clamp(0.0, constraints.maxWidth);
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    row.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: row.muted ? pal.muted : pal.ink,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            for (final badge in row.badges)
-              Container(
-                margin: const EdgeInsetsDirectional.only(start: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: pal.pillDecoration(badge.color, radius: 8, bordered: true),
-                child: Text(
-                  badge.text,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: TextStyle(fontSize: 12, color: pal.pillForeground(badge.color), fontWeight: FontWeight.w700),
-                ),
-              ),
-          ],
+                if (row.badges.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  ConstrainedBox(
+                    key: ValueKey('badges-${row.id}'),
+                    constraints: BoxConstraints(maxWidth: maxBadgeWidth),
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 2,
+                      children: [
+                        for (final badge in row.badges)
+                          _CompactBadgePill(badge: badge, maxWidth: maxBadgeWidth),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
         ),
         AdminFreshnessStamp(
           key: ValueKey('stamp-${row.id}'),
@@ -310,8 +320,35 @@ class _TitleCell extends StatelessWidget {
           updatedBy: row.updatedBy,
           nowCairo: row.nowCairo,
           showStaleBadge: false,
+          maxLines: 1,
         ),
       ],
+    );
+  }
+}
+
+class _CompactBadgePill extends StatelessWidget {
+  final CompactRowBadge badge;
+  final double maxWidth;
+
+  const _CompactBadgePill({required this.badge, required this.maxWidth});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: pal.pillDecoration(badge.color, radius: 8, bordered: true),
+        child: Text(
+          badge.text,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 12, color: pal.pillForeground(badge.color), fontWeight: FontWeight.w700),
+        ),
+      ),
     );
   }
 }
