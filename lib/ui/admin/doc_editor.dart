@@ -6812,31 +6812,32 @@ class DocEditorState extends State<DocEditor> {
         ),
         body: Form(
           key: _formKey,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: NotificationListener<ScrollMetricsNotification>(
-                onNotification: (n) {
-                  final target = _pendingErrorFocus;
-                  if (target == null) return false;
-                  if (_lastMaxScrollExtent == n.metrics.maxScrollExtent) return false;
-                  _lastMaxScrollExtent = n.metrics.maxScrollExtent;
-                  if (_pendingFocusSteps <= 0) {
-                    _clearPendingErrorFocus();
-                    return false;
-                  }
-                  _pendingFocusSteps--;
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (_pendingErrorFocus == target) {
-                      _applyErrorFocus(target, animate: false);
-                    }
-                  });
-                  return false;
-                },
-                child: SingleChildScrollView(
-                  controller: _scroll,
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: (n) {
+              final target = _pendingErrorFocus;
+              if (target == null) return false;
+              if (_lastMaxScrollExtent == n.metrics.maxScrollExtent) return false;
+              _lastMaxScrollExtent = n.metrics.maxScrollExtent;
+              if (_pendingFocusSteps <= 0) {
+                _clearPendingErrorFocus();
+                return false;
+              }
+              _pendingFocusSteps--;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (_pendingErrorFocus == target) {
+                  _applyErrorFocus(target, animate: false);
+                }
+              });
+              return false;
+            },
+            child: SingleChildScrollView(
+              controller: _scroll,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (embedded && (widget.title.isNotEmpty || widget.help.isNotEmpty))
@@ -7025,7 +7026,8 @@ class DocEditorState extends State<DocEditor> {
           ),
         ),
       ),
-    );
+    ),
+  );
   }
 }
 

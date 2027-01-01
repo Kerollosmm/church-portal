@@ -437,8 +437,8 @@ void main() {
     // Select when-soon for immediate send
     await tapKey(tester, 'when-soon');
     await tapKey(tester, 'save-push');
-    expect(find.text('هيتبعت لكل المشتركين دلوقتي: نهضة القديسين'), findsOneWidget);
-    expect(find.text('ابعت للكل'), findsOneWidget);
+    expect(find.text('سيُرسل لجميع المشتركين الآن: نهضة القديسين'), findsOneWidget);
+    expect(find.text('إرسال للجميع'), findsOneWidget);
     expect(find.byKey(const ValueKey('confirm-ok')), findsOneWidget);
     expect(find.byKey(const ValueKey('confirm-cancel')), findsOneWidget);
 
@@ -459,8 +459,8 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('draft-bodyAr')), 'تفاصيل القداس');
     // Default is tomorrow 9:00 AM (not soon), targets: all
     await tapKey(tester, 'save-push');
-    expect(find.textContaining('هيتبعت لكل المشتركين'), findsOneWidget);
-    expect(find.textContaining('دلوقتي'), findsNothing);
+    expect(find.textContaining('سيُرسل لجميع المشتركين'), findsOneWidget);
+    expect(find.textContaining('الآن:'), findsNothing);
     expect(find.text('تأكيد الجدولة'), findsOneWidget);
     await tapKey(tester, 'confirm-cancel');
     expect(repo.lastSave('settings/notifications'), isNull);
@@ -474,7 +474,7 @@ void main() {
     await tapKey(tester, 'when-soon');
     await tapKey(tester, 'target-app');
     await tapKey(tester, 'save-push');
-    expect(find.text('هيتبعت (تطبيق أندرويد فقط) دلوقتي: تنبيه للتطبيق'), findsOneWidget);
+    expect(find.text('سيُرسل إلى (تطبيق أندرويد فقط) الآن: تنبيه للتطبيق'), findsOneWidget);
     expect(find.text('إرسال الآن'), findsOneWidget);
     await tapKey(tester, 'confirm-cancel');
     expect(repo.lastSave('settings/notifications'), isNull);
@@ -892,12 +892,12 @@ void main() {
     await pump(tester, size: const Size(1200, 4000));
 
     await tapKey(tester, 'copy-wa-r_bidi');
-    expect(find.textContaining('يشير إلى قسم مقفول'), findsOneWidget);
+    expect(find.textContaining('يشير إلى قسم متوقف'), findsOneWidget);
     await tester.tap(find.byKey(const Key('wa-sheet-close-btn')));
     await tester.pumpAndSettle();
 
     await tapKey(tester, 'copy-wa-r_bad');
-    expect(find.textContaining('يشير إلى قسم مقفول'), findsOneWidget);
+    expect(find.textContaining('يشير إلى قسم متوقف'), findsOneWidget);
   });
 
   testWidgets('restored draft with committed id recognizes existing schedule row and rejects duplicate new ids',
