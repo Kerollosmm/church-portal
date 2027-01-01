@@ -170,99 +170,112 @@ Future<void> _pumpDetail(
   await tester.pumpAndSettle();
 }
 
+Future<void> _verifyHomePatronsEqualRowHeights(WidgetTester tester) async {
+  await _pumpHome(tester, size: const Size(1366, 1200));
+
+  final scrollable = find.byType(Scrollable).first;
+  final patronsBand = find.byKey(const Key('patronsBand'));
+  await tester.scrollUntilVisible(patronsBand, 400, scrollable: scrollable);
+  await tester.pumpAndSettle();
+
+  final grid = tester.widget<ResponsiveGrid>(
+    find.descendant(of: patronsBand, matching: find.byType(ResponsiveGrid)),
+  );
+  expect(grid.equalRowHeights, isTrue);
+
+  final moses = find.byKey(const ValueKey('homePatron-moses-black'));
+  final maximus = find.byKey(const ValueKey('homePatron-maximus-domadius'));
+  expect(moses, findsOneWidget);
+  expect(maximus, findsOneWidget);
+
+  final mosesRect = tester.getRect(moses);
+  final maximusRect = tester.getRect(maximus);
+  expect(mosesRect.top, closeTo(maximusRect.top, 0.5));
+  expect(mosesRect.height, closeTo(maximusRect.height, 0.5));
+  expect(mosesRect.bottom, closeTo(maximusRect.bottom, 0.5));
+  expect(tester.takeException(), isNull);
+}
+
+Future<void> _verifyDetailExtraFieldsAndPosterParity(WidgetTester tester) async {
+  await _pumpDetail(tester, size: const Size(1366, 1600));
+
+  final gridFinder = find.byType(ResponsiveGrid).first;
+  final grid = tester.widget<ResponsiveGrid>(gridFinder);
+  expect(grid.equalRowHeights, isTrue);
+
+  final fieldCards = find.descendant(of: gridFinder, matching: find.byType(PosterSurfaceCard));
+  expect(fieldCards, findsNWidgets(3));
+
+  // Cards 0 (short) and 1 (tall) share Row 1 and must stretch to identical height.
+  final rect0 = tester.getRect(fieldCards.at(0));
+  final rect1 = tester.getRect(fieldCards.at(1));
+  expect(rect0.top, closeTo(rect1.top, 0.5));
+  expect(rect0.height, closeTo(rect1.height, 0.5));
+  expect(rect0.bottom, closeTo(rect1.bottom, 0.5));
+
+  for (var i = 0; i < 3; i++) {
+    final card = tester.widget<PosterSurfaceCard>(fieldCards.at(i));
+    expect(card.variant, PosterSurfaceVariant.parchment);
+    expect(card.elevated, isFalse);
+    expect(card.radius, kPosterRadius);
+  }
+
+  final contactNoteFinder = find.byKey(const Key('detailContactNote'));
+  expect(contactNoteFinder, findsOneWidget);
+  final contactNote = tester.widget<PosterSurfaceCard>(contactNoteFinder);
+  expect(contactNote.variant, PosterSurfaceVariant.parchment);
+  expect(contactNote.elevated, isFalse);
+  expect(contactNote.radius, kPosterRadius);
+
+  // BiDi isolation preserved on phone number inside detailContactNote.
+  final noteText = tester.widget<Text>(
+    find.descendant(of: contactNoteFinder, matching: find.byType(Text)),
+  );
+  expect(noteText.data, contains('\u2066'));
+  expect(noteText.data, contains('2456 7890'));
+
+  // Zero expensive rendering layers introduced on ItemDetailPage.
+  expect(find.byType(BackdropFilter), findsNothing);
+  expect(find.byType(ShaderMask), findsNothing);
+  expect(tester.takeException(), isNull);
+}
+
+Future<void> _verifyDetailFactsCardTextScaleStacking(WidgetTester tester) async {
+  // At 1.0x on 760px and 1366px (where inner card width >= 560), horizontal two-column Row is active.
+  for (final width in const [760.0, 1366.0]) {
+    await _pumpDetail(tester, size: Size(width, 1200), textScale: 1.0);
+    expect(find.byKey(const Key('detailFactsWideRow')), findsOneWidget, reason: '1x at ${width.toInt()}px');
+    expect(tester.takeException(), isNull, reason: '1x at ${width.toInt()}px');
+  }
+
+  // At 2.0x across mobile, tablet, and desktop widths, _DetailFactsCard stacks facts above actions with zero overflow.
+  for (final width in const [390.0, 560.0, 640.0, 760.0, 1366.0]) {
+    await _pumpDetail(tester, size: Size(width, 1400), textScale: 2.0);
+    expect(tester.takeException(), isNull, reason: '2x at ${width.toInt()}px');
+    expect(find.byKey(const Key('detailFactsWideRow')), findsNothing, reason: '2x at ${width.toInt()}px');
+
+    final factsCard = find.byKey(const Key('detailFacts'));
+    final actions = find.byKey(const Key('detailActions'));
+    final firstFact = find.descendant(of: factsCard, matching: find.textContaining('الجمعة')).first;
+
+    expect(tester.getRect(actions).top, greaterThanOrEqualTo(tester.getRect(firstFact).bottom),
+        reason: 'actions should sit below facts at 2x ${width.toInt()}px');
+  }
+}
+
 void main() {
-  testWidgets('Home patrons band enables equalRowHeights and aligns both patron panels at 1366px RTL', (tester) async {
-    await _pumpHome(tester, size: const Size(1366, 1200));
+  testWidgets(
+    'Home patrons band enables equalRowHeights and aligns both patron panels at 1366px RTL',
+    _verifyHomePatronsEqualRowHeights,
+  );
 
-    final scrollable = find.byType(Scrollable).first;
-    final patronsBand = find.byKey(const Key('patronsBand'));
-    await tester.scrollUntilVisible(patronsBand, 400, scrollable: scrollable);
-    await tester.pumpAndSettle();
+  testWidgets(
+    'ItemDetailPage extraFields grid enables equalRowHeights and uses parchment PosterSurfaceCard parity',
+    _verifyDetailExtraFieldsAndPosterParity,
+  );
 
-    final grid = tester.widget<ResponsiveGrid>(
-      find.descendant(of: patronsBand, matching: find.byType(ResponsiveGrid)),
-    );
-    expect(grid.equalRowHeights, isTrue);
-
-    final moses = find.byKey(const ValueKey('homePatron-moses-black'));
-    final maximus = find.byKey(const ValueKey('homePatron-maximus-domadius'));
-    expect(moses, findsOneWidget);
-    expect(maximus, findsOneWidget);
-
-    final mosesRect = tester.getRect(moses);
-    final maximusRect = tester.getRect(maximus);
-    expect(mosesRect.top, closeTo(maximusRect.top, 0.5));
-    expect(mosesRect.height, closeTo(maximusRect.height, 0.5));
-    expect(mosesRect.bottom, closeTo(maximusRect.bottom, 0.5));
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('ItemDetailPage extraFields grid enables equalRowHeights and uses parchment PosterSurfaceCard parity',
-      (tester) async {
-    await _pumpDetail(tester, size: const Size(1366, 1600));
-
-    final gridFinder = find.byType(ResponsiveGrid).first;
-    final grid = tester.widget<ResponsiveGrid>(gridFinder);
-    expect(grid.equalRowHeights, isTrue);
-
-    final fieldCards = find.descendant(of: gridFinder, matching: find.byType(PosterSurfaceCard));
-    expect(fieldCards, findsNWidgets(3));
-
-    // Cards 0 (short) and 1 (tall) share Row 1 and must stretch to identical height.
-    final rect0 = tester.getRect(fieldCards.at(0));
-    final rect1 = tester.getRect(fieldCards.at(1));
-    expect(rect0.top, closeTo(rect1.top, 0.5));
-    expect(rect0.height, closeTo(rect1.height, 0.5));
-    expect(rect0.bottom, closeTo(rect1.bottom, 0.5));
-
-    for (var i = 0; i < 3; i++) {
-      final card = tester.widget<PosterSurfaceCard>(fieldCards.at(i));
-      expect(card.variant, PosterSurfaceVariant.parchment);
-      expect(card.elevated, isFalse);
-      expect(card.radius, kPosterRadius);
-    }
-
-    final contactNoteFinder = find.byKey(const Key('detailContactNote'));
-    expect(contactNoteFinder, findsOneWidget);
-    final contactNote = tester.widget<PosterSurfaceCard>(contactNoteFinder);
-    expect(contactNote.variant, PosterSurfaceVariant.parchment);
-    expect(contactNote.elevated, isFalse);
-    expect(contactNote.radius, kPosterRadius);
-
-    // BiDi isolation preserved on phone number inside detailContactNote.
-    final noteText = tester.widget<Text>(
-      find.descendant(of: contactNoteFinder, matching: find.byType(Text)),
-    );
-    expect(noteText.data, contains('\u2066'));
-    expect(noteText.data, contains('2456 7890'));
-
-    // Zero expensive rendering layers introduced on ItemDetailPage.
-    expect(find.byType(BackdropFilter), findsNothing);
-    expect(find.byType(ShaderMask), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('_DetailFactsCard uses horizontal row at 1.0x wide and stacks vertically at 2.0x across 390/560/640/760/1366px',
-      (tester) async {
-    // At 1.0x on 760px and 1366px (where inner card width >= 560), horizontal two-column Row is active.
-    for (final width in const [760.0, 1366.0]) {
-      await _pumpDetail(tester, size: Size(width, 1200), textScale: 1.0);
-      expect(find.byKey(const Key('detailFactsWideRow')), findsOneWidget, reason: '1x at ${width.toInt()}px');
-      expect(tester.takeException(), isNull, reason: '1x at ${width.toInt()}px');
-    }
-
-    // At 2.0x across mobile, tablet, and desktop widths, _DetailFactsCard stacks facts above actions with zero overflow.
-    for (final width in const [390.0, 560.0, 640.0, 760.0, 1366.0]) {
-      await _pumpDetail(tester, size: Size(width, 1400), textScale: 2.0);
-      expect(tester.takeException(), isNull, reason: '2x at ${width.toInt()}px');
-      expect(find.byKey(const Key('detailFactsWideRow')), findsNothing, reason: '2x at ${width.toInt()}px');
-
-      final factsCard = find.byKey(const Key('detailFacts'));
-      final actions = find.byKey(const Key('detailActions'));
-      final firstFact = find.descendant(of: factsCard, matching: find.textContaining('الجمعة')).first;
-
-      expect(tester.getRect(actions).top, greaterThanOrEqualTo(tester.getRect(firstFact).bottom),
-          reason: 'actions should sit below facts at 2x ${width.toInt()}px');
-    }
-  });
+  testWidgets(
+    '_DetailFactsCard uses horizontal row at 1.0x wide and stacks vertically at 2.0x across 390/560/640/760/1366px',
+    _verifyDetailFactsCardTextScaleStacking,
+  );
 }
