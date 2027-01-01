@@ -464,6 +464,138 @@ void main() {
 
       expect(find.text(adminStrings['waReplyLaunchCopyFailed']![1]), findsOneWidget);
     });
+
+    testWidgets('on web, copies reply and shows non-claiming SnackBar even when launchUrl returns true', (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      debugInboxWhatsAppIsWeb = true;
+      debugLaunchInboxWhatsAppUrl = (_) async => true;
+      addTearDown(() {
+        debugInboxWhatsAppIsWeb = null;
+        debugLaunchInboxWhatsAppUrl = null;
+      });
+
+      final repo = TestAdminBackend(initialCollections: {
+        'contact_messages': [
+          AdminDoc('m-web-ok', {
+            'name': 'بيشوي',
+            'phone': '01012345678',
+            'category': 'c1',
+            'message': 'استفسار عن موعد',
+            'status': 'new',
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(MessagesScreen(repo: repo), locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('msgWhatsApp-m-web-ok')));
+      await tester.pumpAndSettle();
+
+      expect(copied, hasLength(1));
+      expect(copied.single, contains('سلام ونعمة يا بيشوي'));
+      final msg = adminStrings['waReplyWebCopied']![0];
+      expect(msg, isNot(contains('تم فتح')));
+      expect(adminStrings['waReplyWebCopied']![1], isNot(contains('Opening')));
+      expect(find.text(msg), findsOneWidget);
+    });
+
+    testWidgets('on web, shows non-claiming copy-failed SnackBar when launchUrl returns true and clipboard throws', (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          throw PlatformException(code: 'denied');
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      debugInboxWhatsAppIsWeb = true;
+      debugLaunchInboxWhatsAppUrl = (_) async => true;
+      addTearDown(() {
+        debugInboxWhatsAppIsWeb = null;
+        debugLaunchInboxWhatsAppUrl = null;
+      });
+
+      final repo = TestAdminBackend(initialCollections: {
+        'contact_messages': [
+          AdminDoc('m-web-copy-fail', {
+            'name': 'بيشوي',
+            'phone': '01012345678',
+            'message': 'استفسار',
+            'status': 'new',
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(MessagesScreen(repo: repo), locale: const Locale('en')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('msgWhatsApp-m-web-copy-fail')));
+      await tester.pumpAndSettle();
+
+      final msg = adminStrings['waReplyWebCopyFailed']![1];
+      expect(msg, isNot(contains('Opening')));
+      expect(adminStrings['waReplyWebCopyFailed']![0], isNot(contains('تم فتح')));
+      expect(find.text(msg), findsOneWidget);
+    });
+
+    testWidgets('on native, skips clipboard fallback and SnackBar when launchUrl returns true', (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      debugInboxWhatsAppIsWeb = false;
+      debugLaunchInboxWhatsAppUrl = (_) async => true;
+      addTearDown(() {
+        debugInboxWhatsAppIsWeb = null;
+        debugLaunchInboxWhatsAppUrl = null;
+      });
+
+      final repo = TestAdminBackend(initialCollections: {
+        'contact_messages': [
+          AdminDoc('m-native-ok', {
+            'name': 'بيشوي',
+            'phone': '01012345678',
+            'message': 'استفسار',
+            'status': 'new',
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(adminTestApp(MessagesScreen(repo: repo), locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('msgWhatsApp-m-native-ok')));
+      await tester.pumpAndSettle();
+
+      expect(copied, isEmpty);
+      expect(find.byType(SnackBar), findsNothing);
+    });
   });
 
   group('PR 3J: P3-30 & P3-31 — church info split, hints & inbox mark-new overflow', () {
