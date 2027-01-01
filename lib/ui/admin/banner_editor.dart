@@ -49,14 +49,13 @@ typedef _BannerTargetsSnapshot = ({
 });
 
 class _BannerScreenState extends State<BannerScreen> {
-  static const _BannerTargetsSnapshot _defaultTargets = (
-    targets: builtInLinkTargets,
-    pageSlugs: null,
-    categorySlugs: null,
-  );
-
-  _BannerTargetsSnapshot _targetsWithPages = _defaultTargets;
-  _BannerTargetsSnapshot _targetsWithoutPages = _defaultTargets;
+  List<CustomPage> _pages = const [];
+  List<CustomCategory> _categories = const [];
+  List<CategoryEntry> _entries = const [];
+  bool _targetsLoaded = false;
+  bool _pagesOk = false;
+  bool _catsOk = false;
+  bool _entriesOk = false;
   int _targetLoadGen = 0;
 
   @override
@@ -69,29 +68,51 @@ class _BannerScreenState extends State<BannerScreen> {
   void didUpdateWidget(covariant BannerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.repo != oldWidget.repo) {
-      _targetsWithPages = _defaultTargets;
-      _targetsWithoutPages = _defaultTargets;
+      _pages = const [];
+      _categories = const [];
+      _entries = const [];
+      _targetsLoaded = false;
+      _pagesOk = false;
+      _catsOk = false;
+      _entriesOk = false;
       _loadTargets();
     }
   }
 
-  static _BannerTargetsSnapshot _snapshotFromIndex(
-    CustomContentIndex index, {
-    required bool pageSlugsKnown,
-    required bool categorySlugsKnown,
-  }) =>
-      (
-        targets: linkTargets(
-          pages: [
-            for (final p in index.pages) (slug: p.slug, titleAr: p.titleAr, titleEn: p.titleEn),
-          ],
-          categories: [
-            for (final c in index.nonEmptyCategories) (slug: c.slug, titleAr: c.nameAr, titleEn: c.nameEn),
-          ],
-        ),
-        pageSlugs: pageSlugsKnown ? index.publicPageSlugs : null,
-        categorySlugs: categorySlugsKnown ? index.publicCategorySlugs : null,
+  _BannerTargetsSnapshot _snapshotFor(FeatureSettings effectiveFeatures, DateTime nowUtc) {
+    if (!_targetsLoaded) {
+      return (
+        targets: linkTargets(features: effectiveFeatures, now: nowUtc),
+        pageSlugs: null,
+        categorySlugs: null,
       );
+    }
+    final pagesEnabled = effectiveFeatures.enabled(Sections.customPages);
+    final sectionsEnabled = effectiveFeatures.enabled(Sections.customSections);
+    final index = CustomContentIndex.build(
+      pages: pagesEnabled ? _pages : const <CustomPage>[],
+      categories: sectionsEnabled ? (_catsOk ? _categories : null) : const <CustomCategory>[],
+      entries: sectionsEnabled ? _entries : const <CategoryEntry>[],
+      features: effectiveFeatures,
+      now: nowUtc,
+    );
+    return (
+      targets: linkTargets(
+        pages: [
+          for (final p in index.pages) (slug: p.slug, titleAr: p.titleAr, titleEn: p.titleEn),
+        ],
+        categories: [
+          for (final c in index.nonEmptyCategories) (slug: c.slug, titleAr: c.nameAr, titleEn: c.nameEn),
+        ],
+        features: effectiveFeatures,
+        now: nowUtc,
+      ),
+      pageSlugs: pagesEnabled && _pagesOk ? index.publicPageSlugs : null,
+      categorySlugs: sectionsEnabled && _catsOk && _entriesOk && (!pagesEnabled || _pagesOk)
+          ? index.publicCategorySlugs
+          : null,
+    );
+  }
 
   Future<void> _loadTargets() async {
     final repo = widget.repo;
@@ -115,7 +136,6 @@ class _BannerScreenState extends State<BannerScreen> {
         }),
       ]);
       if (!mounted || gen != _targetLoadGen || widget.repo != repo) return;
-      final nowUtc = (widget.now?.call() ?? CairoTime.now()).toUtc();
       final pages = [
         for (final d in results[0])
           if (!isSoftDeleted(d.data)) CustomPage.fromMap(d.id, d.data),
@@ -128,24 +148,14 @@ class _BannerScreenState extends State<BannerScreen> {
         for (final d in results[2])
           if (!isSoftDeleted(d.data)) CategoryEntry.fromMap(d.id, d.data),
       ];
-      final withPages = _snapshotFromIndex(
-        CustomContentIndex.build(pages: pages, categories: categories, entries: entries, now: nowUtc),
-        pageSlugsKnown: pagesOk,
-        categorySlugsKnown: catsOk && entriesOk && pagesOk,
-      );
-      final withoutPages = _snapshotFromIndex(
-        CustomContentIndex.build(
-          pages: const <CustomPage>[],
-          categories: categories,
-          entries: entries,
-          now: nowUtc,
-        ),
-        pageSlugsKnown: false,
-        categorySlugsKnown: catsOk && entriesOk,
-      );
       setState(() {
-        _targetsWithPages = withPages;
-        _targetsWithoutPages = withoutPages;
+        _pages = pages;
+        _categories = categories;
+        _entries = entries;
+        _pagesOk = pagesOk;
+        _catsOk = catsOk;
+        _entriesOk = entriesOk;
+        _targetsLoaded = true;
       });
     } catch (_) {
       // Best-effort: keep built-in link targets if pages/categories/entries fail.
@@ -171,7 +181,9 @@ class _BannerScreenState extends State<BannerScreen> {
         required onSave,
         required onClean,
       }) {
-        final snapshot = initial.enabled(Sections.customPages) ? _targetsWithPages : _targetsWithoutPages;
+        final nowUtc = (widget.now?.call() ?? CairoTime.now()).toUtc();
+        final effectiveInitial = initial.effectiveAt(nowUtc);
+        final snapshot = _snapshotFor(effectiveInitial, nowUtc);
         return BannerEditor(
           key: editorKey,
           initial: initial,
@@ -187,6 +199,7 @@ class _BannerScreenState extends State<BannerScreen> {
           targets: snapshot.targets,
           pageSlugs: snapshot.pageSlugs,
           categorySlugs: snapshot.categorySlugs,
+          now: widget.now,
           actionGuard: AdminActionGuardScope.maybeOf(context),
         );
       },
@@ -209,6 +222,7 @@ class BannerEditor extends StatefulWidget {
   final List<LinkTarget>? targets;
   final Set<String>? pageSlugs;
   final Set<String>? categorySlugs;
+  final DateTime Function()? now;
   final AdminActionGuard? actionGuard;
   final AdminDraftStore? draftStore;
   final String? draftUid;
@@ -228,6 +242,7 @@ class BannerEditor extends StatefulWidget {
     this.targets,
     this.pageSlugs,
     this.categorySlugs,
+    this.now,
     this.actionGuard,
     this.draftStore,
     this.draftUid,
@@ -387,10 +402,16 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
     }
   }
 
-  List<LinkTarget> get _linkTargets => [
-        for (final t in widget.targets ?? builtInLinkTargets)
-          if (_f.routeEnabled(t.path)) t,
-      ];
+  FeatureSettings _effective(FeatureSettings base) =>
+      base.effectiveAt((widget.now?.call() ?? CairoTime.now()).toUtc());
+
+  List<LinkTarget> get _linkTargets {
+    final effective = _effective(_f);
+    return [
+      for (final t in widget.targets ?? builtInLinkTargets)
+        if (effective.routeEnabled(t.path)) t,
+    ];
+  }
 
   Future<void> _pickLink() => actionGuard.runExclusive(() async {
         final picked = await showDialog<String>(
@@ -566,10 +587,11 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
     if (norm.isEmpty || !isInternalAppLink(norm)) return false;
     final canon = canonicalRoute(norm);
     if (canon == null) return true;
-    return !collected.routeEnabled(canon) ||
+    final effective = _effective(collected);
+    return !effective.routeEnabled(canon) ||
         resolvePublicLink(
               norm,
-              features: collected,
+              features: effective,
               pageSlugs: widget.pageSlugs,
               categorySlugs: widget.categorySlugs,
             ) ==
@@ -589,7 +611,7 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
     if (!isValidUrl(link, allowPath: true, publicRouteOnly: true)) return false;
     return resolvePublicLink(
           link,
-          features: collected,
+          features: _effective(collected),
           pageSlugs: widget.pageSlugs,
           categorySlugs: widget.categorySlugs,
         ) !=
@@ -651,7 +673,8 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
     final norm = normalizeUrlInput(_bannerLink.text);
     final canon = canonicalRoute(norm);
     if (canon == null) return null;
-    if (!_f.routeEnabled(canon)) {
+    final effective = _effective(_f);
+    if (!effective.routeEnabled(canon)) {
       return _inlineNotice(
         context,
         key: const ValueKey('banner-link-disabled-route'),
@@ -660,7 +683,7 @@ class BannerEditorState extends State<BannerEditor> with FeaturesEditorMixin<Ban
     }
     final resolved = resolvePublicLink(
       norm,
-      features: _f,
+      features: effective,
       pageSlugs: widget.pageSlugs,
       categorySlugs: widget.categorySlugs,
     );

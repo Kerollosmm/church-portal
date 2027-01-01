@@ -90,10 +90,18 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
     }
   }
 
+  static bool _shouldKeepStreamedDoc(AdminDoc? current, AdminDoc? started, DateTime nextUpdatedAt) {
+    if (identical(current, started)) return false;
+    final currentUpdatedAt = current?.updatedAt;
+    if (currentUpdatedAt == null) return true;
+    return !currentUpdatedAt.isBefore(nextUpdatedAt);
+  }
+
   Future<void> _saveFresh(
     String path,
     Map<String, dynamic> data, {
     required AdminDoc? shown,
+    required AdminDoc? Function() latest,
     required void Function(AdminDoc updated) onSaved,
   }) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -107,11 +115,15 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
         allowCreate: shown == null,
       );
       if (mounted && nextUpdatedAt != null) {
-        final updated = AdminDoc(
-          shown?.id ?? path.split('/').last,
-          {...?shown?.data, ...data, 'updatedAt': nextUpdatedAt},
-        );
-        setState(() => onSaved(updated));
+        final current = latest();
+        if (!_shouldKeepStreamedDoc(current, shown, nextUpdatedAt)) {
+          final base = current ?? shown;
+          final updated = AdminDoc(
+            base?.id ?? path.split('/').last,
+            {...?base?.data, ...data, 'updatedAt': nextUpdatedAt},
+          );
+          setState(() => onSaved(updated));
+        }
       }
     } catch (e) {
       if (mounted) messenger.showSnackBar(SnackBar(content: Text(failed(e))));
@@ -131,6 +143,7 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
       'settings/features',
       {'sections': nextSections},
       shown: shown,
+      latest: () => _shownFeatures,
       onSaved: (updated) => _shownFeatures = updated,
     );
   }
@@ -141,6 +154,7 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
       'settings/church',
       {'assistantEnabled': v},
       shown: shown,
+      latest: () => _shownChurch,
       onSaved: (updated) => _shownChurch = updated,
     );
   }

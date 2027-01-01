@@ -8,7 +8,8 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/bidi.dart' show formatWesternBidi;
 import '../../domain/cairo_time.dart';
-import '../../domain/custom_content.dart' show customLinkTargets, isInternalAppLink, resolvePublicLink;
+import '../../domain/custom_content.dart'
+    show BuiltInSections, CustomPage, PagePlacements, customLinkTargets, isInternalAppLink, isPageParentVisible, resolvePublicLink;
 import '../../domain/features.dart';
 import '../../domain/image_style.dart' show ImageStyles;
 import '../../domain/item_detail.dart';
@@ -1001,8 +1002,21 @@ class _NextMassCountdownPill extends ConsumerWidget {
   final categories = needs.categories && features.enabled(Sections.customSections)
       ? ref.watch(publicNonEmptyCategoriesProvider).value
       : null;
+  final needsParentCategories = pages != null &&
+      features.enabled(Sections.customSections) &&
+      pages.any((CustomPage p) {
+        if (p.effectivePlacement != PagePlacements.section) return false;
+        final cid = p.categoryId.trim();
+        return cid.isNotEmpty && BuiltInSections.pathFor(cid) == null;
+      });
+  final parentCategories = needsParentCategories ? ref.watch(categoriesProvider).value : null;
   return (
-    pageSlugs: pages == null ? null : {for (final p in pages) p.slug},
+    pageSlugs: pages == null
+        ? null
+        : {
+            for (final p in pages)
+              if (isPageParentVisible(p, features: features, categories: parentCategories)) p.slug,
+          },
     categorySlugs: categories == null ? null : {for (final c in categories) c.slug},
   );
 }

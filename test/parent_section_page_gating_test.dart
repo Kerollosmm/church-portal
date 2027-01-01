@@ -3,12 +3,15 @@ import 'dart:async' show StreamController;
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/assistant_context.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/custom_page.dart';
+import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -342,6 +345,128 @@ void main() {
       expect(find.text('رابط الخلوة'), findsNothing);
       expect(find.text('رابط النبذة'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('watchCustomLinkSlugs, CustomContentIndex, and resolvePublicLink exclude parent-blocked section pages',
+        (tester) async {
+      final index = CustomContentIndex.build(
+        pages: const [meetingsSectionPage, customCatSectionPage, standaloneNavPage],
+        categories: const [hiddenCat],
+        features: pausedMeetingsFeatures,
+      );
+      expect(index.publicPageSlugs, {'about-parish'});
+      expect(
+        resolvePublicLink(
+          '/page/meetings-guide',
+          features: pausedMeetingsFeatures,
+          pageSlugs: const {'meetings-guide', 'about-parish'},
+          pages: const [meetingsSectionPage, standaloneNavPage],
+        ),
+        isNull,
+      );
+
+      late Set<String>? watchedSlugs;
+      await tester.pumpWidget(_publicPageApp(
+        Consumer(
+          builder: (context, ref, _) {
+            watchedSlugs = watchCustomLinkSlugs(
+              ref,
+              pausedMeetingsFeatures,
+              const ['/page/meetings-guide', '/page/retreat-guide', '/page/about-parish'],
+            ).pageSlugs;
+            return const SizedBox.shrink();
+          },
+        ),
+        overrides: [
+          featuresProvider.overrideWithValue(pausedMeetingsFeatures),
+          rawPagesProvider.overrideWith(
+            (_) => Stream.value(const [meetingsSectionPage, customCatSectionPage, standaloneNavPage]),
+          ),
+          rawCategoriesProvider.overrideWith((_) => Stream.value(const [hiddenCat])),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      expect(watchedSlugs, {'about-parish'});
+    });
+
+    test('linkTargets and pageLinkTargetStatus report disabledRoute and hidden for parent-blocked custom pages', () {
+      expect(
+        pageLinkTargetStatus(
+          meetingsSectionPage,
+          features: pausedMeetingsFeatures,
+          categories: const [hiddenCat],
+        ),
+        LinkTargetStatus.disabledRoute,
+      );
+      expect(
+        pageLinkTargetStatus(
+          customCatSectionPage,
+          features: pausedMeetingsFeatures,
+          categories: const [hiddenCat],
+        ),
+        LinkTargetStatus.hidden,
+      );
+      expect(
+        pageLinkTargetStatus(
+          standaloneNavPage,
+          features: pausedMeetingsFeatures,
+          categories: const [hiddenCat],
+        ),
+        LinkTargetStatus.live,
+      );
+
+      final targets = linkTargets(
+        customPages: const [meetingsSectionPage, customCatSectionPage, standaloneNavPage],
+        customCategories: const [hiddenCat],
+        features: pausedMeetingsFeatures,
+      );
+      final byPath = {for (final t in targets) t.path: t.status};
+      expect(byPath['/page/meetings-guide'], LinkTargetStatus.disabledRoute);
+      expect(byPath['/page/retreat-guide'], LinkTargetStatus.hidden);
+      expect(byPath['/page/about-parish'], LinkTargetStatus.live);
+    });
+
+    test('buildAssistantInstruction omits parent-blocked custom pages from topics, details, and link slugs', () {
+      final prompt = buildAssistantInstruction(
+        AssistantPromptData(
+          settings: const ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'أ', addressEn: 'A'),
+          liturgies: const [],
+          seasons: const [],
+          meetings: const [],
+          activities: const [],
+          facilities: const [],
+          now: CairoTime.at(2027, 4, 15, 12),
+          features: pausedMeetingsFeatures,
+          categories: const [hiddenCat],
+          pages: const [meetingsSectionPage, customCatSectionPage, standaloneNavPage],
+          alerts: const [
+            Alert(
+              id: 'a-blocked',
+              titleAr: 'تنبيه الاجتماع',
+              titleEn: 'Meeting Alert',
+              bodyAr: 'تفاصيل',
+              link: '/page/meetings-guide',
+              active: true,
+            ),
+            Alert(
+              id: 'a-open',
+              titleAr: 'تنبيه النبذة',
+              titleEn: 'About Alert',
+              bodyAr: 'تفاصيل',
+              link: '/page/about-parish',
+              active: true,
+            ),
+          ],
+        ),
+      );
+
+      expect(prompt, contains('about-parish'));
+      expect(prompt, contains(standaloneNavPage.titleAr));
+      expect(prompt, isNot(contains('meetings-guide')));
+      expect(prompt, isNot(contains(meetingsSectionPage.titleAr)));
+      expect(prompt, isNot(contains('retreat-guide')));
+      expect(prompt, isNot(contains(customCatSectionPage.titleAr)));
     });
   });
 }

@@ -245,5 +245,149 @@ void main() {
       expect(find.descendant(of: enabledFinder, matching: find.text('Enabled')), findsOneWidget);
       expect(tester.widget<AdminStateSwitch>(enabledFinder).value, isTrue);
     });
+
+    testWidgets('newer watch snapshot arriving mid-save is not overwritten by slower save completion', (tester) async {
+      final t0 = DateTime.utc(2027, 2, 1, 12, 0, 0);
+      final repo = _DelayedSaveAssistantRepo(
+        initialDocs: {
+          'settings/church': {'assistantEnabled': false, 'updatedAt': t0},
+          'settings/features': {'sections': {'assistant': true}, 'updatedAt': t0},
+        },
+        initialUpdatedAt: t0,
+      );
+      addTearDown(repo.dispose);
+
+      await tester.pumpWidget(
+        adminTestApp(
+          Scaffold(body: AssistantSwitches(repo: repo, appCheckActive: true)),
+          locale: const Locale('en'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tap switch false -> true, holding saveDocFresh in flight.
+      final completer = Completer<DateTime?>();
+      repo.nextSaveCompleter = completer;
+      await tester.tap(
+        find.descendant(of: find.byKey(const Key('assistantEnabledSwitch')), matching: find.byType(Switch)),
+      );
+      await tester.pump();
+
+      // Concurrent newer snapshot arrives on the watch stream before saveDocFresh finishes.
+      final newerTime = t0.add(const Duration(seconds: 10));
+      repo.pushDoc(
+        'settings/church',
+        AdminDoc('church', {'assistantEnabled': false, 'updatedAt': newerTime}),
+      );
+      await tester.pumpAndSettle();
+
+      // In-flight save resolves with an older timestamp: must NOT overwrite the newer watch state.
+      completer.complete(t0.add(const Duration(seconds: 5)));
+      await tester.pumpAndSettle();
+
+      final enabledFinder = find.byKey(const Key('assistantEnabledSwitch'));
+      expect(find.descendant(of: enabledFinder, matching: find.text('Off')), findsOneWidget);
+      expect(tester.widget<AdminStateSwitch>(enabledFinder).value, isFalse);
+    });
+
+    testWidgets('lagging watch stream without echo still adopts nextUpdatedAt from saveDocFresh', (tester) async {
+      final t0 = DateTime.utc(2027, 2, 1, 12, 0, 0);
+      final t1 = t0.add(const Duration(seconds: 5));
+      final repo = _DelayedSaveAssistantRepo(
+        initialDocs: {
+          'settings/church': {'assistantEnabled': false, 'updatedAt': t0},
+          'settings/features': {'sections': {'assistant': true}, 'updatedAt': t0},
+        },
+        initialUpdatedAt: t0,
+      );
+      addTearDown(repo.dispose);
+
+      await tester.pumpWidget(
+        adminTestApp(
+          Scaffold(body: AssistantSwitches(repo: repo, appCheckActive: true)),
+          locale: const Locale('en'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final firstSave = Completer<DateTime?>();
+      repo.nextSaveCompleter = firstSave;
+      await tester.tap(
+        find.descendant(of: find.byKey(const Key('assistantEnabledSwitch')), matching: find.byType(Switch)),
+      );
+      await tester.pump();
+      firstSave.complete(t1);
+      await tester.pumpAndSettle();
+
+      final enabledFinder = find.byKey(const Key('assistantEnabledSwitch'));
+      expect(find.descendant(of: enabledFinder, matching: find.text('Enabled')), findsOneWidget);
+      expect(tester.widget<AdminStateSwitch>(enabledFinder).value, isTrue);
+
+      // Next save should pass t1 as expectedUpdatedAt even though watchDoc never echoed.
+      final secondSave = Completer<DateTime?>();
+      repo.nextSaveCompleter = secondSave;
+      await tester.tap(
+        find.descendant(of: find.byKey(const Key('assistantEnabledSwitch')), matching: find.byType(Switch)),
+      );
+      await tester.pump();
+      expect(repo.lastExpectedUpdatedAt, t1);
+      secondSave.complete(t1.add(const Duration(seconds: 5)));
+      await tester.pumpAndSettle();
+    });
   });
+}
+
+class _DelayedSaveAssistantRepo extends TestAdminBackend {
+  final Map<String, StreamController<AdminDoc?>> _ctrls = {};
+  final DateTime initialUpdatedAt;
+  Completer<DateTime?>? nextSaveCompleter;
+  DateTime? lastExpectedUpdatedAt;
+
+  _DelayedSaveAssistantRepo({
+    super.initialDocs,
+    required this.initialUpdatedAt,
+  });
+
+  @override
+  Stream<AdminDoc?> watchDoc(String path) {
+    final c = _ctrls.putIfAbsent(path, () => StreamController<AdminDoc?>.broadcast());
+    scheduleMicrotask(() {
+      if (!c.isClosed) {
+        final raw = docs[path];
+        c.add(
+          raw == null
+              ? null
+              : AdminDoc(path.split('/').last, {'updatedAt': initialUpdatedAt, ...raw}),
+        );
+      }
+    });
+    return c.stream;
+  }
+
+  void pushDoc(String path, AdminDoc? doc) {
+    if (doc != null) docs[path] = Map<String, dynamic>.from(doc.data);
+    _ctrls[path]?.add(doc);
+  }
+
+  @override
+  Future<DateTime?> saveDocFresh(
+    String path,
+    Map<String, dynamic> data, {
+    required DateTime? expectedUpdatedAt,
+    bool allowCreate = false,
+  }) async {
+    lastExpectedUpdatedAt = expectedUpdatedAt;
+    final pending = nextSaveCompleter;
+    if (pending != null) {
+      nextSaveCompleter = null;
+      return pending.future;
+    }
+    return initialUpdatedAt;
+  }
+
+  void dispose() {
+    for (final c in _ctrls.values) {
+      c.close();
+    }
+  }
 }

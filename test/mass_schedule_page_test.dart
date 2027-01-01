@@ -26,6 +26,78 @@ void main() {
   testWidgets('merges dated and weekly entries on the same Cairo day without duplicating headers or Today badges', _testMixedDatedAndWeeklyDeduplication);
   testWidgets('seasonal tab marks superseded special liturgies not held today, omits reminders, and excludes their hall from parallel lines', _testSeasonalSpecialSuperseded);
   testWidgets('Bug 1: active Kiahk additive season keeps regular weekly schedule and clearly separates/labels both across 320/400/1400 px', _testBug1KiahkAdditiveSeparationAndLabeling);
+  testWidgets('overlapping additive and weekday-shift seasons suppress regularScheduleContinuesHint', (tester) async {
+    final now = CairoTime.at(2027, 4, 14, 10 * 60); // Wednesday
+    final additiveRevival = Season(
+      id: 'revival',
+      key: 'revival_key',
+      nameAr: 'نهضة مسائية',
+      nameEn: 'Evening Revival',
+      startsAt: CairoTime.at(2027, 4, 12),
+      endsAt: CairoTime.at(2027, 4, 18),
+      replacesRegular: false,
+    );
+    final weekdayShiftFast = Season(
+      id: 'ws-fast',
+      key: 'ws_key',
+      nameAr: 'صوم مع تبديل الأربعاء',
+      nameEn: 'Wednesday Shift Fast',
+      startsAt: CairoTime.at(2027, 4, 12),
+      endsAt: CairoTime.at(2027, 4, 18),
+      replacesRegular: false,
+      replaceWeekdays: const [3],
+    );
+    const revivalService = Liturgy(
+      id: 'rev-vespers',
+      type: 'vespers',
+      nameAr: 'عشية النهضة',
+      nameEn: 'Revival Vespers',
+      seasonKey: 'revival_key',
+      weekday: 3,
+      start: '19:00',
+      end: '20:30',
+    );
+    const shiftWed = Liturgy(
+      id: 'shift-wed',
+      type: 'mass',
+      nameAr: 'قداس الأربعاء الموسمي',
+      nameEn: 'Seasonal Wednesday Mass',
+      seasonKey: 'ws_key',
+      weekday: 3,
+      start: '12:00',
+      end: '14:00',
+    );
+    const regSun = Liturgy(
+      id: 'reg-sun',
+      type: 'mass',
+      nameAr: 'قداس الأحد المعتاد',
+      nameEn: 'Regular Sunday Mass',
+      weekday: 7,
+      start: '07:00',
+      end: '09:00',
+    );
+    const regWed = Liturgy(
+      id: 'reg-wed',
+      type: 'mass',
+      nameAr: 'قداس الأربعاء المعتاد',
+      nameEn: 'Regular Wednesday Mass',
+      weekday: 3,
+      start: '07:00',
+      end: '09:00',
+    );
+    await _pumpPage(
+      tester,
+      liturgies: const [revivalService, shiftWed, regSun, regWed],
+      seasons: [additiveRevival, weekdayShiftFast],
+      now: now,
+    );
+    if (find.byKey(const Key('seasonModeWeeklyLink')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const Key('seasonModeWeeklyLink')));
+      await tester.pumpAndSettle();
+    }
+    expect(find.byKey(const Key('regularScheduleContinuesHint')), findsNothing);
+    expect(find.text('Regular Sunday Mass'), findsOneWidget);
+  });
 }
 
 Future<void> _pumpPage(

@@ -3976,11 +3976,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               if (!isSoftDeleted(p.data)) CustomPage.fromMap(p.id, p.data),
           ]
         : const <CustomPage>[];
+    final effectiveFeatures = _effectiveFeatures;
     final previewContent = needsLinks
         ? CustomContentIndex.build(
-            categories: activeCategories,
+            categories: catsOk ? activeCategories : null,
             entries: activeEntries,
             pages: activePages,
+            features: effectiveFeatures,
             now: nowUtc,
           )
         : null;
@@ -3989,8 +3991,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final computedTargets = needsLinks
         ? linkTargets(
             customPages: activePages,
-            customCategories: activeCategories,
-            features: _features,
+            customCategories: catsOk ? activeCategories : null,
+            features: effectiveFeatures,
             now: nowUtc,
             publicCategorySlugs: previewCategorySlugs,
           )

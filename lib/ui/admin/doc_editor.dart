@@ -900,9 +900,12 @@ class DocEditorState extends State<DocEditor> {
     if (_dirty) _flushDraftNow();
   }
 
+  FeatureSettings? _openedEffectiveFeatures;
+
   void _bindFeaturesWatch() {
     _featuresSub?.cancel();
     _liveFeatures = widget.features;
+    _openedEffectiveFeatures = widget.features.effectiveAt(_wsNow());
     _featuresEventSeq++;
     _syncPresetBoundaryTimer();
     final repo = widget.repo;
@@ -1135,6 +1138,7 @@ class DocEditorState extends State<DocEditor> {
       _bindFeaturesWatch();
     } else if (widget.repo == null && oldWidget.features != widget.features) {
       _liveFeatures = widget.features;
+      _openedEffectiveFeatures = widget.features.effectiveAt(_wsNow());
       _syncPresetBoundaryTimer();
     } else if (oldWidget.now != widget.now) {
       _syncPresetBoundaryTimer();
@@ -4555,18 +4559,27 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  static bool _sameEffectiveRouteFlags(FeatureSettings a, FeatureSettings b) {
+    for (final s in Sections.all) {
+      if (a.enabled(s) != b.enabled(s)) return false;
+    }
+    return a.aboutMilestones == b.aboutMilestones && a.pushSettings.enabled == b.pushSettings.enabled;
+  }
+
   LinkTargetStatus _resolveLinkTargetStatus(String path) {
+    final effective = _effectiveFeatures;
+    final openedEffective = _openedEffectiveFeatures ?? widget.features.effectiveAt(_wsNow());
+    final sectionsChanged = !_sameEffectiveRouteFlags(effective, openedEffective);
     final explicit = widget.linkTargetStatuses[path];
     if (explicit != null) {
-      if (explicit == LinkTargetStatus.live && !_liveFeatures.routeEnabled(path)) {
+      if (explicit == LinkTargetStatus.live && !effective.routeEnabled(path)) {
         return LinkTargetStatus.disabledRoute;
       }
-      if (!identical(_liveFeatures, widget.features) &&
+      if (sectionsChanged &&
           explicit == LinkTargetStatus.disabledRoute &&
-          _liveFeatures.routeEnabled(path)) {
-        if (path.startsWith('/page/') && widget.previewPageSlugs != null) {
-          final slug = path.substring('/page/'.length);
-          return widget.previewPageSlugs!.contains(slug) ? LinkTargetStatus.live : LinkTargetStatus.hidden;
+          effective.routeEnabled(path)) {
+        if (path.startsWith('/page/')) {
+          return LinkTargetStatus.live;
         }
         if (path.startsWith('/section/') && widget.previewCategorySlugs != null) {
           final slug = path.substring('/section/'.length);
@@ -4576,7 +4589,7 @@ class DocEditorState extends State<DocEditor> {
       }
       return explicit;
     }
-    if (!_liveFeatures.routeEnabled(path)) return LinkTargetStatus.disabledRoute;
+    if (!effective.routeEnabled(path)) return LinkTargetStatus.disabledRoute;
     if (path.startsWith('/page/') && widget.previewPageSlugs != null) {
       final slug = path.substring('/page/'.length);
       if (!widget.previewPageSlugs!.contains(slug)) return LinkTargetStatus.hidden;
@@ -4647,14 +4660,15 @@ class DocEditorState extends State<DocEditor> {
         LinkTargetStatus.disabledRoute => (messageKey: 'linkWarnDisabledRoute', isAlert: true),
       };
     }
+    final effective = _effectiveFeatures;
     final resolved = resolvePublicLink(
       norm,
-      features: _liveFeatures,
+      features: effective,
       pageSlugs: widget.previewPageSlugs,
       categorySlugs: widget.previewCategorySlugs,
     );
     if (resolved != null) return null;
-    if (!_liveFeatures.routeEnabled(path)) {
+    if (!effective.routeEnabled(path)) {
       return (messageKey: 'linkWarnDisabledRoute', isAlert: true);
     }
     if (path.startsWith('/page/')) {

@@ -10,6 +10,7 @@ import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/rules.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/domain/site_search.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
@@ -1487,6 +1488,179 @@ void _registerDeepLinkAndChurchInfoTests() {
       ).expand((g) => g.items).map((r) => r.id).toList();
 
       expect(ids, isNot(contains('reg-sun')));
+    });
+
+    test('unbounded weekday-shift season with only a dated prayer does not suppress regular weekly liturgy', () {
+      final now = CairoTime.at(2027, 3, 10, 10 * 60); // Wednesday
+      const season = Season(
+        id: 'unbounded-ws',
+        key: 'ws_key',
+        nameAr: 'صوم خاص',
+        nameEn: 'Special Fast',
+        active: true,
+        replacesRegular: false,
+        replaceWeekdays: [3],
+      );
+      final datedPast = Liturgy(
+        id: 'ws-past',
+        type: 'mass',
+        nameAr: 'قداس خاص سابق',
+        nameEn: 'Past Special Mass',
+        seasonKey: 'ws_key',
+        date: CairoTime.at(2027, 3, 3), // Past Wednesday
+        start: '08:00',
+        end: '10:00',
+      );
+      const regWed = Liturgy(
+        id: 'reg-wed',
+        type: 'mass',
+        nameAr: 'قداس الأربعاء المعتاد',
+        nameEn: 'Regular Wednesday Mass',
+        weekday: 3,
+        start: '07:00',
+        end: '09:00',
+      );
+
+      final ids = searchSite(
+        'قداس',
+        SiteSearchInput(now: now, seasons: const [season], liturgies: [regWed, datedPast]),
+      ).expand((g) => g.items).map((r) => r.id).toList();
+
+      expect(ids, contains('reg-wed'));
+    });
+
+    test('ended-today season is labeled ended rather than upcoming in search results', () {
+      final now = CairoTime.at(2027, 4, 28, 16 * 60);
+      final endedToday = Season(
+        id: 'ended-today',
+        key: 'ended_key',
+        nameAr: 'موسم ينتهي اليوم',
+        nameEn: 'Season Ending Today',
+        startsAt: CairoTime.at(2027, 4, 27, 0),
+        endsAt: CairoTime.at(2027, 4, 28, 12 * 60),
+        active: true,
+        announceUpcoming: true,
+      );
+      final todayPrayer = Liturgy(
+        id: 'ended-prayer',
+        type: 'mass',
+        nameAr: 'قداس الصباح',
+        nameEn: 'Morning Ended Prayer',
+        seasonKey: 'ended_key',
+        date: CairoTime.at(2027, 4, 28),
+        start: '08:00',
+        end: '10:00',
+      );
+
+      final hits = searchSite(
+        'Ended',
+        SiteSearchInput(now: now, seasons: [endedToday], liturgies: [todayPrayer]),
+      ).expand((g) => g.items).toList();
+
+      final seasonHit = hits.firstWhere((r) => r.id == 'season-ended-today');
+      final prayerHit = hits.firstWhere((r) => r.id == 'ended-prayer');
+      expect(seasonHit.subtitleEn, contains('Ended season'));
+      expect(seasonHit.subtitleAr, contains('موسم انتهى'));
+      expect(seasonHit.subtitleEn, isNot(contains('Upcoming season')));
+      expect(prayerHit.subtitleEn, contains('Ended season'));
+      expect(prayerHit.subtitleEn, isNot(contains('Upcoming season')));
+    });
+
+    test('active undated season claims shared liturgy ID before an earlier-listed future season', () {
+      final now = CairoTime.at(2027, 5, 10, 10 * 60);
+      final upcoming = Season(
+        id: 's-future',
+        key: 'shared_key',
+        nameAr: 'نهضة قادمة',
+        nameEn: 'Future Revival',
+        startsAt: CairoTime.at(2027, 5, 20, 0),
+        endsAt: CairoTime.at(2027, 5, 25, 0),
+        active: true,
+        announceUpcoming: true,
+      );
+      const activeUndated = Season(
+        id: 's-active',
+        key: 'shared_key',
+        nameAr: 'نهضة حالية',
+        nameEn: 'Current Revival',
+        active: true,
+      );
+      const sharedPrayer = Liturgy(
+        id: 'shared-liturgy',
+        type: 'praise',
+        nameAr: 'تسبحة مشتركة',
+        nameEn: 'Shared Praise Service',
+        seasonKey: 'shared_key',
+        weekday: 1, // Monday (2027-05-10 is Monday)
+        start: '18:00',
+        end: '20:00',
+      );
+
+      final hits = searchSite(
+        'Shared Praise',
+        SiteSearchInput(now: now, seasons: [upcoming, activeUndated], liturgies: const [sharedPrayer]),
+      ).expand((g) => g.items).toList();
+
+      final hit = hits.singleWhere((r) => r.id == 'shared-liturgy');
+      expect(hit.subtitleEn, contains('Active season'));
+      expect(hit.subtitleEn, isNot(contains('Upcoming season')));
+    });
+
+    test('parent-blocked section custom page and preset-paused custom targets are excluded from search', () {
+      final now = DateTime.utc(2027, 4, 15, 10);
+      final presetFeatures = FeatureSettings(
+        seasonPreset: SeasonPreset(
+          seasonId: 'hw',
+          seasonKey: 'holy_week',
+          appliedAt: DateTime.utc(2027, 4, 10),
+          startsAt: DateTime.utc(2027, 4, 14),
+          endsAt: DateTime.utc(2027, 4, 20),
+          options: const [PresetOption.hideMeetings],
+          isStaged: true,
+        ),
+      );
+      const hiddenParentPage = CustomPage(
+        id: 'pg-meetings',
+        slug: 'meetings-guide',
+        titleAr: 'دليل الاجتماعات المخفي',
+        titleEn: 'Meetings Hidden Guide',
+        placement: PagePlacements.section,
+        categoryId: BuiltInSections.meetings,
+      );
+      const visibleStandAlonePage = CustomPage(
+        id: 'pg-open',
+        slug: 'open-guide',
+        titleAr: 'دليل مفتوح',
+        titleEn: 'Open Standalone Guide',
+        placement: PagePlacements.link,
+      );
+      const hiddenCatPage = CustomPage(
+        id: 'pg-cat-hidden',
+        slug: 'cat-hidden-guide',
+        titleAr: 'دليل قسم مخفي',
+        titleEn: 'Hidden Category Guide',
+        placement: PagePlacements.section,
+        categoryId: 'cat-off',
+      );
+      const hiddenCat = CustomCategory(
+        id: 'cat-off',
+        slug: 'hidden-cat',
+        nameAr: 'قسم متوقف',
+        nameEn: 'Hidden Cat',
+        visible: false,
+      );
+
+      final hits = searchSite(
+        'Guide',
+        SiteSearchInput(
+          now: now,
+          features: presetFeatures,
+          categories: const [hiddenCat],
+          pages: const [hiddenParentPage, visibleStandAlonePage, hiddenCatPage],
+        ),
+      ).expand((g) => g.items).map((r) => r.id).toList();
+
+      expect(hits, ['pg-open']);
     });
   });
 }

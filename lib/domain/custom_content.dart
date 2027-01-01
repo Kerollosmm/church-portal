@@ -208,7 +208,7 @@ bool _customTargetExists(
 }) {
   if (path.startsWith('/page/')) {
     final slug = path.substring('/page/'.length);
-    if (pageSlugs != null) return pageSlugs.contains(slug);
+    if (pageSlugs != null && !pageSlugs.contains(slug)) return false;
     if (pages == null) return true;
     for (final p in pages) {
       if (p.slug == slug) {
@@ -1241,12 +1241,20 @@ class CustomContentIndex {
   });
 
   factory CustomContentIndex.build({
-    Iterable<CustomCategory> categories = const [],
+    Iterable<CustomCategory>? categories = const [],
     Iterable<CategoryEntry> entries = const [],
     Iterable<CustomPage> pages = const [],
+    FeatureSettings? features,
     DateTime? now,
   }) {
-    final pubPages = publicPages(pages, now: now);
+    final pubCats = categories == null ? null : publicCategories(categories);
+    final rawPubPages = publicPages(pages, now: now);
+    final pubPages = features == null
+        ? rawPubPages
+        : [
+            for (final p in rawPubPages)
+              if (isPageParentVisible(p, features: features, categories: pubCats)) p,
+          ];
     final pageSlugs = <String>{for (final p in pubPages) p.slug};
 
     final sectionPagesBuckets = <String, List<CustomPage>>{};
@@ -1279,11 +1287,12 @@ class CustomContentIndex {
       entriesMap[b.key] = List<CategoryEntry>.unmodifiable([for (final item in list) item.$2]);
     }
 
-    final pubCats = publicCategories(categories);
-    final nonEmpty = <CustomCategory>[
-      for (final c in pubCats)
-        if ((entriesMap[c.id]?.isNotEmpty ?? false) || (sectionPagesMap[c.id]?.isNotEmpty ?? false)) c,
-    ];
+    final nonEmpty = pubCats == null
+        ? const <CustomCategory>[]
+        : <CustomCategory>[
+            for (final c in pubCats)
+              if ((entriesMap[c.id]?.isNotEmpty ?? false) || (sectionPagesMap[c.id]?.isNotEmpty ?? false)) c,
+          ];
     final catSlugs = <String>{for (final c in nonEmpty) c.slug};
 
     return CustomContentIndex._(
@@ -1372,9 +1381,12 @@ const builtInLinkTargets = [
 ];
 
 /// Classifies public availability of a [CustomPage] at [now] under [features].
+/// Classifies public availability of a [CustomPage] under optional [features],
+/// [categories], and clock [now].
 LinkTargetStatus pageLinkTargetStatus(
   CustomPage page, {
   FeatureSettings? features,
+  Iterable<CustomCategory>? categories,
   DateTime? now,
 }) {
   if (!page.visible) return LinkTargetStatus.hidden;
@@ -1384,6 +1396,24 @@ LinkTargetStatus pageLinkTargetStatus(
   }
   if (features != null && !features.routeEnabled(customPagePath(page.slug))) {
     return LinkTargetStatus.disabledRoute;
+  }
+  if (page.effectivePlacement == PagePlacements.section) {
+    final cid = page.categoryId.trim();
+    if (cid.isNotEmpty) {
+      final builtInPath = BuiltInSections.pathFor(cid);
+      if (builtInPath != null) {
+        if (features != null && !features.routeEnabled(builtInPath)) {
+          return LinkTargetStatus.disabledRoute;
+        }
+      } else {
+        if (features != null && !features.enabled(Sections.customSections)) {
+          return LinkTargetStatus.disabledRoute;
+        }
+        if (categories != null && !publicCategories(categories).any((c) => c.id == cid)) {
+          return LinkTargetStatus.hidden;
+        }
+      }
+    }
   }
   return LinkTargetStatus.live;
 }
@@ -1430,7 +1460,12 @@ List<LinkTarget> linkTargets({
           customPagePath(p.slug),
           p.titleAr,
           p.titleEn,
-          status: pageLinkTargetStatus(p, features: features, now: now),
+          status: pageLinkTargetStatus(
+            p,
+            features: features,
+            categories: customCategories,
+            now: now,
+          ),
         ));
       }
     }

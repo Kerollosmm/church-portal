@@ -64,8 +64,25 @@ class AssistantPromptData {
 
 typedef _PublicSlugs = ({Set<String> pages, Set<String> categories});
 
-_PublicSlugs _publicSlugs(List<CustomPage> pages, List<CustomCategory> categories, DateTime now) => (
-      pages: {for (final p in publicPages(pages, now: now)) p.slug},
+List<CustomPage> _visibleCustomPages(
+  List<CustomPage> pages,
+  FeatureSettings features,
+  List<CustomCategory> categories,
+  DateTime now,
+) =>
+    [
+      for (final p in publicPages(pages, now: now))
+        if (isPageParentVisible(p, features: features, categories: categories)) p,
+    ];
+
+_PublicSlugs _publicSlugs(
+  List<CustomPage> pages,
+  List<CustomCategory> categories,
+  FeatureSettings features,
+  DateTime now,
+) =>
+    (
+      pages: {for (final p in _visibleCustomPages(pages, features, categories, now)) p.slug},
       categories: {for (final c in publicCategories(categories)) c.slug},
     );
 
@@ -148,7 +165,7 @@ String buildAssistantInstruction(AssistantPromptData data) {
           synaxarium: data.synaxarium,
         );
   final cairoNow = CairoTime.fromInstant(resolved.now);
-  final slugs = _publicSlugs(resolved.pages, resolved.categories, resolved.now);
+  final slugs = _publicSlugs(resolved.pages, resolved.categories, resolved.features, resolved.now);
   final b = StringBuffer();
   _appendScopeAndTopics(b, resolved);
   _appendGroundingRules(b, resolved, cairoNow);
@@ -240,7 +257,7 @@ void _appendCustomCategoryTopics(StringBuffer b, AssistantPromptData d) {
 void _appendCustomPageTopics(StringBuffer b, AssistantPromptData d) {
   // P2-29: visible custom pages appear as allowed topics while switched on.
   if (!d.features.enabled(Sections.customPages)) return;
-  for (final p in publicPages(d.pages, now: d.now).take(_maxCustomPages)) {
+  for (final p in _visibleCustomPages(d.pages, d.features, d.categories, d.now).take(_maxCustomPages)) {
     b.writeln('- ${_bi(p.titleAr.trim(), p.titleEn.trim())}');
   }
 }
@@ -938,7 +955,7 @@ void _customContent(
     }
   }
   if (f.enabled(Sections.customPages)) {
-    for (final p in publicPages(pages, now: now).take(_maxCustomPages)) {
+    for (final p in _visibleCustomPages(pages, f, categories, now).take(_maxCustomPages)) {
       _appendCustomPage(b, p, f, slugs);
     }
   }

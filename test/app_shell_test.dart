@@ -661,6 +661,34 @@ void main() {
       }
     });
 
+    testWidgets('navigation right after onOpened before popup first frame dismisses popup cleanly', (tester) async {
+      tester.view.physicalSize = const Size(1100, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final handle = tester.ensureSemantics();
+      try {
+        final router = buildRouter();
+        addTearDown(router.dispose);
+        await tester.pumpWidget(wrapRouter(router));
+        await tester.pumpAndSettle();
+
+        final moreBtn = find.byKey(const Key('moreMenuButton'));
+        expect(moreBtn, findsOneWidget);
+
+        // Open menu (runs itemBuilder + onOpened) and navigate before pumping the popup's first frame.
+        await tester.tap(moreBtn);
+        router.go('/church-education');
+        await tester.pumpAndSettle();
+
+        expect(find.text('EducationScreen'), findsOneWidget);
+        expect(find.byType(PopupMenuItem<String>), findsNothing);
+        expect(tester.getSemantics(moreBtn).flagsCollection.isExpanded, Tristate.isFalse);
+      } finally {
+        handle.dispose();
+      }
+    });
+
     testWidgets('mobile endDrawer closes automatically when route changes externally', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;

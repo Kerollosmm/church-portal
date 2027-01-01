@@ -509,7 +509,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       now: now,
       index: scheduleIndex,
     );
-    final hasAdditiveActive = activeNow.any((s) => !s.replacesRegular && classifySeasonMode(s) == SeasonMode.additive);
+    final combinedMode = classifyActiveSeasonsMode(activeNow);
     final showWeekday = _tab == ScheduleTab.all || _tab == ScheduleTab.other;
     // Regular services a season supersedes today: the same function as the
     // home card, so the tab marks them «لا يُقام اليوم» (ADR-050).
@@ -603,7 +603,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         )
       else
         const SizedBox(height: 14),
-      if (revivals.isNotEmpty && hasAdditiveActive)
+      if (revivals.isNotEmpty && combinedMode == SeasonMode.additive)
         Padding(
           key: const Key('regularScheduleContinuesHint'),
           padding: const EdgeInsets.only(bottom: Space.m),
