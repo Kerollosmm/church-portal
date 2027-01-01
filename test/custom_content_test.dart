@@ -412,9 +412,79 @@ void main() {
         categories: [(slug: 'youth-trips', titleAr: 'رحلات', titleEn: 'Trips')],
       );
       expect(t.first.path, '/page/donate');
+      expect(t.first.status, LinkTargetStatus.live);
       expect(t[1].path, '/section/youth-trips');
+      expect(t[1].status, LinkTargetStatus.live);
       expect(t.map((x) => x.path), containsAll(['/', '/mass-schedule', '/contact']));
       expect(t.where((x) => x.path.contains('Bad')), isEmpty);
+    });
+
+    test('link targets classify live, hidden, scheduled, expired, emptySection, and disabledRoute statuses', () {
+      final now = DateTime.utc(2026, 12, 16, 12);
+      final features = FeatureSettings.fromMap({
+        'sections': {Sections.schedule: false},
+      });
+      final targets = linkTargets(
+        customPages: [
+          CustomPage(id: 'p1', slug: 'live-p', titleAr: 'صفحة نشطة', visible: true),
+          CustomPage(id: 'p2', slug: 'hidden-p', titleAr: 'صفحة مخفية', visible: false),
+          CustomPage(
+            id: 'p3',
+            slug: 'sched-p',
+            titleAr: 'صفحة مجدولة',
+            visible: true,
+            startsAt: now.add(const Duration(hours: 2)),
+          ),
+          CustomPage(
+            id: 'p4',
+            slug: 'exp-p',
+            titleAr: 'صفحة منتهية',
+            visible: true,
+            endsAt: now.subtract(const Duration(minutes: 5)),
+          ),
+        ],
+        customCategories: const [
+          CustomCategory(id: 'c1', slug: 'live-cat', nameAr: 'قسم نشط', visible: true),
+          CustomCategory(id: 'c2', slug: 'hidden-cat', nameAr: 'قسم مخفي', visible: false),
+          CustomCategory(id: 'c3', slug: 'empty-cat', nameAr: 'قسم فارغ', visible: true),
+        ],
+        features: features,
+        now: now,
+        publicCategorySlugs: const {'live-cat'},
+      );
+      final byPath = {for (final t in targets) t.path: t.status};
+      expect(byPath['/page/live-p'], LinkTargetStatus.live);
+      expect(byPath['/page/hidden-p'], LinkTargetStatus.hidden);
+      expect(byPath['/page/sched-p'], LinkTargetStatus.scheduled);
+      expect(byPath['/page/exp-p'], LinkTargetStatus.expired);
+      expect(byPath['/section/live-cat'], LinkTargetStatus.live);
+      expect(byPath['/section/hidden-cat'], LinkTargetStatus.hidden);
+      expect(byPath['/section/empty-cat'], LinkTargetStatus.emptySection);
+      expect(byPath['/mass-schedule'], LinkTargetStatus.disabledRoute);
+      expect(byPath['/contact'], LinkTargetStatus.live);
+
+      // Partial-failure safety: null publicCategorySlugs must not flag visible categories as emptySection.
+      final partial = linkTargets(
+        customCategories: const [
+          CustomCategory(id: 'c3', slug: 'empty-cat', nameAr: 'قسم فارغ', visible: true),
+        ],
+        features: features,
+        publicCategorySlugs: null,
+      );
+      expect(partial.firstWhere((t) => t.path == '/section/empty-cat').status, LinkTargetStatus.live);
+
+      // When customPages section is off globally, visible in-schedule pages classify as disabledRoute.
+      final pagesOff = FeatureSettings.fromMap({
+        'sections': {Sections.customPages: false},
+      });
+      final offTargets = linkTargets(
+        customPages: [
+          CustomPage(id: 'p1', slug: 'live-p', titleAr: 'صفحة نشطة', visible: true),
+        ],
+        features: pagesOff,
+        now: now,
+      );
+      expect(offTargets.firstWhere((t) => t.path == '/page/live-p').status, LinkTargetStatus.disabledRoute);
     });
 
     test('admin validators: slug, image blocks, blocks saved on their own write', () {

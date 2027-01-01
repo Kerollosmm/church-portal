@@ -3903,8 +3903,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final pages = needsPages
         ? (cachedPages ?? await _read('pages', onError: () => pagesOk = false))
         : const <AdminDoc>[];
-    var entriesOk = editDef.name == 'pages' || (editDef.name == 'entries' && (editDef.name != def.name || cappedActive));
-    final entries = entriesOk ? await _read('entries', onError: () => entriesOk = false) : const <AdminDoc>[];
+    final reuseEntries = def.name == 'entries' && editDef.name == 'entries' && !cappedActive;
+    final needsEntries = needsLinks || editDef.name == 'pages' || (editDef.name == 'entries' && !reuseEntries);
+    var entriesOk = reuseEntries || needsEntries;
+    final entries = reuseEntries
+        ? _lastDocs
+        : (needsEntries ? await _read('entries', onError: () => entriesOk = false) : const <AdminDoc>[]);
     final seasonDocs = editDef.name == 'liturgies' ? await _read('seasons') : const <AdminDoc>[];
     final liturgyDocs = editDef.name == 'seasons' ? await _read('liturgies') : const <AdminDoc>[];
     final List<AdminDoc> rawEditDocs = (editDef.name == def.name && !cappedActive)
@@ -3953,40 +3957,50 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         if (!isSoftDeleted(c.data) || c.id == currentCatId)
           (c.id, name(c, 'nameAr', 'nameEn')),
     ];
-    final previewContent = editDef.name == 'pages'
+    final nowUtc = _now().toUtc();
+    final activeCategories = needsLinks
+        ? [
+            for (final c in cats)
+              if (!isSoftDeleted(c.data)) CustomCategory.fromMap(c.id, c.data),
+          ]
+        : const <CustomCategory>[];
+    final activeEntries = needsLinks
+        ? [
+            for (final e in entries)
+              if (!isSoftDeleted(e.data)) CategoryEntry.fromMap(e.id, e.data),
+          ]
+        : const <CategoryEntry>[];
+    final activePages = needsLinks
+        ? [
+            for (final p in pages)
+              if (!isSoftDeleted(p.data)) CustomPage.fromMap(p.id, p.data),
+          ]
+        : const <CustomPage>[];
+    final previewContent = needsLinks
         ? CustomContentIndex.build(
-            categories: [
-              for (final c in cats)
-                if (!isSoftDeleted(c.data)) CustomCategory.fromMap(c.id, c.data),
-            ],
-            entries: [
-              for (final e in entries)
-                if (!isSoftDeleted(e.data)) CategoryEntry.fromMap(e.id, e.data),
-            ],
-            pages: [
-              for (final p in pages)
-                if (!isSoftDeleted(p.data)) CustomPage.fromMap(p.id, p.data),
-            ],
-            now: _now().toUtc(),
+            categories: activeCategories,
+            entries: activeEntries,
+            pages: activePages,
+            now: nowUtc,
           )
         : null;
     final previewPageSlugs = pagesOk ? previewContent?.publicPageSlugs : null;
     final previewCategorySlugs = (catsOk && entriesOk && pagesOk) ? previewContent?.publicCategorySlugs : null;
+    final computedTargets = needsLinks
+        ? linkTargets(
+            customPages: activePages,
+            customCategories: activeCategories,
+            features: _features,
+            now: nowUtc,
+            publicCategorySlugs: previewCategorySlugs,
+          )
+        : const <LinkTarget>[];
     final targets = [
-      for (final t in linkTargets(
-        pages: [
-          for (final p in pages)
-            if (!isSoftDeleted(p.data))
-              (slug: '${p.data['slug'] ?? ''}', titleAr: name(p, 'titleAr', 'titleEn'), titleEn: name(p, 'titleAr', 'titleEn')),
-        ],
-        categories: [
-          for (final c in cats)
-            if (!isSoftDeleted(c.data))
-              (slug: '${c.data['slug'] ?? ''}', titleAr: name(c, 'nameAr', 'nameEn'), titleEn: name(c, 'nameAr', 'nameEn')),
-        ],
-      ))
-        (t.path, context.pick(t.labelAr, t.labelEn)),
+      for (final t in computedTargets) (t.path, context.pick(t.labelAr, t.labelEn)),
     ];
+    final linkTargetStatuses = <String, LinkTargetStatus>{
+      for (final t in computedTargets) t.path: t.status,
+    };
     final taken = (editDef.name == 'pages' || editDef.name == 'categories')
         ? collectTakenSlugs(
             rawEditDocs,
@@ -4043,6 +4057,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             programOpts.audiences, ['${d?.data['audience'] ?? ''}'], programOpts.audience)),
       },
       linkTargets: needsLinks ? targets : const [],
+      linkTargetStatuses: needsLinks ? linkTargetStatuses : const {},
       takenSlugs: taken,
       existingDocs: [
         for (final x in rawEditDocs)
@@ -4067,6 +4082,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     Map<String, Object?> extraDefaults = const {},
     Map<String, List<(String, String)>> dynamicChoices = const {},
     List<(String, String)> linkTargets = const [],
+    Map<String, LinkTargetStatus> linkTargetStatuses = const {},
     Set<String> takenSlugs = const {},
     List<AdminDoc> existingDocs = const [],
     List<Season> seasons = const [],
@@ -4132,6 +4148,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         media: repo.media,
         dynamicChoices: dynamicChoices,
         linkTargets: linkTargets,
+        linkTargetStatuses: linkTargetStatuses,
         takenSlugs: takenSlugs,
         existingDocs: existingDocs,
         seasons: seasons,

@@ -857,6 +857,39 @@ const Map<String, List<String>> adminStrings = {
   'linkPick': ['اختيار صفحة…', 'Pick a page…'],
   'linkPickTitle': ['اختر وجهة الرابط', 'Choose where the link goes'],
   'hiddenTag': ['(مخفي)', '(hidden)'],
+  'linkStatusHidden': ['مخفي', 'Hidden'],
+  'linkStatusScheduled': ['مجدول', 'Scheduled'],
+  'linkStatusExpired': ['منتهي', 'Expired'],
+  'linkStatusEmptySection': ['قسم فارغ', 'Empty section'],
+  'linkStatusDisabledRoute': ['معطّل', 'Disabled'],
+  'linkWarnHidden': [
+    'هذا الرابط يشير إلى صفحة أو قسم مخفي حاليًا — لن يظهر للزوار حتى يُنشر، ويمكنك الحفظ الآن.',
+    'This link points to a hidden page or section — visitors will not see it until published, and you can still save now.',
+  ],
+  'linkWarnScheduled': [
+    'هذا الرابط يشير إلى صفحة مجدولة لم يحن موعد نشرها بعد — لن يظهر للزوار حتى تبدأ، ويمكنك الحفظ الآن.',
+    'This link points to a scheduled page that has not started yet — visitors will not see it until it starts, and you can still save now.',
+  ],
+  'linkWarnExpired': [
+    'هذا الرابط يشير إلى صفحة انتهى موعد عرضها — لن يظهر للزوار حاليًا، ويمكنك الحفظ أو تعديل الرابط.',
+    'This link points to an expired page — visitors will not see it right now, and you can still save or update the link.',
+  ],
+  'linkWarnEmptySection': [
+    'هذا القسم فارغ حاليًا ولا يحتوي على عناصر منشورة — لن يظهر الرابط للزوار حتى يُضاف محتوى للقسم.',
+    'This section is currently empty — visitors will not see the link until published content is added to it.',
+  ],
+  'linkWarnDisabledRoute': [
+    'هذا القسم متوقف حاليًا من إعدادات الموقع — لن يظهر الرابط للزوار حتى يُفعّل.',
+    'This route is currently turned off in site settings — visitors will not see the link until it is enabled.',
+  ],
+  'linkWarnMissingPage': [
+    'لا توجد صفحة منشورة بهذا الرابط حاليًا — لن يظهر للزوار حتى تُنشأ الصفحة وتُنشر.',
+    'No published page matches this link right now — visitors will not see it until the page is created and published.',
+  ],
+  'linkWarnMissingSection': [
+    'لا يوجد قسم منشور بهذا الرابط حاليًا — لن يظهر للزوار حتى يُنشأ القسم ويُضاف إليه محتوى.',
+    'No published section matches this link right now — visitors will not see it until the section is created with content.',
+  ],
   'contactCatsHint': [
     'أنواع الرسائل التي يختار منها الزائر في نموذج المراسلة. «السلوك» يحدد الحقول: حجز القاعة يطلب نوع المناسبة والتاريخ والموبايل، والشكاوى والاقتراحات يمكن إرسالها دون اسم إذا سمحت بذلك.',
     'The message types visitors choose from on the contact form. "Behaviour" sets the fields: a hall booking asks for the occasion, date and mobile; complaints and suggestions can be sent anonymously if you allow it.'

@@ -1335,11 +1335,28 @@ List<CustomCategory> publicNonEmptyCategories(
       now: now,
     ).nonEmptyCategories;
 
+/// Public availability status of a [LinkTarget] for admin picker badges and
+/// inline URL warnings.
+enum LinkTargetStatus {
+  live,
+  hidden,
+  scheduled,
+  expired,
+  emptySection,
+  disabledRoute,
+}
+
 /// A link button target an admin can pick (notices' "Learn more", page
 /// buttons): an in-app path or an external URL.
 class LinkTarget {
   final String path, labelAr, labelEn;
-  const LinkTarget(this.path, this.labelAr, this.labelEn);
+  final LinkTargetStatus status;
+  const LinkTarget(
+    this.path,
+    this.labelAr,
+    this.labelEn, {
+    this.status = LinkTargetStatus.live,
+  });
 }
 
 /// Built-in in-app routes offered by the link picker.
@@ -1354,21 +1371,125 @@ const builtInLinkTargets = [
   LinkTarget('/contact', 'تواصل معنا', 'Contact us'),
 ];
 
+/// Classifies public availability of a [CustomPage] at [now] under [features].
+LinkTargetStatus pageLinkTargetStatus(
+  CustomPage page, {
+  FeatureSettings? features,
+  DateTime? now,
+}) {
+  if (!page.visible) return LinkTargetStatus.hidden;
+  if (now != null) {
+    if (page.endsAt != null && now.isAfter(page.endsAt!)) return LinkTargetStatus.expired;
+    if (page.startsAt != null && now.isBefore(page.startsAt!)) return LinkTargetStatus.scheduled;
+  }
+  if (features != null && !features.routeEnabled(customPagePath(page.slug))) {
+    return LinkTargetStatus.disabledRoute;
+  }
+  return LinkTargetStatus.live;
+}
+
+/// Classifies public availability of a [CustomCategory] under [features] and
+/// optional [publicCategorySlugs]. When [publicCategorySlugs] is `null` (e.g.
+/// partial snapshot failure), visible categories are not flagged as empty.
+LinkTargetStatus categoryLinkTargetStatus(
+  CustomCategory category, {
+  FeatureSettings? features,
+  Set<String>? publicCategorySlugs,
+}) {
+  if (!category.visible) return LinkTargetStatus.hidden;
+  if (features != null && !features.routeEnabled(categoryPath(category.slug))) {
+    return LinkTargetStatus.disabledRoute;
+  }
+  if (publicCategorySlugs != null && !publicCategorySlugs.contains(category.slug)) {
+    return LinkTargetStatus.emptySection;
+  }
+  return LinkTargetStatus.live;
+}
+
 /// Picker targets: custom pages first (the common case: a notice pointing at
-/// a donations page), then categories, then the built-in routes. Hidden
-/// pages / categories are included (marked by the admin UI) so a notice can
-/// be prepared before the page goes live.
+/// a donations page), then categories, then the built-in routes. Hidden,
+/// scheduled, expired, empty, or disabled targets are included with their
+/// [LinkTargetStatus] so the admin UI can mark them while still letting
+/// servants prepare links before going live.
 List<LinkTarget> linkTargets({
   Iterable<({String slug, String titleAr, String titleEn})> pages = const [],
   Iterable<({String slug, String titleAr, String titleEn})> categories = const [],
-}) =>
-    [
-      for (final p in pages)
-        if (isValidSlug(p.slug)) LinkTarget(customPagePath(p.slug), p.titleAr, p.titleEn),
-      for (final c in categories)
-        if (isValidSlug(c.slug)) LinkTarget(categoryPath(c.slug), c.titleAr, c.titleEn),
-      ...builtInLinkTargets,
-    ];
+  Iterable<CustomPage>? customPages,
+  Iterable<CustomCategory>? customCategories,
+  FeatureSettings? features,
+  DateTime? now,
+  Set<String>? publicCategorySlugs,
+  Map<String, LinkTargetStatus> pageStatuses = const {},
+  Map<String, LinkTargetStatus> categoryStatuses = const {},
+}) {
+  final out = <LinkTarget>[];
+  if (customPages != null) {
+    for (final p in customPages) {
+      if (isValidSlug(p.slug)) {
+        out.add(LinkTarget(
+          customPagePath(p.slug),
+          p.titleAr,
+          p.titleEn,
+          status: pageLinkTargetStatus(p, features: features, now: now),
+        ));
+      }
+    }
+  } else {
+    for (final p in pages) {
+      if (isValidSlug(p.slug)) {
+        out.add(LinkTarget(
+          customPagePath(p.slug),
+          p.titleAr,
+          p.titleEn,
+          status: pageStatuses[p.slug] ??
+              (features != null && !features.routeEnabled(customPagePath(p.slug))
+                  ? LinkTargetStatus.disabledRoute
+                  : LinkTargetStatus.live),
+        ));
+      }
+    }
+  }
+  if (customCategories != null) {
+    for (final c in customCategories) {
+      if (isValidSlug(c.slug)) {
+        out.add(LinkTarget(
+          categoryPath(c.slug),
+          c.nameAr,
+          c.nameEn,
+          status: categoryLinkTargetStatus(
+            c,
+            features: features,
+            publicCategorySlugs: publicCategorySlugs,
+          ),
+        ));
+      }
+    }
+  } else {
+    for (final c in categories) {
+      if (isValidSlug(c.slug)) {
+        out.add(LinkTarget(
+          categoryPath(c.slug),
+          c.titleAr,
+          c.titleEn,
+          status: categoryStatuses[c.slug] ??
+              (features != null && !features.routeEnabled(categoryPath(c.slug))
+                  ? LinkTargetStatus.disabledRoute
+                  : (publicCategorySlugs != null && !publicCategorySlugs.contains(c.slug)
+                      ? LinkTargetStatus.emptySection
+                      : LinkTargetStatus.live)),
+        ));
+      }
+    }
+  }
+  for (final t in builtInLinkTargets) {
+    if (features != null && !features.routeEnabled(t.path)) {
+      out.add(LinkTarget(t.path, t.labelAr, t.labelEn, status: LinkTargetStatus.disabledRoute));
+    } else {
+      out.add(t);
+    }
+  }
+  return out;
+}
 
 /// Returns `true` when raw page [data] contains at least one stored `donation`
 /// block (encoded string or map form), mirroring `pageHasDonationBlock` in
