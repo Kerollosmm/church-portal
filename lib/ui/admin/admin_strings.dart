@@ -784,12 +784,12 @@ const Map<String, List<String>> adminStrings = {
   'you': ['أنت', 'you'],
   'ownerOnly': ['هذه الصفحة للمالك فقط', 'Owners only'],
   'uidHelp': [
-    'اطلب من الخادم تسجيل الدخول إلى صفحة الإدارة والضغط على «نسخ كود حسابي» ثم إرسال الكود إليك',
-    'Ask the servant to sign in to /admin, tap "Copy my account code", and send you the code',
+    'بعد أن ينشئ المسؤول التقني حسابًا للخادم، اطلب منه تسجيل الدخول إلى صفحة الإدارة والضغط على «نسخ كود حسابي» ثم إرسال الكود إليك',
+    'After the technical administrator creates the servant’s account, ask them to sign in to /admin, tap "Copy my account code", and send you the code',
   ],
   'adminsHelp': [
-    'لإضافة مشرف: اطلب من الخادم تسجيل الدخول إلى صفحة الإدارة بحسابه، والضغط على «نسخ كود حسابي» ثم إرسال الكود إليك لإضافته هنا. المحرر يعدّل كل المحتوى؛ والمالك يدير المشرفين أيضًا. لا يمكنك تغيير صلاحياتك أو حذف نفسك.',
-    'To add an admin: ask the servant to sign in to /admin, tap "Copy my account code", and share the copied code so you can add it here. Editors can change all content; owners also manage admins. You cannot change or remove your own access.'
+    'لإضافة مشرف: ينشئ المسؤول التقني له حسابًا بالبريد الإلكتروني وكلمة المرور أولًا، ثم يسجّل الخادم الدخول إلى صفحة الإدارة ويضغط على «نسخ كود حسابي» ويرسل الكود إليك لإضافته هنا. المحرر يعدّل كل المحتوى؛ والمالك يدير المشرفين أيضًا. لا يمكنك تغيير صلاحياتك أو حذف نفسك.',
+    'To add an admin: first have the technical administrator create their email and password account, then ask the servant to sign in to /admin, tap "Copy my account code", and share the copied code so you can add it here. Editors can change all content; owners also manage admins. You cannot change or remove your own access.'
   ],
   'forgotPassword': ['نسيت كلمة المرور؟', 'Forgot password?'],
   'enterEmailFirst': ['اكتب بريدك الإلكتروني أولًا', 'Enter your email first'],

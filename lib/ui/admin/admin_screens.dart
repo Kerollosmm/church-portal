@@ -8,6 +8,7 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/attention.dart';
+import '../../domain/bidi.dart' show stripBidiMarks;
 import '../../domain/cairo_time.dart';
 import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
@@ -3592,10 +3593,10 @@ class _AddAdminDialogState extends State<_AddAdminDialog> {
                   helperText: context.tr('uidHelp'),
                 ),
                 validator: (v) {
-                  final trimmed = (v ?? '').trim();
-                  if (!isValidAdminUid(trimmed)) return context.tr('invalid');
-                  if (trimmed == widget.selfUid) return context.tr('adminUidSelfError');
-                  if (widget.existingUids.contains(trimmed)) return context.tr('adminUidExistsError');
+                  final cleaned = stripBidiMarks(v ?? '').trim();
+                  if (!isValidAdminUid(cleaned)) return context.tr('invalid');
+                  if (cleaned == widget.selfUid) return context.tr('adminUidSelfError');
+                  if (widget.existingUids.contains(cleaned)) return context.tr('adminUidExistsError');
                   return null;
                 },
               ),
@@ -3626,7 +3627,10 @@ class _AddAdminDialogState extends State<_AddAdminDialog> {
           FilledButton(
             onPressed: () {
               if (_formKey.currentState!.validate()) {
-                Navigator.pop(context, (uid: _uid.text.trim(), email: _email.text.trim(), role: _role));
+                Navigator.pop(
+                  context,
+                  (uid: stripBidiMarks(_uid.text).trim(), email: _email.text.trim(), role: _role),
+                );
               }
             },
             child: Text(context.tr('add')),
