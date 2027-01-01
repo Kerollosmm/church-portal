@@ -475,7 +475,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
 
   Future<void> _ensurePrecheckReady() async {
     if (!ref.read(assistantSettingsProvider).hasValue) {
-      final sub = ref.listen(assistantSettingsProvider, (_, _) {});
+      final sub = ref.container.listen(assistantSettingsProvider, (_, _) {});
       try {
         await ref.read(assistantSettingsProvider.future).timeout(const Duration(seconds: 5));
       } catch (_) {} finally {

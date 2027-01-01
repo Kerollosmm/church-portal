@@ -1023,18 +1023,31 @@ void main() {
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pump();
 
-      // Navigating away unmounts AssistantPage (its ref.watch on assistantSettingsProvider).
+      // Navigating away unmounts AssistantPage (pausing assistantSessionProvider too),
+      // yet the container-owned subscription keeps assistantSettingsProvider unpaused.
+      final container = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
       router.go('/contact');
       await tester.pumpAndSettle();
+      final pausedWhileWaiting = settingsCtrl.isPaused;
 
       settingsCtrl.add(const AssistantSettings(rawMaxChars: 50));
       await tester.pumpAndSettle();
+      final busyAfterEmit = container.read(assistantSessionProvider).busy;
+      final pausedAfterCleanup = settingsCtrl.isPaused;
 
       router.go('/ask');
       await tester.pumpAndSettle();
 
-      expect(model.calls, isEmpty);
-      expect(find.text('The question is too long (at most 50 characters).'), findsOneWidget);
+      expect(
+        (
+          pausedWhileWaiting,
+          busyAfterEmit,
+          pausedAfterCleanup,
+          model.calls.isEmpty,
+          find.text('The question is too long (at most 50 characters).').evaluate().length,
+        ),
+        (false, false, true, true, 1),
+      );
     });
 
     testWidgets('retried bubble preserves Retry button on client-side per-minute rate limit and succeeds after 1m',
