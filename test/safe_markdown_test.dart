@@ -93,7 +93,7 @@ void main() {
       expect(startsRtl('Hi مرحبا'), isFalse);
     });
 
-    test('prefersRtlDirection detects Arabic script even with leading Latin or URLs', () {
+    test('prefersRtlDirection detects Arabic letters even with leading Latin or URLs', () {
       for (final rtl in const [
         'WhatsApp: قناة الكنيسة الساعة 07:00',
         'YouTube: البث المباشر للقداس',
@@ -105,6 +105,8 @@ void main() {
       }
       for (final ltr in const [
         'Mass is at 7:00 AM',
+        'Mass starts at ٧:٠٠ AM.',
+        'Schedule: ٧:٠٠ — ٩:٠٠، updated؟ Yes؛ done.',
         'https://example.org/schedule',
         '12345 — :!?',
         '',
@@ -704,6 +706,28 @@ void main() {
           find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
       expect(dir.textDirection, TextDirection.ltr);
       expect(_allText(tester), allOf(contains('07:00'), isNot(contains('\u2066'))));
+    });
+
+    testWidgets('English reply with Arabic-Indic digits or punctuation stays LTR', (tester) async {
+      await _pump(tester, 'Mass starts at ٧:٠٠ AM، see schedule؟', westernBidi: true);
+      final dir = tester.widget<Directionality>(
+          find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
+      expect(dir.textDirection, TextDirection.ltr);
+      expect(_allText(tester), allOf(contains('7:00'), isNot(contains('\u2066'))));
+    });
+
+    testWidgets('hidden Arabic in Markdown targets or stripped HTML does not flip English reply to RTL',
+        (tester) async {
+      const cases = <String>[
+        'Read [details](https://example.org/قداس).',
+        'See ![photo](https://example.org/قداس.png) and <span title="قداس">schedule</span>.',
+      ];
+      for (final input in cases) {
+        await _pump(tester, input, westernBidi: true);
+        final dir = tester.widget<Directionality>(
+            find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
+        expect(dir.textDirection, TextDirection.ltr, reason: input);
+      }
     });
 
     testWidgets('disabled internal Markdown links render as untappable plain text with no link pill', (tester) async {
