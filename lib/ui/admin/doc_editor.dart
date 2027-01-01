@@ -335,6 +335,7 @@ class DocEditorState extends State<DocEditor> {
   final Map<String, List<_Row>> _rows = {};
   final AdminActionGuard _actionGuard = AdminActionGuard();
   bool _saving = false;
+  bool get _isActionLocked => _saving || _reverting || _actionGuard.isBusy;
   bool _dirtyState = false;
   bool get _dirty => _dirtyState;
   set _dirty(bool value) {
@@ -1488,6 +1489,7 @@ class DocEditorState extends State<DocEditor> {
   Future<void> _restoreSeasonPreset() => _actionGuard.runExclusive(() async {
         final id = _effectiveDocId;
         if (id == null || widget.repo == null || _saving) return;
+        _flushPendingUndoDispose(hideSnack: true);
         final preset = _liveFeatures.seasonPreset;
         final isStaged = preset != null && preset.seasonId == id && preset.isStaged;
         final confirmed = await showDialog<bool>(
@@ -2381,7 +2383,7 @@ class DocEditorState extends State<DocEditor> {
         action: SnackBarAction(
           label: context.tr('undo'),
           onPressed: () {
-            if (disposed || !mounted || _saving || _reverting) return;
+            if (disposed || !mounted || _isActionLocked) return;
             restored = true;
             if (identical(_pendingUndoDispose, disposeOnce)) _pendingUndoDispose = null;
             onUndo();
@@ -3941,6 +3943,7 @@ class DocEditorState extends State<DocEditor> {
     final rev = _revision;
     final repo = widget.repo;
     if (rev == null || repo == null || !_canRevert) return;
+    _flushPendingUndoDispose(hideSnack: true);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final isAr = context.isAr;
     final currentDoc = Map<String, dynamic>.from(_initialValues);
@@ -4154,6 +4157,7 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Future<void> _handleCancel() => _actionGuard.runExclusive(() async {
+        _flushPendingUndoDispose(hideSnack: true);
         if (widget.popOnSave) {
           await Navigator.of(context).maybePop();
         } else {
@@ -5776,6 +5780,7 @@ class DocEditorState extends State<DocEditor> {
   }
 
   void _moveObjectRow(FieldDef f, int index, int delta) {
+    if (_isActionLocked) return;
     final rows = _rows[f.key]!;
     final target = index + delta;
     if (target < 0 || target >= rows.length) return;
@@ -5794,106 +5799,105 @@ class DocEditorState extends State<DocEditor> {
     });
   }
 
-  Future<void> _removeObjectRow(FieldDef f, int index) async {
-    final rows = _rows[f.key]!;
-    if (index < 0 || index >= rows.length) return;
-    if (identical(widget.fields, seasonSettingsDoc.fields) && (f.key == 'venues' || f.key == 'audiences')) {
-      final row = rows[index];
-      final key = row.text['key']?.text.trim() ?? '';
-      if (key.isNotEmpty) {
-        final fieldKey = f.key == 'venues' ? 'venue' : 'audience';
-        List<AdminDoc> docs = widget.linkedServices;
-        if (docs.isEmpty) {
-          final loader = AdminLiturgiesScope.maybeOf(context);
-          if (loader != null) {
-            try {
-              docs = await loader().timeout(const Duration(seconds: 3));
-            } catch (_) {
-              docs = const [];
+  Future<void> _removeObjectRow(FieldDef f, int index) => _actionGuard.runExclusive(() async {
+        if (_saving || _reverting) return;
+        final initialRows = _rows[f.key];
+        if (initialRows == null || index < 0 || index >= initialRows.length) return;
+        final row = initialRows[index];
+        if (identical(widget.fields, seasonSettingsDoc.fields) && (f.key == 'venues' || f.key == 'audiences')) {
+          final key = row.text['key']?.text.trim() ?? '';
+          if (key.isNotEmpty) {
+            final fieldKey = f.key == 'venues' ? 'venue' : 'audience';
+            List<AdminDoc> docs = widget.linkedServices;
+            if (docs.isEmpty) {
+              final loader = AdminLiturgiesScope.maybeOf(context);
+              if (loader != null) {
+                try {
+                  docs = await loader().timeout(const Duration(seconds: 3));
+                } catch (_) {
+                  docs = const [];
+                }
+              }
+            }
+            if (!mounted) return;
+            final usedCount =
+                docs.where((d) => !isSoftDeleted(d.data) && '${d.data[fieldKey] ?? ''}'.trim() == key).length;
+            if (usedCount > 0) {
+              final confirmed = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  key: const Key('programOptionInUseDialog'),
+                  title: Text(context.tr('programOptionInUseTitle')),
+                  content: Text(context.tr('programOptionInUseBody', {'c': '$usedCount', 'key': key})),
+                  actions: [
+                    TextButton(
+                      key: const Key('programOptionInUse-cancel'),
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: Text(context.tr('cancel')),
+                    ),
+                    FilledButton(
+                      key: const Key('programOptionInUse-confirm'),
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: Text(context.tr('remove')),
+                    ),
+                  ],
+                ),
+              );
+              if (confirmed != true || !mounted) return;
             }
           }
         }
+        if (f.key == 'methods') {
+          final confirmed = await _confirmRemoveMethod(row);
+          if (!confirmed || !mounted) return;
+        }
         if (!mounted) return;
-        final usedCount =
-            docs.where((d) => !isSoftDeleted(d.data) && '${d.data[fieldKey] ?? ''}'.trim() == key).length;
-        if (usedCount > 0) {
-          final confirmed = await showDialog<bool>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              key: const Key('programOptionInUseDialog'),
-              title: Text(context.tr('programOptionInUseTitle')),
-              content: Text(context.tr('programOptionInUseBody', {'c': '$usedCount', 'key': key})),
-              actions: [
-                TextButton(
-                  key: const Key('programOptionInUse-cancel'),
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: Text(context.tr('cancel')),
-                ),
-                FilledButton(
-                  key: const Key('programOptionInUse-confirm'),
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: Text(context.tr('remove')),
-                ),
-              ],
-            ),
-          );
-          if (confirmed != true || !mounted) return;
-          final currentRows = _rows[f.key];
-          if (currentRows == null || !currentRows.contains(row)) return;
-          index = currentRows.indexOf(row);
-        }
-      }
-    }
-    if (f.key == 'methods') {
-      final row = rows[index];
-      final confirmed = await _confirmRemoveMethod(row);
-      if (!confirmed || !mounted) return;
-      final currentRows = _rows[f.key];
-      if (currentRows == null || !currentRows.contains(row)) return;
-      index = currentRows.indexOf(row);
-    }
-    if (!mounted) return;
-    final removed = rows[index];
-    setState(() {
-      rows.removeAt(index);
-      if (_pendingErrorFocus != null && removed.ownsFocusNode(_pendingErrorFocus!.focusNode)) {
-        _clearPendingErrorFocus();
-      }
-      if (f.collapsibleRows) {
-        final expanded = _expandedRow[f.key];
-        if (expanded == index) {
-          _expandedRow[f.key] = null;
-        } else if (expanded != null && expanded > index) {
-          _expandedRow[f.key] = expanded - 1;
-        }
-      }
-      _markFieldEdited(syncErrorSummary: true);
-    });
-    if (f.key == 'blocks' || f.key == 'methods') {
-      final restoreIdx = index;
-      _showRemovalUndoSnack(
-        message: context.tr(f.key == 'methods' ? 'methodRemovedUndo' : 'blockRemovedUndo'),
-        onUndo: () {
-          final current = _rows[f.key];
-          if (current == null || current.length >= f.maxRows) {
-            removed.dispose();
-            return;
+        final rows = _rows[f.key];
+        if (rows == null) return;
+        final removeIdx = rows.indexOf(row);
+        if (removeIdx < 0) return;
+        final removed = rows[removeIdx];
+        setState(() {
+          rows.removeAt(removeIdx);
+          if (_pendingErrorFocus != null && removed.ownsFocusNode(_pendingErrorFocus!.focusNode)) {
+            _clearPendingErrorFocus();
           }
-          setState(() {
-            final idx = restoreIdx.clamp(0, current.length);
-            current.insert(idx, removed);
-            if (f.collapsibleRows) _expandedRow[f.key] = idx;
-            _markFieldEdited(syncErrorSummary: true);
-          });
-        },
-        onDispose: removed.dispose,
-      );
-    } else {
-      removed.dispose();
-    }
-  }
+          if (f.collapsibleRows) {
+            final expanded = _expandedRow[f.key];
+            if (expanded == removeIdx) {
+              _expandedRow[f.key] = null;
+            } else if (expanded != null && expanded > removeIdx) {
+              _expandedRow[f.key] = expanded - 1;
+            }
+          }
+          _markFieldEdited(syncErrorSummary: true);
+        });
+        if (f.key == 'blocks' || f.key == 'methods') {
+          final restoreIdx = removeIdx;
+          _showRemovalUndoSnack(
+            message: context.tr(f.key == 'methods' ? 'methodRemovedUndo' : 'blockRemovedUndo'),
+            onUndo: () {
+              final current = _rows[f.key];
+              if (current == null || current.length >= f.maxRows) {
+                removed.dispose();
+                return;
+              }
+              setState(() {
+                final idx = restoreIdx.clamp(0, current.length);
+                current.insert(idx, removed);
+                if (f.collapsibleRows) _expandedRow[f.key] = idx;
+                _markFieldEdited(syncErrorSummary: true);
+              });
+            },
+            onDispose: removed.dispose,
+          );
+        } else {
+          removed.dispose();
+        }
+      });
 
   void _removeFaqRow(FieldDef f, int index) {
+    if (_isActionLocked) return;
     final rows = _rows[f.key];
     if (rows == null || index < 0 || index >= rows.length) return;
     late final _Row removed;
@@ -5920,6 +5924,7 @@ class DocEditorState extends State<DocEditor> {
   Widget _faqListEditor(FieldDef f) {
     final rows = _rows[f.key]!;
     final hint = context.pick(f.hintAr, f.hintEn);
+    final actionLocked = _isActionLocked;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -5952,13 +5957,15 @@ class DocEditorState extends State<DocEditor> {
               key: const Key('faq-add-row'),
               icon: const Icon(Icons.add, size: 18),
               label: Text(context.tr('assistantAddFaqRow')),
-              onPressed: () {
-                _flushPendingUndoDispose(hideSnack: true);
-                setState(() {
-                  rows.add(_Row.from(f.subFields, const {}, _markDirty));
-                  _markFieldEdited();
-                });
-              },
+              onPressed: actionLocked
+                  ? null
+                  : () {
+                      _flushPendingUndoDispose(hideSnack: true);
+                      setState(() {
+                        rows.add(_Row.from(f.subFields, const {}, _markDirty));
+                        _markFieldEdited();
+                      });
+                    },
             ),
           ),
       ],
@@ -6003,7 +6010,7 @@ class DocEditorState extends State<DocEditor> {
       key: Key('faq-remove-$i'),
       tooltip: context.tr('assistantRemoveFaqRow'),
       icon: Icon(Icons.delete_outline, color: context.pal.muted, size: 20),
-      onPressed: () => _removeFaqRow(f, i),
+      onPressed: _isActionLocked ? null : () => _removeFaqRow(f, i),
     );
     if (wide) {
       return Row(
@@ -6042,7 +6049,7 @@ class DocEditorState extends State<DocEditor> {
   }
 
   void _addStarterFaq(FieldDef f, List<_Row> rows, AssistantFaq template) {
-    if (rows.length >= f.maxRows) return;
+    if (_isActionLocked || rows.length >= f.maxRows) return;
     _flushPendingUndoDispose(hideSnack: true);
     setState(() {
       rows.add(_Row.from(f.subFields, {'q': template.question, 'a': template.answer}, _markDirty));
@@ -6052,6 +6059,7 @@ class DocEditorState extends State<DocEditor> {
 
   Widget _faqEmptyState(FieldDef f, List<_Row> rows) {
     final pal = context.pal;
+    final actionLocked = _isActionLocked;
     return Container(
       key: const Key('faq-empty-state'),
       margin: const EdgeInsets.only(bottom: 12),
@@ -6093,7 +6101,7 @@ class DocEditorState extends State<DocEditor> {
                   ),
                   icon: const Icon(Icons.add_circle_outline, size: 18),
                   label: Text(assistantStarterFaqTemplates[i].question),
-                  onPressed: () => _addStarterFaq(f, rows, assistantStarterFaqTemplates[i]),
+                  onPressed: actionLocked ? null : () => _addStarterFaq(f, rows, assistantStarterFaqTemplates[i]),
                 ),
             ],
           ),
@@ -6196,6 +6204,7 @@ class DocEditorState extends State<DocEditor> {
     if (f.key == 'faqs') return _faqListEditor(f);
     final rows = _rows[f.key]!;
     final lockBlocks = _hasLockedDonationBlock && f.key == 'blocks';
+    final actionLocked = _isActionLocked;
     return InputDecorator(
       decoration: InputDecoration(labelText: _label(f)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -6264,12 +6273,13 @@ class DocEditorState extends State<DocEditor> {
                                 IconButton(
                                   tooltip: context.tr('moveUp'),
                                   icon: const Icon(Icons.arrow_upward, size: 20),
-                                  onPressed: lockBlocks || i == 0 ? null : () => _moveObjectRow(f, i, -1),
+                                  onPressed: actionLocked || lockBlocks || i == 0 ? null : () => _moveObjectRow(f, i, -1),
                                 ),
                                 IconButton(
                                   tooltip: context.tr('moveDown'),
                                   icon: const Icon(Icons.arrow_downward, size: 20),
-                                  onPressed: lockBlocks || i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
+                                  onPressed:
+                                      actionLocked || lockBlocks || i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
                                 ),
                               ],
                             ),
@@ -6280,7 +6290,7 @@ class DocEditorState extends State<DocEditor> {
                                   IconButton(
                                     tooltip: context.tr('remove'),
                                     icon: Icon(Icons.delete_outline, color: context.pal.alert, size: 20),
-                                    onPressed: () => _removeObjectRow(f, i),
+                                    onPressed: actionLocked ? null : () => _removeObjectRow(f, i),
                                   ),
                                 IconButton(
                                   tooltip: context.tr(f.key == 'methods' ? 'expandMethod' : 'expandBlock'),
@@ -6553,12 +6563,12 @@ class DocEditorState extends State<DocEditor> {
                     Row(mainAxisSize: MainAxisSize.min, children: [
                     IconButton(
                       tooltip: context.tr('moveUp'),
-                      onPressed: lockBlocks || i == 0 ? null : () => _moveObjectRow(f, i, -1),
+                      onPressed: actionLocked || lockBlocks || i == 0 ? null : () => _moveObjectRow(f, i, -1),
                       icon: const Icon(Icons.arrow_upward),
                     ),
                     IconButton(
                       tooltip: context.tr('moveDown'),
-                      onPressed: lockBlocks || i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
+                      onPressed: actionLocked || lockBlocks || i == rows.length - 1 ? null : () => _moveObjectRow(f, i, 1),
                       icon: const Icon(Icons.arrow_downward),
                     ),
                     ]),
@@ -6567,7 +6577,7 @@ class DocEditorState extends State<DocEditor> {
                             widget.def?.name != 'pages' ||
                             rows[i].values['type'] != BlockTypes.donation))
                       TextButton.icon(
-                        onPressed: () => _removeObjectRow(f, i),
+                        onPressed: actionLocked ? null : () => _removeObjectRow(f, i),
                         icon: Icon(Icons.delete_outline, color: context.pal.alert),
                         label: Text(context.tr('remove'), style: TextStyle(color: context.pal.alert)),
                       ),
@@ -6580,7 +6590,7 @@ class DocEditorState extends State<DocEditor> {
           child: Tooltip(
             message: lockBlocks ? context.tr('donationPageOwnerOnlyTooltip') : '',
             child: OutlinedButton.icon(
-              onPressed: lockBlocks || rows.length >= f.maxRows
+              onPressed: actionLocked || lockBlocks || rows.length >= f.maxRows
                   ? null
                   : () {
                       if (f.key == 'blocks' || f.key == 'methods') _flushPendingUndoDispose(hideSnack: true);
