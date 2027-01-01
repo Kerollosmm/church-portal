@@ -596,6 +596,8 @@ class PosterStateCard extends StatelessWidget {
   final IconData? icon;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final Widget? actions;
+  final bool liveRegion;
   final int lineCount;
   final double? skeletonHeight;
   final PosterSurfaceVariant variant;
@@ -612,7 +614,9 @@ class PosterStateCard extends StatelessWidget {
         message = null,
         icon = null,
         actionLabel = null,
-        onAction = null;
+        onAction = null,
+        actions = null,
+        liveRegion = false;
 
   const PosterStateCard.empty({
     super.key,
@@ -621,6 +625,8 @@ class PosterStateCard extends StatelessWidget {
     this.icon = Icons.event_note_outlined,
     this.actionLabel,
     this.onAction,
+    this.actions,
+    this.liveRegion = false,
     this.variant = PosterSurfaceVariant.parchment,
     this.semanticLabel,
   })  : _kind = _PosterStateKind.empty,
@@ -634,6 +640,8 @@ class PosterStateCard extends StatelessWidget {
     this.icon = Icons.error_outline_rounded,
     String? retryLabel,
     VoidCallback? onRetry,
+    this.actions,
+    this.liveRegion = false,
     this.variant = PosterSurfaceVariant.parchment,
     this.semanticLabel,
   })  : _kind = _PosterStateKind.error,
@@ -744,12 +752,25 @@ class PosterStateCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: Space.s),
-          Text(
-            message ?? '',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 14.5, color: title == null ? bodyFg : mutedFg, height: 1.55),
-          ),
-          if (onAction != null && actionLabel != null && actionLabel!.isNotEmpty) ...[
+          if (liveRegion)
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                message ?? '',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14.5, color: title == null ? bodyFg : mutedFg, height: 1.55),
+              ),
+            )
+          else
+            Text(
+              message ?? '',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14.5, color: title == null ? bodyFg : mutedFg, height: 1.55),
+            ),
+          if (actions != null) ...[
+            const SizedBox(height: Space.l),
+            actions!,
+          ] else if (onAction != null && actionLabel != null && actionLabel!.isNotEmpty) ...[
             const SizedBox(height: Space.l),
             _StateActionButton(
               label: actionLabel!,
