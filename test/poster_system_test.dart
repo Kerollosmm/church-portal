@@ -270,6 +270,8 @@ void main() {
         expect(selectedSem.flagsCollection.isButton, isTrue);
         expect(selectedSem.flagsCollection.isSelected.toBoolOrNull(), isTrue);
         expect(unselectedSem.flagsCollection.isSelected.toBoolOrNull(), isFalse);
+        expect(selectedSem.label, 'الكل');
+        expect(unselectedSem.label, 'كورال');
 
         expect(find.byType(FocusRingInkWell), findsNWidgets(2));
         expect(find.byIcon(Icons.queue_music_rounded), findsOneWidget);

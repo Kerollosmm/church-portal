@@ -171,6 +171,8 @@ void main() {
     expect(find.text(massSchedulePageStrings['seasonRunsAlongsideException']![0]), findsOneWidget);
     expect(find.text(massSchedulePageStrings['regularScheduleExceptedHint']![0]), findsOneWidget);
   });
+  testWidgets('two additive seasons: real non-mass hiding sample seasonal mass avoids contradictory exception notes', _testTwoSeasonSampleHiddenByRealNoContradiction);
+  testWidgets('additive replacesDay cancellation and future-day overlap use broad English notices without card-only or overlap claims', _testAdditiveReplacesDayBroadEnglishNotices);
 }
 
 Future<void> _pumpPage(
@@ -662,5 +664,163 @@ Future<void> _testBug1KiahkAdditiveSeparationAndLabeling(WidgetTester tester) as
   expect(find.byKey(const ValueKey('activeAdditiveSeasonCard-kiahk-2027')), findsNothing);
   expect(find.byKey(const Key('regularScheduleContinuesHint')), findsNothing);
   expect(find.byKey(const ValueKey('liturgy-reg-sun')), findsOneWidget);
+}
+
+Future<void> _testTwoSeasonSampleHiddenByRealNoContradiction(WidgetTester tester) async {
+  final now = CairoTime.at(2027, 4, 12, 10 * 60); // Monday
+  final seasonA = Season(
+    id: 'season-a',
+    key: 'season_a',
+    nameAr: 'موسم أ',
+    nameEn: 'Season A',
+    startsAt: CairoTime.at(2027, 4, 12),
+    endsAt: CairoTime.at(2027, 4, 18),
+    replacesRegular: false,
+    active: true,
+  );
+  final seasonB = Season(
+    id: 'season-b',
+    key: 'season_b',
+    nameAr: 'موسم ب',
+    nameEn: 'Season B',
+    startsAt: CairoTime.at(2027, 4, 12),
+    endsAt: CairoTime.at(2027, 4, 18),
+    replacesRegular: false,
+    active: true,
+  );
+  const sampleMassA = Liturgy(
+    id: 'seas-a-sample',
+    type: 'mass',
+    nameAr: 'قداس أ تجريبي',
+    nameEn: 'Sample A Mass',
+    seasonKey: 'season_a',
+    weekday: 1,
+    start: '07:00',
+    end: '09:00',
+    sample: true,
+  );
+  const sampleEveningA = Liturgy(
+    id: 'seas-a-evening',
+    type: 'other',
+    nameAr: 'عشية أ تجريبية',
+    nameEn: 'Sample A Evening',
+    seasonKey: 'season_a',
+    weekday: 2,
+    start: '18:00',
+    end: '20:00',
+    sample: true,
+  );
+  const realOtherB = Liturgy(
+    id: 'seas-b-real',
+    type: 'other',
+    nameAr: 'نهضة ب حقيقية',
+    nameEn: 'Real B Revival',
+    seasonKey: 'season_b',
+    weekday: 1,
+    start: '07:00',
+    end: '09:00',
+    sample: false,
+  );
+  const regSampleMon = Liturgy(
+    id: 'reg-mon-sample',
+    type: 'mass',
+    nameAr: 'قداس الاثنين المعتاد',
+    nameEn: 'Regular Monday Mass',
+    weekday: 1,
+    start: '07:00',
+    end: '09:00',
+    sample: true,
+  );
+
+  await _pumpPage(
+    tester,
+    liturgies: const [sampleMassA, sampleEveningA, realOtherB, regSampleMon],
+    seasons: [seasonA, seasonB],
+    now: now,
+  );
+
+  expect(find.byKey(const Key('regularScheduleContinuesHint')), findsOneWidget);
+  expect(find.byKey(const Key('regularScheduleExceptedHint')), findsNothing);
+  expect(find.byKey(const ValueKey('additiveSeasonNote-season-a')), findsOneWidget);
+  expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-season-a')), findsNothing);
+  expect(find.byKey(const ValueKey('additiveSeasonNote-season-b')), findsOneWidget);
+  expect(find.byKey(const ValueKey('additiveSeasonExceptionNote-season-b')), findsNothing);
+}
+
+Future<void> _testAdditiveReplacesDayBroadEnglishNotices(WidgetTester tester) async {
+  final now = CairoTime.at(2027, 4, 12, 10 * 60); // Monday
+  final additiveSeason = Season(
+    id: 'feast-add',
+    key: 'feast_add',
+    nameAr: 'عيد إضافي',
+    nameEn: 'Additive Feast',
+    startsAt: CairoTime.at(2027, 4, 12),
+    endsAt: CairoTime.at(2027, 4, 18),
+    replacesRegular: false,
+    active: true,
+  );
+  const nonOverlappingReplacesDay = Liturgy(
+    id: 'seas-feast-mon',
+    type: 'mass',
+    nameAr: 'قداس العيد',
+    nameEn: 'Feast Mass',
+    seasonKey: 'feast_add',
+    weekday: 1,
+    start: '12:00',
+    end: '14:00',
+    replacesDay: true,
+  );
+  const regMorningMon = Liturgy(
+    id: 'reg-mon-07',
+    type: 'mass',
+    nameAr: 'قداس الاثنين',
+    nameEn: 'Regular Monday Mass',
+    weekday: 1,
+    start: '07:00',
+    end: '09:00',
+  );
+
+  await _pumpPage(
+    tester,
+    liturgies: const [nonOverlappingReplacesDay, regMorningMon],
+    seasons: [additiveSeason],
+    now: now,
+  );
+
+  final seasonNote = massSchedulePageStrings['seasonRunsAlongsideException']![1];
+  final hintNote = massSchedulePageStrings['regularScheduleExceptedHint']![1];
+  expect(find.text(seasonNote), findsOneWidget);
+  expect(find.text(hintNote), findsOneWidget);
+  expect(seasonNote, isNot(contains('overlapping')));
+  expect(hintNote, isNot(contains('where a card notes')));
+
+  // Monday viewing a Wednesday overlapping seasonal mass still triggers broad notice.
+  const wedSeasonal = Liturgy(
+    id: 'seas-wed-07',
+    type: 'mass',
+    nameAr: 'قداس الأربعاء الموسمي',
+    nameEn: 'Seasonal Wednesday Mass',
+    seasonKey: 'feast_add',
+    weekday: 3,
+    start: '07:00',
+    end: '09:00',
+  );
+  const regWed = Liturgy(
+    id: 'reg-wed-07',
+    type: 'mass',
+    nameAr: 'قداس الأربعاء المعتاد',
+    nameEn: 'Regular Wednesday Mass',
+    weekday: 3,
+    start: '07:00',
+    end: '09:00',
+  );
+  await _pumpPage(
+    tester,
+    liturgies: const [wedSeasonal, regWed],
+    seasons: [additiveSeason],
+    now: now,
+  );
+  expect(find.byKey(const Key('regularScheduleExceptedHint')), findsOneWidget);
+  expect(find.text('Not held today'), findsNothing);
 }
 

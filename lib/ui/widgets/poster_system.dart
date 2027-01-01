@@ -644,14 +644,16 @@ class PosterFilterPill extends StatelessWidget {
                       const SizedBox(width: Space.xs + 2),
                     ],
                     Flexible(
-                      child: Text(
-                        displayLabel,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: fg,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                          height: 1.35,
+                      child: ExcludeSemantics(
+                        child: Text(
+                          displayLabel,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: fg,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                            height: 1.35,
+                          ),
                         ),
                       ),
                     ),

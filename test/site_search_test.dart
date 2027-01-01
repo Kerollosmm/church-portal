@@ -1717,6 +1717,61 @@ void _registerDeepLinkAndChurchInfoTests() {
       expect(ids, containsAll(['seas-wed-11', 'reg-wed-18']));
       expect(ids, isNot(contains('reg-wed-10')));
     });
+
+    test('replaceWeekdays season excludes regular occurrences superseded by overnight seasonal carryover while keeping outside-window services that run', () {
+      final now = CairoTime.at(2027, 4, 14, 23 * 60); // Wednesday 23:00
+      final vigilSeason = Season(
+        id: 'wed-vigil',
+        key: 'wed_vigil',
+        nameAr: 'سهرة الأربعاء',
+        nameEn: 'Wednesday Vigil',
+        startsAt: CairoTime.at(2027, 4, 14, 22 * 60),
+        endsAt: CairoTime.at(2027, 4, 15, 30), // Thursday 00:30
+        replacesRegular: false,
+        replaceWeekdays: const [3, 4],
+        active: true,
+      );
+      const wedOvernight = Liturgy(
+        id: 'seas-wed-vigil',
+        type: 'praise',
+        nameAr: 'سهرة ليلية',
+        nameEn: 'Overnight Vigil',
+        seasonKey: 'wed_vigil',
+        weekday: 3,
+        start: '23:00',
+        end: '03:00',
+      );
+      const regThuOverlapped = Liturgy(
+        id: 'reg-thu-01',
+        type: 'mass',
+        nameAr: 'قداس الخميس المبكر',
+        nameEn: 'Early Thursday Mass',
+        weekday: 4,
+        start: '01:00',
+        end: '02:00',
+      );
+      const regThuLater = Liturgy(
+        id: 'reg-thu-05',
+        type: 'mass',
+        nameAr: 'قداس الخميس الصباحي',
+        nameEn: 'Morning Thursday Mass',
+        weekday: 4,
+        start: '05:00',
+        end: '07:00',
+      );
+
+      final ids = searchSite(
+        'الخميس',
+        SiteSearchInput(
+          now: now,
+          seasons: [vigilSeason],
+          liturgies: const [wedOvernight, regThuOverlapped, regThuLater],
+        ),
+      ).expand((g) => g.items).map((r) => r.id).toList();
+
+      expect(ids, contains('reg-thu-05'));
+      expect(ids, isNot(contains('reg-thu-01')));
+    });
   });
 }
 

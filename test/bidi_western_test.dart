@@ -120,6 +120,8 @@ void main() {
         once,
         'زوروا https://wa.me/201234567890 أو info2026@church.org الساعة \u206608:00 – 10:00\u2069 بنسبة \u2066100%\u2069 وهاتف \u2066+20 3 536 8888\u2069',
       );
+      expect(isolateWesternNumeralsInText('1 - 2026@church.org', isRtl: true), '\u20661\u2069 - 2026@church.org');
+      expect(isolateWesternNumeralsInText('123 2026@church.org', isRtl: true), '\u2066123\u2069 2026@church.org');
       expect(isolateWesternNumeralsInText(once, isRtl: true), once);
       expect(isolateWesternNumeralsInText(sample, isRtl: false), sample);
     });

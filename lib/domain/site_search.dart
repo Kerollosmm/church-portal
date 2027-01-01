@@ -21,6 +21,8 @@ import 'schedule.dart'
         isSeasonActiveAt,
         isSeasonActiveOnDay,
         isWithinValidityDates,
+        occurrencesForDay,
+        regularSupersededFromOccurrences,
         scheduleTabForWeekday,
         scheduleTabQuerySlug,
         seasonHasVisibleWindowPrayer,
@@ -752,20 +754,79 @@ Map<int, List<Season>> _supersededRegularSeasonsByWeekdayAt(
   return byWeekday;
 }
 
-bool _isRegularOccurrenceSupersededBySeasons(
-  Liturgy l,
-  List<Season> replacingSeasons,
-  tz.TZDateTime todayStart,
-) {
-  final w = l.weekday;
-  if (w == null || replacingSeasons.isEmpty) return false;
-  final offset = (w - todayStart.weekday + 7) % 7;
-  final occDay = CairoTime.at(todayStart.year, todayStart.month, todayStart.day + offset);
-  final occ = buildLiturgyOccurrence(l, occDay, offset);
-  if (occ != null) {
-    return replacingSeasons.any((s) => isSeasonActiveAt(s, occ.start));
+class _RegularSupersessionLookup {
+  final DateTime now;
+  final tz.TZDateTime todayStart;
+  final List<Liturgy> visibleAll;
+  final List<Season> activeNow;
+  final ScheduleIndex scheduleIndex;
+  final Map<int, List<Season>> suppressedByWeekday;
+  final Set<int> overnightTargetWeekdays;
+  final Map<int, Set<String>> _supersededIdsByOffset = {};
+
+  _RegularSupersessionLookup({
+    required this.now,
+    required this.todayStart,
+    required this.visibleAll,
+    required this.activeNow,
+    required this.scheduleIndex,
+  })  : suppressedByWeekday = _supersededRegularSeasonsByWeekdayAt(activeNow, scheduleIndex),
+        overnightTargetWeekdays = _overnightTargetWeekdays(activeNow, scheduleIndex);
+
+  static Set<int> _overnightTargetWeekdays(List<Season> activeNow, ScheduleIndex index) {
+    final targets = <int>{};
+    for (final s in activeNow) {
+      final list = index.seasonalByKey[s.key]?.all;
+      if (list == null) continue;
+      for (final l in list) {
+        final start = l.startMinutes;
+        if (!l.visible || start == null) continue;
+        final end = l.endMinutes;
+        final crossesMidnight = end == null ? start + 120 > 24 * 60 : end <= start;
+        if (!crossesMidnight) continue;
+        final baseWeekday = l.date != null ? CairoTime.calendarDate(l.date!).weekday : l.weekday;
+        if (baseWeekday != null && baseWeekday >= 1 && baseWeekday <= 7) {
+          targets.add((baseWeekday % 7) + 1);
+        }
+      }
+    }
+    return targets;
   }
-  return replacingSeasons.any((s) => isSeasonActiveOnDay(s, occDay));
+
+  bool isSuperseded(Liturgy l) {
+    final w = l.weekday;
+    if (w == null) return false;
+    final replacing = suppressedByWeekday[w];
+    final hasReplacing = replacing != null && replacing.isNotEmpty;
+    final hasOvernight = overnightTargetWeekdays.contains(w);
+    if (!hasReplacing && !hasOvernight) return false;
+    final offset = (w - todayStart.weekday + 7) % 7;
+    final occDay = CairoTime.at(todayStart.year, todayStart.month, todayStart.day + offset);
+    final occ = buildLiturgyOccurrence(l, occDay, offset);
+    if (occ == null) {
+      return hasReplacing && replacing.any((s) => isSeasonActiveOnDay(s, occDay));
+    }
+    if (hasReplacing && replacing.any((s) => isSeasonActiveAt(s, occ.start))) {
+      return true;
+    }
+    return _supersededIdsOn(occDay, offset).contains(l.id);
+  }
+
+  Set<String> _supersededIdsOn(tz.TZDateTime occDay, int offset) =>
+      _supersededIdsByOffset.putIfAbsent(offset, () {
+        final occs = occurrencesForDay(
+          liturgies: visibleAll,
+          seasons: activeNow,
+          day: occDay,
+          dayOffset: offset,
+          now: now,
+          includeUnannounced: true,
+          index: scheduleIndex,
+        );
+        return {
+          for (final sup in regularSupersededFromOccurrences(scheduleIndex, occDay, occs)) sup.id,
+        };
+      });
 }
 
 bool _isRegularLiturgyVisible(
@@ -773,19 +834,13 @@ bool _isRegularLiturgyVisible(
   tz.TZDateTime? todayStart,
   tz.TZDateTime? cairoNow, {
   required bool regularPaused,
-  required Map<int, List<Season>> suppressedByWeekday,
+  _RegularSupersessionLookup? supersession,
 }) {
   if (!l.visible || (l.seasonKey != null && l.seasonKey!.isNotEmpty)) return false;
   if (_isBeforeToday(l.date, todayStart)) return false;
   if (l.date == null) {
     if (regularPaused) return false;
-    final w = l.weekday;
-    if (w != null && todayStart != null) {
-      final replacing = suppressedByWeekday[w];
-      if (replacing != null && _isRegularOccurrenceSupersededBySeasons(l, replacing, todayStart)) {
-        return false;
-      }
-    }
+    if (supersession != null && supersession.isSuperseded(l)) return false;
     if (cairoNow != null) return isWithinValidityDates(l.validFrom, l.validUntil, cairoNow);
   }
   return true;
@@ -907,8 +962,15 @@ List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
   final visibleAll = [for (final l in input.liturgies) if (l.visible) l];
   final scheduleIndex = ScheduleIndex(liturgies: visibleAll, seasons: effectiveSeasons);
   final regularPaused = hasNow && _isRegularLiturgiesPausedAt(input.now!, effectiveFeatures, effectiveSeasons);
-  final suppressedByWeekday =
-      hasNow ? _supersededRegularSeasonsByWeekdayAt(activeNow, scheduleIndex) : const <int, List<Season>>{};
+  final supersession = (hasNow && !regularPaused && todayStart != null && activeNow.isNotEmpty)
+      ? _RegularSupersessionLookup(
+          now: input.now!,
+          todayStart: todayStart,
+          visibleAll: visibleAll,
+          activeNow: activeNow,
+          scheduleIndex: scheduleIndex,
+        )
+      : null;
 
   final seasonalMap = seasonalSchedule(announced, visibleAll, context: effectiveSeasons, now: input.now, index: scheduleIndex);
   final seenIds = <String>{};
@@ -940,7 +1002,7 @@ List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
             todayStart,
             cairoNow,
             regularPaused: regularPaused,
-            suppressedByWeekday: suppressedByWeekday,
+            supersession: supersession,
           ) &&
           seenIds.add(l.id))
         l,

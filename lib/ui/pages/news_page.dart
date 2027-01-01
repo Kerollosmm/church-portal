@@ -351,7 +351,7 @@ class _NewsCard extends StatelessWidget {
         CompactShareButton(
           key: ValueKey('newsShare-${alert.id}'),
           title: titles.display,
-          onTap: () => shareCardText(context, title: titles.display, text: newsShareText()),
+          onTap: () => shareCardText(context, title: titles.raw, text: newsShareText()),
         ),
       ];
 

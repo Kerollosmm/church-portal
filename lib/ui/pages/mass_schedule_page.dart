@@ -44,7 +44,7 @@ const Map<String, List<String>> massSchedulePageStrings = {
   ],
   'seasonRunsAlongsideException': [
     'جدول موسمي إضافي — يستثني فقط المواعيد التي تحلّ محلّها صلاة موسمية',
-    'Additive seasonal schedule — individual overlapping regular masses are replaced',
+    'Additive seasonal schedule — some regular services are replaced',
   ],
   'regularScheduleContinuesHint': [
     'تستمر القداسات الأسبوعية المعتادة طوال الأسبوع إلى جانب صلوات الموسم أعلاه.',
@@ -52,7 +52,7 @@ const Map<String, List<String>> massSchedulePageStrings = {
   ],
   'regularScheduleExceptedHint': [
     'تستمر القداسات الأسبوعية المعتادة إلى جانب صلوات الموسم أعلاه، باستثناء المواعيد الموضّح عدم إقامتها.',
-    'Regular weekly masses continue alongside the active seasonal services above, except where a card notes it is not held.',
+    'Regular weekly masses continue alongside the active seasonal services above, except for times replaced by seasonal services.',
   ],
 };
 
@@ -586,12 +586,13 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                   ),
                 ),
               if (isPureAdditive && classifySeasonMode(e.key) == SeasonMode.additive)
-                if (seasonsSupersedeRegularOccurrences(
-                  liturgies: all,
-                  seasons: [e.key],
-                  now: now,
-                  index: scheduleIndex,
-                ))
+                if (activeHasExceptions &&
+                    seasonsSupersedeRegularOccurrences(
+                      liturgies: all,
+                      seasons: [e.key],
+                      now: now,
+                      index: scheduleIndex,
+                    ))
                   Padding(
                     key: ValueKey('additiveSeasonExceptionNote-${e.key.id}'),
                     padding: const EdgeInsets.only(bottom: Space.s),

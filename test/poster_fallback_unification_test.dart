@@ -119,9 +119,9 @@ void main() {
     for (final (label, size) in [
       ('normal 140x140', const Size(140, 140)),
       ('compact 80x80', const Size(80, 80)),
-      ('tiny 36x36', const Size(36, 36)),
+      ('minimum 48x48', const Size(48, 48)),
     ]) {
-      testWidgets('enforces >=48x48dp retry target without overflow at $label', (tester) async {
+      testWidgets('enforces >=48x48dp hittable retry target without overflow at $label', (tester) async {
         var calls = 0;
         Future<Uint8List?> loader(String id) {
           calls++;
@@ -166,8 +166,58 @@ void main() {
         await tester.tap(retryFinder);
         await tester.pump();
         expect(calls, 2);
+
+        // Wait for retry timeout so the retry button reappears, then tap near the 48dp edge (radius 20 < 24dp).
+        await tester.pump(const Duration(milliseconds: 40));
+        expect(retryFinder, findsOneWidget);
+        await tester.tapAt(tester.getCenter(retryFinder) + const Offset(20, 0));
+        await tester.pump();
+        expect(calls, 3);
       });
     }
+
+    testWidgets('lays out 48x48dp retry button via OverflowBox without overflow in sub-48dp 36x36 slot',
+        (tester) async {
+      var calls = 0;
+      Future<Uint8List?> loader(String id) {
+        calls++;
+        return Completer<Uint8List?>().future;
+      }
+
+      await tester.pumpWidget(_wrap(
+        Center(
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: MediaImageView(
+              image: const MediaImage.inline('broken-tiny-slot'),
+              cache: MediaCache(),
+              loader: loader,
+              showRetryOnError: true,
+              loadTimeout: const Duration(milliseconds: 20),
+              placeholder: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 40));
+
+      expect(tester.takeException(), isNull);
+      final retryFinder = find.byKey(const Key('imageRetryButton'));
+      expect(retryFinder, findsOneWidget);
+      final btnSize = tester.getSize(retryFinder);
+      expect(btnSize.width, greaterThanOrEqualTo(48));
+      expect(btnSize.height, greaterThanOrEqualTo(48));
+
+      // Sub-48dp parent slots clip hit testing to parent bounds (18dp half-width < 20dp).
+      await tester.tapAt(tester.getCenter(retryFinder) + const Offset(20, 0));
+      await tester.pump();
+      expect(calls, 1);
+
+      await tester.tap(retryFinder);
+      await tester.pump();
+      expect(calls, 2);
+    });
   });
 
   group('Public banners migrated to PosterSurfaceCard', () {
