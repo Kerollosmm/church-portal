@@ -14,6 +14,7 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/education_page.dart';
 import 'package:church_portal/ui/pages/item_detail_page.dart';
 import 'package:church_portal/ui/widgets/cards.dart' show AddToCalendarButton;
+import 'package:church_portal/ui/widgets/poster_system.dart' show PosterFilterPill;
 import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -175,6 +176,7 @@ Future<void> _testHideFilterBar(WidgetTester tester) async {
   );
 
   expect(find.byKey(const Key('educationFilter-all')), findsNothing);
+  expect(find.byType(PosterFilterPill), findsNothing);
   expect(find.byType(ChoiceChip), findsNothing);
   expect(find.text('Primary class'), findsOneWidget);
 }

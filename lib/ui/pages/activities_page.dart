@@ -15,7 +15,7 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
-import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
+import '../widgets/poster_system.dart' show PosterFilterPill, PosterSurfaceCard, PosterSurfaceVariant;
 
 const _categoryOrder = [
   'service', 'choir', 'hymns', 'youth', 'servants', 'media', 'drama', //
@@ -108,29 +108,26 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
 
   Widget _buildCategoryChips(BuildContext context, List<String> categories, String selected) => Padding(
         padding: const EdgeInsets.only(top: Space.s),
-        child: Wrap(spacing: 8, runSpacing: 8, children: [
-          ChoiceChip(
-            key: const Key('activityCat-all'),
-            label: Text(context.tr('allCategories')),
-            selected: selected.isEmpty,
-            labelStyle: TextStyle(
-              color: selected.isEmpty ? context.pal.onBar : context.pal.primary,
-              fontWeight: FontWeight.w700,
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            PosterFilterPill(
+              key: const Key('activityCat-all'),
+              label: context.tr('allCategories'),
+              selected: selected.isEmpty,
+              onTap: () => _selectCategory(''),
             ),
-            onSelected: (_) => _selectCategory(''),
-          ),
-          for (final cat in categories)
-            ChoiceChip(
-              key: Key('activityCat-$cat'),
-              label: Text(_categoryLabel(context, cat)),
-              selected: selected == cat,
-              labelStyle: TextStyle(
-                color: selected == cat ? context.pal.onBar : context.pal.primary,
-                fontWeight: FontWeight.w700,
+            for (final cat in categories)
+              PosterFilterPill(
+                key: Key('activityCat-$cat'),
+                label: _categoryLabel(context, cat),
+                selected: selected == cat,
+                onTap: () => _selectCategory(cat),
               ),
-              onSelected: (_) => _selectCategory(cat),
-            ),
-        ]),
+          ],
+        ),
       );
 
   List<Widget> _buildActivitySlivers(
@@ -142,6 +139,7 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
     final categories = grouped.keys.toList();
     final selected = categories.length >= 2 && categories.contains(_category) ? _category : '';
     final visibleCategories = selected.isEmpty ? categories : [selected];
+    final allowWideCard = maxWidth >= 640 && MediaQuery.textScalerOf(context).scale(16) <= 22;
     return [
       if (categories.length >= 2) SliverToBoxAdapter(child: _buildCategoryChips(context, categories, selected)),
       for (final cat in visibleCategories) ...[
@@ -152,12 +150,13 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
           SliverToBoxAdapter(
             child: HighlightTarget(
               highlighted: widget.highlightId != null && widget.highlightId == grouped[cat]!.first.id,
-              child: _ActivityCard(grouped[cat]!.first, wide: maxWidth >= 640),
+              child: _ActivityCard(grouped[cat]!.first, wide: allowWideCard),
             ),
           )
         else
           SliverResponsiveGrid(
             maxWidth: maxWidth,
+            equalRowHeights: true,
             eager: eager,
             itemCount: grouped[cat]!.length,
             itemBuilder: (context, i) {

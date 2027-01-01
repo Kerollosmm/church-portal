@@ -20,7 +20,7 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
-import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
+import '../widgets/poster_system.dart' show PosterFilterPill, PosterSurfaceCard, PosterSurfaceVariant;
 import '../widgets/remind_me.dart';
 
 export '../../domain/education_filter.dart' show meetingGroupOf, stageLabels, stageOrder;
@@ -85,25 +85,26 @@ class _EducationPageState extends ConsumerState<EducationPage> {
 
   Widget _buildFilterChip(BuildContext context, String key, String label, String activeFilter) {
     final isSelected = activeFilter == key;
-    return ChoiceChip(
+    return PosterFilterPill(
       key: Key('educationFilter-$key'),
-      label: Text(label),
+      label: label,
       selected: isSelected,
-      labelStyle: TextStyle(
-        color: isSelected ? context.pal.onBar : context.pal.primary,
-        fontWeight: FontWeight.w700,
-      ),
-      onSelected: (_) => _selectFilter(key),
+      onTap: () => _selectFilter(key),
     );
   }
 
   Widget _buildFilterBar(BuildContext context, EducationFilterResult result) => Padding(
         padding: const EdgeInsets.only(top: Space.s),
-        child: Wrap(spacing: 8, runSpacing: 8, children: [
-          _buildFilterChip(context, EducationFilterKeys.all, context.tr('allCategories'), result.activeFilter),
-          for (final key in result.availableFilters)
-            _buildFilterChip(context, key, _filterLabel(context, key), result.activeFilter),
-        ]),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            _buildFilterChip(context, EducationFilterKeys.all, context.tr('allCategories'), result.activeFilter),
+            for (final key in result.availableFilters)
+              _buildFilterChip(context, key, _filterLabel(context, key), result.activeFilter),
+          ],
+        ),
       );
 
   Widget _buildTimelineRow(List<Meeting> meetings, int i, int? todayWeekday) => HighlightTarget(
@@ -131,6 +132,7 @@ class _EducationPageState extends ConsumerState<EducationPage> {
         maxWidth: maxWidth,
         minItemWidth: 300,
         maxColumns: 3,
+        equalRowHeights: true,
         eager: eager,
         itemCount: meetings.length,
         itemBuilder: (context, i) => HighlightTarget(
@@ -161,19 +163,32 @@ class _EducationPageState extends ConsumerState<EducationPage> {
 
   Widget _buildPausedNotice(BuildContext context) {
     final pal = context.pal;
+    final poster = pal.poster;
     final text = context.pick(
       'الاجتماعات ومدارس الأحد متوقفة مؤقتًا خلال أسبوع الآلام، وتُستأنف بمشيئة الله في الأسبوع التالي.',
       'Sunday school & meetings are paused during Holy Week and will resume the following week.',
     );
-    return Container(
+    return PosterSurfaceCard(
       key: const Key('educationMeetingsPausedNotice'),
+      variant: PosterSurfaceVariant.parchment,
       margin: const EdgeInsets.only(bottom: Space.m),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(color: pal.surfaceAlt, borderRadius: BorderRadius.circular(14), border: BorderDirectional(start: BorderSide(color: pal.primary, width: 4))),
+      padding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: Space.m),
+      elevated: false,
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(Icons.info_outline_rounded, color: pal.primary, size: 20),
-        const SizedBox(width: 10),
-        Expanded(child: Text(text, style: TextStyle(color: pal.ink, height: 1.55, fontWeight: FontWeight.w600))),
+        ExcludeSemantics(
+          child: Icon(
+            Icons.info_outline_rounded,
+            color: pal.dark ? poster.gold : pal.primary,
+            size: 20,
+          ),
+        ),
+        const SizedBox(width: Space.s + 2),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(color: poster.parchmentInk, height: 1.55, fontWeight: FontWeight.w600),
+          ),
+        ),
       ]),
     );
   }
