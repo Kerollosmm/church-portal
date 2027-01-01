@@ -79,7 +79,8 @@ const IconData _kLogoutRtlIcon = IconData(0xe3b3, fontFamily: 'MaterialIcons', m
 
 class AdminPage extends ConsumerStatefulWidget {
   final DateTime Function()? now;
-  const AdminPage({super.key, this.now});
+  final RememberMeStorage? rememberMeStorage;
+  const AdminPage({super.key, this.now, this.rememberMeStorage});
 
   @override
   ConsumerState<AdminPage> createState() => _AdminPageState();
@@ -113,7 +114,11 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
   String? _sessionMetaUid;
   int _sessionMetaGen = 0;
   SessionAgeAnchor? _sessionAgeAnchor;
+  String? _pendingRememberMeUid;
+  bool? _pendingRememberMe;
   void Function(AdminSignOutReason reason)? _onSignOutWithReason;
+
+  RememberMeStorage get _rememberMeStorage => widget.rememberMeStorage ?? focus_impl.getRememberMeStorage();
 
   @override
   void initState() {
@@ -173,6 +178,10 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
     if (_accessUid != null && _accessUid != uid) {
       AdminDraftStore.instance.clearAllDrafts();
     }
+    if (_pendingRememberMeUid != null && _pendingRememberMeUid != uid) {
+      _pendingRememberMeUid = null;
+      _pendingRememberMe = null;
+    }
     _stopTokenRefresher();
     _accessUid = uid;
     AdminDraftStore.activeUid = uid;
@@ -200,11 +209,16 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
   }
 
   void _retrySessionMeta(AdminRepository repo, String uid) {
+    final pendingRememberMe = _pendingRememberMeUid == uid ? _pendingRememberMe : null;
     setState(() {
       _sessionMetaUid = null;
       _sessionMetaFailed = false;
       _sessionAgeAnchor = null;
     });
+    if (pendingRememberMe != null) {
+      _recordSignedInPersistence(repo, pendingRememberMe);
+      return;
+    }
     _hydrateSessionMeta(repo, uid);
   }
 
@@ -243,7 +257,7 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
         return;
       }
       final authTimeMs = authTime.toUtc().millisecondsSinceEpoch;
-      final resolved = focus_impl.getRememberMeStorage().resolveForSession(uid: uid, authTimeMs: authTimeMs);
+      final resolved = _rememberMeStorage.resolveForSession(uid: uid, authTimeMs: authTimeMs);
       setState(() {
         _sessionMetaFailed = false;
         _sessionAuthTimeMs = authTimeMs;
@@ -262,7 +276,9 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
 
   Future<void> _recordSignedInPersistence(AdminRepository repo, bool rememberMe) async {
     final gen = ++_sessionMetaGen;
-    final initialUid = repo.auth.currentUser?.uid;
+    final initialUid = repo.auth.currentUser?.uid ?? _accessUid;
+    _pendingRememberMeUid = initialUid;
+    _pendingRememberMe = rememberMe;
     if (mounted) {
       setState(() {
         _rememberMe = rememberMe;
@@ -279,6 +295,7 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
         _failSessionMeta(_accessUid, gen);
         return;
       }
+      _pendingRememberMeUid = user.uid;
       final token = await user.getIdTokenResult(true).timeout(const Duration(seconds: 10));
       final authTime = token.authTime;
       final issuedAt = token.issuedAtTime;
@@ -288,7 +305,9 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
       }
       final authTimeMs = authTime.toUtc().millisecondsSinceEpoch;
       if (gen != _sessionMetaGen) return;
-      focus_impl.getRememberMeStorage().recordSignIn(uid: user.uid, authTimeMs: authTimeMs, rememberMe: rememberMe);
+      _rememberMeStorage.recordSignIn(uid: user.uid, authTimeMs: authTimeMs, rememberMe: rememberMe);
+      _pendingRememberMeUid = null;
+      _pendingRememberMe = null;
       if (!mounted || gen != _sessionMetaGen) return;
       setState(() {
         _sessionMetaUid = user.uid;
@@ -319,6 +338,8 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
     _sessionMetaFailed = false;
     _sessionMetaGen++;
     _sessionAgeAnchor = null;
+    _pendingRememberMeUid = null;
+    _pendingRememberMe = null;
   }
 
   Future<void> _handleSignOut(
@@ -336,7 +357,7 @@ class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserv
     _rememberMe = false;
     _sessionAuthTimeMs = null;
     if (uid != null && authTimeMs != null) {
-      focus_impl.getRememberMeStorage().clearForSession(uid: uid, authTimeMs: authTimeMs);
+      _rememberMeStorage.clearForSession(uid: uid, authTimeMs: authTimeMs);
     }
     if (mounted) {
       setState(() {
