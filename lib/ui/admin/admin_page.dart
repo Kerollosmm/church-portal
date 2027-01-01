@@ -25,6 +25,7 @@ import 'admin_action_guard.dart';
 import 'admin_auth_errors.dart';
 import 'admin_draft_store.dart';
 import 'admin_env_guard.dart';
+import 'admin_nav_widgets.dart';
 import 'admin_schema.dart';
 import 'admin_screens.dart';
 import 'admin_strings.dart';
@@ -74,9 +75,6 @@ final adminRepositoryProvider = Provider.autoDispose<AdminRepository?>((ref) {
 
 /// Hidden /admin area: email/password sign-in, role check (admins/{uid}),
 /// then the dashboard.
-/// Mirrors `Icons.logout` in RTL layouts (ADR-208).
-const IconData _kLogoutRtlIcon = IconData(0xe3b3, fontFamily: 'MaterialIcons', matchTextDirection: true);
-
 class AdminPage extends ConsumerStatefulWidget {
   final DateTime Function()? now;
   final RememberMeStorage? rememberMeStorage;
@@ -1757,111 +1755,27 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  Widget _nav(BuildContext context, {required bool inDrawer}) {
-    final dests = adminDestinations(widget.role);
-    // A Material (not a coloured Container) so the selected tile's highlight
-    // is painted where it can be seen (PR #23: it was hidden under the
-    // Container colour, leaving only the text tinted).
-    return Material(
-      color: context.pal.surfaceAlt,
-      child: SafeArea(
-        child: ListView(
-          key: PageStorageKey<String>(inDrawer ? 'admin-drawer-scroll' : 'admin-sidebar-scroll'),
-          controller: inDrawer ? null : _sidebarScrollController,
-          primary: false,
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          children: [
-            Padding(
-              key: const ValueKey('nav-header'),
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-              child: PosterSurfaceCard(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                child: Row(
-                  children: [
-                    Icon(Icons.verified_user, color: context.pal.success, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            widget.email,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.ink),
-                          ),
-                          Text(
-                            context.tr('role_${widget.role}'),
-                            style: TextStyle(color: context.pal.muted, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            Divider(key: const ValueKey('nav-divider-top'), color: context.pal.ornament.withValues(alpha: 0.35)),
-            for (final g in AdminGroup.values)
-              if (dests.any((d) => d.group == g)) ...[
-                Padding(
-                  key: ValueKey('nav-group-${g.name}'),
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                  child: Text(
-                    context.tr('grp_${g.name}'),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: context.pal.muted,
-                    ),
-                  ),
-                ),
-                for (final d in dests.where((d) => d.group == g))
-                  ListTile(
-                    key: ValueKey('nav-${d.id}'),
-                    minTileHeight: 48,
-                    leading: Icon(d.icon),
-                    title: Text(context.pick(d.labelAr, d.labelEn), style: const TextStyle(fontWeight: FontWeight.w600)),
-                    trailing: d.section == AdminSection.messages ? _messagesBadge(context) : null,
-                    selected: _current.sidebarSection == d.section,
-                    // Same colours for every entry: burgundy icons, ink labels;
-                    // the selected one gets a gold highlight and a burgundy
-                    // label (icon and text alike).
-                    iconColor: context.pal.primary,
-                    textColor: context.pal.ink,
-                    selectedColor: context.pal.primary,
-                    selectedTileColor: context.pal.ornament.withValues(alpha: 0.22),
-                    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(10))),
-                    onTap: () => _handleNavTap(d.section, inDrawer),
-                  ),
-              ],
-            const Divider(key: ValueKey('nav-divider-bottom')),
-            ListTile(
-              key: const ValueKey('nav-signOut'),
-              minTileHeight: 48,
-              leading: Icon(_kLogoutRtlIcon, color: context.pal.alert),
-              title: Text(context.tr('signOut')),
-              onTap: () => _handleSignOut(inDrawer),
-            ),
-          ],
+  Widget _nav(BuildContext context, {required bool inDrawer}) => AdminNavPanel(
+        data: (
+          email: widget.email,
+          role: widget.role,
+          currentSection: _current,
+          messagesFeed: _messagesFeed,
+          inDrawer: inDrawer,
+          scrollController: inDrawer ? null : _sidebarScrollController,
+          onSelect: (section) => _handleNavTap(section, inDrawer),
+          onSignOut: () => _handleSignOut(inDrawer),
         ),
-      ),
-    );
-  }
+      );
 
-  Widget _messagesBadge(BuildContext context) => ListenableBuilder(
-        key: ObjectKey(_messagesFeed),
-        listenable: _messagesFeed,
-        builder: (context, _) {
-          final unread = _messagesFeed.unreadCount;
-          if (unread <= 0) return const SizedBox.shrink();
-          return KeyedSubtree(
-            key: const ValueKey('nav-messages-badge'),
-            child: PosterStatusBadge(
-              label: _messagesFeed.unreadBadgeLabel,
-              tone: PosterBadgeTone.alert,
-            ),
-          );
-        },
+  Widget _mobileBottomBar() => AdminMobileBottomBar(
+        data: (
+          role: widget.role,
+          currentSection: _current,
+          messagesFeed: _messagesFeed,
+          unsaved: _unsaved,
+          onSelect: (section) => _navigateTo(section, inDrawer: false),
+        ),
       );
 
   Future<void> _handleOpenSite() async {
@@ -1936,6 +1850,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 ],
               ),
               drawer: wide ? null : Drawer(child: _nav(context, inDrawer: true)),
+              bottomNavigationBar: wide ? null : _mobileBottomBar(),
               body: Column(
                 children: [
                   const NonProdAdminBanner(),
