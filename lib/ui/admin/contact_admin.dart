@@ -602,7 +602,9 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             const SizedBox(height: 12),
             if (_draftHelper.hasPendingDraft)
               AdminDraftRestoreBanner(
-                enabled: !_controlsLocked,
+                enabled: !_saving && !_actionGuard.isBusy,
+                confirmOverwrite: _dirty,
+                actionGuard: _actionGuard,
                 onRestore: _draftHelper.restorePending,
                 onDiscard: _draftHelper.discardPending,
               ),

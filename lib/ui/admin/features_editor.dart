@@ -1156,6 +1156,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
             )
           : null,
       draftHelper: _draftHelper,
+      actionGuard: actionGuard,
       summaryErrors: summaryErrors,
       onSelectError: _jumpToError,
       onSave: _save,

@@ -242,6 +242,7 @@ class FeaturesEditorScaffold extends StatelessWidget {
   final VoidCallback? onRevert;
   final Widget? leadingBanner;
   final AdminFormDraftHelper? draftHelper;
+  final AdminActionGuard? actionGuard;
   final List<AdminFormErrorItem> summaryErrors;
   final ValueChanged<AdminFormErrorItem>? onSelectError;
   final List<Widget>? children;
@@ -267,6 +268,7 @@ class FeaturesEditorScaffold extends StatelessWidget {
     this.onRevert,
     this.leadingBanner,
     this.draftHelper,
+    this.actionGuard,
     this.summaryErrors = const [],
     this.onSelectError,
     this.children,
@@ -369,7 +371,9 @@ class FeaturesEditorScaffold extends StatelessWidget {
         if (canRevert && onRevert != null) _buildRevertRow(context),
         if (draftHelper != null && draftHelper!.hasPendingDraft)
           AdminDraftRestoreBanner(
-            enabled: !saving && !busy,
+            enabled: !saving && !reverting && !busy,
+            confirmOverwrite: dirty,
+            actionGuard: actionGuard,
             onRestore: draftHelper!.restorePending,
             onDiscard: draftHelper!.discardPending,
           ),

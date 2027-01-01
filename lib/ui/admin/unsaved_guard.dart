@@ -70,6 +70,37 @@ Future<bool> confirmDiscardChanges(
   }
 }
 
+/// Prompts the user before restoring a recovered draft over unsaved edits.
+///
+/// The primary action button is «الإبقاء على التعديلات الحالية»
+/// (`draft-restore-keep`), returning `false`.
+/// The overwrite button is «استبدال بالمسودة» (`draft-restore-confirm`),
+/// returning `true`.
+Future<bool> confirmDraftRestoreOverwrite(BuildContext context) async {
+  registerAdminStrings();
+  final res = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      key: const ValueKey('draft-restore-confirm-dialog'),
+      title: Text(context.tr('draftRestoreOverwriteTitle')),
+      content: Text(context.tr('draftRestoreOverwriteBody')),
+      actions: [
+        TextButton(
+          key: const ValueKey('draft-restore-confirm'),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: Text(context.tr('draftRestoreOverwriteConfirm')),
+        ),
+        FilledButton(
+          key: const ValueKey('draft-restore-keep'),
+          onPressed: () => Navigator.pop(ctx, false),
+          child: Text(context.tr('draftRestoreOverwriteKeep')),
+        ),
+      ],
+    ),
+  );
+  return res == true;
+}
+
 /// Tracks unsaved / dirty states across embedded admin sections.
 class UnsavedGuardRegistry extends ChangeNotifier {
   final Set<Object> _dirtyTokens = <Object>{};

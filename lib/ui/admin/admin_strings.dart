@@ -1508,6 +1508,13 @@ const Map<String, List<String>> adminStrings = {
   ],
   'draftRestore': ['استرجاع المسودة', 'Restore draft'],
   'draftDiscard': ['تجاهل المسودة', 'Discard draft'],
+  'draftRestoreOverwriteTitle': ['استبدال التعديلات الحالية بالمسودة؟', 'Replace current edits with draft?'],
+  'draftRestoreOverwriteBody': [
+    'لديك تعديلات غير محفوظة في هذا النموذج. استرجاع المسودة سيستبدل التعديلات الحالية بها.',
+    'You have unsaved edits in this form. Restoring the draft will replace your current edits.',
+  ],
+  'draftRestoreOverwriteKeep': ['الإبقاء على التعديلات الحالية', 'Keep current edits'],
+  'draftRestoreOverwriteConfirm': ['استبدال بالمسودة', 'Replace with draft'],
   'draftSaveFailedNotice': [
     'تعذّر حفظ المسودة تلقائيًا في المتصفح (قد تكون مساحة التخزين ممتلئة). احفظ تغييراتك مباشرة على الخادم لتجنب فقدانها.',
     'Could not autosave draft locally (browser storage may be full). Save directly to the server to avoid losing changes.',
