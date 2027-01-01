@@ -1099,7 +1099,13 @@ class _PatronsTeaserContent extends ConsumerWidget {
 
     final showPaintedMoses = !saints.any((s) => s.id == 'moses-black' && f.showImages && s.image != null);
     final showPaintedMaximus = !saints.any((s) => s.id == 'maximus-domadius' && f.showImages && s.image != null);
-    final panels = ResponsiveGrid(maxColumns: 2, minItemWidth: 380, spacing: 18, children: [for (final s in saints.take(2)) saintPanel(s)]);
+    final panels = ResponsiveGrid(
+      maxColumns: 2,
+      minItemWidth: 380,
+      spacing: 18,
+      equalRowHeights: true,
+      children: [for (final s in saints.take(2)) saintPanel(s)],
+    );
     final pal = context.pal;
 
     return Padding(
