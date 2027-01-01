@@ -619,7 +619,7 @@ void main() {
 
       expect(find.descendant(of: find.byKey(const ValueKey('entry-e-win')), matching: find.text('مجدول')),
           findsOneWidget);
-      expect(find.descendant(of: find.byKey(const ValueKey('cat-1')), matching: find.text('فاضي، مش ظاهر للزوار')),
+      expect(find.descendant(of: find.byKey(const ValueKey('cat-1')), matching: find.text('فارغ، غير ظاهر للزوار')),
           findsOneWidget);
 
       // Advance past startsAt -> Scheduled pill and empty-category warning both disappear.
@@ -628,7 +628,7 @@ void main() {
 
       expect(
           find.descendant(of: find.byKey(const ValueKey('entry-e-win')), matching: find.text('مجدول')), findsNothing);
-      expect(find.descendant(of: find.byKey(const ValueKey('cat-1')), matching: find.text('فاضي، مش ظاهر للزوار')),
+      expect(find.descendant(of: find.byKey(const ValueKey('cat-1')), matching: find.text('فارغ، غير ظاهر للزوار')),
           findsNothing);
 
       // Advance 24h to exercise capped long-duration rescheduling; still active, not expired.

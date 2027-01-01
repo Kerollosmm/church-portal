@@ -29,13 +29,13 @@ const Map<String, List<String>> adminSeasonStrings = {
     'Cannot replace weekly schedule with 0 prayers',
   ],
   'seasonZeroPrayersBlockedBody': [
-    'لا يمكن حفظ موسم يستبدل الجدول الأسبوعي العادي بدون صلوات موسمية ظاهرة؛ وإلا سيظهر جدول القداسات (/mass-schedule) فارغًا للزوار. أضف صلاة واحدة على الأقل أو استخدم أحد القوالب الجاهزة أولًا.',
+    'لا يمكن حفظ موسم يستبدل الجدول الأسبوعي العادي بدون صلوات موسمية ظاهرة؛ وإلا سيظهر جدول القداسات فارغًا للزوار. أضف صلاة واحدة على الأقل أو استخدم أحد القوالب الجاهزة أولًا.',
     'Cannot save a season that replaces the regular weekly schedule with 0 visible seasonal prayers; otherwise the mass schedule (/mass-schedule) would appear empty to visitors. Add at least one seasonal prayer or use a liturgical template first.',
   ],
   'seasonZeroPrayersJumpProgram': ['الانتقال إلى برنامج الصلوات', 'Go to prayer programme'],
   'seasonZeroPrayersUnhide': ['إظهار الصلوات المخفية ({n})', 'Show hidden prayers ({n})'],
   'seasonZeroPrayersPresetBlocked': [
-    'لا يمكن تطبيق هذا التجهيز لأنه يستبدل الجدول الأسبوعي ولا توجد صلوات موسمية ظاهرة مرتبطة بهذا الموسم؛ وإلا سيظهر جدول القداسات (/mass-schedule) فارغًا للزوار. أضف صلوات للموسم أولًا من «المواسم» أو أزِل علامة استبدال الجدول الأسبوعي.',
+    'لا يمكن تطبيق هذا التجهيز لأنه يستبدل الجدول الأسبوعي ولا توجد صلوات موسمية ظاهرة مرتبطة بهذا الموسم؛ وإلا سيظهر جدول القداسات فارغًا للزوار. أضف صلوات للموسم أولًا من «المواسم» أو أزِل علامة استبدال الجدول الأسبوعي.',
     'Cannot apply this preset because it replaces the weekly schedule while 0 visible seasonal prayers are linked; otherwise /mass-schedule would appear empty to visitors. Add seasonal prayers first in Seasons or untick "replace weekly schedule".',
   ],
   'seasonReplaceGuardrailConfirmBtn': ['حفظ رغم التنبيه', 'Save anyway'],

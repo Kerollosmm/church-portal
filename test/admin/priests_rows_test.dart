@@ -771,7 +771,7 @@ void main() {
       expect(longListSnippet, '${longText.substring(0, 40)}… (+1)');
     });
 
-    testWidgets('CollectionListScreen displays "فاضي، مش ظاهر للزوار" chip for categories without visible entries or visible section pages', (tester) async {
+    testWidgets('CollectionListScreen displays "فارغ، غير ظاهر للزوار" chip for categories without visible entries or visible section pages', (tester) async {
       tester.view.physicalSize = const Size(800, 1200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -824,16 +824,16 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // "فاضي، مش ظاهر للزوار" tag appears on cat-empty, but NOT on cat-with-entry or cat-with-page
-      expect(find.text('فاضي، مش ظاهر للزوار'), findsOneWidget);
+      // "فارغ، غير ظاهر للزوار" tag appears on cat-empty, but NOT on cat-with-entry or cat-with-page
+      expect(find.text('فارغ، غير ظاهر للزوار'), findsOneWidget);
       final emptyCard = find.byKey(const ValueKey('cat-empty'));
-      expect(find.descendant(of: emptyCard, matching: find.text('فاضي، مش ظاهر للزوار')), findsOneWidget);
+      expect(find.descendant(of: emptyCard, matching: find.text('فارغ، غير ظاهر للزوار')), findsOneWidget);
 
       final entryCard = find.byKey(const ValueKey('cat-with-entry'));
-      expect(find.descendant(of: entryCard, matching: find.text('فاضي، مش ظاهر للزوار')), findsNothing);
+      expect(find.descendant(of: entryCard, matching: find.text('فارغ، غير ظاهر للزوار')), findsNothing);
 
       final pageCard = find.byKey(const ValueKey('cat-with-page'));
-      expect(find.descendant(of: pageCard, matching: find.text('فاضي، مش ظاهر للزوار')), findsNothing);
+      expect(find.descendant(of: pageCard, matching: find.text('فارغ، غير ظاهر للزوار')), findsNothing);
     });
 
     testWidgets('CollectionListScreen(categories) unifies category emptiness and displays linked section pages', (tester) async {
@@ -901,24 +901,24 @@ void main() {
       expect(find.descendant(of: churchCard, matching: find.byKey(const Key('sectionPageRow-p-donations'))), findsOneWidget);
       expect(find.descendant(of: churchCard, matching: find.text('التبرعات')), findsOneWidget);
       expect(find.descendant(of: churchCard, matching: find.text('صفحة')), findsOneWidget);
-      // hides "مفيش عناصر في القسم ده لسه"
-      expect(find.descendant(of: churchCard, matching: find.text('مفيش عناصر في القسم ده لسه')), findsNothing);
-      // hides "فاضي، مش ظاهر للزوار" chip
-      expect(find.descendant(of: churchCard, matching: find.text('فاضي، مش ظاهر للزوار')), findsNothing);
+      // hides "لا توجد عناصر في هذا القسم بعد"
+      expect(find.descendant(of: churchCard, matching: find.text('لا توجد عناصر في هذا القسم بعد')), findsNothing);
+      // hides "فارغ، غير ظاهر للزوار" chip
+      expect(find.descendant(of: churchCard, matching: find.text('فارغ، غير ظاهر للزوار')), findsNothing);
 
       // 2. cat-hidden-page with 0 entries and 1 hidden (visible: false) placement == 'section' page:
       // still shows the page row in Admin
       expect(find.descendant(of: hiddenPageCard, matching: find.byKey(const Key('sectionPageRow-p-hidden'))), findsOneWidget);
       expect(find.descendant(of: hiddenPageCard, matching: find.text('صفحة خاصة')), findsOneWidget);
       // hides sectionEmptyItems
-      expect(find.descendant(of: hiddenPageCard, matching: find.text('مفيش عناصر في القسم ده لسه')), findsNothing);
-      // STILL shows "فاضي، مش ظاهر للزوار" chip (matching isCategoryNonEmpty!)
-      expect(find.descendant(of: hiddenPageCard, matching: find.text('فاضي، مش ظاهر للزوار')), findsOneWidget);
+      expect(find.descendant(of: hiddenPageCard, matching: find.text('لا توجد عناصر في هذا القسم بعد')), findsNothing);
+      // STILL shows "فارغ، غير ظاهر للزوار" chip (matching isCategoryNonEmpty!)
+      expect(find.descendant(of: hiddenPageCard, matching: find.text('فارغ، غير ظاهر للزوار')), findsOneWidget);
 
       // 3. cat-empty with 0 entries and 0 section pages:
-      // shows both "فاضي، مش ظاهر للزوار" and sectionEmptyItems
-      expect(find.descendant(of: emptyCard, matching: find.text('فاضي، مش ظاهر للزوار')), findsOneWidget);
-      expect(find.descendant(of: emptyCard, matching: find.text('مفيش عناصر في القسم ده لسه')), findsOneWidget);
+      // shows both "فارغ، غير ظاهر للزوار" and sectionEmptyItems
+      expect(find.descendant(of: emptyCard, matching: find.text('فارغ، غير ظاهر للزوار')), findsOneWidget);
+      expect(find.descendant(of: emptyCard, matching: find.text('لا توجد عناصر في هذا القسم بعد')), findsOneWidget);
     });
 
     testWidgets('AdminLoginPage uses emailLabel from l10n in Arabic and English', (tester) async {
