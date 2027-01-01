@@ -1048,6 +1048,82 @@ void main() {
         expect(tester.widget<FilledButton>(find.byKey(const ValueKey('adv-media-delete'))).onPressed, isNull);
       }
     });
+
+    testWidgets('rapid preview taps open only one dialog, keep selection toggle active, and use adminStrings zoom tooltips',
+        (tester) async {
+      MediaCache.instance.clear();
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 11, 29, 12, 0);
+      final media = _TrackedMediaRepo(initialItems: [
+        MediaListItem(
+          id: 'm-rapid',
+          w: 800,
+          h: 600,
+          bytes: 12000,
+          createdAt: now.subtract(const Duration(days: 5)),
+          refs: const [],
+          previewBytes: _tinyPng,
+        ),
+      ]);
+      final repo = _SweepAdminBackend(trackedMedia: media);
+
+      await tester.pumpWidget(_app(
+        SingleChildScrollView(child: MediaSweepCard(repo: repo, clock: () => now)),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('adv-media-scan')));
+      await tester.pumpAndSettle();
+
+      // Trigger two preview openings before pumping the next frame.
+      final previewFinder = find.byKey(const ValueKey('adv-orphan-preview-m-rapid'));
+      await tester.tap(previewFinder);
+      await tester.tap(previewFinder, warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      // Only one preview dialog must be mounted.
+      expect(find.byKey(const ValueKey('adv-orphan-preview-dialog')), findsOneWidget);
+
+      // Zoom buttons use adminStrings tooltips.
+      expect(
+        tester.widget<IconButton>(find.byKey(const ValueKey('adv-orphan-preview-zoom-out'))).tooltip,
+        adminStrings['adv_sweepPreviewZoomOut']![1],
+      );
+      expect(
+        tester.widget<IconButton>(find.byKey(const ValueKey('adv-orphan-preview-zoom-reset'))).tooltip,
+        adminStrings['adv_sweepPreviewZoomReset']![1],
+      );
+      expect(
+        tester.widget<IconButton>(find.byKey(const ValueKey('adv-orphan-preview-zoom-in'))).tooltip,
+        adminStrings['adv_sweepPreviewZoomIn']![1],
+      );
+
+      // Selection callback remains enabled while preview is open.
+      await tester.tap(find.byKey(const ValueKey('adv-orphan-preview-toggle')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('adv-orphan-preview-close')));
+      await tester.pumpAndSettle();
+
+      // Closing removes the single dialog cleanly (no stale lower dialog underneath).
+      expect(find.byKey(const ValueKey('adv-orphan-preview-dialog')), findsNothing);
+      expect(tester.widget<Checkbox>(find.byKey(const ValueKey('adv-orphan-check-m-rapid'))).value, isTrue);
+
+      // Opening a preview again after closing works and reflects the updated selection state.
+      await tester.tap(previewFinder);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('adv-orphan-preview-dialog')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('adv-orphan-preview-dialog')),
+          matching: find.text(adminStrings['adv_sweepPreviewSelectedBadge']![1]),
+        ),
+        findsOneWidget,
+      );
+    });
   });
 
   group('#165 CodeRabbit safety & memory fixes', () {

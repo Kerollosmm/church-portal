@@ -38,6 +38,7 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
   bool _scanning = false;
   bool _deleting = false;
   bool _backfilling = false;
+  bool _previewOpen = false;
   int _progressDone = 0;
   int _progressTotal = 0;
   MediaAuditResult? _result;
@@ -85,16 +86,21 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
 
   Future<void> _openPreview(MediaListItem item) async {
     final media = widget.repo.media;
-    if (media == null || _controlsDisabled) return;
-    await showMediaOrphanPreviewDialog(
-      context,
-      request: MediaOrphanPreviewRequest(
-        item: item,
-        loader: media.load,
-        initialSelected: _selectedIds.contains(item.id),
-        onToggleSelected: (next) => _setSelected(item.id, next),
-      ),
-    );
+    if (media == null || _controlsDisabled || _previewOpen) return;
+    _previewOpen = true;
+    try {
+      await showMediaOrphanPreviewDialog(
+        context,
+        request: MediaOrphanPreviewRequest(
+          item: item,
+          loader: media.load,
+          initialSelected: _selectedIds.contains(item.id),
+          onToggleSelected: (next) => _setSelected(item.id, next),
+        ),
+      );
+    } finally {
+      _previewOpen = false;
+    }
   }
 
   void _onActionGuardChanged() {
