@@ -356,6 +356,16 @@ void main() {
       expect(prefs.getInt(AppUpdater.dismissedKey), 42);
     });
 
+    test('dismissUpdate completes without throwing when SharedPreferences throws PlatformException', () async {
+      final updater = PlatformAppUpdater(cacheDirectory: tempDir)
+        ..sharedPreferencesProvider = () async => throw PlatformException(
+              code: 'PREFS_ERR',
+              message: 'SharedPreferences storage unavailable',
+            );
+
+      await expectLater(updater.dismissUpdate(42), completes);
+    });
+
     test('checkForUpdate ignores persisted dismissed build and only clears when installed build >= manifest build',
         () async {
       SharedPreferences.setMockInitialValues({
@@ -1304,7 +1314,7 @@ void main() {
       expect(captured, isEmpty);
     });
 
-    test('downloadUpdate reports integrity, HTTP status, and timeout failures once with expected sources', () async {
+    test('downloadUpdate reports integrity and HTTP status once while suppressing timeout and socket errors', () async {
       final captured = <(Object, Map<String, String>)>[];
       ErrorReporting.debugSink = (err, _, tags) => captured.add((err, tags));
 
@@ -1357,7 +1367,7 @@ void main() {
       expect(captured.single.$2['source'], 'download');
       expect(captured.single.$1.toString(), isNot(contains('secret999')));
 
-      // 3. Download timeout -> source: download
+      // 3. Download timeout -> rethrown to caller, suppressed from Sentry (0 events)
       captured.clear();
       final stalledSockets = <Socket>[];
       final stalledServer = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
@@ -1391,10 +1401,124 @@ void main() {
         timeoutUpdater.downloadUpdate(stalledAsset, build: 303).drain(),
         throwsA(isA<TimeoutException>()),
       );
+      expect(captured, isEmpty);
+
+      // 4. Download SocketException -> rethrown to caller, suppressed from Sentry (0 events)
+      captured.clear();
+      final offlineDownloadUpdater = AppUpdater(
+        cacheDirectory: tempDir,
+        clientFactory: () => throw const SocketException('Network is unreachable'),
+      );
+      await expectLater(
+        offlineDownloadUpdater.downloadUpdate(stalledAsset, build: 304).drain(),
+        throwsA(isA<SocketException>()),
+      );
+      expect(captured, isEmpty);
+    });
+
+    test('downloadUpdate closes sink and preserves primary download error when flush throws', () async {
+      final captured = <(Object, Map<String, String>)>[];
+      ErrorReporting.debugSink = (err, _, tags) => captured.add((err, tags));
+
+      final stalledSockets = <Socket>[];
+      final stalledServer = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      stalledServer.listen((socket) {
+        stalledSockets.add(socket);
+        socket.write(
+          'HTTP/1.1 200 OK\r\n'
+          'Content-Type: application/octet-stream\r\n'
+          'Content-Length: ${samplePayload.length}\r\n'
+          '\r\n',
+        );
+        socket.add(samplePayload.sublist(0, 4));
+      });
+      addTearDown(() async {
+        for (final s in stalledSockets) {
+          s.destroy();
+        }
+        await stalledServer.close();
+      });
+
+      _FlushFailingIOSink? failingSink;
+      final updater = PlatformAppUpdater(
+        cacheDirectory: tempDir,
+        downloadTimeout: const Duration(milliseconds: 100),
+      )..openFileSink = (file, mode) => failingSink = _FlushFailingIOSink(
+          file.openWrite(mode: mode),
+          const FileSystemException('No space left on device'),
+        );
+      final asset = ApkAsset(
+        url: 'http://${stalledServer.address.host}:${stalledServer.port}/church-portal.apk',
+        sha256: sampleSha256,
+        size: samplePayload.length,
+      );
+
+      await expectLater(
+        updater.downloadUpdate(asset, build: 305).drain(),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(failingSink?.flushCalls, 1);
+      expect(failingSink?.closeCalls, 1);
+      expect(captured, isEmpty);
+    });
+
+    test('downloadUpdate closes sink and surfaces flush error after completed stream', () async {
+      final captured = <(Object, Map<String, String>)>[];
+      ErrorReporting.debugSink = (err, _, tags) => captured.add((err, tags));
+
+      testServer.listen((HttpRequest request) {
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..add(samplePayload)
+          ..close();
+      });
+
+      _FlushFailingIOSink? failingSink;
+      final updater = PlatformAppUpdater(cacheDirectory: tempDir)
+        ..openFileSink = (file, mode) => failingSink = _FlushFailingIOSink(
+              file.openWrite(mode: mode),
+              const FileSystemException('No space left on device'),
+            );
+      final asset = ApkAsset(
+        url: 'http://${testServer.address.host}:${testServer.port}/church-portal.apk',
+        sha256: sampleSha256,
+        size: samplePayload.length,
+      );
+
+      await expectLater(
+        updater.downloadUpdate(asset, build: 306).drain(),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(failingSink?.flushCalls, 1);
+      expect(failingSink?.closeCalls, 1);
       expect(captured.length, 1);
-      expect(captured.single.$1, isA<TimeoutException>());
-      expect(captured.single.$2['section'], 'app_update');
+      expect(captured.single.$1, isA<FileSystemException>());
       expect(captured.single.$2['source'], 'download');
+    });
+
+    test('downloadUpdate reports HTTP 500 even when asset URL contains connectivity marker', () async {
+      final captured = <(Object, Map<String, String>)>[];
+      ErrorReporting.debugSink = (err, _, tags) => captured.add((err, tags));
+      testServer.listen((HttpRequest request) {
+        request.response
+          ..statusCode = HttpStatus.internalServerError
+          ..close();
+      });
+
+      final updater = AppUpdater(cacheDirectory: tempDir);
+      final asset = ApkAsset(
+        url: 'http://${testServer.address.host}:${testServer.port}/offline/church-portal.apk',
+        sha256: sampleSha256,
+        size: samplePayload.length,
+      );
+
+      await expectLater(
+        updater.downloadUpdate(asset, build: 307).drain(),
+        throwsA(isA<HttpException>()),
+      );
+      expect(captured, hasLength(1));
+      expect(captured.single.$1, isA<HttpException>());
+      expect(captured.single.$2, containsPair('source', 'download'));
     });
 
     test('installApk, signature mismatch, and verifyApkSignature each emit one scrubbed event without duplicates',
@@ -1482,6 +1606,36 @@ void main() {
 }
 
 class _RealHttpOverrides extends HttpOverrides {}
+
+class _FlushFailingIOSink implements IOSink {
+  final IOSink _inner;
+  final Object _flushError;
+  int flushCalls = 0;
+  int closeCalls = 0;
+
+  _FlushFailingIOSink(this._inner, this._flushError);
+
+  @override
+  void add(List<int> data) => _inner.add(data);
+
+  @override
+  Future<dynamic> flush() async {
+    flushCalls++;
+    throw _flushError;
+  }
+
+  @override
+  Future<dynamic> close() {
+    closeCalls++;
+    return _inner.close();
+  }
+
+  @override
+  Future<dynamic> get done => _inner.done;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class _SupportedAppUpdater extends AppUpdater {
   _SupportedAppUpdater({
