@@ -147,9 +147,11 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final pal = context.pal;
     ButtonSegment<bool> segment(bool value, String keyName, String labelKey) => ButtonSegment<bool>(
           value: value,
-          label: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(context.tr(labelKey), key: Key(keyName), maxLines: 1, softWrap: false, textAlign: TextAlign.center),
+          label: Text(
+            context.tr(labelKey),
+            key: Key(keyName),
+            softWrap: true,
+            textAlign: TextAlign.center,
           ),
         );
     final button = SizedBox(
@@ -170,7 +172,9 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                 ? BorderSide(color: pal.selectedChipBorder, width: 1.6)
                 : BorderSide(color: pal.poster.goldBorder, width: 1.2),
           ),
-          textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w800)),
+          textStyle: const WidgetStatePropertyAll(
+            TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w800, height: 1.3),
+          ),
           padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6, vertical: 10)),
           minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
         ),
@@ -767,15 +771,11 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final pal = context.pal;
     final mode = classifyActiveSeasonsMode(activeSeasons);
     final showWeeklyLink = !onWeekly && mode != SeasonMode.fullPause;
-    return Container(
+    return PosterSurfaceCard(
       key: const Key('seasonModeBanner'),
+      variant: PosterSurfaceVariant.parchment,
       margin: const EdgeInsets.only(top: Space.m),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: pal.surfaceAlt,
-        borderRadius: BorderRadius.circular(14),
-        border: BorderDirectional(start: BorderSide(color: pal.primary, width: 4)),
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -875,9 +875,11 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     if (next == null) return null;
     final start = CairoTime.calendarDate(next.startsAt!);
     final today = CairoTime.fromInstant(now);
-    final date = start.year == today.year
-        ? formatDayMonth(start, arabic: context.isAr)
-        : formatDate(start, arabic: context.isAr);
+    final date = _westernBidiScheduleText(
+      start.year == today.year
+          ? formatDayMonth(start, arabic: context.isAr)
+          : formatDate(start, arabic: context.isAr),
+    );
     return context.tr('nextSeasonLine', {'name': context.pick(next.nameAr, next.nameEn), 'date': date});
   }
 
@@ -894,15 +896,11 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   Widget _compactNoCurrentSeasons(BuildContext context, List<Season> seasons, DateTime now) {
     final pal = context.pal;
     final detail = _nextSeasonDetail(context, seasons, now);
-    return Container(
+    return PosterSurfaceCard(
       key: const Key('noCurrentSeasons'),
+      variant: PosterSurfaceVariant.parchment,
       margin: const EdgeInsets.only(top: Space.l),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: pal.surfaceAlt,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: pal.ornamentLine),
-      ),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Icon(Icons.event_available_rounded, color: pal.muted, size: 20),
         const SizedBox(width: 10),
@@ -1014,9 +1012,11 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
               recurUntil: liturgyRecurUntil(l, season: season, seasons: seasons, now: now),
               notHeldOn: season == null
                   ? ''
-                  : seasonListExceptions(l, season, all, seasons: seasons, from: now, index: scheduleIndex)
-                      .map((x) => formatDayMonth(x.date, arabic: context.isAr))
-                      .join(context.isAr ? '، ' : ', '),
+                  : _westernBidiScheduleText(
+                      seasonListExceptions(l, season, all, seasons: seasons, from: now, index: scheduleIndex)
+                          .map((x) => formatDayMonth(x.date, arabic: context.isAr))
+                          .join(context.isAr ? '، ' : ', '),
+                    ),
             ),
           ),
       ], groupByDay: shown.any((l) => l.date != null || l.weekday != null)),
