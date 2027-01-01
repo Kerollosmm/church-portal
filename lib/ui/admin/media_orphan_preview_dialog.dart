@@ -7,44 +7,49 @@ import '../widgets/item_image.dart' show MediaImageView, MediaLoader;
 import 'admin_strings.dart';
 import 'admin_validators.dart' show fmtDate;
 
+/// Formats a byte count for display in Arabic or English.
+String formatMediaBytes(int bytes, {required bool isAr}) {
+  if (bytes >= 1000000) {
+    final mb = (bytes / 1000000).toStringAsFixed(2);
+    return isAr ? '$mb م.ب' : '$mb MB';
+  }
+  final kb = bytes == 0 ? 0 : (bytes / 1000).ceil();
+  return isAr ? '$kb ك.ب' : '$kb KB';
+}
+
+/// Parameters for opening [showMediaOrphanPreviewDialog].
+class MediaOrphanPreviewRequest {
+  final MediaListItem item;
+  final MediaLoader loader;
+  final bool initialSelected;
+  final ValueChanged<bool> onToggleSelected;
+
+  const MediaOrphanPreviewRequest({
+    required this.item,
+    required this.loader,
+    required this.initialSelected,
+    required this.onToggleSelected,
+  });
+}
+
 /// Opens a self-contained admin preview dialog for an unused media item so
 /// owners can inspect the uncropped image, file size, pixel dimensions, and
 /// upload date, and toggle whether the photo is selected for deletion.
 Future<void> showMediaOrphanPreviewDialog(
   BuildContext context, {
-  required MediaListItem item,
-  required MediaLoader loader,
-  required String formattedSize,
-  required bool initialSelected,
-  required ValueChanged<bool> onToggleSelected,
+  required MediaOrphanPreviewRequest request,
 }) {
   registerAdminStrings();
   return showDialog<void>(
     context: context,
-    builder: (_) => _MediaOrphanPreviewDialog(
-      item: item,
-      loader: loader,
-      formattedSize: formattedSize,
-      initialSelected: initialSelected,
-      onToggleSelected: onToggleSelected,
-    ),
+    builder: (_) => _MediaOrphanPreviewDialog(request: request),
   );
 }
 
 class _MediaOrphanPreviewDialog extends StatefulWidget {
-  final MediaListItem item;
-  final MediaLoader loader;
-  final String formattedSize;
-  final bool initialSelected;
-  final ValueChanged<bool> onToggleSelected;
+  final MediaOrphanPreviewRequest request;
 
-  const _MediaOrphanPreviewDialog({
-    required this.item,
-    required this.loader,
-    required this.formattedSize,
-    required this.initialSelected,
-    required this.onToggleSelected,
-  });
+  const _MediaOrphanPreviewDialog({required this.request});
 
   @override
   State<_MediaOrphanPreviewDialog> createState() => _MediaOrphanPreviewDialogState();
@@ -62,7 +67,7 @@ class _MediaOrphanPreviewDialogState extends State<_MediaOrphanPreviewDialog> {
   @override
   void initState() {
     super.initState();
-    _selected = widget.initialSelected;
+    _selected = widget.request.initialSelected;
     _controller.addListener(_onTransformChanged);
   }
 
@@ -82,7 +87,7 @@ class _MediaOrphanPreviewDialogState extends State<_MediaOrphanPreviewDialog> {
   void _toggleSelected() {
     final next = !_selected;
     setState(() => _selected = next);
-    widget.onToggleSelected(next);
+    widget.request.onToggleSelected(next);
   }
 
   @override
@@ -95,16 +100,9 @@ class _MediaOrphanPreviewDialogState extends State<_MediaOrphanPreviewDialog> {
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
-    final item = widget.item;
-    final pal = context.pal;
     final screen = MediaQuery.sizeOf(context);
     final maxW = (screen.width - 32).clamp(260.0, 720.0);
     final maxH = (screen.height - 48).clamp(320.0, 680.0);
-    final canZoomOut = _scale > _minScale + 0.01;
-    final canZoomIn = _scale < _maxScale - 0.01;
-
-    final hasDims = item.w != null && item.h != null;
-    final hasDate = item.createdAt != null;
 
     return Dialog(
       key: const ValueKey('adv-orphan-preview-dialog'),
@@ -115,161 +113,190 @@ class _MediaOrphanPreviewDialogState extends State<_MediaOrphanPreviewDialog> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      context.tr('adv_sweepPreviewTitle'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: pal.primary),
-                    ),
-                  ),
-                  IconButton(
-                    key: const ValueKey('adv-orphan-preview-close'),
-                    style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-                    tooltip: context.tr('close'),
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
-              ),
-            ),
+            _buildHeader(context),
             const Divider(height: 1),
-            Expanded(
-              child: Container(
-                color: pal.surfaceAlt,
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: InteractiveViewer(
-                        key: const ValueKey('adv-orphan-preview-viewer'),
-                        transformationController: _controller,
-                        minScale: _minScale,
-                        maxScale: _maxScale,
-                        child: Center(
-                          child: MediaImageView(
-                            image: MediaImage.inline(item.id, w: item.w, h: item.h),
-                            loader: widget.loader,
-                            fit: BoxFit.contain,
-                            showRetryOnError: true,
-                            placeholder: Center(
-                              child: Icon(Icons.image_outlined, size: 48, color: pal.muted),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    PositionedDirectional(
-                      end: 8,
-                      bottom: 8,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: pal.surface.withValues(alpha: 0.9),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: pal.hairline),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              key: const ValueKey('adv-orphan-preview-zoom-out'),
-                              style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-                              tooltip: context.pick('تصغير الصورة', 'Zoom out'),
-                              onPressed: canZoomOut ? () => _setScale(_scale - _zoomStep) : null,
-                              icon: const Icon(Icons.zoom_out_rounded),
-                            ),
-                            IconButton(
-                              key: const ValueKey('adv-orphan-preview-zoom-reset'),
-                              style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-                              tooltip: context.pick('إعادة ضبط التكبير', 'Reset zoom'),
-                              onPressed: canZoomOut ? () => _setScale(_minScale) : null,
-                              icon: const Icon(Icons.restart_alt_rounded),
-                            ),
-                            IconButton(
-                              key: const ValueKey('adv-orphan-preview-zoom-in'),
-                              style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-                              tooltip: context.pick('تكبير الصورة', 'Zoom in'),
-                              onPressed: canZoomIn ? () => _setScale(_scale + _zoomStep) : null,
-                              icon: const Icon(Icons.zoom_in_rounded),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            Expanded(child: _buildViewport(context)),
             const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      _PreviewMetaChip(
-                        label: context.tr(
-                          _selected ? 'adv_sweepPreviewSelectedBadge' : 'adv_sweepPreviewKeptBadge',
-                        ),
-                        alert: _selected,
-                      ),
-                      _PreviewMetaChip(
-                        label: context.tr('adv_sweepPreviewSize', {'size': widget.formattedSize}),
-                      ),
-                      if (hasDims)
-                        _PreviewMetaChip(
-                          label: context.tr('adv_sweepPreviewDimensions', {
-                            'w': ltrIsolate('${item.w}'),
-                            'h': ltrIsolate('${item.h}'),
-                          }),
-                        ),
-                      if (hasDate)
-                        _PreviewMetaChip(
-                          label: context.tr('adv_sweepPreviewUploaded', {
-                            'date': ltrIsolate(fmtDate(item.createdAt!)),
-                          }),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      TextButton(
-                        style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                        onPressed: () => Navigator.pop(context),
-                        child: Text(context.tr('close')),
-                      ),
-                      FilledButton.icon(
-                        key: const ValueKey('adv-orphan-preview-toggle'),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(48, 48),
-                          backgroundColor: _selected ? pal.surfaceAlt : pal.alert,
-                          foregroundColor: _selected ? pal.ink : pal.onAlert,
-                        ),
-                        onPressed: _toggleSelected,
-                        icon: Icon(_selected ? Icons.bookmark_added_outlined : Icons.delete_outline),
-                        label: Text(
-                          context.tr(_selected ? 'adv_sweepPreviewKeep' : 'adv_sweepPreviewSelect'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+            _buildFooter(context),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildHeader(BuildContext context) => Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                context.tr('adv_sweepPreviewTitle'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: context.pal.primary),
+              ),
+            ),
+            IconButton(
+              key: const ValueKey('adv-orphan-preview-close'),
+              style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+              tooltip: context.tr('close'),
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+      );
+
+  Widget _buildViewport(BuildContext context) {
+    final item = widget.request.item;
+    final pal = context.pal;
+    return Container(
+      color: pal.surfaceAlt,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: InteractiveViewer(
+              key: const ValueKey('adv-orphan-preview-viewer'),
+              transformationController: _controller,
+              minScale: _minScale,
+              maxScale: _maxScale,
+              child: Center(
+                child: MediaImageView(
+                  image: MediaImage.inline(item.id, w: item.w, h: item.h),
+                  loader: widget.request.loader,
+                  fit: BoxFit.contain,
+                  showRetryOnError: true,
+                  placeholder: Center(
+                    child: Icon(Icons.image_outlined, size: 48, color: pal.muted),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          PositionedDirectional(
+            end: 8,
+            bottom: 8,
+            child: _buildZoomControls(context),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildZoomControls(BuildContext context) {
+    final pal = context.pal;
+    final canZoomOut = _scale > _minScale + 0.01;
+    final canZoomIn = _scale < _maxScale - 0.01;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: pal.surface.withValues(alpha: 0.9),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: pal.hairline),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            key: const ValueKey('adv-orphan-preview-zoom-out'),
+            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+            tooltip: context.pick('تصغير الصورة', 'Zoom out'),
+            onPressed: canZoomOut ? () => _setScale(_scale - _zoomStep) : null,
+            icon: const Icon(Icons.zoom_out_rounded),
+          ),
+          IconButton(
+            key: const ValueKey('adv-orphan-preview-zoom-reset'),
+            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+            tooltip: context.pick('إعادة ضبط التكبير', 'Reset zoom'),
+            onPressed: canZoomOut ? () => _setScale(_minScale) : null,
+            icon: const Icon(Icons.restart_alt_rounded),
+          ),
+          IconButton(
+            key: const ValueKey('adv-orphan-preview-zoom-in'),
+            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+            tooltip: context.pick('تكبير الصورة', 'Zoom in'),
+            onPressed: canZoomIn ? () => _setScale(_scale + _zoomStep) : null,
+            icon: const Icon(Icons.zoom_in_rounded),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooter(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildMetaChips(context),
+            const SizedBox(height: 12),
+            _buildActionRow(context),
+          ],
+        ),
+      );
+
+  Widget _buildMetaChips(BuildContext context) {
+    final item = widget.request.item;
+    final formattedSize = formatMediaBytes(item.bytes, isAr: context.isAr);
+    final hasDims = item.w != null && item.h != null;
+    final hasDate = item.createdAt != null;
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        _PreviewMetaChip(
+          label: context.tr(
+            _selected ? 'adv_sweepPreviewSelectedBadge' : 'adv_sweepPreviewKeptBadge',
+          ),
+          alert: _selected,
+        ),
+        _PreviewMetaChip(
+          label: context.tr('adv_sweepPreviewSize', {'size': formattedSize}),
+        ),
+        if (hasDims)
+          _PreviewMetaChip(
+            label: context.tr('adv_sweepPreviewDimensions', {
+              'w': ltrIsolate('${item.w}'),
+              'h': ltrIsolate('${item.h}'),
+            }),
+          ),
+        if (hasDate)
+          _PreviewMetaChip(
+            label: context.tr('adv_sweepPreviewUploaded', {
+              'date': ltrIsolate(fmtDate(item.createdAt!)),
+            }),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildActionRow(BuildContext context) {
+    final pal = context.pal;
+    return Wrap(
+      alignment: WrapAlignment.end,
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        TextButton(
+          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+          onPressed: () => Navigator.pop(context),
+          child: Text(context.tr('close')),
+        ),
+        FilledButton.icon(
+          key: const ValueKey('adv-orphan-preview-toggle'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            backgroundColor: _selected ? pal.surfaceAlt : pal.alert,
+            foregroundColor: _selected ? pal.ink : pal.onAlert,
+          ),
+          onPressed: _toggleSelected,
+          icon: Icon(_selected ? Icons.bookmark_added_outlined : Icons.delete_outline),
+          label: Text(
+            context.tr(_selected ? 'adv_sweepPreviewKeep' : 'adv_sweepPreviewSelect'),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -88,11 +88,12 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
     if (media == null || _controlsDisabled) return;
     await showMediaOrphanPreviewDialog(
       context,
-      item: item,
-      loader: media.load,
-      formattedSize: _formatSize(item.bytes, isAr: context.isAr),
-      initialSelected: _selectedIds.contains(item.id),
-      onToggleSelected: (next) => _setSelected(item.id, next),
+      request: MediaOrphanPreviewRequest(
+        item: item,
+        loader: media.load,
+        initialSelected: _selectedIds.contains(item.id),
+        onToggleSelected: (next) => _setSelected(item.id, next),
+      ),
     );
   }
 
@@ -124,14 +125,8 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
     }
   }
 
-  String _formatSize(int bytes, {required bool isAr}) {
-    if (bytes >= 1000000) {
-      final mb = (bytes / 1000000).toStringAsFixed(2);
-      return isAr ? '$mb م.ب' : '$mb MB';
-    }
-    final kb = bytes == 0 ? 0 : (bytes / 1000).ceil();
-    return isAr ? '$kb ك.ب' : '$kb KB';
-  }
+  String _formatSize(int bytes, {required bool isAr}) =>
+      formatMediaBytes(bytes, isAr: isAr);
 
   Future<({List<({String collection, String docId, Map<String, dynamic> data})> allDocs, List<Map<String, dynamic>> allRevisions})>
       _scanLiveDocsAndRevisions() async {
