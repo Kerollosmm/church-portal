@@ -329,39 +329,46 @@ class _NewsCard extends StatelessWidget {
         PosterStatusBadge(label: badgeText, tone: badgeTone),
         if (date != null)
           Text(
-            formatDate(date, arabic: context.isAr),
+            isolateWesternNumeralsInText(formatDate(date, arabic: context.isAr), isRtl: context.isAr),
             style: TextStyle(fontSize: 13, color: context.pal.muted),
           ),
       ]);
 
-  List<Widget> _buildShareButtons(BuildContext context, {required String title, required String sharePath, required String Function() newsShareText}) => [
+  List<Widget> _buildShareButtons(
+    BuildContext context, {
+    required ({String raw, String display}) titles,
+    required String sharePath,
+    required String Function() newsShareText,
+  }) =>
+      [
         WhatsAppShareAction.icon(
           key: ValueKey('newsWhatsappShare-${alert.id}'),
-          title: title,
+          title: titles.raw,
           path: sharePath,
           parishName: parishName,
           textBuilder: newsShareText,
         ),
         CompactShareButton(
           key: ValueKey('newsShare-${alert.id}'),
-          title: title,
-          onTap: () => shareCardText(context, title: title, text: newsShareText()),
+          title: titles.display,
+          onTap: () => shareCardText(context, title: titles.display, text: newsShareText()),
         ),
       ];
 
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
-    final title = context.pick(alert.titleAr, alert.titleEn);
-    final body = isolatePhoneNumbersInText(context.pick(alert.bodyAr, alert.bodyEn), isRtl: context.isAr);
+    final rawTitle = context.pick(alert.titleAr, alert.titleEn);
+    final rawBody = context.pick(alert.bodyAr, alert.bodyEn);
+    final title = isolateWesternNumeralsInText(rawTitle, isRtl: context.isAr);
+    final body = isolateWesternNumeralsInText(rawBody, isRtl: context.isAr);
     final date = alert.updatedAt ?? alert.startsAt ?? alert.endsAt;
     final (badgeText, badgeColor, badgeTone) = _statusBadge(context);
     final isPast = status == NewsItemStatus.past;
     final link = resolvedLink;
-    final rawBody = context.pick(alert.bodyAr, alert.bodyEn);
     final sharePath = link != null && isInternalAppLink(link) ? link : '/news';
     String newsShareText() => formatNewsShareText(
-          title: title,
+          title: rawTitle,
           body: rawBody,
           parishName: parishName,
           path: sharePath,
@@ -379,7 +386,12 @@ class _NewsCard extends StatelessWidget {
       placeholder: Icon(Icons.campaign_rounded, color: badgeColor),
     );
     final metaBadges = _buildMetaBadges(context, badgeText: badgeText, badgeTone: badgeTone, date: date);
-    final shareButtons = _buildShareButtons(context, title: title, sharePath: sharePath, newsShareText: newsShareText);
+    final shareButtons = _buildShareButtons(
+      context,
+      titles: (raw: rawTitle, display: title),
+      sharePath: sharePath,
+      newsShareText: newsShareText,
+    );
     final titleWidget = Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: isPast ? pal.ink : pal.alert));
     final bodyWidget = body.isNotEmpty
         ? Padding(padding: const EdgeInsets.only(top: 4), child: Text(body, style: TextStyle(height: 1.5, color: pal.ink)))

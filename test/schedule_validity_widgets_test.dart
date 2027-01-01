@@ -204,7 +204,9 @@ void main() {
           expect(find.byType(LiturgyCard), findsOneWidget);
           expect(find.byKey(const ValueKey('validUntilPill-lit-limited')), findsOneWidget);
           expect(
-            find.text(locale.languageCode == 'ar' ? 'حتى 27 نوفمبر 2026' : 'Until 27 Nov 2026'),
+            find.text(locale.languageCode == 'ar'
+                ? 'حتى \u206627\u2069 نوفمبر \u20662026\u2069'
+                : 'Until \u206627\u2069 Nov \u20662026\u2069'),
             findsOneWidget,
           );
           expect(tester.takeException(), isNull);

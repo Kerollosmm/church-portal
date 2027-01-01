@@ -211,12 +211,12 @@ class _ActivityCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final schedule = isolatePhoneNumbersInText(context.pick(a.scheduleAr, a.scheduleEn), isRtl: context.isAr);
-    final title = context.pick(a.titleAr, a.titleEn);
+    final schedule = isolateWesternNumeralsInText(context.pick(a.scheduleAr, a.scheduleEn), isRtl: context.isAr);
+    final title = isolateWesternNumeralsInText(context.pick(a.titleAr, a.titleEn), isRtl: context.isAr);
     final detail = cardDetailPath(DetailKind.activity, a.id, a.details, hasContent: itemHasDetailOnlyContent(a));
     final showLink = a.link.isNotEmpty && ref.watch(featuresProvider.select((f) => itemSocialsShown(a.details, f)));
     final showPhone = a.contactPhone.isNotEmpty && a.details.showContacts;
-    final desc = isolatePhoneNumbersInText(context.pick(a.descAr, a.descEn), isRtl: context.isAr);
+    final desc = isolateWesternNumeralsInText(context.pick(a.descAr, a.descEn), isRtl: context.isAr);
     final showImages = ref.watch(featuresProvider.select((f) => f.showImages));
     final linkLabel = _linkLabel(context, a.link);
     final iconPlaceholder = Container(

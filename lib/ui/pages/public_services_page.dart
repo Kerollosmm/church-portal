@@ -243,8 +243,8 @@ class _FacilityCard extends StatelessWidget {
       if (phone.isNotEmpty)
         ActionChipButton(
           icon: Icons.call,
-          label: '${context.tr('call')} ${ltrIsolate(phone)}',
-          semanticLabel: actionSemanticLabel('${context.tr('call')} ${ltrIsolate(phone)}', name),
+          label: '${context.tr('call')} ${formatWesternBidi(phone)}',
+          semanticLabel: actionSemanticLabel('${context.tr('call')} ${formatWesternBidi(phone)}', name),
           color: context.pal.bar,
           onTap: () => callPhone(phone),
         ),
@@ -261,14 +261,14 @@ class _FacilityCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = context.pick(f.nameAr, f.nameEn);
+    final name = isolateWesternNumeralsInText(context.pick(f.nameAr, f.nameEn), isRtl: context.isAr);
     final detail = cardDetailPath(DetailKind.facility, f.id, f.details, hasContent: itemHasDetailOnlyContent(f));
     final rawDesc = context.pick(f.descAr, f.descEn).trim();
-    final desc = isolatePhoneNumbersInText(
+    final desc = isolateWesternNumeralsInText(
       rawDesc.isNotEmpty ? rawDesc : _facilityFallbackDesc(context, f),
       isRtl: context.isAr,
     );
-    final hours = isolatePhoneNumbersInText(context.pick(f.hoursAr, f.hoursEn), isRtl: context.isAr);
+    final hours = isolateWesternNumeralsInText(context.pick(f.hoursAr, f.hoursEn), isRtl: context.isAr);
     final actions = _cardActions(context, name);
     return PosterSurfaceCard(
       variant: PosterSurfaceVariant.parchment,

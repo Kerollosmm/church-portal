@@ -210,7 +210,7 @@ void main() {
       expect(later.split('\n').firstWhere((l) => l.contains('Service rev-moses-3')), isNot(contains('not on')));
     });
 
-    for (final (loc, text) in [(const Locale('ar'), 'لا يُقام 23 يونيو'), (const Locale('en'), 'Not held 23 Jun')]) {
+    for (final (loc, text) in [(const Locale('ar'), 'لا يُقام \u206623\u2069 يونيو'), (const Locale('en'), 'Not held \u206623\u2069 Jun')]) {
       testWidgets('/mass-schedule seasonal view (${loc.languageCode}): «$text» on the sample card only',
           (tester) async {
         await pump(tester, const MassSchedulePage(), cairo(2027, 6, 22, 11), datedOnce, both,
@@ -230,7 +230,7 @@ void main() {
     testWidgets('/mass-schedule weekly view: the active revival section carries the same note', (tester) async {
       await pump(tester, const MassSchedulePage(), cairo(2027, 6, 22, 11), datedOnce, both, scroll: false);
       expect(find.byKey(const Key('notHeldOn')), findsOneWidget);
-      expect(find.text('لا يُقام 23 يونيو'), findsOneWidget);
+      expect(find.text('لا يُقام \u206623\u2069 يونيو'), findsOneWidget);
     });
 
     test('formatDayMonth', () {
