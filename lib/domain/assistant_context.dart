@@ -78,17 +78,83 @@ String _allowedLink(String raw, FeatureSettings f, _PublicSlugs slugs) =>
     ) ??
     '';
 
+bool _isReplaceRegularPresetActive(SeasonPreset? preset, DateTime instant) {
+  if (preset == null || !preset.has(PresetOption.replaceRegular)) return false;
+  return preset.isStaged ? preset.seasonRunningAt(instant) : !preset.expiredAt(instant);
+}
+
+Season _withReplacesRegular(Season s) => Season(
+      id: s.id,
+      key: s.key,
+      nameAr: s.nameAr,
+      nameEn: s.nameEn,
+      startsAt: s.startsAt,
+      endsAt: s.endsAt,
+      active: s.active,
+      replacesRegular: true,
+      replaceDates: s.replaceDates,
+      replaceWeekdays: s.replaceWeekdays,
+      image: s.image,
+      imageStyle: s.imageStyle,
+      program: s.program,
+      announceUpcoming: s.announceUpcoming,
+      announceFrom: s.announceFrom,
+      updatedAt: s.updatedAt,
+    );
+
+List<Season> _effectivePromptSeasons(List<Season> seasons, FeatureSettings features, DateTime now) {
+  final preset = features.seasonPreset;
+  if (!_isReplaceRegularPresetActive(preset, now)) return seasons;
+  var changed = false;
+  final adjusted = <Season>[
+    for (final s in seasons)
+      if (!s.replacesRegular &&
+          (preset!.seasonId.isNotEmpty ? s.id == preset.seasonId : isSeasonActiveAt(s, now))) ...[
+        (() {
+          changed = true;
+          return _withReplacesRegular(s);
+        })(),
+      ] else
+        s,
+  ];
+  return changed ? adjusted : seasons;
+}
+
 /// Builds the grounding system instruction for the "Ask the church"
 /// assistant from the current portal content.
 String buildAssistantInstruction(AssistantPromptData data) {
-  final cairoNow = CairoTime.fromInstant(data.now);
-  final slugs = _publicSlugs(data.pages, data.categories, data.now);
+  final effectiveFeatures = data.features.effectiveAt(data.now);
+  final effectiveSeasons = _effectivePromptSeasons(data.seasons, effectiveFeatures, data.now);
+  final resolved = identical(effectiveFeatures, data.features) && identical(effectiveSeasons, data.seasons)
+      ? data
+      : AssistantPromptData(
+          settings: data.settings,
+          liturgies: data.liturgies,
+          seasons: effectiveSeasons,
+          meetings: data.meetings,
+          activities: data.activities,
+          facilities: data.facilities,
+          now: data.now,
+          features: effectiveFeatures,
+          alerts: data.alerts,
+          priests: data.priests,
+          saints: data.saints,
+          milestones: data.milestones,
+          assistant: data.assistant,
+          categories: data.categories,
+          entries: data.entries,
+          pages: data.pages,
+          contact: data.contact,
+          synaxarium: data.synaxarium,
+        );
+  final cairoNow = CairoTime.fromInstant(resolved.now);
+  final slugs = _publicSlugs(resolved.pages, resolved.categories, resolved.now);
   final b = StringBuffer();
-  _appendScopeAndTopics(b, data);
-  _appendGroundingRules(b, data, cairoNow);
-  _appendContactsAndAlerts(b, data, slugs);
-  _appendSchedules(b, data, cairoNow);
-  _appendCommunitySections(b, data, cairoNow, slugs);
+  _appendScopeAndTopics(b, resolved);
+  _appendGroundingRules(b, resolved, cairoNow);
+  _appendContactsAndAlerts(b, resolved, slugs);
+  _appendSchedules(b, resolved, cairoNow);
+  _appendCommunitySections(b, resolved, cairoNow, slugs);
   return b.toString();
 }
 
@@ -408,7 +474,12 @@ void _appendSeasonalSchedules(
   };
   if (seasonal.isEmpty) return;
   final ordered = seasonal.entries.toList()
-    ..sort((a, b) => (a.key.startsAt ?? DateTime(9999)).compareTo(b.key.startsAt ?? DateTime(9999)));
+    ..sort((a, b) {
+      final aActive = isSeasonActiveAt(a.key, d.now);
+      final bActive = isSeasonActiveAt(b.key, d.now);
+      if (aActive != bActive) return aActive ? -1 : 1;
+      return (a.key.startsAt ?? DateTime(9999)).compareTo(b.key.startsAt ?? DateTime(9999));
+    });
   b
     ..writeln()
     ..writeln('## Holy seasons')

@@ -625,7 +625,7 @@ class FeatureSettings {
     if (!p.seasonRunningAt(instant)) return this;
     final stagedLive = p.has(PresetOption.live) && p.stagedLiveUrl.isNotEmpty;
     final hideMeetings = p.has(PresetOption.hideMeetings);
-    final pausedByPreset = hideMeetings && enabled(Sections.meetings);
+    final pausedByPreset = hideMeetings && (meetingsHiddenByPreset || enabled(Sections.meetings));
     return copyWith(
       sections: hideMeetings ? {...sections, Sections.meetings: false} : sections,
       theme: _stagedTheme(p),

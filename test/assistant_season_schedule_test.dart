@@ -3,6 +3,7 @@ import 'package:church_portal/domain/assistant_settings.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/season_preset.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void _expectContainsAll(String text, List<String> needles) {
@@ -256,6 +257,166 @@ void main() {
       expect(withTag, contains('- 2026-12-07 (Monday): [UNCONFIRMED] Monday Liturgy'));
       expect(withoutTag, contains('- 2026-12-07 (Monday): Monday Liturgy'));
       expect(withoutTag, isNot(contains('[UNCONFIRMED] ')));
+    });
+  });
+
+  group('Bug 2: Ask prompt season settings consistency', () {
+    test('additive Kiahk season reflects BOTH active season prayers and regular weekly masses cleanly', () {
+      final now = CairoTime.at(2027, 1, 2, 10 * 60); // Saturday
+      final kiahk = Season(
+        id: 'kiahk-2027',
+        key: 'kiahk',
+        nameAr: 'كيهك',
+        nameEn: 'Kiahk',
+        startsAt: CairoTime.at(2026, 12, 10),
+        endsAt: CairoTime.at(2027, 1, 6, 23 * 60 + 59),
+        replacesRegular: false,
+        active: true,
+      );
+      const kiahkPraise = Liturgy(
+        id: 'kiahk-praise',
+        type: 'praise',
+        nameAr: 'تسبحة كيهك',
+        nameEn: 'Kiahk Praise',
+        seasonKey: 'kiahk',
+        weekday: 6,
+        start: '20:00',
+        end: '23:00',
+      );
+      const regularSun = Liturgy(
+        id: 'reg-sun',
+        type: 'mass',
+        nameAr: 'قداس الأحد',
+        nameEn: 'Sunday Liturgy',
+        weekday: 7,
+        start: '07:00',
+        end: '09:00',
+      );
+
+      final prompt = buildAssistantInstruction(makeData(
+        now: now,
+        liturgies: const [kiahkPraise, regularSun],
+        seasons: [kiahk],
+      ));
+
+      _expectContainsAll(prompt, [
+        'Current church season: Kiahk (كيهك)',
+        '[ADDITIVE — regular services continue] [ACTIVE NOW]',
+        'Kiahk Praise (تسبحة كيهك)',
+        'Sunday Liturgy (قداس الأحد)',
+      ]);
+    });
+
+    test('running SeasonPreset with PresetOption.replaceRegular treats matching active season as replacing regular', () {
+      final now = CairoTime.at(2027, 1, 6, 10 * 60); // Wednesday
+      final nativity = Season(
+        id: 'nativity-2027',
+        key: 'nativity',
+        nameAr: 'عيد الميلاد',
+        nameEn: 'Nativity Feast',
+        startsAt: CairoTime.at(2027, 1, 5),
+        endsAt: CairoTime.at(2027, 1, 8),
+        replacesRegular: false,
+        active: true,
+      );
+      const nativityMass = Liturgy(
+        id: 'nat-1',
+        type: 'mass',
+        nameAr: 'قداس العيد',
+        nameEn: 'Feast Mass',
+        seasonKey: 'nativity',
+        date: null,
+        weekday: 3,
+        start: '19:00',
+        end: '22:00',
+      );
+      const regularWed = Liturgy(
+        id: 'reg-wed',
+        type: 'mass',
+        nameAr: 'قداس الأربعاء المعتاد',
+        nameEn: 'Regular Wednesday Mass',
+        weekday: 3,
+        start: '07:00',
+        end: '09:00',
+      );
+      final features = FeatureSettings(
+        seasonPreset: SeasonPreset(
+          seasonId: 'nativity-2027',
+          seasonKey: 'nativity',
+          options: const [PresetOption.replaceRegular],
+          startsAt: CairoTime.at(2027, 1, 5),
+          endsAt: CairoTime.at(2027, 1, 8),
+          appliedAt: CairoTime.at(2027, 1, 4),
+        ),
+      );
+
+      final prompt = buildAssistantInstruction(makeData(
+        now: now,
+        liturgies: const [nativityMass, regularWed],
+        seasons: [nativity],
+        features: features,
+      ));
+
+      expect(prompt, contains('[REPLACES regular schedule] [ACTIVE NOW]'));
+      final sevenDayStart = prompt.indexOf('## Services today and the next 7 days');
+      final sevenDaySection = prompt.substring(sevenDayStart);
+      expect(sevenDaySection, contains('- Today 2027-01-06 (Wednesday): Feast Mass'));
+      expect(sevenDaySection, contains('NOT held (the season replaces them): Regular Wednesday Mass'));
+      expect(sevenDaySection, isNot(contains('- Today 2027-01-06 (Wednesday): Regular Wednesday Mass')));
+    });
+
+    test('active unbounded season appears before later future announced season in Holy seasons', () {
+      final now = CairoTime.at(2027, 1, 20, 10 * 60);
+      const unboundedActive = Season(
+        id: 'kiahk-open',
+        key: 'kiahk',
+        nameAr: 'كيهك المفتوح',
+        nameEn: 'Active Open Kiahk',
+        replacesRegular: false,
+        active: true,
+      );
+      final futureSeason = Season(
+        id: 'future-hw',
+        key: 'holy_week',
+        nameAr: 'أسبوع الآلام القادم',
+        nameEn: 'Future Holy Week',
+        startsAt: CairoTime.at(2027, 4, 25),
+        endsAt: CairoTime.at(2027, 5, 2),
+        announceUpcoming: true,
+        replacesRegular: true,
+        active: true,
+      );
+      const activePrayer = Liturgy(
+        id: 'kp1',
+        type: 'praise',
+        nameAr: 'تسبحة',
+        nameEn: 'Kiahk Vigil',
+        seasonKey: 'kiahk',
+        weekday: 3,
+        start: '19:00',
+        end: '21:00',
+      );
+      const futurePrayer = Liturgy(
+        id: 'hp1',
+        type: 'praise',
+        nameAr: 'بصخة',
+        nameEn: 'Pascha',
+        seasonKey: 'holy_week',
+        weekday: 1,
+        start: '18:00',
+        end: '20:00',
+      );
+
+      final prompt = buildAssistantInstruction(makeData(
+        now: now,
+        liturgies: const [activePrayer, futurePrayer],
+        seasons: [futureSeason, unboundedActive],
+      ));
+
+      final idxActive = prompt.indexOf('### Active Open Kiahk');
+      final idxFuture = prompt.indexOf('### Future Holy Week');
+      expect(idxActive, greaterThan(0));
+      expect(idxFuture, greaterThan(idxActive));
     });
   });
 }

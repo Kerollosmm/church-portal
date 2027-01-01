@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
@@ -21,6 +22,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  setUpAll(CairoTime.ensureInitialized);
+
   group('normalizeSearchText', () {
     test('unifies alef variants, teh marbuta, alef maksura, and digits', () {
       expect(normalizeSearchText('أحمد'), 'احمد');
@@ -1313,6 +1316,178 @@ void _registerDeepLinkAndChurchInfoTests() {
     test('list blocks skip style tokens and index item text as page content', _testListBlockIndexing);
     test('packed and legacy donation blocks index financial fields cleanly', _testDonationBlockIndexing);
     test('non-donation blocks ignore stray account, instapay, and wallet values', _testNonDonationStrayFields);
+  });
+
+  group('Bug 2: search season settings consistency & ranking', () {
+    test('additive Kiahk season returns active season + continuing weekly masses, prioritized ahead of future announced seasons', () {
+      final now = CairoTime.at(2027, 1, 2, 10 * 60); // Saturday
+      final kiahk = Season(
+        id: 'kiahk-2027',
+        key: 'kiahk',
+        nameAr: 'كيهك',
+        nameEn: 'Kiahk',
+        startsAt: CairoTime.at(2026, 12, 10),
+        endsAt: CairoTime.at(2027, 1, 6, 23 * 60 + 59),
+        replacesRegular: false,
+        active: true,
+      );
+      final futureHolyWeek = Season(
+        id: 'hw-2027',
+        key: 'holy_week',
+        nameAr: 'أسبوع الآلام',
+        nameEn: 'Holy Week',
+        startsAt: CairoTime.at(2027, 4, 25),
+        endsAt: CairoTime.at(2027, 5, 2),
+        announceUpcoming: true,
+        replacesRegular: true,
+        active: true,
+      );
+      const kiahkMass = Liturgy(
+        id: 'lit-kiahk',
+        type: 'mass',
+        nameAr: 'قداس مسائي',
+        nameEn: 'Evening Liturgy Prayer',
+        seasonKey: 'kiahk',
+        weekday: 6,
+        start: '18:00',
+        end: '20:00',
+      );
+      const regularMass = Liturgy(
+        id: 'lit-reg',
+        type: 'mass',
+        nameAr: 'قداس الأحد المعتاد',
+        nameEn: 'Regular Sunday Liturgy',
+        weekday: 7,
+        start: '07:00',
+        end: '09:00',
+      );
+      final futureMass = Liturgy(
+        id: 'lit-hw',
+        type: 'mass',
+        nameAr: 'قداس خميس العهد',
+        nameEn: 'Covenant Thursday Mass',
+        seasonKey: 'holy_week',
+        date: DateTime.utc(2027, 4, 29),
+        start: '08:00',
+        end: '12:00',
+      );
+
+      final input = SiteSearchInput(
+        now: now,
+        seasons: [futureHolyWeek, kiahk],
+        liturgies: [futureMass, regularMass, kiahkMass],
+      );
+
+      // Searching season name "كيهك" finds both the active season header and its seasonal service.
+      final bySeasonName = searchSite('كيهك', input).expand((g) => g.items).map((r) => r.id).toList();
+      expect(bySeasonName, containsAll(['season-kiahk-2027', 'lit-kiahk']));
+
+      // Searching "قداس" returns active Kiahk service first, regular weekly continuing second, future season last.
+      final massHits = searchSite('قداس', input).expand((g) => g.items).toList();
+      final massIds = [for (final h in massHits) h.id];
+      expect(massIds, containsAll(['lit-kiahk', 'lit-reg', 'lit-hw']));
+      expect(massIds.indexOf('lit-kiahk'), lessThan(massIds.indexOf('lit-reg')));
+      expect(massIds.indexOf('lit-reg'), lessThan(massIds.indexOf('lit-hw')));
+
+      final kiahkHit = massHits.firstWhere((r) => r.id == 'lit-kiahk');
+      final regHit = massHits.firstWhere((r) => r.id == 'lit-reg');
+      final futureHit = massHits.firstWhere((r) => r.id == 'lit-hw');
+      expect(kiahkHit.subtitleAr, contains('كيهك'));
+      expect(kiahkHit.subtitleEn, contains('Active season'));
+      expect(regHit.subtitleEn, contains('Weekly schedule'));
+      expect(futureHit.subtitleEn, contains('Upcoming'));
+    });
+
+    test('weekday-shift fast suppresses replaced weekdays from search while keeping continuing weekend masses', () {
+      final now = CairoTime.at(2027, 3, 10, 10 * 60); // Wednesday inside Lent
+      final lent = Season(
+        id: 'lent-2027',
+        key: 'great_lent',
+        nameAr: 'الصوم الكبير',
+        nameEn: 'Great Lent',
+        startsAt: CairoTime.at(2027, 2, 16),
+        endsAt: CairoTime.at(2027, 4, 18),
+        replacesRegular: false,
+        replaceWeekdays: const [1, 2, 3, 4, 5],
+        active: true,
+      );
+      const lentWed = Liturgy(
+        id: 'lent-wed',
+        type: 'mass',
+        nameAr: 'قداس الصوم الكبير',
+        nameEn: 'Lent Mass',
+        seasonKey: 'great_lent',
+        weekday: 3,
+        start: '12:00',
+        end: '14:30',
+      );
+      const regWed = Liturgy(
+        id: 'reg-wed',
+        type: 'mass',
+        nameAr: 'قداس الأربعاء المعتاد',
+        nameEn: 'Regular Wednesday Mass',
+        weekday: 3,
+        start: '07:00',
+        end: '09:00',
+      );
+      const regSun = Liturgy(
+        id: 'reg-sun',
+        type: 'mass',
+        nameAr: 'قداس الأحد المعتاد',
+        nameEn: 'Regular Sunday Mass',
+        weekday: 7,
+        start: '07:00',
+        end: '09:00',
+      );
+
+      final ids = searchSite(
+        'قداس',
+        SiteSearchInput(now: now, seasons: [lent], liturgies: const [regWed, regSun, lentWed]),
+      ).expand((g) => g.items).map((r) => r.id).toList();
+
+      expect(ids, containsAll(['lent-wed', 'reg-sun']));
+      expect(ids, isNot(contains('reg-wed')));
+    });
+
+    test('full-pause season omits regular weekly masses from search', () {
+      final now = CairoTime.at(2027, 4, 28, 10 * 60);
+      final holyWeek = Season(
+        id: 'hw-2027',
+        key: 'holy_week',
+        nameAr: 'أسبوع الآلام',
+        nameEn: 'Holy Week',
+        startsAt: CairoTime.at(2027, 4, 25),
+        endsAt: CairoTime.at(2027, 5, 2),
+        replacesRegular: true,
+        active: true,
+      );
+      const pascha = Liturgy(
+        id: 'pascha-1',
+        type: 'praise',
+        nameAr: 'بصخة يوم الأربعاء',
+        nameEn: 'Wednesday Pascha',
+        seasonKey: 'holy_week',
+        weekday: 3,
+        start: '18:00',
+        end: '20:00',
+      );
+      const regSun = Liturgy(
+        id: 'reg-sun',
+        type: 'mass',
+        nameAr: 'قداس الأحد المعتاد',
+        nameEn: 'Regular Sunday Mass',
+        weekday: 7,
+        start: '07:00',
+        end: '09:00',
+      );
+
+      final ids = searchSite(
+        'قداس',
+        SiteSearchInput(now: now, seasons: [holyWeek], liturgies: const [regSun, pascha]),
+      ).expand((g) => g.items).map((r) => r.id).toList();
+
+      expect(ids, isNot(contains('reg-sun')));
+    });
   });
 }
 
