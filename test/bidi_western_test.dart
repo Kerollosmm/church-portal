@@ -57,6 +57,17 @@ void main() {
       );
     });
 
+    test('keeps 7+ digit decimals and percentages in one token while preserving spaced phones', () {
+      expect(
+        isolateWesternNumeralsInText('المبلغ 1234567.50 والنسبة 1234567% و١٢٣٤٥٦٧.٥٠ و١٢٣٤٥٦٧%', isRtl: true),
+        'المبلغ \u20661234567.50\u2069 والنسبة \u20661234567%\u2069 و\u20661234567.50\u2069 و\u20661234567%\u2069',
+      );
+      expect(
+        isolateWesternNumeralsInText('اتصل على 012 3456 7890 أو 035368888.', isRtl: true),
+        'اتصل على \u2066012 3456 7890\u2069 أو \u2066035368888\u2069.',
+      );
+    });
+
     test('isolates spaced and compact time/numeric ranges as a single LTR span', () {
       expect(
         isolateWesternNumeralsInText('المواعيد 08:00 – 10:00 و 14:00 - 16:30 و 08:00–09:30', isRtl: true),

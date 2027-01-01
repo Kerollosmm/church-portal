@@ -101,6 +101,11 @@ String _allVisibleText(WidgetTester tester) => [
       ...tester.widgetList<SelectableText>(find.byType(SelectableText)).map((t) => t.data ?? ''),
     ].join('\n');
 
+String _keyText(WidgetTester tester, Key key) => tester
+    .widgetList<Text>(find.descendant(of: find.byKey(key), matching: find.byType(Text)))
+    .map((t) => t.data ?? '')
+    .join(' ');
+
 void main() {
   testWidgets('/activities normalizes and isolates title, schedule, and desc in Arabic RTL', (tester) async {
     final repo = _BidiMigrationRepo(
@@ -324,9 +329,23 @@ void main() {
       allOf(
         contains('فصل \u20661\u2069 للترانيم'),
         contains('\u206609:00 – 11:00\u2069'),
-        contains('(\u20662\u2069)'),
-        contains('(\u20661\u2069)'),
       ),
+    );
+    expect(
+      {
+        'filterAll': _keyText(tester, const Key('search-filter-all')),
+        'filterActivity': _keyText(tester, const ValueKey('search-filter-activity')),
+        'filterFacility': _keyText(tester, const ValueKey('search-filter-facility')),
+        'groupActivity': _keyText(tester, const ValueKey('search-group-activity')),
+        'groupFacility': _keyText(tester, const ValueKey('search-group-facility')),
+      },
+      {
+        'filterAll': contains('(\u20662\u2069)'),
+        'filterActivity': contains('(\u20661\u2069)'),
+        'filterFacility': contains('(\u20661\u2069)'),
+        'groupActivity': contains('(\u20661\u2069)'),
+        'groupFacility': contains('(\u20661\u2069)'),
+      },
     );
   });
 
