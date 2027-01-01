@@ -33,33 +33,43 @@ const _desktop1x = (size: Size(1024, 800), textScale: 1.0, locale: Locale('ar'))
 Map<String, dynamic> _seedRaw() =>
     jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
 
+class _FrameOptions {
+  const _FrameOptions({
+    this.cfg = _mobile2x,
+    this.repo,
+    this.features = FeatureSettings.defaults,
+  });
+
+  final _ViewportConfig cfg;
+  final ContentRepository? repo;
+  final FeatureSettings features;
+}
+
 Future<void> _pumpFramed(
   WidgetTester tester,
-  Widget child, {
-  _ViewportConfig cfg = _mobile2x,
-  ContentRepository? repo,
-  FeatureSettings features = FeatureSettings.defaults,
-}) async {
-  tester.view.physicalSize = cfg.size;
+  Widget child, [
+  _FrameOptions opts = const _FrameOptions(),
+]) async {
+  tester.view.physicalSize = opts.cfg.size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
   await tester.pumpWidget(ProviderScope(
     key: UniqueKey(),
     overrides: [
-      repositoryProvider.overrideWithValue(repo ?? SeedRepository(SeedData(_seedRaw()))),
-      featuresProvider.overrideWithValue(features),
+      repositoryProvider.overrideWithValue(opts.repo ?? SeedRepository(SeedData(_seedRaw()))),
+      featuresProvider.overrideWithValue(opts.features),
       featuresReadyProvider.overrideWithValue(true),
       connectivityProvider.overrideWith((_) => Stream.value(true)),
       nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 12, 24, 10))),
     ],
     child: MaterialApp(
-      locale: cfg.locale,
+      locale: opts.cfg.locale,
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: buildTheme(cfg.locale),
+      theme: buildTheme(opts.cfg.locale),
       builder: (context, inner) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(cfg.textScale)),
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(opts.cfg.textScale)),
         child: inner!,
       ),
       home: child,
@@ -91,8 +101,7 @@ void _registerNewsCardReflowTests() {
       await _pumpFramed(
         tester,
         const Scaffold(body: NewsPage()),
-        cfg: cfg,
-        repo: SeedRepository(seed),
+        _FrameOptions(cfg: cfg, repo: SeedRepository(seed)),
       );
       await tester.scrollUntilVisible(find.byKey(const Key('newsCard-a-nativity')), 200);
       final titleRect = tester.getRect(find.text('موعد قداس عيد الميلاد المجيد'));
@@ -131,7 +140,6 @@ void _registerPhoneRowReflowTests() {
     await _pumpFramed(
       tester,
       const Scaffold(body: Padding(padding: EdgeInsets.all(16), child: PhoneRow(phone: mobilePhone))),
-      cfg: _mobile2x,
     );
     final numFinder = find.text(mobilePhone.number);
     final buttons = find.descendant(of: find.byType(PhoneRow), matching: find.byType(IconButton));
@@ -165,7 +173,7 @@ void _registerPhoneRowReflowTests() {
           ]),
         ),
       ),
-      cfg: _desktop1x,
+      const _FrameOptions(cfg: _desktop1x),
     );
     expect(find.byType(PhoneRow), findsNWidgets(2));
     expect(tester.takeException(), isNull);
@@ -178,7 +186,7 @@ void _registerSearchTileReflowTests() {
       await _pumpFramed(
         tester,
         const Scaffold(body: SearchPage(initialQuery: 'كورنيش')),
-        cfg: cfg,
+        _FrameOptions(cfg: cfg),
       );
       final snippetFinder = find.byKey(const ValueKey('search-snippet-churchInfo-church-contact'));
       await tester.scrollUntilVisible(
@@ -221,8 +229,7 @@ void _registerTopUtilityBarReflowTests() {
       await _pumpFramed(
         tester,
         const AppShell(location: '/mass-schedule', child: Text('content')),
-        cfg: _mobile2x,
-        features: withLive ? liveFeatures : FeatureSettings.defaults,
+        _FrameOptions(features: withLive ? liveFeatures : FeatureSettings.defaults),
       );
       final stripRect = tester.getRect(find.byKey(const Key('copticDateStrip')));
       final dateLinkRect = tester.getRect(find.byKey(const Key('copticDateLink')));
