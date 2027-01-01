@@ -1525,6 +1525,11 @@ const Map<String, List<String>> adminStrings = {
   ],
   'draftRestore': ['استرجاع المسودة', 'Restore draft'],
   'draftDiscard': ['تجاهل المسودة', 'Discard draft'],
+  'draftSaveFailedNotice': [
+    'تعذّر حفظ المسودة تلقائيًا في المتصفح (قد تكون مساحة التخزين ممتلئة). احفظ تغييراتك مباشرة على الخادم لتجنب فقدانها.',
+    'Could not autosave draft locally (browser storage may be full). Save directly to the server to avoid losing changes.',
+  ],
+  'draftSaveFailedDismiss': ['إخفاء', 'Dismiss'],
   'featuresTabSections': ['الأقسام والترتيب', 'Sections & Layout'],
   'featuresTabHeroVerse': ['الواجهة والآية', 'Hero & Verse'],
   'featuresTabPagesFooter': ['الصفحات والتذييل', 'Pages & Footer'],

@@ -31,6 +31,7 @@ import 'admin_action_guard.dart';
 import 'admin_draft_store.dart';
 import 'admin_env_guard.dart';
 import 'admin_form_draft.dart';
+import 'admin_stale_doc_banner.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validation_feedback.dart';
@@ -1151,9 +1152,16 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           };
         });
         if (!mounted) return;
+        final pendingRawId = _draftHelper.pendingDraft?.values['id'];
+        final pendingDraftId = pendingRawId is String ? pendingRawId.trim() : '';
         if (_editorOpen && _draft.id == row.id) {
           _draftHelper.clear();
           setState(_closeEditorState);
+        } else if (pendingDraftId.isNotEmpty && pendingDraftId == row.id) {
+          _draftHelper.clear();
+          if (_editorOpen && _isDraftDirty) {
+            _draftHelper.flushNow();
+          }
         }
         _snack(context.tr('nm_deleted'));
       } on _UserFacing catch (e) {
@@ -1484,22 +1492,22 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         ),
       );
 
-  Widget _buildStaleFeaturesBanner(BuildContext context, AdminDoc? latest) => MaterialBanner(
-        content: Text(context.tr('updatedElsewhere')),
-        actions: [
-          TextButton(
-            onPressed: () => setState(() {
-              _dirty = false;
-              _showErrors = false;
-              _leadsNote = null;
-              _shownFeatures = latest;
-              _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
-              if (!_showDraftEnglish) _previewEnglish = false;
-              _populateFeatures(latest, force: true);
-            }),
-            child: Text(context.tr('reload')),
-          ),
-        ],
+  bool get _reloadLocked => _saving || _actionGuard.isAnyBusy;
+
+  Widget _buildStaleFeaturesBanner(BuildContext context, AdminDoc? latest) => AdminStaleDocBanner(
+        locked: _reloadLocked,
+        onReload: () {
+          if (_reloadLocked) return;
+          setState(() {
+            _dirty = false;
+            _showErrors = false;
+            _leadsNote = null;
+            _shownFeatures = latest;
+            _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
+            if (!_showDraftEnglish) _previewEnglish = false;
+            _populateFeatures(latest, force: true);
+          });
+        },
       );
 
   Widget _buildSettingsList(
@@ -1792,7 +1800,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             key: const ValueKey('addScheduledPush'),
             icon: const Icon(Icons.add),
             label: Text(context.tr('addScheduledPush')),
-            onPressed: full || _editorOpen ? null : () => _openEditor(),
+            onPressed: full || _editorOpen || _saving || _actionGuard.isBusy ? null : () => _openEditor(),
           ),
           Text(context.tr('nm_countOf20', {'n': _digits('${rows.length}')}), style: TextStyle(color: context.pal.muted, fontSize: 12.5)),
         ],
@@ -1807,6 +1815,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             enabled: !_saving,
             onRestore: _draftHelper.restorePending,
             onDiscard: _draftHelper.discardPending,
+          ),
+        if (_draftHelper.hasSaveWarning && !loading)
+          AdminDraftSaveWarningBanner(
+            onDismiss: _draftHelper.dismissSaveWarning,
           ),
         if (_editorOpen) _editor(context),
         if (rows.isEmpty && !_editorOpen)
@@ -1954,14 +1966,14 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                 key: ValueKey('edit-${row.id}'),
                 icon: const Icon(Icons.edit_outlined, size: 18),
                 label: Text(context.tr('nm_edit')),
-                onPressed: () => _openEditor(row: row),
+                onPressed: (_saving || _actionGuard.isBusy) ? null : () => _openEditor(row: row),
               ),
             if (canRetry)
               TextButton.icon(
                 key: ValueKey('retry-${row.id}'),
                 icon: const Icon(Icons.replay, size: 18),
                 label: Text(context.tr('cloneForRetry')),
-                onPressed: () => _openEditor(row: row, retry: true),
+                onPressed: (_saving || _actionGuard.isBusy) ? null : () => _openEditor(row: row, retry: true),
               ),
             if (_schedule.canDeleteRow(row.id))
               TextButton.icon(

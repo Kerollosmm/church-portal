@@ -42,6 +42,7 @@ class AdminFormDraftHelper {
   Timer? _timer;
   VoidCallback? _removeBeforeUnload;
   AdminDraftRecord? _pendingDraft;
+  bool _hasSaveWarning = false;
   bool _disposed = false;
 
   AdminFormDraftHelper({
@@ -78,7 +79,19 @@ class AdminFormDraftHelper {
   /// Whether a recovered draft is waiting for the admin to restore or discard.
   bool get hasPendingDraft => _pendingDraft != null;
 
+  /// Whether the most recent eligible autosave attempt failed (e.g. quota exceeded).
+  bool get hasSaveWarning => _hasSaveWarning;
+
   bool get _canMutate => !_disposed && isMounted();
+
+  void _setSaveWarning(bool value) {
+    if (_hasSaveWarning == value) return;
+    _hasSaveWarning = value;
+    if (_canMutate) onChanged?.call();
+  }
+
+  /// Dismisses the non-blocking autosave failure warning banner.
+  void dismissSaveWarning() => _setSaveWarning(false);
 
   /// Binds the active admin UID, registers the `beforeunload` flush hook, and
   /// loads any fresh draft for [formId].
@@ -116,9 +129,18 @@ class AdminFormDraftHelper {
     if (_pendingDraft != null) return;
     if (!isDirty()) {
       _store.clearFormDraft(uid, formId);
+      _setSaveWarning(false);
       return;
     }
-    _store.saveFormDraft(uid: uid, formId: formId, values: collect());
+    final values = collect();
+    final filtered = filterAllowedFormValues(formId, values);
+    if (filtered == null || filtered.isEmpty) {
+      _store.clearFormDraft(uid, formId);
+      _setSaveWarning(false);
+      return;
+    }
+    final saved = _store.saveFormDraft(uid: uid, formId: formId, values: values);
+    _setSaveWarning(!saved);
   }
 
   /// Applies [pendingDraft] through [onRestore] while preserving the caller's
@@ -147,11 +169,14 @@ class AdminFormDraftHelper {
     _timer?.cancel();
     _timer = null;
     _pendingDraft = null;
+    final hadWarning = _hasSaveWarning;
+    _hasSaveWarning = false;
     if (_disposed) return;
     final uid = _effectiveUid;
     if (uid != null && uid.isNotEmpty) {
       _store.clearFormDraft(uid, formId);
     }
+    if (hadWarning && isMounted()) onChanged?.call();
   }
 
   /// Releases the debounce timer and `beforeunload` hook.
@@ -215,6 +240,57 @@ class AdminDraftRestoreBanner extends StatelessWidget {
                 key: const ValueKey('draft-discard-btn'),
                 onPressed: enabled ? onDiscard : null,
                 child: Text(context.tr('draftDiscard')),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shared non-blocking Arabic RTL / bilingual warning banner shown when local
+/// `sessionStorage` draft autosave fails (e.g. `QuotaExceededError`).
+class AdminDraftSaveWarningBanner extends StatelessWidget {
+  final VoidCallback onDismiss;
+  final Key? bannerKey;
+  final EdgeInsetsGeometry margin;
+
+  const AdminDraftSaveWarningBanner({
+    super.key,
+    required this.onDismiss,
+    this.bannerKey = const ValueKey('draft-save-warning-banner'),
+    this.margin = const EdgeInsets.only(bottom: 14),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: Card(
+        key: bannerKey,
+        color: context.pal.goldText.withValues(alpha: 0.1),
+        margin: margin,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: context.pal.goldText.withValues(alpha: 0.45)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Icon(Icons.warning_amber_rounded, color: context.pal.goldText, size: 20),
+              Text(
+                context.tr('draftSaveFailedNotice'),
+                style: TextStyle(color: context.pal.ink, fontWeight: FontWeight.w600),
+              ),
+              TextButton(
+                key: const ValueKey('draft-save-warning-dismiss-btn'),
+                onPressed: onDismiss,
+                child: Text(context.tr('draftSaveFailedDismiss')),
               ),
             ],
           ),

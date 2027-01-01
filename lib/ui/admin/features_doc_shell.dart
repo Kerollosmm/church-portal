@@ -7,6 +7,7 @@ import '../../domain/features.dart';
 import '../../domain/revisions.dart';
 import 'admin_action_guard.dart';
 import 'admin_form_draft.dart';
+import 'admin_stale_doc_banner.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -80,6 +81,8 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
     final s = _editorKey.currentState;
     return s is FeaturesDomainEditorState ? s as FeaturesDomainEditorState : null;
   }
+
+  bool get _isReloadLocked => (_editor?.saving ?? false) || _reverting || _actionGuard.isAnyBusy;
 
   @override
   void initState() {
@@ -321,24 +324,21 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
           _loaded = true;
         }
         final stale = changed && (dirty || saving) && !echo;
+        final locked = saving || _reverting || _actionGuard.isAnyBusy;
         final doc = _shown;
         return Column(children: [
           if (stale)
-            MaterialBanner(
-              content: Text(context.tr('updatedElsewhere')),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    if (_editorKey.currentState case final AdminFormDraftClearable c) c.clearDraft();
-                    setState(() {
-                      _shown = latest;
-                      _editorKey = GlobalKey<S>();
-                    });
-                    _loadRevision();
-                  },
-                  child: Text(context.tr('reload')),
-                ),
-              ],
+            AdminStaleDocBanner(
+              locked: locked,
+              onReload: () {
+                if (_isReloadLocked) return;
+                if (_editorKey.currentState case final AdminFormDraftClearable c) c.clearDraft();
+                setState(() {
+                  _shown = latest;
+                  _editorKey = GlobalKey<S>();
+                });
+                _loadRevision();
+              },
             ),
           Expanded(
             child: AdminActionGuardScope(

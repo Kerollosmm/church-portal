@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 class _MemoryDraftStorage implements DraftKeyValueStorage {
   final Map<String, String> data = {};
   bool throwQuota = false;
+  bool throwRemove = false;
 
   @override
   String? getItem(String key) => data[key];
@@ -21,7 +22,10 @@ class _MemoryDraftStorage implements DraftKeyValueStorage {
   }
 
   @override
-  void removeItem(String key) => data.remove(key);
+  void removeItem(String key) {
+    if (throwRemove) throw StateError('SecurityError');
+    data.remove(key);
+  }
 
   @override
   List<String> keys() => data.keys.toList();
@@ -629,6 +633,128 @@ void _testStandaloneFormsClearAllAndBounds() {
   expect(storage.data.containsKey(formDraftStorageKey('u1', 'banner_editor')), isFalse);
 }
 
+void _testQuotaEvictsStaleDrafts() {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage, now: () => DateTime.utc(2026, 12, 25, 10, 0));
+
+  // Pre-populate standard doc draft, Season Workspace draft, and standalone form draft.
+  final docKey = draftStorageKey('u1', 'alerts', 'a-stale');
+  final seasonKey = draftStorageKey('u1', 'seasons', 's-stale');
+  final formKey = formDraftStorageKey('u1', 'banner_editor');
+
+  expect(
+    store.saveDraft(uid: 'u1', collection: 'alerts', docId: 'a-stale', values: const {'titleAr': 'نسخة قديمة'}),
+    isTrue,
+  );
+  expect(
+    store.saveDraft(
+      uid: 'u1',
+      collection: 'seasons',
+      docId: 's-stale',
+      values: const {'nameAr': 'أسبوع الآلام'},
+      workspace: const {'liveUrl': 'https://youtube.com/live/old'},
+    ),
+    isTrue,
+  );
+  expect(
+    store.saveFormDraft(uid: 'u1', formId: 'banner_editor', values: const {'bannerAr': 'شريط قديم'}),
+    isTrue,
+  );
+  expect(storage.data.keys, containsAll([docKey, seasonKey, formKey]));
+
+  // QuotaExceededError on overwrite evicts the stale draft and returns false.
+  storage.throwQuota = true;
+  expect(
+    store.saveDraft(uid: 'u1', collection: 'alerts', docId: 'a-stale', values: const {'titleAr': 'نسخة جديدة'}),
+    isFalse,
+  );
+  expect(storage.data.containsKey(docKey), isFalse);
+  expect(store.loadDraft(uid: 'u1', collection: 'alerts', docId: 'a-stale'), isNull);
+
+  expect(
+    store.saveDraft(
+      uid: 'u1',
+      collection: 'seasons',
+      docId: 's-stale',
+      values: const {'nameAr': 'أسبوع الآلام المعدّل'},
+      workspace: const {'liveUrl': 'https://youtube.com/live/new'},
+    ),
+    isFalse,
+  );
+  expect(storage.data.containsKey(seasonKey), isFalse);
+  expect(store.loadDraft(uid: 'u1', collection: 'seasons', docId: 's-stale'), isNull);
+
+  expect(
+    store.saveFormDraft(uid: 'u1', formId: 'banner_editor', values: const {'bannerAr': 'شريط جديد'}),
+    isFalse,
+  );
+  expect(storage.data.containsKey(formKey), isFalse);
+  expect(store.loadFormDraft(uid: 'u1', formId: 'banner_editor'), isNull);
+
+  // Strict disabled storage where both setItem and removeItem throw never throws uncaught.
+  storage.throwRemove = true;
+  expect(
+    store.saveDraft(uid: 'u1', collection: 'alerts', docId: 'a-disabled', values: const {'titleAr': 'x'}),
+    isFalse,
+  );
+  expect(
+    store.saveFormDraft(uid: 'u1', formId: 'banner_editor', values: const {'bannerAr': 'x'}),
+    isFalse,
+  );
+}
+
+void _testBackwardClockSkewTolerance() {
+  final storage = _MemoryDraftStorage();
+  final savedAt = DateTime.utc(2026, 12, 25, 10, 0);
+  var now = savedAt;
+  final store = AdminDraftStore(storage: storage, now: () => now);
+
+  final docKey = draftStorageKey('u1', 'alerts', 'a-skew');
+  final formKey = formDraftStorageKey('u1', 'banner_editor');
+
+  expect(
+    store.saveDraft(uid: 'u1', collection: 'alerts', docId: 'a-skew', values: const {'titleAr': 'تنبيه حديث'}),
+    isTrue,
+  );
+  expect(
+    store.saveFormDraft(uid: 'u1', formId: 'banner_editor', values: const {'bannerAr': 'شريط حديث'}),
+    isTrue,
+  );
+
+  // Backward skew of 4 minutes (within 5-minute tolerance) preserves both drafts.
+  now = savedAt.subtract(const Duration(minutes: 4));
+  expect(store.loadDraft(uid: 'u1', collection: 'alerts', docId: 'a-skew')?.values['titleAr'], 'تنبيه حديث');
+  expect(store.loadFormDraft(uid: 'u1', formId: 'banner_editor')?.values['bannerAr'], 'شريط حديث');
+
+  // Exact 5-minute backward boundary is still accepted.
+  now = savedAt.subtract(kDraftMaxClockSkew);
+  expect(store.loadDraft(uid: 'u1', collection: 'alerts', docId: 'a-skew'), isNotNull);
+  expect(store.loadFormDraft(uid: 'u1', formId: 'banner_editor'), isNotNull);
+
+  // Far-future timestamp (-6 minutes beyond skew tolerance) is rejected and purged.
+  now = savedAt.subtract(const Duration(minutes: 6));
+  expect(store.loadDraft(uid: 'u1', collection: 'alerts', docId: 'a-skew'), isNull);
+  expect(storage.data.containsKey(docKey), isFalse);
+  expect(store.loadFormDraft(uid: 'u1', formId: 'banner_editor'), isNull);
+  expect(storage.data.containsKey(formKey), isFalse);
+
+  // Expired (+46 minutes) is still rejected and purged on both paths.
+  now = savedAt;
+  expect(
+    store.saveDraft(uid: 'u1', collection: 'alerts', docId: 'a-skew', values: const {'titleAr': 'منتهي'}),
+    isTrue,
+  );
+  expect(
+    store.saveFormDraft(uid: 'u1', formId: 'banner_editor', values: const {'bannerAr': 'منتهي'}),
+    isTrue,
+  );
+  now = savedAt.add(const Duration(minutes: 46));
+  expect(store.loadDraft(uid: 'u1', collection: 'alerts', docId: 'a-skew'), isNull);
+  expect(storage.data.containsKey(docKey), isFalse);
+  expect(store.loadFormDraft(uid: 'u1', formId: 'banner_editor'), isNull);
+  expect(storage.data.containsKey(formKey), isFalse);
+}
+
 void main() {
   group('AdminDraftStore allow-list & dynamic purge', () {
     test('strictly allows 11 content collections + pages and excludes sensitive/settings', _testAllowListEligibility);
@@ -645,6 +771,8 @@ void main() {
     test('round-trips DateTime ISO and strips pending image markers', _testRoundTripStripAndDateTime);
     test('omits pending replacement map key while preserving intentional null delete', _testPendingReplacementVsIntentionalDelete);
     test('enforces 45m TTL, 128 KB UTF-8 cap, corrupt JSON recovery, and QuotaExceededError', _testTtlCapCorruptAndQuota);
+    test('evicts pre-existing stale drafts on QuotaExceededError for saveDraft, Season Workspace, and saveFormDraft', _testQuotaEvictsStaleDrafts);
+    test('tolerates bounded backward clock skew up to 5m and purges far-future (-6m) or expired (+46m) drafts', _testBackwardClockSkewTolerance);
     test('clearAllDrafts removes only admin_draft_v1:* keys', _testClearAllDraftsPrefixOnly);
   });
 

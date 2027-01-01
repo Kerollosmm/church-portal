@@ -1,10 +1,12 @@
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/ui/admin/admin_draft_store.dart';
 import 'package:church_portal/ui/admin/admin_form_draft.dart';
+import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/appearance_editor.dart';
 import 'package:church_portal/ui/admin/banner_editor.dart';
 import 'package:church_portal/ui/admin/contact_admin.dart';
+import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:church_portal/ui/admin/notifications_admin.dart';
 import 'package:church_portal/ui/admin/unsaved_bar.dart';
@@ -16,12 +18,16 @@ import 'admin_test_helpers.dart';
 
 class _MemoryDraftStorage implements DraftKeyValueStorage {
   final Map<String, String> data = {};
+  bool throwQuota = false;
 
   @override
   String? getItem(String key) => data[key];
 
   @override
-  void setItem(String key, String value) => data[key] = value;
+  void setItem(String key, String value) {
+    if (throwQuota) throw StateError('QuotaExceededError');
+    data[key] = value;
+  }
 
   @override
   void removeItem(String key) => data.remove(key);
@@ -39,6 +45,7 @@ void main() {
   setUpAll(registerAdminStrings);
 
   group('AdminDraftRestoreBanner Arabic RTL layout', _registerRestoreBannerTests);
+  group('AdminDraftSaveWarningBanner Arabic RTL layout', _registerSaveWarningBannerTests);
   group('AdminFormDraftHelper lifecycle & save-active guards', _registerHelperGuardTests);
 
   group('Standalone admin form draft recovery', () {
@@ -53,6 +60,14 @@ void main() {
     testWidgets(
       'FeaturesEditor persists allow-listed fields only, excludes heroImageUrl, and restores dirty',
       _testFeaturesEditorDraftRecovery,
+    );
+    testWidgets(
+      'FeaturesEditor clears draft after settings/features save even if onSaveHeroImage fails',
+      _testFeaturesEditorPartialSaveFailureClearsDraft,
+    );
+    testWidgets(
+      'FeaturesEditor heroImageUrl-only edit marks dirty without persisting a draft',
+      _testFeaturesEditorHeroImageOnlyDoesNotPersistDraft,
     );
     testWidgets(
       'ContactCategoriesScreen persists edits, restores with dirty state, and clears on discard',
@@ -269,6 +284,96 @@ Future<void> _testFeaturesEditorDraftRecovery(WidgetTester tester) async {
   expect(state.collect().heroTitleAr, 'عنوان جديد للكنيسة');
 }
 
+Future<void> _enterFeaturesHeroField(WidgetTester tester, String fieldKey, String text) async {
+  final field = find.byKey(ValueKey(fieldKey));
+  await tester.scrollUntilVisible(field, 300, scrollable: find.byType(Scrollable).first);
+  await tester.pumpAndSettle();
+  await tester.enterText(field, text);
+}
+
+Future<void> _testFeaturesEditorPartialSaveFailureClearsDraft(WidgetTester tester) async {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage);
+  const initial = FeatureSettings(heroTitleAr: 'كنيسة القديسين');
+
+  await _pumpArabic(
+    tester,
+    FeaturesEditor(
+      initial: initial,
+      initialHeroImageUrl: '/media/orig.webp',
+      onSave: (_) async {},
+      onSaveHeroImage: (_) async => throw Exception('hero upload failed'),
+      draftStore: store,
+      draftUid: 'u-features-partial',
+    ),
+  );
+
+  await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+  await tester.pumpAndSettle();
+  await _enterFeaturesHeroField(tester, 'features-heroTitleAr', 'عنوان محفوظ');
+  await _enterFeaturesHeroField(tester, 'features-heroImageUrl', '/media/new-hero.webp');
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+
+  final key = formDraftStorageKey('u-features-partial', 'features_editor');
+  expect(storage.data.containsKey(key), isTrue);
+
+  await tester.tap(find.byKey(const Key('features-save')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+  await tester.pumpAndSettle();
+
+  expect(storage.data.containsKey(key), isFalse);
+  expect(tester.widget<UnsavedBar>(find.byType(UnsavedBar)).dirty, isTrue);
+
+  // Neither beforeunload nor debounce should re-persist an unchanged baseline draft.
+  debugTriggerBeforeUnload();
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+  expect(storage.data.containsKey(key), isFalse);
+}
+
+Future<void> _testFeaturesEditorHeroImageOnlyDoesNotPersistDraft(WidgetTester tester) async {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage);
+  const initial = FeatureSettings(heroTitleAr: 'كنيسة القديسين');
+
+  await _pumpArabic(
+    tester,
+    FeaturesEditor(
+      initial: initial,
+      initialHeroImageUrl: '/media/orig.webp',
+      onSave: (_) async {},
+      onSaveHeroImage: (_) async {},
+      draftStore: store,
+      draftUid: 'u-features-hero-only',
+    ),
+  );
+
+  await tester.tap(find.byKey(const ValueKey('features-tab-hero')));
+  await tester.pumpAndSettle();
+  await _enterFeaturesHeroField(tester, 'features-heroImageUrl', '/media/only-hero.webp');
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+  debugTriggerBeforeUnload();
+
+  final key = formDraftStorageKey('u-features-hero-only', 'features_editor');
+  expect(tester.widget<UnsavedBar>(find.byType(UnsavedBar)).dirty, isTrue);
+  expect(storage.data.containsKey(key), isFalse);
+
+  // Simulate reload: no restore banner should appear.
+  await _pumpArabic(
+    tester,
+    FeaturesEditor(
+      key: const ValueKey('reloaded-features-hero-only'),
+      initial: initial,
+      initialHeroImageUrl: '/media/orig.webp',
+      onSave: (_) async {},
+      onSaveHeroImage: (_) async {},
+      draftStore: store,
+      draftUid: 'u-features-hero-only',
+    ),
+  );
+  expect(find.byKey(const ValueKey('draft-restore-banner')), findsNothing);
+}
+
 Future<void> _testContactAdminDraftRecovery(WidgetTester tester) async {
   final storage = _MemoryDraftStorage();
   final store = AdminDraftStore(storage: storage);
@@ -382,7 +487,10 @@ void _registerHelperGuardTests() {
   test('flushNow persists dirty draft while saving and blocks restore/discard during save', _testHelperSaveActiveGuards);
   test('flushNow does not overwrite pending recovered draft when dirty until restored or discarded', _testPendingDraftNotOverwrittenBeforeResolve);
   test('disposed helper clear() does not delete a newer editor draft', _testDisposedHelperClear);
+  test('flushNow toggles hasSaveWarning on quota failure, clears on recovery/clear/dismiss, and ignores empty forms', _testHelperSaveWarningLifecycle);
   testWidgets('AdminDraftRestoreBanner disables buttons when enabled is false', _testDisabledRestoreBanner);
+  testWidgets('BannerEditor surfaces AdminDraftSaveWarningBanner on quota failure and clears on recovery', _testBannerEditorSaveWarning);
+  testWidgets('DocEditor surfaces save warning on eligible quota failure without triggering on donation pages', _testDocEditorSaveWarningEligibility);
 }
 
 void _testHelperSaveActiveGuards() {
@@ -520,4 +628,202 @@ Future<void> _testDisabledRestoreBanner(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('draft-discard-btn')));
   await tester.pump();
   expect(clicks, 0);
+}
+
+void _registerSaveWarningBannerTests() {
+  for (final viewport in const [
+    ('mobile-320', Size(320, 640)),
+    ('mobile-390', Size(390, 844)),
+    ('desktop-1280', Size(1280, 800)),
+  ]) {
+    testWidgets('renders Arabic RTL without overflow on ${viewport.$1}', (tester) async {
+      tester.view.physicalSize = viewport.$2;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      var dismissed = 0;
+      await _pumpArabic(
+        tester,
+        Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.all(16),
+            child: AdminDraftSaveWarningBanner(
+              onDismiss: () => dismissed++,
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('draft-save-warning-banner')), findsOneWidget);
+      expect(
+        find.text('تعذّر حفظ المسودة تلقائيًا في المتصفح (قد تكون مساحة التخزين ممتلئة). احفظ تغييراتك مباشرة على الخادم لتجنب فقدانها.'),
+        findsOneWidget,
+      );
+      expect(find.text('إخفاء'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('draft-save-warning-dismiss-btn')));
+      await tester.pump();
+      expect(dismissed, 1);
+    });
+  }
+}
+
+void _testHelperSaveWarningLifecycle() {
+  final storage = _MemoryDraftStorage();
+  final store = AdminDraftStore(storage: storage);
+  var dirty = true;
+  var changes = 0;
+  var values = <String, dynamic>{'bannerAr': 'إعلان'};
+
+  final helper = AdminFormDraftHelper(
+    formId: 'banner_editor',
+    store: store,
+    draftUid: 'u-warn',
+    isMounted: () => true,
+    isDirty: () => dirty,
+    isSaving: () => false,
+    collect: () => values,
+    onRestore: (_) {},
+    onChanged: () => changes++,
+  )..init();
+  addTearDown(helper.dispose);
+
+  expect(helper.hasSaveWarning, isFalse);
+
+  // Empty/disallowed collected values must NOT raise a spurious warning even when quota throws.
+  storage.throwQuota = true;
+  values = const {};
+  helper.flushNow();
+  expect(helper.hasSaveWarning, isFalse);
+  expect(changes, 0);
+
+  // Eligible values + quota error raises warning and triggers onChanged.
+  values = const {'bannerAr': 'نص جديد'};
+  helper.flushNow();
+  expect(helper.hasSaveWarning, isTrue);
+  expect(changes, 1);
+
+  // Repeated failure does not redundantly fire onChanged.
+  helper.flushNow();
+  expect(changes, 1);
+
+  // Dismiss clears warning and fires onChanged.
+  helper.dismissSaveWarning();
+  expect(helper.hasSaveWarning, isFalse);
+  expect(changes, 2);
+
+  // Subsequent quota failure raises warning again, then recovery clears it.
+  helper.flushNow();
+  expect(helper.hasSaveWarning, isTrue);
+  expect(changes, 3);
+
+  storage.throwQuota = false;
+  helper.flushNow();
+  expect(helper.hasSaveWarning, isFalse);
+  expect(changes, 4);
+
+  // clear() also clears an active save warning and notifies onChanged.
+  storage.throwQuota = true;
+  helper.flushNow();
+  expect(helper.hasSaveWarning, isTrue);
+  expect(changes, 5);
+
+  helper.clear();
+  expect(helper.hasSaveWarning, isFalse);
+  expect(changes, 6);
+}
+
+Future<void> _testBannerEditorSaveWarning(WidgetTester tester) async {
+  final storage = _MemoryDraftStorage()..throwQuota = true;
+  final store = AdminDraftStore(storage: storage);
+  const initial = FeatureSettings(bannerEnabled: false, bannerAr: 'قديم');
+
+  await _pumpArabic(
+    tester,
+    BannerEditor(initial: initial, onSave: (_) async {}, draftStore: store, draftUid: 'u-banner-warn'),
+  );
+
+  await tester.enterText(find.byKey(const ValueKey('features-bannerAr')), 'إعلان يتجاوز الحصة');
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+  await tester.pump();
+
+  expect(find.byKey(const ValueKey('draft-save-warning-banner')), findsOneWidget);
+
+  // Dismissing hides the warning banner.
+  await tester.tap(find.byKey(const ValueKey('draft-save-warning-dismiss-btn')));
+  await tester.pump();
+  expect(find.byKey(const ValueKey('draft-save-warning-banner')), findsNothing);
+
+  // Another failed write shows it again; recovery clears it automatically.
+  await tester.enterText(find.byKey(const ValueKey('features-bannerAr')), 'إعلان ثانٍ');
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+  await tester.pump();
+  expect(find.byKey(const ValueKey('draft-save-warning-banner')), findsOneWidget);
+
+  storage.throwQuota = false;
+  await tester.enterText(find.byKey(const ValueKey('features-bannerAr')), 'إعلان محفوظ');
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+  await tester.pump();
+  expect(find.byKey(const ValueKey('draft-save-warning-banner')), findsNothing);
+}
+
+Future<void> _testDocEditorSaveWarningEligibility(WidgetTester tester) async {
+  final storage = _MemoryDraftStorage()..throwQuota = true;
+  final store = AdminDraftStore(storage: storage);
+
+  // Eligible document (priests) surfaces the warning on quota failure.
+  final priestsDef = collectionById('priests')!;
+  await _pumpArabic(
+    tester,
+    DocEditor(
+      title: 'الكهنة',
+      help: '',
+      fields: priestsDef.fields,
+      def: priestsDef,
+      docId: 'p-quota',
+      data: const {'name': 'أبونا الأصلي', 'status': 'serving'},
+      draftUid: 'u-doc',
+      draftStore: store,
+      onSave: (_) async {},
+      popOnSave: false,
+    ),
+  );
+
+  await tester.enterText(find.byKey(const Key('field-name')), 'أبونا المعدّل');
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+  await tester.pump();
+  expect(find.byKey(const ValueKey('draft-save-warning-banner')), findsOneWidget);
+
+  // Recovery clears the warning.
+  storage.throwQuota = false;
+  await tester.enterText(find.byKey(const Key('field-name')), 'أبونا المعدّل 2');
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+  await tester.pump();
+  expect(find.byKey(const ValueKey('draft-save-warning-banner')), findsNothing);
+
+  // Ineligible donation page must NEVER show a storage warning even when quota throws.
+  storage.throwQuota = true;
+  final pagesDef = collectionById('pages')!;
+  await _pumpArabic(
+    tester,
+    DocEditor(
+      key: const ValueKey('donation-page-editor'),
+      title: 'صفحة التبرعات',
+      help: '',
+      fields: pagesDef.fields,
+      def: pagesDef,
+      docId: 'donations',
+      data: const {'titleAr': 'التبرعات', 'slug': 'donations'},
+      draftUid: 'u-doc',
+      draftStore: store,
+      onSave: (_) async {},
+      popOnSave: false,
+    ),
+  );
+
+  await tester.enterText(find.byKey(const Key('field-titleAr')), 'تبرعات الكنيسة');
+  await tester.pump(kDraftDebounce + const Duration(milliseconds: 50));
+  await tester.pump();
+  expect(find.byKey(const ValueKey('draft-save-warning-banner')), findsNothing);
 }

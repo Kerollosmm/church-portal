@@ -479,7 +479,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
       store: widget.draftStore,
       draftUid: widget.draftUid,
       isMounted: () => mounted,
-      isDirty: () => dirty,
+      isDirty: () => _hasDraftableChanges(f),
       isSaving: () => saving,
       collect: _collectDraftValues,
       onRestore: _applyRestoredDraft,
@@ -536,11 +536,11 @@ class FeaturesEditorState extends State<FeaturesEditor>
     super.dispose();
   }
 
-  bool _computeDirty(FeatureSettings current) {
-    if (!sameValue(_collectFrom(current).toMap(), _savedBaseline.toMap())) return true;
-    if (_currentHeroImageUrl != _savedHeroImageUrl) return true;
-    return false;
-  }
+  bool _hasDraftableChanges(FeatureSettings current) =>
+      !sameValue(_collectFrom(current).toMap(), _savedBaseline.toMap());
+
+  bool _computeDirty(FeatureSettings current) =>
+      _hasDraftableChanges(current) || _currentHeroImageUrl != _savedHeroImageUrl;
 
   GlobalKey _fieldKey(String id) => _fieldKeys.putIfAbsent(id, GlobalKey.new);
 
@@ -634,7 +634,11 @@ class FeaturesEditorState extends State<FeaturesEditor>
     }
   }
 
-  void _onFieldChanged(String _) {
+  void _onFieldChanged(String _) => _handleFieldChanged(scheduleDraft: true);
+
+  void _onHeroImageChanged(String _) => _handleFieldChanged(scheduleDraft: false);
+
+  void _handleFieldChanged({required bool scheduleDraft}) {
     final nextDirty = _computeDirty(f);
     final clearSummary = showErrorSummary && _collectErrors(context).isEmpty;
     if (nextDirty != dirty || clearSummary || showErrorSummary) {
@@ -648,7 +652,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
         widget.onClean?.call();
       }
     }
-    _draftHelper.scheduleSave();
+    if (scheduleDraft) _draftHelper.scheduleSave();
   }
 
   FeatureSettings _collectFrom(FeatureSettings base) {
@@ -759,6 +763,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
             await widget.onSave(collected);
             _savedBaseline = collected;
             f = collected;
+            if (mounted) clearDraft();
           }
           if (heroImageChanged && widget.onSaveHeroImage != null) {
             await widget.onSaveHeroImage!(nextHeroImageUrl);
@@ -857,7 +862,7 @@ class FeaturesEditorState extends State<FeaturesEditor>
                     key: const ValueKey('features-heroImageUrl'),
                     controller: ctrl,
                     focusNode: _focusNode('heroImageUrl'),
-                    onChanged: _onFieldChanged,
+                    onChanged: _onHeroImageChanged,
                   textDirection: TextDirection.ltr,
                   autovalidateMode: AutovalidateMode.onUserInteraction,
                   validator: (v) {

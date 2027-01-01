@@ -366,6 +366,10 @@ class FeaturesEditorScaffold extends StatelessWidget {
             onRestore: draftHelper!.restorePending,
             onDiscard: draftHelper!.discardPending,
           ),
+        if (draftHelper != null && draftHelper!.hasSaveWarning)
+          AdminDraftSaveWarningBanner(
+            onDismiss: draftHelper!.dismissSaveWarning,
+          ),
         if (summaryErrors.isNotEmpty && onSelectError != null)
           AdminErrorSummaryBanner(
             errors: summaryErrors,
