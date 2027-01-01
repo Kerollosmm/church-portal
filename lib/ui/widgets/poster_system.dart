@@ -47,12 +47,19 @@ class FocusRingInkWell extends StatefulWidget {
   final Key? inkWellKey;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final VoidCallback? onSecondaryTap;
   final BorderRadius? borderRadius;
   final ShapeBorder? customBorder;
   final Color? focusBorderColor;
   final double focusBorderWidth;
   final FocusNode? focusNode;
   final bool autofocus;
+  final bool canRequestFocus;
+  final bool excludeFromSemantics;
+  final MouseCursor? mouseCursor;
+  final Color? splashColor;
+  final Color? highlightColor;
+  final Color? hoverColor;
   final Widget child;
 
   const FocusRingInkWell({
@@ -60,12 +67,19 @@ class FocusRingInkWell extends StatefulWidget {
     this.inkWellKey,
     this.onTap,
     this.onLongPress,
+    this.onSecondaryTap,
     this.borderRadius,
     this.customBorder,
     this.focusBorderColor,
     this.focusBorderWidth = 2.5,
     this.focusNode,
     this.autofocus = false,
+    this.canRequestFocus = true,
+    this.excludeFromSemantics = false,
+    this.mouseCursor,
+    this.splashColor,
+    this.highlightColor,
+    this.hoverColor,
     required this.child,
   });
 
@@ -80,12 +94,20 @@ class _FocusRingInkWellState extends State<FocusRingInkWell> {
   Widget build(BuildContext context) {
     final color = widget.focusBorderColor ?? context.pal.primary;
     final isCircle = widget.customBorder is CircleBorder;
+    final showRing = _focused && widget.canRequestFocus;
     return InkWell(
       key: widget.inkWellKey,
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
+      canRequestFocus: widget.canRequestFocus,
+      excludeFromSemantics: widget.excludeFromSemantics,
+      mouseCursor: widget.mouseCursor,
+      splashColor: widget.splashColor,
+      highlightColor: widget.highlightColor,
+      hoverColor: widget.hoverColor,
       onTap: widget.onTap,
       onLongPress: widget.onLongPress,
+      onSecondaryTap: widget.onSecondaryTap,
       borderRadius: widget.customBorder == null ? widget.borderRadius : null,
       customBorder: widget.customBorder,
       onFocusChange: (focused) {
@@ -96,7 +118,7 @@ class _FocusRingInkWellState extends State<FocusRingInkWell> {
         decoration: BoxDecoration(
           shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
           borderRadius: isCircle ? null : widget.borderRadius,
-          border: _focused ? Border.all(color: color, width: widget.focusBorderWidth) : null,
+          border: showRing ? Border.all(color: color, width: widget.focusBorderWidth) : null,
         ),
         child: widget.child,
       ),

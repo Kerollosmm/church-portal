@@ -28,7 +28,7 @@ import '../widgets/common.dart';
 import '../widgets/feature_gate.dart';
 import '../widgets/golden.dart';
 import '../widgets/item_image.dart';
-import '../widgets/poster_system.dart' show PosterSurfaceCard, PosterSurfaceVariant;
+import '../widgets/poster_system.dart' show FocusRingInkWell, PosterSurfaceCard, PosterSurfaceVariant;
 import '../widgets/program_details.dart';
 import '../widgets/remind_me.dart';
 import 'activities_page.dart' show activityIcon;
@@ -1262,9 +1262,10 @@ class _RelatedLink extends StatelessWidget {
           link: true,
           linkUrl: Uri.parse(route),
           label: actionSemanticLabel(context.tr('details'), title),
-          child: InkWell(
-            key: ValueKey('relatedLink-$id'),
+          child: FocusRingInkWell(
+            inkWellKey: ValueKey('relatedLink-$id'),
             borderRadius: BorderRadius.circular(kPosterRadius),
+            focusBorderColor: primary,
             onTap: open,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 48),

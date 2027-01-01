@@ -106,9 +106,12 @@ class TopUtilityBar extends ConsumerWidget {
                           excludeSemantics: true,
                           child: Material(
                             type: MaterialType.transparency,
-                            child: InkWell(
-                              key: readingsEnabled ? const Key('copticDateLink') : null,
+                            child: FocusRingInkWell(
+                              inkWellKey: readingsEnabled ? const Key('copticDateLink') : null,
+                              canRequestFocus: readingsEnabled,
                               onTap: openReadings,
+                              borderRadius: BorderRadius.circular(8),
+                              focusBorderColor: pal.onBarAccent,
                               child: ConstrainedBox(
                                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                                 child: Center(
@@ -172,10 +175,11 @@ class _LiveBadge extends StatelessWidget {
       label: '$fullLabel — ${context.tr('watchLive')}',
       child: Material(
         color: Colors.transparent,
-        child: InkWell(
-          key: const Key('topBarLiveBadge'),
+        child: FocusRingInkWell(
+          inkWellKey: const Key('topBarLiveBadge'),
           onTap: open,
           borderRadius: BorderRadius.circular(999),
+          focusBorderColor: context.pal.onBarAccent,
           child: ExcludeSemantics(
             child: ConstrainedBox(
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),

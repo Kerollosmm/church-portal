@@ -1281,8 +1281,15 @@ String? cardDetailPath(DetailKind kind, String id, ItemDetails details, {bool ha
 class DetailTapArea extends StatelessWidget {
   final String? path;
   final VoidCallback? onLongPress;
+  final BorderRadius borderRadius;
   final Widget child;
-  const DetailTapArea({super.key, required this.path, this.onLongPress, required this.child});
+  const DetailTapArea({
+    super.key,
+    required this.path,
+    this.onLongPress,
+    this.borderRadius = const BorderRadius.all(Radius.circular(kPosterRadius)),
+    required this.child,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1292,12 +1299,14 @@ class DetailTapArea extends StatelessWidget {
     final primary = context.pal.primary;
     final ink = Material(
       type: MaterialType.transparency,
-      child: InkWell(
+      child: FocusRingInkWell(
         excludeFromSemantics: true,
         canRequestFocus: p != null,
         onTap: p == null ? null : () => context.go(p),
         onLongPress: lp,
         onSecondaryTap: lp,
+        borderRadius: borderRadius,
+        focusBorderColor: primary,
         splashColor: primary.withValues(alpha: 0.12),
         highlightColor: primary.withValues(alpha: 0.06),
         hoverColor: primary.withValues(alpha: 0.04),
