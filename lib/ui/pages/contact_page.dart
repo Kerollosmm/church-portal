@@ -1269,20 +1269,11 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 }),
               ),
               if (anonymous)
-                Container(
+                ContactPosterNoticeBox(
                   key: const Key('anonHint'),
                   margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: context.pal.surfaceAlt,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: context.pal.hairline),
-                  ),
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Icon(Icons.privacy_tip_outlined, color: context.pal.goldText),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text(context.tr('anonymousHint'), style: TextStyle(height: 1.6, color: context.pal.ink))),
-                  ]),
+                  icon: Icons.privacy_tip_outlined,
+                  text: context.tr('anonymousHint'),
                 ),
             ],
             if (booking && cat!.subtypes.isNotEmpty) ...[
