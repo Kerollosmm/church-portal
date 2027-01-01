@@ -104,6 +104,20 @@ bool matchesMeetingStageGroupFilter(
   return filter.stages.contains(stage);
 }
 
+/// Returns `true` when [data] satisfies the active schedule domain filter for
+/// [collectionName] (`liturgies` or `meetings`), or `true` for other collections.
+bool matchesScheduleDomainFilter(
+  String collectionName,
+  Map<String, dynamic> data, {
+  LiturgyScheduleFilter liturgyFilter = LiturgyScheduleFilter.all,
+  MeetingStageGroupFilter meetingStageFilter = MeetingStageGroupFilter.all,
+}) =>
+    switch (collectionName) {
+      'liturgies' => matchesLiturgyScheduleFilter(data, liturgyFilter),
+      'meetings' => matchesMeetingStageGroupFilter(data, meetingStageFilter),
+      _ => true,
+    };
+
 /// Pre-filled `DocEditor` defaults when tapping Add on `liturgies` under an
 /// active [filter] pill.
 Map<String, Object?> liturgyAddDefaults(LiturgyScheduleFilter filter) {

@@ -2,8 +2,44 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../../domain/cairo_time.dart';
+import '../../domain/models.dart' show parseDate;
+import '../../domain/time_format.dart' show formatDate, formatRangeArabic, formatRangeLatin, weekdayName;
+import 'doc_editor.dart' show choiceLabel;
 import 'freshness_stamp.dart';
 import 'screen_header.dart';
+
+/// Formats day/date and time range for a compact schedule table row.
+String formatCompactScheduleText(BuildContext context, Map<String, dynamic> data) {
+  final parts = <String>[];
+  final rawWeekday = data['weekday'];
+  final wd = rawWeekday is int ? rawWeekday : (rawWeekday is num ? rawWeekday.toInt() : null);
+  if (wd != null && wd >= 1 && wd <= 7) parts.add(weekdayName(wd, arabic: context.isAr));
+  final date = parseDate(data['date']);
+  if (date != null) parts.add(formatDate(CairoTime.calendarDate(date), arabic: context.isAr));
+  final start = '${data['start'] ?? ''}'.trim();
+  if (start.isNotEmpty) {
+    final end = '${data['end'] ?? ''}'.trim();
+    parts.add(context.isAr ? formatRangeArabic(start, end) : formatRangeLatin(start, end));
+  }
+  return parts.join(' · ');
+}
+
+/// Formats place/type (`liturgies`) or stage/hall (`meetings`) for a compact row.
+String formatCompactPlaceOrStageText(BuildContext context, String collectionName, Map<String, dynamic> data) {
+  if (collectionName == 'meetings') {
+    final parts = <String>[];
+    final stage = '${data['stage'] ?? ''}'.trim();
+    if (stage.isNotEmpty) parts.add(choiceLabel(context, stage));
+    final hall = context.pick('${data['hallAr'] ?? ''}', '${data['hallEn'] ?? ''}').trim();
+    if (hall.isNotEmpty) parts.add(hall);
+    return parts.join(' · ');
+  }
+  final place = context.pick('${data['placeAr'] ?? ''}', '${data['placeEn'] ?? ''}').trim();
+  if (place.isNotEmpty) return place;
+  final type = '${data['type'] ?? ''}'.trim();
+  return type.isEmpty ? '' : choiceLabel(context, type);
+}
 
 /// Compact status pill metadata rendered inline with a schedule row title.
 typedef CompactRowBadge = ({String text, Color color});
@@ -268,7 +304,6 @@ class _TitleCell extends StatelessWidget {
           updatedAt: row.updatedAt,
           updatedBy: row.updatedBy,
           nowCairo: row.nowCairo,
-          fontSize: 10,
           showStaleBadge: false,
         ),
       ],

@@ -136,8 +136,12 @@ List<AdminDoc> filterAdminDocs(
     for (final d in docs)
       if (def.matches(d.data) &&
           _passesPriestStatus(def, d.data, statusFilter) &&
-          (def.name != 'liturgies' || matchesLiturgyScheduleFilter(d.data, liturgyFilter)) &&
-          (def.name != 'meetings' || matchesMeetingStageGroupFilter(d.data, meetingStageFilter)) &&
+          matchesScheduleDomainFilter(
+            def.name,
+            d.data,
+            liturgyFilter: liturgyFilter,
+            meetingStageFilter: meetingStageFilter,
+          ) &&
           _passesListFilter(filter, d.data, filterSoftDeleted: filterSoftDeleted) &&
           _matchesQuery(d, q))
         d,
@@ -852,35 +856,6 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
   }
 
-  String _compactScheduleText(BuildContext context, AdminDoc d) {
-    final parts = <String>[];
-    final wd = d.data['weekday'];
-    if (wd is int) parts.add(weekdayName(wd, arabic: context.isAr));
-    final date = parseDate(d.data['date']);
-    if (date != null) parts.add(formatDate(CairoTime.calendarDate(date), arabic: context.isAr));
-    final start = '${d.data['start'] ?? ''}'.trim();
-    if (start.isNotEmpty) {
-      final end = '${d.data['end'] ?? ''}'.trim();
-      parts.add(context.isAr ? formatRangeArabic(start, end) : formatRangeLatin(start, end));
-    }
-    return parts.join(' · ');
-  }
-
-  String _compactPlaceOrStageText(BuildContext context, AdminDoc d) {
-    if (def.name == 'meetings') {
-      final parts = <String>[];
-      final stage = '${d.data['stage'] ?? ''}'.trim();
-      if (stage.isNotEmpty) parts.add(choiceLabel(context, stage));
-      final hall = context.pick('${d.data['hallAr'] ?? ''}', '${d.data['hallEn'] ?? ''}').trim();
-      if (hall.isNotEmpty) parts.add(hall);
-      return parts.join(' · ');
-    }
-    final place = context.pick('${d.data['placeAr'] ?? ''}', '${d.data['placeEn'] ?? ''}').trim();
-    if (place.isNotEmpty) return place;
-    final type = '${d.data['type'] ?? ''}'.trim();
-    return type.isEmpty ? '' : choiceLabel(context, type);
-  }
-
   ScheduleCompactRowData _buildCompactRowData(BuildContext context, AdminDoc d) {
     final hidden = def.hasVisible ? _effectiveHidden(d) : d.data['visible'] == false;
     final vis = evaluateAdminVisibility(
@@ -905,8 +880,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     return ScheduleCompactRowData(
       id: d.id,
       title: _title(d),
-      scheduleText: _compactScheduleText(context, d),
-      placeOrStageText: _compactPlaceOrStageText(context, d),
+      scheduleText: formatCompactScheduleText(context, d.data),
+      placeOrStageText: formatCompactPlaceOrStageText(context, def.name, d.data),
       badges: badges,
       muted: !vis.isLive,
       updatedAt: d.updatedAt,
