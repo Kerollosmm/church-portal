@@ -649,7 +649,8 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
       final resetScroll = _scrolled.value;
       final clearFocus = !widget.location.startsWith('/readings');
       final fromPush = newFull.contains('from_push=1');
-      if (resetScroll || clearFocus || fromPush) {
+      final closeDrawer = _drawerOpen || (_scaffoldKey.currentState?.isEndDrawerOpen ?? false);
+      if (resetScroll || clearFocus || fromPush || closeDrawer) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           if (resetScroll && _scrolled.value) _scrolled.value = false;
@@ -657,6 +658,12 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
           if (fromPush) {
             ref.invalidate(nowProvider);
             ref.invalidate(todaySettingsProvider);
+          }
+          if (closeDrawer) {
+            if (_scaffoldKey.currentState?.isEndDrawerOpen ?? false) {
+              _scaffoldKey.currentState?.closeEndDrawer();
+            }
+            if (_drawerOpen) setState(() => _drawerOpen = false);
           }
         });
       }
@@ -1252,6 +1259,7 @@ class _MoreNavMenu extends StatelessWidget {
       buttonKey: const Key('moreMenuButton'),
       label: context.tr('more'),
       selected: selected,
+      routeLocation: location,
       onSelected: (p) => context.go(p),
       itemBuilder: (_) => [
         for (final i in items) _ServicesMenu._buildItem(context, i, primary, _isNavSelected(location, i.path)),
@@ -1294,6 +1302,7 @@ class _ServicesMenu extends ConsumerWidget {
     return AccessibleServicesMenu(
       label: context.tr('churchServices'),
       selected: selected,
+      routeLocation: location,
       onSelected: (p) => context.go(p),
       itemBuilder: (_) => [
         for (final i in builtIn) _buildItem(context, i, primary, _isNavSelected(location, i.path)),

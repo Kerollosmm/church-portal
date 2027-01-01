@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/app_updater.dart';
@@ -6,6 +7,7 @@ import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/app_update.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/widgets/accessible_nav.dart';
@@ -501,6 +503,185 @@ void main() {
       expect(shellRebuilds, 0, reason: 'Unrelated viewInsets change must not rebuild AppShell');
     });
   });
+
+  group('Bug 4: dropdown and drawer close on navigation', () {
+    GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
+          initialLocation: initialLocation,
+          routes: [
+            ShellRoute(
+              builder: (context, state, child) => AppShell(
+                location: state.uri.toString(),
+                isWeb: false,
+                child: child,
+              ),
+              routes: [
+                GoRoute(path: '/', builder: (_, _) => const Text('HomeScreen')),
+                GoRoute(path: '/about', builder: (_, _) => const Text('AboutScreen')),
+                GoRoute(path: '/church-education', builder: (_, _) => const Text('EducationScreen')),
+                GoRoute(path: '/mass-schedule', builder: (_, _) => const Text('ScheduleScreen')),
+                GoRoute(path: '/notifications', builder: (_, _) => const Text('NotificationsScreen')),
+                GoRoute(
+                  path: '/section/:slug',
+                  builder: (_, s) => Text('Section:${s.pathParameters['slug']}'),
+                ),
+              ],
+            ),
+          ],
+        );
+
+    Widget wrapRouter(GoRouter router, {ContentRepository? repo}) => ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(repo ?? SeedRepository(SeedData(const {}))),
+            featuresProvider.overrideWithValue(
+              const FeatureSettings(pushSettings: PushSettings(enabled: true)),
+            ),
+            featuresReadyProvider.overrideWithValue(true),
+            assistantVisibleProvider.overrideWithValue(true),
+            nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
+          ],
+          child: MaterialApp.router(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            routerConfig: router,
+          ),
+        );
+
+    testWidgets('selecting a built-in Services item closes dropdown immediately and does not remain on new page',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final router = buildRouter();
+        addTearDown(router.dispose);
+        await tester.pumpWidget(wrapRouter(router));
+        await tester.pumpAndSettle();
+
+        final menuFinder = find.byKey(const Key('servicesMenuButton'));
+        await tester.tap(menuFinder);
+        await tester.pumpAndSettle();
+        expect(find.byType(PopupMenuItem<String>), findsWidgets);
+        expect(tester.getSemantics(menuFinder).flagsCollection.isExpanded, Tristate.isTrue);
+
+        await tester.tap(find.byWidgetPredicate(
+          (w) => w is PopupMenuItem<String> && w.value == '/church-education',
+        ));
+        // Even after a single frame (before 300ms exit transition would finish),
+        // the new page renders cleanly with zero open menu overlay left behind.
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text('EducationScreen'), findsOneWidget);
+        expect(find.byType(PopupMenuItem<String>), findsNothing);
+        expect(tester.getSemantics(menuFinder).flagsCollection.isExpanded, Tristate.isFalse);
+      } finally {
+        handle.dispose();
+      }
+    });
+
+    testWidgets('selecting a custom Services category closes dropdown immediately and lands cleanly on /section/:slug',
+        (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final repo = _CustomNavSeedRepo(
+        cats: const [
+          CustomCategory(id: 'youth', slug: 'youth', nameAr: 'خدمة الشباب', nameEn: 'Youth', showInNav: true),
+        ],
+        ents: const [
+          CategoryEntry(id: 'e1', categoryId: 'youth', titleAr: 'اجتماع', titleEn: 'Meeting'),
+        ],
+      );
+      final router = buildRouter();
+      addTearDown(router.dispose);
+      await tester.pumpWidget(wrapRouter(router, repo: repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('servicesMenuButton')));
+      await tester.pumpAndSettle();
+      expect(find.text('خدمة الشباب'), findsOneWidget);
+
+      await tester.tap(find.text('خدمة الشباب'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Section:youth'), findsOneWidget);
+      expect(find.byType(PopupMenuItem<String>), findsNothing);
+    });
+
+    testWidgets('external router navigation while Services or More dropdown is open dismisses popup cleanly',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        tester.view.physicalSize = const Size(1180, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final router = buildRouter();
+        addTearDown(router.dispose);
+        await tester.pumpWidget(wrapRouter(router));
+        await tester.pumpAndSettle();
+
+        // 1) Open Services dropdown, then change route externally.
+        final servicesBtn = find.byKey(const Key('servicesMenuButton'));
+        await tester.ensureVisible(servicesBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(servicesBtn);
+        await tester.pumpAndSettle();
+        expect(find.byType(PopupMenuItem<String>), findsWidgets);
+
+        router.go('/about');
+        await tester.pumpAndSettle();
+
+        expect(find.text('AboutScreen'), findsOneWidget);
+        expect(find.byType(PopupMenuItem<String>), findsNothing);
+        expect(tester.getSemantics(servicesBtn).flagsCollection.isExpanded, Tristate.isFalse);
+
+        // 2) Open More overflow menu (present on compact desktop 1180px), then change route externally.
+        final moreBtn = find.byKey(const Key('moreMenuButton'));
+        expect(moreBtn, findsOneWidget);
+        await tester.ensureVisible(moreBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(moreBtn);
+        await tester.pumpAndSettle();
+        expect(find.byType(PopupMenuItem<String>), findsWidgets);
+
+        router.go('/church-education');
+        await tester.pumpAndSettle();
+
+        expect(find.text('EducationScreen'), findsOneWidget);
+        expect(find.byType(PopupMenuItem<String>), findsNothing);
+        expect(tester.getSemantics(moreBtn).flagsCollection.isExpanded, Tristate.isFalse);
+      } finally {
+        handle.dispose();
+      }
+    });
+
+    testWidgets('mobile endDrawer closes automatically when route changes externally', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final router = buildRouter();
+      addTearDown(router.dispose);
+      await tester.pumpWidget(wrapRouter(router));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.menu_rounded));
+      await tester.pumpAndSettle();
+      expect(find.byType(Drawer), findsOneWidget);
+
+      router.go('/about');
+      await tester.pumpAndSettle();
+
+      expect(find.text('AboutScreen'), findsOneWidget);
+      expect(find.byType(Drawer), findsNothing);
+    });
+  });
 }
 
 class _DeterminateDownloadUpdater extends AppUpdater {
@@ -514,4 +695,16 @@ class _DeterminateDownloadUpdater extends AppUpdater {
     void Function()? onCancel,
   }) =>
       _stream;
+}
+
+class _CustomNavSeedRepo extends SeedRepository {
+  final List<CustomCategory> cats;
+  final List<CategoryEntry> ents;
+  _CustomNavSeedRepo({required this.cats, required this.ents}) : super(SeedData(const {}));
+
+  @override
+  Stream<List<CustomCategory>> categories() => Stream.value(cats);
+
+  @override
+  Stream<List<CategoryEntry>> entries() => Stream.value(ents);
 }

@@ -286,6 +286,8 @@ void main() {
         // Navigate to /about (shorter page where Footer is mounted at 4000 px) to verify contentInfo landmark.
         router.go('/about');
         await tester.pumpAndSettle();
+        expect(find.byType(PopupMenuItem<String>), findsNothing);
+        expect(tester.getSemantics(menuFinder).flagsCollection.isExpanded, Tristate.isFalse);
         expect(find.byWidgetPredicate((w) => w is Semantics && w.properties.role == SemanticsRole.contentInfo),
             findsOneWidget);
       } finally {

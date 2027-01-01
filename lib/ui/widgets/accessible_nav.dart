@@ -1,3 +1,5 @@
+import 'package:flutter/scheduler.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
@@ -134,6 +136,7 @@ class AccessibleNavLabel extends StatelessWidget {
 class AccessibleServicesMenu extends StatefulWidget {
   final String label;
   final bool selected;
+  final String? routeLocation;
   final List<PopupMenuEntry<String>> Function(BuildContext) itemBuilder;
   final ValueChanged<String> onSelected;
   final Key buttonKey;
@@ -141,6 +144,7 @@ class AccessibleServicesMenu extends StatefulWidget {
     super.key,
     required this.label,
     required this.selected,
+    this.routeLocation,
     required this.itemBuilder,
     required this.onSelected,
     this.buttonKey = const Key('servicesMenuButton'),
@@ -153,9 +157,91 @@ class AccessibleServicesMenu extends StatefulWidget {
 class _AccessibleServicesMenuState extends State<AccessibleServicesMenu> {
   bool _open = false;
   bool _focused = false;
+  Route<dynamic>? _openRoute;
+  NavigatorState? _openNavigator;
+  GoRouter? _goRouter;
+  String? _lastRouterLocation;
 
   void _setOpen(bool value) {
-    if (mounted && _open != value) setState(() => _open = value);
+    if (mounted && _open != value) {
+      if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+        _open = value;
+      } else {
+        setState(() => _open = value);
+      }
+    } else {
+      _open = value;
+    }
+  }
+
+  void _removeOpenRoute({required bool immediate}) {
+    final route = _openRoute;
+    final nav = _openNavigator;
+    _openRoute = null;
+    _openNavigator = null;
+    if (route is! PopupRoute || nav == null || !nav.mounted || !route.isActive) return;
+
+    void perform() {
+      if (!nav.mounted || !route.isActive || !route.isCurrent || route.navigator != nav) return;
+      nav.removeRoute(route);
+    }
+
+    if (immediate && SchedulerBinding.instance.schedulerPhase != SchedulerPhase.persistentCallbacks) {
+      perform();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => perform());
+    }
+  }
+
+  void _dismissOpenMenu({required bool immediate}) {
+    _setOpen(false);
+    _removeOpenRoute(immediate: immediate);
+  }
+
+  void _onRouterChanged() {
+    final nextLocation = _goRouter?.routerDelegate.currentConfiguration.uri.toString();
+    final changed = nextLocation != _lastRouterLocation;
+    _lastRouterLocation = nextLocation;
+    if (changed && (_open || _openRoute != null)) {
+      _dismissOpenMenu(immediate: true);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final router = GoRouter.maybeOf(context);
+    if (!identical(_goRouter, router)) {
+      _goRouter?.routerDelegate.removeListener(_onRouterChanged);
+      _goRouter = router;
+      _lastRouterLocation = router?.routerDelegate.currentConfiguration.uri.toString();
+      router?.routerDelegate.addListener(_onRouterChanged);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant AccessibleServicesMenu oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.routeLocation != widget.routeLocation && (_open || _openRoute != null)) {
+      _dismissOpenMenu(immediate: false);
+    }
+  }
+
+  @override
+  void deactivate() {
+    if (_open || _openRoute != null) {
+      _open = false;
+      _removeOpenRoute(immediate: false);
+    }
+    super.deactivate();
+  }
+
+  @override
+  void dispose() {
+    _goRouter?.routerDelegate.removeListener(_onRouterChanged);
+    _goRouter = null;
+    _removeOpenRoute(immediate: false);
+    super.dispose();
   }
 
   @override
@@ -172,14 +258,29 @@ class _AccessibleServicesMenuState extends State<AccessibleServicesMenu> {
         child: PopupMenuButton<String>(
           key: widget.buttonKey,
           tooltip: widget.label,
+          popUpAnimationStyle: AnimationStyle.noAnimation,
           onOpened: () => _setOpen(true),
-          onCanceled: () => _setOpen(false),
+          onCanceled: () {
+            _openRoute = null;
+            _openNavigator = null;
+            _setOpen(false);
+          },
           onSelected: (value) {
+            _openRoute = null;
+            _openNavigator = null;
             _setOpen(false);
             widget.onSelected(value);
           },
           position: PopupMenuPosition.under,
-          itemBuilder: widget.itemBuilder,
+          itemBuilder: (menuContext) => [
+            _PopupRouteTracker(
+              onAttach: (route, nav) {
+                _openRoute = route;
+                _openNavigator = nav;
+              },
+            ),
+            ...widget.itemBuilder(menuContext),
+          ],
           child: AccessibleNavLabel(
             label: widget.label,
             selected: widget.selected,
@@ -191,4 +292,32 @@ class _AccessibleServicesMenuState extends State<AccessibleServicesMenu> {
       ),
     );
   }
+}
+
+class _PopupRouteTracker extends PopupMenuEntry<String> {
+  final void Function(PopupRoute<dynamic> route, NavigatorState? nav) onAttach;
+  const _PopupRouteTracker({required this.onAttach});
+
+  @override
+  double get height => 0;
+
+  @override
+  bool represents(String? value) => false;
+
+  @override
+  State<_PopupRouteTracker> createState() => _PopupRouteTrackerState();
+}
+
+class _PopupRouteTrackerState extends State<_PopupRouteTracker> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PopupRoute) {
+      widget.onAttach(route, Navigator.maybeOf(context));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
