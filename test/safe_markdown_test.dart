@@ -39,12 +39,13 @@ Future<void> _pump(
   WidgetTester tester,
   String data, {
   String themeKey = ThemePresets.goldenHour,
+  bool westernBidi = false,
 }) async {
   final pal = ThemePresets.palettes[themeKey]!;
   await tester.pumpWidget(MaterialApp(
     locale: const Locale('ar'),
     theme: buildTheme(const Locale('ar'), palette: pal, key: themeKey),
-    home: Scaffold(body: SafeMarkdown(data, style: TextStyle(color: Color(pal.ink)))),
+    home: Scaffold(body: SafeMarkdown(data, style: TextStyle(color: Color(pal.ink)), westernBidi: westernBidi)),
   ));
 }
 
@@ -90,6 +91,28 @@ void main() {
       expect(parseInline('5 * 3 and **open').map((s) => s.text).join(), '5  3 and open');
       expect(startsRtl('**مرحبا** hello'), isTrue);
       expect(startsRtl('Hi مرحبا'), isFalse);
+    });
+
+    test('prefersRtlDirection detects Arabic letters even with leading Latin or URLs', () {
+      for (final rtl in const [
+        'WhatsApp: قناة الكنيسة الساعة 07:00',
+        'YouTube: البث المباشر للقداس',
+        'https://example.org/stream شاهد البث الآن',
+        'مرحبا بك',
+        'שלום',
+      ]) {
+        expect(prefersRtlDirection(rtl), isTrue, reason: rtl);
+      }
+      for (final ltr in const [
+        'Mass is at 7:00 AM',
+        'Mass starts at ٧:٠٠ AM.',
+        'Schedule: ٧:٠٠ — ٩:٠٠، updated؟ Yes؛ done.',
+        'https://example.org/schedule',
+        '12345 — :!?',
+        '',
+      ]) {
+        expect(prefersRtlDirection(ltr), isFalse, reason: ltr);
+      }
     });
   });
 
@@ -541,7 +564,30 @@ void main() {
       );
       final enabledLinks = parseSimpleMarkdown(disabled).single.spans.where((s) => s.link != null).toList();
       expect(enabledLinks.map((s) => s.link).toList(), ['/readings']);
-      expect(disabled, contains('(/contact)'));
+      expect(disabled, contains('(Contact page)'));
+      expect(disabled, isNot(contains('/contact')));
+    });
+
+    test('genuinely disabled bare routes degrade to localized plain labels without raw paths', () {
+      final ar = formatAssistantReply(
+        'راجع /church-education أو /contact للتفاصيل.',
+        arabic: true,
+        routeEnabled: (p) => p != '/church-education' && p != '/contact',
+      );
+      expect(parseSimpleMarkdown(ar).single.spans.where((s) => s.link != null), isEmpty);
+      expect(ar, 'راجع مدارس الأحد والاجتماعات أو صفحة تواصل معنا للتفاصيل.');
+      expect(ar, isNot(contains('/church-education')));
+      expect(ar, isNot(contains('/contact')));
+
+      final en = formatAssistantReply(
+        'Check /church-education or /mass-schedule for details.',
+        arabic: false,
+        routeEnabled: (p) => p != '/church-education',
+      );
+      final enLinks = parseSimpleMarkdown(en).single.spans.where((s) => s.link != null).toList();
+      expect(enLinks.map((s) => s.link).toList(), ['/mass-schedule']);
+      expect(en, 'Check Sunday school & meetings or [Mass schedule](/mass-schedule) for details.');
+      expect(en, isNot(contains('/church-education')));
     });
   });
 
@@ -662,6 +708,51 @@ void main() {
       expect(dir.textDirection, TextDirection.ltr);
     });
 
+    testWidgets('Latin-prefixed Arabic replies stay RTL with Western BiDi isolation', (tester) async {
+      const cases = <({String input, String isolated})>[
+        (input: 'WhatsApp: تواصل على 035368888 الساعة 07:00 ص', isolated: '\u2066035368888\u2069'),
+        (input: 'YouTube: البث المباشر الساعة 08:30 ص', isolated: '\u206608:30\u2069'),
+        (input: 'https://example.org/live البث يوم 2026-12-23 الساعة 09:00', isolated: '\u20662026-12-23\u2069'),
+      ];
+      for (final c in cases) {
+        await _pump(tester, c.input, westernBidi: true);
+        final dir = tester.widget<Directionality>(
+            find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
+        expect(dir.textDirection, TextDirection.rtl, reason: c.input);
+        expect(_allText(tester), contains(c.isolated), reason: c.input);
+      }
+    });
+
+    testWidgets('pure-English reply with westernBidi stays LTR without BiDi isolate wrapping', (tester) async {
+      await _pump(tester, 'WhatsApp: call +20 3 536 8888 at 07:00 AM', westernBidi: true);
+      final dir = tester.widget<Directionality>(
+          find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
+      expect(dir.textDirection, TextDirection.ltr);
+      expect(_allText(tester), allOf(contains('07:00'), isNot(contains('\u2066'))));
+    });
+
+    testWidgets('English reply with Arabic-Indic digits or punctuation stays LTR', (tester) async {
+      await _pump(tester, 'Mass starts at ٧:٠٠ AM، see schedule؟', westernBidi: true);
+      final dir = tester.widget<Directionality>(
+          find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
+      expect(dir.textDirection, TextDirection.ltr);
+      expect(_allText(tester), allOf(contains('7:00'), isNot(contains('\u2066'))));
+    });
+
+    testWidgets('hidden Arabic in Markdown targets or stripped HTML does not flip English reply to RTL',
+        (tester) async {
+      const cases = <String>[
+        'Read [details](https://example.org/قداس).',
+        'See ![photo](https://example.org/قداس.png) and <span title="قداس">schedule</span>.',
+      ];
+      for (final input in cases) {
+        await _pump(tester, input, westernBidi: true);
+        final dir = tester.widget<Directionality>(
+            find.ancestor(of: find.byType(SelectionArea), matching: find.byType(Directionality)).first);
+        expect(dir.textDirection, TextDirection.ltr, reason: input);
+      }
+    });
+
     testWidgets('disabled internal Markdown links render as untappable plain text with no link pill', (tester) async {
       final reply = formatAssistantReply(
         'See [Contact](/contact?tab=form) or [Meetings](/church-education) or [Schedule](/mass-schedule).',
@@ -719,7 +810,7 @@ void main() {
       expect(out, isNot(contains('\n\n\n')));
       expect(out, startsWith('مواعيد القداسات\n\n'));
       expect(out, contains('• الجمعة: \u206607:00\u2069 ص\n  • قداس ثانٍ: \u206609:00\u2069 ص'));
-      expect(out, contains('\n1. اتصل بالكنيسة\n2. أو زر الصفحة و صورة'));
+      expect(out, contains('\n\u20661.\u2069 اتصل بالكنيسة\n\u20662.\u2069 أو زر الصفحة و صورة'));
       for (final line in out.split('\n')) {
         expect(line, equals(line.trimRight()));
       }
@@ -778,6 +869,20 @@ void main() {
       expect(out, contains('\u20662026-12-26\u2069'));
       expect(out, contains('\u2066https://example.org/2026-12-26\u2069.'));
       // Verify isolates are strictly balanced and never nested.
+      var depth = 0;
+      for (final r in out.runes) {
+        if (r == 0x2066) depth++;
+        if (r == 0x2069) depth--;
+        expect(depth, inInclusiveRange(0, 1));
+      }
+      expect(depth, 0);
+    });
+
+    test('isolates Arabic-Indic numbered list markers in RTL plain text with balanced isolates', () {
+      const md = '١. قداس الجمعة الساعة ٧:٠٠ ص\n٢) قداس الأحد الساعة ٩:٠٠ ص';
+      final out = formatAssistantPlainText(md);
+      expect(out, isNot(matches(RegExp(r'[٠-٩۰-۹]'))));
+      expect(out, '\u20661.\u2069 قداس الجمعة الساعة \u20667:00\u2069 ص\n\u20662.\u2069 قداس الأحد الساعة \u20669:00\u2069 ص');
       var depth = 0;
       for (final r in out.runes) {
         if (r == 0x2066) depth++;

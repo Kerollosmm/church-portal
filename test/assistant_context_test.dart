@@ -1159,7 +1159,30 @@ void _registerMeetingsPauseTests() {
           contains('/church-education'),
         ),
       );
-      expect(stagedPrompt, isNot(anyOf(contains('Youth Meeting'), contains('Open Meeting'))));
+      expect(
+        stagedPrompt,
+        isNot(anyOf(
+          contains('Switched off on this website right now'),
+          contains('Youth Meeting'),
+          contains('Open Meeting'),
+        )),
+      );
+
+      // Other genuinely disabled sections stay in the switched-off list, without Sunday school & meetings.
+      final stagedWithOtherOff = FeatureSettings.fromMap({
+        'sections': {'meetings': true, 'activities': false},
+        'seasonPreset': {
+          'seasonId': 's-revival',
+          'seasonKey': 'revival',
+          'options': ['hideMeetings'],
+          'startsAt': '2026-11-01T00:00:00Z',
+          'endsAt': '2026-11-10T00:00:00Z',
+          'staged': {},
+        },
+      }).effectiveAt(runningNow);
+      final stagedOtherOffPrompt = _pauseMeetingsPrompt(now: runningNow, f: stagedWithOtherOff);
+      expect(stagedOtherOffPrompt, contains('Switched off on this website right now: Activities & choirs.'));
+      expect(stagedOtherOffPrompt, isNot(contains('Switched off on this website right now: Sunday school & meetings')));
 
       // Overlap with Holy Week preserves both reasons when effectiveAt() disabled meetings for a staged preset.
       final holyWeekNow = CairoTime.at(2026, 4, 8, 600);
@@ -1179,6 +1202,7 @@ void _registerMeetingsPauseTests() {
         allOf(
           contains('## Sunday school & meetings'),
           contains('paused during Holy Week and the active church season (Cairo time)'),
+          isNot(contains('Switched off on this website right now')),
         ),
       );
 
@@ -1194,7 +1218,9 @@ void _registerMeetingsPauseTests() {
           'staged': {},
         },
       }).effectiveAt(runningNow);
-      expect(_pauseMeetingsPrompt(now: runningNow, f: stagedManualOff), isNot(contains('## Sunday school & meetings')));
+      final stagedManualOffPrompt = _pauseMeetingsPrompt(now: runningNow, f: stagedManualOff);
+      expect(stagedManualOffPrompt, isNot(contains('## Sunday school & meetings')));
+      expect(stagedManualOffPrompt, contains('Switched off on this website right now: Sunday school & meetings.'));
 
       // Legacy applied preset sets sections.meetings=false and saves previous.meetings=true/false.
       final legacyPresetOn = FeatureSettings.fromMap({
@@ -1213,6 +1239,7 @@ void _registerMeetingsPauseTests() {
         allOf(
           contains('## Sunday school & meetings'),
           contains('paused for the active church season (Cairo time)'),
+          isNot(contains('Switched off on this website right now')),
         ),
       );
 
@@ -1227,7 +1254,9 @@ void _registerMeetingsPauseTests() {
           'endsAt': '2026-11-10T00:00:00Z',
         },
       }).effectiveAt(runningNow);
-      expect(_pauseMeetingsPrompt(now: runningNow, f: legacyManualOff), isNot(contains('## Sunday school & meetings')));
+      final legacyManualOffPrompt = _pauseMeetingsPrompt(now: runningNow, f: legacyManualOff);
+      expect(legacyManualOffPrompt, isNot(contains('## Sunday school & meetings')));
+      expect(legacyManualOffPrompt, contains('Switched off on this website right now: Sunday school & meetings.'));
     });
   });
 }

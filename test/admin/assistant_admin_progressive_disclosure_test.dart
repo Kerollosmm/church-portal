@@ -22,7 +22,7 @@ void main() {
       );
     });
 
-    test('round-trips persona + inline FAQs and strips embedded newlines', () {
+    test('round-trips persona + inline FAQs preserving answer newlines while flattening question newlines', () {
       const faqs = [
         AssistantFaq(question: 'مواعيد القداس الإلهي', answer: 'يومياً من ٧:٠٠ إلى ٩:٠٠ صباحاً.'),
         AssistantFaq(question: 'عنوان الكنيسة\nالفرعي', answer: 'نهاية شارع ٤٥\nالعصافرة قبلي'),
@@ -32,7 +32,7 @@ void main() {
       expect(parsed.persona, 'كن لطيفًا ومختصرًا.');
       expect(parsed.faqs, const [
         AssistantFaq(question: 'مواعيد القداس الإلهي', answer: 'يومياً من ٧:٠٠ إلى ٩:٠٠ صباحاً.'),
-        AssistantFaq(question: 'عنوان الكنيسة الفرعي', answer: 'نهاية شارع ٤٥ العصافرة قبلي'),
+        AssistantFaq(question: 'عنوان الكنيسة الفرعي', answer: 'نهاية شارع ٤٥\nالعصافرة قبلي'),
       ]);
     });
 
@@ -69,7 +69,7 @@ void main() {
       final parsed = parseAssistantInstructions(raw);
       expect(parsed.persona, 'Persona');
       expect(parsed.faqs, const [
-        AssistantFaq(question: 'سؤال أول', answer: 'سطر أول سطر تكميلي'),
+        AssistantFaq(question: 'سؤال أول', answer: 'سطر أول\nسطر تكميلي'),
         AssistantFaq(question: 'سؤال ثاني', answer: 'إجابة ثانية'),
       ]);
     });
@@ -346,7 +346,7 @@ void main() {
       expect(aField.keyboardType, TextInputType.multiline);
       expect(aField.maxLength, AssistantLimits.faqAnswerMax);
 
-      // Enter a multiline answer and verify clean packing with no top-level faqs key.
+      // Enter a multiline answer and verify lossless packing with no top-level faqs key.
       await tester.enterText(find.byKey(const Key('faq-a-0')), 'السطر الأول\nالسطر الثاني');
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
@@ -355,7 +355,71 @@ void main() {
 
       expect(savedPayload, isNotNull);
       expect(savedPayload!.containsKey('faqs'), isFalse);
-      expect(savedPayload!['instructions'], contains('السطر الأول السطر الثاني'));
+      expect(savedPayload!['instructions'], contains('  ج: السطر الأول\n    السطر الثاني'));
+      expect(parseAssistantInstructions('${savedPayload!['instructions']}').faqs.single.answer, 'السطر الأول\nالسطر الثاني');
+    });
+
+    testWidgets('multiline FAQ answer updates live budget meter and survives DocEditor reload', (tester) async {
+      tester.view.physicalSize = const Size(1280, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? savedPayload;
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'المساعد الذكي',
+          fields: assistantSettingsDoc.fields,
+          data: const {},
+          docId: 'assistant',
+          popOnSave: false,
+          isOwner: false,
+          onSave: (d) async => savedPayload = d,
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('faq-add-row')));
+      await tester.tap(find.byKey(const Key('faq-add-row')));
+      await tester.pumpAndSettle();
+
+      const q = 'خطوات الحجز';
+      const multiA = '- افتح صفحة التواصل\n- اختر القاعة والموعد\n- أرسل الطلب';
+      await tester.enterText(find.byKey(const Key('faq-q-0')), q);
+      await tester.enterText(find.byKey(const Key('faq-a-0')), multiA);
+      await tester.pumpAndSettle();
+
+      final expectedLen = formatAssistantInstructions(
+        persona: '',
+        faqs: const [AssistantFaq(question: q, answer: multiA)],
+      ).length;
+      final meter = tester.widget<Text>(find.byKey(const Key('assistant-budget-count-assistantFaqs'))).data ?? '';
+      expect(meter, contains(formatWesternBidi('$expectedLen / 4000')));
+
+      await tester.ensureVisible(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.pumpAndSettle();
+
+      // Reload a fresh DocEditor with the saved Firestore payload and verify multiline text is intact.
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          key: const ValueKey('reloaded-editor'),
+          title: 'المساعد الذكي',
+          fields: assistantSettingsDoc.fields,
+          data: savedPayload!,
+          docId: 'assistant',
+          popOnSave: false,
+          isOwner: false,
+          onSave: (_) async {},
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      final reloadedAnswer = tester.widget<EditableText>(
+        find.descendant(of: find.byKey(const Key('faq-a-0')), matching: find.byType(EditableText)),
+      );
+      expect(reloadedAnswer.controller.text, multiA);
     });
 
     testWidgets('live combined budget updates across FAQ edits, tone presets, and row deletes with BiDi numerals',
@@ -477,6 +541,50 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       expect(savedPayload, isNull);
+    });
+
+    testWidgets('scrolls top save-error banner into view when saving over 4,000 characters while scrolled down',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? savedPayload;
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'المساعد الذكي',
+          fields: assistantSettingsDoc.fields,
+          data: {'instructions': 'أ' * 3950},
+          docId: 'assistant',
+          popOnSave: false,
+          isOwner: false,
+          onSave: (d) async => savedPayload = d,
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Add a starter FAQ so packed instructions exceed 4,000 characters.
+      await tester.ensureVisible(find.byKey(const Key('faq-starter-0')));
+      await tester.tap(find.byKey(const Key('faq-starter-0')));
+      await tester.pumpAndSettle();
+
+      // Scroll far down so the top of the editor is off-screen.
+      final scrollView = find.byType(SingleChildScrollView).first;
+      final scrollableState = tester.state<ScrollableState>(
+        find.descendant(of: scrollView, matching: find.byType(Scrollable)).first,
+      );
+      scrollableState.position.jumpTo(scrollableState.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(scrollableState.position.pixels, greaterThan(0));
+
+      // Attempt to save: must block save, show editor-save-error, and scroll back to top (offset 0).
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.pumpAndSettle();
+
+      expect(savedPayload, isNull);
+      expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
+      expect(scrollableState.position.pixels, 0);
     });
 
     testWidgets('empty FAQ starter state renders cleanly across 320 / 400 / 1400 px in RTL with zero overflow',

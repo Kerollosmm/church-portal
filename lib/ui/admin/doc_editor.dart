@@ -2975,6 +2975,14 @@ class DocEditorState extends State<DocEditor> {
     return result ?? false;
   }
 
+  void _scrollToTop() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) {
+        _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+      }
+    });
+  }
+
   Future<bool> _performSave() async {
     if (_saving || _processing != null) return false;
     setState(() => _saveError = null);
@@ -2994,11 +3002,7 @@ class DocEditorState extends State<DocEditor> {
       if (detailsErr != null) {
         _focusErrorEntry(detailsErr);
       } else {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _scroll.hasClients) {
-            _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
-          }
-        });
+        _scrollToTop();
       }
       return false;
     }
@@ -3009,6 +3013,7 @@ class DocEditorState extends State<DocEditor> {
       final msg = context.tr('assistantInstructionsTooLong', {'m': '${AssistantLimits.instructionsMax}'});
       messenger?.showSnackBar(SnackBar(content: Text(msg)));
       setState(() => _saveError = msg);
+      _scrollToTop();
       return false;
     }
     final docErr = validateDocument(
@@ -3023,11 +3028,7 @@ class DocEditorState extends State<DocEditor> {
       final msg = context.tr(docErr);
       messenger?.showSnackBar(SnackBar(content: Text(msg)));
       setState(() => _saveError = msg);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _scroll.hasClients) {
-          _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
-        }
-      });
+      _scrollToTop();
       return false;
     }
     if (!_validateSeasonWorkspaceForSave(data, messenger)) return false;

@@ -473,7 +473,17 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     return '${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}:${two(n.minute)} (${weekdayNamesEn[n.weekday]})';
   }
 
+  static String _promptStamp(DateTime now) => '[Current Cairo time: ${_cairoStamp(now)}]';
+
   Future<void> _ensurePrecheckReady() async {
+    if (!ref.read(assistantSettingsProvider).hasValue) {
+      final sub = ref.container.listen(assistantSettingsProvider, (_, _) {});
+      try {
+        await ref.read(assistantSettingsProvider.future).timeout(const Duration(seconds: 5));
+      } catch (_) {} finally {
+        sub.close();
+      }
+    }
     if (ref.read(assistantClientGroundingProvider) && !ref.read(seasonsProvider).hasValue) {
       try {
         await ref.read(seasonsProvider.future).timeout(const Duration(seconds: 5));
@@ -689,7 +699,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       final s = _settings;
       final now = ref.read(nowProvider).value ?? DateTime.now();
       activeNow = now;
-      final blocked = conversation.precheck(q, s, now);
+      final blocked = conversation.precheck(q, s, now, stamp: _promptStamp(now));
       if (blocked != null) {
         final contactEnabled = ref.read(featuresProvider).routeEnabled('/contact');
         _applyOutcomeMessage(
@@ -698,6 +708,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
             '',
             localizedText: _blockedMessage(blocked, s, contactEnabled: contactEnabled),
             error: true,
+            retryQuestion: isRetry && blocked == AssistantOutcome.rateLimitedMinute ? q : null,
             outcome: blocked,
           ),
           cairoDay: cairoDayKey(now),
@@ -727,7 +738,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         instruction: instruction,
         historyKey: historyKey,
         now: askNow,
-        stamp: '[Current Cairo time: ${_cairoStamp(askNow)}]',
+        stamp: _promptStamp(askNow),
         enabled: f.enabled,
       );
       final liveSettings = _settings;

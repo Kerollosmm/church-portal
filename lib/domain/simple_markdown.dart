@@ -62,7 +62,7 @@ String? safeLinkTarget(String raw) {
 }
 
 final _bulletRe = RegExp(r'^(\s*)[-*+•·]\s+(.*)$');
-final _numberRe = RegExp(r'^(\s*)(\d{1,3})[.)]\s+(.*)$');
+final _numberRe = RegExp(r'^(\s*)([0-9٠-٩۰-۹]{1,3})[.)]\s+(.*)$');
 final _headingRe = RegExp(r'^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$');
 final _hrRe = RegExp(r'^\s*([-*_])(\s*\1){2,}\s*$');
 final _htmlTagRe = RegExp(r'</?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*)?/?>');
@@ -249,6 +249,12 @@ bool startsRtl(String s) {
 
 /// Matches any Arabic script character (used to detect Arabic replies regardless of leading Latin/digits).
 final arabicScriptRe = RegExp(r'[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]');
+
+/// Matches any Arabic letter (excluding Arabic-Indic digits and punctuation).
+final _arabicLetterRe = RegExp(r'(?=\p{Script=Arabic})\p{L}', unicode: true);
+
+/// True when [s] should render RTL (starts with an RTL character or contains Arabic letters).
+bool prefersRtlDirection(String s) => startsRtl(s) || _arabicLetterRe.hasMatch(s);
 final _mdLinkRe = RegExp(r'\[([^\[\]]+)\]\(([^()\r\n]+)\)');
 final _bareUrlRe = RegExp(
   r'(?<![A-Za-z0-9_+.-]:)(?<![A-Za-z0-9]_*)(https?://[^\s<>`]+)',
@@ -800,7 +806,9 @@ String formatAssistantReply(
         onMatch: (m) => m[0]!,
         onNonMatch: (part) => part.replaceAllMapped(_bareRouteRe, (m) {
           final path = _normalizeInternalRoute(m[1]!, todayReadingsIso: validToday);
-          if (routeEnabled != null && !routeEnabled(_routeCheckPath(path))) return path;
+          if (routeEnabled != null && !routeEnabled(_routeCheckPath(path))) {
+            return _routeLabel(path, arabic: arabic);
+          }
           return '[${_routeLabel(path, arabic: arabic)}]($path)';
         }),
       );
@@ -984,7 +992,9 @@ String _serializeBlock(MdBlock block, {required String origin}) {
   return switch (block.kind) {
     MdBlockKind.heading || MdBlockKind.paragraph => body,
     MdBlockKind.bullet => '$pad• $body',
-    MdBlockKind.numbered => '$pad${normalizeDigits(block.marker)} $body',
+    MdBlockKind.numbered => block.marker.trim().isEmpty
+        ? '$pad$body'
+        : '$pad${formatWesternBidi(block.marker)} $body',
   };
 }
 

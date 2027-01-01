@@ -12,8 +12,10 @@ import '../../domain/simple_markdown.dart';
 /// `parseSimpleMarkdown` (ADR-030): bold, italics, bullet / numbered lists and
 /// links. Never renders HTML or images. Links open only when
 /// `safeLinkTarget` accepted them (http(s), tel:, internal routes); any other
-/// link stays plain, untappable text. Text direction follows the reply's
-/// first strong character, so an Arabic reply is RTL even in the English UI.
+/// link stays plain, untappable text. Text direction is RTL when the visible
+/// text starts with an RTL character or contains Arabic letters, so an Arabic
+/// reply is RTL even in the English UI or when prefixed with a Latin label or
+/// URL.
 /// Inline links are underlined in `pal.primary`; unique safe links also render
 /// as clearly tappable `>= 48x48` action pills below the `SelectionArea` so
 /// mobile visitors can tap them reliably without fighting text selection.
@@ -248,7 +250,8 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
     final pal = context.pal;
     final linkColor = pal.dark ? pal.goldText : pal.primary;
     final blocks = parseSimpleMarkdown(widget.data);
-    final dir = startsRtl(widget.data) ? TextDirection.rtl : TextDirection.ltr;
+    final visibleText = blocks.map((b) => b.plainText).join('\n');
+    final dir = prefersRtlDirection(visibleText) ? TextDirection.rtl : TextDirection.ltr;
     final children = <Widget>[];
     for (var i = 0; i < blocks.length; i++) {
       final b = blocks[i];
