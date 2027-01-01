@@ -4674,7 +4674,7 @@ class DocEditorState extends State<DocEditor> {
                                 child: Text(
                                   ctx.tr(badge.labelKey),
                                   style: TextStyle(
-                                    fontSize: 11.5,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w700,
                                     color: badge.fg,
                                   ),
